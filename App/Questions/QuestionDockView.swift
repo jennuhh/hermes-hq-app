@@ -1583,16 +1583,16 @@ nonisolated enum DockFill {
     /// 2026-11-01). The Desktop Look lays the choices on its own panel (`elevated`), so they read as the panel's hue,
     /// not the editor's greyer card.
     private static let card = ThemedColor.makeGroupedCard()
-    private static let base = UIColor { traits in
+    private static let base = UIColor { @Sendable traits in
         let desktop = ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) { $0.state.desktopLook }
         return (desktop ? ChatPalette.elevated : card).resolvedColor(with: traits)
     }
-    static let answers = UIColor { traits in
+    static let answers = UIColor { @Sendable traits in
         over(base.resolvedColor(with: traits), ChatPalette.fill4.resolvedColor(with: traits))
     }
     /// The elevated panel as one opaque colour, for the text section's card inside the glass: a system background
     /// colour inside a glass effect's content view drew see-through (verified on the iOS 27 simulator).
-    static let panel = UIColor { traits in
+    static let panel = UIColor { @Sendable traits in
         over(base.resolvedColor(with: traits), .clear)
     }
 

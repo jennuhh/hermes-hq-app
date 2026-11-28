@@ -617,8 +617,8 @@ struct BubbleCornersPreview: View {
         probe.desktopLook = false
         probe.messageColour = Self.sampleHead.messageColour
         let resolved = ThemeResolver.resolve(probe)
-        let uiFill = UIColor { traits in resolved.tokens(dark: traits.userInterfaceStyle == .dark).meBubble.uiColor }
-        let uiInk = UIColor { traits in resolved.tokens(dark: traits.userInterfaceStyle == .dark).meText.uiColor }
+        let uiFill = UIColor { @Sendable traits in resolved.tokens(dark: traits.userInterfaceStyle == .dark).meBubble.uiColor }
+        let uiInk = UIColor { @Sendable traits in resolved.tokens(dark: traits.userInterfaceStyle == .dark).meText.uiColor }
         return (uiFill, Color(uiColor: uiFill), uiInk, Color(uiColor: uiInk))
     }
 
@@ -674,7 +674,7 @@ struct BubbleCornersPreview: View {
         let uiBubble = mine ? me.uiFill : ChatPalette.botBubble
         let uiInk = mine ? me.uiInk : ChatPalette.label
         let increased = contrast == .increased, overPicture = ground != nil
-        let glassColour = Color(uiColor: UIColor { traits in
+        let glassColour = Color(uiColor: UIColor { @Sendable traits in
             GlassBubbles.tint(uiBubble.resolvedColor(with: traits), mine: mine,
                               increaseContrast: increased,
                               ink: uiInk.resolvedColor(with: traits),

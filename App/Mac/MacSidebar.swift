@@ -191,7 +191,7 @@ final class MacSidebar: UIView {
     /// section's hint). Label 3 measured 2.1:1 on the iOS look's light panel (2.6:1 dark), short of the owner's "well
     /// above 2:1" for the sidebar's dim text; half the label's ink is about 3.3:1 light and 3.9:1 dark, still a clear
     /// step under label 2 (5.7:1), which "Search" and the headings keep.
-    static let quietInk = UIColor { traits in HQPalette.label.resolvedColor(with: traits).withAlphaComponent(0.5) }
+    nonisolated static let quietInk = UIColor { @Sendable traits in HQPalette.label.resolvedColor(with: traits).withAlphaComponent(0.5) }
     /// The faint fill under the pointer, on every row of the sidebar.
     /// [Mac AAA 2026-11-16] The app's shared row hover (`MacHover.rowFill`: the same 5 %, twice as deep under Increase
     /// Contrast), not a copy of its own.

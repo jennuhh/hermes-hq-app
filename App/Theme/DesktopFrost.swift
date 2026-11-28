@@ -9,7 +9,7 @@ import UIKit
 
 enum DesktopFrost {
     /// How much of the page colour lies over the blur: the content reads through, never against the bar's own text.
-    static let tintAlpha: CGFloat = 0.3
+    nonisolated static let tintAlpha: CGFloat = 0.3
     /// [Mac glass 2026-11-17] The bars' and bands' own veil. On the Mac it carries the pop-overs' 94 % page veil over
     /// the frost. On iPhone and iPad it uses a 72 % skin-tinted veil over `.systemThinMaterial` (Crisp Frosted Chrome):
     /// genuinely translucent so scrolled rows breathe behind the bar, while preserving dark/colored skin hues and AA
@@ -31,8 +31,10 @@ enum DesktopFrost {
     /// badges stay crisp while list rows still diffuse softly behind the bar.
     static let tabBarTintAlpha: CGFloat = 0.76
     /// Whisper hairline framing frosted top and bottom bars (falls back to full `separator` under high contrast).
-    static let whisperLine = UIColor { traits in
-        if traits.accessibilityContrast == .high || ThemeTable.current.state.highContrast {
+    nonisolated static let whisperLine = UIColor { @Sendable traits in
+        let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+            || ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) { $0.state.highContrast }
+        if high {
             return HQPalette.separator.resolvedColor(with: traits)
         }
         let alpha: CGFloat = traits.userInterfaceStyle == .dark ? 0.09 : 0.07
@@ -48,8 +50,8 @@ enum DesktopFrost {
     }
 
     /// `base` at the band's alpha, following the trait (light, dark, the skin).
-    static func tint(_ base: UIColor, alpha: CGFloat = tintAlpha) -> UIColor {
-        UIColor { traits in base.resolvedColor(with: traits).withAlphaComponent(alpha) }
+    nonisolated static func tint(_ base: UIColor, alpha: CGFloat = tintAlpha) -> UIColor {
+        UIColor { @Sendable traits in base.resolvedColor(with: traits).withAlphaComponent(alpha) }
     }
 
     /// A bar in the look (every state, sheets included): the same frost, no line.

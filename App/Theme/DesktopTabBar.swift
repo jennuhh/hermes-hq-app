@@ -253,15 +253,15 @@ final class DesktopTabBar: UIView {
 
     /// The selection behind the selected tab: a soft grey pill (measured: 7 % black over the light capsule, the page's
     /// near-black in dark).
-    static let selectionFill = UIColor { traits in
+    nonisolated static let selectionFill = UIColor { @Sendable traits in
         traits.userInterfaceStyle == .dark ? UIColor(white: 0, alpha: 0.5) : UIColor(white: 0, alpha: 0.075)
     }
     /// [paper-solid] The selected tab on Paper's solid capsule: its soft grey (as its picked pill), lighter in dark.
-    static let paperSelection = UIColor { traits in
+    nonisolated static let paperSelection = UIColor { @Sendable traits in
         traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.1) : UIColor(white: 0, alpha: 0.06)
     }
     /// [mac] The pointer over a tab (MacHover's button fill).
-    static let hoverFill = UIColor { traits in
+    nonisolated static let hoverFill = UIColor { @Sendable traits in
         UIColor.label.resolvedColor(with: traits).withAlphaComponent(0.08)
     }
 

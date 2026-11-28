@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
 /// medium is an amber of its own (the look's orange is a burnt orange made for words, and read as a second red beside
 /// the red circle).
 enum TodoPriorityLook {
-    private static let amber = UIColor { traits in
+    private nonisolated static let amber = UIColor { @Sendable traits in
         traits.userInterfaceStyle == .dark ? UIColor(red: 1, green: 0.70, blue: 0.20, alpha: 1) : UIColor(red: 0.93, green: 0.58, blue: 0, alpha: 1)
     }
 

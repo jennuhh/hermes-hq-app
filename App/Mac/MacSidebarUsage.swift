@@ -443,7 +443,7 @@ final class MacSidebarUsage: UIView {
         }
     }
 
-    fileprivate static let track = UIColor { traits in
+    fileprivate nonisolated static let track = UIColor { @Sendable traits in
         HQPalette.label.resolvedColor(with: traits).withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.14 : 0.11)
     }
 }

@@ -461,7 +461,7 @@ final class MemoBubbleView: UIView {
     /// The bubble's text colour at `light` alpha where it's white-ish (a tint bubble), `dark` where it's dark (the
     /// Desktop Look's text on a pale box), so the card and the capsule read the same on both.
     private static func onInk(light: CGFloat, dark: CGFloat) -> UIColor {
-        UIColor { traits in
+        UIColor { @Sendable traits in
             let ink = ChatPalette.meText.resolvedColor(with: traits)
             var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1
             ink.getRed(&r, green: &g, blue: &b, alpha: nil)

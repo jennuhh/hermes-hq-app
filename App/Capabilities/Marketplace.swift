@@ -1821,8 +1821,9 @@ struct MarketplaceHero: View {
     @Environment(\.colorScheme) private var colorScheme
 
     /// A card's outline where the card is the page's colour (the Desktop Look, the light iOS look).
-    static let edge = UIColor { traits in
-        Theme.isDesktop || traits.userInterfaceStyle != .dark ? HQPalette.separator.resolvedColor(with: traits) : .clear
+    nonisolated static let edge = UIColor { @Sendable traits in
+        let desktop = ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) { $0.state.desktopLook }
+        return desktop || traits.userInterfaceStyle != .dark ? HQPalette.separator.resolvedColor(with: traits) : .clear
     }
 
     var body: some View {

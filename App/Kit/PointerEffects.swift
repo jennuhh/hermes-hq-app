@@ -277,8 +277,8 @@ private final class ButtonPointer: NSObject, UIPointerInteractionDelegate {
     static let buttonPressFill = tone(0.14)
 
     /// [Mac AAA 2026-11-16] Under Increase Contrast a 5 % fill is all but invisible: the fills there are twice as deep.
-    private static func tone(_ alpha: CGFloat) -> UIColor {
-        UIColor { traits in
+    private nonisolated static func tone(_ alpha: CGFloat) -> UIColor {
+        UIColor { @Sendable traits in
             let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
             return UIColor.label.resolvedColor(with: traits).withAlphaComponent(high ? alpha * 2 : alpha)
         }

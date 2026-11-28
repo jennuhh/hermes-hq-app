@@ -535,7 +535,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     /// [bot-tabs-seamless] Solid bottom hairline: composites the pane divider over `ChatPalette.page` so messages
     /// scrolling underneath never tint it, matching `MacInspector.rule`.
     private static var ruleColor: UIColor {
-        UIColor { traits in
+        UIColor { @Sendable traits in
             #if targetEnvironment(macCatalyst)
             let line = HQPalette.paneLine.resolvedColor(with: traits)
             #else

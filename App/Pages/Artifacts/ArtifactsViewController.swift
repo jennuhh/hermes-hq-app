@@ -727,8 +727,9 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         reload(animated: false)
     }
 
-    private static let cardEdge = UIColor { traits in
-        Theme.isDesktop || traits.userInterfaceStyle != .dark ? HQPalette.separator.resolvedColor(with: traits) : .clear
+    private nonisolated static let cardEdge = UIColor { @Sendable traits in
+        let desktop = ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) { $0.state.desktopLook }
+        return desktop || traits.userInterfaceStyle != .dark ? HQPalette.separator.resolvedColor(with: traits) : .clear
     }
 
     /// [mac-tools] `page` shows beside the grid for `record`: its card is marked and the page gets a ✕ that closes it.

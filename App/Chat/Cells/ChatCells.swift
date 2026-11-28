@@ -2202,7 +2202,7 @@ final class ChatErrorCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     private var copyText = ""
 
     /// Tint at 16 % over the error card's fill so the Retry capsule always stands out on the card.
-    static let retryFill = UIColor { traits in
+    nonisolated static let retryFill = UIColor { @Sendable traits in
         let tint = ChatPalette.tint.resolvedColor(with: traits)
         let cell = ChatPalette.promptCard.resolvedColor(with: traits)
         var (tr, tg, tb, ta): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)

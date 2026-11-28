@@ -62,22 +62,22 @@ import UIKit
     }
 
     /// Calm translucent neutral pill selection for rows sitting on the frosted glass sidebar shell.
-    static let sidebarSelected = UIColor { traits in
+    nonisolated static let sidebarSelected = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         return dark ? UIColor(white: 1, alpha: 0.13) : UIColor(white: 0, alpha: 0.075)
     }
-    static let sidebarUnfocused = UIColor { traits in
+    nonisolated static let sidebarUnfocused = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         return dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.048)
     }
-    static let sidebarPressed = UIColor { traits in
+    nonisolated static let sidebarPressed = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         return dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 0, alpha: 0.10)
     }
 
     /// The accent, soft enough that the row's own label and grey text still read on it (the rows draw their own
     /// colours; a Mac's white-on-accent would need every row redrawn).
-    static let accent = UIColor { traits in
+    nonisolated static let accent = UIColor { @Sendable traits in
         // [message-colour] The message colour where one is picked (owner 2026-11-11), else the tint.
         let tint = HQPalette.chosenRow.resolvedColor(with: traits)
         let dark = traits.userInterfaceStyle == .dark
@@ -97,15 +97,15 @@ import UIKit
         return saturation < 0.12 && brightness > 0.75
     }
     /// The unfocused mark and a press: the sidebar's grey, tinted from the skin's ink.
-    static let grey = UIColor { traits in
+    nonisolated static let grey = UIColor { @Sendable traits in
         HQPalette.label.resolvedColor(with: traits).withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.14 : 0.09)
     }
 
     /// [mac] Stress test 2026-10-28 round 7: the unfocused mark on a grouped card in the iOS look, opaque: the Mac's own
     /// unemphasized selection (220 grey in light, 70 in dark) on system skins, or the skin's `cellPressed` on custom
     /// skins so warm/tinted surfaces keep their hue.
-    static let unemphasized = UIColor { traits in
-        if !ThemeTable.current.groupedPageIsSystem {
+    nonisolated static let unemphasized = UIColor { @Sendable traits in
+        if !ThemeTable.set(generation: traits[ThemeGenerationTrait.self]).groupedPageIsSystem {
             return HQPalette.cellPressed.resolvedColor(with: traits)
         }
         return traits.userInterfaceStyle == .dark ? UIColor(white: 70 / 255, alpha: 1) : UIColor(white: 220 / 255, alpha: 1)
@@ -158,14 +158,14 @@ import UIKit
         }
         // A coloured skin's card under the mark, as its rows take (SkinListCards).
         let card = SkinListCards.skinned(cell.traitCollection) ? HQPalette.card : background.resolvedBackgroundColor(for: cell.tintColor)
-        background.backgroundColor = UIColor { traits in
+        background.backgroundColor = UIColor { @Sendable traits in
             over(card.resolvedColor(with: traits), fill.resolvedColor(with: traits))
         }
         return background
     }
 
     /// `top` drawn over `bottom` (the mark's see-through fill over the card), as one opaque colour.
-    private static func over(_ bottom: UIColor, _ top: UIColor) -> UIColor {
+    private nonisolated static func over(_ bottom: UIColor, _ top: UIColor) -> UIColor {
         var (br, bg, bb, ba): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
         var (tr, tg, tb, ta): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
         bottom.getRed(&br, green: &bg, blue: &bb, alpha: &ba)

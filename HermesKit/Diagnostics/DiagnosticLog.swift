@@ -341,6 +341,7 @@ nonisolated enum CrashCapture {
             // An earlier launch's empty signal file means that launch did not die of a signal.
             cleanEmptySignalFiles(except: path)
             StabilityCounts.countCaughtCrashes(log.crashRecords())   // [diagnostics] "Crashes caught by Hermes HQ"
+            LogUploader.shared.collectCrashRecords()
             if let last = log.crashRecords().first {
                 let defaults = UserDefaults.standard
                 if let line = crashRecordNote(name: last.lastPathComponent, modified: DiagnosticLog.modified(last),
@@ -529,6 +530,7 @@ nonisolated final class MetricsReceiver: NSObject, MXMetricManagerSubscriber, @u
                 DiagnosticLog.shared.note("hang", "hang of \(hang.hangDuration) in \(hang.applicationVersion)")
             }
         }
+        if !payloads.isEmpty { LogUploader.shared.collectCrashRecords() }
         // iOS hands over a crash on a later launch; only this build's own are counted and kept.
         let build = self.build
         let crashes = payloads.flatMap { $0.crashDiagnostics ?? [] }.filter { $0.metaData.applicationBuildVersion == build }

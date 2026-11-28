@@ -393,7 +393,7 @@ import UIKit
     }
 
     /// The field's well on the glass: a shade, not a solid grey slab (Open Quickly's).
-    private static let well = UIColor { traits in
+    private nonisolated static let well = UIColor { @Sendable traits in
         UIColor.label.resolvedColor(with: traits).withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.1 : 0.05)
     }
 

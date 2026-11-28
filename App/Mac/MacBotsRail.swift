@@ -24,7 +24,7 @@ enum MacBotsRail {
     static var tileSide: CGFloat { face + 8 }
     /// [rail-tile] Neutral, a step lighter than the glass in dark and darker in light (Slack's), whatever the accent: the
     /// head's own colours stay the loudest thing in it. The folded rail's places wear it too (`MacSidebar`'s rows).
-    static let tileFill = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.09) }
+    nonisolated static let tileFill = UIColor { @Sendable traits in traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.09) }
     static let tileRadius: CGFloat = 10
     /// [mac-layout] The open sidebar's bot row (owner 2026-11-03 "I like the bots in the sidebar"): a face and its name
     /// on one line, Slack's channel rows, at the places' own row height.
@@ -1113,8 +1113,8 @@ final class MacSidebarEmptyHint: UIView {
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
         /// White in light; in dark a raised grey a step over the window's own, as macOS draws a popover.
-        private static let fill = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.19, alpha: 1) : .white }
-        private static let edge = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.09) }
+        private nonisolated static let fill = UIColor { @Sendable traits in traits.userInterfaceStyle == .dark ? UIColor(white: 0.19, alpha: 1) : .white }
+        private nonisolated static let edge = UIColor { @Sendable traits in traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.09) }
 
         private func recolor() {
             let dark = traitCollection.userInterfaceStyle == .dark

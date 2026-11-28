@@ -232,7 +232,7 @@ final class ModelPanelView: UIView {
         // [Mac UI check 2026-11-13] L10: on the Mac the chat stays readable behind the card: a light dim and no blur
         // (the blur smeared your blue bubbles at the column's edge, and the dim and blur together read as a grey slab).
         let mac = DeviceWord.isMac
-        dim.backgroundColor = UIColor { traits in
+        dim.backgroundColor = UIColor { @Sendable traits in
             traits.userInterfaceStyle == .dark ? UIColor.black.withAlphaComponent(mac ? 0.3 : 0.45)
                 : UIColor.black.withAlphaComponent(mac ? 0.1 : 0.22)
         }

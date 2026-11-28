@@ -180,4 +180,120 @@ private func look(_ scale: Int = 100, skin: String = "midnight") -> ThemeSet {
         #expect(model.copied && !model.copyFailed)
         #expect(DesktopThemeInstall.link.hasPrefix("https://"))
     }
+
+    /// Dynamic `UIColor` providers used by SwiftUI (`Theme.inkSwitch`, `HQPalette`, `TaskPanel`, `MacDash`, etc.)
+    /// must be `@Sendable` so SwiftUI's off-main rendering never traps under Swift 6's MainActor default isolation.
+    @MainActor @Test func dynamicThemeColorsResolveOffMainThread() async throws {
+        var colors: [UIColor] = [
+            HQPalette.page, HQPalette.panePage, HQPalette.paneGroupedPage,
+            HQPalette.groupedPage, HQPalette.card, HQPalette.plainPage,
+            HQPalette.sheetPage, HQPalette.sheetCard, HQPalette.glassPane,
+            HQPalette.solidSheetCard, HQPalette.glassInk2, HQPalette.glassCard,
+            HQPalette.cardEdge, HQPalette.glassEdge, HQPalette.sheetCode,
+            HQPalette.glassCode, HQPalette.cardNote,
+            TaskPanel.fill, TaskPanel.band, TaskPanel.card,
+            TodoInk.ready, DesktopFrost.whisperLine, DesktopFrost.tint(HQPalette.page),
+            DesktopTabBar.selectionFill, DesktopTabBar.paperSelection, DesktopTabBar.hoverFill,
+            MacDash.edge, MarketplaceHero.edge,
+            DockFill.answers, DockFill.panel,
+            PullRequestInk.text(.open), PullRequestInk.text(.merged),
+        ]
+        #if targetEnvironment(macCatalyst)
+        colors.append(contentsOf: [
+            MacSelection.sidebarSelected, MacSelection.sidebarUnfocused, MacSelection.sidebarPressed,
+            MacSelection.accent, MacSelection.grey, MacSelection.unemphasized,
+            MacHover.rowFill, MacHover.buttonFill, MacBotsRail.tileFill,
+        ])
+        #endif
+        for skin in SkinCatalog.all {
+            for desktop in [false, true] {
+                let state = ThemeState(skinID: skin.id, desktopLook: desktop)
+                ThemeTable.$testSet.withValue(ThemeResolver.resolve(state)) {
+                    if let c = Theme.inkSwitch {
+                        // Cached dynamic color: repeated reads within a generation return equal colors.
+                        #expect(Theme.inkSwitch == c, "Theme.inkSwitch should stay stable for \(skin.id) desktop=\(desktop)")
+                        colors.append(c)
+                    }
+                }
+            }
+        }
+        #expect(colors.count > SkinCatalog.all.count)
+        let batch = colors
+        let resolved: Int = await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let modes = [
+                    UITraitCollection { $0.userInterfaceStyle = .light; $0.accessibilityContrast = .normal },
+                    UITraitCollection { $0.userInterfaceStyle = .dark; $0.accessibilityContrast = .normal },
+                    UITraitCollection { $0.userInterfaceStyle = .dark; $0.accessibilityContrast = .high },
+                ]
+                var count = 0
+                for color in batch {
+                    for traits in modes {
+                        _ = color.resolvedColor(with: traits)
+                    }
+                    count += 1
+                }
+                cont.resume(returning: count)
+            }
+        }
+        #expect(resolved == batch.count)
+    }
+
+    /// Live theme switching with `ThemeSettingsController`, `ChatBubblesSettingsView`, and switches using
+    /// `.hqInkSwitches()` + `MacSwitch` across all skins and both looks completes without crashing.
+    @MainActor @Test func liveThemeSwitchWithTogglesAndThemePageDoesNotCrash() async throws {
+        struct ToggleProbe: View {
+            @State var on = true
+            var body: some View {
+                List {
+                    Toggle("Test", isOn: $on)
+                    MacSwitch(isOn: $on)
+                }
+                .hqGroupedPage()
+                .listStyle(.insetGrouped)
+            }
+        }
+        let window1 = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let nav = UINavigationController(rootViewController: ThemeSettingsController(services: nil))
+        window1.rootViewController = nav
+        window1.makeKeyAndVisible()
+
+        let window2 = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window2.rootViewController = UIHostingController(rootView: HQScaledRoot(ToggleProbe()))
+        window2.makeKeyAndVisible()
+
+        let window3 = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window3.rootViewController = ChatBubblesSettings.make()
+        window3.makeKeyAndVisible()
+
+        let saved = Theme.shared.state
+        defer {
+            window1.isHidden = true; window1.rootViewController = nil
+            window2.isHidden = true; window2.rootViewController = nil
+            window3.isHidden = true; window3.rootViewController = nil
+            Theme.shared.pick(skin: saved.skinID)
+            Theme.shared.setDesktopLook(saved.desktopLook)
+        }
+        let windows = [window1, window2, window3]
+        for _ in 0..<2 {
+            try await Task.sleep(for: .milliseconds(40))
+            windows.forEach { $0.layoutIfNeeded() }
+        }
+        for skin in SkinCatalog.all {
+            Theme.shared.pick(skin: skin.id)
+            try await Task.sleep(for: .milliseconds(25))
+            windows.forEach { $0.layoutIfNeeded() }
+        }
+        Theme.shared.setDesktopLook(true)
+        try await Task.sleep(for: .milliseconds(40))
+        windows.forEach { $0.layoutIfNeeded() }
+        for skin in ["nous", "paper", "everforest", "cyberpunk", "rose-pine"] {
+            Theme.shared.pick(skin: skin)
+            try await Task.sleep(for: .milliseconds(25))
+            windows.forEach { $0.layoutIfNeeded() }
+        }
+        Theme.shared.setDesktopLook(false)
+        try await Task.sleep(for: .milliseconds(40))
+        windows.forEach { $0.layoutIfNeeded() }
+    }
 }

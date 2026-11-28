@@ -302,20 +302,22 @@ enum TaskPage {
 
 /// [tasks] Trial 2026-11-05 (owner: the chat "feels like it's too blended" with the task): the task's details stand in
 /// one panel a step up from the chat's page, with a rounded foot, and the chat starts under it.
-enum TaskPanel {
+nonisolated enum TaskPanel {
     /// The task's view stands on the chat's own page (owner 2026-11-09, the plain task view: no panel, no cards); it had
     /// been the chat's card fill laid on the page (#F5F5F6 light, #202228 dark in the Nous look).
-    static let fill = UIColor { traits in ChatPalette.page.resolvedColor(with: traits) }
+    static let fill = UIColor { @Sendable traits in ChatPalette.page.resolvedColor(with: traits) }
     /// The band between two sections of the task's view (Todoist's): the chat's card fill laid on the page (#F5F5F6
     /// light, #202228 dark in the Nous look); the look's grouped page in the Desktop Look in dark.
-    static let band = UIColor { traits in
-        if ThemeTable.desktopLook, traits.userInterfaceStyle == .dark { return HQPalette.groupedPage.resolvedColor(with: traits) }
+    static let band = UIColor { @Sendable traits in
+        let desktop = ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) { $0.state.desktopLook }
+        if desktop, traits.userInterfaceStyle == .dark { return HQPalette.groupedPage.resolvedColor(with: traits) }
         return over(ChatPalette.fill4.resolvedColor(with: traits), ChatPalette.page.resolvedColor(with: traits))
     }
     /// The cards on the panel: the chat's page in light (white on grey); one more card fill over the panel in dark.
     /// In the Desktop Look, the look's grouped card (as its boxed rows).
-    static let card = UIColor { traits in
-        if ThemeTable.desktopLook { return HQPalette.groupedCard.resolvedColor(with: traits) }
+    static let card = UIColor { @Sendable traits in
+        let desktop = ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) { $0.state.desktopLook }
+        if desktop { return HQPalette.groupedCard.resolvedColor(with: traits) }
         return traits.userInterfaceStyle == .dark
             ? over(ChatPalette.fill4.resolvedColor(with: traits), fill.resolvedColor(with: traits))
             : ChatPalette.page.resolvedColor(with: traits)

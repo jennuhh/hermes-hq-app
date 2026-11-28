@@ -956,6 +956,40 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         }
         #expect(offenders.isEmpty, "python3 scripts/desktoplook-migrate.py --colors: \(offenders.sorted().joined(separator: ", "))")
     }
+
+    /// Swift 6 defaults this target to `@MainActor`, so a dynamic `UIColor { traits in ... }` closure without
+    /// `@Sendable` traps (`EXC_BREAKPOINT` / `_dispatch_assert_queue_fail`) whenever SwiftUI resolves `Color(uiColor:)`
+    /// off the main thread (animations, transitions, theme changes). Every dynamic `UIColor` provider must be `@Sendable`.
+    @Test func dynamicUIColorsAreSendable() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let app = root.appendingPathComponent("App")
+        guard FileManager.default.fileExists(atPath: app.path) else { return }   // the sources are not on this machine
+        let decl = try NSRegularExpression(pattern: #"^\s*(?:@\w+\s+)*(?:private|fileprivate|internal|public|open|static|class|override|nonisolated|\s)*(?:var|func|extension|subscript)\b"#)
+        let exprOnDecl = try NSRegularExpression(pattern: #"(?:=|return|\()\s*UIColor\s*(?:\(\s*dynamicProvider\s*:|\{)"#)
+        let returnType = try NSRegularExpression(pattern: #"->\s*UIColor\??\s*\{"#)
+        let provider = try NSRegularExpression(pattern: #"\bUIColor\s*(?:\(\s*dynamicProvider\s*:|\{)"#)
+        let ext = try NSRegularExpression(pattern: #"\bextension\s+UIColor\s*\{"#)
+        var offenders: [String] = []
+        let files = FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil)
+        while let file = files?.nextObject() as? URL {
+            guard file.pathExtension == "swift" else { continue }
+            let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
+            for (index, rawLine) in lines.enumerated() {
+                let code = rawLine.components(separatedBy: "//")[0]
+                let range = NSRange(code.startIndex..., in: code)
+                guard provider.firstMatch(in: code, range: range) != nil,
+                      ext.firstMatch(in: code, range: range) == nil,
+                      returnType.firstMatch(in: code, range: range) == nil else { continue }
+                if decl.firstMatch(in: code, range: range) != nil,
+                   exprOnDecl.firstMatch(in: code, range: range) == nil { continue }
+                let next = index + 1 < lines.count ? lines[index + 1] : ""
+                if !code.contains("@Sendable") && !next.contains("@Sendable") {
+                    offenders.append("\(file.lastPathComponent):\(index + 1)")
+                }
+            }
+        }
+        #expect(offenders.isEmpty, "add @Sendable to dynamic UIColor providers: \(offenders.sorted().joined(separator: ", "))")
+    }
 }
 
 /// Stress round 1: a picked skin did not reach the More tab or the Settings root (they kept iOS's grouped grey).

@@ -12,7 +12,7 @@ nonisolated struct MacGlassCanvasTrait: UITraitDefinition {
     static let name = "hqMacGlassCanvas"
 }
 
-enum HQPalette {
+nonisolated enum HQPalette {
     // [desktoplook] Every colour reads the live theme (App/Theme): the Nous values below are the defaults the resolver
     // returns with no skin picked and the Desktop Look off (HermesKit/Theme/ThemeTokens.swift `base`), so nothing
     // changes for someone who never opens Settings > Theme. The providers are `@Sendable` and nonisolated: SwiftUI
@@ -734,19 +734,25 @@ private struct GroupedPageModifier: ViewModifier {
 }
 
 private struct HQInkSwitchStyle: ToggleStyle {
-    let color: Color
-    func makeBody(configuration: Configuration) -> some View {
-        Toggle(configuration)
-            .toggleStyle(.switch)
-            .tint(color)
+    let color: Color?
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        if let color {
+            Toggle(configuration)
+                .toggleStyle(.switch)
+                .tint(color)
+        } else {
+            Toggle(configuration)
+                .toggleStyle(.switch)
+        }
     }
 }
 
 extension View {
     /// [paper-ink] Switches when the skin's accent would wash out the white switch thumb: `Theme.inkSwitch` (other
-    /// controls keep the accent). Elsewhere unchanged.
-    @ViewBuilder func hqInkSwitches() -> some View {
-        if let ink = Theme.inkSwitch { self.toggleStyle(HQInkSwitchStyle(color: Color(uiColor: ink))) } else { self }
+    /// controls keep the accent). Always keeps one modifier type so switching between skins with and without
+    /// `inkSwitch` never changes a `List`'s structural identity.
+    func hqInkSwitches() -> some View {
+        toggleStyle(HQInkSwitchStyle(color: Theme.inkSwitch.map { Color(uiColor: $0) }))
     }
 }
 

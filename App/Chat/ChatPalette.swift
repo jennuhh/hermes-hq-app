@@ -12,12 +12,12 @@ nonisolated extension UIColor {
     }
 
     static func chatDynamic(light: UIColor, dark: UIColor) -> UIColor {
-        UIColor { traits in traits.userInterfaceStyle == .dark ? dark : light }
+        UIColor { @Sendable traits in traits.userInterfaceStyle == .dark ? dark : light }
     }
 
     /// [a11y] With Increase Contrast values (spec 3x-a11y §5.2, the same numbers as HQPalette).
     static func chatDynamic(light: UIColor, dark: UIColor, highLight: UIColor, highDark: UIColor) -> UIColor {
-        UIColor { traits in
+        UIColor { @Sendable traits in
             let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
             if traits.userInterfaceStyle == .dark { return high ? highDark : dark }
             return high ? highLight : light

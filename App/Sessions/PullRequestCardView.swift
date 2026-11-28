@@ -444,7 +444,7 @@ struct PullRequestGlyph: View {
     static func text(_ state: SessionPRStatus.State) -> UIColor {
         if let colour = cache[state] { return colour }
         let mark = SessionPRGlyph.color(state), ink = HQPalette.label, card = HQPalette.groupedCard
-        let colour = UIColor { traits in
+        let colour = UIColor { @Sendable traits in
             ThemeMath.readable(rgba(mark.resolvedColor(with: traits)), text: rgba(ink.resolvedColor(with: traits)),
                                on: rgba(card.resolvedColor(with: traits))).uiColor
         }

@@ -13,7 +13,7 @@ import UIKit
 /// The words' colours.
 enum TodoInk {
     /// Ready: a green that reads as text (iOS's own green is 2.2:1 on white).
-    static let ready = UIColor { traits in
+    nonisolated static let ready = UIColor { @Sendable traits in
         traits.userInterfaceStyle == .dark ? UIColor(red: 0.19, green: 0.82, blue: 0.35, alpha: 1)
             : UIColor(red: 0.11, green: 0.50, blue: 0.22, alpha: 1)
     }
