@@ -314,7 +314,7 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
                     line.interItemSpacing = .fixed(8)
                     let s = NSCollectionLayoutSection(group: line)
                     s.interGroupSpacing = 8
-                    s.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 20, bottom: Self.chipsFoot(BackdropCards.on(self)), trailing: 20)
+                    s.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: ListGutter.side, bottom: Self.chipsFoot(BackdropCards.on(self)), trailing: ListGutter.side)
                     BackdropCards.card(s, on: BackdropCards.on(self), keepWidth: true, join: .above, extraBottom: Self.chipsRoom)   // [backdrop-cards]
                     return ScrollBarLane.keep(s)
                 }
@@ -322,7 +322,7 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
                 let s = NSCollectionLayoutSection(group: group)
                 s.orthogonalScrollingBehavior = .continuous
                 s.interGroupSpacing = 8
-                s.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 20, bottom: Self.chipsFoot(BackdropCards.on(self)), trailing: 20)
+                s.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: ListGutter.side, bottom: Self.chipsFoot(BackdropCards.on(self)), trailing: ListGutter.side)
                 BackdropCards.card(s, on: BackdropCards.on(self), keepWidth: true, join: .above, extraBottom: Self.chipsRoom)   // [backdrop-cards]
                 return ScrollBarLane.keep(s)
             case .group:
@@ -333,7 +333,7 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
                 if Theme.isDesktop { config.showsSeparators = false }   // [desktoplook2] the outliner draws the box
                 config.itemSeparatorHandler = { _, separator in
                     var s = separator
-                    s.bottomSeparatorInsets = NSDirectionalEdgeInsets(top: 0, leading: 62, bottom: 0, trailing: 0)
+                    s.bottomSeparatorInsets = NSDirectionalEdgeInsets(top: 0, leading: KanbanRowView.textLeading, bottom: 0, trailing: 0)
                     return s
                 }
                 config.leadingSwipeActionsConfigurationProvider = { [weak self] path in self?.leadingSwipe(path) }
@@ -341,8 +341,8 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
                 // [soft-cards] On a card the group's line stands as far under the card's top as the last task over its foot.
                 if BackdropCards.on(self) { config.headerTopPadding = 4 }
                 let s = NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
-                s.contentInsets.leading = 20
-                s.contentInsets.trailing = 20
+                s.contentInsets.leading = ListGutter.side   // the chips and the rows' card share one edge
+                s.contentInsets.trailing = ListGutter.side
                 // [backdrop-cards] On Soft Cards the group's line and its rows are one soft card, in place of the
                 // board's own card, as far in as every page's (`BackdropCards.side`).
                 if BackdropCards.on(self) {
@@ -442,7 +442,7 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
         content.textProperties.color = HQPalette.label2
         content.directionalLayoutMargins.leading = 16
         if Theme.isDesktop {   // [desktoplook2] the desktop's label
-            // On the 20 pt gutter with the title, the chips and the task box (it sat 16 pt further in).
+            // On the list gutter with the title, the chips and the task box (it sat 16 pt further in).
             content.directionalLayoutMargins.leading = 0
             // A zero margin alone still took the header cell's own 16 pt (the content keeps the larger of the two).
             content.axesPreservingSuperviewLayoutMargins = []
@@ -610,8 +610,8 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
         button.translatesAutoresizingMaskIntoConstraints = false
         cell.contentView.addSubview(button)
         NSLayoutConstraint.activate([
-            button.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: 20),
-            button.trailingAnchor.constraint(lessThanOrEqualTo: cell.contentView.trailingAnchor, constant: -20),
+            button.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: ListGutter.side),
+            button.trailingAnchor.constraint(lessThanOrEqualTo: cell.contentView.trailingAnchor, constant: -ListGutter.side),
             button.topAnchor.constraint(equalTo: cell.contentView.topAnchor),
             button.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor),
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),

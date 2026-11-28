@@ -305,7 +305,7 @@ struct SessionsHeaderView: View {
                     if picked { scopePicture(projects: projects, side: side) } else { Text("All").lineLimit(1).fixedSize() }
                 }
             }
-            Image(systemName: "chevron.down").font(Font.hqSystem(size: HQFont.scaled(9), weight: .bold))
+            Image(systemName: "chevron.down").font(DeviceWord.isMac ? MacGlyph.accessoryFont(weight: .semibold) : Font.hqSystem(size: HQFont.scaled(9), weight: .bold))
                 .foregroundStyle(Color.hqLabel2)
                 .fixedSize()
                 .padding(.leading, MacPopUpInsets.chevronGap - 6)
@@ -1042,9 +1042,10 @@ extension SessionsHeaderModel {
 
 /// [mac-top] The Mac row's controls share one height, corner and type size (the switch, the menu, the counts).
 @MainActor enum SessionsMacControl {
-    static var height: CGFloat { HQFont.scaled(24) }
-    static let radius: CGFloat = 6
-    static var font: Font { Font.hq(.footnote).weight(.medium) }
+    /// Uses `MacForm.controlHeight` so the Sessions controls stay one height across Native and Desktop looks (no 13% drift).
+    static var height: CGFloat { MacForm.controlHeight }
+    static let radius: CGFloat = MacRadius.chip
+    static var font: Font { Font.hq(.subheadline).weight(.medium) }
 }
 
 struct SessionsPillsSwitch: View {

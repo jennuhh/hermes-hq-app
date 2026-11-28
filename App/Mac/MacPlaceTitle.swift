@@ -62,7 +62,7 @@ enum MacPlaceTitle {
     private static func lead(_ page: UIViewController, afterBack: Bool = false) {
         if let existing = objc_getAssociatedObject(page, &watchKey) as? LeadWatch {
             page.navigationItem.leftItemsSupplementBackButton = afterBack
-            existing.leading.constant = afterBack ? 2 : 10
+            existing.leading.constant = afterBack ? 2 : max(0, MacCanvas.pageLeading - 10)
             return
         }
         page.loadViewIfNeeded()
@@ -76,11 +76,11 @@ enum MacPlaceTitle {
         label.text = item.title ?? page.title
         label.accessibilityTraits = .header
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        // As far in as a tab's own title (Sessions, More): the bar starts its buttons 10 pt nearer the edge.
+        // Whole-page tools align to `MacCanvas.pageLeading` (20 pt); UIKit starts bar items ~10 pt from the edge.
         let box = UIView()
         label.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(label)
-        let leading = label.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: afterBack ? 2 : 10)
+        let leading = label.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: afterBack ? 2 : max(0, MacCanvas.pageLeading - 10))
         NSLayoutConstraint.activate([
             leading,
             label.trailingAnchor.constraint(equalTo: box.trailingAnchor),

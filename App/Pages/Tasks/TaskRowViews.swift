@@ -38,9 +38,16 @@ enum TodoInk {
     }
 }
 
-/// [mac-tools] The Mac table's column widths.
-enum TodoTable {
-    static let status: CGFloat = 190, details: CGFloat = 330, who: CGFloat = 180
+/// [mac-tools] The Mac table's column widths, following UI Scale as their words do.
+@MainActor enum TodoTable {
+    static var status: CGFloat { scaled(190) }
+    static var details: CGFloat { scaled(330) }
+    static var who: CGFloat { scaled(180) }
+    /// The name's least width: the details give way before it does.
+    static var name: CGFloat { scaled(260) }
+    static var face: CGFloat { scaled(24) }
+    static var rowHeight: CGFloat { scaled(42) }
+    private static func scaled(_ points: CGFloat) -> CGFloat { (points * MacGlyph.chromeScale).rounded() }
 }
 
 struct TodoRowModel: Hashable {
@@ -115,7 +122,7 @@ struct TodoRowView: View {
             lead
             named
                 .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: TodoTable.name, maxWidth: .infinity, alignment: .leading)
             if row.goalMark { goalMark(font: .subheadline) } else if let icon = row.listIcon { listMark(icon, font: .subheadline) }
             Text(row.line.lead ?? "")
                 .font(Font.hq(.subheadline).weight(DeviceWord.isMac ? .regular : .medium)).foregroundStyle(TodoInk.onList(row.line.tone))   // [type] Mac: its colour marks it, as Jobs' status
@@ -124,16 +131,16 @@ struct TodoRowView: View {
             Text(row.line.rest.joined(separator: " · "))
                 .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 .lineLimit(1)
-                // Up to its width, and no more than the name's share: at the table's narrowest the name keeps half.
+                // Up to its width, and no more than the name leaves: at the table's narrowest the name keeps its own.
                 .frame(minWidth: 0, maxWidth: TodoTable.details, alignment: .leading)
             HStack(spacing: 7) {
                 if let profile = row.face {
-                    HeadImage(raw: row.head, profile: profile, size: 18).frame(width: 18, height: 18)
+                    HeadImage(raw: row.head, profile: profile, size: TodoTable.face).frame(width: TodoTable.face, height: TodoTable.face)
                         .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + HQFont.preferred(.subheadline).capHeight / 2 }
                 } else {
                     // [Mac AAA 2026-11-16] The face's room kept: "You" starts where "You & Hermes" does, as a column's
                     // words do (it stood 25 pt left of them).
-                    Color.clear.frame(width: 18, height: 1)
+                    Color.clear.frame(width: TodoTable.face, height: 1)
                 }
                 Text(row.who).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(1)
             }
@@ -142,7 +149,7 @@ struct TodoRowView: View {
         }
         .padding(.vertical, 8)
         .padding(.horizontal, ListGutter.side)
-        .frame(minHeight: 42, alignment: .leading)
+        .frame(minHeight: TodoTable.rowHeight, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(row.title), \(row.line.text), \(row.who)\(row.listName.map { ", in \($0)" } ?? "")\(row.goalName.map { ", for \($0)" } ?? "")")
@@ -162,6 +169,17 @@ struct TodoRowView: View {
     /// still hears them (`spoken`). The name still wraps to two lines: cut to one in the narrow column it read
     /// "Reply to Ivy ab…".
     private var oneLine: Bool { DeviceWord.isMac && !large }
+
+    /// On the Mac the least height follows UI Scale, as the words in it do.
+    private static var listRowHeight: CGFloat {
+        let base: CGFloat = Theme.isDesktop ? 46 : 44
+        return DeviceWord.isMac ? (base * MacGlyph.chromeScale).rounded() : base
+    }
+
+    /// The list's and the goal's small marks: the Mac's accessory size (`.caption2` drew under 9 pt on its screen).
+    private func markFont(_ weight: Font.Weight) -> Font {
+        DeviceWord.isMac ? MacGlyph.accessoryFont(weight: weight) : Font.hq(.caption2).weight(weight)
+    }
 
     private var list: some View {
         let words = row.done ? nil : (row.words.said ?? row.words.note)
@@ -222,7 +240,7 @@ struct TodoRowView: View {
         .padding(.vertical, Theme.isDesktop ? 10 : 8)
         .padding(.leading, ListGutter.side)
         .padding(.trailing, ListGutter.side)
-        .frame(minHeight: Theme.isDesktop ? 46 : 44, alignment: .leading)
+        .frame(minHeight: Self.listRowHeight, alignment: .leading)
         .contentShape(Rectangle())
         .help(pointerWords)
         .accessibilityElement(children: .ignore)
@@ -280,7 +298,7 @@ struct TodoRowView: View {
     /// [task-lists] The list's icon, small and grey, centred on the words' x-height beside it.
     private func listMark(_ icon: String, font: UIFont.TextStyle) -> some View {
         Image(systemName: icon)
-            .font(Font.hq(.caption2).weight(.medium))
+            .font(markFont(.medium))
             .foregroundStyle(row.done ? Color.hqLabel3 : Color.hqLabel2)
             .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + HQFont.preferred(font).xHeight / 2 }
             .accessibilityHidden(true)
@@ -290,7 +308,7 @@ struct TodoRowView: View {
     /// [goals] The goal's mark, grey, centred on the words' x-height beside it, as the list's icon is.
     private func goalMark(font: UIFont.TextStyle) -> some View {
         Image(systemName: "smallcircle.filled.circle")
-            .font(Font.hq(.caption2).weight(.semibold))
+            .font(markFont(.semibold))
             .foregroundStyle(row.done ? Color.hqLabel3 : Color.hqLabel2)
             .accessibilityHidden(true)
             .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + HQFont.preferred(font).xHeight / 2 }
@@ -378,7 +396,7 @@ struct TodoGroupHeaderView: View {
                     } label: {
                         HStack(spacing: 3) {
                             Text("Reschedule")
-                            Image(systemName: "chevron.down").font(Font.hq(.caption2).weight(.semibold)).accessibilityHidden(true)
+                            Image(systemName: "chevron.down").font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : Font.hq(.caption2).weight(.semibold)).accessibilityHidden(true)
                         }
                         .padding(.top, 16).padding(.bottom, 6).padding(.leading, 12)
                         .contentShape(Rectangle())
@@ -612,7 +630,7 @@ struct TaskActiveFiltersBar: View {
             HStack(spacing: 5) {
                 Image(systemName: symbol).imageScale(.small).accessibilityHidden(true)
                 Text(title).lineLimit(1)
-                Image(systemName: "xmark").font(Font.hq(.caption2).weight(.semibold)).accessibilityHidden(true)
+                Image(systemName: "xmark").font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : Font.hq(.caption2).weight(.semibold)).accessibilityHidden(true)
             }
             .font(Font.hq(.footnote).weight(.medium))
             .foregroundStyle(Color.hqTintText)

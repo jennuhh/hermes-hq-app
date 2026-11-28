@@ -31,7 +31,7 @@ final class MacInspector: UIViewController {
     /// as the list's does (`RootSplitController`'s grip): from 340 to 640, kept across launches. In a window too small
     /// for the width it was dragged to, it takes what fits (never under 340: then it waits, as before).
     static let defaultWidth: CGFloat = 380
-    static let narrowest: CGFloat = 340
+    static let narrowest: CGFloat = 360
     static let widest: CGFloat = 640
     /// [preview-tab] The docked In-App Browser gets a wider default and drag range beside the chat.
     static let browserDefaultWidth: CGFloat = 540
@@ -311,61 +311,71 @@ final class MacInspector: UIViewController {
         taskTitle.accessibilityIdentifier = "mac.inspector.task-title"
         tabsRow.addArrangedSubview(taskTitle)
         // [threads] The thread's mark and title, and ✕ at the trailing end.
+        let subFont = HQFont.preferred(.subheadline)
         let mark = UIImageView(image: UIImage(systemName: "bubble.left.and.bubble.right",
-                                              withConfiguration: UIImage.SymbolConfiguration(textStyle: .subheadline, scale: .medium)))
+                                              withConfiguration: UIImage.SymbolConfiguration(font: subFont, scale: .medium)))
         mark.tintColor = HQPalette.label2
         mark.setContentHuggingPriority(.required, for: .horizontal)
-        threadTitle.font = HQFont.preferred(.subheadline).pagesWeight(.semibold)
+        threadTitle.font = subFont.pagesWeight(.semibold)
         threadTitle.textColor = HQPalette.label
         threadTitle.lineBreakMode = .byTruncatingTail
         threadTitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         threadTitle.accessibilityIdentifier = "mac.inspector.thread-title"
         var closeLook = UIButton.Configuration.plain()
-        closeLook.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote, scale: .medium))
+        closeLook.image = UIImage(systemName: "xmark", withConfiguration: MacGlyph.bar(weight: .medium))
         closeLook.baseForegroundColor = HQPalette.label2
-        closeLook.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 2)
+        closeLook.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
         let close = UIButton(configuration: closeLook, primaryAction: UIAction { [weak self] _ in self?.closeThread() })
         close.accessibilityLabel = "Close Thread"
         close.accessibilityIdentifier = "mac.inspector.thread-close"
         close.setContentHuggingPriority(.required, for: .horizontal)
+        close.widthAnchor.constraint(greaterThanOrEqualToConstant: MacCanvas.accessoryTargetSize).isActive = true
+        close.heightAnchor.constraint(greaterThanOrEqualToConstant: MacCanvas.accessoryTargetSize).isActive = true
         threadRow.axis = .horizontal
         threadRow.alignment = .center
-        threadRow.spacing = 6
+        threadRow.spacing = MacSpacing.sm
         threadRow.isHidden = true
         for part in [mark, threadTitle, close] { threadRow.addArrangedSubview(part) }
         tabsRow.addArrangedSubview(threadRow)
         // [preview-tab] Collaborative In-App Browser header: globe, title, Pop Out, and ✕.
         let globe = UIImageView(image: UIImage(systemName: "globe",
-                                               withConfiguration: UIImage.SymbolConfiguration(textStyle: .subheadline, scale: .medium)))
+                                               withConfiguration: UIImage.SymbolConfiguration(font: subFont, scale: .medium)))
         globe.tintColor = HQPalette.label2
         globe.setContentHuggingPriority(.required, for: .horizontal)
-        browserTitle.font = HQFont.preferred(.subheadline).pagesWeight(.semibold)
+        browserTitle.font = subFont.pagesWeight(.semibold)
         browserTitle.textColor = HQPalette.label
         browserTitle.lineBreakMode = .byTruncatingTail
         browserTitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         browserTitle.accessibilityIdentifier = "mac.inspector.browser-title"
         var popLook = UIButton.Configuration.plain()
-        popLook.image = UIImage(systemName: "arrow.up.right.square", withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote, scale: .medium))
+        popLook.image = UIImage(systemName: "arrow.up.right.square", withConfiguration: MacGlyph.bar(weight: .medium))
         popLook.baseForegroundColor = HQPalette.label2
-        popLook.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 4)
+        popLook.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
         let popOut = UIButton(configuration: popLook, primaryAction: UIAction { [weak self] _ in self?.popOutBrowser() })
         popOut.accessibilityLabel = "Open Browser in Separate Window"
         popOut.accessibilityIdentifier = "mac.inspector.browser-popout"
         popOut.toolTip = "Open in Separate Window"
         popOut.setContentHuggingPriority(.required, for: .horizontal)
+        popOut.widthAnchor.constraint(greaterThanOrEqualToConstant: MacCanvas.accessoryTargetSize).isActive = true
+        popOut.heightAnchor.constraint(greaterThanOrEqualToConstant: MacCanvas.accessoryTargetSize).isActive = true
         let closeBrowserBtn = UIButton(configuration: closeLook, primaryAction: UIAction { [weak self] _ in self?.closeBrowser() })
         closeBrowserBtn.accessibilityLabel = "Close In-App Browser"
         closeBrowserBtn.accessibilityIdentifier = "mac.inspector.browser-close"
         closeBrowserBtn.toolTip = "Close Browser"
         closeBrowserBtn.setContentHuggingPriority(.required, for: .horizontal)
+        closeBrowserBtn.widthAnchor.constraint(greaterThanOrEqualToConstant: MacCanvas.accessoryTargetSize).isActive = true
+        closeBrowserBtn.heightAnchor.constraint(greaterThanOrEqualToConstant: MacCanvas.accessoryTargetSize).isActive = true
         browserRow.axis = .horizontal
         browserRow.alignment = .center
-        browserRow.spacing = 6
+        browserRow.spacing = MacSpacing.xs
         browserRow.isHidden = true
         for part in [globe, browserTitle, popOut, closeBrowserBtn] { browserRow.addArrangedSubview(part) }
         tabsRow.addArrangedSubview(browserRow)
         empty.isHidden = true
         grip.addGestureRecognizer(MacGripPan(target: self, action: #selector(dragged(_:))))
+        let gripReset = UITapGestureRecognizer(target: self, action: #selector(resetWidth))
+        gripReset.numberOfTapsRequired = 2
+        grip.addGestureRecognizer(gripReset)
         grip.addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
         grip.accessibilityIdentifier = "mac.inspector.grip"
         band.isUserInteractionEnabled = false
@@ -426,17 +436,14 @@ final class MacInspector: UIViewController {
     }
 
     private lazy var holderTop = holder.topAnchor.constraint(equalTo: rule.bottomAnchor, constant: 8)
-    private lazy var segmentsHeight = tabs.heightAnchor.constraint(equalToConstant: 28)
-    /// [Mac AAA 2026-11-16] The segments follow UI Scale (View › Make Text Bigger) as the chat's bar beside them does:
-    /// their titles were sized once, when the panel was made (`DesktopSegments.macTitles`), and the control stayed 28 pt,
-    /// so at 150 % Info / Steps / Files / Helpers stayed at 100 %. Sized again on every theme change; never under 28 pt.
+    private lazy var segmentsHeight = tabs.heightAnchor.constraint(equalToConstant: 32)
+    /// Keep inspector segment titles above the Mac text floor (`16.5 app pt → 12.7 screen pt`) and segments at `32 pt`.
     private func sizeTabs() {
-        // With 5 tabs inside the narrow inspector (340 pt), cap the iOS-look segment font growth slightly so labels stay whole at 125–150 % UI Scale.
-        let chrome = min(ChatTitleView.macChrome, 1.12)
-        let font = HQFont.face(ofSize: (13 * chrome).rounded(), weight: .regular)
+        let chrome = min(ChatTitleView.macChrome, 1.15)
+        let font = HQFont.face(ofSize: max(HQFont.macSmallest, (16.5 * chrome).rounded()), weight: .regular)
         tabs.setTitleTextAttributes([.font: font, .foregroundColor: HQPalette.label], for: .normal)
         tabs.setTitleTextAttributes([.font: font, .foregroundColor: HQPalette.label], for: .selected)
-        segmentsHeight.constant = (28 * max(1, chrome)).rounded()
+        segmentsHeight.constant = (32 * max(1, chrome)).rounded()
     }
 
     /// The segments in the iOS look, the outlined strip in the Desktop Look (made the first time it's wanted).
@@ -489,13 +496,30 @@ final class MacInspector: UIViewController {
             MacWindow.cursor("resizeLeftRightCursor")
             onWidthChange?()
         default:
+            let moved = (pan as? MacGripPan)?.travel(in: view.superview).x ?? pan.translation(in: view.superview).x
+            let wider = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? moved : -moved
+            let asked = dragStart + wider
             dragging = false
             MacWindow.cursor("arrowCursor")
+            if pan.state == .ended, asked <= Self.narrowest - MacPaneDivider.collapseOvershoot {
+                if isShowingBrowser {
+                    closeBrowser()
+                } else {
+                    Self.isShown = false
+                    onShownChange?()
+                }
+                return
+            }
             // What the window had room for, not a wider ask it never showed.
             if view.bounds.width >= Self.narrowest {
                 if isShowingBrowser { Self.browserChosenWidth = view.bounds.width } else { Self.chosenWidth = view.bounds.width }
             }
         }
+    }
+
+    @objc private func resetWidth() {
+        if isShowingBrowser { Self.browserChosenWidth = Self.browserDefaultWidth } else { Self.chosenWidth = Self.defaultWidth }
+        onWidthChange?()
     }
 
     /// The Mac's left-right arrows over the edge, so it reads as something to drag.

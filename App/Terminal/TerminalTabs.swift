@@ -56,6 +56,8 @@ import UIKit
 /// The row of tabs over the screens, on the panel's dark grey. The tab in front is filled and carries ✕.
 final class TerminalTabStrip: UIView {
     static let height: CGFloat = 44
+    /// The row's room at its ends: the Mac's reading edge, 8 pt on the iPhone and iPad.
+    static var side: CGFloat { DeviceWord.isMac ? MacCanvas.readingLeading : 8 }
 
     var onSelect: ((Int) -> Void)?
     var onClose: ((Int) -> Void)?
@@ -96,8 +98,8 @@ final class TerminalTabStrip: UIView {
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            row.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 8),
-            row.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -8),
+            row.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: Self.side),
+            row.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -Self.side),
             row.centerYAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerYAnchor),
             rule.leadingAnchor.constraint(equalTo: leadingAnchor),
             rule.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -136,7 +138,7 @@ final class TerminalTabStrip: UIView {
         layoutIfNeeded()
         if row.arrangedSubviews.indices.contains(current) {
             let front = row.arrangedSubviews[current]
-            scroll.scrollRectToVisible(front.convert(front.bounds, to: scroll).insetBy(dx: -8, dy: 0), animated: false)
+            scroll.scrollRectToVisible(front.convert(front.bounds, to: scroll).insetBy(dx: -Self.side, dy: 0), animated: false)
         }
     }
 
@@ -182,7 +184,7 @@ final class TerminalTabStrip: UIView {
         box.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(button)
         var x = UIButton.Configuration.plain()
-        x.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: HQFont.scaled(10), weight: .bold))
+        x.image = UIImage(systemName: "xmark", withConfiguration: DeviceWord.isMac ? MacGlyph.close() : UIImage.SymbolConfiguration(pointSize: HQFont.scaled(10), weight: .bold))
         x.baseForegroundColor = UIColor(white: 1, alpha: 0.8)
         x.contentInsets = .zero
         let close = UIButton(configuration: x)
@@ -191,7 +193,7 @@ final class TerminalTabStrip: UIView {
         close.accessibilityIdentifier = "terminal.tab.close"
         close.addAction(UIAction { [weak self] _ in self?.onClose?(index) }, for: .primaryActionTriggered)
         box.addSubview(close)
-        let closeSide = DeviceWord.isMac ? HQFont.scaled(28).rounded() : 44
+        let closeSide = DeviceWord.isMac ? HQFont.scaled(MacCanvas.accessoryTargetSize).rounded() : 44
         NSLayoutConstraint.activate([
             button.leadingAnchor.constraint(equalTo: box.leadingAnchor),
             button.trailingAnchor.constraint(equalTo: box.trailingAnchor),

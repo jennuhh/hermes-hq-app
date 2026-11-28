@@ -7,22 +7,49 @@ import UIKit
 
 /// Pure layout and title rules for Tasks' Grouped Overview and Mac Sidebar (unit-tested in Tests/Pages/TasksNavigationTests).
 nonisolated enum TasksNavigationLayout {
-    /// Mac internal Tasks sidebar width in points.
-    static let sidebarWidth: CGFloat = 216
-    /// Minimum Tasks pane width on Mac to display the internal sidebar beside the list; narrower panes (such as when a
-    /// task detail pane opens beside Tasks) auto-collapse the sidebar into the nav bar's view switcher.
-    static let sidebarMinPaneWidth: CGFloat = 640
-    /// Minimum collection view width on Mac to render the multi-column table layout (`TodoTable`).
-    static let tableMinContentWidth: CGFloat = 760
+    /// Mac internal Tasks sidebar widths in points at 100 % UI Scale; every rule below takes the scale to apply.
+    static let defaultSidebarWidth: CGFloat = 260
+    static let minSidebarWidth: CGFloat = 220
+    static let maxSidebarWidth: CGFloat = 360
+    /// The least room the task list keeps beside the sidebar, at 100 % UI Scale.
+    static let minContentWidthBesideSidebar: CGFloat = 400
+    /// The sidebar's width until it is dragged.
+    static var sidebarWidth: CGFloat { defaultSidebarWidth }
+    /// Minimum Tasks pane width on Mac to display the internal sidebar beside the list (at its narrowest); narrower
+    /// panes (such as when a task detail pane opens beside Tasks) auto-collapse it into the nav bar's view switcher.
+    static var sidebarMinPaneWidth: CGFloat { minSidebarWidth + minContentWidthBesideSidebar }
+    /// Minimum collection view width on Mac to render the multi-column table layout (`TodoTable`), at 100 % UI Scale.
+    static let tableMinContentWidth: CGFloat = 900
     /// Maximum number of suggested tasks shown inline on the iPhone Grouped Overview before tapping "See all".
     static let overviewSuggestedLimit = 3
 
-    static func shouldShowMacSidebar(isMac: Bool, paneWidth: CGFloat, userCollapsed: Bool, hasList: Bool, needsAddOn: Bool) -> Bool {
-        isMac && hasList && !needsAddOn && !userCollapsed && paneWidth >= sidebarMinPaneWidth
+    /// `wanted` (points at 100 %) at `scale`, held between the narrowest and the widest the sidebar goes.
+    static func clampedSidebarWidth(_ wanted: CGFloat, scale: CGFloat = 1) -> CGFloat {
+        (min(max(wanted, minSidebarWidth), maxSidebarWidth) * scale).rounded()
     }
 
-    static func shouldUseMacTable(isMac: Bool, contentWidth: CGFloat) -> Bool {
-        isMac && contentWidth >= tableMinContentWidth
+    /// The width drawn in a pane `paneWidth` wide: the clamped one, narrowed (never under the minimum) so the list
+    /// keeps its least room.
+    static func fittedSidebarWidth(_ wanted: CGFloat, paneWidth: CGFloat, scale: CGFloat = 1) -> CGFloat {
+        let least = (minSidebarWidth * scale).rounded()
+        let room = paneWidth - (minContentWidthBesideSidebar * scale).rounded()
+        return max(least, min(clampedSidebarWidth(wanted, scale: scale), room.rounded(.down)))
+    }
+
+    /// A drag to `proposed` drawn points (unclamped) lets the sidebar go: `overshoot` or more under its minimum.
+    static func dragCollapsesSidebar(proposed: CGFloat, overshoot: CGFloat, scale: CGFloat = 1) -> Bool {
+        proposed <= (minSidebarWidth * scale).rounded() - overshoot
+    }
+
+    /// `sidebarWidth` is the drawn width (`fittedSidebarWidth`), already scaled.
+    static func shouldShowMacSidebar(isMac: Bool, paneWidth: CGFloat, sidebarWidth: CGFloat = defaultSidebarWidth, scale: CGFloat = 1,
+                                     userCollapsed: Bool, hasList: Bool, needsAddOn: Bool) -> Bool {
+        isMac && hasList && !needsAddOn && !userCollapsed
+            && paneWidth >= sidebarWidth + (minContentWidthBesideSidebar * scale).rounded()
+    }
+
+    static func shouldUseMacTable(isMac: Bool, contentWidth: CGFloat, scale: CGFloat = 1) -> Bool {
+        isMac && contentWidth >= (tableMinContentWidth * scale).rounded()
     }
 
     static func title(for view: TodoView, sections: [TodoUserSection]) -> String {
@@ -794,10 +821,7 @@ struct TasksSidebarView: View {
                         spoken: tile.spoken,
                         identifier: tile.identifier,
                         icon: {
-                            Image(systemName: tile.symbol)
-                                .font(Font.hq(.footnote).weight(.semibold))
-                                .foregroundStyle(model.picked == tile.view ? Color.hqOnTint : tile.tint)
-                                .frame(width: 18)
+                            rowIcon(tile.symbol, tile.tint)
                         },
                         action: { onPick(tile.view) }
                     )
@@ -814,10 +838,7 @@ struct TasksSidebarView: View {
                         spoken: list.spoken,
                         identifier: list.identifier,
                         icon: {
-                            Image(systemName: list.icon)
-                                .font(Font.hq(.footnote).weight(.medium))
-                                .foregroundStyle(isPicked ? Color.hqOnTint : (list.color?.ink ?? Color.hqLabel2))
-                                .frame(width: 18)
+                            rowIcon(list.icon, list.color?.ink ?? Color.hqLabel2)
                         },
                         action: { onPick(.list(list.id)) }
                     )
@@ -843,17 +864,16 @@ struct TasksSidebarView: View {
                         actions.newList()
                     } label: {
                         HStack(spacing: 8) {
-                            Image(systemName: "plus")
-                                .font(Font.hq(.caption).weight(.semibold))
-                                .frame(width: 18)
+                            rowIcon("plus", Color.hqTintText)
                             Text("New List")
-                                .font(Font.hq(.footnote).weight(.medium))
+                                .font(Font.hq(.body))
+                                .lineLimit(1)
                             Spacer(minLength: 0)
                         }
                         .foregroundStyle(Color.hqTintText)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity, minHeight: TasksSidebarMetrics.rowHeight, alignment: .leading)
+                        .contentShape(RoundedRectangle(cornerRadius: TasksSidebarMetrics.radius, style: .continuous))
                     }
                     .buttonStyle(TasksSidebarRowButtonStyle(picked: false))
                     .accessibilityIdentifier("tasks.view.new-list")
@@ -872,10 +892,7 @@ struct TasksSidebarView: View {
                             spoken: suggested.spoken,
                             identifier: suggested.identifier,
                             icon: {
-                                Image(systemName: "sparkle")
-                                    .font(Font.hq(.footnote).weight(.semibold))
-                                    .foregroundStyle(isPicked ? Color.hqOnTint : Color.hqOrange)
-                                    .frame(width: 18)
+                                rowIcon("sparkle", Color.hqOrange)
                             },
                             action: { onPick(.suggested) }
                         )
@@ -889,22 +906,19 @@ struct TasksSidebarView: View {
                             spoken: agents.botsSpoken,
                             identifier: agents.botsIdentifier,
                             icon: {
-                                Image(systemName: "person.2")
-                                    .font(Font.hq(.footnote).weight(.medium))
-                                    .foregroundStyle(isPicked ? Color.hqOnTint : Color.hqLabel2)
-                                    .frame(width: 18)
+                                rowIcon("person.2", Color.hqLabel2)
                             },
                             action: { onPick(.bots) }
                         )
                     }
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, MacCanvas.selectionInset)
             .padding(.vertical, 10)
         }
         .scrollIndicators(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(uiColor: HQPalette.groupedPage))
+        .background(Color(uiColor: HQPalette.paneGroupedPage))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Views")
         .accessibilityIdentifier("tasks.views")
@@ -912,13 +926,19 @@ struct TasksSidebarView: View {
 
     private func sectionHeading(_ title: String) -> some View {
         Text(title)
-            .font(Font.hq(.caption2).weight(.semibold))
-            .foregroundStyle(Color.hqLabel3)
-            .textCase(.uppercase)
-            .padding(.horizontal, 9)
+            .font(Font.hq(.subheadline).weight(.semibold))
+            .foregroundStyle(Color.hqLabel2)
+            .padding(.horizontal, 10)
             .padding(.top, 4)
-            .padding(.bottom, 3)
+            .padding(.bottom, 4)
             .accessibilityAddTraits(.isHeader)
+    }
+
+    private func rowIcon(_ symbol: String, _ ink: Color) -> some View {
+        Image(systemName: symbol)
+            .font(MacIcon.rowFont)
+            .foregroundStyle(ink)
+            .frame(width: MacIcon.rowColumn)
     }
 
     private func sidebarRow<Icon: View>(
@@ -937,21 +957,20 @@ struct TasksSidebarView: View {
             HStack(spacing: 8) {
                 icon().accessibilityHidden(true)
                 Text(title)
-                    .font(Font.hq(.footnote).weight(picked ? .semibold : .medium))
-                    .foregroundStyle(picked ? Color.hqOnTint : Color.hqLabel)
+                    .font(Font.hq(.body))
+                    .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
                 Spacer(minLength: 6)
                 if let count, count > 0 {
                     Text("\(count)")
-                        .font(Font.hq(.caption))
+                        .font(Font.hq(.subheadline))
                         .monospacedDigit()
-                        .foregroundStyle(picked ? Color.hqOnTint.opacity(0.9) : Color.hqLabel2)
+                        .foregroundStyle(Color.hqLabel2)
                 }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: TasksSidebarMetrics.rowHeight, alignment: .leading)
+            .contentShape(RoundedRectangle(cornerRadius: TasksSidebarMetrics.radius, style: .continuous))
         }
         .buttonStyle(TasksSidebarRowButtonStyle(picked: picked))
         .accessibilityLabel(spoken)
@@ -960,38 +979,75 @@ struct TasksSidebarView: View {
     }
 }
 
-private struct TasksSidebarRowButtonStyle: ButtonStyle {
-    var picked: Bool
-    @State private var hovered = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        configuration.label
-            .background {
-                if picked {
-                    shape.fill(Color.hqTint)
-                } else if configuration.isPressed {
-                    shape.fill(Color(uiColor: HQPalette.cellPressed))
-                } else if hovered {
-                    shape.fill(Color.hqFill3.opacity(0.65))
-                }
-            }
-            .onHover { hovered = $0 }
+/// The Tasks sidebar's row shape and marks: the main sidebar's row height, the lists' selection box and fills.
+@MainActor private enum TasksSidebarMetrics {
+    static var rowHeight: CGFloat { (MacCanvas.sidebarRowHeight * MacGlyph.chromeScale).rounded() }
+    static var radius: CGFloat {
+        #if targetEnvironment(macCatalyst)
+        return MacSelection.radius
+        #else
+        return 10
+        #endif
+    }
+    static var selected: Color {
+        #if targetEnvironment(macCatalyst)
+        return Color(uiColor: MacSelection.fill(selected: true, pressed: false, in: .list) ?? MacSelection.accent)
+        #else
+        return Color.hqTint.opacity(0.24)
+        #endif
     }
 }
 
-/// Hosts `TasksSidebarView` inside `TasksViewController` on Mac beside `collectionView`.
+private struct TasksSidebarRowButtonStyle: ButtonStyle {
+    var picked: Bool
+    @State private var focusTick = 0
+
+    func makeBody(configuration: Configuration) -> some View {
+        let _ = focusTick
+        let shape = RoundedRectangle(cornerRadius: TasksSidebarMetrics.radius, style: .continuous)
+        configuration.label
+            .background { if picked { shape.fill(TasksSidebarMetrics.selected) } }
+            // The lists' own hover and press fills (`MacHover.rowFill`, `rowPressFill`); the chosen row has its mark.
+            .hqPointerFill(shape, on: !picked)
+            #if targetEnvironment(macCatalyst)
+            .onReceive(NotificationCenter.default.publisher(for: MacSelection.focusDidChange)) { _ in
+                focusTick &+= 1
+            }
+            #endif
+    }
+}
+
+/// Hosts `TasksSidebarView` inside `TasksViewController` on Mac beside `collectionView`, with the divider that
+/// resizes it. Its width (points at 100 % UI Scale) and whether the person hid it are kept across launches.
 @MainActor
 final class TasksSidebarHost {
+    static let widthKey = "HQMacTasksSidebarWidth"
+    static let hiddenKey = "HQMacTasksSidebarHidden"
+
     let model = TasksSidebarModel()
     private let onPick: (TodoView) -> Void
     private let actions: TaskListActions
     private(set) var host: UIHostingController<TasksSidebarView>?
     private(set) var separator: UIView?
+    /// The width or the hidden state changed here (a drag, a double-click): lay the page out again (`animated` or not).
+    var onChange: ((_ animated: Bool) -> Void)?
+    /// A slide in or out is running: a layout pass in the middle of it leaves the pieces shown.
+    private var sliding = 0
+    private var dragStart: CGFloat = 0
+    private var drawnWidth: CGFloat = TasksNavigationLayout.defaultSidebarWidth
+
+    /// The width wanted, in points at 100 % UI Scale.
+    private(set) var wantedWidth: CGFloat
+    var hiddenByUser: Bool {
+        didSet { if hiddenByUser != oldValue { UserDefaults.standard.set(hiddenByUser, forKey: Self.hiddenKey) } }
+    }
 
     init(actions: TaskListActions, onPick: @escaping (TodoView) -> Void) {
         self.actions = actions
         self.onPick = onPick
+        let saved = (UserDefaults.standard.object(forKey: Self.widthKey) as? Double).map { CGFloat($0) }
+        wantedWidth = TasksNavigationLayout.clampedSidebarWidth(saved ?? TasksNavigationLayout.defaultSidebarWidth)
+        hiddenByUser = UserDefaults.standard.bool(forKey: Self.hiddenKey)
     }
 
     func install(in controller: UIViewController) {
@@ -1001,17 +1057,52 @@ final class TasksSidebarHost {
         controller.addChild(hosting)
         controller.view.addSubview(hosting.view)
         hosting.didMove(toParent: controller)
-        let line = UIView()
         #if targetEnvironment(macCatalyst)
-        line.backgroundColor = HQPalette.paneLine
+        let line = MacPaneDivider(side: .leadingPane)
+        line.onDragBegan = { [weak self] in
+            guard let self else { return }
+            self.dragStart = self.drawnWidth
+        }
+        line.onDragDelta = { [weak self] delta in self?.dragged(by: delta, ended: false) }
+        line.onDragEnded = { [weak self] delta in self?.dragged(by: delta, ended: true) }
+        line.onReset = { [weak self] in
+            guard let self else { return }
+            self.wantedWidth = TasksNavigationLayout.defaultSidebarWidth
+            UserDefaults.standard.removeObject(forKey: Self.widthKey)
+            self.onChange?(true)
+        }
         #else
+        let line = UIView()
         line.backgroundColor = HQPalette.separator
-        #endif
         line.isUserInteractionEnabled = false
+        #endif
         controller.view.addSubview(line)
         host = hosting
         separator = line
     }
+
+    #if targetEnvironment(macCatalyst)
+    private func dragged(by delta: CGFloat, ended: Bool) {
+        let scale = max(MacGlyph.chromeScale, 0.1)
+        let proposed = dragStart + delta
+        if ended, TasksNavigationLayout.dragCollapsesSidebar(proposed: proposed, overshoot: MacPaneDivider.collapseOvershoot, scale: scale) {
+            // Let go well past the minimum: the sidebar folds away, and comes back at the width the drag started from.
+            wantedWidth = TasksNavigationLayout.clampedSidebarWidth(dragStart / scale)
+            hiddenByUser = true
+            onChange?(true)
+            return
+        }
+        wantedWidth = min(max(proposed / scale, TasksNavigationLayout.minSidebarWidth), TasksNavigationLayout.maxSidebarWidth)
+        if ended {
+            // What is drawn (a narrow pane holds the edge short of the pointer) is what is kept.
+            onChange?(false)
+            wantedWidth = TasksNavigationLayout.clampedSidebarWidth(drawnWidth / scale)
+            UserDefaults.standard.set(Double(wantedWidth), forKey: Self.widthKey)
+        } else {
+            onChange?(false)
+        }
+    }
+    #endif
 
     func update(smart: [TasksSmartTileModel], lists: [TasksOverviewListModel], agents: TasksOverviewAgentsModel?,
                 picked: TodoView, editsLists: Bool) {
@@ -1022,14 +1113,42 @@ final class TasksSidebarHost {
         if model.editsLists != editsLists { model.editsLists = editsLists }
     }
 
-    func layout(in bounds: CGRect, visible: Bool, scale: CGFloat) {
+    /// Before an animated change: the pieces are on show (at their place off the leading edge when they were hidden).
+    func beginSlide() {
+        sliding += 1
+        host?.view.isHidden = false
+        separator?.isHidden = false
+    }
+
+    func endSlide(visible: Bool) {
+        sliding = max(0, sliding - 1)
+        guard sliding == 0 else { return }
+        host?.view.isHidden = !visible
+        separator?.isHidden = !visible
+    }
+
+    /// The sidebar on the leading edge (`visible`), or just off it.
+    func layout(in bounds: CGRect, width: CGFloat, visible: Bool, rtl: Bool, scale: CGFloat) {
         guard let view = host?.view, let separator else { return }
-        view.isHidden = !visible
-        separator.isHidden = !visible
-        guard visible else { return }
-        let width = TasksNavigationLayout.sidebarWidth
+        if sliding == 0 {
+            if view.isHidden == visible { view.isHidden = !visible }
+            if separator.isHidden == visible { separator.isHidden = !visible }
+        }
+        if visible { drawnWidth = width }
+        let leading: CGFloat = visible ? 0 : -width
+        let frame = CGRect(x: rtl ? bounds.width - width - leading : leading, y: 0, width: width, height: bounds.height)
+        if view.frame != frame { view.frame = frame }
+        let alpha: CGFloat = visible ? 1 : 0
+        if view.alpha != alpha { view.alpha = alpha }
+        if separator.alpha != alpha { separator.alpha = alpha }
+        let edge = rtl ? frame.minX : frame.maxX
+        #if targetEnvironment(macCatalyst)
+        // The divider draws its 1-pixel line 1 pt before the place it is given (its 10 pt strip, the line rounded down):
+        // given one more, the line fills the pixel left between the sidebar and the list.
         let pixel = 1 / max(scale, 1)
-        view.frame = CGRect(x: 0, y: 0, width: width, height: bounds.height)
-        separator.frame = CGRect(x: width, y: 0, width: pixel, height: bounds.height)
+        (separator as? MacPaneDivider)?.place(at: (rtl ? edge - pixel : edge) + 1, height: bounds.height)
+        #else
+        separator.frame = CGRect(x: edge, y: 0, width: 1 / max(scale, 1), height: bounds.height)
+        #endif
     }
 }

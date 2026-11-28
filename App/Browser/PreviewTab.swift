@@ -853,7 +853,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             tabStripStack.trailingAnchor.constraint(equalTo: tabStripScroll.contentLayoutGuide.trailingAnchor, constant: -8),
             tabStripStack.heightAnchor.constraint(equalTo: tabStripScroll.frameLayoutGuide.heightAnchor, constant: -8),
         ])
-        tabStripHeight = tabStripScroll.heightAnchor.constraint(equalToConstant: 34)
+        tabStripHeight = tabStripScroll.heightAnchor.constraint(equalToConstant: DeviceWord.isMac ? MacCanvas.accessoryTargetSize + 8 : 34)
         tabStripDivider.translatesAutoresizingMaskIntoConstraints = false
         tabStripDivider.backgroundColor = Self.chromeLine
         view.addSubview(tabStripScroll)
@@ -899,10 +899,11 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
         vaultButton.translatesAutoresizingMaskIntoConstraints = false
         var vaultConfig = UIButton.Configuration.plain()
-        vaultConfig.image = UIImage(systemName: "key.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .medium))
+        vaultConfig.image = UIImage(systemName: "key.fill", withConfiguration: Self.toolGlyph(.medium))
         vaultConfig.baseForegroundColor = HQPalette.label2
-        vaultConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
+        vaultConfig.contentInsets = DeviceWord.isMac ? .zero : NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
         vaultButton.configuration = vaultConfig
+        Self.macTarget(vaultButton)
         vaultButton.showsMenuAsPrimaryAction = true
         vaultButton.accessibilityLabel = "Saved Logins (1Password & Vault)"
         vaultButton.accessibilityIdentifier = "preview-tab.vault"
@@ -920,10 +921,11 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
         moreButton.translatesAutoresizingMaskIntoConstraints = false
         var moreConfig = UIButton.Configuration.plain()
-        moreConfig.image = UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
+        moreConfig.image = UIImage(systemName: "ellipsis", withConfiguration: Self.toolGlyph(.semibold))
         moreConfig.baseForegroundColor = HQPalette.label2
-        moreConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
+        moreConfig.contentInsets = DeviceWord.isMac ? .zero : NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
         moreButton.configuration = moreConfig
+        Self.macTarget(moreButton)
         moreButton.showsMenuAsPrimaryAction = true
         moreButton.accessibilityLabel = "Browser Actions"
         moreButton.accessibilityIdentifier = "preview-tab.more"
@@ -931,7 +933,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
         navStack.axis = .horizontal
         navStack.alignment = .center
-        navStack.spacing = 4
+        navStack.spacing = DeviceWord.isMac ? 1 : 4   // the Mac's buttons bring their room in their 32 pt boxes
         navStack.translatesAutoresizingMaskIntoConstraints = false
         for item in [backButton, forwardButton, reloadButton, addressField, vaultButton, askBotButton, watchChromeButton, moreButton] as [UIView] {
             navStack.addArrangedSubview(item)
@@ -947,13 +949,28 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         view.addSubview(navDivider)
     }
 
+    /// The browser bar's glyphs: the Mac's accessory size (13 pt drew 10 on its screen), 13 pt elsewhere.
+    private static func toolGlyph(_ weight: UIImage.SymbolWeight) -> UIImage.SymbolConfiguration {
+        DeviceWord.isMac ? MacGlyph.accessory(weight: weight) : UIImage.SymbolConfiguration(pointSize: 13, weight: weight)
+    }
+
+    /// On the Mac a small button is a whole `MacCanvas.accessoryTargetSize` box to click; nothing elsewhere.
+    private static func macTarget(_ button: UIButton) {
+        guard DeviceWord.isMac else { return }
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: MacCanvas.accessoryTargetSize),
+            button.heightAnchor.constraint(equalToConstant: MacCanvas.accessoryTargetSize),
+        ])
+    }
+
     private func configureToolbarButton(_ button: UIButton, symbol: String, label: String, id: String, action: @escaping () -> Void) {
         button.translatesAutoresizingMaskIntoConstraints = false
         var config = UIButton.Configuration.plain()
-        config.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .medium))
+        config.image = UIImage(systemName: symbol, withConfiguration: Self.toolGlyph(.medium))
         config.baseForegroundColor = HQPalette.label2
-        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
+        config.contentInsets = DeviceWord.isMac ? .zero : NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
         button.configuration = config
+        Self.macTarget(button)
         button.accessibilityLabel = label
         button.accessibilityIdentifier = id
         button.toolTip = label
@@ -1260,9 +1277,9 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
             let closeBtn = UIButton(type: .system)
             var xCfg = UIButton.Configuration.plain()
-            xCfg.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .bold))
+            xCfg.image = UIImage(systemName: "xmark", withConfiguration: DeviceWord.isMac ? MacGlyph.close() : UIImage.SymbolConfiguration(pointSize: 9, weight: .bold))
             xCfg.baseForegroundColor = HQPalette.label2
-            xCfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 3, bottom: 4, trailing: 6)
+            xCfg.contentInsets = DeviceWord.isMac ? .zero : NSDirectionalEdgeInsets(top: 4, leading: 3, bottom: 4, trailing: 6)
             closeBtn.configuration = xCfg
             closeBtn.translatesAutoresizingMaskIntoConstraints = false
             closeBtn.accessibilityLabel = "Close \(tab.displayTitle)"
@@ -1271,8 +1288,8 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             pill.addSubview(titleBtn)
             pill.addSubview(closeBtn)
             NSLayoutConstraint.activate([
-                pill.widthAnchor.constraint(lessThanOrEqualToConstant: 170),
-                pill.widthAnchor.constraint(greaterThanOrEqualToConstant: 76),
+                pill.widthAnchor.constraint(lessThanOrEqualToConstant: DeviceWord.isMac ? 190 : 170),
+                pill.widthAnchor.constraint(greaterThanOrEqualToConstant: DeviceWord.isMac ? 92 : 76),
                 titleBtn.leadingAnchor.constraint(equalTo: pill.leadingAnchor),
                 titleBtn.topAnchor.constraint(equalTo: pill.topAnchor),
                 titleBtn.bottomAnchor.constraint(equalTo: pill.bottomAnchor),
@@ -1280,15 +1297,17 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
                 closeBtn.trailingAnchor.constraint(equalTo: pill.trailingAnchor),
                 closeBtn.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
             ])
+            Self.macTarget(closeBtn)
             tabStripStack.addArrangedSubview(pill)
         }
 
         let plusBtn = UIButton(type: .system)
         var pCfg = UIButton.Configuration.plain()
-        pCfg.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+        pCfg.image = UIImage(systemName: "plus", withConfiguration: DeviceWord.isMac ? MacGlyph.accessory() : UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
         pCfg.baseForegroundColor = HQPalette.label2
-        pCfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
+        pCfg.contentInsets = DeviceWord.isMac ? .zero : NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         plusBtn.configuration = pCfg
+        Self.macTarget(plusBtn)
         plusBtn.accessibilityLabel = "New Tab"
         plusBtn.accessibilityIdentifier = "preview-tab.new-tab"
         plusBtn.toolTip = "New Tab"
@@ -1320,7 +1339,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         forwardButton.isEnabled = tab?.webView.canGoForward ?? false
         let reloadSymbol = loading ? "xmark" : "arrow.clockwise"
         reloadButton.configuration?.image = UIImage(systemName: reloadSymbol,
-                                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .medium))
+                                                    withConfiguration: Self.toolGlyph(.medium))
         reloadButton.isEnabled = url != nil
 
         askBotButton.isEnabled = url != nil

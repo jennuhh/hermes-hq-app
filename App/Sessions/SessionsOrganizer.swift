@@ -982,7 +982,9 @@ struct NewChatSheetView: View {
     var onBot: (_ bot: String) -> Void = { _ in }
 
     private var faceSize: CGFloat { Theme.isDesktop ? HQFont.scaled(20) : HQFont.scaled(24) }
-    private static let rowInsets = EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
+    /// A sheet card's row margin: the Mac's one list gutter; 16 pt on the iPhone and iPad, as its form rows.
+    fileprivate static var rowSide: CGFloat { DeviceWord.isMac ? ListGutter.side : 16 }
+    private static var rowInsets: EdgeInsets { EdgeInsets(top: 0, leading: rowSide, bottom: 0, trailing: rowSide) }
     /// The bot pills' room inside their card (owner 2026-11-22: 2pt left them pressed against the card's sides). The
     /// same 8 all round, so the pills sit centred with an even rim; on the phone it is the strip's content inset, so a
     /// scrolled pill still slides out under the card's edge.
@@ -1176,7 +1178,7 @@ struct NewChatAllProjectsView: View {
 
     private func row(_ entry: SessionProjectEntry) -> some View {
         NewChatProjectRow(title: entry.label, look: looks[entry.key] ?? ProjectLook(), last: NewChatLast.marks(stored: last, row: entry.key), lines: 2) { start(entry.key) }
-            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+            .listRowInsets(EdgeInsets(top: 0, leading: NewChatSheetView.rowSide, bottom: 0, trailing: NewChatSheetView.rowSide))
             .accessibilityIdentifier("new-chat-all-\(entry.label)")
     }
 
@@ -1191,7 +1193,7 @@ struct NewChatAllProjectsView: View {
                         .accessibilityIdentifier("new-chat-all-search")
                 }
                 .frame(height: HQFont.scaled(40))
-                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                .listRowInsets(EdgeInsets(top: 0, leading: NewChatSheetView.rowSide, bottom: 0, trailing: NewChatSheetView.rowSide))
             }
             .hqSheetRows()
             // [own-folder] Saved projects, then the folders Hermes found, each A to Z under its own heading.

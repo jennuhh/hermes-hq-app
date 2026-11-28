@@ -70,6 +70,87 @@ nonisolated enum MacInset {
     static var rowColumn: CGFloat { (rowSize * 1.45).rounded() }
 }
 
+/// Unified floating-canvas and gutter geometry for Mac Catalyst (Option A: 16 pt unified list rail).
+nonisolated enum MacCanvas {
+    /// Unified leading edge for list-pane titles and row content (`Bots`, `Sessions`, `Jobs`, `Tasks`).
+    static let leading: CGFloat = 16
+    /// Selection pill inset inside list panes (`leading - 8`).
+    static let selectionInset: CGFloat = 8
+    /// Whole-page tools leading edge (`Kanban` board, `Usage`, `Status`, `More`).
+    static let pageLeading: CGFloat = MacInset.side
+    /// Reading panes leading edge (`Chat`, `Inspector`, `Files`).
+    static let readingLeading: CGFloat = 16
+    /// Top safe-area inset inside `macCanvas` so navigation bars clear the 15 pt top corner arc.
+    static let topInset: CGFloat = 18
+    /// Continuous corner radius of `macCanvas`.
+    static let cornerRadius: CGFloat = 15
+    /// Standard chrome/toolbar button target size on Mac (36 app pt ≈ 27.7 screen pt).
+    static let chromeButtonSize: CGFloat = 36
+    /// Standard in-row / tab close / accessory hit area on Mac (32 app pt ≈ 24.6 screen pt).
+    static let accessoryTargetSize: CGFloat = 32
+    /// Standard sidebar row height on Mac (37 app pt ≈ 28.5 screen pt).
+    static let sidebarRowHeight: CGFloat = 37
+}
+
+/// Unified Mac spacing scale (app pts).
+nonisolated enum MacSpacing {
+    static let xs2: CGFloat = 2
+    static let xs: CGFloat = 4
+    static let sm: CGFloat = 6
+    static let md: CGFloat = 8
+    static let lg: CGFloat = 12
+    static let xl: CGFloat = 16
+    static let xl2: CGFloat = 20
+    static let xl3: CGFloat = 24
+    static let xl4: CGFloat = 32
+}
+
+/// Unified Mac corner-radius scale (app pts).
+nonisolated enum MacRadius {
+    static let chip: CGFloat = 6
+    static let control: CGFloat = 8
+    static let card: CGFloat = 12
+    static let canvas: CGFloat = 15
+    static let composer: CGFloat = 20
+}
+
+/// Unified Mac SF Symbol sizing that compensates for Catalyst's 0.77× scale and follows UI Scale.
+@MainActor enum MacGlyph {
+    /// UI Scale percent factor alone (matches `MacSidebar.chrome`), cross-platform safe.
+    static var chromeScale: CGFloat { CGFloat(ThemeTable.current.state.uiScalePercent) / 100 }
+    /// Leading icon in sidebar and list rows (~19.5 app pt → 15 screen pt).
+    static var rowSize: CGFloat { MacIcon.rowSize }
+    /// Title-bar, nav-bar, and pane-header symbols (18 app pt → 13.9 screen pt).
+    static var barSize: CGFloat { (18 * chromeScale).rounded() }
+    /// Chevrons, pins, locks, and secondary indicators (14.5 app pt → 11.2 screen pt).
+    static var accessorySize: CGFloat { (14.5 * chromeScale).rounded() }
+    /// Close `×` inside tabs and chips — floor (13 app pt → 10 screen pt).
+    static var closeSize: CGFloat { (13 * chromeScale).rounded() }
+
+    static func bar(weight: UIImage.SymbolWeight = .medium) -> UIImage.SymbolConfiguration {
+        UIImage.SymbolConfiguration(pointSize: barSize, weight: weight)
+    }
+    static func accessory(weight: UIImage.SymbolWeight = .semibold) -> UIImage.SymbolConfiguration {
+        UIImage.SymbolConfiguration(pointSize: accessorySize, weight: weight)
+    }
+    static func close(weight: UIImage.SymbolWeight = .bold) -> UIImage.SymbolConfiguration {
+        UIImage.SymbolConfiguration(pointSize: closeSize, weight: weight)
+    }
+
+    static func barFont(weight: Font.Weight = .medium) -> Font {
+        Font.system(size: barSize, weight: weight)
+    }
+    static func accessoryFont(weight: Font.Weight = .semibold) -> Font {
+        Font.system(size: accessorySize, weight: weight)
+    }
+    static func closeFont(weight: Font.Weight = .bold) -> Font {
+        Font.system(size: closeSize, weight: weight)
+    }
+    static func inlineFont(_ style: Font.TextStyle, weight: Font.Weight = .regular) -> Font {
+        Font.hq(style).weight(weight)
+    }
+}
+
 extension View {
     /// [mac] #9: an empty or error state that fills its space sits a little above the middle, the same on every page.
     /// Elsewhere: centred, as it was.

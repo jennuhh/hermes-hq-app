@@ -74,12 +74,12 @@ final class MacSidebarHeader: UIView {
         super.layoutSubviews()
         if !didAlignTrafficLights, window != nil, bounds.height > 0 { alignToTrafficLights() }
         let topH = MacGlassShell.topBarHeight
-        let midY = max(13, min(topH - 13, topH / 2 + centerYOffset))
-        let btnSize: CGFloat = 28
+        let btnSize = min(topH - 6, (MacCanvas.chromeButtonSize * MacSidebar.chrome).rounded())
+        let midY = max(btnSize / 2, min(topH - btnSize / 2, topH / 2 + centerYOffset))
         let inset = MacSidebar.inset
 
         let composeX = bounds.width - inset - btnSize
-        let searchX = composeX - 4 - btnSize
+        let searchX = composeX - MacSpacing.xs - btnSize
         composeButton.frame = CGRect(x: composeX, y: (midY - btnSize / 2).rounded(), width: btnSize, height: btnSize)
         searchButton.frame = CGRect(x: searchX, y: (midY - btnSize / 2).rounded(), width: btnSize, height: btnSize)
     }
@@ -87,6 +87,7 @@ final class MacSidebarHeader: UIView {
     func recolor() {
         searchButton.recolor()
         composeButton.recolor()
+        setNeedsLayout()
     }
 
     @objc private func handleDrag(_ pan: UIPanGestureRecognizer) {
@@ -134,7 +135,7 @@ private final class HeaderIconButton: UIControl {
 
         icon.isUserInteractionEnabled = false
         icon.contentMode = .center
-        icon.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13.5, weight: .medium))
+        icon.image = UIImage(systemName: symbol, withConfiguration: MacGlyph.bar(weight: .medium))
         addSubview(icon)
 
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover(_:))))
@@ -157,6 +158,7 @@ private final class HeaderIconButton: UIControl {
     }
 
     func recolor() {
+        icon.image = UIImage(systemName: symbolName, withConfiguration: MacGlyph.bar(weight: .medium))
         let dark = traitCollection.userInterfaceStyle == .dark
         icon.tintColor = isPointerOver ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.68 : 0.60)
         if isHighlighted {

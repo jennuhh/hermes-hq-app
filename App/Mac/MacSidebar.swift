@@ -1649,12 +1649,18 @@ final class MacSidebar: UIView {
             superview?.setNeedsLayout()
             superview?.layoutIfNeeded()
         default:
-            if pan.state == .ended, let width = Self.openDragWidth {
-                _ = width; Self.savedOpenWidth = Self.openWidth / max(Self.chrome, 0.01)   // as the window let it be
-                AppLog.note("mac", "sidebar width \(Int(Self.openWidth))")
-            }
+            let moved = ((pan as? MacGripPan)?.travel(in: self).x ?? pan.translation(in: self).x) * (effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1)
+            let asked = railDragStart + moved
             Self.openDragWidth = nil
             MacWindow.cursor("arrowCursor")
+            if pan.state == .ended, asked <= Self.narrowestOpen - MacPaneDivider.collapseOvershoot {
+                toggleCollapsed()
+                return
+            }
+            if pan.state == .ended {
+                Self.savedOpenWidth = Self.openWidth / max(Self.chrome, 0.01)   // as the window let it be
+                AppLog.note("mac", "sidebar width \(Int(Self.openWidth))")
+            }
             superview?.setNeedsLayout()
         }
     }

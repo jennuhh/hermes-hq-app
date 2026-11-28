@@ -56,7 +56,21 @@ import UIKit
     /// [mac] Stress test 2026-10-28 #58: the Filter's three hairlines one weight step heavier on the Mac
     /// (`DesktopBars.macThinStep`), so they read as heavy as the magnifier and compose beside them. `barGlyph` elsewhere.
     @MainActor static var filterGlyph: UIImage.SymbolConfiguration {
-        barGlyph.applying(UIImage.SymbolConfiguration(weight: DesktopBars.macThinStep(.medium)))
+        // On Mac use 17 pt × chromeScale with `.large` so Filter, Search, and Compose match standard bar items (Profile, +, ⋯) identically at 100% and scale cleanly with UI Scale.
+        let size = (17 * MacGlyph.chromeScale).rounded()
+        let base = DeviceWord.isMac ? UIImage.SymbolConfiguration(pointSize: size, weight: .medium, scale: .large) : barGlyph
+        return base.applying(UIImage.SymbolConfiguration(weight: DesktopBars.macThinStep(.medium)))
+    }
+
+    /// The Mac: magnifier, compose and Filter at `17 × chromeScale`, again when UI Scale changes. The Desktop Look sizes its
+    /// own bar glyphs (`DesktopBars`); nothing on the iPhone and iPad.
+    private func sizeMacGlyphs() {
+        guard DeviceWord.isMac, !Theme.isDesktop else { return }
+        let size = (17 * MacGlyph.chromeScale).rounded()
+        for item in [searchItem, composeItem] {
+            if let image = item?.image { item?.image = image.applyingSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: size)) }
+        }
+        filterButton?.setPreferredSymbolConfiguration(Self.filterGlyph, forImageIn: .normal)
     }
 
     init(host: UIViewController, configuration: Configuration) {
@@ -118,6 +132,12 @@ import UIKit
         guard let host else { return }
         host.definesPresentationContext = true          // an active search stays with its page across tab changes
         let items = [filterItem, searchItem, composeItem].compactMap { $0 }
+        if DeviceWord.isMac {
+            sizeMacGlyphs()
+            host.registerForTraitChanges([ThemeGenerationTrait.self]) { [weak self] (_: UIViewController, _: UITraitCollection) in
+                self?.sizeMacGlyphs()
+            }
+        }
         // UIKit lays trailing items out from the edge inward: reversed, they read Filter · Search · Compose.
         host.navigationItem.rightBarButtonItems = (host.navigationItem.rightBarButtonItems ?? []) + items.reversed()
         host.navigationItem.hidesSearchBarWhenScrolling = false

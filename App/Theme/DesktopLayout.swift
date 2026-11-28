@@ -7,14 +7,13 @@ import ObjectiveC
 import SwiftUI
 import UIKit
 
-/// [projects-tidy] A list's side margin: its rows, captions and headers start and end this far from the list's edges.
-/// Owner 2026-11-22 (the Mac's Sessions: "less padding to left and right"): 14 pt on the Mac, in both looks and on
-/// every list that shares the pane (Bots, Sessions, Jobs, Tasks), where the pane is a narrow column and a selection's
-/// box (8 pt in) still clears the words by 6; 20 pt on the iPhone and iPad.
+/// A list's side margin: its rows, captions and headers start and end this far from the list's edges.
+/// 16 pt on Mac (`MacCanvas.leading`, locking list titles and rows onto one clean rail with an 8 pt selection inset);
+/// 20 pt on iPhone and iPad.
 nonisolated enum ListGutter {
     static var side: CGFloat {
         #if targetEnvironment(macCatalyst)
-        return 14
+        return MacCanvas.leading
         #else
         return 20
         #endif

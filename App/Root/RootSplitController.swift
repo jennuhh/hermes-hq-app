@@ -25,9 +25,13 @@ final class RootSplitController: UIViewController {
     /// [mac] The list pane is wider on the Mac to start with (the Mac draws the app at 77 %, so the iPad's 375 pt was
     /// 289 pt on its screen), and the line between the panes drags it wider or narrower; the width is remembered.
     static let listWidthKey = "HQListPaneWidth"
+    static let listHiddenKey = "HQMacListHidden"
+    static let boardPanelWidthKey = "HQMacKanbanPanelWidth"
     private let grip = UIView()
     private var dragStart: CGFloat = 0
     private var dragWidth: CGFloat?
+    private var boardDragWidth: CGFloat?
+    private var draggingBoardPanel = false
     /// [mac] Stress test 2026-10-28 #63: below this window width (a laptop's ~1000 pt window is 1299 here) a 440 pt
     /// list left the chat the smallest share, so the list starts at the narrowest (320) there, and a drag in a window
     /// that narrow is kept apart from the wide one's (`narrowListWidthKey`).
@@ -153,6 +157,9 @@ final class RootSplitController: UIViewController {
         view.addSubview(macSidebar)
         view.addSubview(macWorkspaceBar)
         grip.addGestureRecognizer(MacGripPan(target: self, action: #selector(dragged(_:))))
+        let gripReset = UITapGestureRecognizer(target: self, action: #selector(resetPaneWidth))
+        gripReset.numberOfTapsRequired = 2
+        grip.addGestureRecognizer(gripReset)
         grip.addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
         macCanvas.addSubview(grip)
         #else
@@ -520,8 +527,9 @@ final class RootSplitController: UIViewController {
         let canvasBounds = CGRect(origin: .zero, size: shell.canvas.size)
         if macCanvas.frame != canvasBounds { macCanvas.frame = canvasBounds }
         macCanvasShadow.layer.shadowPath = UIBezierPath(roundedRect: canvasBounds, cornerRadius: MacGlassShell.canvasCornerRadius).cgPath
-        grip.frame = lineFrame.insetBy(dx: -4, dy: 0)
-        grip.isHidden = !double || folded || wide || boardPanel != nil   // the panel's width is the board's call, not the lists'
+        let halfGrip = MacPaneDivider.grabWidth / 2
+        grip.frame = CGRect(x: lineFrame.midX - halfGrip, y: lineFrame.minY, width: MacPaneDivider.grabWidth, height: lineFrame.height)
+        grip.isHidden = !double || folded || wide
         // [mac-layout] The inspector beside the chat inside the floating canvas card: off its trailing edge while hidden.
         let room = inspectorRoom
         let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
@@ -551,8 +559,7 @@ final class RootSplitController: UIViewController {
         let stripHeight = (detail.topViewController as? ChatViewController)?.visibleSessionStripHeight ?? 0
         let pixel = HQShape.pixel(traitCollection.displayScale)
         inspector.bandBottom = barBottom > 0 ? barBottom + (stripHeight > 0 ? max(0, stripHeight - pixel) : 0) : 0
-        // [mac-ten] Its tabs sit level with the bar's buttons. The bar is 54 pt tall on the Mac and its buttons stand
-        // in its top 44 pt (measured 2026-11-11: bar y 41, buttons y 41 to 85), so the middle is that row's, not the bar's.
+        // Keep inspector tabs optically centered with the navigation bar's top 44 pt button row inside `macCanvas`.
         let barFrame = bar.convert(bar.bounds, to: macCanvas)
         inspector.barMiddle = bar.isHidden || bar.window == nil ? 0 : max(0, barFrame.minY + min(barFrame.height, 44) / 2 - frame.minY)
     }
@@ -567,27 +574,65 @@ final class RootSplitController: UIViewController {
 
     #if targetEnvironment(macCatalyst)
     @objc private func dragged(_ pan: UIPanGestureRecognizer) {
+        let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
         switch pan.state {
         case .began:
-            dragStart = layout.sidebar
+            draggingBoardPanel = placedBoardPanel
+            dragStart = draggingBoardPanel ? detail.view.frame.width : layout.sidebar
         case .changed:
-            let moved = (pan as? MacGripPan)?.travel(in: macCanvas).x ?? pan.translation(in: macCanvas).x   // [rest-hands 2026-11-17]
-            dragWidth = dragStart + (view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -moved : moved)
+            let moved = (pan as? MacGripPan)?.travel(in: macCanvas).x ?? pan.translation(in: macCanvas).x
+            if draggingBoardPanel {
+                let delta = rtl ? moved : -moved
+                boardDragWidth = max(400, min(640, dragStart + delta))
+            } else {
+                dragWidth = dragStart + (rtl ? -moved : moved)
+            }
             MacWindow.cursor("resizeLeftRightCursor")
             view.setNeedsLayout()
             view.layoutIfNeeded()
         default:
-            dragWidth = nil
+            let moved = (pan as? MacGripPan)?.travel(in: macCanvas).x ?? pan.translation(in: macCanvas).x
+            let wasBoard = draggingBoardPanel
+            draggingBoardPanel = false
             MacWindow.cursor("arrowCursor")
-            let key = windowRect.width < Self.narrowWindow ? Self.narrowListWidthKey : Self.listWidthKey   // [mac] #63
-            if layout.isDouble { UserDefaults.standard.set(Double(layout.sidebar), forKey: key) }
+            if wasBoard {
+                let asked = dragStart + (rtl ? moved : -moved)
+                boardDragWidth = nil
+                if pan.state == .ended, asked <= 400 - MacPaneDivider.collapseOvershoot {
+                    closeDetail(animated: true)
+                    return
+                }
+                let finalWidth = max(400, min(640, detail.view.frame.width))
+                UserDefaults.standard.set(Double(finalWidth), forKey: Self.boardPanelWidthKey)
+                view.setNeedsLayout()
+            } else {
+                let asked = dragStart + (rtl ? -moved : moved)
+                dragWidth = nil
+                if pan.state == .ended, canToggleList, asked <= PaneLayout.narrowSidebar - MacPaneDivider.collapseOvershoot {
+                    setListHidden(true, animated: true)
+                    return
+                }
+                let key = windowRect.width < Self.narrowWindow ? Self.narrowListWidthKey : Self.listWidthKey   // [mac] #63
+                if layout.isDouble { UserDefaults.standard.set(Double(layout.sidebar), forKey: key) }
+            }
         }
+    }
+
+    @objc private func resetPaneWidth() {
+        if placedBoardPanel {
+            UserDefaults.standard.removeObject(forKey: Self.boardPanelWidthKey)
+        } else {
+            let key = windowRect.width < Self.narrowWindow ? Self.narrowListWidthKey : Self.listWidthKey
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+        view.setNeedsLayout()
+        HQMotion.animate(HQMotion.pane, options: [.curveEaseOut, .beginFromCurrentState], changes: { self.view.layoutIfNeeded() })
     }
 
     /// The Mac's left-right arrows over the line, so it reads as something to drag.
     @objc private func hovered(_ hover: UIHoverGestureRecognizer) {
         let over = hover.state == .began || hover.state == .changed
-        MacWindow.cursor(over || dragWidth != nil ? "resizeLeftRightCursor" : "arrowCursor")
+        MacWindow.cursor(over || dragWidth != nil || boardDragWidth != nil ? "resizeLeftRightCursor" : "arrowCursor")
     }
     #endif
 
@@ -761,30 +806,9 @@ final class RootSplitController: UIViewController {
     #if targetEnvironment(macCatalyst)
     // MARK: Hiding the list (Mac)
 
-    /// [preview-tab] Manual list collapse on Mac (chat bar `sidebar.leading` button, ⇧⌘L, or clicking the active
-    /// Sessions/Bots rail icon): lets the user hide the middle list column for extra room anytime, and also overrides
-    /// `browserTakesList` to peek at the list while the In-App Browser is open.
-    private(set) var macListHidden = false
-    private weak var macToggleHost: UIViewController?
-    private lazy var macListToggleButton: UIButton = {
-        var config = UIButton.Configuration.plain()
-        config.image = UIImage(systemName: "sidebar.leading")
-        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
-        config.imagePadding = 5
-        config.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 7, bottom: 5, trailing: 7)
-        config.cornerStyle = .capsule
-        let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
-            self?.toggleList()
-        })
-        button.accessibilityIdentifier = "pane.listToggle"
-        MacHover.button(button)
-        return button
-    }()
-    private lazy var macListToggle: UIBarButtonItem = {
-        let item = UIBarButtonItem(customView: macListToggleButton)
-        item.accessibilityIdentifier = "pane.listToggle"
-        return item
-    }()
+    /// Manual list collapse on Mac (workspace bar list toggle, ⇧⌘L, or clicking the active Sessions/Bots rail icon),
+    /// persisted across launches via `HQMacListHidden`.
+    private(set) var macListHidden: Bool = UserDefaults.standard.bool(forKey: RootSplitController.listHiddenKey)
 
     /// True when the active tab has a middle list column that can be collapsed or expanded beside the open detail pane.
     var canToggleList: Bool {
@@ -812,56 +836,17 @@ final class RootSplitController: UIViewController {
             // If the inspector only fits with the list folded, leave inspectorTakesList alone unless inspector is closed.
             if !MacInspector.isShown || !inspector.hasChat { inspectorTakesList = false }
         }
+        UserDefaults.standard.set(macListHidden, forKey: Self.listHiddenKey)
         AppLog.note("mac", hidden ? "list column collapsed beside chat" : "list column expanded beside chat")
         syncListToggle()
         guard isViewLoaded else { return }
         applyListFold(animated: animated)
     }
 
-    /// Puts the `sidebar.leading` toggle button at the leading end of the chat's navigation bar on Mac whenever the
-    /// active tab has a collapsible list column (Sessions, Bots with Bots-in-Sidebar off, Jobs, etc.).
+    /// Keeps the single list-column toggle in `macWorkspaceBar` synced (the duplicate chat-bar toggle has been removed).
     private func syncListToggle() {
-        let first = isDouble ? detail.viewControllers.first : nil
-        let host = (first is DetailPlaceholderViewController || !canToggleList) ? nil : first
-        if let old = macToggleHost, old !== host,
-           old.navigationItem.leftBarButtonItems?.contains(where: { $0 === macListToggle }) == true {
-            let rest = old.navigationItem.leftBarButtonItems?.filter { $0 !== macListToggle } ?? []
-            old.navigationItem.leftBarButtonItems = rest.isEmpty ? nil : rest
-        }
-        macToggleHost = host
-        if let host {
-            let items = host.navigationItem.leftBarButtonItems ?? []
-            if items.isEmpty {
-                host.navigationItem.leftBarButtonItem = macListToggle
-            } else if !items.contains(where: { $0 === macListToggle }),
-                      items.allSatisfy({ $0.accessibilityIdentifier == ChatViewController.backToBotChatID }) {
-                host.navigationItem.leftBarButtonItems = [macListToggle] + items
-            }
-        }
-        let collapsed = isListCollapsedForUser
-        let rawPlace = tabs.selectedViewController?.tabBarItem.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let place = rawPlace.isEmpty ? "List" : rawPlace
-        var config = macListToggleButton.configuration ?? .plain()
-        config.image = UIImage(systemName: "sidebar.leading")
-        if collapsed {
-            var attrs = AttributeContainer()
-            attrs.font = HQFont.preferred(.footnote).pagesWeight(.medium)
-            config.attributedTitle = AttributedString(place, attributes: attrs)
-            config.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 8, bottom: 5, trailing: 10)
-            config.baseForegroundColor = HQPalette.label
-            config.background.backgroundColor = HQPalette.label.withAlphaComponent(0.08)
-            config.background.cornerRadius = 7
-        } else {
-            config.attributedTitle = nil
-            config.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 7, bottom: 5, trailing: 7)
-            config.baseForegroundColor = HQPalette.label2
-            config.background.backgroundColor = .clear
-        }
-        macListToggleButton.configuration = config
-        macListToggleButton.sizeToFit()
-        macListToggleButton.accessibilityLabel = collapsed ? "Show \(place)" : "Hide \(place)"
-        macListToggleButton.toolTip = collapsed ? "Show \(place) (⇧⌘L)" : "Hide \(place) (⇧⌘L)"
-        macListToggle.accessibilityLabel = macListToggleButton.accessibilityLabel
+        guard isViewLoaded else { return }
+        macWorkspaceBar.sync()
     }
     #endif
 
@@ -993,8 +978,16 @@ final class RootSplitController: UIViewController {
         guard isDouble, !listFolded, !detailIsEmpty, detail.viewControllers.first is KanbanTaskHostController,
               let stack = tabs.selectedViewController as? UINavigationController,
               (stack.topViewController as? KanbanViewController)?.isBoard == true else { return nil }
+        #if targetEnvironment(macCatalyst)
+        let saved = UserDefaults.standard.double(forKey: Self.boardPanelWidthKey)
+        let preferred = boardDragWidth ?? (saved > 0 ? CGFloat(saved) : (panes * 0.34).rounded())
+        let maxAllowed = min(640, panes - 460)
+        guard maxAllowed >= 400 else { return nil }
+        return min(maxAllowed, max(400, preferred.rounded()))
+        #else
         let panel = min(520, max(400, (panes * 0.34).rounded()))
         return panes - panel >= 460 ? panel : nil
+        #endif
     }
     private var placedBoardPanel = false
 

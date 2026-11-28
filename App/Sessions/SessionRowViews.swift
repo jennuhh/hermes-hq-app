@@ -533,7 +533,7 @@ struct SessionRowView: View {
             let mark = HStack(spacing: 4) {
                 if ready {
                     Image(systemName: "checkmark.circle.fill")
-                        .hqSymbolFont(12, weight: .semibold, cap: 20)
+                        .hqSymbolFont(DeviceWord.isMac ? MacGlyph.accessorySize : 12, weight: .semibold, cap: DeviceWord.isMac ? 24 : 20)
                         .foregroundStyle(Color.hqGreen)
                     if let number = tags.shown.first?.number ?? pr.number {
                         Text(verbatim: "#\(number)")
@@ -543,7 +543,7 @@ struct SessionRowView: View {
                 } else if failing {
                     let failedCount = max(1, pr.checks?.failed ?? 1)
                     Image(systemName: "xmark.circle.fill")
-                        .hqSymbolFont(12, weight: .semibold, cap: 20)
+                        .hqSymbolFont(DeviceWord.isMac ? MacGlyph.accessorySize : 12, weight: .semibold, cap: DeviceWord.isMac ? 24 : 20)
                         .foregroundStyle(Color.hqRed)
                     let label = (tags.shown.first?.number ?? pr.number).map { "#\($0) · \(failedCount) failed" } ?? "\(failedCount) failed"
                     Text(verbatim: label)
@@ -573,6 +573,9 @@ struct SessionRowView: View {
         }
     }
 
+    /// The pin, the archive box and the muted bell: the Mac's accessory size (`.caption2` drew under 9 pt on its screen).
+    private static var markFont: Font { DeviceWord.isMac ? MacGlyph.accessoryFont(weight: .regular) : Font.hq(.caption2) }
+
     @ViewBuilder private var trailingText: some View {
         if busy {
             ProgressView().controlSize(.small).accessibilityLabel("Deleting")
@@ -589,20 +592,20 @@ struct SessionRowView: View {
                 // [sessions-layout] Pinned's own rows need no pin; [page-pinned-no-pin] nor a project page's Pinned pile.
                 if Self.drawsPin(pinned: session.pinned || session.projectPinned, compact: compact, fresh: fresh, pinnedPile: pinnedPile) {
                     Image(systemName: "pin.fill")
-                        .font(Font.hq(.caption2))
+                        .font(Self.markFont)
                         .foregroundStyle(Color.hqLabel3)
                         .accessibilityHidden(true)
                 }
                 if session.archived {
                     // Show › Archived lists these with the rest: the mark tells them apart.
                     Image(systemName: "archivebox.fill")
-                        .font(Font.hq(.caption2))
+                        .font(Self.markFont)
                         .foregroundStyle(Color.hqLabel3)
                         .accessibilityHidden(true)
                 }
                 if muted {
                     Image(systemName: "bell.slash.fill")         // UX study #248
-                        .font(Font.hq(.caption2))
+                        .font(Self.markFont)
                         .foregroundStyle(Color.hqLabel3)
                         .accessibilityHidden(true)
                 }
@@ -1176,7 +1179,8 @@ struct SessionDateHeaderView: View {
             HStack(spacing: 3) {
                 Text(seeAll.expanded ? "Show Less" : "See All \(seeAll.total)")
                 Image(systemName: seeAll.expanded ? "chevron.up" : "chevron.down")
-                    .font(Font.hq(.caption2).weight(.semibold)).imageScale(.small)
+                    .font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : Font.hq(.caption2).weight(.semibold))
+                    .imageScale(DeviceWord.isMac ? .medium : .small)
             }
             .font(Font.hq(desk ? .footnote : .subheadline).weight(.medium))
             .foregroundStyle(Color.hqTint)
@@ -1193,7 +1197,7 @@ struct SessionDateHeaderView: View {
         if order?.favorite == true {
             // [manual-order] A favorite project, kept on top: a small star after its name.
             Image(systemName: "star.fill")
-                .font(Font.hq(.caption2).weight(.semibold))
+                .font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : Font.hq(.caption2).weight(.semibold))
                 .foregroundStyle(Color.hqLabel3)
                 .accessibilityHidden(true)
         }

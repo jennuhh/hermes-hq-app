@@ -63,8 +63,13 @@ struct KanbanRowView: View {
     var row: KanbanRowModel
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    static let side: CGFloat = 16, faceGap: CGFloat = 14
+    /// Where the row's words start in its card: the hairline starts there too. On the Mac it follows the face as UI
+    /// Scale grows it; the iPhone and iPad keep their 62.
+    static var textLeading: CGFloat { side + (DeviceWord.isMac ? HQFont.scaled(32) : 32) + faceGap }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .top, spacing: Self.faceGap) {
             face.padding(.top, 1)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -90,7 +95,7 @@ struct KanbanRowView: View {
             }
         }
         .padding(.vertical, Theme.isDesktop ? 13 : 10)   // [compact] iOS look: 3 pt less a side (owner 2026-10-17)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Self.side)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(row.title). \(row.bits.map(\.text).joined(separator: ", "))")

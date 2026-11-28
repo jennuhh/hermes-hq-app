@@ -102,7 +102,7 @@ final class OtherAppsViewController: UIViewController, UICollectionViewDelegate 
                 if WorkingArc.ringHidesSeparator(indexPath, ringed: { self?.ringed($0) == true }) {
                     separator.bottomSeparatorVisibility = .hidden
                 }
-                separator.bottomSeparatorInsets = NSDirectionalEdgeInsets(top: 0, leading: 72, bottom: 0, trailing: ListGutter.side)
+                separator.bottomSeparatorInsets = NSDirectionalEdgeInsets(top: 0, leading: ListGutter.side + 40 + 12, bottom: 0, trailing: ListGutter.side)
                 return separator
             }
             let section = NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)

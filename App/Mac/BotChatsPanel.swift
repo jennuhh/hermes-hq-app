@@ -320,7 +320,7 @@ private final class BotChatCell: UITableViewCell {
         glyph.tintColor = HQPalette.label2
         switch row.kind {
         case .botChat: glyph.image = SessionStrip.robot(side: 15)
-        case .newChat: glyph.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium))
+        case .newChat: glyph.image = UIImage(systemName: "plus", withConfiguration: MacGlyph.accessory(weight: .medium))
         default: glyph.image = nil
         }
         tip.defaultToolTip = header || row.tip.isEmpty ? nil : row.tip

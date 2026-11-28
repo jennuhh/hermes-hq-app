@@ -507,8 +507,9 @@ struct MarketplaceView: View {
                 // them: on the title's edge, the Tools' one side inset.
                 // [mac] Trailing keeps the scroller's lane (`ScrollBarLane.listTrailing`) so the vertical scroll bar runs
                 // beside the segments, Featured carousel and cards rather than over them.
-                .padding(.leading, wide ? 24 : MacInset.side)
-                .padding(.trailing, (wide ? 24 : MacInset.side) + ScrollBarLane.listTrailing)
+                // One inset at every width on the Mac; a wide iPad keeps its 24.
+                .padding(.leading, wide ? Self.wideSide : MacInset.side)
+                .padding(.trailing, (wide ? Self.wideSide : MacInset.side) + ScrollBarLane.listTrailing)
                 .padding(.top, wide ? 20 : 10)
                 .padding(.bottom, 32)
             }
@@ -690,7 +691,7 @@ struct MarketplaceView: View {
 
     /// This week's pick large, with its picture whole, and the other picks down its right side.
     private func storeHero(_ picks: [PluginCatalogEntry]) -> some View {
-        let heroContentWidth = max(0, pageWidth - 264 - 48 - ScrollBarLane.listTrailing)
+        let heroContentWidth = max(0, pageWidth - 264 - 2 * Self.wideSide - ScrollBarLane.listTrailing)
         let sideWidth = min(400, max(280, (heroContentWidth * 0.42).rounded()))
         let stackSide = heroContentWidth < 760
         let pickH = Self.sidePickHeight
@@ -790,10 +791,11 @@ struct MarketplaceView: View {
     /// A shelf's picks in whole rows: four picks in three columns show three, not a fourth alone on its own row.
     private func wholeRows<T>(_ items: [T]) -> [T] {
         guard pageWidth >= Self.sideAt else { return items }
-        let columns = max(1, Int((pageWidth - 265 - 48 - ScrollBarLane.listTrailing + 12) / (350 + 12)))
+        let columns = max(1, Int((pageWidth - 265 - 2 * Self.wideSide - ScrollBarLane.listTrailing + 12) / (350 + 12)))
         return items.count > columns ? Array(items.prefix(items.count - items.count % columns)) : items
     }
 
+    private static var wideSide: CGFloat { DeviceWord.isMac ? MacInset.side : 24 }
     private static let gridColumns = [GridItem(.adaptive(minimum: 350), spacing: 12, alignment: .top)]
 
     /// A titled part of the grid page: its name (and See All), what it is (`about`), what it holds, a line under it.

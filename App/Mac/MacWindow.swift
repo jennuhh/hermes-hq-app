@@ -367,4 +367,100 @@ final class MacGripPan: UIPanGestureRecognizer {
         down = nil
     }
 }
+
+/// Shared resizable pane divider across Mac panes (main sidebar, list column, Tasks sidebar, inspector, Kanban panel):
+/// draws a 1-pixel `HQPalette.paneLine` centered in a 10 pt grab strip, switches to `resizeLeftRightCursor` on hover,
+/// reports RTL-aware width deltas during drag, supports double-click to reset to default width, and signals collapse
+/// when dragged past `collapseOvershoot` below the minimum width.
+@MainActor
+final class MacPaneDivider: UIView {
+    /// Whether the resizable pane sits on the leading side (dragging toward trailing grows it) or trailing side.
+    enum Side { case leadingPane, trailingPane }
+
+    static let grabWidth: CGFloat = 10
+    static let collapseOvershoot: CGFloat = 60
+
+    let side: Side
+    var showsLine = true { didSet { line.isHidden = !showsLine } }
+    var lineColor: UIColor = HQPalette.paneLine { didSet { line.backgroundColor = lineColor } }
+    var onDragBegan: (() -> Void)?
+    /// Signed width delta in points (+ widens the pane, - narrows it), already adjusted for `side` and RTL.
+    var onDragDelta: ((CGFloat) -> Void)?
+    var onDragEnded: ((CGFloat) -> Void)?
+    var onReset: (() -> Void)?
+
+    private let line = UIView()
+    private var dragging = false
+    private var hovering = false
+
+    init(side: Side = .leadingPane, showsLine: Bool = true) {
+        self.side = side
+        self.showsLine = showsLine
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        isOpaque = false
+        line.backgroundColor = lineColor
+        line.isHidden = !showsLine
+        line.isUserInteractionEnabled = false
+        addSubview(line)
+
+        let pan = MacGripPan(target: self, action: #selector(panned(_:)))
+        addGestureRecognizer(pan)
+
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped))
+        doubleTap.numberOfTapsRequired = 2
+        addGestureRecognizer(doubleTap)
+
+        let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
+        addGestureRecognizer(hover)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Positions this divider centered on `lineX` spanning `y ..< y + height`.
+    func place(at lineX: CGFloat, y: CGFloat = 0, height: CGFloat) {
+        let half = Self.grabWidth / 2
+        let target = CGRect(x: lineX - half, y: y, width: Self.grabWidth, height: height)
+        if frame != target { frame = target }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let pixel = HQShape.pixel(traitCollection.displayScale)
+        line.frame = CGRect(x: ((bounds.width - pixel) / 2).rounded(.down), y: 0, width: pixel, height: bounds.height)
+    }
+
+    private func signedDelta(for pan: UIPanGestureRecognizer) -> CGFloat {
+        let raw = (pan as? MacGripPan)?.travel(in: superview).x ?? pan.translation(in: superview).x
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let towardTrailing = rtl ? -raw : raw
+        return side == .leadingPane ? towardTrailing : -towardTrailing
+    }
+
+    @objc private func panned(_ pan: UIPanGestureRecognizer) {
+        switch pan.state {
+        case .began:
+            dragging = true
+            MacWindow.cursor("resizeLeftRightCursor")
+            onDragBegan?()
+        case .changed:
+            MacWindow.cursor("resizeLeftRightCursor")
+            onDragDelta?(signedDelta(for: pan))
+        default:
+            let delta = signedDelta(for: pan)
+            dragging = false
+            MacWindow.cursor(hovering ? "resizeLeftRightCursor" : "arrowCursor")
+            onDragEnded?(delta)
+        }
+    }
+
+    @objc private func doubleTapped() {
+        onReset?()
+    }
+
+    @objc private func hovered(_ g: UIHoverGestureRecognizer) {
+        hovering = g.state == .began || g.state == .changed
+        MacWindow.cursor(hovering || dragging ? "resizeLeftRightCursor" : "arrowCursor")
+    }
+}
 #endif

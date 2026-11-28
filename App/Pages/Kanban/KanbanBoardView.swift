@@ -132,7 +132,7 @@ struct KanbanBoardColumn: Equatable {
         count.font = HQFont.preferred(.subheadline)
         count.textColor = HQPalette.headCount()   // [Mac AAA 2026-11-16] one count ink (L17)
         count.adjustsFontForContentSizeCategory = true
-        lock.image = UIImage(systemName: "lock.fill", withConfiguration: UIImage.SymbolConfiguration(textStyle: .caption2))
+        lock.image = UIImage(systemName: "lock.fill", withConfiguration: DeviceWord.isMac ? MacGlyph.accessory(weight: .regular) : UIImage.SymbolConfiguration(textStyle: .caption2))
         lock.tintColor = HQPalette.label3
         lock.isHidden = !KanbanModel.isLocked(status)
         lock.accessibilityLabel = KanbanModel.lockedReason(status)

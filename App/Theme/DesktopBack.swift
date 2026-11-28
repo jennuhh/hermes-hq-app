@@ -232,7 +232,7 @@ import UIKit
         var config = UIButton.Configuration.plain()
         config.baseForegroundColor = HQPalette.label
         config.image = UIImage(systemName: "chevron.backward")
-        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(font: HQFont.preferred(.body), scale: .medium)
+        config.preferredSymbolConfigurationForImage = MacGlyph.bar(weight: .regular)
         config.imagePadding = 4
         config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 2, bottom: 4, trailing: 4)
         config.titleLineBreakMode = .byTruncatingTail
@@ -364,8 +364,8 @@ final class CountBackButton: UIButton {
         super.init(frame: .zero)
         var config = UIButton.Configuration.plain()
         config.image = UIImage(systemName: "chevron.backward")
-        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body, scale: .large)
-            .applying(UIImage.SymbolConfiguration(weight: .semibold))
+        config.preferredSymbolConfigurationForImage = DeviceWord.isMac ? MacGlyph.bar(weight: .semibold)
+            : UIImage.SymbolConfiguration(textStyle: .body, scale: .large).applying(UIImage.SymbolConfiguration(weight: .semibold))
         config.imagePadding = 6
         config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 9, bottom: 10, trailing: 9)   // the bar's 44 pt to tap
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in

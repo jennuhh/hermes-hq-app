@@ -202,7 +202,7 @@ struct ShowCompletedRowView: View {
     var body: some View {
         HStack(spacing: 6) {
             Text("Show \(count) Completed").font(Font.hq(.callout))
-            Image(systemName: "chevron.down").font(Font.hq(.footnote).weight(.semibold))
+            Image(systemName: "chevron.down").font(DeviceWord.isMac ? MacGlyph.accessoryFont() : Font.hq(.footnote).weight(.semibold))
             Spacer()
         }
         .foregroundStyle(Color.hqTint)
@@ -282,7 +282,7 @@ final class ScopeBarItem {
         let ink: UIColor = !isEnabled ? HQPalette.label3 : !DeviceWord.isMac || Theme.isDesktop ? HQPalette.label2 : HQPalette.label
         if compact {
             config.image = item.image
-            config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .subheadline)
+            config.preferredSymbolConfigurationForImage = DeviceWord.isMac ? MacGlyph.bar() : UIImage.SymbolConfiguration(textStyle: .subheadline)
         } else {
             config.attributedTitle = AttributedString(item.title ?? "", attributes: AttributeContainer([
                 .font: HQFont.preferred(.subheadline), .foregroundColor: ink,
@@ -293,7 +293,8 @@ final class ScopeBarItem {
             // (214) whatever the button's foreground and image colours said.
             config.image = config.image?.withTintColor(ink, renderingMode: .alwaysOriginal)
             #endif
-            config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .caption2, scale: .small)
+            config.preferredSymbolConfigurationForImage = DeviceWord.isMac ? MacGlyph.close(weight: .medium)
+                : UIImage.SymbolConfiguration(textStyle: .caption2, scale: .small)
             config.imagePlacement = .trailing
             config.imagePadding = 4
         }

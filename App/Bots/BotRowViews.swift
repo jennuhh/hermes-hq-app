@@ -194,13 +194,14 @@ extension View {
     }
 }
 
-/// The iOS bot row's geometry (owner 2026-10-16: a touch more compact; was 56 pt faces, 14 pt padding, 88 pt rows).
-enum BotRowMetrics {
-    static var face: CGFloat { Density.ios(50, 34) }
+/// The iOS/Native bot row's geometry; scales with UI Scale on Mac (`MacGlyph.chromeScale`) so faces and heights don't freeze while text grows.
+@MainActor enum BotRowMetrics {
+    private static var macFactor: CGFloat { DeviceWord.isMac ? MacGlyph.chromeScale : 1 }
+    static var face: CGFloat { (Density.ios(50, 34) * macFactor).rounded() }
     static var gap: CGFloat { Density.ios(12, 10) }
     static var leading: CGFloat { ListGutter.side }
     static var padV: CGFloat { Density.ios(10, 6) }
-    static var minHeight: CGFloat { Density.ios(74, 50) }
+    static var minHeight: CGFloat { (Density.ios(74, 50) * macFactor).rounded() }
     /// Where the separator starts: under the text.
     static var textLeading: CGFloat { leading + face + gap }
 }
@@ -214,8 +215,10 @@ struct BotRowView: View {
     /// Muted on this iPhone: a bell.slash beside the pin (parity §3).
     var muted = false
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .subheadline) private var previewLine: CGFloat = 20
-    @ScaledMetric(relativeTo: .footnote) private var glyph: CGFloat = 13
+    @ScaledMetric(relativeTo: .subheadline) private var rawPreviewLine: CGFloat = 20
+    @ScaledMetric(relativeTo: .footnote) private var rawGlyph: CGFloat = 13
+    private var previewLine: CGFloat { DeviceWord.isMac ? (rawPreviewLine * MacGlyph.chromeScale).rounded() : rawPreviewLine }
+    private var glyph: CGFloat { DeviceWord.isMac ? MacGlyph.accessorySize : rawGlyph }
 
     private var large: Bool { typeSize.isAccessibilitySize }
     /// The live mute, so VoiceOver reads a timed one's end ("Muted until 6:30 PM").

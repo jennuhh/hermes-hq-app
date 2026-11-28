@@ -463,15 +463,22 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
     /// 24 pt its fade still reached 3 pt into the faces). Desktop Look's bar is solid, with no fade to clear.
     /// The room above the list's first block: 40 pt clears the soft edge's fade; the hard edge stops on a straight line
     /// at the bar, so 16 pt is enough there (owner 2026-11-04: use the room the hard bar freed).
-    private static var openingGap: CGFloat { TopEdgeStyle.current == .hard ? 16 : 40 }
+    /// Room above the list's first block: on Mac `macCanvas` already gives `canvasTopInset` above the bar, so
+    /// `MacInset.top` (16 pt) avoids overly tall blank space; on iPhone/iPad keep 40 pt for the soft edge fade.
+    private static var openingGap: CGFloat {
+        if DeviceWord.isMac { return MacInset.top }
+        return TopEdgeStyle.current == .hard ? 16 : 40
+    }
 
     private func tileSection(_ environment: NSCollectionLayoutEnvironment, count: Int, first: Bool, joinBelow: Bool = false) -> NSCollectionLayoutSection {
         // [mac] The faces centre in the room left of the scroller's lane, as the rows stop short of it (`listSection`).
         let lane = BackdropCards.on(self) ? 0 : ScrollBarLane.listTrailing
         let width = environment.container.effectiveContentSize.width - lane
-        let side: CGFloat = 8, gap: CGFloat = 4
-        let tile = floor((width - 2 * side - 2 * gap) / 3)
-        let columns = max(1, min(3, count))
+        let side: CGFloat = DeviceWord.isMac ? ListGutter.side : 8
+        let gap: CGFloat = DeviceWord.isMac ? MacSpacing.md : 4
+        let maxColumns = DeviceWord.isMac ? max(3, Int(floor((width - 2 * side + gap) / 104))) : 3
+        let tile = floor((width - 2 * side - CGFloat(maxColumns - 1) * gap) / CGFloat(maxColumns))
+        let columns = max(1, min(maxColumns, count))
         let groupWidth = CGFloat(columns) * tile + CGFloat(columns - 1) * gap
         let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .absolute(tile), heightDimension: .estimated(124)))
         let group = NSCollectionLayoutGroup.horizontal(
@@ -480,7 +487,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
         group.interItemSpacing = .fixed(gap)
         let section = NSCollectionLayoutSection(group: group)
         section.interGroupSpacing = 12
-        let inset = max(0, (width - groupWidth) / 2)
+        let inset = max(side, (width - groupWidth) / 2)
         // [mac] Stress test 2026-10-28 round 7: on the Mac the Desktop Look's tiles started 4 pt under the bar (about 6–9
         // on the screen against the iOS look's ~30); there they open with the iOS look's room in both looks.
         let roomy = !Theme.isDesktop || DeviceWord.isMac

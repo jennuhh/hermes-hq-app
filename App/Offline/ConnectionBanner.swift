@@ -15,7 +15,7 @@ import UIKit
 
 @MainActor final class ConnectionBanner {
     static let maxWidth: CGFloat = 440
-    static let sideInset: CGFloat = 12
+    static var sideInset: CGFloat { DeviceWord.isMac ? MacCanvas.readingLeading : 12 }
     static let verticalPadding: CGFloat = 13
     static let fade: TimeInterval = 0.2
     /// How long one sentence stays before it leaves by itself.

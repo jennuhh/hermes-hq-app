@@ -29,14 +29,17 @@ final class MacWorkspaceBar: UIView {
     private weak var tabs: MainTabController?
 
     // Left controls: Back, Forward, and optional collapsible list toggle (only shown when a list column can fold).
-    private let backButton = BarIconButton(symbol: "chevron.left", pointSize: 13, weight: .semibold, label: "Back", tip: "Back (⌘[)")
-    private let forwardButton = BarIconButton(symbol: "chevron.right", pointSize: 13, weight: .semibold, label: "Forward", tip: "Forward (⌘])")
-    private let listToggleButton = BarIconButton(symbol: "sidebar.leading", pointSize: 14, weight: .regular, label: "Hide List", tip: "Hide List (⇧⌘L)")
+    private let backButton = BarIconButton(symbol: "chevron.left", weight: .semibold, label: "Back", tip: "Back (⌘[)")
+    private let forwardButton = BarIconButton(symbol: "chevron.right", weight: .semibold, label: "Forward", tip: "Forward (⌘])")
+    private let listToggleButton = BarIconButton(
+        symbol: UIImage(systemName: "rectangle.leadingthird.inset.filled") != nil ? "rectangle.leadingthird.inset.filled" : "sidebar.leading",
+        weight: .medium, label: "Hide List", tip: "Hide List (⇧⌘L)"
+    )
 
     /// [rail-top-bar] Owner 2026-11-28: "we also can probably not have the search and new message next to each other
     /// like this bc now we have more room on the top". While the sidebar is folded to its rail, Search is here, first
     /// in the bar (New Chat is the bar's own + at its far end); open, the sidebar's header has both.
-    private let searchButton = BarIconButton(symbol: "magnifyingglass", pointSize: 13.5, weight: .medium, label: "Search", tip: "Search or jump to… (⌘K)")
+    private let searchButton = BarIconButton(symbol: "magnifyingglass", weight: .medium, label: "Search", tip: "Search or jump to… (⌘K)")
 
     // Center scrollable workspace tab strip
     private let scroll = UIScrollView()
@@ -49,7 +52,7 @@ final class MacWorkspaceBar: UIView {
     private var shownItems: [TabItem] = []
 
     // Trailing + button
-    private let addButton = BarIconButton(symbol: "plus", pointSize: 14.5, weight: .medium, label: "New Chat", tip: "New Chat (⌘N)")
+    private let addButton = BarIconButton(symbol: "plus", weight: .medium, label: "New Chat", tip: "New Chat (⌘N)")
 
     // History state
     private var history: [Destination] = []
@@ -158,36 +161,38 @@ final class MacWorkspaceBar: UIView {
         super.layoutSubviews()
         if !didAlignTrafficLights, window != nil, bounds.height > 0 { alignToTrafficLights() }
         let h = bounds.height
-        let midY = max(13, min(h - 13, h / 2 + centerYOffset))
-        let btnSize: CGFloat = 28
+        let chrome = MacSidebar.chrome
+        let btnSize = min(h - 6, (MacCanvas.chromeButtonSize * chrome).rounded())
+        let midY = max(btnSize / 2, min(h - btnSize / 2, h / 2 + centerYOffset))
 
-        var x: CGFloat = 4
+        var x: CGFloat = MacSpacing.md
         // [rail-top-bar] Search leads the bar while the sidebar is its rail (the open sidebar's header holds it).
         searchButton.isHidden = !MacSidebar.isCollapsed
         if searchButton.isHidden {
             searchButton.frame = .zero
         } else {
             searchButton.frame = CGRect(x: x, y: (midY - btnSize / 2).rounded(), width: btnSize, height: btnSize)
-            x += btnSize + 8
+            x += btnSize + MacSpacing.md
         }
         backButton.frame = CGRect(x: x, y: (midY - btnSize / 2).rounded(), width: btnSize, height: btnSize)
-        x += btnSize + 2
+        x += btnSize + MacSpacing.xs2
         forwardButton.frame = CGRect(x: x, y: (midY - btnSize / 2).rounded(), width: btnSize, height: btnSize)
-        x += btnSize + 8
+        x += btnSize + MacSpacing.md
 
         if !listToggleButton.isHidden {
             listToggleButton.frame = CGRect(x: x, y: (midY - btnSize / 2).rounded(), width: btnSize, height: btnSize)
-            x += btnSize + 8
+            x += btnSize + MacSpacing.md
         } else {
             listToggleButton.frame = .zero
         }
 
-        let trailingPad: CGFloat = 4
+        let trailingPad: CGFloat = MacSpacing.md
         let addFrame = CGRect(x: bounds.width - trailingPad - btnSize, y: (midY - btnSize / 2).rounded(), width: btnSize, height: btnSize)
         addButton.frame = addFrame
 
-        let scrollWidth = max(0, addFrame.minX - 8 - x)
-        scrollHost.frame = CGRect(x: x, y: (midY - 16).rounded(), width: scrollWidth, height: 32)
+        let stripHeight = min(h - 4, max(36, (34 * chrome).rounded() + 4))
+        let scrollWidth = max(0, addFrame.minX - MacSpacing.md - x)
+        scrollHost.frame = CGRect(x: x, y: (midY - stripHeight / 2).rounded(), width: scrollWidth, height: stripHeight)
         scroll.frame = scrollHost.bounds
         scroll.layoutIfNeeded()   // the strip's width (the content size) before the fade reads it
         updateScrollFade()
@@ -685,6 +690,7 @@ final class MacWorkspaceBar: UIView {
         listToggleButton.recolor()
         addButton.recolor()
         tabViews.forEach { $0.recolor() }
+        setNeedsLayout()
     }
 }
 
@@ -711,13 +717,11 @@ private final class BarIconButton: UIControl {
     private let pill = UIView()
     private var hovered = false
     private var symbolName: String
-    private var pointSize: CGFloat
     private var weight: UIImage.SymbolWeight
     var isSelectedState = false { didSet { if isSelectedState != oldValue { recolor() } } }
 
-    init(symbol: String, pointSize: CGFloat, weight: UIImage.SymbolWeight, label: String, tip: String) {
+    init(symbol: String, weight: UIImage.SymbolWeight, label: String, tip: String) {
         self.symbolName = symbol
-        self.pointSize = pointSize
         self.weight = weight
         super.init(frame: .zero)
         isAccessibilityElement = true
@@ -728,7 +732,7 @@ private final class BarIconButton: UIControl {
         MacHover.drawsOwnHover(self)
 
         pill.isUserInteractionEnabled = false
-        pill.layer.cornerRadius = 8
+        pill.layer.cornerRadius = MacRadius.control
         pill.layer.cornerCurve = .continuous
         addSubview(pill)
 
@@ -743,16 +747,15 @@ private final class BarIconButton: UIControl {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func setSymbol(_ name: String, pointSize: CGFloat, weight: UIImage.SymbolWeight) {
-        guard name != symbolName || pointSize != self.pointSize || weight != self.weight else { return }
+    func setSymbol(_ name: String, weight: UIImage.SymbolWeight) {
+        guard name != symbolName || weight != self.weight else { return }
         symbolName = name
-        self.pointSize = pointSize
         self.weight = weight
         applySymbol()
     }
 
     private func applySymbol() {
-        iconView.image = UIImage(systemName: symbolName, withConfiguration: UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight))
+        iconView.image = UIImage(systemName: symbolName, withConfiguration: MacGlyph.bar(weight: weight))
     }
 
     override func layoutSubviews() {
@@ -769,6 +772,7 @@ private final class BarIconButton: UIControl {
     }
 
     func recolor() {
+        applySymbol()
         let dark = traitCollection.userInterfaceStyle == .dark
         iconView.tintColor = (hovered || isSelectedState) ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.68 : 0.58)
         if isHighlighted {
@@ -832,11 +836,13 @@ private final class WorkspaceTabButton: UIControl {
         spinner.widthAnchor.constraint(equalToConstant: 14).isActive = true
         spinner.heightAnchor.constraint(equalToConstant: 14).isActive = true
 
+        let chrome = MacSidebar.chrome
+        let iconSide = (20 * chrome).rounded()
         iconView.contentMode = .center
-        iconView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 12.5, weight: .regular)
+        iconView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: (16 * chrome).rounded(), weight: .regular)
         iconView.translatesAutoresizingMaskIntoConstraints = false
-        iconView.widthAnchor.constraint(equalToConstant: 15).isActive = true
-        iconView.heightAnchor.constraint(equalToConstant: 15).isActive = true
+        iconView.widthAnchor.constraint(equalToConstant: iconSide).isActive = true
+        iconView.heightAnchor.constraint(equalToConstant: iconSide).isActive = true
 
         titleLabel.text = item.title
         titleLabel.lineBreakMode = .byTruncatingTail
@@ -859,7 +865,7 @@ private final class WorkspaceTabButton: UIControl {
         stack.addArrangedSubview(titleLabel)
 
         var closeConfig = UIButton.Configuration.plain()
-        closeConfig.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .bold))
+        closeConfig.image = UIImage(systemName: "xmark", withConfiguration: MacGlyph.close())
         closeConfig.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4)
         closeButton.configuration = closeConfig
         closeButton.translatesAutoresizingMaskIntoConstraints = false
@@ -870,12 +876,14 @@ private final class WorkspaceTabButton: UIControl {
         MacTitleBarClick.markInteractive(closeButton)
         addSubview(closeButton)
 
-        let trailingPad: CGFloat = item.closable ? 22 : 12
-        let maxW: CGFloat = item.closable ? 204 : 148
+        let trailingPad: CGFloat = item.closable ? 30 : 12
+        let maxW: CGFloat = ((item.closable ? 224 : 164) * chrome).rounded()
+        let minW: CGFloat = (96 * chrome).rounded()
+        let tabH: CGFloat = min(MacGlassShell.topBarHeight - 8, (34 * chrome).rounded())
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 28),
+            heightAnchor.constraint(equalToConstant: tabH),
             widthAnchor.constraint(lessThanOrEqualToConstant: maxW),
-            widthAnchor.constraint(greaterThanOrEqualToConstant: 82),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: minW),
             bg.topAnchor.constraint(equalTo: topAnchor),
             bg.bottomAnchor.constraint(equalTo: bottomAnchor),
             bg.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -883,10 +891,10 @@ private final class WorkspaceTabButton: UIControl {
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 11),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -trailingPad),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
             closeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: 18),
-            closeButton.heightAnchor.constraint(equalToConstant: 18),
+            closeButton.widthAnchor.constraint(equalToConstant: MacCanvas.accessoryTargetSize),
+            closeButton.heightAnchor.constraint(equalToConstant: MacCanvas.accessoryTargetSize),
         ])
 
         addAction(UIAction { [weak self] _ in self?.onSelect?() }, for: .touchUpInside)
@@ -913,7 +921,8 @@ private final class WorkspaceTabButton: UIControl {
     func recolor() {
         let dark = traitCollection.userInterfaceStyle == .dark
         let active = item.isActive
-        titleLabel.font = MacSidebar.font(15, weight: active ? .medium : .regular)
+        titleLabel.font = MacSidebar.font(17, weight: active ? .medium : .regular)
+        closeButton.configuration?.image = UIImage(systemName: "xmark", withConfiguration: MacGlyph.close())
         titleLabel.textColor = active ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.68 : 0.62)
         iconView.tintColor = active ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.60 : 0.52)
         spinner.color = active ? HQPalette.tint : HQPalette.label2

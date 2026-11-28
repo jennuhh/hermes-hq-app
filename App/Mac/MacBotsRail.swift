@@ -698,7 +698,7 @@ final class MacSidebarHeading: UIControl {
         label.font = MacSidebar.font(MacSidebar.sized(13.5, MacSidebar.scheme.heading), weight: .semibold)
         // One drawing, turned: down while the group is open, to the side folded (`showFold` turns it in a click).
         chevron.image = UIImage(systemName: "chevron.down",
-                                withConfiguration: UIImage.SymbolConfiguration(pointSize: 10 * MacSidebar.chrome, weight: .semibold))
+                                withConfiguration: MacGlyph.close(weight: .semibold))
         tint()
         showFold(animated: false)
         accessibilityLabel = title

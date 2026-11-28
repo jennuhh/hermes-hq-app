@@ -573,7 +573,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
                     // Photos-style edge-to-edge grid.
                     // [soft-cards] On a card the 4 pt under the pictures is the card's own (below), and the next card one
                     // gap on, as every card (it stood 14 pt off).
-                    s.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 19, bottom: BackdropCards.on(self) ? 0 : 4, trailing: 19)
+                    s.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: Self.gridInset - 1, bottom: BackdropCards.on(self) ? 0 : 4, trailing: Self.gridInset - 1)
                     let header = NSCollectionLayoutBoundarySupplementaryItem(
                         layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(36)),
                         elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)
@@ -594,7 +594,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
                 config.itemSeparatorHandler = { [weak self] path, separator in
                     var s = separator
                     s.topSeparatorVisibility = .hidden
-                    s.bottomSeparatorInsets = NSDirectionalEdgeInsets(top: 0, leading: 76, bottom: 0, trailing: 20)   // as Bots and Jobs
+                    s.bottomSeparatorInsets = NSDirectionalEdgeInsets(top: 0, leading: Self.separatorLeading, bottom: 0, trailing: Self.gridInset)   // as Bots and Jobs
                     // [soft-cards] No rule under a card's last row.
                     if let self, BackdropCards.on(self), path.item == self.collectionView.numberOfItems(inSection: path.section) - 1 {
                         s.bottomSeparatorVisibility = .hidden
@@ -607,7 +607,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
                         var s = separator
                         s.topSeparatorVisibility = .hidden
                         if path.item == 0 { s.bottomSeparatorVisibility = .hidden }
-                        s.bottomSeparatorInsets = NSDirectionalEdgeInsets(top: 0, leading: 76, bottom: 0, trailing: 20)
+                        s.bottomSeparatorInsets = NSDirectionalEdgeInsets(top: 0, leading: Self.separatorLeading, bottom: 0, trailing: Self.gridInset)
                         return s
                     }
                 }
@@ -787,7 +787,9 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
                                                                              heightDimension: .absolute(picture + textHeight + 12)),
                                                            repeatingSubitem: item, count: columns)
             let section = NSCollectionLayoutSection(group: group)
-            section.contentInsets = NSDirectionalEdgeInsets(top: tilesInBar ? Self.tilesTop : 0, leading: 10, bottom: 16, trailing: 10)
+            // Each card keeps 6 pt round it: on the Mac the cards stand on the page's one side inset (they stood 4 pt out).
+            let side: CGFloat = DeviceWord.isMac ? Self.gridInset - 6 : 10
+            section.contentInsets = NSDirectionalEdgeInsets(top: tilesInBar ? Self.tilesTop : 0, leading: side, bottom: 16, trailing: side)
             // Mac calls Q13: no header row on the Mac's Tiles page (its + and View As are in the bar).
             section.boundarySupplementaryItems = tilesInBar ? [] : [NSCollectionLayoutBoundarySupplementaryItem(
                 layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(36)),
@@ -804,7 +806,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         let section = NSCollectionLayoutSection(group: group)
         section.orthogonalScrollingBehavior = .continuousGroupLeadingBoundary
         section.interGroupSpacing = 12
-        section.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 20, bottom: 14, trailing: 20)
+        section.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: Self.gridInset, bottom: 14, trailing: Self.gridInset)
         let header = NSCollectionLayoutBoundarySupplementaryItem(
             layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(36)),
             elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)
@@ -842,7 +844,11 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         return section
     }
 
-    nonisolated static let gridInset: CGFloat = 20
+    /// The page's one side inset (`MacInset.side`, 20 pt on every device).
+    nonisolated static let gridInset: CGFloat = MacInset.side
+    /// A row's hairline starts at its words. On the Mac: the inset, the row's tile (it follows UI Scale and Density) and
+    /// its 12 pt gap. The iPhone and iPad keep their 76.
+    static var separatorLeading: CGFloat { DeviceWord.isMac ? gridInset + Density.ios(36, 30) + 12 : 76 }
     /// Mac calls Q13: the room over the Mac's Tiles under the bar, with no header row there (as Artifacts' first heading
     /// stands under its bar).
     nonisolated static let tilesTop: CGFloat = 8
@@ -896,7 +902,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         config.itemSeparatorHandler = { [weak self] path, separator in
             var s = separator
             s.topSeparatorVisibility = .hidden
-            s.bottomSeparatorInsets = NSDirectionalEdgeInsets(top: 0, leading: 76, bottom: 0, trailing: 20)
+            s.bottomSeparatorInsets = NSDirectionalEdgeInsets(top: 0, leading: Self.separatorLeading, bottom: 0, trailing: Self.gridInset)
             // [soft-cards] No rule under a card's last row.
             if let self, BackdropCards.on(self), path.item == self.collectionView.numberOfItems(inSection: path.section) - 1 {
                 s.bottomSeparatorVisibility = .hidden
@@ -1106,13 +1112,13 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             }
             content.textProperties.font = HQFont.preferred(.subheadline).pagesWeight(.semibold)
             content.textProperties.color = HQPalette.label2
-            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 8, leading: 20, bottom: 6, trailing: 20)
+            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 8, leading: Self.gridInset, bottom: 6, trailing: Self.gridInset)
             // [soft-cards] Owner 2026-11-13 ("Recheck everything"): on a card the name stands as far under the card's
             // top as the last row's words stand over its foot (17 pt).
             if BackdropCards.on(self) {
                 switch self.dataSource.sectionIdentifier(for: path.section) {
                 // A day's name starts where its rows' pictures do (it stood 3 pt left of them).
-                case .day?: content.directionalLayoutMargins.top = 14; content.directionalLayoutMargins.leading = 20 + BackdropCards.side
+                case .day?: content.directionalLayoutMargins.top = 14; content.directionalLayoutMargins.leading = Self.gridInset + BackdropCards.side
                 case .images?: content.directionalLayoutMargins.top = 11
                 // "Tiles" over the shelf, "6 Items" over the Tiles page's list and grid (its cards stand alone: the
                 // count is a line of its own there).
@@ -1138,8 +1144,8 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
                 let trailing: CGFloat = ArtifactPins.showsList ? 6 : (self.pinnedOnly && ArtifactPins.view == .cards ? 12 : 8)
                 header.preservesSuperviewLayoutMargins = false
                 // [soft-cards] Over rows on a card the name starts where their pictures do; over tiles, where the tiles do.
-                let leading: CGFloat = ArtifactPins.showsList && BackdropCards.on(self) ? 20 + BackdropCards.side : 20
-                if leading > 20 { content.directionalLayoutMargins.leading = leading; header.contentConfiguration = content.hqMacSectionHeader() }
+                let leading: CGFloat = ArtifactPins.showsList && BackdropCards.on(self) ? Self.gridInset + BackdropCards.side : Self.gridInset
+                if leading > Self.gridInset { content.directionalLayoutMargins.leading = leading; header.contentConfiguration = content.hqMacSectionHeader() }
                 header.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: leading, bottom: 0, trailing: trailing)
                 // [dashboard] On the Dashboard, ＋ (New Tile) before it.
                 let tiles = self.pinnedOnly && !self.editingTiles && self.services != nil
@@ -3400,8 +3406,8 @@ struct ArtifactRowView: View {
                     .padding(.vertical, -6)   // [ui-sizing] its 44 pt touch reaches into the padding, not the row's height
             }
         }
-        .padding(.leading, card ? 10 : 20)
-        .padding(.trailing, card ? 0 : edged ? 20 : 6)
+        .padding(.leading, card ? 10 : ArtifactsViewController.gridInset)
+        .padding(.trailing, card ? 0 : edged ? ArtifactsViewController.gridInset : 6)
         .padding(.vertical, large ? 12 : card ? 10 : Density.compact ? 6 : 10)
         .frame(minHeight: large || card ? 64 : Density.ios(56, 46))
         .contentShape(Rectangle())

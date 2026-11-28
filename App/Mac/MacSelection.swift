@@ -16,10 +16,15 @@ import UIKit
     /// ⌘1… gives it back (`focus(on:)`).
     private(set) static var focus: Pane = .sidebar
 
+    /// Posted whenever pane focus or window active state changes so SwiftUI source lists (such as the Tasks sidebar) soften their selection pill in sync with UIKit lists.
+    nonisolated static let focusDidChange = Notification.Name("hq.macSelection.focusDidChange")
+
     /// A pane takes the focus without a click (a tab chosen from the keyboard or the sidebar's own action).
     static func focus(on pane: Pane) {
-        guard pane != focus, let split = KeyCommands.root?.split, split.isViewLoaded else { focus = pane; return }
+        guard pane != focus else { return }
         focus = pane
+        NotificationCenter.default.post(name: focusDidChange, object: nil)
+        guard let split = KeyCommands.root?.split, split.isViewLoaded else { return }
         split.macSidebar.focusChanged()
         refresh(split.tabs.view)
     }
@@ -37,6 +42,7 @@ import UIKit
     static func windowActive(_ active: Bool) {
         guard active != windowActive else { return }
         windowActive = active
+        NotificationCenter.default.post(name: focusDidChange, object: nil)
         guard let split = KeyCommands.root?.split, split.isViewLoaded else { return }
         split.macSidebar.focusChanged()
         refresh(split.tabs.view)

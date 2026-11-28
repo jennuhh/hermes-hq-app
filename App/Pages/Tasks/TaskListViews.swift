@@ -93,7 +93,7 @@ struct TaskMoreRow: View {
     var body: some View {
         HStack(spacing: 4) {
             Text(text)
-            Image(systemName: "chevron.right").font(Font.hq(.caption2).weight(.semibold)).accessibilityHidden(true)
+            Image(systemName: "chevron.right").font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : Font.hq(.caption2).weight(.semibold)).accessibilityHidden(true)
         }
         .font(Font.hq(.footnote))
         .foregroundStyle(Color.hqTintText)
@@ -243,7 +243,7 @@ struct TaskOfferCard: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(TaskCardBackground())
-        .padding(.horizontal, 16)
+        .padding(.horizontal, DeviceWord.isMac ? ListGutter.side : 16)
         .padding(.vertical, 5)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tasks.offer.\(offer.list)")
@@ -455,9 +455,9 @@ struct TaskListEditView: View {
                     model.save()
                 } label: {
                     Image(systemName: icon)
-                        .font(.system(size: 16, weight: .medium))   // a11y-font-ok: an icon inside a fixed tile
+                        .font(.system(size: HQFont.scaled(16), weight: .medium))   // a11y-font-ok: an icon inside its tile; both follow UI Scale
                         .foregroundStyle(picked ? Color.hqOnTint : Color.hqLabel)
-                        .frame(width: 36, height: 36)
+                        .frame(width: HQFont.scaled(36), height: HQFont.scaled(36))
                         .background(Circle().fill(picked ? (color?.ink ?? Color.hqTint) : Color.hqFill3))
                         .contentShape(Circle())
                 }
@@ -488,9 +488,9 @@ struct TaskColorSwatches: View {
                     if isPicked { if clears { pick(nil) } } else { pick(choice) }
                 } label: {
                     Circle().fill(choice.ink)
-                        .frame(width: 28, height: 28)
+                        .frame(width: HQFont.scaled(28), height: HQFont.scaled(28))
                         .overlay {
-                            if isPicked { Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(.white) }   // a11y-font-ok: a tick inside a fixed 28 pt swatch
+                            if isPicked { Image(systemName: "checkmark").font(.system(size: HQFont.scaled(13), weight: .bold)).foregroundStyle(.white) }   // a11y-font-ok: a tick inside its swatch; both follow UI Scale
                         }
                         .padding(4)
                         .overlay { if isPicked { Circle().strokeBorder(choice.ink, lineWidth: 2) } }

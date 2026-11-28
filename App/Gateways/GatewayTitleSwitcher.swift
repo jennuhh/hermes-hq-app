@@ -133,8 +133,10 @@ import UIKit
     private func makeSubtitleButton() -> UIButton {
         var config = UIButton.Configuration.plain()
         config.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0)
-        config.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(textStyle: .caption2, scale: .small)
-            .applying(UIImage.SymbolConfiguration(weight: .semibold)))
+        let chevronConfig: UIImage.SymbolConfiguration = DeviceWord.isMac
+            ? MacGlyph.accessory(weight: .semibold)
+            : UIImage.SymbolConfiguration(textStyle: .caption2, scale: .small).applying(UIImage.SymbolConfiguration(weight: .semibold))
+        config.image = UIImage(systemName: "chevron.down", withConfiguration: chevronConfig)
         config.imagePlacement = .trailing
         config.imagePadding = 4
         config.baseForegroundColor = HQPalette.label2
@@ -301,8 +303,8 @@ final class TallTouchNavigationBar: UINavigationBar {
     #if targetEnvironment(macCatalyst)
     override func layoutSubviews() {
         super.layoutSubviews()
-        // [mac-glass] Guarantee clean leading clearance inside `macCanvas`'s 15 pt rounded corner on every macOS
-        // version (UIKit's inline large title can start as tight as ~12 pt and ignores bar layoutMargins).
+        // [mac-glass] Align list-pane inline titles onto `MacCanvas.leading` (16 pt, matching `ListGutter.side`)
+        // across macOS versions so titles and rows share one crisp vertical rail while keeping trailing bar items anchored.
         guard let content = contentContainerView() else { return }
         guard topItem?.largeTitleDisplayMode == .inline,
               topItem?.leftBarButtonItems?.isEmpty ?? true,
@@ -310,7 +312,8 @@ final class TallTouchNavigationBar: UINavigationBar {
             if content.frame != bounds { content.frame = bounds }
             return
         }
-        let shift = bounds.width > 120 ? max(0, min(MacGlassShell.canvasTitleLeading - naturalLeading, 20)) : 0
+        let delta = MacGlassShell.canvasTitleLeading - naturalLeading
+        let shift = bounds.width > 120 ? max(-8, min(delta, 20)) : 0
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
         let want = CGRect(x: rtl ? 0 : shift, y: 0, width: bounds.width - shift, height: bounds.height)
         if content.frame != want { content.frame = want }

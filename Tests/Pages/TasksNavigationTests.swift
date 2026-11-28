@@ -8,7 +8,44 @@ import Testing
 struct TasksNavigationTests {
     @Test func macSidebarShowsWhenWideAndLoaded() {
         #expect(TasksNavigationLayout.shouldShowMacSidebar(isMac: true, paneWidth: 900, userCollapsed: false, hasList: true, needsAddOn: false))
-        #expect(TasksNavigationLayout.shouldShowMacSidebar(isMac: true, paneWidth: TasksNavigationLayout.sidebarMinPaneWidth, userCollapsed: false, hasList: true, needsAddOn: false))
+        #expect(TasksNavigationLayout.shouldShowMacSidebar(isMac: true, paneWidth: 660, userCollapsed: false, hasList: true, needsAddOn: false))
+        // At the narrowest pane the sidebar is drawn at its minimum and still shows.
+        let least = TasksNavigationLayout.sidebarMinPaneWidth
+        let fitted = TasksNavigationLayout.fittedSidebarWidth(TasksNavigationLayout.maxSidebarWidth, paneWidth: least)
+        #expect(fitted == TasksNavigationLayout.minSidebarWidth)
+        #expect(TasksNavigationLayout.shouldShowMacSidebar(isMac: true, paneWidth: least, sidebarWidth: fitted, userCollapsed: false, hasList: true, needsAddOn: false))
+    }
+
+    @Test func macSidebarWidthClampsFitsAndScales() {
+        #expect(TasksNavigationLayout.sidebarWidth == 260)
+        #expect(TasksNavigationLayout.clampedSidebarWidth(100) == 220)
+        #expect(TasksNavigationLayout.clampedSidebarWidth(300) == 300)
+        #expect(TasksNavigationLayout.clampedSidebarWidth(900) == 360)
+        #expect(TasksNavigationLayout.clampedSidebarWidth(260, scale: 1.5) == 390)
+        // The list keeps its 400 pt: a 360 pt sidebar narrows to what the pane leaves, never under the minimum.
+        #expect(TasksNavigationLayout.fittedSidebarWidth(360, paneWidth: 1200) == 360)
+        #expect(TasksNavigationLayout.fittedSidebarWidth(360, paneWidth: 700) == 300)
+        #expect(TasksNavigationLayout.fittedSidebarWidth(360, paneWidth: 500) == 220)
+    }
+
+    @Test func macSidebarThresholdFollowsWidthAndScale() {
+        func shows(_ pane: CGFloat, _ width: CGFloat, _ scale: CGFloat = 1) -> Bool {
+            TasksNavigationLayout.shouldShowMacSidebar(isMac: true, paneWidth: pane, sidebarWidth: width, scale: scale,
+                                                       userCollapsed: false, hasList: true, needsAddOn: false)
+        }
+        #expect(shows(760, 360))
+        #expect(!shows(759, 360))
+        #expect(shows(620, 220))
+        #expect(!shows(619, 220))
+        #expect(shows(930, 330, 1.5))
+        #expect(!shows(929, 330, 1.5))
+    }
+
+    @Test func macSidebarDragCollapsesOnlyPastTheOvershoot() {
+        #expect(!TasksNavigationLayout.dragCollapsesSidebar(proposed: 220, overshoot: 60))
+        #expect(!TasksNavigationLayout.dragCollapsesSidebar(proposed: 161, overshoot: 60))
+        #expect(TasksNavigationLayout.dragCollapsesSidebar(proposed: 160, overshoot: 60))
+        #expect(TasksNavigationLayout.dragCollapsesSidebar(proposed: 270, overshoot: 60, scale: 1.5))
     }
 
     @Test func macSidebarAutoCollapsesWhenPaneNarrowsBesideOpenTask() {
@@ -28,6 +65,9 @@ struct TasksNavigationTests {
         #expect(TasksNavigationLayout.shouldUseMacTable(isMac: true, contentWidth: TasksNavigationLayout.tableMinContentWidth))
         #expect(!TasksNavigationLayout.shouldUseMacTable(isMac: true, contentWidth: TasksNavigationLayout.tableMinContentWidth - 1))
         #expect(!TasksNavigationLayout.shouldUseMacTable(isMac: false, contentWidth: 1200))
+        #expect(TasksNavigationLayout.tableMinContentWidth == 900)
+        #expect(!TasksNavigationLayout.shouldUseMacTable(isMac: true, contentWidth: 900, scale: 1.2))
+        #expect(TasksNavigationLayout.shouldUseMacTable(isMac: true, contentWidth: 1080, scale: 1.2))
     }
 
     @Test func viewTitlesAndSymbolsResolveBuiltInsAndLists() {

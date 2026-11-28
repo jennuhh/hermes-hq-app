@@ -270,9 +270,9 @@ struct PinTileView: View {
                             .transition(.opacity)
                     } else if liveCapped {
                         Image(systemName: "bolt.slash.fill")
-                            .font(.system(size: 10, weight: .semibold))   // a11y-font-ok: compact 20 pt status badge
+                            .font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : .system(size: 10, weight: .semibold))   // a11y-font-ok: compact status badge
                             .foregroundStyle(Color.hqLabel2)
-                            .frame(width: 20, height: 20)
+                            .frame(width: TileHealthMark.badge, height: TileHealthMark.badge)
                             .hqTileMark(Circle())
                             .overlay { Circle().strokeBorder(Color.hqStroke, lineWidth: HQShape.line(0.5)) }
                             .padding(7)
@@ -357,7 +357,13 @@ private struct ResizeHandleMark: View {
 struct TileHealthMark: View {
     var health: TileJobs.Health
 
-    static let size: CGFloat = 22
+    /// The disc: 22 pt; on the Mac 26 × UI Scale, room for its glyphs at `MacGlyph.closeSize`.
+    static var size: CGFloat { DeviceWord.isMac ? (26 * MacGlyph.chromeScale).rounded() : 22 }
+    /// The "live updates off" badge: 20 pt; the disc's size on the Mac.
+    static var badge: CGFloat { DeviceWord.isMac ? size : 20 }
+    private static func glyph(_ size: CGFloat, _ weight: Font.Weight) -> Font {
+        DeviceWord.isMac ? MacGlyph.closeFont(weight: weight) : .system(size: size, weight: weight)
+    }
 
     var body: some View {
         switch health {
@@ -365,16 +371,16 @@ struct TileHealthMark: View {
             EmptyView()
         case .failed:
             Image(systemName: "exclamationmark")
-                .font(.system(size: 12, weight: .heavy))   // a11y-font-ok: sized to its 22 pt disc, as a badge
+                .font(Self.glyph(12, .heavy))   // sized to its disc, as a badge
                 .foregroundStyle(.white)
                 .frame(width: Self.size, height: Self.size)
                 .background(Color.red, in: Circle())
                 .overlay { Circle().strokeBorder(.white.opacity(0.6), lineWidth: HQShape.hairline) }
                 .accessibilityIdentifier("tile.health.failed")
         case .late:
-            disc(Image(systemName: "clock").font(.system(size: 11, weight: .semibold)), id: "late")   // a11y-font-ok: badge
+            disc(Image(systemName: "clock").font(Self.glyph(11, .semibold)), id: "late")   // a badge
         case .paused:
-            disc(Image(systemName: "pause.fill").font(.system(size: 9, weight: .bold)), id: "paused")   // a11y-font-ok: badge
+            disc(Image(systemName: "pause.fill").font(Self.glyph(9, .bold)), id: "paused")   // a badge
         case .updating:
             disc(ProgressView().controlSize(.mini), id: "updating")
         }

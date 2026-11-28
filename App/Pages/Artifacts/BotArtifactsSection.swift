@@ -225,7 +225,7 @@ struct BotArtifactsSection: View {
                 .overlay { shape.strokeBorder(Color.hqStroke, lineWidth: HQShape.line(Theme.isDesktop ? 1 : 0.5)) }
                 .overlay(alignment: .bottomLeading) {
                     if page {
-                        Image(systemName: "safari").hqSymbolFont(10, weight: .semibold, cap: 14).foregroundStyle(.white)
+                        Image(systemName: "safari").hqSymbolFont(DeviceWord.isMac ? MacGlyph.closeSize : 10, weight: .semibold, cap: DeviceWord.isMac ? 20 : 14).foregroundStyle(.white)
                             .padding(4).background(Circle().fill(Color.black.opacity(0.45))).padding(5)
                     }
                 }

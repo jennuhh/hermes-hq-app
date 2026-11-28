@@ -437,8 +437,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                 if WorkingArc.ringHidesSeparator(indexPath, ringed: { self?.ringed($0) == true }) {
                     separator.bottomSeparatorVisibility = .hidden
                 }
-                // The hairline starts at the text (20 + 40 + 12) and stops 20 pt from the trailing edge, as on Bots.
-                separator.bottomSeparatorInsets = NSDirectionalEdgeInsets(top: 0, leading: 72, bottom: 0, trailing: 20)
+                // The hairline starts at the text (the gutter, the 40 pt face, 12) and stops a gutter from the trailing edge, as on Bots.
+                separator.bottomSeparatorInsets = NSDirectionalEdgeInsets(top: 0, leading: ListGutter.side + 40 + 12, bottom: 0, trailing: ListGutter.side)
                 return separator
             }
             let list = NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)

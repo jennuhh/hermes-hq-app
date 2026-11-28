@@ -297,9 +297,9 @@ final class MacFilesHeaderView: UIView {
         let stack = UIStackView(arrangedSubviews: [label] + (popUp.map { [$0] } ?? []))
         stack.spacing = 12
         stack.alignment = .center
-        // As far in as a tab's own title (`MacPlaceTitle`): the bar starts its items 10 pt nearer the edge.
+        // Align tool title to `MacCanvas.pageLeading` (UIKit starts bar items ~10 pt from the edge).
         stack.isLayoutMarginsRelativeArrangement = true
-        stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 0)
+        stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: max(0, MacCanvas.pageLeading - 10), bottom: 0, trailing: 0)
         let lead = UIBarButtonItem(customView: stack)
         lead.hidesSharedBackground = true   // words and a pop-up on the bar, not a glass button
         return lead
@@ -317,7 +317,7 @@ final class MacFilesHeaderView: UIView {
         config.background.backgroundColor = MacPush.fill
         config.titleLineBreakMode = .byTruncatingMiddle
         config.image = UIImage(systemName: "chevron.up.chevron.down",
-                               withConfiguration: UIImage.SymbolConfiguration(textStyle: .caption2).applying(UIImage.SymbolConfiguration(weight: .semibold)))
+                               withConfiguration: MacGlyph.accessory(weight: .semibold))
         let button = UIButton(configuration: config)
         button.showsMenuAsPrimaryAction = true
         button.tintColor = HQPalette.label2

@@ -58,8 +58,9 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
     private var overviewLists: [TasksOverviewListModel] = []
     private var overviewAgents: TasksOverviewAgentsModel?
     /// Mac internal sidebar state (auto-collapses when narrow or when a task detail pane opens beside Tasks).
-    private var sidebarCollapsedByUser = false
     private var showsSidebar = false
+    /// A list to sit beside and a pane with room for both: the toggle (the bar's button, View's item) is there to use.
+    private var sidebarHasRoom = false
     /// The view's groups, each with its task ids in order.
     private var groups: [(TodoGroupKind, [String])] = []
     /// [task-lists] Today's "Next in Work": how many more open tasks each list has than the few shown.
@@ -97,7 +98,11 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
     private var dropPlace: String?
     private let scopeItem = ScopeBarItem()
     /// Collapsible Tasks sidebar on Mac (Views, My Lists, Agents); unused on iPhone where Overview pushes views.
-    private lazy var sidebar = TasksSidebarHost(actions: listActions) { [weak self] view in self?.show(view) }
+    private lazy var sidebar: TasksSidebarHost = {
+        let host = TasksSidebarHost(actions: listActions) { [weak self] view in self?.show(view) }
+        host.onChange = { [weak self] animated in self?.sidebarChanged(animated: animated) }
+        return host
+    }()
     private var listActions: TaskListActions {
         TaskListActions(
             edit: { [weak self] in self?.editList($0) },
@@ -109,7 +114,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
     }
     #if targetEnvironment(macCatalyst)
     private lazy var macSidebarToggleItem: UIBarButtonItem = {
-        let item = UIBarButtonItem(image: UIImage(systemName: "sidebar.left"), primaryAction: UIAction { [weak self] _ in
+        let item = UIBarButtonItem(image: UIImage(systemName: "sidebar.squares.leading"), primaryAction: UIAction { [weak self] _ in
             self?.toggleMacSidebar()
         })
         item.accessibilityLabel = "Toggle Tasks Sidebar"
@@ -268,8 +273,6 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
     /// where it stands, the details, who has it) and the bot picker is in words. With a task open beside it the list
     /// is the column it was. iPhone and iPad never see this.
     private(set) var isTable = false
-    /// Kept for callers referencing the original table threshold; actual content check uses `TasksNavigationLayout.tableMinContentWidth`.
-    static let tableAt: CGFloat = 940
 
     private var listContainer: UIView {
         guard let collectionView else { return view }
@@ -278,24 +281,28 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
 
     private func layoutSidebarAndContent() {
         guard DeviceWord.isMac, isViewLoaded, collectionView != nil else { return }
+        let uiScale = MacGlyph.chromeScale
+        let width = TasksNavigationLayout.fittedSidebarWidth(sidebar.wantedWidth, paneWidth: view.bounds.width, scale: uiScale)
         let next = TasksNavigationLayout.shouldShowMacSidebar(
             isMac: DeviceWord.isMac,
             paneWidth: view.bounds.width,
-            userCollapsed: sidebarCollapsedByUser,
+            sidebarWidth: width,
+            scale: uiScale,
+            userCollapsed: sidebar.hiddenByUser,
             hasList: store.hasList,
             needsAddOn: store.needsAddOn
         )
         let changed = next != showsSidebar
         showsSidebar = next
         let scale = max(view.window?.screen.scale ?? traitCollection.displayScale, 1)
-        sidebar.layout(in: view.bounds, visible: next, scale: scale)
+        let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        sidebar.layout(in: view.bounds, width: width, visible: next, rtl: rtl, scale: scale)
         let container = listContainer
         container.autoresizingMask = []
         let target: CGRect
         if next {
-            let pixel = 1 / scale
-            let x = TasksNavigationLayout.sidebarWidth + pixel
-            target = CGRect(x: x, y: 0, width: max(0, view.bounds.width - x), height: view.bounds.height)
+            let x = width + 1 / scale
+            target = CGRect(x: rtl ? 0 : x, y: 0, width: max(0, view.bounds.width - x), height: view.bounds.height)
         } else {
             target = view.bounds
         }
@@ -303,11 +310,39 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             container.frame = target
             if container !== collectionView { collectionView.frame = container.bounds }
         }
-        if changed { updateMacLeadingBar() }
+        // The toggle comes and goes with the pane's room too, also while the sidebar stays hidden.
+        let roomy = TasksNavigationLayout.shouldShowMacSidebar(
+            isMac: true, paneWidth: view.bounds.width, sidebarWidth: width, scale: uiScale,
+            userCollapsed: false, hasList: store.hasList, needsAddOn: store.needsAddOn)
+        let roomChanged = roomy != sidebarHasRoom
+        sidebarHasRoom = roomy
+        if changed || roomChanged { updateMacLeadingBar() }
+        if changed { rehomeEmptyState() }
+    }
+
+    /// The sidebar was shown, hidden, dragged or reset: it and the list take their places, sliding when `animated`.
+    private func sidebarChanged(animated: Bool) {
+        guard isViewLoaded else { return }
+        if animated, !HQMotion.reduced, view.window != nil {
+            sidebar.beginSlide()
+            HQMotion.animate(HQMotion.pane, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseInOut], changes: { [weak self] in
+                guard let self else { return }
+                self.layoutSidebarAndContent()
+                self.listContainer.layoutIfNeeded()
+            }, completion: { [weak self] _ in
+                guard let self else { return }
+                self.sidebar.endSlide(visible: self.showsSidebar)
+            })
+        } else {
+            layoutSidebarAndContent()
+        }
+        fitWide()
+        updateMacLeadingBar()
     }
 
     private func fitWide() {
-        let wide = TasksNavigationLayout.shouldUseMacTable(isMac: DeviceWord.isMac, contentWidth: listContainer.bounds.width)
+        let wide = TasksNavigationLayout.shouldUseMacTable(isMac: DeviceWord.isMac, contentWidth: listContainer.bounds.width,
+                                                           scale: MacGlyph.chromeScale)
         guard wide != isTable else { return }
         isTable = wide
         scopeItem.compact = !wide
@@ -315,12 +350,14 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
     }
 
     #if targetEnvironment(macCatalyst)
-    private func toggleMacSidebar() {
+    var canToggleMacSidebar: Bool { isViewLoaded && sidebarHasRoom }
+    var macSidebarShown: Bool { showsSidebar }
+
+    func toggleMacSidebar() {
+        guard canToggleMacSidebar else { return }
         PagesHaptics.selection()
-        sidebarCollapsedByUser.toggle()
-        layoutSidebarAndContent()
-        fitWide()
-        updateMacLeadingBar()
+        sidebar.hiddenByUser.toggle()
+        sidebarChanged(animated: true)
     }
 
     private func updateMacLeadingBar() {
@@ -329,7 +366,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             navigationItem.leftBarButtonItems = nil
             return
         }
-        let wideEnough = view.bounds.width >= TasksNavigationLayout.sidebarMinPaneWidth
+        let wideEnough = canToggleMacSidebar
         let viewTitle = TasksNavigationLayout.title(for: current, sections: store.sections)
         let symbol = TasksNavigationLayout.symbol(for: current, sections: store.sections)
         macViewPickerItem.title = viewTitle
@@ -1501,6 +1538,17 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             shown.configuration = state
         } else {
             collectionView.backgroundView = state.makeContentView()
+        }
+    }
+
+    /// The sidebar came or went: an empty state on show moves between the page and the list's own background.
+    private func rehomeEmptyState() {
+        if showsSidebar, let state = contentUnavailableConfiguration {
+            contentUnavailableConfiguration = nil
+            collectionView.backgroundView = state.makeContentView()
+        } else if !showsSidebar, let shown = collectionView.backgroundView as? (any UIView & UIContentView) {
+            collectionView.backgroundView = nil
+            contentUnavailableConfiguration = shown.configuration
         }
     }
 

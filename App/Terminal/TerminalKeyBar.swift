@@ -216,7 +216,8 @@ final class TerminalArrowPad: UIControl {
             caps[direction] = cap
             let half = direction == .up || direction == .down
             let image = UIImageView(image: UIImage(systemName: direction.symbol,
-                                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: half ? 9 : 12, weight: .semibold)))
+                                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: DeviceWord.isMac ? (half ? MacGlyph.closeSize : MacGlyph.accessorySize) : half ? 9 : 12,
+                                                                                                 weight: .semibold)))
             image.tintColor = .white
             image.contentMode = .center
             image.isUserInteractionEnabled = false

@@ -190,6 +190,7 @@ extension MoreViewController: KeySearchable {}
         menus.insert(UIMenu(title: "", options: .displayInline, children: [
             command("Hide Sidebar", toggleSidebar, "s", [.control, .command]),
             command("Hide List", toggleList, "l", [.shift, .command]),
+            UICommand(title: "Hide Tasks Sidebar", action: toggleTasksSidebar),   // on while Tasks is the place on show
             ChatMenuBar.inspectorItem(),
         ]), at: 0)
         // [mac] Mail's and Safari's text size items: the Desktop Look's UI Scale (MacWindow.changeTextSize).
@@ -215,6 +216,12 @@ extension MoreViewController: KeySearchable {}
     static let textSmaller = #selector(AppDelegate.hqTextSmaller(_:))
     static let toggleSidebar = #selector(AppDelegate.hqToggleSidebar(_:))
     static let toggleList = #selector(AppDelegate.hqToggleList(_:))
+    static let toggleTasksSidebar = #selector(AppDelegate.hqToggleTasksSidebar(_:))
+    /// Tasks, while it is the place on show in the main window with nothing over it.
+    static var tasksOnShow: TasksViewController? {
+        guard settingsInFront == nil, fileInFront == nil, let root, presented(root) == nil else { return nil }
+        return listOnShow(root) as? TasksViewController
+    }
     static let keyboardShortcuts = #selector(AppDelegate.hqKeyboardShortcuts(_:))
     /// Help's items. [keys] 2026-11-14 (round 3): Keyboard Shortcuts has a key of its own, ⌘/, as in Slack, Linear and
     /// Notion (⇧⌘/ stays the system's Help search).
@@ -822,6 +829,11 @@ extension AppDelegate {
         case KeyCommands.toggleSidebar:
             command.title = MacSidebar.isCollapsed ? "Show Sidebar" : "Hide Sidebar"
             command.attributes = settings == nil && KeyCommands.fileInFront == nil && KeyCommands.root?.split?.isViewLoaded == true ? [] : .disabled
+            return
+        case KeyCommands.toggleTasksSidebar:
+            let tasks = KeyCommands.tasksOnShow
+            command.title = tasks?.macSidebarShown == false ? "Show Tasks Sidebar" : "Hide Tasks Sidebar"
+            command.attributes = tasks?.canToggleMacSidebar == true ? [] : .disabled
             return
         case KeyCommands.findNext, KeyCommands.findPrevious:
             // [mac] #15: on while the chat's Find bar has matches to step through.
@@ -1672,6 +1684,13 @@ extension AppDelegate {
         AppLog.note("keys", "hide or show the list")
         KeyCommands.root?.split?.toggleList()
     }
+
+    #if targetEnvironment(macCatalyst)
+    @objc func hqToggleTasksSidebar(_ sender: Any?) {
+        AppLog.note("keys", "hide or show the Tasks sidebar")
+        KeyCommands.tasksOnShow?.toggleMacSidebar()
+    }
+    #endif
 
     @objc func hqRefresh(_ sender: Any?) {
         #if targetEnvironment(macCatalyst)
