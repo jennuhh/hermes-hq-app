@@ -4884,7 +4884,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let services = MainTabController.current?.services
         let canOpenProviders = services != nil
         let openProviders: (() -> Void)? = canOpenProviders ? { [weak self] in
-            self?.openProviderSettings()
+            self?.openProviderSettings(providerId: detail.primaryProvider)
         } : nil
         let runInTerminal: ((String?) -> Void)? = TerminalHooks.canOpen ? { [weak self] command in
             self?.openFallbackTerminal(command: command)
@@ -4927,9 +4927,13 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         present(nav, animated: true)
     }
 
-    private func openProviderSettings() {
+    private func openProviderSettings(providerId: String? = nil) {
+        if let providerId, !providerId.isEmpty {
+            ProviderPages.openProvider(providerId, from: self)
+            return
+        }
         #if targetEnvironment(macCatalyst)
-        if MacSettingsWindow.open(category: .gateway, then: { SettingsNavigator.openRoot("providers", router: $0) }) { return }
+        if MacSettingsWindow.open(category: .accounts, then: { SettingsNavigator.openRoot("providers", router: $0) }) { return }
         #endif
         guard let services = MainTabController.current?.services else { return }
         let nav = UINavigationController()

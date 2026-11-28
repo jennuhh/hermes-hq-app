@@ -36,6 +36,11 @@ final class ProvidersModel {
     var accounts: [OAuthProviderRow] = []
     var accountsError: String?
     var accountsLoaded = false
+    /// [credential-pool] Multi-account pools keyed by normalized provider slug (`GET /api/credentials/pool`).
+    var pools: [String: [CredentialPoolEntry]] = [:]
+    var poolsLoaded = false
+    var poolsUnsupported = false
+    var removingPoolEntryId: String?
     /// The account's names and short lists (kept up to date when another page or device changes them).
     var prefs: ProviderPrefs
     /// A remove from the list (or the page) that failed.
@@ -81,7 +86,7 @@ final class ProvidersModel {
     }
 
     var rows: [ManagedProvider] {
-        ProviderList.merge(custom: custom.providers, vars: env.vars, accounts: accounts, catalog: catalog.raw, prefs: prefs)
+        ProviderList.merge(custom: custom.providers, vars: env.vars, accounts: accounts, catalog: catalog.raw, pools: pools, prefs: prefs)
     }
 
     func row(_ id: String) -> ManagedProvider? { rows.first { $0.id == id } }
@@ -98,7 +103,8 @@ final class ProvidersModel {
         async let mine: Void = custom.load()
         async let models: Void = catalog.load()
         async let signIns: Void = loadAccounts()
-        _ = await (keys, mine, models, signIns)
+        async let poolList: Void = loadPools()
+        _ = await (keys, mine, models, signIns, poolList)
     }
 
     func loadAccounts() async {
@@ -106,6 +112,83 @@ final class ProvidersModel {
         do { accounts = try await api.oauthProviders(); accountsError = nil; accountsLoaded = true } catch {
             AppLog.note("settings", "provider accounts load failed: \(type(of: error))")
             accountsError = SettingsErrorText.load(error)
+        }
+    }
+
+    func loadPools() async {
+        guard let api else { return }
+        do {
+            let list = try await api.credentialPools()
+            var next: [String: [CredentialPoolEntry]] = [:]
+            for item in list {
+                let key = CredentialPoolSupport.poolKey(for: item.provider)
+                next[key, default: []].append(contentsOf: item.entries)
+            }
+            pools = next
+            poolsLoaded = true
+            poolsUnsupported = false
+        } catch let http as HTTPError where http.status == 404 {
+            poolsUnsupported = true
+            poolsLoaded = true
+        } catch {
+            AppLog.note("settings", "credential pools load failed: \(type(of: error))")
+            poolsLoaded = true
+        }
+    }
+
+    func poolEntries(for providerId: String) -> [CredentialPoolEntry] {
+        pools[CredentialPoolSupport.poolKey(for: providerId)] ?? []
+    }
+
+    func usageAccounts(for providerId: String) -> [UsageAccount] {
+        let key = CredentialPoolSupport.poolKey(for: providerId)
+        if let direct = catalogRow(providerId)?.usage?.accounts, !direct.isEmpty { return direct }
+        if let mapped = catalog.raw.first(where: { CredentialPoolSupport.poolKey(for: $0.slug) == key })?.usage?.accounts {
+            return mapped
+        }
+        return []
+    }
+
+    func refreshPoolsAndCatalog() async {
+        if let account { ModelCatalogCache.shared.markStale(account: account) }
+        async let poolList: Void = loadPools()
+        async let signIns: Void = loadAccounts()
+        async let models: Void = catalog.load()
+        _ = await (poolList, signIns, models)
+    }
+
+    /// Adds an API key to a provider's credential pool. Returns an error message on failure, or nil on success.
+    func addPoolKey(providerId: String, apiKey: String, label: String?) async -> String? {
+        guard !readOnly else { return BotWriteError.readOnlyReason }
+        guard let api else { return "Hermes HQ can’t reach your gateway right now. Try again when it’s back." }
+        let key = CredentialPoolSupport.poolKey(for: providerId)
+        do {
+            _ = try await api.addCredentialPoolKey(provider: key, apiKey: apiKey, label: label)
+            AppLog.note("settings", "credential pool key added (\(key))")
+            await refreshPoolsAndCatalog()
+            return nil
+        } catch {
+            AppLog.note("settings", "credential pool add failed: \(type(of: error))")
+            return SettingsErrorText.save(error)
+        }
+    }
+
+    /// Removes one credential from a provider's pool (1-based index).
+    func removePoolEntry(providerId: String, entry: CredentialPoolEntry) async {
+        guard !readOnly, let api else { failure = BotWriteError.readOnlyReason; return }
+        let key = CredentialPoolSupport.poolKey(for: providerId)
+        removingPoolEntryId = entry.id
+        failure = nil
+        defer { removingPoolEntryId = nil }
+        do {
+            _ = try await api.removeCredentialPoolEntry(provider: key, index: entry.index)
+            Haptics.play(.success)
+            AppLog.note("settings", "credential pool entry removed (\(key))")
+            await refreshPoolsAndCatalog()
+        } catch {
+            AppLog.note("settings", "credential pool remove failed: \(type(of: error))")
+            failure = SettingsErrorText.save(error)
+            Haptics.play(.error)
         }
     }
 
@@ -295,14 +378,18 @@ struct ProvidersPageView: View {
     @State private var model: ProvidersModel
     /// [provider-add] Opened from the model list's Add Provider…: the chooser goes over it once it shows.
     private let startAdding: Bool
+    /// [credential-pool] Opened from Usage & Limits or Model Fallback: opens straight onto this provider's page.
+    private let openProvider: String?
     @State private var startedAdding = false
+    @State private var openedProvider = false
     /// [provider-off] Select: rows are picked, not opened, and a bar at the foot acts on the pick.
     @State private var selecting = false
     @State private var picked: Set<String> = []
 
-    init(router: SettingsRouter, startAdding: Bool = false) {
+    init(router: SettingsRouter, startAdding: Bool = false, openProvider: String? = nil) {
         self.router = router
         self.startAdding = startAdding
+        self.openProvider = openProvider
         _model = State(initialValue: ProvidersModel(router: router))
     }
 
@@ -405,12 +492,20 @@ struct ProvidersPageView: View {
             }
         }
         .onAppear {
-            guard startAdding, !startedAdding else { return }
-            startedAdding = true
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(350))   // after the push that showed this page has settled
-                openAdd()
+            if startAdding, !startedAdding {
+                startedAdding = true
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(350))   // after the push that showed this page has settled
+                    openAdd()
+                }
             }
+            openRequestedProviderIfReady()
+        }
+        .onChange(of: model.listReady) { _, ready in
+            if ready { openRequestedProviderIfReady() }
+        }
+        .onChange(of: model.poolsLoaded) { _, loaded in
+            if loaded { openRequestedProviderIfReady() }
         }
         .accessibilityIdentifier("providers.list")
         // [provider-off] Select's bar stands at the foot of the page, over the list, while several are being picked.
@@ -452,6 +547,19 @@ struct ProvidersPageView: View {
 
     private func openAdd() {
         ProviderAdd.openChooser(env: model.env, custom: model.custom, router: router)
+    }
+
+    private func openRequestedProviderIfReady() {
+        guard let target = openProvider, !openedProvider, model.listReady else { return }
+        let normalized = CredentialPoolSupport.poolKey(for: target)
+        let match = model.rows.first(where: { $0.id == target.lowercased() })
+            ?? model.rows.first(where: { CredentialPoolSupport.poolKey(for: $0.id) == normalized })
+        guard let match else { return }
+        openedProvider = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            ProviderPages.open(match.id, model: model, router: router)
+        }
     }
 }
 
@@ -624,6 +732,25 @@ private struct ProviderSelectBar: View {
         router.push(row.name(model.prefs), ProviderPageView(id: id, model: model, router: router))
     }
 
+    /// [credential-pool] Opens Settings › Providers straight onto `providerId` (e.g. `"anthropic"`), from Usage & Limits
+    /// or the Model Fallback sheet.
+    static func openProvider(_ providerId: String, from presenter: UIViewController?) {
+        let target = CredentialPoolSupport.poolKey(for: providerId)
+        let push: (SettingsRouter) -> Void = { router in
+            router.push("Providers", ProvidersPageView(router: router, openProvider: target))
+        }
+        #if targetEnvironment(macCatalyst)
+        if MacSettingsWindow.open(category: .accounts, then: push) { return }
+        #endif
+        guard let services = MainTabController.current?.services, let presenter else { return }
+        var top = presenter
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        SettingsScreens.presentSettings(from: top, services: services) { navigation in
+            guard let root = navigation.viewControllers.first as? SettingsRootController else { return }
+            push(root.router)
+        }
+    }
+
     /// Rename: on the gateway for one of your own (its id kept), else the app's own name, with Reset to Original.
     /// `onPage`: asked from the provider's own page, whose title follows the name (not from the list's row menu).
     static func rename(_ row: ManagedProvider, model: ProvidersModel, router: SettingsRouter, onPage: Bool = false) {
@@ -715,6 +842,9 @@ struct ProviderPageView: View {
             if let row {
                 onSection(row)
                 nameSection(row)
+                if ProviderAccountsSection.shouldShow(for: row, model: model) {
+                    ProviderAccountsSection(row: row, model: model, router: router)
+                }
                 modelsSection(row)
                 defaultSection(row)
                 keySection(row)
@@ -1064,7 +1194,7 @@ struct ProviderPageView: View {
                 Text("Saved on \(HostWord.phrase), never in Hermes HQ.")
             } }
         }
-        if let account = row.account {
+        if let account = row.account, !ProviderAccountsSection.shouldShow(for: row, model: model) {
             Section {
                 LabeledContent("Account", value: account.connected ? (account.detail ?? "Signed In") : "Not Signed In")
                     .hqRowPadding(4)

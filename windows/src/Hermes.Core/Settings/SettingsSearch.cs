@@ -61,7 +61,7 @@ public static class SettingsSearch
             or "action:clear-models" => SettingsCategory.Chat,
         "gateway" or "voice" or "sessions" or "browser-cloud" or "models" or "main-model" or "fallback-models"
             or "auxiliary-models" or "moa" or "backup-reset" => SettingsCategory.Gateway,
-        "vault" or "providers" or "keys" or "billing" => SettingsCategory.Accounts,
+        "vault" or "providers" or "provider-accounts" or "keys" or "billing" => SettingsCategory.Accounts,
         "capabilities" or "more:profiles" or "more:messaging" or "more:webhooks" or "more:import-sessions"
             or "row:plugin-update-checks" or "row:check-plugin-updates" => SettingsCategory.Tools,
         "about" or "diagnostics" or "licenses" or "about:detailed-log" or "about:perf-log" or "about:mark"
@@ -90,6 +90,7 @@ public static class SettingsSearch
         new("page:models", SettingsWords.ModelsLabel, "Hermes", ["model", "main model", "default model", "change model", "fallback models", "fallback", "moa", "mixture of agents"], "models", true),
         new("page:auxiliary-models", SettingsWords.AuxiliaryModelsLabel, "Models", ["auxiliary", "helper", "vision", "compression", "titles", "review", "triage", "curator"], "auxiliary-models", true),
         new("page:sessions", SettingsWords.SessionsPageTitle, "", ["sessions", "archive", "chats", "project folder", "chat folder", "retention"], "sessions", true),
+        new("page:provider-accounts", "Provider Accounts", "Accounts & Keys", ["providers", "claude", "anthropic", "claude accounts", "multiple accounts", "credential pool", "second account", "spare account", "auto switch", "rotation", "api keys"], "provider-accounts", true),
         new("page:voice", "Voice", "Hermes", ["talk", "read aloud", "voice memo", "speech"], "voice", true),
         new("page:vault", "Passwords", "Accounts & Keys", ["vault", "passwords", "logins", "cards", "addresses", "keychain", "credential locker"], "vault", true),
         new("page:providers", "Providers", "Accounts & Keys", ["api keys", "accounts", "sign in", "openai", "anthropic", "openrouter", "custom provider"], "providers", true),

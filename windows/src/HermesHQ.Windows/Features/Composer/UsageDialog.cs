@@ -1,6 +1,8 @@
 using System.Text.Json.Nodes;
 using Hermes.Core.Composer;
 using Hermes.Core.Net;
+using Hermes.Core.Settings;
+using HermesHQ.Shell;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -58,6 +60,26 @@ internal static class UsageDialog
                     && UsageLimitsModel.BalanceInItsOwnChat.Contains(block.Provider)
                     && report is UsageRead<IReadOnlyDictionary<string, UsageBalance>>.Done d && d.Value.TryGetValue(block.Provider, out var bal))
                     page.Children.Add(Pair("Credits balance", new UsageBalanceRow(block.Provider, "", true, bal, null).Value));
+
+                var sameProvider = blocks.Where(b => b.Provider == block.Provider).ToList();
+                var isLastForProvider = sameProvider.Count > 0 && sameProvider[^1].Id == block.Id;
+                if (isLastForProvider && (CredentialPoolSupport.SupportsOAuthAdd(block.Provider) || CredentialPoolSupport.SupportsApiKeyAdd(block.Provider)))
+                {
+                    var strained = block.Gauges.Any(g => g.Warning)
+                        || block.Notes.Any(n => n.StartsWith("Used up", StringComparison.Ordinal) || n.Contains("rate limited", StringComparison.OrdinalIgnoreCase));
+                    var label = sameProvider.Count >= 2 ? $"Manage {block.Title} Accounts…"
+                        : strained ? $"Add Backup {block.Title} Account…" : null;
+                    if (label != null)
+                    {
+                        var link = new HyperlinkButton { Content = label, Padding = new Thickness(0, 4, 0, 4) };
+                        link.Click += (_, _) =>
+                        {
+                            dialog.Hide();
+                            SettingsWindows.Show("provider-accounts");
+                        };
+                        page.Children.Add(link);
+                    }
+                }
             }
 
             var rows = UsageLimitsModel.ChatRows(usage, ModelPricesModel.MenuSubtitle(options, current.Id, current.Provider, ComposerServices.ModelsDev.Stored()));

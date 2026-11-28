@@ -191,7 +191,9 @@ nonisolated enum SettingsSearch {
     /// The root's own pages.
     static let rootPages: [SettingsSearchEntry] = [
         ("gateway", "Gateway", ["gateways", "connection", "address"]), ("notifications", "Notifications", ["alerts", "push", "notify"]),
-        ("providers", "Providers", ["api keys", "accounts", "sign in", "openai", "anthropic", "openrouter",
+        ("providers", "Providers", ["api keys", "accounts", "sign in", "openai", "anthropic", "claude", "openrouter",
+                                    // [credential-pool] Multiple accounts and automatic switching on limits.
+                                    "multiple accounts", "claude accounts", "credential pool", "second account", "spare account", "auto switch", "rotation",
                                     // [provider-manager] What its pages do: rename a provider or a model, show or hide models.
                                     "models", "rename model", "hide model", "show model", "model names", "custom provider"]),
         ("keys", "Keys", ["api keys", "tools", "tokens", "environment", "env"]),

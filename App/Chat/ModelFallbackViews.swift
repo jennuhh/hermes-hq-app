@@ -877,8 +877,10 @@ private struct ModelFallbackSheetView: View {
 
             HStack(spacing: 10) {
                 if let onOpenProviders {
+                    let backupHint = (detail.category == .rateLimit || detail.category == .billing)
+                        && detail.primaryProvider.map { CredentialPoolSupport.supportsOAuthAdd($0) || CredentialPoolSupport.supportsApiKeyAdd($0) } == true
                     Button(action: onOpenProviders) {
-                        Text("Provider Settings")
+                        Text(backupHint ? "Add Backup Account" : "Provider Settings")
                             .font(Font.hq(.subheadline).weight(.semibold))
                             .foregroundStyle(Color.hqLabel)
                             .frame(maxWidth: .infinity)

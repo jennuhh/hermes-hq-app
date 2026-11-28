@@ -7,6 +7,7 @@
 //   GET  /api/model/info, /api/model/options, /api/model/auxiliary, /api/model/moa;  POST /api/model/set;  PUT /api/model/moa
 //        (each with `?profile=` for one bot's own, as the desktop app scopes them; every Hermes with `profiles.list` takes it)
 //   GET  /api/providers/oauth   provider sign-ins          DELETE /api/providers/oauth/{id}   [provider-add] sign out of one
+//   GET  /api/credentials/pool  multi-account pools        POST/DELETE /api/credentials/pool  [credential-pool] add/remove pooled keys
 //   GET/POST /api/providers/custom-endpoints (+ /validate, /{id}/activate, DELETE /{id})   your own providers
 //   RPC  vault.list / vault.add / vault.remove / vault.sources / vault.source.set / vault.unlock / vault.lock, billing.state
 // Nothing here logs a value: only which call failed and its status.
@@ -132,6 +133,37 @@ nonisolated struct GatewaySettingsAPI: Sendable {
         if answer["ok"]?.bool == false { throw SettingsSaveError.refused }
     }
 
+    // MARK: Credential pools (`CredentialPool.swift`)
+
+    func credentialPools() async throws -> [CredentialPoolProvider] {
+        CredentialPoolProvider.list(try await json("GET", "/api/credentials/pool", query: profileQuery))
+    }
+
+    @discardableResult
+    func addCredentialPoolKey(provider: String, apiKey: String, label: String? = nil) async throws -> CredentialPoolAddResult {
+        var body: [String: JSONValue] = [
+            "provider": .string(provider),
+            "api_key": .string(apiKey),
+        ]
+        if let label, !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body["label"] = .string(label.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        let answer = try await json("POST", "/api/credentials/pool", query: profileQuery, body: .object(body))
+        if answer["ok"]?.bool == false { throw SettingsSaveError.refused }
+        return CredentialPoolAddResult(answer)
+    }
+
+    @discardableResult
+    func removeCredentialPoolEntry(provider: String, index: Int) async throws -> CredentialPoolRemoveResult {
+        let answer = try await json(
+            "DELETE",
+            "/api/credentials/pool/\(HistoryRequest.encodePathSegment(provider))/\(index)",
+            query: profileQuery
+        )
+        if answer["ok"]?.bool == false { throw SettingsSaveError.refused }
+        return CredentialPoolRemoveResult(answer)
+    }
+
     // MARK: Your own providers (`CustomProviders.swift`)
 
     func customProviders() async throws -> [CustomProvider] {
@@ -195,12 +227,14 @@ nonisolated struct ModelProviderOption: Sendable, Hashable, Identifiable {
     var keyEnv: String?
     var apiURL: String?
     var isCurrent: Bool
+    var usage: ProviderUsage? = nil
+    var limit: ProviderLimit? = nil
     var id: String { slug }
 
     init(slug: String, name: String, models: [String], authenticated: Bool? = nil, authType: String? = nil, keyEnv: String? = nil,
-         apiURL: String? = nil, isCurrent: Bool = false) {
+         apiURL: String? = nil, isCurrent: Bool = false, usage: ProviderUsage? = nil, limit: ProviderLimit? = nil) {
         self.slug = slug; self.name = name; self.models = models; self.authenticated = authenticated; self.authType = authType
-        self.keyEnv = keyEnv; self.apiURL = apiURL; self.isCurrent = isCurrent
+        self.keyEnv = keyEnv; self.apiURL = apiURL; self.isCurrent = isCurrent; self.usage = usage; self.limit = limit
     }
 
     init?(_ value: JSONValue) {
@@ -208,7 +242,9 @@ nonisolated struct ModelProviderOption: Sendable, Hashable, Identifiable {
         self.init(slug: slug, name: RosterText.trimmed(value["name"]) ?? slug, models: value["models"]?.array?.compactMap(\.string) ?? [],
                   authenticated: value["authenticated"]?.bool, authType: value["auth_type"]?.string,
                   keyEnv: RosterText.trimmed(value["key_env"]), apiURL: RosterText.trimmed(value["api_url"]),
-                  isCurrent: value["is_current"]?.bool ?? false)
+                  isCurrent: value["is_current"]?.bool ?? false,
+                  usage: ProviderUsage(json: value["usage"]),
+                  limit: ProviderLimit(json: value["limit"]))
     }
 
     /// Signed in or has models (`isProviderReady`).

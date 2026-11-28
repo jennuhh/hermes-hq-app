@@ -80,7 +80,10 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
     private var askOnReturn = false
     private var unlocking = false
     /// A single-line command requested when opening the Terminal (e.g. from Model Fallback's "Run in Terminal").
+    /// Initial command to run automatically in a new tab once the shell is live (fallback fix actions, OAuth sign-in).
     private var pendingCommand: String?
+    /// Optional callback invoked once when a presented terminal is dismissed.
+    var onDismiss: (() -> Void)?
     /// Whether the Terminal had already been turned on for this computer before this screen opened.
     private let hadAllowedAtInit: Bool
 
@@ -360,7 +363,12 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
         UIMenuSystem.main.setNeedsRebuild()   // [Mac AAA 2026-11-17] owner's call Q10: and no longer
         #endif
         // Popped or closed: the sockets close, the shells stay on the computer for 15 minutes.
-        if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true { hangUp() }
+        if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true {
+            hangUp()
+            let done = onDismiss
+            onDismiss = nil
+            done?()
+        }
     }
 
     private func close() {

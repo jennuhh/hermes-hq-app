@@ -33,6 +33,23 @@ import UIKit
                 if stop.hasPrefix("cat:"), let category = SettingsCategory(rawValue: String(stop.dropFirst(4))) {
                     root.model.category = category
                     root.backToIndex()
+                } else if stop.hasPrefix("provider-add:") {
+                    let providerId = String(stop.dropFirst("provider-add:".count))
+                    router.jump?(.accounts)
+                    let model = ProvidersModel(router: router)
+                    await model.load()
+                    let name = model.row(providerId)?.name(model.prefs) ?? providerId.capitalized
+                    let count = model.poolEntries(for: providerId).count
+                    router.push("Providers", ProvidersPageView(router: router, openProvider: providerId))
+                    try? await Task.sleep(for: .seconds(1.5))
+                    let sheet = AddProviderAccountSheet.make(providerId: providerId, providerName: name, existingCount: count, model: model, onOpenTerminal: { _ in })
+                    window.rootViewController?.present(sheet, animated: false)
+                    try? await Task.sleep(for: .seconds(0.8))
+                } else if stop.hasPrefix("provider:") {
+                    let providerId = String(stop.dropFirst("provider:".count))
+                    router.jump?(.accounts)
+                    router.push("Providers", ProvidersPageView(router: router, openProvider: providerId))
+                    try? await Task.sleep(for: .seconds(1.5))
                 } else if stop.hasPrefix("page:"), let page = ConfigCatalog.page(String(stop.dropFirst(5))) {
                     router.jump?(.gateway)
                     ConfigScreens.open(page: page, router: router)
@@ -75,6 +92,17 @@ import UIKit
             try? log.write(to: file, atomically: true, encoding: .utf8)
             MacShots.post(file)
             try? await Task.sleep(for: .seconds(2))
+            if let url = ProcessInfo.processInfo.environment["HQN_ADD_URL"].flatMap(URL.init(string:)),
+               let gateways = (MainTabController.current?.services as? any SettingsServices)?.gateways,
+               let added = gateways.accounts.first(where: { $0.account.baseURL.port == url.port && $0.account.baseURL.host == url.host })?.id {
+                MacSettingsWindow.close()
+                if let original = gateways.accounts.first(where: { $0.id != added })?.id {
+                    try? await gateways.switchTo(original)
+                    try? await Task.sleep(for: .seconds(3))
+                }
+                try? await gateways.remove(added)
+                try? await Task.sleep(for: .seconds(1))
+            }
             exit(0)
         }
     }

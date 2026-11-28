@@ -281,6 +281,17 @@ final class UsageLimitsPageModel {
         (host.presentedViewController ?? host).present(alert, animated: true)
     }
 
+    func openProviderAccounts(_ providerId: String) {
+        guard let host else { return }
+        if let nav = host.navigationController, let presenter = nav.presentingViewController {
+            nav.dismiss(animated: true) {
+                ProviderPages.openProvider(providerId, from: presenter)
+            }
+        } else {
+            ProviderPages.openProvider(providerId, from: host)
+        }
+    }
+
     func retry() {
         load = .loading
         Task { await reload() }
@@ -498,6 +509,23 @@ struct UsageLimitsView: View {
                                                              current: false, balance: balance))
                 }
                 ForEach(block.notes, id: \.self) { note in UsageNoteRow(note: note) }
+                if let actionTitle = accountShortcutTitle(for: block) {
+                    Button {
+                        Haptics.play(.selection)
+                        model.openProviderAccounts(block.provider)
+                    } label: {
+                        HStack {
+                            if DeviceWord.isMac {
+                                Text(actionTitle).foregroundStyle(Color.hqTint)
+                            } else {
+                                Label(actionTitle, systemImage: "person.2.badge.gearshape").foregroundStyle(Color.hqTint)
+                            }
+                            Spacer()
+                            SettingsChevron()
+                        }
+                    }
+                    .accessibilityIdentifier("usage.manage-accounts.\(block.provider)")
+                }
             } header: {
                 HQSectionLabel {
                     HStack(spacing: 8) {
@@ -514,6 +542,19 @@ struct UsageLimitsView: View {
             }
         }
         if !balancesFirst, !shownBalances.isEmpty { balanceSection }
+    }
+
+    /// Shows a direct shortcut on the last block for a pool-capable provider when it already has 2+ accounts or is running low / rate-limited.
+    private func accountShortcutTitle(for block: UsageBlock) -> String? {
+        let sameProvider = model.blocks.filter { $0.provider == block.provider }
+        guard sameProvider.last?.id == block.id else { return nil }
+        guard CredentialPoolSupport.supportsOAuthAdd(block.provider) || CredentialPoolSupport.supportsApiKeyAdd(block.provider) else { return nil }
+        if sameProvider.count >= 2 {
+            return "Manage \(block.title) Accounts…"
+        }
+        let strained = block.gauges.contains(where: \.warning)
+            || block.notes.contains { $0.hasPrefix("Used up") || $0.localizedCaseInsensitiveContains("rate limited") }
+        return strained ? "Add Backup \(block.title) Account…" : nil
     }
 
     /// The chat's own provider first: when it pays as it goes and has a balance to show, that leads the page.

@@ -31,7 +31,7 @@ GET /api/profiles/sessions?profile=…&min_messages=…&limit=… lists one prof
 
   python3 scripts/fixtures/settings-gateway.py --port 9738 --hermes-cookies --credentials /tmp/x/a.json
 """
-import argparse, base64, copy, hashlib, importlib.util, json, os, pathlib, re, secrets, socket, struct, threading, time
+import argparse, base64, copy, datetime, hashlib, importlib.util, json, os, pathlib, re, secrets, socket, struct, threading, time
 from http.server import ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, unquote
 
@@ -142,7 +142,36 @@ def seed():
             'configs': {}, 'auxes': {}, 'aux': cfg.auxiliary(), 'moa': cfg.moa(), 'vault': cfg.vault(), 'logs': [], 'reveals': 0,
             'profiles': profiles, 'skills': skills, 'mcp': mcp, 'writes': [], 'prompts': [], 'rest': [], 'fail': [],
             'install_outcomes': {}, 'actions': {}, 'runtime': None, 'sessions': {}, 'reloads': 0,
-            'turn_seconds': 0, 'custom': default_custom(), 'oauth': cfg.oauth()}
+            'turn_seconds': 0, 'custom': default_custom(), 'oauth': cfg.oauth(), 'pools': {}, 'pool_usage': {}}
+
+
+def seed_pooled_claude():
+    now_dt = datetime.datetime.now(datetime.timezone.utc)
+    reset_soon = (now_dt + datetime.timedelta(hours=1, minutes=40)).isoformat()
+    reset_later = (now_dt + datetime.timedelta(hours=4, minutes=15)).isoformat()
+    reset_week = (now_dt + datetime.timedelta(days=4, hours=6)).isoformat()
+    S['pools']['anthropic'] = [
+        {'id': 'cl-personal', 'label': 'Personal', 'auth_type': 'oauth', 'source': 'manual:hermes_pkce',
+         'priority': 0, 'last_status': 'exhausted', 'request_count': 64, 'token_preview': '…a4f2', 'has_refresh': True},
+        {'id': 'cl-work', 'label': 'Work', 'auth_type': 'oauth', 'source': 'manual:hermes_pkce',
+         'priority': 1, 'last_status': 'ok', 'request_count': 12, 'token_preview': '…9c18', 'has_refresh': True},
+    ]
+    S['pool_usage']['anthropic'] = {
+        'windows': [],
+        'accounts': [
+            {'id': 'cl-personal', 'label': 'Personal', 'state': 'limited', 'resets_at': reset_soon,
+             'windows': [
+                 {'label': 'Current session', 'used_percent': 100.0, 'resets_at': reset_soon},
+                 {'label': 'Current week', 'used_percent': 68.0, 'resets_at': reset_week},
+             ]},
+            {'id': 'cl-work', 'label': 'Work', 'state': 'ready', 'resets_at': None,
+             'windows': [
+                 {'label': 'Current session', 'used_percent': 18.0, 'resets_at': reset_later},
+                 {'label': 'Current week', 'used_percent': 12.0, 'resets_at': reset_week},
+             ]},
+        ],
+    }
+    S['config'].setdefault('credential_pool_strategies', {})['anthropic'] = 'fill_first'
 
 
 def default_custom():
@@ -1025,7 +1054,7 @@ def handler(gateway):
                     return self.reply(200, {**model_of(profile), 'auto_context_length': 1000000, 'config_context_length': pinned,
                                             'effective_context_length': pinned or 1000000})
                 if path == '/api/model/options':
-                    options = cfg.model_options(S['env'], S['moa'])
+                    options = cfg.model_options(S['env'], S['moa'], S.get('pool_usage'))
                     options['providers'] += [{'slug': 'custom:' + e['id'], 'name': e['name'], 'models': list(e['models']),
                                               'authenticated': True, 'is_user_defined': True} for e in S['custom']]
                     return self.reply(200, {**options, **model_of(profile)})
@@ -1035,6 +1064,15 @@ def handler(gateway):
                     return self.reply(200, S['moa'])
                 if path == '/api/providers/oauth':
                     return self.reply(200, copy.deepcopy(S['oauth']))
+                if path == '/api/credentials/pool':
+                    providers = []
+                    for pid in sorted(S['pools']):
+                        entries = S['pools'][pid]
+                        if entries:
+                            providers.append({'provider': pid, 'entries': [
+                                {**e, 'index': i + 1} for i, e in enumerate(entries)
+                            ]})
+                    return self.reply(200, {'providers': providers})
                 if path == '/api/providers/custom-endpoints':
                     return self.reply(200, custom_rows())
                 if path == '/api/skills':
@@ -1077,6 +1115,26 @@ def handler(gateway):
                 answer = onepassword_route('POST', path, body if isinstance(body, dict) else {})
                 if answer is not None:
                     return self.reply(*answer)
+                if path == '/api/credentials/pool':
+                    provider = str(body.get('provider') or '').strip().lower()
+                    api_key = str(body.get('api_key') or '').strip()
+                    if not provider or not api_key:
+                        return self.reply(400, {'detail': 'provider and api_key are required'})
+                    entries = S['pools'].setdefault(provider, [])
+                    label = str(body.get('label') or '').strip() or f'key #{len(entries) + 1}'
+                    entries.append({
+                        'id': secrets.token_hex(3),
+                        'label': label,
+                        'auth_type': 'api_key',
+                        'source': 'manual',
+                        'priority': len(entries),
+                        'last_status': 'ok',
+                        'request_count': 0,
+                        'token_preview': '…' + api_key[-4:] if len(api_key) >= 4 else '…key',
+                        'has_refresh': False,
+                    })
+                    record_write('POST ' + path, {'provider': provider, 'label': label})
+                    return self.reply(200, {'ok': True, 'provider': provider, 'count': len(entries)})
                 if path == '/api/plugins/hermes-hq-push/logs':
                     lines = body.get('lines') if isinstance(body.get('lines'), list) else []
                     kinds = []
@@ -1261,6 +1319,27 @@ def handler(gateway):
                     return
                 with LOCK:
                     return self.reply(*onepassword_route('DELETE', path, {}))
+            m = re.match(r'^/api/credentials/pool/([^/]+)/(\d+)$', path)
+            if m:
+                if not self.authed(path):
+                    return
+                self.log_rest('DELETE')
+                provider = unquote(m.group(1)).lower()
+                idx = int(m.group(2))
+                record_write('DELETE ' + path, {'provider': provider, 'index': idx})
+                if self.rest_failure('DELETE', path):
+                    return
+                with LOCK:
+                    entries = S['pools'].get(provider, [])
+                    if idx < 1 or idx > len(entries):
+                        return self.reply(404, {'detail': 'No pool entry at that index'})
+                    removed = entries.pop(idx - 1)
+                    for i, e in enumerate(entries):
+                        e['priority'] = i
+                    usage = S.get('pool_usage', {}).get(provider)
+                    if usage and 'accounts' in usage:
+                        usage['accounts'] = [a for a in usage['accounts'] if a.get('id') != removed['id']]
+                    return self.reply(200, {'ok': True, 'provider': provider, 'count': len(entries), 'cleaned': [], 'hints': []})
             # [provider-add] Sign out of a provider (Hermes' DELETE /api/providers/oauth/{id}): 400 when Hermes can't.
             m = re.match(r'^/api/providers/oauth/([^/]+)$', path)
             if m:
@@ -1409,6 +1488,9 @@ def handler(gateway):
                         return self.reply(400, {'detail': 'presets: a map of at least one preset'})
                     S['moa'] = cfg.moa_record(copy.deepcopy(presets), str(body.get('default_preset') or ''))
                     return self.reply(200, {'ok': True})
+                if path == '/__settings/seed-pool':
+                    seed_pooled_claude()
+                    return self.reply(200, {'ok': True})
             return self.reply(404, {'detail': 'unknown control'})
 
     return Handler
@@ -1426,12 +1508,16 @@ def main():
     parser.add_argument('--own-profile-configs', action='store_true', help="each bot's /api/config?profile= is its own")
     parser.add_argument('--onepassword', choices=['ok', 'deny', 'hold'], default=None,
                         help="1Password under Password Managers, and the add-on's Allow in 1Password routes")
+    parser.add_argument('--pooled-claude', action='store_true',
+                        help="seed two pooled Claude accounts with live usage for multi-account demo/verification")
     args = parser.parse_args()
     LABEL = args.label
     OWN_PROFILE_CONFIGS = args.own_profile_configs
     voice.LABEL = args.label
     voice.ACCEPT_PROMPTS = True
     S = seed()
+    if args.pooled_claude:
+        seed_pooled_claude()
     ONEPASSWORD = args.onepassword
     if ONEPASSWORD is not None:
         S['vault']['sources'].append({'name': 'onepassword', 'display_name': '1Password', 'enabled': True, 'needs_unlock': True,

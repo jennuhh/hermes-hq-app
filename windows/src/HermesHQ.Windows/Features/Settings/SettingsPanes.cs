@@ -85,6 +85,7 @@ internal static class SettingsPanes
         "tile-model" => ("Tile Model", () => TileModelPane.Make(page)),
         "voice" => ("Voice", () => Voice()),
         "sessions" => (SettingsWords.SessionsPageTitle, () => Sessions()),
+        ProviderAccountsPane.Target => (ProviderAccountsPane.Title, () => ProviderAccounts()),
         "browser-cloud" => ("Browser Use Cloud", () => Browser.BrowserFeature.BuildCloudSettingsContent()),
         "vault" => ("Passwords", () => VaultPane(page)),
         "providers" => ("Providers", () => ModelSettingsPane.MakeProviders()),
@@ -1067,6 +1068,17 @@ internal static class SettingsPanes
                 : null);
     }
 
+    private static FrameworkElement ProviderAccounts()
+    {
+        if (AppState.Client is not { } client)
+            return Kit.Page(Kit.Section(ProviderAccountsPane.Title,
+                "Connect to your gateway to manage multiple Claude and provider accounts.",
+                Kit.Row(null, "Connect to your gateway to change these settings.")));
+        return ProviderAccountsPane.Make(ConfigStore(client));
+    }
+
+    /// The gateway's config record, one store per signed-in gateway shared by every page that edits it
+    /// (SettingsNavigator.swift `router.gatewaySettings?.configStore`).
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<global::Hermes.Core.HermesClient, GatewayConfigStore> ConfigStores = new();
 
     private static GatewayConfigStore ConfigStore(global::Hermes.Core.HermesClient client)
@@ -1290,6 +1302,7 @@ internal static class SettingsPanes
                 Kit.Nav(GDesktop, "Gateway", info.Name, () => page.OpenGateway(), "settings.accounts.gateway"),
                 Kit.Nav(GKey, "Passwords", null, () => Go(page, "vault"), "settings.vault"),
                 Kit.Nav(GBolt, "Providers", null, () => Go(page, "providers"), "settings.providers"),
+                Kit.Nav("\uE77B", ProviderAccountsPane.Title, "Claude & API keys", () => Go(page, ProviderAccountsPane.Target), "settings.provider-accounts"),
                 Kit.Nav(GKey, "Keys", null, () => Go(page, "keys"), "settings.keys"),
                 Kit.Nav(GCard, "Billing", null, () => Go(page, "billing"), "settings.billing")));
     }

@@ -26,6 +26,8 @@ nonisolated struct ManagedProvider: Sendable, Equatable, Identifiable {
     var account: OAuthProviderRow?
     /// [provider-off] In the model catalog with models to pick: it shows in the model menus while it is on.
     var listed = false
+    /// [credential-pool] Number of pooled credentials reported by `GET /api/credentials/pool` for this provider.
+    var poolCount = 0
 
     /// Nothing here to remove: Hermes lists it on its own (a plug-in, or a credential that isn't one of the keys).
     var listedOnly: Bool { endpoint == nil && keys.isEmpty && account == nil }
@@ -35,6 +37,7 @@ nonisolated struct ManagedProvider: Sendable, Equatable, Identifiable {
     /// What it is, in a few words, under its name.
     var sourceLine: String {
         if let endpoint { return "Your own · \(endpoint.shortAddress)" }
+        if let badge = CredentialPoolSupport.providerListBadge(accountCount: poolCount) { return badge }
         if let account, account.connected {
             let who = account.detail.map { " · \($0)" } ?? ""
             return hasKey ? "Signed in and key saved\(who)" : "Signed in\(who)"
@@ -115,7 +118,7 @@ nonisolated enum ProviderList {
 
     /// Every provider you have, one row each, by the name shown (A to Z).
     static func merge(custom: [CustomProvider], vars: [EnvVarInfo], accounts: [OAuthProviderRow], catalog: [ModelProviderOption],
-                      prefs: ProviderPrefs = ProviderPrefs()) -> [ManagedProvider] {
+                      pools: [String: [CredentialPoolEntry]] = [:], prefs: ProviderPrefs = ProviderPrefs()) -> [ManagedProvider] {
         var rows: [ManagedProvider] = []
         var index: [String: Int] = [:]
         func add(_ row: ManagedProvider) {
@@ -125,6 +128,7 @@ nonisolated enum ProviderList {
                 if rows[at].account == nil { rows[at].account = row.account }
                 if rows[at].endpoint == nil, let endpoint = row.endpoint { rows[at].endpoint = endpoint; rows[at].originalName = row.originalName }
                 if row.listed { rows[at].listed = true }
+                if row.poolCount > rows[at].poolCount { rows[at].poolCount = row.poolCount }
             } else {
                 index[row.id] = rows.count
                 rows.append(row)
@@ -142,6 +146,16 @@ nonisolated enum ProviderList {
         // [provider-off] Whatever else the model menus list: a row of its own, so it can be turned off.
         for row in catalog where row.authenticated != false && !row.models.isEmpty {
             add(ManagedProvider(id: ProviderPrefs.providerKey(row.slug), originalName: row.name, listed: true))
+        }
+        // [credential-pool] Attach pool counts to matching rows (and surface any pooled provider absent above).
+        for (provider, entries) in pools where !entries.isEmpty {
+            let key = CredentialPoolSupport.poolKey(for: provider)
+            if let at = index[key] {
+                rows[at].poolCount = max(rows[at].poolCount, entries.count)
+            } else {
+                let title = ModelNames.providerDisplayName(key)
+                add(ManagedProvider(id: key, originalName: title.isEmpty ? ConfigText.pretty(key) : title, listed: true, poolCount: entries.count))
+            }
         }
         return rows.sorted {
             let a = $0.name(prefs), b = $1.name(prefs)

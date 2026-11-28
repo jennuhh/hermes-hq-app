@@ -23,8 +23,9 @@ import UIKit
     }
 
     /// Bot Info's row or a fallback fix action: over the host (the Mac: over the right pane), closed with ✕.
-    static func open(from host: UIViewController, initialCommand: String? = nil) {
+    static func open(from host: UIViewController, initialCommand: String? = nil, onDismiss: (() -> Void)? = nil) {
         guard let page = page(presented: true, initialCommand: initialCommand) else { return }
+        page.onDismiss = onDismiss
         Haptics.play(.selection)
         PaneViewer.present(UINavigationController(rootViewController: page), from: host)
     }

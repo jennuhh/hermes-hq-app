@@ -171,12 +171,16 @@ def env_rows(state):
     return out
 
 
-def model_options(env_state, moa_state=None):
+def model_options(env_state, moa_state=None, pool_usage=None):
     def ready(key):
         return env_state.get(key, {}).get('value') is not None
+    anthropic = {'slug': 'anthropic', 'name': 'Anthropic', 'models': ['claude-opus-5.5', 'claude-sonnet-5', 'claude-haiku-5', 'claude-opus-ultra'],
+                 'authenticated': ready('ANTHROPIC_API_KEY') or bool((pool_usage or {}).get('anthropic')),
+                 'auth_type': 'api_key', 'key_env': 'ANTHROPIC_API_KEY'}
+    if pool_usage and pool_usage.get('anthropic'):
+        anthropic['usage'] = pool_usage['anthropic']
     return {'providers': [
-        {'slug': 'anthropic', 'name': 'Anthropic', 'models': ['claude-opus-5.5', 'claude-sonnet-5', 'claude-haiku-5', 'claude-opus-ultra'],
-         'authenticated': ready('ANTHROPIC_API_KEY'), 'auth_type': 'api_key', 'key_env': 'ANTHROPIC_API_KEY'},
+        anthropic,
         {'slug': 'openrouter', 'name': 'OpenRouter', 'models': ['deepseek/deepseek-v3.2', 'qwen/qwen3-coder', 'x-ai/grok-5'],
          'authenticated': ready('OPENROUTER_API_KEY'), 'auth_type': 'api_key', 'key_env': 'OPENROUTER_API_KEY'},
         {'slug': 'openai', 'name': 'OpenAI', 'models': ['gpt-5.5', 'gpt-5.5-mini'] if ready('OPENAI_API_KEY') else [],

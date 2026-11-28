@@ -518,4 +518,57 @@ extension SettingsEndToEndTests {
         XCTAssertTrue(waitUntil(timeout: 8) { moa.exists && !moa.label.hasSuffix("Off") && moa.label.contains("1 preset") }, moa.label)
         XCTAssertEqual(a.writes("PUT /api/model/moa").count, saved, "Hermes was already listing it: still nothing saved")
     }
+
+    // [credential-pool] Multi-account Claude pool: auto-switch badge in Providers list, Accounts section with live
+    // status/usage on Anthropic's page, strategy picker ("When an Account Runs Out"), and Add Backup Account sheet
+    // (Claude Account OAuth sign-in + native API key add).
+    @MainActor func testCP7_MultiAccountClaudePool() throws {
+        try a.control("/__settings/seed-pool", [:])
+        let app = launchClean()
+        openProviders(app)
+
+        let anthropic = app.buttons["provider.anthropic"]
+        XCTAssertTrue(appears(anthropic, app, "pool-1-providers", timeout: 10))
+        XCTAssertTrue(waitUntil(timeout: 8) { anthropic.label.contains("2 accounts · Auto-switch") }, anthropic.label)
+        shot(app, "ios-pool-1-providers-list")
+
+        anthropic.tap()
+        let personal = app.descendants(matching: .any)["provider-account.cl-personal"]
+        let work = app.descendants(matching: .any)["provider-account.cl-work"]
+        XCTAssertTrue(appears(personal, app, "pool-2-anthropic-page", timeout: 10))
+        XCTAssertTrue(work.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["provider-accounts.strategy"].waitForExistence(timeout: 5))
+        shot(app, "ios-pool-2-anthropic-accounts")
+
+        // Strategy picker ("When an Account Runs Out")
+        app.buttons["provider-accounts.strategy"].tap()
+        let fillFirst = app.buttons["provider-strategy.fill_first"]
+        XCTAssertTrue(appears(fillFirst, app, "pool-3-strategy", timeout: 6))
+        shot(app, "ios-pool-3-strategy-picker")
+        app.buttons["provider-strategy.round_robin"].tap()
+        back(app)
+
+        // Add Backup Account sheet: Claude Account OAuth mode + API Key mode
+        let addBtn = app.buttons["provider-accounts.add"]
+        XCTAssertTrue(appears(addBtn, app, "pool-back", timeout: 6))
+        addBtn.tap()
+        let labelField = app.textFields["add-account.label"]
+        XCTAssertTrue(appears(labelField, app, "pool-4-add-oauth", timeout: 6))
+        labelField.tap()
+        labelField.typeText("Team\n")
+        shot(app, "ios-pool-4-add-claude-account")
+
+        // Switch to API Key mode and add a backup key directly through POST /api/credentials/pool
+        app.buttons["API Key"].tap()
+        let keyField = app.secureTextFields["add-account.api-key"]
+        XCTAssertTrue(appears(keyField, app, "pool-5-add-apikey", timeout: 5))
+        keyField.tap()
+        keyField.typeText("sk-ant-api03-demo-backup-9999")
+        shot(app, "ios-pool-5-add-api-key")
+        app.buttons["add-account.save-key"].tap()
+
+        XCTAssertTrue(waitUntil(timeout: 8) { !self.a.writes("POST /api/credentials/pool").isEmpty }, "API key added to pool")
+        XCTAssertTrue(appears(app.buttons["provider-accounts.add"], app, "pool-6-after-add", timeout: 8))
+        shot(app, "ios-pool-6-three-accounts")
+    }
 }
