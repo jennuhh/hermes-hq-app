@@ -275,7 +275,16 @@ public sealed class Hermes0235ParityTests
         Assert.Equal(2, waitRes.Rows.Count);
         Assert.Equal("Waiting on you — answer question", waitRes.Rows[0].StatusLine);
         Assert.True(waitRes.Rows[1].IsUnknownOutcome);
-        Assert.Single(BotDeliveryRow.Visible(waitRes.Rows, new HashSet<string> { "d2" }));
+        var freshNow = 1700000100.0;
+        Assert.Single(BotDeliveryRow.Visible(waitRes.Rows, new HashSet<string> { "d2" }, now: freshNow));
+        // Stale (>24h) rows are automatically filtered out.
+        Assert.Empty(BotDeliveryRow.Visible(waitRes.Rows, new HashSet<string>(), now: 1700000000.0 + BotDeliveryRow.StaleAfterSeconds + 10));
+        // State-aware dismissal hides claimed rows in that state, but resurfaces them if state advances.
+        var claimed = new BotDeliveryRow("d3", "hq", "hq", BotDeliveryState.Claimed, freshNow - 60, "Picked up");
+        Assert.False(claimed.IsWorking);
+        Assert.Empty(BotDeliveryRow.Visible([claimed], new Dictionary<string, BotDeliveryState> { ["d3"] = BotDeliveryState.Claimed }, now: freshNow));
+        var escalated = claimed with { State = BotDeliveryState.WaitingOnYou, WaitingOn = "approval" };
+        Assert.Single(BotDeliveryRow.Visible([escalated], new Dictionary<string, BotDeliveryState> { ["d3"] = BotDeliveryState.Claimed }, now: freshNow));
 
         // Unsupported (-32601)
         var old = await TeammateWaitsApi.ListAsync((_, _, _, _) =>

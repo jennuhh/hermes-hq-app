@@ -39,9 +39,16 @@ public sealed record BotDeliveryRow(
         ["unknown_outcome"] = "Outcome unknown",
     };
 
+    /// Receipts untouched for 24 h are treated as stale/abandoned (matching the gateway's 24 h failure window).
+    public const double StaleAfterSeconds = 24 * 3600;
+
     public bool IsUnknownOutcome => State == BotDeliveryState.Failed && Reason == "unknown_outcome";
     public bool NeedsAttention => State is BotDeliveryState.WaitingOnYou or BotDeliveryState.Failed;
     public bool IsActive => State is BotDeliveryState.Queued or BotDeliveryState.Claimed or BotDeliveryState.Working;
+    /// Only Working has an active running turn on the teammate; Queued/Claimed should not spin an activity indicator.
+    public bool IsWorking => State == BotDeliveryState.Working;
+
+    public bool IsStale(double now) => Since > 0 && (now - Since) >= StaleAfterSeconds;
 
     public string FailureReasonText
     {
@@ -108,9 +115,26 @@ public sealed record BotDeliveryRow(
         return $"{hours / 24}d";
     }
 
-    /// Only failed rows can be dismissed; active or waiting rows stay visible.
-    public static IReadOnlyList<BotDeliveryRow> Visible(IEnumerable<BotDeliveryRow> rows, IReadOnlySet<string> dismissed) =>
-        [.. rows.Where(r => r.State != BotDeliveryState.Failed || !dismissed.Contains(r.DeliveryId))];
+    /// Filters out stale (>24 h without a receipt write) and dismissed rows. Legacy failure-id set form.
+    public static IReadOnlyList<BotDeliveryRow> Visible(
+        IEnumerable<BotDeliveryRow> rows,
+        IReadOnlySet<string> dismissed,
+        double? now = null)
+    {
+        var current = now ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        return [.. rows.Where(r => !r.IsStale(current) && (r.State != BotDeliveryState.Failed || !dismissed.Contains(r.DeliveryId)))];
+    }
+
+    /// Filters out stale (>24 h) and state-aware dismissed rows: dismissing a row hides it in that state while
+    /// allowing it to resurface if the delivery later transitions to a new state (e.g. WaitingOnYou or Failed).
+    public static IReadOnlyList<BotDeliveryRow> Visible(
+        IEnumerable<BotDeliveryRow> rows,
+        IReadOnlyDictionary<string, BotDeliveryState> dismissedByState,
+        double? now = null)
+    {
+        var current = now ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        return [.. rows.Where(r => !r.IsStale(current) && (!dismissedByState.TryGetValue(r.DeliveryId, out var dismissedState) || dismissedState != r.State))];
+    }
 }
 
 public sealed record TeammateWaitsResult(IReadOnlyList<BotDeliveryRow> Rows, bool Unsupported = false);

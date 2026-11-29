@@ -244,10 +244,58 @@ struct Hermes0235ProtocolTests {
         let old = try await TeammateWaitsAPI.list(client: client, profile: "otto")
         #expect(old == .unsupported)
     }
+
+    @Test func teammateWaitStalenessAndWorkingFlag() {
+        let now: Double = 1_700_100_000
+        let staleClaimed = BotDeliveryRow(deliveryId: "old-1", target: "hq", targetHandle: "hq", state: .claimed,
+                                          since: now - 23 * 86_400, preview: "Old update")
+        let freshClaimed = BotDeliveryRow(deliveryId: "new-1", target: "hq", targetHandle: "hq", state: .claimed,
+                                          since: now - 120, preview: "Fresh update")
+        let freshWorking = BotDeliveryRow(deliveryId: "work-1", target: "ivy", targetHandle: "ivy", state: .working,
+                                          since: now - 30, preview: "Running turn")
+        #expect(staleClaimed.isStale(now: now))
+        #expect(!freshClaimed.isStale(now: now))
+        #expect(!freshClaimed.isWorking)
+        #expect(freshWorking.isWorking)
+    }
 }
 
 @MainActor
 struct Hermes0235MainActorTests {
+    @Test func teammateWaitsStoreHidesStaleAndDismissesPerState() {
+        let suite = "hermes.test.teammates.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let now: Double = 1_700_100_000
+        let stale = BotDeliveryRow(deliveryId: "stale-1", target: "hq", targetHandle: "hq", state: .claimed,
+                                   since: now - 25 * 3600, preview: "23d ago")
+        let claimed = BotDeliveryRow(deliveryId: "d1", target: "hq", targetHandle: "hq", state: .claimed,
+                                     since: now - 60, preview: "Picked up")
+        let working = BotDeliveryRow(deliveryId: "d2", target: "ivy", targetHandle: "ivy", state: .working,
+                                     since: now - 10, preview: "Working")
+
+        let store = TeammateWaitsStore(defaults: defaults)
+        // Stale >24 h receipts are automatically filtered out.
+        let initial = store.visible([stale, claimed, working], now: now)
+        #expect(initial.map(\.deliveryId) == ["d1", "d2"])
+
+        // Dismissing a claimed row hides it immediately and persists across reload...
+        store.dismiss("d1", state: .claimed, now: now)
+        #expect(store.visible([stale, claimed, working], now: now).map(\.deliveryId) == ["d2"])
+        let reloaded = TeammateWaitsStore(defaults: defaults)
+        #expect(reloaded.visible([stale, claimed, working], now: now).map(\.deliveryId) == ["d2"])
+
+        // ...but if that same delivery later transitions to waiting_on_you or failed, it resurfaces.
+        let nowWaiting = BotDeliveryRow(deliveryId: "d1", target: "hq", targetHandle: "hq", state: .waitingOnYou,
+                                        since: now - 5, preview: "Picked up", waitingOn: "approval")
+        #expect(reloaded.visible([nowWaiting, working], now: now).map(\.deliveryId) == ["d1", "d2"])
+
+        // dismissAll clears all visible rows at once.
+        reloaded.dismissAll([nowWaiting, working], now: now)
+        #expect(reloaded.visible([nowWaiting, working], now: now).isEmpty)
+    }
+
     @Test func profileCreateTimeoutIs300Seconds() {
         let client = ParityFakeClient()
         let store = BotStore(client: client, account: client.account, cacheDirectory: FileManager.default.temporaryDirectory)

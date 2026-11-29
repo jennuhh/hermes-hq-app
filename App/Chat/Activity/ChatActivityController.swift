@@ -88,8 +88,8 @@ import UIKit
         body.onOpen = { target in
             if let root = MainTabController.current { KeyCommands.openBotChat(target, root: root) }
         }
-        body.onDismiss = { [weak self] id in
-            TeammateWaitsStore.shared.dismiss(id)
+        body.onDismiss = { [weak self] id, state in
+            TeammateWaitsStore.shared.dismiss(id, state: state)
             self?.updateShelf(animated: true)
         }
         return body
@@ -983,7 +983,7 @@ import UIKit
         }
         let previousShown = idle && a.liveTodos == nil && !a.retainedTodos.isEmpty
             && !Self.hiddenPieces.contains(hideKey(a.retainedTodos))
-        let visibleTeammates = TeammateWaitsStore.shared.visible(teammateWaits)
+        let visibleTeammates = TeammateWaitsStore.shared.visible(teammateWaits, now: now)
         var present: Set<ShelfPieceKind> = []
         if goal != nil { present.insert(.goal) }
         if a.liveTodos != nil { present.insert(.tasks) }
@@ -1069,11 +1069,22 @@ import UIKit
         if !visibleTeammates.isEmpty {                          // [v0.23.3]
             let piece = pieceView(.teammates)
             let attention = visibleTeammates.filter(\.needsAttention).count
-            let active = visibleTeammates.contains(where: \.isActive)
-            let value = attention > 0 ? "\(attention) need you" : "\(visibleTeammates.count) waiting"
+            let working = visibleTeammates.contains(where: \.isWorking)
+            let value = attention > 0 ? (attention == 1 ? "1 needs you" : "\(attention) need you") : "\(visibleTeammates.count) waiting"
             piece.header.set(words: "Waiting on teammates", value: value,
                              spoken: "Waiting on \(visibleTeammates.count) \(visibleTeammates.count == 1 ? "teammate" : "teammates")",
-                             spinner: active ? ChatPalette.label2 : nil)
+                             spinner: working ? ChatPalette.label2 : nil)
+            piece.header.showsMore = true
+            piece.header.more.accessibilityLabel = "Teammates Actions"
+            let currentWaits = visibleTeammates
+            piece.header.more.menu = UIMenu(children: [
+                UIAction(title: currentWaits.count == 1 ? "Dismiss" : "Dismiss All",
+                         image: UIImage(systemName: "eye.slash")) { [weak self] _ in
+                    Haptics.play(.selection)
+                    TeammateWaitsStore.shared.dismissAll(currentWaits)
+                    self?.updateShelf(animated: true)
+                },
+            ])
             let bots = M2Wiring.model?.bots ?? []
             teammatesBody.update(visibleTeammates, displayName: { target in
                 bots.first(where: { $0.id == target })?.name ?? RosterRules.titleCase(target)
@@ -1126,7 +1137,7 @@ import UIKit
             case .teammates:
                 let attentionCount = visibleTeammates.filter(\.needsAttention).count
                 attention = attentionCount > 0
-                running = visibleTeammates.contains(where: \.isActive)
+                running = visibleTeammates.contains(where: \.isWorking)
                 words = attentionCount > 0
                     ? (attentionCount == 1 ? "Teammate needs you" : "\(attentionCount) teammates need you")
                     : "\(visibleTeammates.count) \(visibleTeammates.count == 1 ? "teammate" : "teammates")"

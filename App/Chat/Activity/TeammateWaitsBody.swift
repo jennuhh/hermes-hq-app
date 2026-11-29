@@ -2,13 +2,13 @@ import UIKit
 
 // Waiting on teammates card on the chat's activity shelf (Hermes 0.23.3+, `bot_delivery.list`).
 // Lists unsettled `message_agent` deliveries sent by this bot, lets the user jump to the teammate's chat,
-// and lets the user dismiss failed rows. Read-only: never resends automatically.
+// and lets the user dismiss any row cleanly. Read-only: never resends automatically.
 
 final class TeammateWaitsBody: UIView, ShelfMeasuredBody {
     private var revision = ShelfRevision()
     var layoutRevision: Int { revision.value }
     var onOpen: ((String) -> Void)?
-    var onDismiss: ((String) -> Void)?
+    var onDismiss: ((String, BotDeliveryState) -> Void)?
 
     private let stack = UIStackView()
     private let list = UIStackView()
@@ -23,18 +23,21 @@ final class TeammateWaitsBody: UIView, ShelfMeasuredBody {
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
         ])
         list.axis = .vertical
-        list.spacing = 6
+        list.spacing = 2
         stack.addArrangedSubview(list)
         notice.text = BotDeliveryRow.neverResentNotice
         notice.isHidden = true
         notice.accessibilityIdentifier = "chat.teammates.notice"
-        stack.addArrangedSubview(notice)
+        let noticeWrap = UIStackView(arrangedSubviews: [notice])
+        noticeWrap.layoutMargins = UIEdgeInsets(top: 2, left: 10, bottom: 2, right: 10)
+        noticeWrap.isLayoutMarginsRelativeArrangement = true
+        stack.addArrangedSubview(noticeWrap)
         accessibilityIdentifier = "chat.teammates.list"
     }
 
@@ -55,22 +58,24 @@ final class TeammateWaitsBody: UIView, ShelfMeasuredBody {
             rows[id] = nil
         }
         var arranged: [UIView] = []
-        for delivery in deliveries {
+        for (index, delivery) in deliveries.enumerated() {
             let row = rows[delivery.deliveryId] ?? {
                 let r = TeammateWaitRow()
                 r.onOpen = { [weak self] target in self?.onOpen?(target) }
-                r.onDismiss = { [weak self] id in self?.onDismiss?(id) }
+                r.onDismiss = { [weak self] id, state in self?.onDismiss?(id, state) }
                 rows[delivery.deliveryId] = r
                 return r
             }()
-            row.update(delivery, displayName: displayName(delivery.target), now: now)
+            row.update(delivery, displayName: displayName(delivery.target), showsDivider: index < deliveries.count - 1, now: now)
             arranged.append(row)
         }
         if list.arrangedSubviews != arranged {
             for view in list.arrangedSubviews { list.removeArrangedSubview(view); view.removeFromSuperview() }
             for view in arranged { list.addArrangedSubview(view) }
         }
-        notice.isHidden = !deliveries.contains(where: \.isUnknownOutcome)
+        let showNotice = deliveries.contains(where: \.isUnknownOutcome)
+        notice.isHidden = !showNotice
+        notice.superview?.isHidden = !showNotice
     }
 
     func tick(now: Double) {
@@ -80,42 +85,59 @@ final class TeammateWaitsBody: UIView, ShelfMeasuredBody {
     }
 }
 
-private final class TeammateWaitRow: UIView {
+private final class TeammateWaitRow: ShelfRowControl {
     var onOpen: ((String) -> Void)?
-    var onDismiss: ((String) -> Void)?
+    var onDismiss: ((String, BotDeliveryState) -> Void)?
 
+    private let spinner = GlyphSpinner(style: .braille, color: ChatPalette.label2, size: HQFont.symbolSize(15, like: .subheadline, cap: 24))
+    private let mark = UIImageView()
     private let title = ShelfText.label(ShelfText.footnoteBold, color: ChatPalette.label)
-    private let age = ShelfText.label(ShelfText.footnote, color: ChatPalette.label2)
+    private let age = UILabel()
     private let status = ShelfText.label(ShelfText.footnote, color: ChatPalette.label2, lines: 2)
     private let preview = ShelfText.label(ShelfText.footnote, color: ChatPalette.label2, lines: 2)
     private let openButton = UIButton(type: .system)
     private let dismissButton = UIButton(type: .system)
+    private let divider = UIView()
+    private var dividerHeight: NSLayoutConstraint?
     private var target = ""
     private var deliveryId = ""
+    private var currentState: BotDeliveryState = .queued
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = ChatPalette.fill3.withAlphaComponent(0.55)
+        backgroundColor = .clear
         layer.cornerRadius = HQShape.radius(12, .card)
         layer.cornerCurve = .continuous
 
+        spinner.isUserInteractionEnabled = false
+        mark.contentMode = .center
+        mark.isUserInteractionEnabled = false
+        title.lineBreakMode = .byTruncatingTail
+        title.isUserInteractionEnabled = false
+        status.isUserInteractionEnabled = false
+        preview.lineBreakMode = .byTruncatingTail
+        preview.isUserInteractionEnabled = false
+
+        age.font = HQFont.monoDigitFace(ofSize: ShelfText.footnote.pointSize, weight: .regular)
+        age.textColor = ChatPalette.label2
+        age.textAlignment = .right
+        age.isUserInteractionEnabled = false
         age.setContentHuggingPriority(.required, for: .horizontal)
         age.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let header = UIStackView(arrangedSubviews: [title, age])
-        header.axis = .horizontal
-        header.alignment = .firstBaseline
-        header.spacing = 8
 
         let buttonFont = UIConfigurationTextAttributesTransformer { incoming in
             var out = incoming
-            out.font = HQFont.preferred(.footnote)
+            out.font = HQFont.preferred(.footnote).withWeight(.medium)
             return out
         }
 
-        var openCfg = UIButton.Configuration.bordered()
+        var openCfg = UIButton.Configuration.tinted()
         openCfg.title = "Open"
+        openCfg.cornerStyle = .capsule
+        openCfg.baseBackgroundColor = ChatPalette.tint
+        openCfg.baseForegroundColor = ChatPalette.tintText
         openCfg.titleTextAttributesTransformer = buttonFont
-        openCfg.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 10, bottom: 5, trailing: 10)
+        openCfg.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12)
         openButton.configuration = openCfg
         openButton.addAction(UIAction { [weak self] _ in
             guard let self, !self.target.isEmpty else { return }
@@ -125,59 +147,135 @@ private final class TeammateWaitRow: UIView {
 
         var dismissCfg = UIButton.Configuration.plain()
         dismissCfg.title = "Dismiss"
-        dismissCfg.titleTextAttributesTransformer = buttonFont
         dismissCfg.baseForegroundColor = ChatPalette.label2
-        dismissCfg.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 8, bottom: 5, trailing: 8)
+        dismissCfg.titleTextAttributesTransformer = buttonFont
+        dismissCfg.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 10, bottom: 5, trailing: 10)
         dismissButton.configuration = dismissCfg
         dismissButton.addAction(UIAction { [weak self] _ in
             guard let self, !self.deliveryId.isEmpty else { return }
             Haptics.play(.selection)
-            self.onDismiss?(self.deliveryId)
+            self.onDismiss?(self.deliveryId, self.currentState)
         }, for: .touchUpInside)
+
+        addTarget(self, action: #selector(rowTapped), for: .touchUpInside)
+
+        let header = UIStackView(arrangedSubviews: [title, age])
+        header.axis = .horizontal
+        header.alignment = .firstBaseline
+        header.spacing = 8
+        header.isUserInteractionEnabled = false
 
         let buttons = UIStackView(arrangedSubviews: [openButton, dismissButton, UIView()])
         buttons.axis = .horizontal
-        buttons.spacing = 6
+        buttons.spacing = 4
         buttons.alignment = .center
 
         let col = UIStackView(arrangedSubviews: [header, status, preview, buttons])
         col.axis = .vertical
-        col.spacing = 3
+        col.spacing = 2
         col.setCustomSpacing(6, after: preview)
         col.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(col)
+
+        divider.backgroundColor = ChatPalette.separator
+        divider.isUserInteractionEnabled = false
+        divider.translatesAutoresizingMaskIntoConstraints = false
+
+        for v: UIView in [spinner, mark, col, divider] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+        }
+        let dHeight = divider.heightAnchor.constraint(equalToConstant: HQShape.pixel(traitCollection.displayScale))
+        dividerHeight = dHeight
+        registerForTraitChanges([UITraitDisplayScale.self]) { (row: TeammateWaitRow, _) in
+            row.dividerHeight?.constant = HQShape.pixel(row.traitCollection.displayScale)
+        }
+
         NSLayoutConstraint.activate([
+            spinner.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            spinner.firstBaselineAnchor.constraint(equalTo: title.firstBaselineAnchor),
+            spinner.widthAnchor.constraint(equalToConstant: 16),
+            mark.centerXAnchor.constraint(equalTo: spinner.centerXAnchor),
+            mark.centerYAnchor.constraint(equalTo: title.firstBaselineAnchor, constant: -ShelfText.footnote.capHeight / 2),
             col.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            col.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            col.leadingAnchor.constraint(equalTo: spinner.trailingAnchor, constant: 10),
             col.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             col.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            divider.leadingAnchor.constraint(equalTo: col.leadingAnchor),
+            divider.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            divider.bottomAnchor.constraint(equalTo: bottomAnchor),
+            dHeight,
         ])
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func update(_ row: BotDeliveryRow, displayName: String, now: Double) {
+    @objc private func rowTapped() {
+        guard !target.isEmpty else { return }
+        Haptics.play(.selection)
+        onOpen?(target)
+    }
+
+    func update(_ row: BotDeliveryRow, displayName: String, showsDivider: Bool, now: Double) {
         target = row.target
         deliveryId = row.deliveryId
+        currentState = row.state
+        layer.cornerRadius = HQShape.radius(12, .card)
         title.text = displayName.isEmpty ? "@\(row.targetHandle)" : displayName
         updateAge(since: row.since, now: now)
         status.text = row.statusLine
+
+        let iconSize = HQFont.symbolSize(14, like: .footnote, cap: 22)
         switch row.state {
-        case .waitingOnYou: status.textColor = ChatPalette.orange
-        case .failed: status.textColor = ChatPalette.red
-        case .queued, .claimed, .working: status.textColor = ChatPalette.label2
+        case .working:
+            spinner.isHidden = false
+            mark.isHidden = true
+            status.textColor = ChatPalette.label2
+        case .queued:
+            spinner.isHidden = true
+            mark.isHidden = false
+            mark.image = SubagentLook.image("clock", size: iconSize)
+            mark.tintColor = ChatPalette.label2
+            status.textColor = ChatPalette.label2
+        case .claimed:
+            spinner.isHidden = true
+            mark.isHidden = false
+            mark.image = SubagentLook.image("arrow.turn.down.right", size: iconSize)
+            mark.tintColor = ChatPalette.label2
+            status.textColor = ChatPalette.label2
+        case .waitingOnYou:
+            spinner.isHidden = true
+            mark.isHidden = false
+            mark.image = SubagentLook.image("exclamationmark.circle.fill", size: iconSize)
+            mark.tintColor = ChatPalette.orange
+            status.textColor = ChatPalette.orange
+        case .failed:
+            spinner.isHidden = true
+            mark.isHidden = false
+            mark.image = SubagentLook.image("exclamationmark.triangle.fill", size: iconSize)
+            mark.tintColor = ChatPalette.red
+            status.textColor = ChatPalette.red
         }
+
         let trimmedPreview = row.preview.trimmingCharacters(in: .whitespacesAndNewlines)
         preview.text = trimmedPreview
         preview.isHidden = trimmedPreview.isEmpty
-        dismissButton.isHidden = row.state != .failed
-        openButton.accessibilityLabel = "Open \(title.text ?? row.target)"
+        divider.isHidden = !showsDivider
+
+        let name = title.text ?? row.target
+        openButton.accessibilityLabel = "Open \(name)"
         openButton.accessibilityIdentifier = "chat.teammates.open.\(row.deliveryId)"
-        dismissButton.accessibilityLabel = "Dismiss \(title.text ?? row.target)"
+        dismissButton.accessibilityLabel = "Dismiss \(name)"
         dismissButton.accessibilityIdentifier = "chat.teammates.dismiss.\(row.deliveryId)"
     }
 
     func updateAge(since: Double, now: Double) {
         age.text = BotDeliveryRow.compactAge(since: since, now: now)
+    }
+}
+
+private extension UIFont {
+    func withWeight(_ weight: UIFont.Weight) -> UIFont {
+        let descriptor = fontDescriptor.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: weight]])
+        return UIFont(descriptor: descriptor, size: pointSize)
     }
 }

@@ -26,10 +26,20 @@ nonisolated struct BotDeliveryRow: Sendable, Equatable, Identifiable {
     var reason: String?
     var error: String?
 
+    /// Receipts untouched for 24 h are treated as stale/abandoned (matching the gateway's 24 h failure window) so
+    /// orphaned `claimed` / `queued` files from older runs never pin the Activity shelf or spin forever.
+    static let staleAfterSeconds: Double = 24 * 3600
+
     var id: String { deliveryId }
     var isUnknownOutcome: Bool { state == .failed && reason == "unknown_outcome" }
     var needsAttention: Bool { state == .waitingOnYou || state == .failed }
     var isActive: Bool { state == .queued || state == .claimed || state == .working }
+    /// Only `.working` has an active running turn on the teammate; `.queued` and `.claimed` should not spin the pill.
+    var isWorking: Bool { state == .working }
+
+    func isStale(now: Double) -> Bool {
+        since > 0 && (now - since) >= Self.staleAfterSeconds
+    }
 
     init(deliveryId: String, target: String, targetHandle: String, state: BotDeliveryState, since: Double,
          preview: String, waitingOn: String? = nil, reason: String? = nil, error: String? = nil) {
@@ -124,43 +134,83 @@ nonisolated struct BotDeliveryRow: Sendable, Equatable, Identifiable {
     }
 }
 
-/// Persisted dismissed failure IDs (keyed with dismiss timestamps so trimming keeps the newest 256).
+/// Persisted dismissed delivery IDs (keyed by delivery ID with its dismissed state and timestamp so trimming keeps
+/// the newest 256). Dismissing a `queued` / `claimed` / `working` row hides it immediately while still allowing the
+/// delivery to resurface if it later transitions to `waiting_on_you` or `failed`.
 @MainActor final class TeammateWaitsStore {
     static let shared = TeammateWaitsStore()
-    private static let key = "hermes.teammate-waits.dismissed"
+    private static let legacyKey = "hermes.teammate-waits.dismissed"
+    private static let stateKey = "hermes.teammate-waits.dismissed.v2"
+
+    private struct Record {
+        var state: String
+        var at: Double
+    }
+
     private let defaults: UserDefaults
-    private var dismissedAt: [String: Double]
-    var dismissed: Set<String> { Set(dismissedAt.keys) }
+    private var records: [String: Record]
+    var dismissed: Set<String> { Set(records.keys) }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        if let dict = defaults.dictionary(forKey: Self.key) as? [String: Double] {
-            self.dismissedAt = dict
-        } else if let legacy = defaults.stringArray(forKey: Self.key) {
-            let now = Date().timeIntervalSince1970
-            var migrated: [String: Double] = [:]
-            for (idx, id) in legacy.enumerated() where !id.isEmpty {
-                migrated[id] = now - Double(legacy.count - idx)
+        var loaded: [String: Record] = [:]
+        if let raw = defaults.dictionary(forKey: Self.stateKey) as? [String: [String: Any]] {
+            for (id, entry) in raw where !id.isEmpty {
+                if let state = entry["state"] as? String, !state.isEmpty {
+                    let at = (entry["at"] as? Double) ?? 0
+                    loaded[id] = Record(state: state, at: at)
+                }
             }
-            self.dismissedAt = migrated
-        } else {
-            self.dismissedAt = [:]
         }
+        // Migrate legacy failure-only dismissals cleanly so previously dismissed failures stay hidden.
+        if let dict = defaults.dictionary(forKey: Self.legacyKey) as? [String: Double] {
+            for (id, at) in dict where !id.isEmpty && loaded[id] == nil {
+                loaded[id] = Record(state: BotDeliveryState.failed.rawValue, at: at)
+            }
+        } else if let legacy = defaults.stringArray(forKey: Self.legacyKey) {
+            let now = Date().timeIntervalSince1970
+            for (idx, id) in legacy.enumerated() where !id.isEmpty && loaded[id] == nil {
+                loaded[id] = Record(state: BotDeliveryState.failed.rawValue, at: now - Double(legacy.count - idx))
+            }
+        }
+        self.records = loaded
     }
 
-    func dismiss(_ deliveryId: String, now: Double = Date().timeIntervalSince1970) {
-        guard !deliveryId.isEmpty, dismissedAt[deliveryId] == nil else { return }
-        dismissedAt[deliveryId] = now
-        if dismissedAt.count > 256 {
-            let newest = dismissedAt.sorted { $0.value > $1.value }.prefix(256)
-            dismissedAt = Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0.value) })
-        }
-        defaults.set(dismissedAt, forKey: Self.key)
+    func dismiss(_ deliveryId: String, state: BotDeliveryState = .failed, now: Double = Date().timeIntervalSince1970) {
+        guard !deliveryId.isEmpty else { return }
+        if records[deliveryId]?.state == state.rawValue { return }
+        records[deliveryId] = Record(state: state.rawValue, at: now)
+        trimAndSave()
     }
 
-    /// Only failed rows can be dismissed; active or waiting rows always remain visible.
-    func visible(_ rows: [BotDeliveryRow]) -> [BotDeliveryRow] {
-        rows.filter { $0.state != .failed || dismissedAt[$0.deliveryId] == nil }
+    func dismissAll(_ rows: [BotDeliveryRow], now: Double = Date().timeIntervalSince1970) {
+        var changed = false
+        for row in rows where !row.deliveryId.isEmpty {
+            if records[row.deliveryId]?.state != row.state.rawValue {
+                records[row.deliveryId] = Record(state: row.state.rawValue, at: now)
+                changed = true
+            }
+        }
+        if changed { trimAndSave() }
+    }
+
+    func isDismissed(_ row: BotDeliveryRow) -> Bool {
+        records[row.deliveryId]?.state == row.state.rawValue
+    }
+
+    /// Filters out stale (>24 h without a receipt write) and user-dismissed rows.
+    /// A row dismissed while `queued` / `claimed` / `working` still resurfaces if its state later changes.
+    func visible(_ rows: [BotDeliveryRow], now: Double = Date().timeIntervalSince1970) -> [BotDeliveryRow] {
+        rows.filter { !$0.isStale(now: now) && !isDismissed($0) }
+    }
+
+    private func trimAndSave() {
+        if records.count > 256 {
+            let newest = records.sorted { $0.value.at > $1.value.at }.prefix(256)
+            records = Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0.value) })
+        }
+        let encoded = records.mapValues { ["state": $0.state, "at": $0.at] as [String: Any] }
+        defaults.set(encoded, forKey: Self.stateKey)
     }
 }
 
