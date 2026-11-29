@@ -183,26 +183,34 @@ struct NewTaskView: View {
             }
             Section {
                 TextField("What needs doing?", text: $model.title)
+                    .font(Font.hq(.body).weight(.medium))
                     .focused($focus, equals: .title)
                     .submitLabel(.next)
                     .onSubmit { focus = .details }
                     .accessibilityIdentifier("kanban.new.title")
                 TextField("Details (optional)", text: $model.details, axis: .vertical)
+                    .font(Font.hq(.body))
                     .lineLimit(3...8)
                     .focused($focus, equals: .details)
             }
             Section {
                 WhoStrip {
                         ForEach(model.people, id: \.self) { name in
+                            let selected = model.who == name
+                            let tileShape = RoundedRectangle(cornerRadius: HQShape.radius(14, .tile), style: .continuous)
                             Button {
-                                if model.who != name { PagesHaptics.selection() }
+                                if !selected { PagesHaptics.selection() }
                                 model.who = name
                             } label: {
                                 VStack(spacing: 6) {
                                     Group {
                                         if name.isEmpty {
-                                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                                .strokeBorder(Color.hqLabel3, style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
+                                            KanbanUnassignedAvatar(
+                                                size: HQFont.scaled(44),
+                                                cornerRadius: HQShape.radius(11, .control),
+                                                strokeWidth: 1.5,
+                                                dash: [4, 4]
+                                            )
                                         } else {
                                             HeadImage(raw: model.head(name), profile: name, size: HQFont.scaled(44))
                                         }
@@ -210,25 +218,26 @@ struct NewTaskView: View {
                                     .frame(width: HQFont.scaled(44), height: HQFont.scaled(44))
                                     .padding(3)
                                     Text(name.isEmpty ? "No One Yet" : model.botName(name))
-                                        .font(Font.hq(.caption))
-                                        .foregroundStyle(model.who == name ? Color.hqTintText : Color.hqLabel2)
+                                        .font(Font.hq(.caption).weight(selected ? .semibold : .regular))
+                                        .foregroundStyle(selected ? Color.hqTintText : Color.hqLabel2)
                                         .lineLimit(2)
                                         .multilineTextAlignment(.center)
                                 }
                                 .frame(width: HQFont.scaled(76))   // [ui-sizing] × UI Scale, as its caption: names broke mid-word at 150 %
-                                .padding(.vertical, 4)
+                                .padding(.vertical, 6)
                                 // The chosen one sits on a soft tinted card, head and name together: a ring drawn
                                 // around the head was a rounded square that fit square heads and not round ones.
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(model.who == name ? Color.hqTint.opacity(0.14) : .clear))
+                                .background(tileShape.fill(selected ? Color.hqTint.opacity(0.14) : .clear))
+                                .overlay(tileShape.strokeBorder(selected ? Color.hqTint.opacity(0.42) : .clear, lineWidth: HQShape.hairline))
+                                .hqPointerFill(tileShape, on: !selected)
                                 // Mac pass 2026-11-14: the whole tile takes the click. A head is a UIKit view that takes
                                 // no touches, so a click on the face (not its name) went past the button to the form's
                                 // row and chose nobody. The job editor's tiles have the same shape for the same reason.
-                                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .contentShape(tileShape)
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(name.isEmpty ? "No One Yet" : model.botName(name))
-                            .accessibilityAddTraits(model.who == name ? .isSelected : [])
+                            .accessibilityAddTraits(selected ? .isSelected : [])
                             .accessibilityIdentifier(name.isEmpty ? "kanban.new.nobody" : "kanban.new.who.\(name)")
                         }
                 }
@@ -255,8 +264,15 @@ struct NewTaskView: View {
                             Button("Other Number…") { model.askPriority() }
                         } label: {
                             LabeledContent("Priority") {
-                                HStack(spacing: 4) {
-                                    Text(model.priority == 0 ? "None" : String(model.priority)).foregroundStyle(Color.hqLabel2)
+                                HStack(spacing: 5) {
+                                    if model.priority > 0 {
+                                        Image(systemName: "flag.fill")
+                                            .font(Font.hq(.caption))
+                                            .foregroundStyle(model.priority >= 3 ? Color.hqOrange : Color.hqLabel2)
+                                    }
+                                    Text(model.priority == 0 ? "None" : String(model.priority))
+                                        .monospacedDigit()
+                                        .foregroundStyle(model.priority == 0 ? Color.hqLabel2 : Color.hqLabel)
                                     Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel3)
                                 }
                             }
@@ -265,6 +281,7 @@ struct NewTaskView: View {
                         .accessibilityIdentifier("kanban.new.priority")
                         Text("Higher goes first.").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     }
+                    .padding(.vertical, 2)
                     VStack(alignment: .leading, spacing: 4) {
                         LabeledContent("Skills") {
                             TextField("translation, github", text: $model.skills)
@@ -275,14 +292,17 @@ struct NewTaskView: View {
                         Text("Skills the bot loads for this task, separated by commas.")
                             .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     }
+                    .padding(.vertical, 2)
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle("Goal Mode", isOn: Binding(get: { model.goal }, set: { PagesHaptics.selection(); model.goal = $0 }))
                         Text("The bot keeps working until a judge agrees the task is done.")
                             .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     }
+                    .padding(.vertical, 2)
                     Text("The task uses this board’s workspace and the bot’s own model. Change those on the desktop board.")
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel2)
+                        .padding(.top, 2)
                 }
             }
         }

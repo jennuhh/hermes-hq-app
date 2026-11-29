@@ -469,7 +469,7 @@ public sealed partial class KanbanPage : Page
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var words = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        words.Children.Add(Text(choice.Title, 14));
+        words.Children.Add(Text(choice.Title, 14, bold: choice.IsCurrent));
         if (choice.Subtitle is { } sub) words.Children.Add(Text(sub, 12, color: Secondary));
         grid.Children.Add(words);
         if (choice.IsCurrent)
@@ -577,60 +577,113 @@ public sealed partial class KanbanPage : Page
 
     private FrameworkElement ColumnView(string status, IReadOnlyList<KanbanTask> tasks, KanbanStore store, DateTimeOffset now)
     {
-        var header = new Grid { ColumnSpacing = 7, Padding = new Thickness(12, 10, 12, 8) };
+        var isEmpty = tasks.Count == 0;
+        var isBlockedActive = status == "blocked" && !isEmpty;
+        var isRunningActive = status == "running" && !isEmpty;
+
+        var header = new Grid { ColumnSpacing = 7, Padding = new Thickness(12, 11, 10, 9) };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(Dot(Tone(status)));
-        var name = Text(KanbanModel.Label(status), 14, bold: true, wrap: false);
+        var dot = Dot(Tone(status));
+        if (isEmpty) dot.Opacity = 0.45;
+        header.Children.Add(dot);
+        var name = Text(KanbanModel.Label(status), 14, bold: true, color: isEmpty ? Secondary : null, wrap: false);
         Grid.SetColumn(name, 1);
         header.Children.Add(name);
         if (KanbanModel.IsLocked(status))
         {
-            var lockIcon = new FontIcon { Glyph = "", FontSize = 10, Foreground = Tertiary };
+            var lockIcon = new FontIcon { Glyph = "", FontSize = 10, Foreground = Tertiary, Opacity = 0.85, VerticalAlignment = VerticalAlignment.Center };
             AutomationProperties.SetName(lockIcon, KanbanModel.LockedReason(status));
             Grid.SetColumn(lockIcon, 2);
             header.Children.Add(lockIcon);
             ToolTipService.SetToolTip(header, KanbanModel.LockedReason(status));
         }
-        var count = Text(tasks.Count.ToString(), 13, color: Secondary);
-        Grid.SetColumn(count, 4);
-        header.Children.Add(count);
+        var countText = Text(
+            tasks.Count.ToString(),
+            12,
+            bold: isBlockedActive || isRunningActive,
+            color: isBlockedActive ? Critical : isRunningActive ? Success : isEmpty ? Tertiary : Secondary,
+            wrap: false);
+        countText.HorizontalAlignment = HorizontalAlignment.Center;
+        var countBadge = new Border
+        {
+            Child = countText,
+            MinWidth = 22,
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(7, 2, 7, 2),
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = isBlockedActive
+                ? new SolidColorBrush(Red) { Opacity = 0.14 }
+                : isRunningActive
+                    ? new SolidColorBrush(Green) { Opacity = 0.14 }
+                    : isEmpty
+                        ? Solid(Microsoft.UI.Colors.Transparent)
+                        : Brush("SubtleFillColorTertiaryBrush"),
+        };
+        Grid.SetColumn(countBadge, 4);
+        header.Children.Add(countBadge);
 
-        var cards = new StackPanel { Spacing = 8, Padding = new Thickness(8, 2, 8, 10) };
+        var headerDivider = new Border
+        {
+            Height = 1,
+            Margin = new Thickness(10, 0, 10, 0),
+            Background = Brush("DividerStrokeColorDefaultBrush"),
+            Opacity = 0.65,
+        };
+
+        var cards = new StackPanel { Spacing = 8, Padding = new Thickness(10, 8, 10, 12) };
         foreach (var task in tasks) cards.Children.Add(CardView(task, store, now));
-        if (tasks.Count == 0)
-            cards.Children.Add(new TextBlock { Text = KanbanCopy.NoTasks, FontSize = 12, Foreground = Tertiary, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 0) });
+        if (isEmpty)
+            cards.Children.Add(new TextBlock { Text = KanbanCopy.NoTasks, FontSize = 12, Foreground = Tertiary, Opacity = 0.72, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 16, 0, 0) });
 
         var grid = new Grid();
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         grid.Children.Add(header);
+        Grid.SetRow(headerDivider, 1);
+        grid.Children.Add(headerDivider);
         var scroll = new ScrollViewer { Content = cards, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        Grid.SetRow(scroll, 1);
+        Grid.SetRow(scroll, 2);
         grid.Children.Add(scroll);
+        var restBackground = Brush("SubtleFillColorSecondaryBrush");
+        var restBorder = Brush("CardStrokeColorDefaultBrush");
         var panel = new Border
         {
-            Child = grid, CornerRadius = new CornerRadius(12), Background = Brush("SubtleFillColorSecondaryBrush"),
-            BorderThickness = new Thickness(2), BorderBrush = Solid(Microsoft.UI.Colors.Transparent), AllowDrop = true,
+            Child = grid, CornerRadius = new CornerRadius(12), Background = restBackground,
+            BorderThickness = new Thickness(1), BorderBrush = restBorder, AllowDrop = true,
         };
         AutomationProperties.SetName(panel, $"{KanbanModel.Label(status)}, {tasks.Count} {(tasks.Count == 1 ? "task" : "tasks")}");
         AutomationProperties.SetAutomationId(panel, "kanban.column." + status);
 
         // A card held over a column a person may move it to lights its edge; the statuses the board sets take none.
         bool Takes() => _dragging is { } id && !KanbanModel.IsLocked(status) && status != "archived" && store.Board?.Task(id)?.Status is { } from && from != status;
+        void ResetDropVisual()
+        {
+            panel.BorderBrush = restBorder;
+            panel.Background = restBackground;
+        }
         panel.DragOver += (_, e) =>
         {
             var ok = Takes();
             e.AcceptedOperation = ok ? DataPackageOperation.Move : DataPackageOperation.None;
-            panel.BorderBrush = ok ? Accent : Solid(Microsoft.UI.Colors.Transparent);
+            if (ok)
+            {
+                panel.BorderBrush = Accent;
+                panel.Background = AccentWash(0.085);
+            }
+            else
+            {
+                ResetDropVisual();
+            }
         };
-        panel.DragLeave += (_, _) => panel.BorderBrush = Solid(Microsoft.UI.Colors.Transparent);
+        panel.DragLeave += (_, _) => ResetDropVisual();
         panel.Drop += (_, _) =>
         {
-            panel.BorderBrush = Solid(Microsoft.UI.Colors.Transparent);
+            ResetDropVisual();
             if (!Takes() || store.Board?.Task(_dragging!) is not { } task)
             {
                 _dragging = null;
@@ -647,38 +700,121 @@ public sealed partial class KanbanPage : Page
     private FrameworkElement CardView(KanbanTask task, KanbanStore store, DateTimeOffset now)
     {
         var model = KanbanCardModel.For(task, store.Fallback, BotName, now);
+        var isDone = task.Status == "done";
+        var isRunning = task.Status == "running";
+
         var title = Text(task.Title.Length == 0 ? task.Id : task.Title, 13, bold: true);
         title.MaxLines = 4;
         title.TextTrimming = TextTrimming.CharacterEllipsis;
-        var meta = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Secondary };
-        for (var i = 0; i < model.Bits.Count; i++)
-        {
-            var bit = model.Bits[i];
-            meta.Inlines.Add(new Run
-            {
-                Text = bit.Text, FontWeight = bit.Alert ? FontWeights.SemiBold : FontWeights.Normal,
-                Foreground = bit.Alert ? Critical : Secondary,
-            });
-            // A no-break space keeps the dot with the bit before it.
-            if (i < model.Bits.Count - 1) meta.Inlines.Add(new Run { Text = " · " });
-        }
-        var line = new Grid { ColumnSpacing = 6 };
-        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        line.Children.Add(Face(model.Assignee, 18));
-        Grid.SetColumn(meta, 1);
-        line.Children.Add(meta);
-        var stack = new StackPanel { Spacing = 6 };
+        if (isDone) title.Opacity = 0.78;
+
+        var stack = new StackPanel { Spacing = 8 };
         stack.Children.Add(title);
-        stack.Children.Add(line);
+
+        var alerts = model.Bits.Where(b => b.Alert).ToList();
+        var nonAlertRest = model.Bits.Skip(1).Where(b => !b.Alert).ToList();
+        if (alerts.Count > 0)
+        {
+            foreach (var alert in alerts)
+            {
+                var alertRow = new Grid { ColumnSpacing = 5 };
+                alertRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                alertRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                var alertIcon = new FontIcon { Glyph = "\uE783", FontSize = 11, Foreground = Critical, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) };
+                var alertText = Text(alert.Text, 11.5, bold: true, color: Critical);
+                Grid.SetColumn(alertText, 1);
+                alertRow.Children.Add(alertIcon);
+                alertRow.Children.Add(alertText);
+                stack.Children.Add(new Border
+                {
+                    Child = alertRow,
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(7, 4, 7, 4),
+                    Background = new SolidColorBrush(Red) { Opacity = 0.10 },
+                    BorderBrush = new SolidColorBrush(Red) { Opacity = 0.22 },
+                    BorderThickness = new Thickness(1),
+                });
+            }
+        }
+        if (isRunning && nonAlertRest.FirstOrDefault()?.Text is { Length: > 0 } runningLabel)
+        {
+            var runRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+            runRow.Children.Add(Dot(Green, 6));
+            runRow.Children.Add(Text(runningLabel, 11.5, bold: true, color: Success, wrap: false));
+            stack.Children.Add(new Border
+            {
+                Child = runRow,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(7, 3, 7, 3),
+                Background = new SolidColorBrush(Green) { Opacity = 0.10 },
+                BorderBrush = new SolidColorBrush(Green) { Opacity = 0.22 },
+                BorderThickness = new Thickness(1),
+            });
+        }
+
+        // Clean structured footer: [Face + Assignee] leading; [Priority] [Comments] [Done check / Age] trailing.
+        var footer = new Grid { ColumnSpacing = 6 };
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var whoRow = new Grid { ColumnSpacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        whoRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        whoRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var face = Face(model.Assignee, 18);
+        face.VerticalAlignment = VerticalAlignment.Center;
+        whoRow.Children.Add(face);
+        var whoLabel = Text(model.Bits.Count > 0 ? model.Bits[0].Text : BotName(model.Assignee), 12, color: model.Assignee != null ? Secondary : Tertiary, wrap: false);
+        whoLabel.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(whoLabel, 1);
+        whoRow.Children.Add(whoLabel);
+        footer.Children.Add(whoRow);
+
+        var trailing = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        if (task.Priority is > 0 and var priority)
+        {
+            var high = priority >= 3;
+            var pRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            pRow.Children.Add(new FontIcon { Glyph = "\uE7C1", FontSize = 10, Foreground = high ? Caution : Secondary, VerticalAlignment = VerticalAlignment.Center });
+            pRow.Children.Add(Text(priority.ToString(), 11, bold: true, color: high ? Caution : Secondary, wrap: false));
+            trailing.Children.Add(new Border
+            {
+                Child = pRow,
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(5, 1.5, 5, 1.5),
+                Background = high ? new SolidColorBrush(Orange) { Opacity = 0.13 } : Brush("SubtleFillColorTertiaryBrush"),
+            });
+        }
+        var hasComments = task.CommentCount is > 0;
+        if (task.CommentCount is > 0 and var comments)
+        {
+            var cRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+            cRow.Children.Add(new FontIcon { Glyph = "\uE8BD", FontSize = 11, Foreground = Secondary, VerticalAlignment = VerticalAlignment.Center });
+            cRow.Children.Add(Text(comments.ToString(), 11.5, color: Secondary, wrap: false));
+            trailing.Children.Add(cRow);
+        }
+        var age = !isRunning && nonAlertRest.Count > (hasComments ? 1 : 0) ? nonAlertRest[0].Text : "";
+        if (age.Length > 0)
+        {
+            var aRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+            if (isDone)
+                aRow.Children.Add(new FontIcon { Glyph = "\uE930", FontSize = 11, Foreground = Success, Opacity = 0.85, VerticalAlignment = VerticalAlignment.Center });
+            aRow.Children.Add(Text(age, 11.5, color: Tertiary, wrap: false));
+            trailing.Children.Add(aRow);
+        }
+        Grid.SetColumn(trailing, 1);
+        footer.Children.Add(trailing);
+        stack.Children.Add(footer);
+
         var chosen = _selected == task.Id;
         var card = new Border
         {
-            Child = stack, Padding = new Thickness(10, 9, 10, 9), CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(1),
-            Background = chosen ? AccentWash(0.14) : Brush("CardBackgroundFillColorDefaultBrush"),
-            BorderBrush = chosen ? AccentWash(0.6) : Brush("CardStrokeColorDefaultBrush"), CanDrag = true,
+            Child = stack, Padding = new Thickness(12, 10, 12, 10), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(chosen ? 1.5 : 1),
+            Background = chosen ? AccentWash(0.13) : Brush("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = chosen ? AccentWash(0.65) : Brush("CardStrokeColorDefaultBrush"), CanDrag = true,
         };
-        AutomationProperties.SetName(card, model.Spoken);
+        var spoken = task.Priority is > 0 and var p ? $"{model.Spoken}, priority {p}" : model.Spoken;
+        AutomationProperties.SetName(card, spoken);
         AutomationProperties.SetAutomationId(card, "kanban-task-" + task.Id);
         card.PointerEntered += (_, _) => { if (_selected != task.Id) card.Background = Brush("CardBackgroundFillColorSecondaryBrush"); };
         card.PointerExited += (_, _) => { if (_selected != task.Id) card.Background = Brush("CardBackgroundFillColorDefaultBrush"); };

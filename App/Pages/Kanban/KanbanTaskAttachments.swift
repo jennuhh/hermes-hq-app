@@ -135,6 +135,7 @@ final class KanbanAttachmentPicker: NSObject, PHPickerViewControllerDelegate, UI
 /// The row under a task's files.
 struct KanbanAddAttachmentRow: View {
     let model: KanbanTaskModel
+    @Environment(\.kanbanTaskPanel) private var panel
 
     var body: some View {
         if model.uploading {
@@ -155,10 +156,15 @@ struct KanbanAddAttachmentRow: View {
                 Button { model.choosePhoto() } label: { Label("Photo Library", systemImage: "photo.on.rectangle") }
                 Button { model.chooseFile() } label: { Label("Choose File", systemImage: "folder") }
             } label: {
-                Label {
-                    Text("Add Attachment").font(Font.hq(.body)).foregroundStyle(Color.hqTint)
-                } icon: {
-                    Image(systemName: "plus.circle.fill").foregroundStyle(Color.green)
+                HStack(spacing: panel ? 9 : 11) {
+                    Image(systemName: "plus.circle.fill")
+                        .font(panel ? Font.hq(.body) : Font.hq(.title3))
+                        .foregroundStyle(Color.hqTint)
+                        .frame(width: panel ? 24 : 28, height: panel ? 24 : 28)
+                        .accessibilityHidden(true)
+                    Text("Add Attachment")
+                        .font(panel ? Font.inspectorText.weight(.medium) : Font.hq(.subheadline).weight(.medium))
+                        .foregroundStyle(Color.hqTintText)
                 }
                 // The whole row opens the menu, not only its words.
                 .frame(maxWidth: .infinity, alignment: .leading)

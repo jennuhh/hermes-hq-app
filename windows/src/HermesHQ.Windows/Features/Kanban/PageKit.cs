@@ -27,7 +27,20 @@ internal static class PageKit
     public static Brush Secondary => Brush("TextFillColorSecondaryBrush");
     public static Brush Tertiary => Brush("TextFillColorTertiaryBrush");
     public static Brush Critical => Brush("SystemFillColorCriticalBrush");
+    public static Brush Success => Brush("SystemFillColorSuccessBrush");
+    public static Brush Caution => Brush("SystemFillColorCautionBrush");
     public static Brush Accent => Brush("AccentTextFillColorPrimaryBrush");
+
+    /// Theme-aware text/icon brush for a Kanban status so Light mode and High Contrast keep full contrast.
+    public static Brush StatusBrush(string status) => status switch
+    {
+        "blocked" => Critical,
+        "running" => Success,
+        "review" => Caution,
+        "ready" => Accent,
+        "scheduled" => Solid(Tone(status)),
+        _ => Secondary,
+    };
 
     public static TextBlock Text(string text, double size = 14, bool bold = false, Brush? color = null, bool wrap = true) => new()
     {
@@ -44,10 +57,26 @@ internal static class PageKit
 
     public static Border Card(UIElement child, double padding = 12) => new()
     {
-        Child = child, Padding = new Thickness(padding), CornerRadius = new CornerRadius(8),
+        Child = child, Padding = new Thickness(padding), CornerRadius = new CornerRadius(10),
         Background = Brush("CardBackgroundFillColorDefaultBrush"), BorderBrush = Brush("CardStrokeColorDefaultBrush"),
         BorderThickness = new Thickness(1),
     };
+
+    public static Border TintedCard(UIElement child, Color tone, double padding = 14) => new()
+    {
+        Child = child, Padding = new Thickness(padding), CornerRadius = new CornerRadius(10),
+        Background = new SolidColorBrush(tone) { Opacity = 0.09 },
+        BorderBrush = new SolidColorBrush(tone) { Opacity = 0.28 },
+        BorderThickness = new Thickness(1),
+    };
+
+    public static string FormatSize(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:0.#} KB";
+        if (bytes < 1024L * 1024 * 1024) return $"{bytes / (1024.0 * 1024):0.#} MB";
+        return $"{bytes / (1024.0 * 1024 * 1024):0.##} GB";
+    }
 
     public static Button Quiet(string text, Action click)
     {
@@ -105,11 +134,19 @@ internal static class PageKit
     {
         if (profile == null)
         {
-            return new Rectangle
+            var box = new Grid { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Top };
+            box.Children.Add(new Rectangle
             {
-                Width = size, Height = size, RadiusX = size * 0.28, RadiusY = size * 0.28, Stroke = Tertiary, StrokeThickness = 1,
-                StrokeDashArray = [2, 2], VerticalAlignment = VerticalAlignment.Top,
-            };
+                Width = size, Height = size, RadiusX = size * 0.28, RadiusY = size * 0.28,
+                Fill = Brush("SubtleFillColorSecondaryBrush"), Stroke = Tertiary, StrokeThickness = 1,
+                StrokeDashArray = [2, 2],
+            });
+            box.Children.Add(new FontIcon
+            {
+                Glyph = "\uE77B", FontSize = Math.Max(9, Math.Round(size * 0.45)), Foreground = Tertiary,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            });
+            return box;
         }
         var head = new BotHead { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Top };
         if (PageKit.Bots.FirstOrDefault(b => b.Name == profile) is { } bot) head.Bot = bot; else head.DisplayName = BotName(profile);

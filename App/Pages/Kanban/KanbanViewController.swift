@@ -47,6 +47,7 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
     /// Load and No Tasks Yet while there is no board to draw.
     static var boardMode: Bool { DeviceWord.isMac }
     private var boardView: KanbanBoardView?
+    private var barBoardTitle: UILabel?
     private var barBoardButton: UIButton?
     /// [kanban-boards] The boards page while it is open: it follows renames and deletes.
     private weak var boardList: KanbanBoardListController?
@@ -96,8 +97,8 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
         if pushedOnMac && !board { navigationItem.largeTitleDisplayMode = .never }
         // The app's page colour, as Bots, Sessions, Jobs and the chat (verify round 1: Kanban alone was grouped grey).
         // [mac] Stress test 2026-10-28 #23: pushed from More, the grouped grey of the other More pages.
-        // [mac-tools] The board is the page colour wherever it was opened from: its columns are the grey on it.
-        let background = pushedOnMac && !board ? HQPalette.groupedPage : HQPalette.page
+        // [mac-tools] The board uses `panePage` so the Mac floating glass canvas shines through when active.
+        let background = pushedOnMac && !board ? HQPalette.paneGroupedPage : HQPalette.panePage
         view.backgroundColor = background
         collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: makeLayout())
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -127,15 +128,29 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
         navigationItem.rightBarButtonItems = [add, capsule.searchItem, about].compactMap { $0 }
         configureDataSource()
         // [a11y] The chips' pill height follows the text size: on a live change the chips are drawn again at the
-        // new height and the row's layout re-read.
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: KanbanViewController, _) in
+        // new height and the row's layout re-read. Also repaint the board bar on theme/style changes.
+        registerForTraitChanges([
+            UITraitPreferredContentSizeCategory.self,
+            UITraitUserInterfaceStyle.self,
+            ThemeGenerationTrait.self,
+        ]) { (controller: KanbanViewController, _) in
+            controller.refreshBoardBarLook()
             controller.chipSignatures = [:]
+            controller.boardSignature = ""
             var snapshot = controller.dataSource.snapshot()
-            let chips = snapshot.itemIdentifiers.filter { if case .chip = $0 { return true } else { return false } }
-            guard !chips.isEmpty else { return }
-            snapshot.reconfigureItems(chips)
-            controller.dataSource.apply(snapshot, animatingDifferences: false)
-            controller.collectionView.collectionViewLayout.invalidateLayout()
+            let items = snapshot.itemIdentifiers.filter {
+                if case .chip = $0 { return true }
+                if case .board = $0 { return true }
+                return false
+            }
+            if !items.isEmpty {
+                snapshot.reconfigureItems(items)
+                controller.dataSource.apply(snapshot, animatingDifferences: false)
+                controller.collectionView.collectionViewLayout.invalidateLayout()
+            }
+            if let button = controller.barBoardButton {
+                controller.configureBoardButton(button, inBar: true)
+            }
         }
         claimStore()
         store.prepare()
@@ -475,13 +490,15 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
         label.text = "Kanban"
         label.accessibilityTraits = .header
         label.setContentHuggingPriority(.required, for: .horizontal)
+        barBoardTitle = label
+
         var config = UIButton.Configuration.plain()
         config.imagePlacement = .trailing
         config.imagePadding = MacPopUpInsets.chevronGap
         config.contentInsets = MacPopUpInsets.content()   // [popup-room]
         config.cornerStyle = .fixed
         config.background.cornerRadius = MacField.radius
-        config.background.strokeWidth = 1
+        config.background.strokeWidth = HQShape.hairline
         config.background.strokeColor = MacPush.stroke
         config.background.backgroundColor = MacPush.fill
         config.titleLineBreakMode = .byTruncatingMiddle
@@ -491,17 +508,31 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
         button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         button.heightAnchor.constraint(equalToConstant: MacForm.controlHeight).isActive = true
         button.widthAnchor.constraint(lessThanOrEqualToConstant: 280).isActive = true
+        button.configurationUpdateHandler = { button in
+            guard var updated = button.configuration else { return }
+            updated.background.cornerRadius = MacField.radius
+            updated.background.strokeWidth = HQShape.hairline
+            updated.background.strokeColor = button.isHighlighted ? HQPalette.label3 : MacPush.stroke
+            updated.background.backgroundColor = button.isHighlighted ? HQPalette.cellPressed : MacPush.fill
+            button.configuration = updated
+        }
         barBoardButton = button
         let stack = UIStackView(arrangedSubviews: [label, button])
         stack.spacing = 12
         stack.alignment = .center
-        // As far in as a tab's own title (`MacPlaceTitle`): the bar starts its items 10 pt nearer the edge.
+        // Align tool title to `MacCanvas.pageLeading` (UIKit starts bar items ~10 pt from the edge).
         stack.isLayoutMarginsRelativeArrangement = true
-        stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 0)
+        stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: max(0, MacCanvas.pageLeading - 10), bottom: 0, trailing: 0)
         let lead = UIBarButtonItem(customView: stack)
         lead.hidesSharedBackground = true   // words and a pop-up on the bar, not a glass button
         navigationItem.leftBarButtonItem = lead
         navigationItem.titleView = UIView()   // the middle stays empty; `title` still names the page (VoiceOver, Back)
+    }
+
+    private func refreshBoardBarLook() {
+        barBoardTitle?.font = MacType.pageTitle
+        barBoardTitle?.textColor = HQPalette.label
+        barBoardButton?.setNeedsUpdateConfiguration()
     }
 
     private func installBoard() {
@@ -544,7 +575,9 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
                 let who = task.assignee ?? (task.status == "ready" && !store.fallback.isEmpty ? store.fallback : nil)
                 nextRows[task.id] = KanbanRowModel(id: task.id, title: task.title, assignee: who,
                                                    head: who.flatMap { PagesNames.head($0, bots: services?.bots ?? []) },
-                                                   bits: KanbanRowModel.bits(task, fallback: store.fallback, botName: botName, now: now))
+                                                   bits: KanbanRowModel.bits(task, fallback: store.fallback, botName: botName, now: now),
+                                                   status: task.status,
+                                                   priority: task.priority ?? 0)
             }
             columns.append(KanbanBoardColumn(status: status, ids: list.map(\.id)))
         }
@@ -567,7 +600,7 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
         boardView.isHidden = !showsBoard
         boardView.apply(showsBoard ? columns : [], changed: changed, animated: animated)
         boardView.selected = onShowTask
-        let signature = "\(store.boardTitle)|\(store.boardKey)|\(store.boards?.boards.map { "\($0.slug):\($0.total ?? -1)" } ?? [])"
+        let signature = "\(Theme.shared.generation)|\(store.boardTitle)|\(store.boardKey)|\(store.boards?.boards.map { "\($0.slug):\($0.total ?? -1)" } ?? [])"
         if signature != boardSignature, let barBoardButton {
             boardSignature = signature
             configureBoardButton(barBoardButton, inBar: true)
@@ -624,30 +657,34 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
         if inBar {
             // [mac-tools] In the bar beside "Kanban": the board's name alone on the pop-up's face.
             button.configuration?.attributedTitle = AttributedString(title, attributes: AttributeContainer([
-                .font: HQFont.preferred(.subheadline), .foregroundColor: HQPalette.label]))
+                .font: HQFont.preferred(.subheadline).pagesWeight(.medium), .foregroundColor: HQPalette.label]))
             button.configuration?.image = UIImage(systemName: "chevron.up.chevron.down",
-                                                  withConfiguration: UIImage.SymbolConfiguration(textStyle: .caption2).applying(UIImage.SymbolConfiguration(weight: .semibold)))
+                                                  withConfiguration: DeviceWord.isMac
+                                                    ? MacGlyph.accessory(weight: .semibold)
+                                                    : UIImage.SymbolConfiguration(textStyle: .caption2).applying(UIImage.SymbolConfiguration(weight: .semibold)))
             button.tintColor = HQPalette.label2
+            button.setNeedsUpdateConfiguration()
         } else if DeviceWord.isMac {
             // [mac] Stress test 2026-10-28 #91: a pop-up button ("Board: Default Board ⇕"), not a heading.
             var words = AttributedString("Board: ", attributes: AttributeContainer([.font: HQFont.preferred(.body), .foregroundColor: HQPalette.label2]))
-            words += AttributedString(title, attributes: AttributeContainer([.font: HQFont.preferred(.body), .foregroundColor: HQPalette.label]))
+            words += AttributedString(title, attributes: AttributeContainer([.font: HQFont.preferred(.body).pagesWeight(.medium), .foregroundColor: HQPalette.label]))
             button.configuration?.attributedTitle = words
             button.configuration?.image = UIImage(systemName: "chevron.up.chevron.down",
-                                                  withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote).applying(UIImage.SymbolConfiguration(weight: .semibold)))
+                                                  withConfiguration: MacGlyph.accessory(weight: .semibold))
             button.tintColor = HQPalette.label2
         } else {
-        button.configuration?.attributedTitle = AttributedString(title, attributes: AttributeContainer([
-            .font: HQFont.preferred(.title3).pagesWeight(.semibold), .foregroundColor: HQPalette.label]))
-        // The chevron grows with the title (a text style, 15 pt at the default size): a fixed 15 pt one looked lost
-        // beside a huge board name at accessibility sizes, and it is the only hint the title is a menu.
-        // [desktoplook] the look's quiet picker chevron (regular, caption, secondary colour), as All Bots on Jobs.
-        let desktop = Theme.isDesktop
-        let chevron = desktop
-            ? UIImage.SymbolConfiguration(textStyle: .caption1).applying(UIImage.SymbolConfiguration(weight: .regular))
-            : UIImage.SymbolConfiguration(textStyle: .subheadline).applying(UIImage.SymbolConfiguration(weight: .bold))
-        button.configuration?.image = UIImage(systemName: "chevron.down", withConfiguration: chevron)
-        button.tintColor = desktop ? HQPalette.label2 : HQPalette.tint
+            button.configuration?.attributedTitle = AttributedString(title, attributes: AttributeContainer([
+                .font: HQFont.preferred(.title3).pagesWeight(.semibold), .foregroundColor: HQPalette.label]))
+            button.configuration?.imagePadding = 7
+            // The chevron grows with the title (a text style, 15 pt at the default size): a fixed 15 pt one looked lost
+            // beside a huge board name at accessibility sizes, and it is the only hint the title is a menu.
+            // [desktoplook] the look's quiet picker chevron (regular, caption, secondary colour), as All Bots on Jobs.
+            let desktop = Theme.isDesktop
+            let chevron = desktop
+                ? UIImage.SymbolConfiguration(textStyle: .caption1).applying(UIImage.SymbolConfiguration(weight: .regular))
+                : UIImage.SymbolConfiguration(textStyle: .footnote).applying(UIImage.SymbolConfiguration(weight: .semibold))
+            button.configuration?.image = UIImage(systemName: "chevron.down", withConfiguration: chevron)
+            button.tintColor = desktop ? HQPalette.label2 : HQPalette.tint
         }
         button.isEnabled = store.boards != nil
         button.accessibilityLabel = "Board: \(title). Switch board"
@@ -785,7 +822,9 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
             let who = task.assignee ?? (task.status == "ready" && !store.fallback.isEmpty ? store.fallback : nil)
             nextRows[task.id] = KanbanRowModel(id: task.id, title: task.title, assignee: who,
                                                head: who.flatMap { PagesNames.head($0, bots: services?.bots ?? []) },
-                                               bits: KanbanRowModel.bits(task, fallback: store.fallback, botName: botName, now: now))
+                                               bits: KanbanRowModel.bits(task, fallback: store.fallback, botName: botName, now: now),
+                                               status: task.status,
+                                               priority: task.priority ?? 0)
         }
         if chosen == "done" {
             groups = KanbanModel.groupBy(list) { KanbanModel.doneGroup($0.completedAt ?? $0.createdAt, now: now) }
@@ -812,7 +851,7 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
                 snapshot.appendItems(group.ids.map { .task($0) }, toSection: .group(group.key))
             }
         }
-        let board = "\(store.boardTitle)|\(store.boardKey)|\(store.boards?.boards.map { "\($0.slug):\($0.total ?? -1)" } ?? [])"
+        let board = "\(Theme.shared.generation)|\(store.boardTitle)|\(store.boardKey)|\(store.boards?.boards.map { "\($0.slug):\($0.total ?? -1)" } ?? [])"
         var nextChips: [String: String] = [:]
         for status in order { nextChips[status] = "\(counts[status] ?? 0)|\(status == chosen)" }
         let changed = snapshot.itemIdentifiers.filter { item in
@@ -1219,7 +1258,8 @@ final class KanbanBoardListController: UITableViewController, UISearchResultsUpd
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableView.backgroundColor = HQPalette.groupedPage   // solid-ok: a page in the Kanban tab, not a sheet; it follows the skin
+        tableView.backgroundColor = HQPalette.paneGroupedPage   // solid-ok: a page in the Kanban tab, not a sheet; it follows the skin
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "board")
         PageBackdrop.install(behind: tableView)   // [backdrop] Theme › App Background
         if boards.count > 12 {
             let search = UISearchController(searchResultsController: nil)
@@ -1291,13 +1331,20 @@ final class KanbanBoardListController: UITableViewController, UISearchResultsUpd
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { shown.count }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+        let cell = tableView.dequeueReusableCell(withIdentifier: "board", for: indexPath)
         let meta = shown[indexPath.row]
+        let isCurrent = meta.slug == current
         var content = cell.defaultContentConfiguration().hqScaled()
         content.text = KanbanModel.boardTitle(slug: meta.slug, name: meta.name)
+        content.textProperties.font = HQFont.preferred(.body).pagesWeight(isCurrent ? .semibold : .regular)
+        content.textProperties.color = HQPalette.label
         content.secondaryText = meta.total.map { "\($0) \($0 == 1 ? "task" : "tasks")" }
+        content.secondaryTextProperties.font = HQFont.preferred(.footnote)
+        content.secondaryTextProperties.color = HQPalette.label2
+        content.textToSecondaryTextVerticalPadding = 2
         cell.contentConfiguration = content
-        cell.accessoryType = meta.slug == current ? .checkmark : .none
+        cell.tintColor = HQPalette.tintText
+        cell.accessoryType = isCurrent ? .checkmark : .none
         cell.accessibilityIdentifier = "kanban.boards.row.\(meta.slug)"   // [kanban-boards]
         return cell
     }
@@ -1317,14 +1364,30 @@ struct KanbanAboutView: View {
             }
             Section {
                 ForEach(KanbanModel.statusOrder, id: \.self) { status in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Circle().fill(KanbanTone.color(status)).frame(width: 8, height: 8)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(KanbanModel.label(status)).font(Font.hq(.body).weight(.semibold))
-                            Text(KanbanModel.statusHelp[status] ?? "").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+                    HStack(alignment: .top, spacing: 12) {
+                        Circle()
+                            .fill(KanbanTone.color(status))
+                            .frame(width: 9, height: 9)
+                            .padding(.top, 6)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(KanbanModel.label(status))
+                                    .font(Font.hq(.body).weight(.semibold))
+                                    .foregroundStyle(Color.hqLabel)
+                                if KanbanModel.isLocked(status) {
+                                    Image(systemName: "lock.fill")
+                                        .font(Font.hq(.caption2))
+                                        .foregroundStyle(Color.hqLabel3)
+                                        .accessibilityLabel("Set by the board")
+                                }
+                            }
+                            Text(KanbanModel.statusHelp[status] ?? "")
+                                .font(Font.hq(.subheadline))
+                                .foregroundStyle(Color.hqLabel2)
+                                .lineSpacing(1.5)
                         }
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, 3)
                 }
             }
             Section {
@@ -1382,8 +1445,9 @@ final class KanbanCardBackground: UICollectionReusableView {
     private func paint() {
         let dark = traitCollection.userInterfaceStyle == .dark
         card.backgroundColor = dark ? HQPalette.groupedCard : HQPalette.page
-        card.layer.borderWidth = dark ? 0 : HQShape.pixel(traitCollection.displayScale)
-        card.layer.borderColor = dark ? nil : HQPalette.separator.resolvedColor(with: traitCollection).cgColor
+        card.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
+        card.layer.borderColor = (dark ? HQPalette.cardEdge : HQPalette.separator)
+            .resolvedColor(with: traitCollection).cgColor
     }
 }
 

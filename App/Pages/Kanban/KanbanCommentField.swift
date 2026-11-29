@@ -34,7 +34,7 @@ struct KanbanCommentField: View {
             onFocusChange: onFocusChange
         )
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, panel ? 0 : 4)
+        .padding(.vertical, panel ? 0 : 1)
     }
 }
 

@@ -37,12 +37,13 @@ struct KanbanBoardColumn: Equatable {
     private let scroll = UIScrollView()
     private var columns: [KanbanBoardColumnView] = []
 
-    static let gap: CGFloat = 10
+    static let gap: CGFloat = MacSpacing.lg
+    static let topGap: CGFloat = 8
     /// [Mac AAA 2026-11-16] The page's one side inset (`MacInset.side`): the columns stood 4 pt left of "Kanban" over
     /// them, where every other Tool's cards (Status, Usage, Spawn Tree) start on the title's edge.
     static let margin: CGFloat = MacInset.side
     /// The narrowest a column gets before the board scrolls sideways instead.
-    static var narrowest: CGFloat { HQFont.scaled(212) }
+    static var narrowest: CGFloat { HQFont.scaled(224) }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -50,6 +51,7 @@ struct KanbanBoardColumn: Equatable {
         scroll.alwaysBounceVertical = false
         scroll.showsVerticalScrollIndicator = false
         scroll.contentInsetAdjustmentBehavior = .never
+        scroll.horizontalScrollIndicatorInsets = UIEdgeInsets(top: 0, left: Self.margin, bottom: 0, right: Self.margin)
         scroll.accessibilityIdentifier = "kanban.board.columns"
         addSubview(scroll)
     }
@@ -74,12 +76,12 @@ struct KanbanBoardColumn: Equatable {
         let count = CGFloat(columns.count)
         let room = bounds.width - Self.margin * 2 - Self.gap * (count - 1)
         let width = max(Self.narrowest, (room / count).rounded(.down))
-        let height = max(0, bounds.height - 4 - Self.margin)
+        let height = max(0, bounds.height - Self.topGap - Self.margin)
         let rightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
         let total = Self.margin * 2 + width * count + Self.gap * (count - 1)
         for (index, column) in columns.enumerated() {
             let x = Self.margin + CGFloat(index) * (width + Self.gap)
-            column.frame = CGRect(x: rightToLeft ? total - x - width : x, y: 4, width: width, height: height)
+            column.frame = CGRect(x: rightToLeft ? total - x - width : x, y: Self.topGap, width: width, height: height)
         }
         let size = CGSize(width: max(total, bounds.width), height: bounds.height)
         if scroll.contentSize != size { scroll.contentSize = size }
@@ -92,25 +94,34 @@ struct KanbanBoardColumn: Equatable {
     }
 }
 
-/// One status: its header (dot, name, count), and its cards in a list of their own.
+/// One status: its header (dot, name, count badge), a crisp divider, and its cards in a list of their own.
 @MainActor final class KanbanBoardColumnView: UIView, UICollectionViewDelegate, UICollectionViewDragDelegate, UICollectionViewDropDelegate {
     let status: String
     private weak var board: KanbanBoardView?
     private let panel = UIView()
     private let dot = UIView()
     private let name = UILabel()
+    private let countPill = PillView()
     private let count = UILabel()
     private let lock = UIImageView()
+    private let headerDivider = UIView()
     private let empty = UILabel()
     private var list: UICollectionView!
     private var data: UICollectionViewDiffableDataSource<Int, String>!
     private var ids: [String] = []
+    private var headerDividerHeight: NSLayoutConstraint?
     private var dropping = false {
         didSet {
             guard dropping != oldValue else { return }
             // A tick as the column lights for a card held over it, as a list's drop target does (Sessions' projects).
             if dropping { Haptics.play(.selection) }
-            paint()
+            if HQMotion.reduced || window == nil {
+                paint()
+            } else {
+                UIView.animate(withDuration: HQMotion.quick, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {   // motion-ok: guarded by HQMotion.reduced
+                    self.paint()
+                }
+            }
         }
     }
 
@@ -123,21 +134,34 @@ struct KanbanBoardColumn: Equatable {
         addSubview(panel)
 
         dot.layer.cornerRadius = 4
-        dot.backgroundColor = UIColor(KanbanTone.color(status))
         name.text = KanbanModel.label(status)
-        name.font = MacType.sectionHeader
-        name.textColor = HQPalette.label
         name.adjustsFontForContentSizeCategory = true
         name.accessibilityTraits = .header
-        count.font = HQFont.preferred(.subheadline)
-        count.textColor = HQPalette.headCount()   // [Mac AAA 2026-11-16] one count ink (L17)
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        countPill.layer.cornerCurve = .continuous
+        countPill.translatesAutoresizingMaskIntoConstraints = false
         count.adjustsFontForContentSizeCategory = true
-        lock.image = UIImage(systemName: "lock.fill", withConfiguration: DeviceWord.isMac ? MacGlyph.accessory(weight: .regular) : UIImage.SymbolConfiguration(textStyle: .caption2))
-        lock.tintColor = HQPalette.label3
+        count.textAlignment = .center
+        count.translatesAutoresizingMaskIntoConstraints = false
+        count.setContentHuggingPriority(.required, for: .horizontal)
+        count.setContentCompressionResistancePriority(.required, for: .horizontal)
+        countPill.addSubview(count)
+        NSLayoutConstraint.activate([
+            count.topAnchor.constraint(equalTo: countPill.topAnchor, constant: 2),
+            count.bottomAnchor.constraint(equalTo: countPill.bottomAnchor, constant: -2),
+            count.leadingAnchor.constraint(equalTo: countPill.leadingAnchor, constant: 7),
+            count.trailingAnchor.constraint(equalTo: countPill.trailingAnchor, constant: -7),
+            countPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 22),
+        ])
+
         lock.isHidden = !KanbanModel.isLocked(status)
         lock.accessibilityLabel = KanbanModel.lockedReason(status)
         lock.isAccessibilityElement = !lock.isHidden
-        let header = UIStackView(arrangedSubviews: [dot, name, lock, UIView(), count])
+        lock.setContentHuggingPriority(.required, for: .horizontal)
+        lock.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let header = UIStackView(arrangedSubviews: [dot, name, lock, UIView(), countPill])
         header.spacing = 7
         header.alignment = .center
         header.setCustomSpacing(5, after: name)
@@ -147,12 +171,16 @@ struct KanbanBoardColumn: Equatable {
         }
         addSubview(header)
 
+        headerDivider.isUserInteractionEnabled = false
+        headerDivider.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(headerDivider)
+
         let layout = UICollectionViewCompositionalLayout { _, _ in
-            let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(64))
+            let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(76))
             let group = NSCollectionLayoutGroup.vertical(layoutSize: size, subitems: [NSCollectionLayoutItem(layoutSize: size)])
             let section = NSCollectionLayoutSection(group: group)
             section.interGroupSpacing = 8
-            section.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 8, bottom: 10, trailing: 8)
+            section.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 10, bottom: 12, trailing: 10)
             return ScrollBarLane.keep(section)
         }
         list = UICollectionView(frame: .zero, collectionViewLayout: layout)
@@ -171,24 +199,29 @@ struct KanbanBoardColumn: Equatable {
         addSubview(list)
 
         empty.text = "No tasks"
-        empty.font = HQFont.preferred(.footnote)
-        empty.textColor = HQPalette.label3
         empty.adjustsFontForContentSizeCategory = true
         empty.textAlignment = .center
         empty.translatesAutoresizingMaskIntoConstraints = false
         addSubview(empty)
 
+        let dividerHeight = headerDivider.heightAnchor.constraint(equalToConstant: HQShape.pixel(traitCollection.displayScale))
+        headerDividerHeight = dividerHeight
+
         NSLayoutConstraint.activate([
             dot.widthAnchor.constraint(equalToConstant: 8),
             dot.heightAnchor.constraint(equalToConstant: 8),
-            header.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            header.topAnchor.constraint(equalTo: topAnchor, constant: 11),
             header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            header.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(12 + ScrollBarLane.listTrailing)),
-            list.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
+            header.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(10 + ScrollBarLane.listTrailing)),
+            headerDivider.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 9),
+            headerDivider.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            headerDivider.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            dividerHeight,
+            list.topAnchor.constraint(equalTo: headerDivider.bottomAnchor),
             list.leadingAnchor.constraint(equalTo: leadingAnchor),
             list.trailingAnchor.constraint(equalTo: trailingAnchor),
             list.bottomAnchor.constraint(equalTo: bottomAnchor),
-            empty.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 22),
+            empty.topAnchor.constraint(equalTo: headerDivider.bottomAnchor, constant: 24),
             empty.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             empty.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
         ])
@@ -203,15 +236,40 @@ struct KanbanBoardColumn: Equatable {
         data = UICollectionViewDiffableDataSource<Int, String>(collectionView: list) { list, path, id in
             list.dequeueConfiguredReusableCell(using: cell, for: path, item: id)
         }
-        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: KanbanBoardColumnView, _) in view.paint() }
+        registerForTraitChanges([
+            UITraitUserInterfaceStyle.self,
+            ThemeGenerationTrait.self,
+            UITraitPreferredContentSizeCategory.self,
+            UITraitAccessibilityContrast.self,
+        ]) { (view: KanbanBoardColumnView, _) in view.paint() }
         paint()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// A shade off the page: the cards stand on it, a step lighter again in dark and white in light.
+    /// A quiet recessed lane: cards sit crisply on it in both light and dark, across Native and themed skins.
     private static let panelFill = UIColor { @Sendable traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.045) : UIColor(white: 0, alpha: 0.04)
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.042) : UIColor(white: 0, alpha: 0.032)
+    }
+
+    private static let panelBorder = UIColor { @Sendable traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.075) : UIColor(white: 0, alpha: 0.065)
+    }
+
+    private static let countPillFill = UIColor { @Sendable traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.085) : UIColor(white: 0, alpha: 0.065)
+    }
+
+    private static let dividerTone = UIColor { @Sendable traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.07) : UIColor(white: 0, alpha: 0.06)
+    }
+
+    /// Multiplies a dynamic colour's resolved alpha rather than replacing it (so translucent tokens like `label3` stay muted).
+    private static func scaledAlpha(_ color: UIColor, by factor: CGFloat) -> UIColor {
+        UIColor { @Sendable traits in
+            let resolved = color.resolvedColor(with: traits)
+            return resolved.withAlphaComponent(resolved.cgColor.alpha * factor)
+        }
     }
 
     override func layoutSubviews() {
@@ -219,20 +277,76 @@ struct KanbanBoardColumn: Equatable {
         panel.frame = bounds
     }
 
-    /// The column's own panel: a shade lighter than the page with rounded corners; in the Desktop Look an outlined box
-    /// with that look's square corners. A drop about to land draws the tint edge.
+    private final class PillView: UIView {
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            layer.cornerRadius = Theme.isDesktop
+                ? HQShape.desktopRadius(.inline)
+                : min(bounds.height / 2, 11)
+        }
+    }
+
+    /// The column's own lane, header ink, count badge, and active drop highlight.
     private func paint() {
         let desktop = Theme.isDesktop
-        panel.layer.cornerRadius = desktop ? 3 : 12
-        panel.backgroundColor = desktop ? .clear : Self.panelFill
-        panel.layer.borderWidth = dropping ? 2 : desktop ? 1 : 0
-        panel.layer.borderColor = (dropping ? HQPalette.tint : UIColor(Color.hqStroke)).resolvedColor(with: traitCollection).cgColor
+        let isEmpty = ids.isEmpty
+        let isBlockedActive = status == "blocked" && !isEmpty
+        let isRunningActive = status == "running" && !isEmpty
+
+        panel.layer.cornerRadius = desktop ? HQShape.desktopRadius(.card) : MacRadius.card
+        if dropping {
+            panel.backgroundColor = HQPalette.tint.withAlphaComponent(0.085)
+            panel.layer.borderWidth = HQShape.line(2)
+            panel.layer.borderColor = HQPalette.tint.resolvedColor(with: traitCollection).cgColor
+        } else {
+            panel.backgroundColor = desktop ? .clear : Self.panelFill
+            panel.layer.borderWidth = HQShape.hairline
+            panel.layer.borderColor = (desktop ? UIColor(Color.hqStroke) : Self.panelBorder)
+                .resolvedColor(with: traitCollection).cgColor
+        }
+
+        let statusTone = UIColor(KanbanTone.color(status))
+        dot.backgroundColor = isEmpty ? Self.scaledAlpha(statusTone, by: 0.45) : statusTone
+
+        name.font = MacType.sectionHeader
+        name.textColor = isEmpty ? HQPalette.label2 : HQPalette.label
+
+        let lockConfig: UIImage.SymbolConfiguration = DeviceWord.isMac
+            ? UIImage.SymbolConfiguration(pointSize: (11.5 * MacGlyph.chromeScale).rounded(), weight: .medium)
+            : UIImage.SymbolConfiguration(textStyle: .caption2)
+        lock.image = UIImage(systemName: "lock.fill", withConfiguration: lockConfig)
+        lock.tintColor = HQPalette.label3
+
+        count.font = HQFont.digits(13, weight: isBlockedActive || isRunningActive ? .semibold : .medium, like: .footnote)
+        if isBlockedActive {
+            countPill.backgroundColor = HQPalette.red.withAlphaComponent(0.14)
+            count.textColor = HQPalette.red
+        } else if isRunningActive {
+            let green = UIColor(Color.hqGreen)
+            countPill.backgroundColor = green.withAlphaComponent(0.14)
+            count.textColor = green
+        } else if isEmpty {
+            countPill.backgroundColor = .clear
+            count.textColor = HQPalette.label3
+        } else {
+            countPill.backgroundColor = Self.countPillFill
+            count.textColor = HQPalette.headCount()
+        }
+        countPill.setNeedsLayout()
+
+        headerDividerHeight?.constant = HQShape.pixel(traitCollection.displayScale)
+        headerDivider.backgroundColor = desktop ? Self.scaledAlpha(UIColor(Color.hqStroke), by: 0.6) : Self.dividerTone
+
+        empty.font = HQFont.preferred(.footnote)
+        empty.textColor = HQPalette.label3
     }
 
     func apply(_ next: [String], changed: Set<String>, animated: Bool) {
+        let countChanged = ids.count != next.count
         ids = next
         count.text = "\(next.count)"
         empty.isHidden = !next.isEmpty
+        if countChanged { paint() }
         accessibilityLabel = "\(KanbanModel.label(status)), \(next.count) \(next.count == 1 ? "task" : "tasks")"
         var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
         snapshot.appendSections([0])
@@ -282,7 +396,8 @@ struct KanbanBoardColumn: Equatable {
         guard let cell = collectionView.cellForItem(at: indexPath) else { return nil }
         let parameters = UIDragPreviewParameters()
         parameters.backgroundColor = .clear
-        parameters.visiblePath = UIBezierPath(roundedRect: cell.bounds, cornerRadius: HQShape.radius(KanbanCardView.radius, .control))
+        let radius = Theme.isDesktop ? HQShape.desktopRadius(.control) : KanbanCardView.radius
+        parameters.visiblePath = UIBezierPath(roundedRect: cell.bounds, cornerRadius: radius)
         return parameters
     }
 
@@ -321,70 +436,176 @@ private final class KanbanCardDrag {
     init(id: String) { self.id = id }
 }
 
-/// A task's card: the title, then the assignee's head and the meta line under it.
+/// A task's card: title, optional alert or live running badge, then a structured footer (assignee leading, priority,
+/// comments and age trailing). At accessibility sizes the footer flows cleanly so nothing clips.
 struct KanbanCardView: View {
     var row: KanbanRowModel
     var selected: Bool
-    static let radius: CGFloat = 9
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    static let radius: CGFloat = 10
 
     var body: some View {
         let _ = Theme.touch()
         let desktop = Theme.isDesktop
-        let shape = RoundedRectangle(cornerRadius: desktop ? 3 : Self.radius, style: .continuous)
-        VStack(alignment: .leading, spacing: 6) {
+        let shape = RoundedRectangle(cornerRadius: desktop ? HQShape.desktopRadius(.control) : Self.radius, style: .continuous)
+        let cardFill: Color = desktop ? Color.hqGroupedCard : Color(uiColor: HQPalette.card)
+        let strokeColor: Color = selected
+            ? Color.hqTint.opacity(0.65)
+            : Color(uiColor: desktop ? UIColor(Color.hqStroke) : HQPalette.cardEdge)
+
+        VStack(alignment: .leading, spacing: 8) {
             Text(row.title.isEmpty ? row.id : row.title)
                 .font(Font.hq(.subheadline).weight(.medium))
-                .foregroundStyle(Color.hqLabel)
+                .foregroundStyle(row.isDone ? Color.hqLabel.opacity(0.78) : Color.hqLabel)
+                .lineSpacing(1.5)
                 .lineLimit(4)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(alignment: .top, spacing: 6) {
-                face
-                meta.padding(.top, 1)
+
+            if !row.alertBits.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(row.alertBits.enumerated()), id: \.offset) { _, bit in
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .font(Font.hq(.caption2))
+                                .foregroundStyle(Color.hqRed)
+                            Text(bit.text)
+                                .font(Font.hq(.caption).weight(.semibold))
+                                .foregroundStyle(Color.hqRed)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background {
+                            let badge = RoundedRectangle(cornerRadius: desktop ? HQShape.desktopRadius(.inline) : 6, style: .continuous)
+                            badge.fill(Color.hqRed.opacity(0.10))
+                                .overlay(badge.strokeBorder(Color.hqRed.opacity(0.22), lineWidth: HQShape.hairline))
+                        }
+                    }
+                }
             }
+            if let running = row.runningText {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(Color.hqGreen)
+                        .frame(width: 6, height: 6)
+                    Text(running)
+                        .font(Font.hq(.caption).weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.hqGreen)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .background {
+                    let badge = RoundedRectangle(cornerRadius: desktop ? HQShape.desktopRadius(.inline) : 6, style: .continuous)
+                    badge.fill(Color.hqGreen.opacity(0.10))
+                        .overlay(badge.strokeBorder(Color.hqGreen.opacity(0.20), lineWidth: HQShape.hairline))
+                }
+            }
+
+            footer
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 9)
-        // [Mac UI check 2026-11-13] The chosen card is a soft tint with a 1 pt edge, as other selections are (a heavy
-        // 2 pt blue ring stood out).
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        // [Mac UI check 2026-11-13] The chosen card is a soft tint with a crisp edge, as other selections are.
         .background {
             ZStack {
-                shape.fill(desktop ? Color.hqFill3 : Color(uiColor: HQPalette.card))
-                if selected { shape.fill(Color.hqTint.opacity(0.14)) }
+                shape.fill(cardFill)
+                if selected { shape.fill(Color.hqTint.opacity(0.13)) }
             }
         }
-        .overlay(shape.strokeBorder(selected ? Color.hqTint.opacity(0.6) : Color(uiColor: desktop ? UIColor(Color.hqStroke) : HQPalette.cardEdge),
-                                    lineWidth: HQShape.hairline))
+        .overlay(shape.strokeBorder(strokeColor, lineWidth: selected ? HQShape.line(1.5) : HQShape.hairline))
+        .shadow(color: !desktop && colorScheme == .light ? Color.black.opacity(selected ? 0.06 : 0.035) : .clear,
+                radius: selected ? 3 : 2, x: 0, y: 1)
         // [rest-hands 2026-11-17] A card answers the pointer as the app's other cards do: lit under it, deeper while the
         // button is down (a real pointer found it dead; the column lists sit too deep for the screen's row hover).
         .hqPointerFill(shape, on: !selected)
         .contentShape(shape)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(row.title). \(row.bits.map(\.text).joined(separator: ", "))")
+        .accessibilityLabel(row.spokenLabel)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    @ViewBuilder private var footer: some View {
+        if typeSize.isAccessibilitySize {
+            HStack(alignment: .top, spacing: 6) {
+                face
+                accessibleMeta.padding(.top, 1)
+            }
+        } else {
+            HStack(alignment: .center, spacing: 6) {
+                HStack(alignment: .center, spacing: 6) {
+                    face
+                    if let who = row.assigneeLabel {
+                        Text(who)
+                            .font(Font.hq(.caption).weight(row.assignee != nil ? .medium : .regular))
+                            .foregroundStyle(row.assignee != nil ? Color.hqLabel2 : Color.hqLabel3)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+                .layoutPriority(0)
+                Spacer(minLength: 4)
+                HStack(alignment: .center, spacing: 6) {
+                    if row.priority > 0 {
+                        KanbanPriorityMark(priority: row.priority, compact: true)
+                    }
+                    if let comments = row.commentCount {
+                        HStack(spacing: 2.5) {
+                            Image(systemName: "bubble.left")
+                                .font(Font.hq(.caption2).weight(.medium))
+                            Text("\(comments)").monospacedDigit()
+                        }
+                        .font(Font.hq(.caption))
+                        .foregroundStyle(Color.hqLabel2)
+                        .fixedSize()
+                    }
+                    if let age = row.ageText {
+                        HStack(spacing: 3) {
+                            if row.isDone {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(Font.hq(.caption2))
+                                    .foregroundStyle(Color.hqGreen.opacity(0.85))
+                            }
+                            Text(age)
+                                .font(Font.hq(.caption))
+                                .monospacedDigit()
+                                .foregroundStyle(Color.hqLabel3)
+                        }
+                        .fixedSize()
+                    }
+                }
+                .layoutPriority(1)
+            }
+        }
     }
 
     @ViewBuilder private var face: some View {
         if let who = row.assignee {
             HeadImage(raw: row.head, profile: who, size: 18)
         } else {
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .strokeBorder(Color.hqLabel3, style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
-                .frame(width: 18, height: 18)
+            KanbanUnassignedAvatar(size: 18, cornerRadius: HQShape.radius(5, .inline), strokeWidth: 1, dash: [2, 2])
         }
     }
 
-    /// One run of text that wraps as text does (the list's flow of bits left a dot hanging at a line's end in a
-    /// column this narrow).
-    private var meta: some View {
-        var line = Text("")
-        for (index, bit) in row.bits.enumerated() {
-            line = line + Text(bit.text).fontWeight(bit.alert ? .semibold : .regular).foregroundColor(bit.alert ? Color.hqRed : Color.hqLabel2)
-            // [Mac UI check 2026-11-13] A no-break space before the dot keeps it with the bit before it: a wrapped line
-            // started "· 3h · 2 comments".
-            if index < row.bits.count - 1 { line = line + Text("\u{00A0}· ").foregroundColor(Color.hqLabel2) }
+    /// Flowing metadata fallback for Accessibility Dynamic Type sizes so no word truncates.
+    private var accessibleMeta: some View {
+        let nonAlerts = row.bits.filter { !$0.alert }
+        var attributed = AttributedString()
+        for (index, bit) in nonAlerts.enumerated() {
+            if index > 0 {
+                var dot = AttributedString("\u{00A0}· ")
+                dot.foregroundColor = Color.hqLabel3
+                attributed.append(dot)
+            }
+            var run = AttributedString(bit.text)
+            run.foregroundColor = Color.hqLabel2
+            attributed.append(run)
         }
-        return line
+        return Text(attributed)
             .font(Font.hq(.footnote))
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)

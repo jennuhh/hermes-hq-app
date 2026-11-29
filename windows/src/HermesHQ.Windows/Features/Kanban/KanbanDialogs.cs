@@ -26,7 +26,13 @@ internal static class KanbanDialogs
             dot.Margin = new Thickness(0, 6, 0, 0);
             row.Children.Add(dot);
             var words = new StackPanel { Spacing = 2 };
-            words.Children.Add(Text(KanbanModel.Label(status), 14, bold: true));
+            var labelRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            labelRow.Children.Add(Text(KanbanModel.Label(status), 14, bold: true));
+            if (KanbanModel.IsLocked(status))
+            {
+                labelRow.Children.Add(new FontIcon { Glyph = "\uE72E", FontSize = 10, Foreground = Tertiary, VerticalAlignment = VerticalAlignment.Center });
+            }
+            words.Children.Add(labelRow);
             words.Children.Add(Text(KanbanModel.Help(status), 13, color: Secondary));
             Grid.SetColumn(words, 1);
             row.Children.Add(words);
@@ -62,10 +68,17 @@ internal static class KanbanDialogs
         var who = draft.Who;
         var whoFooter = Text(KanbanCopy.WaitsUntilAssigned, 12, color: Secondary);
         var strip = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 84, ItemHeight = 84 };
-        var tiles = new List<(string Name, Border Tile)>();
+        var tiles = new List<(string Name, Border Tile, TextBlock Label)>();
         void PaintWho()
         {
-            foreach (var (name, tile) in tiles) tile.Background = name == who ? AccentWash(0.14) : Solid(Microsoft.UI.Colors.Transparent);
+            foreach (var (name, tile, label) in tiles)
+            {
+                var chosen = name == who;
+                tile.Background = chosen ? AccentWash(0.14) : Solid(Microsoft.UI.Colors.Transparent);
+                tile.BorderBrush = chosen ? AccentWash(0.42) : Solid(Microsoft.UI.Colors.Transparent);
+                label.FontWeight = chosen ? FontWeights.SemiBold : FontWeights.Normal;
+                label.Foreground = chosen ? Accent : Secondary;
+            }
             whoFooter.Visibility = who.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         foreach (var person in people)
@@ -79,12 +92,12 @@ internal static class KanbanDialogs
             label.TextAlignment = TextAlignment.Center;
             label.MaxLines = 2;
             face.Children.Add(label);
-            var tile = new Border { Child = face, Padding = new Thickness(4, 6, 4, 4), CornerRadius = new CornerRadius(14), Margin = new Thickness(2) };
+            var tile = new Border { Child = face, Padding = new Thickness(4, 6, 4, 4), CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), Margin = new Thickness(2) };
             var button = new Button { Content = tile, Padding = new Thickness(0), Style = Style("QuietButtonStyle") };
             AutomationProperties.SetName(button, name.Length == 0 ? KanbanCopy.NoOneYet : BotName(name));
             AutomationProperties.SetAutomationId(button, name.Length == 0 ? "kanban.new.nobody" : "kanban.new.who." + name);
             button.Click += (_, _) => { who = draft.Who = name; PaintWho(); };
-            tiles.Add((name, tile));
+            tiles.Add((name, tile, label));
             strip.Children.Add(button);
         }
         PaintWho();

@@ -717,7 +717,7 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
             var text = Text(failure, 12, color: Critical);
             text.FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas");
             text.IsTextSelectionEnabled = true;
-            _page.Children.Add(text);
+            _page.Children.Add(TintedCard(text, Red, 10));
         }
         History(detail, now);
         if (detail.Attachments is { } attachments) Attachments(attachments);
@@ -748,7 +748,26 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
             item.Click += (_, _) => Move(to);
             menu.Items.Add(item);
         }
-        var button = new DropDownButton { Content = face, Flyout = menu, IsEnabled = !_busy.Contains("move"), CornerRadius = new CornerRadius(12) };
+        var tone = Tone(task.Status);
+        var restFill = new Microsoft.UI.Xaml.Media.SolidColorBrush(tone) { Opacity = 0.13 };
+        var hoverFill = new Microsoft.UI.Xaml.Media.SolidColorBrush(tone) { Opacity = 0.20 };
+        var pressFill = new Microsoft.UI.Xaml.Media.SolidColorBrush(tone) { Opacity = 0.26 };
+        var restStroke = new Microsoft.UI.Xaml.Media.SolidColorBrush(tone) { Opacity = 0.30 };
+        var hoverStroke = new Microsoft.UI.Xaml.Media.SolidColorBrush(tone) { Opacity = 0.44 };
+        var button = new DropDownButton
+        {
+            Content = face,
+            Flyout = menu,
+            IsEnabled = !_busy.Contains("move"),
+            CornerRadius = new CornerRadius(14),
+            Background = restFill,
+            BorderBrush = restStroke,
+            BorderThickness = new Thickness(1),
+        };
+        button.Resources["ButtonBackgroundPointerOver"] = hoverFill;
+        button.Resources["ButtonBackgroundPressed"] = pressFill;
+        button.Resources["ButtonBorderBrushPointerOver"] = hoverStroke;
+        button.Resources["ButtonBorderBrushPressed"] = hoverStroke;
         AutomationProperties.SetName(button, $"Status: {KanbanModel.Label(task.Status)}. Change");
         AutomationProperties.SetAutomationId(button, "kanban.task.status");
         return button;
@@ -779,7 +798,7 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.Children.Add(new FontIcon { Glyph = "", FontSize = 22, Foreground = Solid(Green) });
+                row.Children.Add(new FontIcon { Glyph = "", FontSize = 22, Foreground = Success });
                 var words = new StackPanel { Spacing = 2 };
                 words.Children.Add(Text(KanbanCopy.Finished, 13, bold: true));
                 words.Children.Add(Text(KanbanModel.When(done), 12, color: Secondary));
@@ -788,7 +807,7 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
                 var reopen = PrimaryButton(move, accent: false);
                 Grid.SetColumn(reopen, 2);
                 row.Children.Add(reopen);
-                _page.Children.Add(Card(row));
+                _page.Children.Add(TintedCard(row, Green, 14));
             }
             else
             {
@@ -818,10 +837,18 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        if (task.Assignee != null) top.Children.Add(Face(task.Assignee, 40));
-        var words = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        if (task.Assignee != null)
+        {
+            var head = Face(task.Assignee, 40);
+            head.VerticalAlignment = VerticalAlignment.Center;
+            top.Children.Add(head);
+        }
+        var words = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
         words.Children.Add(Text(KanbanCopy.WorkingOnIt(task.Assignee == null ? null : BotName(task.Assignee)), 13, bold: true));
-        words.Children.Add(Text(KanbanCopy.SoFar(KanbanModel.RunningFor(task.CurrentRunStartedAt ?? task.StartedAt, now)), 12, color: Secondary));
+        var runningLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        runningLine.Children.Add(Dot(Green, 6));
+        runningLine.Children.Add(Text(KanbanCopy.SoFar(KanbanModel.RunningFor(task.CurrentRunStartedAt ?? task.StartedAt, now)), 12, bold: true, color: Success));
+        words.Children.Add(runningLine);
         Grid.SetColumn(words, 1);
         top.Children.Add(words);
         var ring = new ProgressRing { IsActive = true, Width = 16, Height = 16 };
@@ -835,7 +862,7 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
             stack.Children.Add(Text(KanbanCopy.LatestUpdate, 12, bold: true, color: Secondary));
             stack.Children.Add(Folded(summary, KanbanTextPart.WorkingUpdate));
         }
-        var card = Card(stack, 14);
+        var card = TintedCard(stack, Green, 14);
         AutomationProperties.SetAutomationId(card, "kanban.task.working");
         return card;
     }
@@ -845,10 +872,11 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
     private FrameworkElement Callout(string severity, string title, string detail, IReadOnlyList<KanbanDiagnosticAction> actions, (string To, string Label)? primary)
     {
         var tone = severity == "error" ? Red : Orange;
+        var toneBrush = severity == "error" ? Critical : Caution;
         var stack = new StackPanel { Spacing = 8 };
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        head.Children.Add(new FontIcon { Glyph = severity == "error" ? "" : "", FontSize = 14, Foreground = Solid(tone) });
-        head.Children.Add(Text(title, 13, bold: true, color: Solid(tone)));
+        head.Children.Add(new FontIcon { Glyph = severity == "error" ? "" : "", FontSize = 14, Foreground = toneBrush });
+        head.Children.Add(Text(title, 13, bold: true, color: toneBrush));
         stack.Children.Add(head);
         if (detail.Length > 0)
         {
@@ -882,11 +910,7 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
             }
             stack.Children.Add(row);
         }
-        return new Border
-        {
-            Child = stack, Padding = new Thickness(14), CornerRadius = new CornerRadius(8),
-            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(tone) { Opacity = 0.1 },
-        };
+        return TintedCard(stack, tone, 14);
     }
 
     private static FrameworkElement FactRow(string label, FrameworkElement value, bool busy)
@@ -913,7 +937,12 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
     {
         var nobody = KanbanModel.NobodyWords(_store.Fallback.Length == 0 ? "" : BotName(_store.Fallback));
         var face = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        if (task.Assignee != null) face.Children.Add(Face(task.Assignee, 18));
+        if (task.Assignee != null)
+        {
+            var head = Face(task.Assignee, 18);
+            head.VerticalAlignment = VerticalAlignment.Center;
+            face.Children.Add(head);
+        }
         face.Children.Add(Text(task.Assignee == null ? nobody : BotName(task.Assignee), 13, wrap: false));
         var menu = new MenuFlyout();
         foreach (var profile in _store.Profiles)
@@ -945,7 +974,17 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
         }
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(MenuItem(KanbanCopy.OtherNumber, null, () => _ = AskPriorityAsync()));
-        var button = new DropDownButton { Content = current == 0 ? KanbanCopy.None : current.ToString(), Flyout = menu };
+        object buttonContent = current == 0 ? KanbanCopy.None : new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Children =
+            {
+                new FontIcon { Glyph = "\uE7C1", FontSize = 12, Foreground = current >= 3 ? Caution : Secondary, VerticalAlignment = VerticalAlignment.Center },
+                Text(current.ToString(), 13, wrap: false),
+            },
+        };
+        var button = new DropDownButton { Content = buttonContent, Flyout = menu };
         ToolTipService.SetToolTip(button, KanbanCopy.PriorityMenu);
         AutomationProperties.SetName(button, $"Priority: {(current == 0 ? KanbanCopy.None : current.ToString())}, higher goes first. Change");
         AutomationProperties.SetAutomationId(button, "kanban.task.priority");
@@ -969,9 +1008,17 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
             row.Children.Add(name);
             if (linked != null)
             {
-                var status = Text(KanbanModel.Label(linked.Status), 12, color: Secondary);
-                Grid.SetColumn(status, 2);
-                row.Children.Add(status);
+                var linkedTone = Tone(linked.Status);
+                var badge = new Border
+                {
+                    Child = Text(KanbanModel.Label(linked.Status), 11.5, bold: true, color: StatusBrush(linked.Status), wrap: false),
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(7, 2, 7, 2),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(linkedTone) { Opacity = 0.12 },
+                };
+                Grid.SetColumn(badge, 2);
+                row.Children.Add(badge);
             }
             var target = id;
             var button = new Button { Content = row, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Style = Style("QuietButtonStyle") };
@@ -1126,7 +1173,7 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
                 foreach (var e in Enumerable.Reverse(detail.Events))
                 {
                     var line = KanbanModel.ActivityLine(e.Kind, e.Payload, KanbanModel.EventText(e.Kind, e.Payload), BotName);
-                    box.Children.Add(FeedRow(EventGlyph(e.Kind), null, line.Label, line.Detail, KanbanModel.Ago(e.CreatedAt, now), false));
+                    box.Children.Add(FeedRow(EventGlyph(e.Kind), EventTone(e.Kind), line.Label, line.Detail, KanbanModel.Ago(e.CreatedAt, now), false));
                 }
                 break;
             case Feed.Runs:
@@ -1134,20 +1181,37 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
                 {
                     var failed = KanbanModel.RunFailed(r);
                     var glyph = failed ? "" : KanbanModel.RunLive(r) ? "" : "";
-                    var tone = failed ? Red : KanbanModel.RunLive(r) ? (Windows.UI.Color?)null : Green;
+                    var tone = failed ? Critical : KanbanModel.RunLive(r) ? Accent : Success;
                     box.Children.Add(FeedRow(glyph, tone, KanbanModel.RunWords(r, BotName), r.Error ?? r.Summary, KanbanModel.Ago(r.EndedAt ?? r.StartedAt, now), failed));
                 }
                 break;
             case Feed.Log:
-                var log = Text(_log.Content, 11);
+                var log = Text(_log.Content, 11.5);
                 log.FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas");
                 log.IsTextSelectionEnabled = true;
-                box.Children.Add(log);
+                box.Children.Add(new Border
+                {
+                    Child = log,
+                    Padding = new Thickness(10),
+                    CornerRadius = new CornerRadius(8),
+                    Background = Brush("SubtleFillColorSecondaryBrush"),
+                    BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+                    BorderThickness = new Thickness(1),
+                });
                 break;
         }
         _page.Children.Add(Card(box));
         if (shown == Feed.Comments) _page.Children.Add(Text(Running ? KanbanCopy.CommentsFooterRunning : KanbanCopy.CommentsFooter, 12, color: Secondary));
     }
+
+    private static Microsoft.UI.Xaml.Media.Brush EventTone(string kind) => kind switch
+    {
+        "completed" or "done" => Success,
+        "blocked" => Caution,
+        "failed" or "crashed" => Critical,
+        "claimed" or "started" or "running" or "spawned" => Accent,
+        _ => Secondary,
+    };
 
     private static string EventGlyph(string kind) => kind switch
     {
@@ -1161,13 +1225,13 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
         _ => "",
     };
 
-    private static FrameworkElement FeedRow(string glyph, Windows.UI.Color? tone, string label, string? detail, string when, bool failed)
+    private static FrameworkElement FeedRow(string glyph, Microsoft.UI.Xaml.Media.Brush tone, string label, string? detail, string when, bool failed)
     {
         var row = new Grid { ColumnSpacing = 10 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.Children.Add(new FontIcon { Glyph = glyph, FontSize = 13, Foreground = tone is { } t ? Solid(t) : Secondary, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) });
+        row.Children.Add(new FontIcon { Glyph = glyph, FontSize = 13, Foreground = tone, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) });
         var words = new StackPanel { Spacing = 2 };
         words.Children.Add(Text(label, 13, color: failed ? Critical : null));
         if (detail is { Length: > 0 }) words.Children.Add(Text(detail, 12, color: failed ? Critical : Secondary));
@@ -1300,17 +1364,27 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
         foreach (var attachment in attachments)
         {
             var a = attachment;
-            var row = new Grid { ColumnSpacing = 12 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+            var row = new Grid { ColumnSpacing = 11 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.Children.Add(new FontIcon { Glyph = FileGlyph(a.Filename), FontSize = 16, Foreground = Accent });
-            var name = Text(a.Filename, 13, wrap: false);
-            Grid.SetColumn(name, 1);
-            row.Children.Add(name);
+            var iconTile = new Border
+            {
+                Width = 28,
+                Height = 28,
+                CornerRadius = new CornerRadius(7),
+                Background = AccentWash(0.11),
+                Child = new FontIcon { Glyph = FileGlyph(a.Filename), FontSize = 14, Foreground = Accent, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+            };
+            row.Children.Add(iconTile);
+            var info = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+            info.Children.Add(Text(a.Filename, 13, bold: true, wrap: false));
+            if (a.Size is > 0 and var bytes) info.Children.Add(Text(FormatSize(bytes), 11.5, color: Tertiary, wrap: false));
+            Grid.SetColumn(info, 1);
+            row.Children.Add(info);
             FrameworkElement end = _busy.Contains("attachment-" + a.Id)
                 ? new ProgressRing { IsActive = true, Width = 14, Height = 14 }
-                : new FontIcon { Glyph = "", FontSize = 11, Foreground = Tertiary };
+                : new FontIcon { Glyph = "", FontSize = 11, Foreground = Tertiary, VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(end, 2);
             row.Children.Add(end);
             var button = new Button { Content = row, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Style = Style("QuietButtonStyle") };
@@ -1339,8 +1413,8 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
             else
             {
                 var face = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-                face.Children.Add(new FontIcon { Glyph = "\uECC8", FontSize = 18, Foreground = Solid(Green) });
-                face.Children.Add(Text(KanbanCopy.AddAttachment, 13, color: Accent, wrap: false));
+                face.Children.Add(new FontIcon { Glyph = "\uECC8", FontSize = 18, Foreground = Accent });
+                face.Children.Add(Text(KanbanCopy.AddAttachment, 13, bold: true, color: Accent, wrap: false));
                 // The whole row opens the menu: Photo Library, then Choose File (KanbanAddAttachmentRow).
                 var add = new Button { Content = face, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, Style = Style("QuietButtonStyle"), Flyout = AttachmentMenu() };
                 AutomationProperties.SetName(add, KanbanCopy.AddAttachment);
