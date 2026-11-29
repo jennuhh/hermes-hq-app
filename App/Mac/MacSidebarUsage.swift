@@ -23,18 +23,7 @@ final class SidebarUsageStore {
     static let shownKey = "HQMacSidebarUsage"
     static let shownChanged = Notification.Name("HQMacSidebarUsageShownChanged")
 
-    enum RefreshReason {
-        /// Initial load, gateway change, or turning the setting on.
-        case initial
-        /// App came back to the foreground (stale >= 5 min).
-        case foreground
-        /// A chat turn finished (coalesced 3 s later, throttled to 2 min).
-        case afterTurn
-        /// User clicked the sidebar usage block to open the popover (stale >= 1 min).
-        case click
-        /// User tapped the explicit Refresh button in the popover (always fetches immediately).
-        case manual
-    }
+    typealias RefreshReason = SidebarUsageEngine.RefreshReason
 
     /// Held for the launch, as the sidebar's other switches are (`MacSidebar.botsInSidebar`). On unless turned off:
     /// with no plan that reports an allowance there is nothing to draw, so the block is not there either.
@@ -50,39 +39,53 @@ final class SidebarUsageStore {
         }
     }
 
-    private struct ProfileSnapshot {
-        var options: ModelOptions
-        var askedAt: Date
-        var updatedAt: Date
+    private weak var services: (any AppServices)?
+    private let engine = SidebarUsageEngine()
+    private var observers: [NSObjectProtocol] = []
+    #if DEBUG
+    private var demoOverride: (blocks: [UsageBlock], updatedAt: Date)?
+    #endif
+
+    var blocks: [UsageBlock] {
+        #if DEBUG
+        if let demoOverride { return demoOverride.blocks }
+        #endif
+        return engine.blocks
     }
 
-    private weak var services: (any AppServices)?
-    private var options: ModelOptions?
-    private var account: String?
-    /// Active bot profile (`nil` for the gateway's default profile).
-    private var activeProfile: String?
-    private var lastAsked: Date?
-    private var cacheByProfile: [String: ProfileSnapshot] = [:]
-    /// False when the window is too short to display the usage block (skips network reads while hidden).
-    private var visible = true
-    private var reading: Task<Void, Never>?
-    private var pendingTurnRefresh: Task<Void, Never>?
-    private var resetTask: Task<Void, Never>?
-    private var observers: [NSObjectProtocol] = []
-    /// Counts the reads, so an answer for a gateway/profile since left is dropped.
-    private var generation = 0
-    private(set) var blocks: [UsageBlock] = []
-    private(set) var updatedAt: Date?
-    private(set) var isRefreshing = false
+    var updatedAt: Date? {
+        #if DEBUG
+        if let demoOverride { return demoOverride.updatedAt }
+        #endif
+        return engine.updatedAt
+    }
+
+    var isRefreshing: Bool {
+        #if DEBUG
+        if demoOverride != nil { return false }
+        #endif
+        return engine.isRefreshing
+    }
 
     var rows: (rows: [SidebarUsageRow], more: Int) { SidebarUsage.rows(blocks) }
 
-    /// Normalized profile cache key (`""` for default).
-    private var profileKey: String { Self.normalizeProfile(activeProfile) }
-
-    private static func normalizeProfile(_ value: String?) -> String {
-        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty || trimmed == "default" ? "" : trimmed
+    private init() {
+        engine.isShown = { Self.shown }
+        engine.isAppActive = { UIApplication.shared.applicationState == .active }
+        engine.currentAccount = { [weak self] in self?.services?.account?.id }
+        engine.cachedCatalog = { account, normalizedProfile in
+            ModelCatalogCache.shared.latest(account: account, normalizedProfile: normalizedProfile)
+        }
+        engine.fetcher = { [weak self] in
+            guard let api = (self?.services as? GatewaySettingsServices)?.settingsAPI else { return nil }
+            return { profile in
+                var scoped = api
+                scoped.profile = profile
+                return try await scoped.modelCatalog()
+            }
+        }
+        engine.onChange = { [weak self] in self?.announce() }
+        engine.onLog = { message in AppLog.note("mac", message) }
     }
 
     /// The sidebar is up: subscribe to catalog & turn events and load once. Zero repeating timer.
@@ -94,12 +97,17 @@ final class SidebarUsageStore {
                 let acc = note.userInfo?["account"] as? String
                 let prof = note.userInfo?["profile"] as? String
                 let scope = note.userInfo?["scope"] as? String
-                MainActor.assumeIsolated { self?.catalogStored(account: acc, profile: prof, scope: scope) }
+                MainActor.assumeIsolated {
+                    guard let self, let acc, let scope else { return }
+                    let key = ModelCatalogCache.Key(account: acc, profile: prof ?? "", scope: scope)
+                    guard let loaded = ModelCatalogCache.shared.cached(key) else { return }
+                    self.engine.catalogStored(account: acc, profile: prof, loaded: loaded)
+                }
             })
             observers.append(center.addObserver(forName: LiveChatSession.turnCompleted, object: nil, queue: .main) { [weak self] note in
                 let acc = note.userInfo?["account"] as? String
                 let prof = note.userInfo?["profile"] as? String
-                MainActor.assumeIsolated { self?.turnCompleted(account: acc, profile: prof) }
+                MainActor.assumeIsolated { self?.engine.turnCompleted(account: acc, profile: prof) }
             })
         }
         refresh(reason: .initial)
@@ -107,108 +115,15 @@ final class SidebarUsageStore {
 
     /// Called by `MacSidebar` when window height hides or reveals the usage block.
     func setVisible(_ isVisible: Bool) {
-        guard isVisible != visible else { return }
-        visible = isVisible
-        if isVisible {
-            refresh(reason: .foreground)
-        } else {
-            pendingTurnRefresh?.cancel()
-            pendingTurnRefresh = nil
-        }
+        engine.setVisible(isVisible)
     }
 
     /// Called by `MacSidebar` when the selected bot changes so per-bot credentials show their own plans.
     func setProfile(_ profile: String?) {
-        let nextKey = Self.normalizeProfile(profile)
-        guard nextKey != profileKey else { return }
-        activeProfile = nextKey.isEmpty ? nil : nextKey
-        pendingTurnRefresh?.cancel()
-        pendingTurnRefresh = nil
-        reading?.cancel()
-        reading = nil
-        isRefreshing = false
-        generation += 1
-
-        // 1. Reuse our in-memory snapshot for this profile if we already loaded it.
-        if let snap = cacheByProfile[nextKey] {
-            options = snap.options
-            lastAsked = snap.askedAt
-            updatedAt = snap.updatedAt
-            show(snap.options)
-            scheduleNextReset()
-            refresh(reason: .foreground)
-            return
-        }
-
-        // 2. Otherwise piggyback on ModelCatalogCache if a chat under this bot already read `model.options`.
-        if let acc = services?.account?.id,
-           let cached = ModelCatalogCache.shared.sibling(.init(account: acc, profile: nextKey, scope: "global")) {
-            let now = Date()
-            cacheByProfile[nextKey] = ProfileSnapshot(options: cached, askedAt: now, updatedAt: now)
-            options = cached
-            lastAsked = now
-            updatedAt = now
-            show(cached)
-            scheduleNextReset()
-            return
-        }
-
-        // 3. First time seeing this profile: load once (keeping current bars until the answer lands to avoid flash).
-        lastAsked = nil
-        refresh(reason: .initial)
-    }
-
-    /// Piggybacks on any `model.options` fetch made by Model Menu, Usage & Limits, or chat warm-up: zero extra HTTP.
-    private func catalogStored(account acc: String?, profile prof: String?, scope: String?) {
-        guard Self.shown, let acc, acc == services?.account?.id, let scope else { return }
-        let key = ModelCatalogCache.Key(account: acc, profile: prof ?? "", scope: scope)
-        guard let loaded = ModelCatalogCache.shared.cached(key) else { return }
-        let normalized = Self.normalizeProfile(prof)
-        let now = Date()
-        cacheByProfile[normalized] = ProfileSnapshot(options: loaded, askedAt: now, updatedAt: now)
-        guard normalized == profileKey else { return }
-        options = loaded
-        lastAsked = now
-        updatedAt = now
-        show(loaded)
-        scheduleNextReset()
-    }
-
-    /// A chat turn finished: Hermes's own post-turn `session.usage` fetch lands in `account_usage_cache` within a
-    /// couple seconds, so coalesce into one delayed read throttled to `afterTurnMinimum` (2 min).
-    private func turnCompleted(account acc: String?, profile prof: String?) {
-        guard Self.shown, visible else { return }
-        guard acc == nil || acc == services?.account?.id else { return }
-        guard UIApplication.shared.applicationState == .active else { return }
-        if let prof, Self.normalizeProfile(prof) != profileKey { return }
-        pendingTurnRefresh?.cancel()
-        pendingTurnRefresh = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(SidebarUsage.afterTurnDelay))
-            guard !Task.isCancelled else { return }
-            self?.pendingTurnRefresh = nil
-            self?.refresh(reason: .afterTurn)
-        }
-    }
-
-    /// Schedules a single one-shot wake at the soonest upcoming window reset so refilled gauges update cleanly
-    /// without a 60-second repeating timer.
-    private func scheduleNextReset() {
-        resetTask?.cancel()
-        resetTask = nil
-        guard Self.shown, let next = SidebarUsage.nextReset(in: blocks, now: Date()) else { return }
-        let delay = max(2, next.timeIntervalSinceNow + 2)
-        // Cap absurdly far timers (> 24h) — foreground activation will handle multi-day windows.
-        guard delay <= 86_400 else { return }
-        resetTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled, let self else { return }
-            self.resetTask = nil
-            if let options = self.options { self.show(options) }
-            self.scheduleNextReset()
-            if self.visible, UIApplication.shared.applicationState == .active {
-                self.refresh(reason: .click)
-            }
-        }
+        #if DEBUG
+        if applyDemoIfNeeded() { return }
+        #endif
+        engine.setProfile(profile)
     }
 
     /// Asks the gateway only when the triggering event justifies a read and the last answer is stale enough.
@@ -216,112 +131,24 @@ final class SidebarUsageStore {
     func refresh(reason: RefreshReason = .foreground) {
         guard Self.shown else { return }
         #if DEBUG
-        if let demo = Self.demoBlocks() {
-            if demo != blocks { blocks = demo; updatedAt = Date(); announce() }
-            return
-        }
+        if applyDemoIfNeeded() { return }
         #endif
-        // Never hit the network while hidden in a short window, except when the user explicitly clicked/refreshed.
-        if !visible, reason != .click, reason != .manual { return }
-        guard let services, var api = (services as? GatewaySettingsServices)?.settingsAPI else { forget(); return }
-        let id = services.account?.id
-        if id != account {   // another gateway: its own plans, never the last one's
-            account = id
-            forget()
-        }
-        // Before hitting the network on initial/foreground load, check if ModelCatalogCache already holds a fresh copy.
-        if reason != .manual, reason != .afterTurn, lastAsked == nil, let id,
-           let cached = ModelCatalogCache.shared.sibling(.init(account: id, profile: profileKey, scope: "global")) {
-            let now = Date()
-            cacheByProfile[profileKey] = ProfileSnapshot(options: cached, askedAt: now, updatedAt: now)
-            options = cached
-            lastAsked = now
-            updatedAt = now
-            show(cached)
-            scheduleNextReset()
-            return
-        }
-        guard reading == nil else { return }
-        let now = Date()
-        let interval: TimeInterval = switch reason {
-        case .initial: SidebarUsage.foregroundStaleAfter
-        case .foreground: SidebarUsage.foregroundStaleAfter
-        case .afterTurn: SidebarUsage.afterTurnMinimum
-        case .click: SidebarUsage.clickMinimum
-        case .manual: 0
-        }
-        if interval > 0, !SidebarUsage.due(last: lastAsked, now: now, every: interval) { return }
-        lastAsked = now
-        generation += 1
-        let mine = generation
-        let targetProfile = activeProfile
-        let targetKey = profileKey
-        api.profile = targetProfile
-        let scopedAPI = api
-        isRefreshing = true
-        announce()
-        reading = Task { [weak self] in
-            defer {
-                if let self, self.generation == mine {
-                    self.reading = nil
-                    if self.isRefreshing {
-                        self.isRefreshing = false
-                        self.announce()
-                    }
-                }
-            }
-            let first: ModelOptions
-            do { first = try await scopedAPI.modelCatalog() } catch {
-                AppLog.note("mac", "sidebar usage: the catalog read failed (\(error))")
-                return
-            }
-            self?.heard(first, forProfile: targetKey, read: mine)
-            // The gateway asks the providers after a read: a login it hadn't heard from is often known a moment later.
-            guard UsageLimitsModel.worthAskingAgain(first) else { return }
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled, let again = try? await scopedAPI.modelCatalog() else { return }
-            self?.heard(again, forProfile: targetKey, read: mine)
-        }
+        engine.refresh(reason: reason)
     }
 
-    private func heard(_ options: ModelOptions, forProfile key: String, read: Int) {
-        guard read == generation else { return }
-        let now = Date()
-        cacheByProfile[key] = ProfileSnapshot(options: options, askedAt: now, updatedAt: now)
-        self.options = options
-        updatedAt = now
-        isRefreshing = false
-        show(options)
-        scheduleNextReset()
-        let signedIn = options.providers.filter { $0.authenticated != false }.count
-        AppLog.note("mac", "sidebar usage: \(signedIn) signed-in providers, \(blocks.count) report a plan, \(rows.rows.count) at the foot")
+    #if DEBUG
+    private func applyDemoIfNeeded() -> Bool {
+        guard let demo = Self.demoBlocks() else {
+            demoOverride = nil
+            return false
+        }
+        if demo != demoOverride?.blocks {
+            demoOverride = (demo, Date())
+            announce()
+        }
+        return true
     }
-
-    private func show(_ options: ModelOptions) {
-        let next = UsageLimitsModel.blocks(options, currentProvider: "")
-        let changed = next != blocks
-        blocks = next
-        if changed || isRefreshing == false { announce() }
-    }
-
-    /// Signed out, or another gateway: nothing of the last one's stays, and a read under way is dropped.
-    private func forget() {
-        generation += 1
-        reading?.cancel()
-        reading = nil
-        pendingTurnRefresh?.cancel()
-        pendingTurnRefresh = nil
-        resetTask?.cancel()
-        resetTask = nil
-        options = nil
-        cacheByProfile = [:]
-        lastAsked = nil
-        updatedAt = nil
-        isRefreshing = false
-        guard !blocks.isEmpty else { return }
-        blocks = []
-        announce()
-    }
+    #endif
 
     private func announce() { NotificationCenter.default.post(name: Self.changed, object: nil) }
 

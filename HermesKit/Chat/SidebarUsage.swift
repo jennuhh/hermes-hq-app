@@ -222,4 +222,434 @@ nonisolated enum SidebarUsage {
     static func nextReset(in blocks: [UsageBlock], now: Date) -> Date? {
         blocks.flatMap(\.gauges).compactMap(\.resetsAt).filter { $0 > now }.min()
     }
+
+    /// Normalized profile cache key (`""` for default).
+    static func normalizeProfile(_ value: String?) -> String {
+        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty || trimmed == "default" ? "" : trimmed
+    }
+
+    /// True when `row` carries populated allowance data (plan gauges, single-account windows, or at least one pool
+    /// account with windows).
+    static func hasReportedUsage(_ row: ModelProviderRow) -> Bool {
+        guard row.authenticated != false else { return false }
+        if let plan = row.plan, !plan.gauges.isEmpty { return true }
+        if let accounts = row.usage?.accounts, !accounts.isEmpty {
+            return accounts.contains { !$0.windows.isEmpty }
+        }
+        return !(row.usage?.windows.isEmpty ?? true)
+    }
+
+    /// True when a signed-in provider in a catalog has models, yet no populated allowance windows/plan yet (the
+    /// gateway's per-profile `account_usage_cache` is cold or >15 min stale and refreshing in the background).
+    /// An account-wide live rate limit is never treated as pending (the live cooldown note is more truthful than
+    /// carrying forward an older percentage bar).
+    static func hasPendingUsage(_ row: ModelProviderRow) -> Bool {
+        guard row.authenticated != false, !row.models.isEmpty else { return false }
+        if row.limit?.account == true { return false }
+        if row.plan != nil { return false }
+        if let accounts = row.usage?.accounts, !accounts.isEmpty {
+            return accounts.contains { $0.state == .unknown && $0.windows.isEmpty }
+        }
+        return row.usage?.windows.isEmpty ?? true
+    }
+
+    /// True when `incoming` leaves at least one still-signed-in provider without usage that `known` previously showed
+    /// with usage (e.g., a cold `model.options` read where Nous is already populated while Codex is still warming).
+    static func hasMissingKnownProvider(in incoming: ModelOptions, comparedTo known: ModelOptions?) -> Bool {
+        guard let known else { return false }
+        let knownSlugs = Set(known.providers.filter(hasReportedUsage).map(\.slug))
+        guard !knownSlugs.isEmpty else { return false }
+        return incoming.providers.contains { knownSlugs.contains($0.slug) && hasPendingUsage($0) }
+    }
+
+    /// Carries forward previously known allowance gauges for providers that are STILL signed in on `incoming` yet
+    /// temporarily lack usage windows while the gateway's background fetch runs:
+    /// - `sameProfile`: this bot's own last settled snapshot — preserved whenever the provider is still signed in and
+    ///   came back without windows (protects against gateway's 15-min cache expiry or transient upstream hiccups).
+    /// - `displayed`: what the sidebar is currently drawing (e.g. the previous bot's snapshot) — ONLY carried forward
+    ///   while `isProvisional` is true (between `first` and the follow-up `again` read), so switching to a cold bot
+    ///   never drops Codex for a few seconds and shifts the layout, while still settling honestly if that bot never
+    ///   reports usage after the follow-up.
+    static func stabilized(
+        incoming: ModelOptions,
+        sameProfile: ModelOptions?,
+        displayed: ModelOptions?,
+        isProvisional: Bool
+    ) -> ModelOptions {
+        var result = incoming
+        for index in result.providers.indices {
+            var row = result.providers[index]
+            guard hasPendingUsage(row) else { continue }
+            let own = sameProfile?.providers.first { $0.slug == row.slug && hasReportedUsage($0) }
+            let cross = isProvisional ? displayed?.providers.first { $0.slug == row.slug && hasReportedUsage($0) } : nil
+            guard let fallback = own ?? cross else { continue }
+
+            if var usage = row.usage, var accounts = usage.accounts, !accounts.isEmpty {
+                if let prevAccounts = fallback.usage?.accounts {
+                    let byId = Dictionary(prevAccounts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    for i in accounts.indices where accounts[i].state == .unknown && accounts[i].windows.isEmpty {
+                        if let prev = byId[accounts[i].id], !prev.windows.isEmpty {
+                            var updated = prev
+                            if !accounts[i].label.isEmpty { updated.label = accounts[i].label }
+                            accounts[i] = updated
+                        }
+                    }
+                }
+                if accounts.contains(where: { !$0.windows.isEmpty }) {
+                    usage.accounts = accounts
+                    row.usage = usage
+                } else if isProvisional {
+                    if let plan = fallback.plan, !plan.gauges.isEmpty { row.plan = plan }
+                    if let prevUsage = fallback.usage { row.usage = prevUsage }
+                }
+            } else {
+                if let plan = fallback.plan, !plan.gauges.isEmpty {
+                    row.plan = plan
+                    if let usage = fallback.usage { row.usage = usage }
+                } else if let usage = fallback.usage {
+                    row.usage = usage
+                }
+            }
+            result.providers[index] = row
+        }
+        return result
+    }
+}
+
+/// Platform-agnostic state machine backing `SidebarUsageStore` on Mac Catalyst so profile switching, caching,
+/// `ModelCatalogCache` piggybacking, and gateway warm-up retries are directly testable in `HermesHQNativeTests`.
+@MainActor
+final class SidebarUsageEngine {
+    enum RefreshReason: Sendable {
+        case initial
+        case foreground
+        case afterTurn
+        case click
+        case manual
+    }
+
+    private struct ProfileSnapshot {
+        var options: ModelOptions
+        var askedAt: Date
+        var updatedAt: Date
+    }
+
+    var now: () -> Date = { Date() }
+    var sleep: (Duration) async -> Void = { duration in try? await Task.sleep(for: duration) }
+    var followUpDelay: Duration = .seconds(4)
+    var afterTurnDelay: Duration = .seconds(SidebarUsage.afterTurnDelay)
+    var isShown: () -> Bool = { true }
+    var isAppActive: () -> Bool = { true }
+    var currentAccount: () -> String? = { nil }
+    var cachedCatalog: (_ account: String, _ normalizedProfile: String) -> ModelOptions? = { _, _ in nil }
+    /// Dynamic gateway fetcher provider (returns `nil` while signed out). Defaults to `fetchCatalog`.
+    var fetcher: (() -> ((_ profile: String?) async throws -> ModelOptions)?)?
+    var fetchCatalog: ((_ profile: String?) async throws -> ModelOptions)?
+    var onChange: () -> Void = {}
+    var onLog: (String) -> Void = { _ in }
+
+    private func activeFetcher() -> ((_ profile: String?) async throws -> ModelOptions)? {
+        if let fetcher { return fetcher() }
+        return fetchCatalog
+    }
+
+    private var options: ModelOptions?
+    private var account: String?
+    private(set) var activeProfile: String?
+    private var lastAsked: Date?
+    /// Settled snapshots per normalized profile (`""` for default). Provisional cold reads never overwrite this cache.
+    private var cacheByProfile: [String: ProfileSnapshot] = [:]
+    private var visible = true
+    private var reading: Task<Void, Never>?
+    private var pendingTurnRefresh: Task<Void, Never>?
+    private var resetTask: Task<Void, Never>?
+    private var generation = 0
+    private(set) var blocks: [UsageBlock] = []
+    private(set) var updatedAt: Date?
+    private(set) var isRefreshing = false
+
+    var rows: (rows: [SidebarUsageRow], more: Int) { SidebarUsage.rows(blocks) }
+    var profileKey: String { SidebarUsage.normalizeProfile(activeProfile) }
+
+    func waitForIdle() async {
+        await reading?.value
+    }
+
+    @discardableResult
+    private func syncAccount() -> String? {
+        let id = currentAccount()
+        if id != account {
+            let hadPrevious = account != nil
+            account = id
+            if hadPrevious || id == nil {
+                forget()
+            }
+        }
+        return id
+    }
+
+    func setVisible(_ isVisible: Bool) {
+        guard isVisible != visible else { return }
+        visible = isVisible
+        if isVisible {
+            refresh(reason: .foreground)
+        } else {
+            pendingTurnRefresh?.cancel()
+            pendingTurnRefresh = nil
+        }
+    }
+
+    func setProfile(_ profile: String?) {
+        let nextKey = SidebarUsage.normalizeProfile(profile)
+        guard nextKey != profileKey else { return }
+        _ = syncAccount()
+        activeProfile = nextKey.isEmpty ? nil : nextKey
+        pendingTurnRefresh?.cancel()
+        pendingTurnRefresh = nil
+        reading?.cancel()
+        reading = nil
+        isRefreshing = false
+        generation += 1
+
+        // 1. Reuse our settled in-memory snapshot for this profile if we already loaded it.
+        if let snap = cacheByProfile[nextKey] {
+            options = snap.options
+            lastAsked = snap.askedAt
+            updatedAt = snap.updatedAt
+            show(snap.options)
+            scheduleNextReset()
+            refresh(reason: .foreground)
+            return
+        }
+
+        // 2. Otherwise piggyback on ModelCatalogCache if a chat under this bot already read a complete `model.options`.
+        if let acc = account, let cached = cachedCatalog(acc, nextKey) {
+            let complete = adoptExternalCatalog(cached, forProfile: nextKey, scheduleFollowUpIfIncomplete: false)
+            if complete { return }
+            // Incomplete cached copy (e.g. Nous present, Codex still cold): we kept Codex stabilized on screen;
+            // still refresh immediately because this cache entry may predate any active gateway warm-up.
+        }
+
+        // 3. First time seeing this profile (or incomplete external cache): load once while keeping current bars stable.
+        lastAsked = nil
+        refresh(reason: .initial)
+    }
+
+    func catalogStored(account acc: String?, profile prof: String?, loaded: ModelOptions) {
+        guard isShown(), let acc else { return }
+        let current = syncAccount()
+        guard acc == current else { return }
+        let normalized = SidebarUsage.normalizeProfile(prof)
+        _ = adoptExternalCatalog(loaded, forProfile: normalized, scheduleFollowUpIfIncomplete: true)
+    }
+
+    /// Applies an externally-fetched catalog (`ModelCatalogCache.didStore` or sibling lookup).
+    /// Returns `true` when the catalog settled cleanly (no follow-up read needed).
+    @discardableResult
+    private func adoptExternalCatalog(
+        _ loaded: ModelOptions,
+        forProfile key: String,
+        scheduleFollowUpIfIncomplete: Bool
+    ) -> Bool {
+        let ts = now()
+        let existingOwn = cacheByProfile[key]?.options
+        let isActive = key == profileKey
+        let displayed = isActive ? options : nil
+        let missingKnown = SidebarUsage.hasMissingKnownProvider(in: loaded, comparedTo: existingOwn ?? displayed)
+        let needsFollowUp = missingKnown || (existingOwn == nil && UsageLimitsModel.worthAskingAgain(loaded))
+
+        let merged = SidebarUsage.stabilized(
+            incoming: loaded,
+            sameProfile: existingOwn,
+            displayed: displayed,
+            isProvisional: needsFollowUp
+        )
+
+        if !needsFollowUp {
+            cacheByProfile[key] = ProfileSnapshot(options: merged, askedAt: ts, updatedAt: ts)
+        }
+
+        guard isActive else { return !needsFollowUp }
+        options = merged
+        if !needsFollowUp {
+            lastAsked = ts
+            updatedAt = ts
+        } else if updatedAt == nil {
+            updatedAt = ts
+        }
+        show(merged)
+        scheduleNextReset()
+
+        if scheduleFollowUpIfIncomplete, needsFollowUp, reading == nil {
+            startFollowUpOnly(forProfile: key)
+        }
+        return !needsFollowUp
+    }
+
+    func turnCompleted(account acc: String?, profile prof: String?) {
+        guard isShown(), visible else { return }
+        guard acc == nil || acc == currentAccount() else { return }
+        guard isAppActive() else { return }
+        if let prof, SidebarUsage.normalizeProfile(prof) != profileKey { return }
+        pendingTurnRefresh?.cancel()
+        pendingTurnRefresh = Task { [weak self] in
+            guard let self else { return }
+            await self.sleep(self.afterTurnDelay)
+            guard !Task.isCancelled else { return }
+            self.pendingTurnRefresh = nil
+            self.refresh(reason: .afterTurn)
+        }
+    }
+
+    func refresh(reason: RefreshReason = .foreground) {
+        guard isShown() else { return }
+        if !visible, reason != .click, reason != .manual { return }
+        guard let fetch = activeFetcher() else { forget(); return }
+        let id = syncAccount()
+        if reason != .manual, reason != .afterTurn, lastAsked == nil, let id,
+           let cached = cachedCatalog(id, profileKey) {
+            if adoptExternalCatalog(cached, forProfile: profileKey, scheduleFollowUpIfIncomplete: false) {
+                return
+            }
+        }
+        guard reading == nil else { return }
+        let ts = now()
+        let interval: TimeInterval = switch reason {
+        case .initial: SidebarUsage.foregroundStaleAfter
+        case .foreground: SidebarUsage.foregroundStaleAfter
+        case .afterTurn: SidebarUsage.afterTurnMinimum
+        case .click: SidebarUsage.clickMinimum
+        case .manual: 0
+        }
+        if interval > 0, !SidebarUsage.due(last: lastAsked, now: ts, every: interval) { return }
+        lastAsked = ts
+        generation += 1
+        let mine = generation
+        let targetProfile = activeProfile
+        let targetKey = profileKey
+        isRefreshing = true
+        onChange()
+        reading = Task { [weak self] in
+            defer {
+                if let self, self.generation == mine {
+                    self.reading = nil
+                    if self.isRefreshing {
+                        self.isRefreshing = false
+                        self.onChange()
+                    }
+                }
+            }
+            let first: ModelOptions
+            do { first = try await fetch(targetProfile) } catch {
+                self?.onLog("sidebar usage: the catalog read failed (\(error))")
+                return
+            }
+            guard !Task.isCancelled, let self, self.generation == mine else { return }
+            let worthRetry = UsageLimitsModel.worthAskingAgain(first)
+            self.heard(first, forProfile: targetKey, read: mine, settled: !worthRetry)
+            guard worthRetry else { return }
+            await self.sleep(self.followUpDelay)
+            guard !Task.isCancelled, self.generation == mine else { return }
+            guard let again = try? await fetch(targetProfile) else { return }
+            guard !Task.isCancelled, self.generation == mine else { return }
+            self.heard(again, forProfile: targetKey, read: mine, settled: true)
+        }
+    }
+
+    /// Waits one follow-up interval after an external `model.options` read already kicked off the gateway's
+    /// background usage fetch, then reads once to settle any providers that were still warming.
+    private func startFollowUpOnly(forProfile targetKey: String) {
+        guard isShown(), visible, let fetch = activeFetcher(), reading == nil else { return }
+        generation += 1
+        let mine = generation
+        let targetProfile = activeProfile
+        isRefreshing = true
+        onChange()
+        reading = Task { [weak self] in
+            defer {
+                if let self, self.generation == mine {
+                    self.reading = nil
+                    if self.isRefreshing {
+                        self.isRefreshing = false
+                        self.onChange()
+                    }
+                }
+            }
+            guard let self else { return }
+            await self.sleep(self.followUpDelay)
+            guard !Task.isCancelled, self.generation == mine else { return }
+            guard let again = try? await fetch(targetProfile) else { return }
+            guard !Task.isCancelled, self.generation == mine else { return }
+            self.heard(again, forProfile: targetKey, read: mine, settled: true)
+        }
+    }
+
+    private func scheduleNextReset() {
+        resetTask?.cancel()
+        resetTask = nil
+        let ts = now()
+        guard isShown(), let next = SidebarUsage.nextReset(in: blocks, now: ts) else { return }
+        let delay = max(2, next.timeIntervalSince(ts) + 2)
+        guard delay <= 86_400 else { return }
+        resetTask = Task { [weak self] in
+            guard let self else { return }
+            await self.sleep(.seconds(delay))
+            guard !Task.isCancelled else { return }
+            self.resetTask = nil
+            if let options = self.options { self.show(options) }
+            self.scheduleNextReset()
+            if self.visible, self.isAppActive() {
+                self.refresh(reason: .click)
+            }
+        }
+    }
+
+    private func heard(_ incoming: ModelOptions, forProfile key: String, read: Int, settled: Bool) {
+        guard read == generation else { return }
+        let ts = now()
+        let existingOwn = cacheByProfile[key]?.options
+        let merged = SidebarUsage.stabilized(
+            incoming: incoming,
+            sameProfile: existingOwn,
+            displayed: settled ? nil : options,
+            isProvisional: !settled
+        )
+        if settled {
+            cacheByProfile[key] = ProfileSnapshot(options: merged, askedAt: ts, updatedAt: ts)
+            lastAsked = ts
+            isRefreshing = false
+        }
+        options = merged
+        updatedAt = ts
+        show(merged)
+        scheduleNextReset()
+        let signedIn = merged.providers.filter { $0.authenticated != false }.count
+        onLog("sidebar usage: \(signedIn) signed-in providers, \(blocks.count) report a plan, \(rows.rows.count) at the foot")
+    }
+
+    private func show(_ options: ModelOptions) {
+        let next = UsageLimitsModel.blocks(options, currentProvider: "", now: now())
+        let changed = next != blocks
+        blocks = next
+        if changed || isRefreshing == false { onChange() }
+    }
+
+    func forget() {
+        generation += 1
+        reading?.cancel()
+        reading = nil
+        pendingTurnRefresh?.cancel()
+        pendingTurnRefresh = nil
+        resetTask?.cancel()
+        resetTask = nil
+        options = nil
+        cacheByProfile = [:]
+        lastAsked = nil
+        updatedAt = nil
+        isRefreshing = false
+        guard !blocks.isEmpty else { return }
+        blocks = []
+        onChange()
+    }
 }

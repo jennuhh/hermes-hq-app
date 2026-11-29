@@ -213,6 +213,16 @@ nonisolated enum ModelSheetModel {
             .map { shown($0.value, $0.key) }
     }
 
+    /// [sidebar-usage] Newest catalog cached for `account` matching `normalizedProfile` (treating `""` and `"default"`
+    /// as the same default profile so chats keyed under `"default"` match the sidebar's `""` key).
+    func latest(account: String, normalizedProfile: String) -> ModelOptions? {
+        entries.filter {
+            $0.key.account == account && SidebarUsage.normalizeProfile($0.key.profile) == normalizedProfile
+        }
+        .max { $0.value.at < $1.value.at }
+        .map { shown($0.value, $0.key) }
+    }
+
     /// The gateway's own answer, without the owner's names or hidden models (Settings › Providers lists every model).
     func raw(_ key: Key) -> ModelOptions? { entries[key]?.options }
 
