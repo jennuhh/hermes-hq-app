@@ -84,7 +84,7 @@ extension AppModel {
                 // The pane's chat is gone with its screen (`chatLeft` gives the focus back to the bot chat).
                 if self?.focusedChat == nil { self?.threadPanel = nil }
             }
-            inspector.showThread(chat, name: threadTitle(key))
+            inspector.showThread(chat, name: threadTitle(key)) { [weak self] again in self?.openThread(key, from: again) }   // [tab-memory]
             if inspector.isVisible {
                 if let parent = screen.session as? LiveChatSession { threadPanel = (key, WeakBox(parent), WeakBox(inspector)) }
                 return

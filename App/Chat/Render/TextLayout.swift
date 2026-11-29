@@ -790,9 +790,9 @@ nonisolated enum TextLayout {
                              content: .line(LineLayout(text: tk, frame: CGRect(x: 32, y: gap + ((rowH - tk.size.height) / 2).rounded(),
                                                                                 width: w, height: tk.size.height))))
         case .caption(let text):
-            let tk = TextKitLayout(line(text, font: style.caption, color: ChatPalette.lineInk, align: .natural), width: width - 32)
+            let tk = TextKitLayout(line(text, font: style.caption, color: ChatPalette.lineInk, align: .natural), width: width - 2 * ChatMetrics.sideInset)
             return RowLayout(height: ceil(gap + tk.size.height + 2),
-                             content: .line(LineLayout(text: tk, frame: CGRect(x: ChatMetrics.sideInset, y: gap, width: width - 32, height: tk.size.height))))
+                             content: .line(LineLayout(text: tk, frame: CGRect(x: ChatMetrics.sideInset, y: gap, width: width - 2 * ChatMetrics.sideInset, height: tk.size.height))))
         case .stoppedEarly(let text, let retry):
             // The line, then a Retry capsule 12 pt after it (under it when it doesn't fit), 4 pt above and below; the
             // row is at least the capsule's 44 pt target tall (spec 06 §5.6.3). A row that offers no Retry (an older

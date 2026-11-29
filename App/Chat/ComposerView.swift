@@ -687,7 +687,9 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// The row's side inset: 26 pt resting, 8 pt with the keyboard up, interpolated by how far the row sits above
     /// the screen bottom (so an interactive keyboard dismissal moves it continuously).
     private var sideInset: CGFloat {
-        guard let window else { return ChatMetrics.composerSideDown + columnMargin }
+        // [breathing-room] The Mac has no on-screen keyboard: the row sat a little above the window's bottom, read
+        // that as "keys up" and shrank to the 8 pt keyboard inset, so the box stood 7 pt left of the messages.
+        guard let window, !DeviceWord.isMac else { return ChatMetrics.composerSideDown + columnMargin }
         let bottom = convert(bounds, to: window).maxY
         let gap = window.bounds.height - bottom
         let progress = min(1, max(0, (gap - ChatMetrics.composerBottomDown) / 40))

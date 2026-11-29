@@ -33,6 +33,7 @@ enum ListsDemo {
             head.configure(raw: model.head, profile: model.profile)
             chat.titleAccessoryView = head
             ChatMenus.install(on: chat, account: nil) {}
+            ChatDemo.installThreads(on: chat)   // [threads] -HQDemoThreads: its threads open in the Mac's pane
             chat.makeInfoContent = { [weak session] in
                 session.map { ChatInfoSheet.makeContent(model: $0, account: nil, modelName: "claude-opus-4-5") }
             }

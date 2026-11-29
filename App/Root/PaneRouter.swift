@@ -185,6 +185,21 @@ extension ChatViewController {
         guard let left = a.storedSessionId ?? a.resolvedStoredId, let right = b.storedSessionId ?? b.resolvedStoredId else { return false }
         return left == right
     }
+
+    /// [tab-memory] One name per chat that outlives its screen (a chat opened again gets a new one): what the Mac
+    /// remembers for it (where it was read, the thread or browser beside it) is kept under this.
+    var paneMemoryKey: String? {
+        if let live = session as? LiveChatSession {
+            let profile = live.profile.isEmpty ? "default" : live.profile
+            if live.menus.isBotChat { return "bot:" + profile }
+            return (live.storedSessionId ?? live.resolvedStoredId).map { "chat:\(profile):\($0)" }
+        }
+        #if DEBUG
+        return session.title.isEmpty ? nil : "demo:" + session.title   // the demo's stand-in chats
+        #else
+        return nil
+        #endif
+    }
 }
 
 extension MainTabController {

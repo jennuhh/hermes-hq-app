@@ -108,7 +108,9 @@ nonisolated enum ChatPalette {
 
 /// Fixed geometry (points) from spec 06. Text sizes come from Dynamic Type (see `ChatStyle`).
 nonisolated enum ChatMetrics {
-    static let sideInset: CGFloat = 16
+    /// The transcript's side gutter. [breathing-room] 24 on the Mac (`MacCanvas.readingLeading`): 16 was 12 pt on its
+    /// screen, and the messages and the message box sat nearly on the chat's edge.
+    static let sideInset: CGFloat = DeviceWord.isMac ? MacCanvas.readingLeading : 16
     /// 12 pt unless Theme › Bubble Corners says otherwise; joined corners are the same. [desktop-corners] The Desktop
     /// Look's own Corners there (4 pt, the desktop's, unless another was picked).
     static var bubbleRadius: CGFloat { CGFloat(ThemeTable.bubbleCorners) }
@@ -210,7 +212,11 @@ nonisolated enum ChatMetrics {
     // message column's 16 pt gutter; the standard look keeps 26 (owner 2026-11-16 tried 16 and kept 26).
     // [mac] Stress test 2026-10-28 #53: in the iOS look on the Mac the composer (and the Talk card and docked cards on
     // its edges) starts at the bubbles' 16 pt, so the three line up; the Desktop Look's box already does (20 − 4).
-    @MainActor static var composerSideDown: CGFloat { Theme.boxComposer ? 20 : DeviceWord.isMac ? sideInset : 26 }
+    // [breathing-room] On the Mac both follow the column. Each look draws its field about 4 pt outside the row (the
+    // Desktop Look's one box, the iOS look's capsule), so the row sits 4 pt inside the column and the edge lands on it.
+    @MainActor static var composerSideDown: CGFloat {
+        DeviceWord.isMac ? sideInset + 4 : Theme.boxComposer ? 20 : 26
+    }
     // [desktoplook] Over the keys the Desktop Look's box (drawn 4 pt outside the row, 3 pt below it) lines up with the
     // keyboard's keys, 7 pt in, and keeps 11 pt clear of the keyboard's round top (owner 2026-10-20: the box sat on the
     // curve and its corners clashed with the keyboard's).

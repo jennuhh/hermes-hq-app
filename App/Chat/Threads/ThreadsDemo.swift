@@ -68,6 +68,14 @@ final class DemoThreadsHost: ChatThreadsHost {
         head.configure(raw: session.head, profile: session.profile, follows: true)
         chat.titleAccessoryView = head
         ChatMenus.install(on: chat, account: nil) {}
+        #if targetEnvironment(macCatalyst)
+        // As the real one (`AppModel.openThread`): in the Mac's pane beside the chat, and back with the chat [tab-memory].
+        if let inspector = MacInspector.beside(screen) {
+            inspector.showThread(chat, name: ThreadRules.name(thread)) { again in again.threadsHost?.open(key, from: again) }
+            if inspector.isVisible { return }
+            inspector.closeThread()
+        }
+        #endif
         screen.navigationController?.pushViewController(chat, animated: true)
     }
 
@@ -101,6 +109,8 @@ extension FakeChatSession {
 }
 
 extension ChatDemo {
+    @MainActor private static var threadOpenUsed = false
+
     /// The demo chat gets its threads (`-HQDemoThreads`), and the flags that press the button or open a thread.
     @MainActor static func installThreads(on chat: ChatViewController) {
         guard flag("-HQDemoThreads") else { return }
@@ -115,7 +125,8 @@ extension ChatDemo {
                 chat.startThread(text)
             }
         }
-        if let after = argument("-HQDemoThreadOpen").flatMap(Double.init) {
+        if let after = argument("-HQDemoThreadOpen").flatMap(Double.init), !threadOpenUsed {
+            threadOpenUsed = true   // the first chat only: the others the lists open later keep theirs shut
             DispatchQueue.main.asyncAfter(deadline: .now() + after) { [weak chat, weak host] in
                 guard let chat, let key = host?.newestKey else { return }
                 chat.openThread(key: key)

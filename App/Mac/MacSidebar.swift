@@ -174,7 +174,8 @@ final class MacSidebar: UIView {
     static func iconSize(folded: Bool) -> CGFloat { (folded ? 22 : sized(16, scheme.icon)) * chrome }   // [sidebar-size] beside 15 pt names
     /// [mac] Mac polish #53: the open sidebar's icon column and where its names start after it, which the bots' rows
     /// share (`MacRailHead`): the bots' names started about 4 pt further in than the places' below them.
-    static let iconLeading: CGFloat = 10
+    /// [breathing-room] 12 inside the row (was 10): a face sat 6 pt inside the selected row's pill on the screen.
+    static let iconLeading: CGFloat = MacCanvas.selectionInset
     static var iconColumn: CGFloat { (iconSize(folded: false) * 1.5).rounded() }
     static var labelLeading: CGFloat { iconLeading + iconColumn + 10 }
     /// [sidebar-feel] Owner 2026-11-13: the sidebar "feels off … I can't put my finger on it". Measured on the screen,
@@ -184,7 +185,7 @@ final class MacSidebar: UIView {
     /// line, an empty section's hint), the icon column's centre (faces, icons, New Bot's +) and the name column
     /// (`MacBotsRail.nameLeading`). At the trailing end, chevrons, counts and "Working…" end `edgeInset` in.
     static var contentLeading: CGFloat { iconLeading + iconColumn / 2 - MacBotsRail.rowFace / 2 }
-    static let edgeInset: CGFloat = 10
+    static let edgeInset: CGFloat = MacCanvas.selectionInset   // [breathing-room] as the leading side
     /// The nearest half point, the finest step UIKit lays out on here.
     static func half(_ value: CGFloat) -> CGFloat { (value * 2).rounded() / 2 }
     /// [Mac AAA 2026-11-16] The sidebar's quietest words and marks (the ⌘K hint, a heading's chevron at rest, an empty
@@ -230,7 +231,9 @@ final class MacSidebar: UIView {
         return (drawn, size * scale)
     }
     private static let opticalScale: [String: CGFloat] = ["bubble.left.and.bubble.right": 0.88, "rectangle.3.group": 0.9]
-    static let inset: CGFloat = 10
+    /// The rows' own edge from the strip's (where a selected row's pill starts). [breathing-room] 12 (`MacCanvas
+    /// .selectionInset`), was 10: the pill stood 8 pt from the window's edge on the screen.
+    static let inset: CGFloat = MacCanvas.selectionInset
     /// Clear of the window's close, minimise and zoom buttons, which sit over the top-left corner.
     static let topRoom: CGFloat = 60
     /// [rail-top] Search and New Chat start `topRoom` down from the sidebar's own top, not its safe area: the Mac's safe

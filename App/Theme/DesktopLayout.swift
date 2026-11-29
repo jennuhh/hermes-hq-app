@@ -8,7 +8,7 @@ import SwiftUI
 import UIKit
 
 /// A list's side margin: its rows, captions and headers start and end this far from the list's edges.
-/// 16 pt on Mac (`MacCanvas.leading`, locking list titles and rows onto one clean rail with an 8 pt selection inset);
+/// 24 pt on Mac (`MacCanvas.leading`, locking list titles and rows onto one clean rail with a 12 pt selection inset);
 /// 20 pt on iPhone and iPad.
 nonisolated enum ListGutter {
     static var side: CGFloat {
@@ -37,7 +37,11 @@ nonisolated enum DesktopRows {
     /// clear, with nothing to crowd.
     @MainActor static var underBar: CGFloat { Theme.isDesktop && !DeviceWord.isMac ? 8 : 0 }
     /// A pressed row's box: 2 pt in from the row's top and foot, 8 pt in from its sides (phone-ui-desktop.css:330).
-    static let pressInset = NSDirectionalEdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8)
+    /// [breathing-room] 12 on the Mac (`MacCanvas.selectionInset`): 8 was 6 pt on its screen.
+    static let pressInset: NSDirectionalEdgeInsets = {
+        let side: CGFloat = DeviceWord.isMac ? MacCanvas.selectionInset : 8
+        return NSDirectionalEdgeInsets(top: 2, leading: side, bottom: 2, trailing: side)
+    }()
     /// [desktop-radius] The Hermes Look's card/box corner radius (4 pt by default).
     static var radius: CGFloat { HQShape.desktopRadius(.card) }
     /// The desktop's label (SESSIONS, WORK · 2): 11 pt semibold capitals tracked 0.08 em (phone-ui-desktop.css:74-75).

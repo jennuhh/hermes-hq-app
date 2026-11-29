@@ -351,6 +351,18 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private var lastSendTime: CFTimeInterval = 0
     /// A row to hold in place through the next update (a tapped tool row that opens).
     private var holdRowId: String?
+    #if targetEnvironment(macCatalyst)
+    /// [tab-memory] Owner 2026-11-28 ("Yeah do it", to tabs that remember what you left in them): where each chat was
+    /// read, for this run of the app. A chat left scrolled up keeps the row in the middle of the screen and how far
+    /// the screen sat from it; opened again (its top tab, a sidebar row), it comes back to that row. Left at the
+    /// newest end, nothing is kept and it opens there as always.
+    private static var readingSpots: [String: (row: String, offset: CGFloat)] = [:]
+    /// The spot this chat goes back to as soon as its row is built (a few seconds at most).
+    private var pendingReadingSpot: (row: String, offset: CGFloat)?
+    private var readingSpotUntil: CFTimeInterval = 0
+    private var readingSpotRevealAsked = false
+    private var readingSpotHeld = false   // reached once: held there while the rows below it finish measuring
+    #endif
     private var unseen = 0
     private var glideLink: CADisplayLink?
     private var a11yToken: NSObjectProtocol?   // [a11y]
@@ -1606,6 +1618,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         keepHeaderTips()   // [Mac UI check 2026-11-13] V24
         pinBarStyle()      // [Mac AAA 2026-11-17]
         placeMacJump()     // [Mac UI check 2026-11-13] V8
+        if pendingReadingSpot != nil { goToReadingSpot() }   // [tab-memory] held on its row while rows settle
         // [Mac AAA 2026-11-16] The title's room follows the window (`ChatTitleView.maxWidth`): measured before the chat
         // was in a window it kept the phone's width, and a resize never measured it again.
         if let width = view.window?.bounds.width, width != titleWindowWidth {
@@ -1707,6 +1720,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         #endif
         super.viewWillDisappear(animated)
         if isMovingFromParent { fadeBottomBarWithTabBar(appearing: false) }
+        #if targetEnvironment(macCatalyst)
+        keepReadingSpot()   // [tab-memory]
+        #endif
         // [macpass-chat] The bar hands its button views on to the page pushed over the chat (a table's pane): the names
         // and tips set on them here (`applyHeaderTips`) stayed, so the table's Copy as Text was read and tipped as "Read
         // Replies Aloud is on", its Share as "Chat Actions". They go with the chat; `keepHeaderTips` puts them back.
@@ -1766,6 +1782,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             view.setNeedsLayout()
         }
         NotificationCenter.default.post(name: Self.topStripLayoutChanged, object: self)
+        askForReadingSpot()   // [tab-memory]
         #endif
         if focusesOnAppear {
             focusesOnAppear = false
@@ -1812,6 +1829,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             startFill()
             revealIfNeeded()
             landOnReplyIfAsked()   // [notify]
+            #if targetEnvironment(macCatalyst)
+            if pendingReadingSpot != nil { goToReadingSpot() }   // [tab-memory] after the older rows were measured
+            #endif
         }
         voice.screenAppeared()   // VOICE
     }
@@ -3120,6 +3140,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         updatePlaceholder(animated: true)
         pushIfWaiting()
         if pendingFindRow != nil { scrollToPendingFind() }   // MENUS: a find match that just reached the table
+        #if targetEnvironment(macCatalyst)
+        if pendingReadingSpot != nil { goToReadingSpot() }   // [tab-memory] its row just reached the table
+        #endif
     }
 
     // MARK: Stream glide
@@ -3604,6 +3627,78 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         if start == 0, messages[0].role != .user { return messages.last(where: { $0.role == .assistant })?.id ?? messages[last].id }
         return messages[start].id
     }
+
+    #if targetEnvironment(macCatalyst)
+    // MARK: [tab-memory] Where the chat was read
+
+    private func keepReadingSpot() {
+        guard isViewLoaded, didAppear, let key = paneMemoryKey else { return }
+        if pendingReadingSpot != nil, !readingSpotHeld { return }   // left before it got back there: the spot it had stays
+        pendingReadingSpot = nil
+        guard !rows.isEmpty, !isAtBottom,
+              let visible = tableView.indexPathsForVisibleRows?.filter({ $0.row < rows.count }).sorted(by: { $0.row < $1.row }),
+              !visible.isEmpty else {
+            Self.readingSpots[key] = nil
+            return
+        }
+        let middle = visible[visible.count / 2]
+        Self.readingSpots[key] = (rows[middle.row].id, tableView.contentOffset.y - tableView.rectForRow(at: middle).minY)
+        AppLog.trace("scroll", "tab memory: \(logTag) left scrolled up, its place kept")
+    }
+
+    private func askForReadingSpot() {
+        guard pendingReadingSpot == nil, let key = paneMemoryKey, let spot = Self.readingSpots[key] else { return }
+        pendingReadingSpot = spot
+        readingSpotUntil = CACurrentMediaTime() + 3
+        readingSpotRevealAsked = false
+        readingSpotHeld = false
+        tableView.layoutIfNeeded()
+        goToReadingSpot()
+    }
+
+    private func goToReadingSpot() {
+        guard let spot = pendingReadingSpot else { return }
+        guard CACurrentMediaTime() < readingSpotUntil else { pendingReadingSpot = nil; return }
+        guard isViewLoaded, !rows.isEmpty else { return }
+        if tableView.isTracking || tableView.isDragging || tableView.isDecelerating {
+            if readingSpotHeld { pendingReadingSpot = nil }   // you scrolled: yours from here
+            return
+        }
+        guard let index = rows.firstIndex(where: { $0.id == spot.row }) else {
+            // Built but not shown yet (far up a long chat): shown first, as Find does; gone from the chat: forgotten.
+            if let all = model.allRows.firstIndex(where: { $0.id == spot.row }) {
+                if !readingSpotRevealAsked {
+                    readingSpotRevealAsked = true
+                    model.reveal(all - model.shownCount + 20)
+                    requestApply(urgent: true)
+                }
+            } else {
+                pendingReadingSpot = nil
+            }
+            return
+        }
+        // The rows below it are still being measured as it appears (`startFill`): each pass moves it, so it is held
+        // on its row a moment longer, then let go. Seen 2026-11-28: let go at once, it came back ~80 pt low.
+        if !readingSpotHeld {
+            readingSpotHeld = true
+            readingSpotUntil = CACurrentMediaTime() + 0.7
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.72) { [weak self] in self?.pendingReadingSpot = nil }
+            AppLog.trace("scroll", "tab memory: \(logTag) back where it was read")
+        }
+        leadPinEnded = true
+        stopGlide()
+        stopStreamGlide()
+        following = false
+        anchorMessageId = nil
+        let maxOffset = max(minOffset, tableView.contentSize.height + topInset - tableView.bounds.height)
+        let target = min(maxOffset, max(minOffset, tableView.rectForRow(at: IndexPath(row: index, section: 0)).minY + spot.offset))
+        guard abs(tableView.contentOffset.y - target) > 0.5 else { return }
+        tableView.contentOffset.y = target
+        updateJumpButton()
+        updateBottomEdge()
+        revealIfNeeded()
+    }
+    #endif
 
     private func landOnReplyIfAsked() {
         guard landingUntil > 0 else { return }

@@ -184,6 +184,10 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
                 viewer.onDockedClose = nil
                 viewer.windowGone = true
                 viewer.close()
+            }, reopen: { again in
+                // [tab-memory] Back to the chat it was watched beside: the bot's browser docks there again.
+                present(scope: scope, service: service, from: again, canAsk: canAsk, askToInstall: askToInstall,
+                        openPlugins: openPlugins, helper: helper, cloudGateway: cloudGateway, updateAddOn: updateAddOn)
             })
             if inspector.isVisible {
                 chat?.refreshInAppBrowserButton()

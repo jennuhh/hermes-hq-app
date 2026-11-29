@@ -233,7 +233,8 @@ final class MacSidebarUsage: UIView {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         isEmpty = rows.isEmpty
         isHidden = rows.isEmpty
-        stack.spacing = folded ? (6 * chrome).rounded() : (4 * chrome).rounded()
+        // [breathing-room] 10 between two plans (was 4): the plans ran together into one block of bars.
+        stack.spacing = folded ? (6 * chrome).rounded() : (10 * chrome).rounded()
         stack.alignment = folded ? .center : .fill
         for row in rows {
             let plan: UIControl = folded ? UsageRing(row: row) : UsagePlan(row: row)
@@ -285,7 +286,7 @@ private final class UsagePlan: UIControl {
         let type = MacSidebar.scheme
         let lines = UIStackView()
         lines.axis = .vertical
-        lines.spacing = (3 * chrome).rounded()
+        lines.spacing = (5 * chrome).rounded()   // [breathing-room] was 3: the bars nearly touched
         lines.isUserInteractionEnabled = false
         lines.translatesAutoresizingMaskIntoConstraints = false
         addSubview(lines)
@@ -316,6 +317,7 @@ private final class UsagePlan: UIControl {
         } else {
             lines.addArrangedSubview(title)
         }
+        lines.setCustomSpacing((6 * chrome).rounded(), after: lines.arrangedSubviews[0])   // [breathing-room] the name, then its bars
 
         // One column for the names, one for the figures, so the bars start and end together down the block.
         let nameFont = MacSidebar.font(type.count)
@@ -414,11 +416,20 @@ private final class UsageRing: UIControl {
 
         let value = UILabel()
         let text = row.ringText
-        value.text = text
-        let valueSize: CGFloat = text.count >= 4 ? 9.5 : 11
+        let valueSize: CGFloat = text.count >= 4 ? 9 : 10.5
         value.font = HQFont.monoDigit(ofSize: (valueSize * chrome).rounded(), weight: .semibold)
         let warn = row.tightest.map { SidebarUsage.level($0) != .fine } ?? true
         value.textColor = warn ? ink : HQPalette.label.withAlphaComponent(0.86)
+        // [breathing-room] The % sign smaller than the figure (as the battery ring does), so "41%" doesn't fill the
+        // ring's inside edge to edge.
+        if text.hasSuffix("%"), let font = value.font {
+            let figure = NSMutableAttributedString(string: text, attributes: [.font: font])
+            let sign = HQFont.monoDigit(ofSize: (font.pointSize * 0.72).rounded(), weight: .semibold)
+            figure.addAttribute(.font, value: sign, range: NSRange(location: (text as NSString).length - 1, length: 1))
+            value.attributedText = figure
+        } else {
+            value.text = text
+        }
         value.textAlignment = .center
         value.numberOfLines = 1
         // Never draw "10…" inside a gauge ring — fit cleanly to inner chord width.
@@ -451,7 +462,7 @@ private final class UsageRing: UIControl {
             ringHost.heightAnchor.constraint(equalToConstant: side),
             value.centerXAnchor.constraint(equalTo: ringHost.centerXAnchor),
             value.centerYAnchor.constraint(equalTo: ringHost.centerYAnchor),
-            value.widthAnchor.constraint(lessThanOrEqualTo: ringHost.widthAnchor, constant: -(line * 2)),
+            value.widthAnchor.constraint(lessThanOrEqualTo: ringHost.widthAnchor, constant: -(line * 2) - (8 * chrome).rounded()),   // [breathing-room] 4 pt clear of the ring's inside
             caption.topAnchor.constraint(equalTo: ringHost.bottomAnchor, constant: 3),
             caption.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
             caption.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),

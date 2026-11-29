@@ -525,14 +525,26 @@ final class MacWorkspaceBar: UIView {
                 if !split.detailIsEmpty { split.closeDetail(animated: true) }
             }
         case .bot(let id):
-            tabs.botsViewController.open(id)
+            // [tab-steady] The bot's own chat opens in the right pane beside whatever the left shows, as a chat's
+            // tab does: the Bots list's open put Bots on show behind the sidebar's back (the Sessions list went, and
+            // Sessions stayed marked beside the bot).
+            // Sessions' open takes any chat's model, and in two panes its push lands in the right pane.
+            if split.isDouble, let bot = tabs.services.bots.first(where: { $0.id == id }) {
+                tabs.sessionsViewController.openChat(model: tabs.services.chat(for: bot))
+            } else {
+                tabs.botsViewController.open(id)
+            }
         case .session(let profile, let id):
             let session = tabs.services.sessions.first(where: { $0.id == id }) ?? {
                 let savedTitle = tabList.tabs.first(where: { $0.tabId == "session:\(profile):\(id)" })?.title ?? "Chat"
                 return SessionSummary(id: id, profile: profile, title: savedTitle, preview: nil, lastActive: nil,
                                       source: "desktop", unread: false, isRunning: false)
             }()
-            if let sessionsTab = tabs.controller(for: .sessions), tabs.selectedViewController !== sessionsTab {
+            // [tab-steady] Owner 2026-11-28 ("different stuff popping up when moving between sessions"): a chat's tab
+            // went to the Sessions page first, so its list slid in, the sidebar's mark moved to Sessions, and the
+            // bot's tab took them away again. A tab only changes the chat now: it opens in the right pane beside
+            // whatever the left shows (as a list's row and the chat strip already do), and nothing else moves.
+            if !split.isDouble, let sessionsTab = tabs.controller(for: .sessions), tabs.selectedViewController !== sessionsTab {
                 split.switchPlace(to: sessionsTab) { tabs.pick(sessionsTab) }
             }
             tabs.sessionsViewController.openChat(session)
@@ -877,7 +889,8 @@ private final class WorkspaceTabButton: UIControl {
         addSubview(closeButton)
 
         let trailingPad: CGFloat = item.closable ? 30 : 12
-        let maxW: CGFloat = ((item.closable ? 224 : 164) * chrome).rounded()
+        // [breathing-room] 264 (was 224): a chat's name was cut short ("Fix the login redir…") beside free room.
+        let maxW: CGFloat = ((item.closable ? 264 : 164) * chrome).rounded()
         let minW: CGFloat = (96 * chrome).rounded()
         let tabH: CGFloat = min(MacGlassShell.topBarHeight - 8, (34 * chrome).rounded())
         NSLayoutConstraint.activate([

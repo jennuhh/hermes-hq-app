@@ -70,16 +70,21 @@ nonisolated enum MacInset {
     static var rowColumn: CGFloat { (rowSize * 1.45).rounded() }
 }
 
-/// Unified floating-canvas and gutter geometry for Mac Catalyst (Option A: 16 pt unified list rail).
+/// Unified floating-canvas and gutter geometry for Mac Catalyst.
+/// [breathing-room] Owner 2026-11-28: "I still don't feel like everything has proper room to breathe". The Mac draws
+/// this app at 77 %, so the 16 pt rail was 12 pt on the screen, and a selected row's pill stood 6 pt from the pane's
+/// edge with its content 6 pt inside it: about half of what a Mac sidebar or list leaves (Finder, Mail: about 10 and
+/// 10). One rule now, in steps of 12 (`MacSpacing.lg`): the pill 12 in from the pane's edge, the content 12 inside the
+/// pill, so rows, titles and the chat's column all start 24 in (about 18.5 pt on the screen).
 nonisolated enum MacCanvas {
     /// Unified leading edge for list-pane titles and row content (`Bots`, `Sessions`, `Jobs`, `Tasks`).
-    static let leading: CGFloat = 16
-    /// Selection pill inset inside list panes (`leading - 8`).
-    static let selectionInset: CGFloat = 8
+    static let leading: CGFloat = 24
+    /// Selection pill inset inside list panes (`leading / 2`).
+    static let selectionInset: CGFloat = 12
     /// Whole-page tools leading edge (`Kanban` board, `Usage`, `Status`, `More`).
     static let pageLeading: CGFloat = MacInset.side
-    /// Reading panes leading edge (`Chat`, `Inspector`, `Files`).
-    static let readingLeading: CGFloat = 16
+    /// Reading panes leading edge (`Chat`, `Files`, the terminal), the same 24 as the lists'.
+    static let readingLeading: CGFloat = 24
     /// Top safe-area inset inside `macCanvas` so navigation bars clear the 15 pt top corner arc.
     static let topInset: CGFloat = 18
     /// Continuous corner radius of `macCanvas`.

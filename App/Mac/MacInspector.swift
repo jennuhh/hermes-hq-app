@@ -30,7 +30,8 @@ final class MacInspector: UIViewController {
     /// draws at 77 %), too tight for a folder's path or a file's name and kind. It opens at 380 now and its edge drags,
     /// as the list's does (`RootSplitController`'s grip): from 340 to 640, kept across launches. In a window too small
     /// for the width it was dragged to, it takes what fits (never under 340: then it waits, as before).
-    static let defaultWidth: CGFloat = 380
+    /// [breathing-room] 400 (was 380): its five tabs ran edge to edge at 380, the Hermes Look's worst.
+    static let defaultWidth: CGFloat = 400
     static let narrowest: CGFloat = 360
     static let widest: CGFloat = 640
     /// [preview-tab] The docked In-App Browser gets a wider default and drag range beside the chat.
@@ -120,10 +121,11 @@ final class MacInspector: UIViewController {
     /// The pane went back to its tabs (✕, or the chat beside it changed).
     var onThreadClosed: (() -> Void)?
 
-    func showThread(_ next: ChatViewController, name: String) {
+    func showThread(_ next: ChatViewController, name: String, reopen: ((ChatViewController) -> Void)? = nil) {
         clear()
         threadChat = next
         threadTitle.text = name
+        reopenShown = reopen
         if !Self.isShown {
             Self.isShown = true
             if takesRoom?() == false { _ = makeRoom?() }
@@ -142,6 +144,7 @@ final class MacInspector: UIViewController {
 
     @objc func closeThread() {
         guard threadChat != nil else { return }
+        reopenShown = nil   // [tab-memory] closed on purpose: not brought back
         clear()
         threadChat = nil
         onThreadClosed?()
@@ -162,7 +165,8 @@ final class MacInspector: UIViewController {
     var onBrowserClosed: (() -> Void)?
     var onPopOutBrowser: (() -> Void)?
 
-    func showBrowser(_ next: UIViewController, title: String, popOut: (() -> Void)? = nil, onClosed: (() -> Void)? = nil) {
+    func showBrowser(_ next: UIViewController, title: String, popOut: (() -> Void)? = nil, onClosed: (() -> Void)? = nil,
+                     reopen: ((ChatViewController) -> Void)? = nil) {
         let replacing = browserView != nil && browserView !== next
         let previousClosed = replacing ? onBrowserClosed : nil
         let alreadyBrowser = browserView != nil
@@ -177,6 +181,7 @@ final class MacInspector: UIViewController {
         browserView = next
         onPopOutBrowser = popOut
         onBrowserClosed = onClosed
+        reopenShown = reopen
         browserTitle.text = title
         if !Self.isShown {
             Self.isShown = true
@@ -203,6 +208,7 @@ final class MacInspector: UIViewController {
 
     @objc func closeBrowser() {
         guard browserView != nil else { return }
+        reopenShown = nil   // [tab-memory] closed, popped out or with no room: not brought back
         let closed = onBrowserClosed
         clear()
         browserView = nil
@@ -534,6 +540,11 @@ final class MacInspector: UIViewController {
     func follow(_ next: ChatViewController?) {
         guard next !== chat else { return }
         let had = chat != nil
+        // [tab-memory] What the pane holds for the chat it leaves (a thread, the browser), brought back with that chat.
+        if let leaving = chat?.paneMemoryKey {
+            kept[leaving] = threadChat != nil || browserView != nil ? reopenShown : nil
+        }
+        reopenShown = nil
         chat = next
         // [threads] The thread belonged to the chat that was beside the pane.
         if threadChat != nil {
@@ -566,7 +577,21 @@ final class MacInspector: UIViewController {
         }
         // Beside a page that isn't a chat (Sessions' list, Jobs, a tool) the panel makes way, and comes back with a chat.
         if Self.isShown, had != (next != nil) { onShownChange?() }
+        // [tab-memory] Back to a chat that had a thread or the browser open here: it opens again, once the switch is
+        // over (the chat is in the window then).
+        if let next, let key = next.paneMemoryKey, let again = kept.removeValue(forKey: key) {
+            DispatchQueue.main.async { [weak self, weak next] in
+                guard let self, let next, self.chat === next, next.viewIfLoaded?.window != nil else { return }
+                AppLog.note("mac", "tab memory: the pane's thread or browser opened again with its chat")
+                again(next)
+            }
+        }
     }
+
+    /// [tab-memory] Owner 2026-11-28 ("Yeah do it", to tabs that remember what you left in them): how to open again
+    /// what the pane shows now (set by whoever put the thread or browser there), and what each chat left here.
+    private var reopenShown: ((ChatViewController) -> Void)?
+    private var kept: [String: (ChatViewController) -> Void] = [:]
 
     /// A chat is on show beside it (the split gives the panel room only then).
     var hasChat: Bool { chat != nil || taskChat != nil }
@@ -584,6 +609,7 @@ final class MacInspector: UIViewController {
     func show(_ tab: Tab) {
         let leavingBrowser = browserView != nil
         if leavingBrowser {
+            reopenShown = nil
             let closed = onBrowserClosed
             clear()
             browserView = nil

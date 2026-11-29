@@ -190,6 +190,12 @@ import WebKit
                 self.popOut(browser, for: screen)
             }, onClosed: { [weak screen] in
                 screen?.refreshInAppBrowserButton()
+            }, reopen: { [weak self, browser] again in
+                // [tab-memory] Back to this chat (a new screen for it): the same browser, its pages as they were.
+                guard let self else { return }
+                self.tabs[ObjectIdentifier(again)] = browser
+                self.wireCallbacks(browser, for: again)
+                self.presentBrowser(url: nil, label: label, on: again)
             })
             if inspector.isVisible {
                 browser.onHeaderTitleChange = { [weak inspector] title in inspector?.renameBrowser(title) }
