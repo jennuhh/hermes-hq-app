@@ -232,6 +232,8 @@ struct ProfileDetailView: View {
                         .profileRowPadding()
                     link("Auxiliary Models", id: "profiles.detail.auxiliary") { model.openAuxiliary(row, from: state.host) }
                         .profileRowPadding()
+                    link("Subagents", id: "profiles.detail.subagents") { model.openSubagents(row, from: state.host) }
+                        .profileRowPadding()
                 } else if let name = model.modelName(row) {
                     fact("Default Model", name, id: "model")
                 }

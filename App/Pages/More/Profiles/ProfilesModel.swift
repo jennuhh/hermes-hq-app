@@ -182,6 +182,11 @@ final class ProfilesModel {
         BotModelPages.openContextWindow(bot, services: context.services, on: (page ?? host)?.navigationController)
     }
 
+    func openSubagents(_ row: ProfileRow, from page: UIViewController?) {
+        guard let bot = bot(row) else { return }
+        BotModelPages.openSubagents(bot, services: context.services, on: (page ?? host)?.navigationController)
+    }
+
     private var editing: (any BotEditing)? { (context.services as? SettingsServices)?.botEditing }
 
     // MARK: Pages

@@ -276,7 +276,7 @@ nonisolated enum ConfigCatalog {
     }
 
     /// Pages drawn by their own screens rather than the generic field list (they still show their schema fields below).
-    static let customPages: Set<String> = Set(["model.main", "model.context", "model.fallbacks", "model.auxiliary", "model.moa"])
+    static let customPages: Set<String> = Set(["model.main", "model.context", "model.fallbacks", "model.auxiliary", "model.moa", "advanced.delegation"])
         .union(VoiceSettingsCatalog.customPages)   // [talk]
 
     /// Fields that mean nothing with the settings as they are: Terminal Backend's image rows for the backends not

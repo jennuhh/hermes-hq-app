@@ -58,6 +58,7 @@ enum ConfigScreens {
         case "model.fallbacks": return make(FallbackModelsView(store: store, router: router))
         case "model.auxiliary": return make(AuxiliaryModelsView(router: router), flush: false)
         case "model.moa": return make(MixtureOfAgentsView(router: router), flush: false)
+        case "advanced.delegation": return make(SubagentsView(store: store, router: router))
         default: return make(ConfigPageView(page: page, store: store, router: router))
         }
     }
@@ -185,7 +186,13 @@ struct ConfigSectionView: View {
             Section {
                 ForEach(section.pages) { page in
                     // [context-window] Its size where it's listed, so the row reads at a glance ("Automatic", "200K").
-                    ValueRow(title: page.title, value: page.key == "model.context" && store.config != nil ? ContextWindow.summary(store.value(ContextWindow.key)) : nil,
+                    let summary: String? = {
+                        guard store.config != nil else { return nil }
+                        if page.key == "model.context" { return ContextWindow.summary(store.value(ContextWindow.key)) }
+                        if page.key == "advanced.delegation" { return DelegationRoutingState.summaryFromConfig(store.config) }
+                        return nil
+                    }()
+                    ValueRow(title: page.title, value: summary,
                              systemImage: page.symbol) { ConfigScreens.open(page: page, router: router) }
                         .accessibilityIdentifier("config-page.\(page.key)")
                 }

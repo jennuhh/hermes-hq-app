@@ -468,6 +468,15 @@ final class BotInfoModel {
         BotModelPages.openContextWindow(bot, services: services, store: contextStore, on: host?.navigationController)
     }
 
+    var subagentsSummary: String? {
+        guard let store = contextStore, store.config != nil else { return nil }
+        return DelegationRoutingState.summaryFromConfig(store.config)
+    }
+
+    func openSubagents() {
+        BotModelPages.openSubagents(bot, services: services, store: contextStore, on: host?.navigationController)
+    }
+
     /// [bot voices] Owner 2026-11-21: this bot's own voice, from the config the sheet read as it opened (the Context
     /// Window row's store, which the page edits too, so a pick shows on the row as the page closes). The engine is the
     /// one Talk would start with here: this device's choice, else the bot's own mode.
@@ -1062,6 +1071,9 @@ struct BotInfoModelSection: View {
                     .disabled(!model.online)
                 link("Fallback Models", id: "bot-info.fallbacks") { model.openFallbacks() }
                 link("Auxiliary Models", id: "bot-info.auxiliary") { model.openAuxiliary() }
+                ValueRow(title: "Subagents", value: model.subagentsSummary) { model.openSubagents() }
+                    .accessibilityIdentifier("bot-info.subagents")
+                    .disabled(!model.online)
             }
         } footer: { HQSectionFooter {
             // [model-scope] Owner 2026-11-03 (menu review #2): this bot's alone, and for the default bot the same setting

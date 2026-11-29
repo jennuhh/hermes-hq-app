@@ -120,6 +120,34 @@ nonisolated struct GatewaySettingsAPI: Sendable {
         return answer
     }
 
+    // MARK: Delegation routing (`DelegationRouting.swift`, `?profile=` scoped)
+
+    func delegationRouting() async throws -> DelegationRoutingState {
+        DelegationRoutingState(routingJSON: try await json("GET", "/api/delegation/routing", query: profileQuery))
+    }
+
+    @discardableResult
+    func selectDelegationBackend(_ backend: String) async throws -> String {
+        let normalized = DelegationMode.normalized(backend)
+        let answer = try await json("PUT", "/api/delegation/backend", query: profileQuery, body: ["backend": .string(normalized)])
+        if answer["ok"]?.bool == false { throw SettingsSaveError.refused }
+        return DelegationMode.normalized(answer["backend"]?.string ?? normalized)
+    }
+
+    @discardableResult
+    func saveDelegationModelRoutes(_ map: DelegationModelMap) async throws -> DelegationModelMap {
+        let answer = try await json("PUT", "/api/delegation/backends/model_map", query: profileQuery, body: map.wireJSON(includeOriginalName: true))
+        if answer["ok"]?.bool == false { throw SettingsSaveError.refused }
+        return DelegationModelMap(answer[DelegationMode.modelMap])
+    }
+
+    @discardableResult
+    func saveDelegationProfileRoutes(_ routes: DelegationProfileRoutes) async throws -> DelegationProfileRoutes {
+        let answer = try await json("PUT", "/api/delegation/backends/profile_routes", query: profileQuery, body: routes.wireJSON)
+        if answer["ok"]?.bool == false { throw SettingsSaveError.refused }
+        return DelegationProfileRoutes(answer[DelegationMode.profileRoutes])
+    }
+
     // MARK: Provider sign-ins
 
     func oauthProviders() async throws -> [OAuthProviderRow] {
