@@ -25,6 +25,64 @@ import UIKit
             try? await Task.sleep(for: .seconds(3))
             var log = ""
             for (index, stop) in stops.enumerated() {
+                if let controller = MacSettingsWindow.controller {
+                    let router = controller.router
+                    controller.model.query = ""
+                    try? await Task.sleep(for: .seconds(0.3))
+                    if stop.hasPrefix("sec:"), let section = MacSettingsSection(storageKey: String(stop.dropFirst(4))) {
+                        controller.select(section)
+                    } else if stop.hasPrefix("cat:"), let category = SettingsCategory(rawValue: String(stop.dropFirst(4))) {
+                        controller.select(MacSettingsSection.defaultSection(for: category))
+                    } else if stop.hasPrefix("provider-add:") {
+                        let providerId = String(stop.dropFirst("provider-add:".count))
+                        controller.select(.providers)
+                        let model = ProvidersModel(router: router)
+                        await model.load()
+                        let name = model.row(providerId)?.name(model.prefs) ?? providerId.capitalized
+                        let count = model.poolEntries(for: providerId).count
+                        router.push("Providers", ProvidersPageView(router: router, openProvider: providerId))
+                        try? await Task.sleep(for: .seconds(1.5))
+                        let sheet = AddProviderAccountSheet.make(providerId: providerId, providerName: name, existingCount: count, model: model, onOpenTerminal: { _ in })
+                        window.rootViewController?.present(sheet, animated: false)
+                        try? await Task.sleep(for: .seconds(0.8))
+                    } else if stop.hasPrefix("provider:") {
+                        let providerId = String(stop.dropFirst("provider:".count))
+                        controller.select(.providers)
+                        router.push("Providers", ProvidersPageView(router: router, openProvider: providerId))
+                        try? await Task.sleep(for: .seconds(1.5))
+                    } else if stop.hasPrefix("page:"), let page = ConfigCatalog.page(String(stop.dropFirst(5))) {
+                        ConfigScreens.open(page: page, router: router)
+                    } else if stop.hasPrefix("search:") {
+                        controller.model.query = String(stop.dropFirst(7))
+                    } else if stop.hasPrefix("skin:") {
+                        Theme.shared.pick(skin: String(stop.dropFirst(5)))
+                    } else if stop.hasPrefix("look:") {
+                        Theme.shared.setDesktopLook(stop == "look:desktop")
+                    } else if stop == "light" || stop == "dark" {
+                        AppearanceSetting.current = stop == "light" ? .light : .dark
+                    } else {
+                        SettingsNavigator.openRoot(stop, router: router)
+                    }
+                    try? await Task.sleep(for: .seconds(1.6))
+                    let slug = stop.lowercased().map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined()
+                    let base = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "\(name)-s\(String(format: "%02d", index + 1))-\(slug)")
+                    var top = window.rootViewController
+                    while let next = top?.presentedViewController { top = next }
+                    if let sheet = top?.viewIfLoaded?.window, sheet !== window {
+                        MacShots.shoot(sheet, to: base.appendingPathExtension("sheet.png"))
+                        top?.dismiss(animated: false)
+                    }
+                    MacShots.shoot(window, to: base.appendingPathExtension("png"))
+                    let pane = controller.paneStack.topViewController?.view
+                    if let list = biggestScroll(in: pane ?? window), list.contentSize.height > list.bounds.height + 20 {
+                        let bottom = list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom
+                        list.setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
+                        try? await Task.sleep(for: .seconds(0.6))
+                        MacShots.shoot(window, to: URL(fileURLWithPath: base.path + "-end.png"))
+                    }
+                    log += "\(stop): top \(controller.paneStack.topViewController.map { String(describing: type(of: $0)) } ?? "-") title \(controller.paneStack.topViewController?.title ?? "-")\n"
+                    continue
+                }
                 guard let root = MacSettingsWindow.root else { log += "\(stop): no root\n"; break }
                 let router = root.router
                 root.model.query = ""

@@ -53,6 +53,11 @@ final class RootSplitController: UIViewController {
     private let macCanvasShadow = UIView()
     /// [mac] Rounded, clipped elevated card holding the list, detail, and inspector panes.
     let macCanvas = UIView()
+    /// [mac-settings-in-window] In-window Settings mode: swaps the sidebar to the Settings nav and `macCanvas` to
+    /// the Settings detail stack, keeping the user's chats/tabs/inspector untouched underneath.
+    private(set) var macSettings: MacSettingsController?
+    private weak var settingsPreviousResponder: UIResponder?
+    var isShowingMacSettings: Bool { macSettings != nil }
     private var macThemeToken: NSObjectProtocol?
     private var macA11yToken: NSObjectProtocol?
     private var macTransparencyToken: NSObjectProtocol?
@@ -291,6 +296,22 @@ final class RootSplitController: UIViewController {
         return (strip, topBar, canvas)
     }
 
+    /// Separate shell geometry used exclusively while in-window Mac Settings is open, so opening Settings
+    /// never alters `macShellFrames` / `contentRect` or rearranges hidden chat panes underneath, and gently
+    /// narrows the Settings sidebar in small windows so the Settings form keeps comfortable width.
+    private func macSettingsFrames(_ rect: CGRect) -> (sidebar: CGRect, topBar: CGRect, canvas: CGRect) {
+        let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let stripWidth = min(MacSidebar.openWidth, max(196, (rect.width * 0.28).rounded()))
+        let (strip, rightArea) = rect.divided(atDistance: min(stripWidth, rect.width), from: rightToLeft ? .maxXEdge : .minXEdge)
+        let inset = MacGlassShell.canvasInset
+        let topH = MacGlassShell.topBarHeight
+        let x = rightToLeft ? rightArea.minX + inset : rightArea.minX
+        let w = max(0, rightArea.width - inset)
+        let topBar = CGRect(x: x, y: rightArea.minY, width: w, height: topH)
+        let canvas = CGRect(x: x, y: rightArea.minY + topH, width: w, height: max(0, rightArea.height - topH - inset))
+        return (strip, topBar, canvas)
+    }
+
     private func restyleMacCanvas() {
         let dark = traitCollection.userInterfaceStyle == .dark
         let glass = MacGlassShell.isTransparencyEnabled
@@ -405,6 +426,12 @@ final class RootSplitController: UIViewController {
 
     private func applyLayout() {
         #if targetEnvironment(macCatalyst)
+        // [mac-settings-in-window] While Settings is shown in-window, leave the hidden chat panes and
+        // two-pane/one-pane split untouched so opening/resizing Settings never collapses or moves open chats.
+        if isShowingMacSettings {
+            placePanes()
+            return
+        }
         if MacSidebar.windowWidthChanged(windowRect.width) { macSidebar.widthStateChanged() }   // [mac] stress test #13
         if inspectorTakesList,
            !inspector.hasChat || PaneLayout.inspectorFits(panes: Self.panesSize(windowRect.size), inspector: MacInspector.narrowest, listFolded: false) {
@@ -465,6 +492,30 @@ final class RootSplitController: UIViewController {
 
     private func placePanes() {
         guard isViewLoaded else { return }
+        #if targetEnvironment(macCatalyst)
+        if let macSettings {
+            let shell = macSettingsFrames(windowRect)
+            let baseTop = view.safeAreaInsets.top - additionalSafeAreaInsets.top
+            let wantTop = max(0, shell.canvas.minY + MacGlassShell.canvasTopInset - baseTop)
+            if abs(additionalSafeAreaInsets.top - wantTop) > 0.5 { additionalSafeAreaInsets.top = wantTop }
+            if macBackdrop.frame != windowRect { macBackdrop.frame = windowRect }
+            if macWorkspaceBar.frame != shell.topBar { macWorkspaceBar.frame = shell.topBar }
+            if macCanvasShadow.frame != shell.canvas { macCanvasShadow.frame = shell.canvas }
+            let canvasBounds = CGRect(origin: .zero, size: shell.canvas.size)
+            if macCanvas.frame != canvasBounds { macCanvas.frame = canvasBounds }
+            macCanvasShadow.layer.shadowPath = UIBezierPath(roundedRect: canvasBounds, cornerRadius: MacGlassShell.canvasCornerRadius).cgPath
+            macSidebar.isHidden = true
+            tabs.view.isHidden = true
+            detail.view.isHidden = true
+            hairline.isHidden = true
+            grip.isHidden = true
+            inspector.view.isHidden = true
+            if macSettings.sidebarController.view.frame != shell.sidebar { macSettings.sidebarController.view.frame = shell.sidebar }
+            if macSettings.paneStack.view.frame != canvasBounds { macSettings.paneStack.view.frame = canvasBounds }
+            (presentedViewController?.presentationController as? PanePresentation)?.containerView?.setNeedsLayout()
+            return
+        }
+        #endif
         let rect = contentRect
         let pixel = HQShape.pixel(traitCollection.displayScale)
         var tabsFrame = rect, detailFrame = rect, lineFrame = CGRect.zero
@@ -527,6 +578,7 @@ final class RootSplitController: UIViewController {
         let canvasBounds = CGRect(origin: .zero, size: shell.canvas.size)
         if macCanvas.frame != canvasBounds { macCanvas.frame = canvasBounds }
         macCanvasShadow.layer.shadowPath = UIBezierPath(roundedRect: canvasBounds, cornerRadius: MacGlassShell.canvasCornerRadius).cgPath
+        if macSidebar.isHidden { macSidebar.isHidden = false }
         let halfGrip = MacPaneDivider.grabWidth / 2
         grip.frame = CGRect(x: lineFrame.midX - halfGrip, y: lineFrame.minY, width: MacPaneDivider.grabWidth, height: lineFrame.height)
         grip.isHidden = !double || folded || wide
@@ -671,6 +723,9 @@ final class RootSplitController: UIViewController {
 
     /// Shows `screens` in the right pane, replacing what was there. `from`: the list stack they were opened from.
     func show(_ screens: [UIViewController], from navigation: UINavigationController?, animated: Bool = true) {
+        #if targetEnvironment(macCatalyst)
+        if isShowingMacSettings { closeMacSettings(animated: false) }
+        #endif
         guard isDouble, let first = screens.first else { return }
         // The chat already on show is not built again.
         if screens.count == 1, let next = first as? ChatViewController, let shown = detail.viewControllers.first as? ChatViewController,
@@ -740,6 +795,11 @@ final class RootSplitController: UIViewController {
     /// old one; Settings pages read the current gateway and stay (a switch lands on the page it was made from).
     func tabsRebuilt() {
         #if targetEnvironment(macCatalyst)
+        if let currentSettings = macSettings {
+            let section = currentSettings.state.selected
+            closeMacSettings(animated: false)
+            openMacSettings(section: section, animated: false)
+        }
         if isViewLoaded { macWorkspaceBar.reloadForGateway() }
         #endif
         guard isDouble else { return }
@@ -1128,9 +1188,86 @@ final class RootSplitController: UIViewController {
     /// A place the person picks (a sidebar row, ⌘1…⌘9, Open Quickly, a bot's head): `select` makes it the tab on show
     /// and the right pane follows (`followSelectedTab`), with what was left over the picked tab's list.
     func switchPlace(to target: UIViewController?, _ select: () -> Void) {
+        #if targetEnvironment(macCatalyst)
+        if isShowingMacSettings { closeMacSettings(animated: false) }
+        #endif
         select()
         followSelectedTab()
     }
+
+    #if targetEnvironment(macCatalyst)
+    /// [mac-settings-in-window] Opens Settings inside the main window: swaps the sidebar strip to the iOS-matched
+    /// Settings nav and renders the chosen section inside `macCanvas`, preserving chats/tabs/inspector underneath.
+    func openMacSettings(
+        section: MacSettingsSection? = nil,
+        rootOverride: ((SettingsRouter) -> UIViewController)? = nil,
+        animated: Bool = true,
+        then: ((SettingsRouter) -> Void)? = nil
+    ) {
+        loadViewIfNeeded()
+        if let existing = macSettings {
+            if let section {
+                existing.select(section, customRoot: rootOverride?(existing.router))
+            } else if let rootOverride {
+                existing.replaceRoot(rootOverride(existing.router))
+            }
+            if let then { then(existing.router) }
+            macWorkspaceBar.sync()
+            return
+        }
+        // Resign any active chat composer / search responder before hiding the workspace panes so keystrokes
+        // typed after ⌘, never go to a hidden chat composer underneath Settings.
+        settingsPreviousResponder = view.hqFirstResponder
+        view.endEditing(true)
+        if animated { fadePanes() }
+        let controller = MacSettingsController(services: tabs.services, initialSection: section, rootOverride: rootOverride) { [weak self] in
+            self?.closeMacSettings(animated: true)
+        }
+        macSettings = controller
+        addChild(controller.sidebarController)
+        view.insertSubview(controller.sidebarController.view, aboveSubview: macSidebar)
+        controller.sidebarController.didMove(toParent: self)
+
+        addChild(controller.paneStack)
+        macCanvas.addSubview(controller.paneStack.view)
+        controller.paneStack.didMove(toParent: self)
+
+        controller.start()
+        view.setNeedsLayout()
+        UIView.performWithoutAnimation { view.layoutIfNeeded() }
+        if let then { then(controller.router) }
+        macWorkspaceBar.sync()
+        AppLog.note("mac", "settings: opened in main window")
+    }
+
+    /// Exits in-window Settings and restores the user's normal sidebar, chats, and inspector untouched.
+    func closeMacSettings(animated: Bool = true) {
+        guard let controller = macSettings else { return }
+        if animated { fadePanes() }
+        view.endEditing(true)
+        controller.stop()
+        if let presented = controller.paneStack.presentedViewController {
+            presented.dismiss(animated: false)
+        }
+        controller.sidebarController.willMove(toParent: nil)
+        controller.sidebarController.view.removeFromSuperview()
+        controller.sidebarController.removeFromParent()
+
+        controller.paneStack.willMove(toParent: nil)
+        controller.paneStack.view.removeFromSuperview()
+        controller.paneStack.removeFromParent()
+
+        macSettings = nil
+        view.setNeedsLayout()
+        UIView.performWithoutAnimation { view.layoutIfNeeded() }
+        if let previous = settingsPreviousResponder as? UIView, previous.window != nil, !previous.isHidden {
+            previous.becomeFirstResponder()
+        }
+        settingsPreviousResponder = nil
+        macWorkspaceBar.sync()
+        AppLog.note("mac", "settings: closed in main window")
+    }
+    #endif
 
     /// [mac] Tester 2026-11-14 (kwojt, Mac 970): clicking Sessions in the sidebar froze the app for good, and macOS
     /// paused it at 111 GB ("Your system has run out of application memory"). A chat opened from Sessions had gone

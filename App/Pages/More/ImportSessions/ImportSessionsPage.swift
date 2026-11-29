@@ -89,8 +89,12 @@ final class ImportSessionsCoordinator: NSObject, UISearchResultsUpdating {
     /// The chat of an imported (or already imported) conversation, pushed over More as a notification opens a chat.
     func openChat(sessionId: String, title: String, from page: UIViewController?) {
         #if targetEnvironment(macCatalyst)
-        // [macpass-settings2] From the Settings window the chat opens in the main window, where chats live: pushed on
-        // Settings' own stack it opened beside the categories, a chat with a composer inside Settings.
+        // [mac-settings-in-window] From in-window Settings, close Settings so the imported chat opens in the workspace.
+        if MacSettingsWindow.controller != nil, let model = context.services as? AppModel {
+            MacSettingsWindow.close()
+            model.openNotifiedChat(stored: sessionId, profile: store.profile)
+            return
+        }
         if let scene = MacSettingsWindow.scene, (page ?? host)?.view.window?.windowScene === scene,
            let model = context.services as? AppModel, let main = MainTabController.current?.view.window?.windowScene {
             model.openNotifiedChat(stored: sessionId, profile: store.profile)

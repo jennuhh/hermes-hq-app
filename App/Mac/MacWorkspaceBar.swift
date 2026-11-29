@@ -167,7 +167,8 @@ final class MacWorkspaceBar: UIView {
 
         var x: CGFloat = MacSpacing.md
         // [rail-top-bar] Search leads the bar while the sidebar is its rail (the open sidebar's header holds it).
-        searchButton.isHidden = !MacSidebar.isCollapsed
+        // [mac-settings-in-window] Settings has its own Search Settings field in the expanded sidebar.
+        searchButton.isHidden = !MacSidebar.isCollapsed || (split?.isShowingMacSettings == true)
         if searchButton.isHidden {
             searchButton.frame = .zero
         } else {
@@ -280,7 +281,7 @@ final class MacWorkspaceBar: UIView {
 
     private func syncListToggle() {
         guard let split else { return }
-        let show = split.canToggleList
+        let show = !split.isShowingMacSettings && split.canToggleList
         let changed = listToggleButton.isHidden == show
         listToggleButton.isHidden = !show
         if show {
@@ -414,7 +415,8 @@ final class MacWorkspaceBar: UIView {
 
     private func rebuildTabStrip() {
         guard let tabs else { return }
-        let current = currentDestination()
+        let inSettings = split?.isShowingMacSettings == true
+        let current = inSettings ? nil : currentDestination()
 
         // Only open chats and sessions appear as tabs on the top bar; the sidebar owns switching sections.
         var displayItems: [TabItem] = []
@@ -518,6 +520,7 @@ final class MacWorkspaceBar: UIView {
 
     private func activate(_ destination: Destination) {
         guard let split, let tabs else { return }
+        if split.isShowingMacSettings { split.closeMacSettings(animated: false) }
         switch destination {
         case .place(let tag):
             if let controller = tabs.placedTab(tagged: tag) {
@@ -655,11 +658,16 @@ final class MacWorkspaceBar: UIView {
 
     // MARK: - Actions
 
-    var canGoBack: Bool { historyIndex > 0 }
-    var canGoForward: Bool { historyIndex >= 0 && historyIndex + 1 < history.count }
+    var canGoBack: Bool { (split?.isShowingMacSettings == true) || historyIndex > 0 }
+    var canGoForward: Bool { split?.isShowingMacSettings != true && historyIndex >= 0 && historyIndex + 1 < history.count }
 
     func goBack() {
-        guard canGoBack else { return }
+        if let settings = split?.macSettings {
+            settings.backOrClose()
+            updateHistoryButtons()
+            return
+        }
+        guard historyIndex > 0 else { return }
         historyIndex -= 1
         navigatingHistory = true
         activate(history[historyIndex])

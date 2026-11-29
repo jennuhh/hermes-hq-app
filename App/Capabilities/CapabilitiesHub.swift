@@ -8,12 +8,15 @@ import UIKit
 
 final class CapabilitiesHubController: UIHostingController<HQScaledRoot<CapabilitiesHubView>> {
     /// `settingsPage`: opened under Settings, so on the Mac its rows (and its pages' rows) are Settings' rows.
-    init(services: any AppServices, settingsPage: Bool = false) {
+    init(services: any AppServices, settingsPage: Bool = false, settingsModel: SettingsRootModel? = nil, reveal: String? = nil) {
         let router = SettingsRouter(services: services, navigation: nil)
-        super.init(rootView: HQScaledRoot(CapabilitiesHubView(services: services, router: router, settingsPage: settingsPage)))
+        super.init(rootView: HQScaledRoot(CapabilitiesHubView(services: services, router: router, settingsPage: settingsPage, settingsModel: settingsModel, reveal: reveal)))
         title = "Capabilities"
         navigationItem.largeTitleDisplayMode = .never
         view.accessibilityIdentifier = "capabilities.hub"
+        #if targetEnvironment(macCatalyst)
+        view.backgroundColor = HQPalette.paneGroupedPage
+        #endif
     }
 
     @MainActor required dynamic init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -56,6 +59,10 @@ struct CapabilitiesHubView: View {
     let services: any AppServices
     let router: SettingsRouter
     var settingsPage = false
+    var settingsModel: SettingsRootModel? = nil
+    var reveal: String? = nil
+    @State private var revealed: String?
+    @State private var didReveal = false
 
     static let footer = "Each bot has its own. Choose the bot at the top of each page."
     /// [composio-row] Under the Mac's Composio row: why it is apart from the four lists.
@@ -67,36 +74,87 @@ struct CapabilitiesHubView: View {
 
     var body: some View {
         let status = CapabilitiesIssues.moreStatus()
-        List { Group {
-            Section {
-                ForEach(CapabilitiesTab.allCases) { tab in
-                    let issue = tab == .connectors ? status : nil
-                    // [plugin-updates] Plugins says how many have an update ("2 Updates").
-                    let updates = tab == .plugins ? PluginUpdateReminder.shared.hubValue : nil
-                    NavRow(title: tab.title, systemImage: tab.symbol, value: issue?.text ?? updates, valueIsIssue: issue != nil) {
-                        router.push(CapabilitiesPages.page(tab, services: services, settingsPage: settingsPage))
-                    }
-                    .accessibilityLabel(tab.title)
-                    .accessibilityValue(issue?.spoken ?? updates ?? "")
-                    .accessibilityIdentifier("capabilities.row.\(tab.rawValue)")
-                }
-            } footer: { HQSectionFooter {
-                Text(Self.footer)
-            } }
-            if Self.showsComposio {
+        ScrollViewReader { proxy in
+            List { Group {
                 Section {
-                    NavRow(title: ComposioRow.title, systemImage: ComposioRow.symbol) {
-                        router.push(ConnectAppsScreens.makeRoot(services: services))
+                    ForEach(CapabilitiesTab.allCases) { tab in
+                        let issue = tab == .connectors ? status : nil
+                        // [plugin-updates] Plugins says how many have an update ("2 Updates").
+                        let updates = tab == .plugins ? PluginUpdateReminder.shared.hubValue : nil
+                        NavRow(title: tab.title, systemImage: tab.symbol, value: issue?.text ?? updates, valueIsIssue: issue != nil) {
+                            router.push(CapabilitiesPages.page(tab, services: services, settingsPage: settingsPage))
+                        }
+                        .accessibilityLabel(tab.title)
+                        .accessibilityValue(issue?.spoken ?? updates ?? "")
+                        .accessibilityIdentifier("capabilities.row.\(tab.rawValue)")
                     }
-                    .accessibilityIdentifier("capabilities.row.composio")
                 } footer: { HQSectionFooter {
-                    Text(Self.composioFooter)
+                    Text(Self.footer)
                 } }
+                if Self.showsComposio {
+                    Section {
+                        NavRow(title: ComposioRow.title, systemImage: ComposioRow.symbol) {
+                            router.push(ConnectAppsScreens.makeRoot(services: services))
+                        }
+                        .accessibilityIdentifier("capabilities.row.composio")
+                    } footer: { HQSectionFooter {
+                        Text(Self.composioFooter)
+                    } }
+                }
+                #if targetEnvironment(macCatalyst)
+                if settingsPage, let model = settingsModel, let app = services as? AppModel,
+                   services.account != nil, !(app.settingsHub.capabilitiesStore?.readOnlyGateway ?? false) {
+                    pluginUpdatesSection(model: model, app: app)
+                }
+                #endif
+            }.hqMacSettingsRowInsets() }
+            .hqMacForm(settings: settingsPage)   // [mac] as the lists: Settings' rows when opened there
+            .hqGroupedPage()   // [desktoplook] the page follows the skin
+            .listStyle(.insetGrouped)
+            .contentMargins(.top, MacInset.top(otherwise: 0), for: .scrollContent)   // [mac] Stress test 2026-10-28 #53
+            .task {
+                guard let reveal, !didReveal else { return }
+                didReveal = true
+                try? await Task.sleep(for: .milliseconds(350))
+                HQMotion.withAnimation { proxy.scrollTo(reveal, anchor: .center) }
+                revealed = reveal
+                try? await Task.sleep(for: .seconds(1.4))
+                revealed = nil
             }
-        }.hqMacSettingsRowInsets() }
-        .hqMacForm(settings: settingsPage)   // [mac] as the lists: Settings' rows when opened there
-        .hqGroupedPage()   // [desktoplook] the page follows the skin
-        .listStyle(.insetGrouped)
-        .contentMargins(.top, MacInset.top(otherwise: 0), for: .scrollContent)   // [mac] Stress test 2026-10-28 #53
+        }
     }
+
+    #if targetEnvironment(macCatalyst)
+    @ViewBuilder
+    private func pluginUpdatesSection(model: SettingsRootModel, app: AppModel) -> some View {
+        let update = AddOnUpdate.shared
+        let busy = update.busy && update.pluginRun
+        Section {
+            Toggle(isOn: Binding(get: { model.autoPluginUpdateChecks }, set: { model.setAutoPluginUpdateChecks($0) })) {
+                SettingsRowLabel(title: "Check Automatically", systemImage: "arrow.triangle.2.circlepath",
+                                 subtitle: PluginUpdateReminder.autoCheckFooter)
+            }
+            .accessibilityIdentifier("settings.plugin-update-checks")
+            .revealRow("row:plugin-update-checks", revealed)
+            Button {
+                PluginUpdateFlow.shared.run(model: app, from: router.presenter)
+            } label: {
+                HStack(spacing: 12) {
+                    SettingsRowLabel(title: busy ? update.rowLabel : SettingsSearch.checkPluginUpdatesLabel,
+                                     systemImage: "arrow.down.circle")
+                    Spacer(minLength: 16)
+                    if busy { ProgressView().controlSize(.small) } else { SettingsChevron() }
+                }
+                .contentShape(Rectangle())
+                .hqMacRowHover()
+            }
+            .hqMacFormRowHeight()
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("settings.check-plugin-updates")
+            .revealRow("row:check-plugin-updates", revealed)
+        } header: { HQSectionLabel {
+            Text("Plugin Updates")
+        } }
+    }
+    #endif
 }

@@ -47,7 +47,11 @@ enum ChatSettingsPage {
     static func make(model: SettingsRootModel, router: SettingsRouter, actions: SettingsFileActions, reveal: String? = nil) -> UIViewController {
         let page = SettingsPageController(title: title, ChatSettingsPageView(model: model, router: router, actions: actions, reveal: reveal))
         page.view.accessibilityIdentifier = "settings.chat-page"
+        #if targetEnvironment(macCatalyst)
+        page.view.backgroundColor = HQPalette.paneGroupedPage
+        #else
         page.view.backgroundColor = HQPalette.page
+        #endif
         return page
     }
 }
@@ -370,6 +374,26 @@ struct ChatSections: View {
                 }
                 .accessibilityIdentifier("settings.tips")
                 .revealRow(ChatSettingsRows.tips, revealed)
+                #if targetEnvironment(macCatalyst)
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    SettingsRowLabel(
+                        title: "Share Menu",
+                        systemImage: "square.and.arrow.up",
+                        subtitle: "To send files, links and text to a bot from other apps' Share menus, switch on Hermes HQ in System Settings › General › Login Items & Extensions › Sharing."
+                    )
+                    Spacer(minLength: 16)
+                    Button("Open System Settings") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.ExtensionsPreferences?extensionPointIdentifier=com.apple.share-services") {
+                            UIApplication.shared.open(url)
+                        }
+                    }
+                    .hqMacPushButton()
+                    .fixedSize()
+                    .accessibilityIdentifier("settings.share-menu")
+                }
+                .hqMacFormRowHeight()
+                .revealRow("row:share-menu", revealed)
+                #endif
             }
             Toggle(isOn: Binding(get: { model.waitForModels }, set: { on in
                 model.waitForModels = on

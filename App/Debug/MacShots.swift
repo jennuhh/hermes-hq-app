@@ -2637,30 +2637,25 @@ enum MacShots {
         window.windowScene?.requestGeometryUpdate(.Mac(systemFrame: frame)) { _ in }
         try? await Task.sleep(for: .seconds(2))
         let opened = MacSettingsWindow.open()
-        var settings: UIWindow?
-        for _ in 0..<40 where settings == nil {
-            try? await Task.sleep(for: .seconds(0.3))
-            settings = MacSettingsWindow.scene?.windows.first
-        }
-        guard let settings, let nav = settings.rootViewController as? UINavigationController,
-              let root = nav.viewControllers.first as? SettingsRootController else {
-            print("layout tour: no settings window (open \(opened), scene \(MacSettingsWindow.scene != nil), windows \(MacSettingsWindow.scene?.windows.count ?? -1), root \(String(describing: settings?.rootViewController)))")
+        try? await Task.sleep(for: .seconds(1.5))
+        guard let controller = MacSettingsWindow.controller else {
+            print("layout tour: no in-window settings controller (open \(opened))")
             return
         }
-        try? await Task.sleep(for: .seconds(1.5))
-        await snap("settings", settings)
+        await snap("settings", window)
         func lists(_ view: UIView) -> [UIScrollView] { ((view as? UIScrollView).map { [$0] } ?? []) + view.subviews.flatMap(lists) }
-        if let list = lists(root.view).max(by: { $0.contentSize.height < $1.contentSize.height }) {
+        if let page = controller.paneStack.topViewController,
+           let list = lists(page.view).max(by: { $0.contentSize.height < $1.contentSize.height }) {
             list.setContentOffset(CGPoint(x: 0, y: -list.adjustedContentInset.top + 700), animated: false)
-            await snap("settings-scrolled", settings)
+            await snap("settings-scrolled", window)
             list.setContentOffset(CGPoint(x: 0, y: max(-list.adjustedContentInset.top, list.contentSize.height - list.bounds.height)), animated: false)
-            await snap("settings-end", settings)
+            await snap("settings-end", window)
         }
-        SettingsNavigator.openRoot("tab-order", router: root.router)
-        await snap("settings-pushed", settings)
-        if let page = nav.topViewController, let list = lists(page.view).max(by: { $0.contentSize.height < $1.contentSize.height }) {
+        SettingsNavigator.openRoot("tab-order", router: controller.router)
+        await snap("settings-pushed", window)
+        if let page = controller.paneStack.topViewController, let list = lists(page.view).max(by: { $0.contentSize.height < $1.contentSize.height }) {
             list.setContentOffset(CGPoint(x: 0, y: -list.adjustedContentInset.top + 60), animated: false)
-            await snap("settings-pushed-scrolled", settings)
+            await snap("settings-pushed-scrolled", window)
         }
         MacSettingsWindow.close()
         try? await Task.sleep(for: .seconds(1))

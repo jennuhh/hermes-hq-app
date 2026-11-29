@@ -740,7 +740,9 @@ private struct ProviderSelectBar: View {
             router.push("Providers", ProvidersPageView(router: router, openProvider: target))
         }
         #if targetEnvironment(macCatalyst)
-        if MacSettingsWindow.open(category: .accounts, then: push) { return }
+        if MacSettingsWindow.open(section: .providers, rootOverride: { router in
+            SettingsPageController(title: "Providers", ProvidersPageView(router: router, openProvider: target))
+        }) { return }
         #endif
         guard let services = MainTabController.current?.services, let presenter else { return }
         var top = presenter

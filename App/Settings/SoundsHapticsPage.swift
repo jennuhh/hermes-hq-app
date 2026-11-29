@@ -31,7 +31,11 @@ enum SoundsHapticsPage {
     static func make(model: SettingsRootModel, router: SettingsRouter, reveal: String? = nil) -> UIViewController {
         let page = SettingsPageController(title: title, SoundsHapticsPageView(model: model, router: router, reveal: reveal))
         page.view.accessibilityIdentifier = "settings.sounds-page"
+        #if targetEnvironment(macCatalyst)
+        page.view.backgroundColor = HQPalette.paneGroupedPage
+        #else
         page.view.backgroundColor = HQPalette.page
+        #endif
         return page
     }
 }

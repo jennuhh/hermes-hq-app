@@ -1,5 +1,5 @@
-// Settings › Backup & Reset (Export Settings, Import Settings, Reset to Defaults — and on iPhone, Clear Model Favorites).
-// On Mac, Backup & Reset lives as a section inside the Hermes category instead of under About.
+// Settings › Backup & Reset (Export Settings, Import Settings, Reset to Defaults — and Clear Model Favorites).
+// Lives as its own section under Backup & About on both iPhone/iPad and Mac in-window Settings.
 
 import SwiftUI
 import UIKit
@@ -10,7 +10,11 @@ enum BackupResetPage {
     static func make(model: SettingsRootModel, actions: SettingsFileActions) -> UIViewController {
         let page = SettingsPageController(title: title, BackupResetPageView(model: model, actions: actions))
         page.view.accessibilityIdentifier = "settings.backup-reset-page"
+        #if targetEnvironment(macCatalyst)
+        page.view.backgroundColor = HQPalette.paneGroupedPage
+        #else
         page.view.backgroundColor = HQPalette.page
+        #endif
         return page
     }
 }

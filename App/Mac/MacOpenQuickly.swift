@@ -472,14 +472,17 @@ extension MacOpenQuickly {
                 return true
             }
             guard let page = settingsWindowPage(root, item.id) else { return false }
-            if let category = page.category { return MacSettingsWindow.open(category: category, then: page.open) }
+            if let section = page.section { return MacSettingsWindow.open(section: section, then: page.open) }
             return MacSettingsWindow.open()
         case .settings:
-            // K4: a setting opens in the Settings window (⌘,'s), as that window's own search opens it: a row on its
-            // first page is scrolled to and marked, any other setting's page goes beside the categories.
+            // K4: a setting opens in-window Settings (⌘,), as Settings' own search opens it: a row on its
+            // page is scrolled to and marked, any other setting's page opens in the detail pane.
             guard let entry = SettingsSearch.index().first(where: { $0.id == item.id }) else { return false }
             return MacSettingsWindow.open { router in
-                // As the window's search: on the Mac Attachment Limit and Sound are inline rows, marked in place.
+                if let controller = MacSettingsWindow.controller {
+                    controller.open(target: entry.target)
+                    return
+                }
                 let target: SettingsSearchEntry.Target
                 if entry.target == .root("attachment-limit") {
                     target = .root("row:attachment-limit")
@@ -505,20 +508,21 @@ extension MacOpenQuickly {
         root.placedTabs.first { $0.tabBarItem.accessibilityIdentifier == "tab-page-\(id)" }
     }
 
-    /// A More page that is the Settings window's on the Mac: its category there and how it opens (`movedFromMore`,
-    /// Settings › Hermes' and Bots & Tools' rows). Nil for any other page.
+    /// A More page that lives in Settings on the Mac: its sidebar section and any child push. Nil for any other page.
     static func settingsWindowPage(_ root: MainTabController, _ id: String)
-        -> (category: SettingsCategory?, open: (SettingsRouter) -> Void)? {
+        -> (section: MacSettingsSection?, open: ((SettingsRouter) -> Void)?)? {
         switch id {
         case PagesTabs.settingsRowID:
-            return (nil, { _ in })
+            return (nil, nil)
         case "passwords":
-            return (.accounts, { SettingsNavigator.openRoot("vault", router: $0) })
-        case "capabilities", "connectors", ComposioRow.id:
-            return (.tools, { SettingsNavigator.openRoot(id, router: $0) })
+            return (.passwords, nil)
+        case "capabilities":
+            return (.capabilities, nil)
+        case "connectors", ComposioRow.id:
+            return (.capabilities, { SettingsNavigator.openRoot(id, router: $0) })
         case "profiles", "messaging", "webhooks", "import-sessions":
-            guard let row = root.pages?.moreSections().flatMap({ $0.rows() }).first(where: { $0.id == id }) else { return nil }
-            return (.tools, { router in if let page = row.make() { router.push(page) } })
+            guard root.pages?.moreSections().flatMap({ $0.rows() }).contains(where: { $0.id == id }) == true else { return nil }
+            return (.more(id), nil)
         default:
             return nil
         }
@@ -552,7 +556,7 @@ extension MacOpenQuickly {
             (tab as? UINavigationController)?.popToRootViewController(animated: false)
             return true
         case "perf-logs":
-            return MacSettingsWindow.open(category: .about) { SettingsNavigator.openRoot("about", router: $0) }
+            return MacSettingsWindow.open(section: .about)
         default:
             return false
         }

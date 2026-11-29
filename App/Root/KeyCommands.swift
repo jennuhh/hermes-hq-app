@@ -507,7 +507,8 @@ extension MoreViewController: KeySearchable {}
     /// page's Save; ⌘W closes it. The main window's own commands (chats, lists, places) are off until it is in front.
     static var settingsInFront: UINavigationController? {
         guard MacSettingsWindow.isKey else { return nil }
-        // [mac-ui-issues] Its pages are in the stack beside the categories.
+        // [mac-settings-in-window] In-window Mac Settings stack inside `macCanvas`.
+        if let stack = MacSettingsWindow.controller?.paneStack { return stack }
         return MacSettingsWindow.root?.paneStack ?? MacSettingsWindow.scene?.windows.first?.rootViewController as? UINavigationController
     }
 
@@ -1136,8 +1137,12 @@ extension AppDelegate {
         KeyCommands.searchSessions, KeyCommands.openQuickly, KeyCommands.quickActions,
     ]
 
-    /// The main window to the front when another of the app's windows (Settings, a file) is (`bringsMainForward`).
+    /// The main window to the front when another of the app's windows (a file) is (`bringsMainForward`), or exits
+    /// in-window Mac Settings so the requested workspace action runs in the main workspace.
     func mainWindowForward() {
+        if MacSettingsWindow.controller != nil {
+            MacSettingsWindow.close()
+        }
         guard KeyCommands.settingsInFront != nil || KeyCommands.fileInFront != nil,
               let window = KeyCommands.root?.view.window, let main = window.windowScene else { return }
         AppLog.note("keys", "main window to the front")
@@ -1159,18 +1164,23 @@ extension AppDelegate {
         var enabled = false
         switch command.action {
         case KeyCommands.closeChat:
-            enabled = top == nil   // a sheet or a prompt over the window holds it, as on a Mac
-            command.title = "Close Window"
+            enabled = top == nil   // a sheet or a prompt over Settings holds it, as on a Mac
+            command.title = MacSettingsWindow.controller != nil ? "Close Settings" : "Close Window"
         case KeyCommands.closeWindow:
-            command.attributes = .hidden   // ⌘W reads Close Window
-            return true
+            if MacSettingsWindow.controller != nil {
+                enabled = top == nil
+                command.title = "Close Window"
+            } else {
+                command.attributes = .hidden   // ⌘W reads Close Window
+                return true
+            }
         case KeyCommands.settings:
             enabled = true
         case KeyCommands.back:
-            enabled = top == nil && KeyCommands.canGoBack(settings)
+            enabled = top == nil && (MacSettingsWindow.controller != nil || KeyCommands.canGoBack(settings))
         case KeyCommands.find:
-            // A page with no search of its own takes ⌘F to the column's Search Settings field (`hqFind`).
-            let column = top == nil && MacSettingsWindow.root?.paneStack != nil
+            // A page with no search of its own takes ⌘F to the sidebar's Search Settings field (`hqFind`).
+            let column = top == nil && (MacSettingsWindow.controller != nil || MacSettingsWindow.root?.paneStack != nil)
                 && !KeyCommands.canSearch(settings.topViewController)
             enabled = column || KeyCommands.settingsSearchPage(settings) != nil
         case KeyCommands.refresh:
@@ -1186,12 +1196,12 @@ extension AppDelegate {
             case .system: enabled = AlertCancel.typing(top) != nil   // a prompt being typed in; any other alert is the system's
             case .dismissPresented: enabled = KeyCommands.canDismiss(top)
             case .cancelSearch: enabled = true
-            default: enabled = KeyCommands.canGoBack(settings)
+            default: enabled = MacSettingsWindow.controller != nil || KeyCommands.canGoBack(settings)
             }
             command.title = switch action {
             case .cancelSearch: "Cancel Search"
             case .system, .dismissPresented: "Close"
-            default: "Go Back"
+            default: MacSettingsWindow.controller != nil && !KeyCommands.canGoBack(settings) ? "Close Settings" : "Go Back"
             }
             // [keys] Round 3: going back is View › Back's (⌘[) item; the Escape item doesn't repeat it.
             if command.title == "Go Back" { command.attributes = .hidden; return true }
@@ -1244,10 +1254,10 @@ extension AppDelegate {
         MacFileWindow.close(scene)
     }
 
-    /// [mac] Mac polish #12: Escape in the Settings window (`KeyCommands.settingsEscape`).
+    /// [mac] Mac polish #12: Escape in Settings (`KeyCommands.settingsEscape`).
     private func escapeInSettings(_ settings: UINavigationController) {
         let action = KeyCommands.settingsEscape(settings)
-        AppLog.note("keys", "escape (settings window): \(action)")
+        AppLog.note("keys", "escape (settings): \(action)")
         let top = KeyCommands.presented(settings)
         switch action {
         case .system:
@@ -1257,7 +1267,13 @@ extension AppDelegate {
         case .cancelSearch:
             KeyCommands.cancelSearch(settings.topViewController?.navigationItem.searchController)
         default:
-            KeyCommands.goBack(settings)
+            if settings.view.hqFirstResponder?.hqTypingInput != nil {
+                settings.view.endEditing(true)
+            } else if let controller = MacSettingsWindow.controller {
+                controller.backOrClose()
+            } else {
+                KeyCommands.goBack(settings)
+            }
         }
     }
     #endif
@@ -1417,7 +1433,13 @@ extension AppDelegate {
     @objc func hqBack(_ sender: Any?) {
         #if targetEnvironment(macCatalyst)
         if let settings = KeyCommands.settingsInFront {   // [mac] Mac polish #12
-            guard KeyCommands.presented(settings) == nil, KeyCommands.canGoBack(settings) else { return }
+            guard KeyCommands.presented(settings) == nil else { return }
+            if let controller = MacSettingsWindow.controller {
+                AppLog.note("keys", "back (in-window settings)")
+                controller.backOrClose()
+                return
+            }
+            guard KeyCommands.canGoBack(settings) else { return }
             AppLog.note("keys", "back (settings window)")
             KeyCommands.goBack(settings)
             return
@@ -1449,12 +1471,17 @@ extension AppDelegate {
     @objc func hqFind(_ sender: Any?) {
         #if targetEnvironment(macCatalyst)
         if let settings = KeyCommands.settingsInFront {   // [mac] Mac polish #12
-            AppLog.note("keys", "find (settings window)")
-            // [mac-ui-issues] A page with no search of its own (and no sheet over it): the column's Search Settings field.
-            if KeyCommands.presented(settings) == nil, let root = MacSettingsWindow.root, root.paneStack != nil,
-               !KeyCommands.canSearch(settings.topViewController) {
-                root.model.focusSearch += 1
-                return
+            AppLog.note("keys", "find (settings)")
+            // A page with no search of its own (and no sheet over it): focus the sidebar's Search Settings field.
+            if KeyCommands.presented(settings) == nil, !KeyCommands.canSearch(settings.topViewController) {
+                if let controller = MacSettingsWindow.controller {
+                    controller.focusSearch()
+                    return
+                }
+                if let root = MacSettingsWindow.root, root.paneStack != nil {
+                    root.model.focusSearch += 1
+                    return
+                }
             }
             KeyCommands.openSearch(KeyCommands.settingsSearchPage(settings))
             return
@@ -1694,7 +1721,7 @@ extension AppDelegate {
 
     @objc func hqSettings(_ sender: Any?) {
         #if targetEnvironment(macCatalyst)
-        if MacSettingsWindow.open() { return }   // [mac-layout] Settings is a window of its own
+        if MacSettingsWindow.toggle() { return }   // [mac-settings-in-window] ⌘, toggles Settings in the main window
         #endif
         whenUncovered { root in
             guard root.pages?.more != nil else { return }

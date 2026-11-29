@@ -583,6 +583,9 @@ final class AppModel: AppServices {
         }
         previewTabs.openPasswordsSettings = { [weak self] presenter in
             guard let self else { return }
+            #if targetEnvironment(macCatalyst)
+            if MacSettingsWindow.open(section: .passwords) { return }
+            #endif
             SettingsScreens.presentSettings(from: presenter, services: self) { nav in
                 if let root = nav.viewControllers.first as? SettingsRootController {
                     SettingsNavigator.openRoot("vault", router: root.router)

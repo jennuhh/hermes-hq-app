@@ -54,10 +54,12 @@ struct TabOrderPage: View {
                 } } footer: { HQSectionFooter {
                     Text(barFooter)
                 } }
-                botsInSidebarSection
-                planUsageSection
+                #if targetEnvironment(macCatalyst)
+                macSidebarOptionsSection
+                #else
                 kanbanSection
                 jobsBadgeSection
+                #endif
                 if !more.isEmpty {
                     Section {
                         // Ids of their own: a row turned on is a new row in the bar, with its drag handle (one that kept
@@ -113,67 +115,113 @@ struct TabOrderPage: View {
         return SettingsWords.kanbanFooter(automatic: choice == .auto, showsTab: shows, tabHidden: !shown.contains(.main(.workspace)))
     }
 
-    /// Kanban Tab: Automatic, On or Off, in a section of its own under the bar's tabs (those rows move; this one
-    /// doesn't). Drawn as the Settings root drew it: the Menu over the row on the iPhone and iPad (#107), the form's
-    /// pop-up on the Mac. The pages stream applies a change at once (never under the finger on that tab), and the
-    /// rows above then name the tab as the bar does.
-    /// [bots-place] The Mac's choice (owner 2026-11-18): the bots in the sidebar, or a Bots row whose list opens beside
-    /// the sidebar as Sessions' does. Only while Bots is one of the sidebar's places.
+    #if targetEnvironment(macCatalyst)
+    /// [mac-settings-in-window] Consolidates the Mac sidebar options into one calm grouped section with inline
+    /// subtitles (instead of 4–5 single-row cards with disconnected grey footers). iOS keeps its native sections.
     @ViewBuilder
-    private var botsInSidebarSection: some View {
-        #if targetEnvironment(macCatalyst)
-        if shown.contains(.main(.bots)) {
-            Section {
-                SwitchRow(title: "Bots in Sidebar", isOn: Binding(get: { botsInSidebar }, set: { on in
+    private var macSidebarOptionsSection: some View {
+        Section {
+            if shown.contains(.main(.bots)) {
+                Toggle(isOn: Binding(get: { botsInSidebar }, set: { on in
                     Haptics.play(.selection)
                     botsInSidebar = on
                     MacSidebar.botsInSidebar = on
-                }))
+                })) {
+                    SettingsRowLabel(
+                        title: "Bots in Sidebar",
+                        systemImage: "person.2",
+                        subtitle: botsInSidebar
+                            ? "Your bots are listed in the sidebar. Turn this off to have a Bots row that opens the list beside the sidebar, as Sessions does."
+                            : "Bots is a row in the sidebar, and the list of bots opens beside it, as Sessions does."
+                    )
+                }
                 .accessibilityIdentifier("tab-order.bots-in-sidebar")
-                // The sidebar's own menu has the same switch: this one follows it.
                 .onReceive(NotificationCenter.default.publisher(for: MacSidebar.botsInSidebarChanged)) { _ in botsInSidebar = MacSidebar.botsInSidebar }
-            } footer: { HQSectionFooter {
-                Text(botsInSidebar ? "Your bots are listed in the sidebar. Turn this off to have a Bots row that opens the list beside the sidebar, as Sessions does."
-                     : "Bots is a row in the sidebar, and the list of bots opens beside it, as Sessions does.")
-            } }
-            // [pinned-only] Owner 2026-11-22: only the pinned bots in the sidebar. The footer says what the name
-            // can't: a bot that isn't pinned is still listed while it wants you.
-            if botsInSidebar {
-                Section {
-                    SwitchRow(title: "Pinned Bots Only", isOn: Binding(get: { pinnedOnly }, set: { on in
+
+                if botsInSidebar {
+                    Toggle(isOn: Binding(get: { pinnedOnly }, set: { on in
                         Haptics.play(.selection)
                         pinnedOnly = on
                         MacSidebar.pinnedOnly = on
-                    }))
+                    })) {
+                        SettingsRowLabel(
+                            title: "Pinned Bots Only",
+                            systemImage: "pin",
+                            subtitle: "A bot that isn’t pinned still shows while it’s working or has a reply you haven’t read."
+                        )
+                    }
                     .accessibilityIdentifier("tab-order.pinned-only")
                     .onReceive(NotificationCenter.default.publisher(for: MacSidebar.pinnedOnlyChanged)) { _ in pinnedOnly = MacSidebar.pinnedOnly }
-                } footer: { HQSectionFooter {
-                    Text("A bot that isn’t pinned still shows while it’s working or has a reply you haven’t read.")
-                } }
+                }
             }
-        }
-        #endif
-    }
 
-    /// [sidebar-usage] Owner 2026-11-28: what is left on each plan, at the sidebar's foot. This Mac only.
-    @ViewBuilder
-    private var planUsageSection: some View {
-        #if targetEnvironment(macCatalyst)
-        Section {
-            SwitchRow(title: "Plan Usage in Sidebar", isOn: Binding(get: { planUsage }, set: { on in
+            Toggle(isOn: Binding(get: { planUsage }, set: { on in
                 Haptics.play(.selection)
                 planUsage = on
                 SidebarUsageStore.shown = on
-            }))
+            })) {
+                SettingsRowLabel(
+                    title: "Plan Usage in Sidebar",
+                    systemImage: "chart.bar",
+                    subtitle: "Shows what is left on your plans (Claude, Codex and others that report it) at the bottom of the sidebar. Click it for every plan and when each one resets."
+                )
+            }
             .accessibilityIdentifier("tab-order.plan-usage")
-            // The sidebar's own menu has the same switch: this one follows it.
             .onReceive(NotificationCenter.default.publisher(for: SidebarUsageStore.shownChanged)) { _ in planUsage = SidebarUsageStore.shown }
-        } footer: { HQSectionFooter {
-            Text("Shows what is left on your plans (Claude, Codex and others that report it) at the bottom of the sidebar. Click it for every plan and when each one resets.")
-        } }
-        #endif
-    }
 
+            if let account, let kanban {
+                let choice = Binding(get: { kanban }, set: { (value: KanbanTabOverride) in
+                    Haptics.play(.selection)
+                    KanbanTabOverride.set(value, for: account)
+                    self.kanban = value
+                })
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label {
+                            Text(Self.kanbanName).foregroundStyle(Color.hqLabel)
+                        } icon: {
+                            iconBox(Image(uiImage: kanbanGlyph).foregroundStyle(Color.hqLabel))
+                        }
+                        Text(kanbanFooter(kanban, account: account))
+                            .font(Font.hq(.footnote))
+                            .foregroundStyle(Color.hqLabel2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, iconWidth + 8)
+                            .accessibilityIdentifier("tab-order.kanban-footer")
+                    }
+                    Spacer(minLength: 16)
+                    MacPopUp(label: Self.kanbanName, selection: choice, options: KanbanTabOverride.allCases) { $0.title }
+                        .accessibilityIdentifier("settings.kanban")
+                        .hqMacSettingsControl()
+                }
+                .revealRow(Self.kanbanRowID, revealed)
+            }
+
+            let jobsChoice = Binding(get: { jobsBadge }, set: { (value: JobsBadgeClear) in
+                Haptics.play(.selection)
+                JobsBadgePref.clear = value
+                jobsBadge = value
+            })
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                SettingsRowLabel(
+                    title: "Jobs Badge",
+                    systemImage: "calendar.badge.clock",
+                    subtitle: SettingsWords.jobsBadgeFooter(jobsBadge)
+                )
+                .accessibilityIdentifier("tab-order.jobs-badge-footer")
+                Spacer(minLength: 16)
+                MacPopUp(label: "Jobs Badge", selection: jobsChoice, options: JobsBadgeClear.allCases) { $0.title }
+                    .accessibilityIdentifier("settings.jobs-badge")
+                    .hqMacSettingsControl()
+            }
+        } header: { HQSectionLabel {
+            Text("Sidebar Options")
+        } }
+    }
+    #endif
+
+    /// Kanban Tab: Automatic, On or Off, in a section of its own under the bar's tabs (those rows move; this one
+    /// doesn't). Drawn as the Settings root drew it: the Menu over the row on the iPhone and iPad (#107).
     @ViewBuilder
     private var kanbanSection: some View {
         if let account, let kanban {

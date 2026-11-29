@@ -20,6 +20,7 @@ enum ConfigScreens {
 
     /// A section's page list (or its only page).
     @MainActor static func open(section: ConfigSection, router: SettingsRouter, reveal: String? = nil) {
+        if router.selectConfigSection?(section, reveal) == true { return }
         router.jump?(.gateway)   // [Mac UI check 2026-11-13] Hermes' in the Mac's category column (`SettingsRouter.jump`)
         // [talk] Voice has rows of this iPhone's own, so it opens with or without the gateway's settings.
         if section.id == "voice" { VoiceSettingsScreens.openSection(router: router); return }

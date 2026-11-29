@@ -488,7 +488,7 @@ final class MacSidebar: UIView {
         settingsButton.accessibilityIdentifier = "mac-sidebar.settings"
         settingsButton.accessibilityLabel = "Settings"
         settingsButton.toolTip = "Settings (⌘,)"
-        settingsButton.addAction(UIAction { _ in MacSettingsWindow.open() }, for: .touchUpInside)
+        settingsButton.addAction(UIAction { _ in MacSettingsWindow.toggle() }, for: .touchUpInside)
         addSubview(settingsButton)
         gatewayDot.translatesAutoresizingMaskIntoConstraints = false
         gatewayDot.isUserInteractionEnabled = false

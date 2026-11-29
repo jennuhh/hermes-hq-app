@@ -172,6 +172,9 @@ import UIKit
     /// Settings, on its Voice section when there is one (set by the settings wiring), from `presenter`.
     static func openVoiceSettings(from presenter: UIViewController) {
         guard let model = TalkWiring.model else { return }
+        #if targetEnvironment(macCatalyst)
+        if MacSettingsWindow.open(section: .config("voice")) { return }
+        #endif
         var top = presenter
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         SettingsScreens.presentSettings(from: top, services: model) { navigation in

@@ -43,6 +43,22 @@ import UIKit
     /// on top. A bot with its own profile edits that profile's settings (`?profile=`); the default bot the gateway's.
     static func openTextToSpeech(profile: String, client: any GatewayClient, botName: String, from presenter: UIViewController) {
         guard let model = TalkWiring.model, let page = ConfigCatalog.page("voice.speech") else { return }
+        #if targetEnvironment(macCatalyst)
+        if MacSettingsWindow.open(section: .config("voice"), then: { router in
+            let own = profile.isEmpty || profile == "default"
+            let store = own ? router.gatewaySettings?.configStore
+                : GatewayConfigStore(api: GatewaySettingsAPI(client: client, profile: profile), readOnly: model.readOnlyGateway)
+            let made = SettingsPageController(title: page.title, VoiceFieldsPage(page: page, store: store, router: router, readsReplies: true,
+                                                                                  botName: own ? nil : botName))
+            made.onDisappear = { store?.flush() }
+            var controllers: [UIViewController] = [made]
+            if let store, let editor = ConfigScreens.makeField("tts.provider", store: store, router: router) {
+                controllers.append(editor)
+                Task { await store.load() }
+            }
+            router.push(controllers)
+        }) { return }
+        #endif
         var top = presenter
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         SettingsScreens.presentSettings(from: top, services: model) { navigation in

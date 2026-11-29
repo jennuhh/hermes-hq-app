@@ -70,4 +70,55 @@ import Testing
         #expect(SettingsSearch.results("backup", in: index).contains { $0.target == .root("backup-reset") })
         #expect(SettingsSearch.results("export", in: index).first?.target == .action("export"))
     }
+
+    @Test func macInWindowSettingsSectionsMatchIOSParity() {
+        // Round-trip every section kind through its persisted storageKey
+        let samples: [MacSettingsSection] = [
+            .gateway, .appearance, .chat, .notifications, .sounds, .deviceAccess, .proactivity,
+            .config("model"), .config("voice"), .config("advanced"), .capabilities,
+            .passwords, .providers, .keys, .billing, .more("profiles"), .backup, .about
+        ]
+        for section in samples {
+            #expect(MacSettingsSection(storageKey: section.storageKey) == section, "\(section.storageKey)")
+        }
+        // Legacy category mapping ensures router.jump(.gateway) never throws Advanced/Voice back to Models
+        #expect(MacSettingsSection.config("model").legacyCategory == .gateway)
+        #expect(MacSettingsSection.config("advanced").legacyCategory == .gateway)
+        #expect(MacSettingsSection.config("voice").legacyCategory == .gateway)
+        #expect(MacSettingsSection.gateway.legacyCategory == .gateway)
+        #expect(MacSettingsSection.providers.legacyCategory == .accounts)
+        #expect(MacSettingsSection.passwords.legacyCategory == .accounts)
+        #expect(MacSettingsSection.capabilities.legacyCategory == .tools)
+        #expect(MacSettingsSection.more("profiles").legacyCategory == .tools)
+        // Root IDs map directly to the exact iOS-matched sidebar section
+        #expect(MacSettingsSection.section(forRootID: "gateway") == .gateway)
+        #expect(MacSettingsSection.section(forRootID: "theme") == .appearance)
+        #expect(MacSettingsSection.section(forRootID: "tab-order") == .appearance)
+        #expect(MacSettingsSection.section(forRootID: "tool-calls") == .chat)
+        #expect(MacSettingsSection.section(forRootID: "sound-picker") == .sounds)
+        #expect(MacSettingsSection.section(forRootID: "phone-calls") == .config("voice"))
+        #expect(MacSettingsSection.section(forRootID: "browser-use-cloud") == .config("browser"))
+        #expect(MacSettingsSection.section(forRootID: "sessions") == .config("workspace"))
+        #expect(MacSettingsSection.section(forRootID: "tile-model") == .config("model"))
+        #expect(MacSettingsSection.section(forRootID: "auxiliary-models") == .config("model"))
+        #expect(MacSettingsSection.section(forRootID: "capabilities") == .capabilities)
+        #expect(MacSettingsSection.section(forRootID: "connectors") == .capabilities)
+        #expect(MacSettingsSection.section(forRootID: ComposioRow.id) == .capabilities)
+        #expect(MacSettingsSection.section(forRootID: "vault") == .passwords)
+        #expect(MacSettingsSection.section(forRootID: "providers") == .providers)
+        #expect(MacSettingsSection.section(forRootID: "keys") == .keys)
+        #expect(MacSettingsSection.section(forRootID: "billing") == .billing)
+        #expect(MacSettingsSection.section(forRootID: "backup-reset") == .backup)
+        #expect(MacSettingsSection.section(forRootID: "about") == .about)
+        #expect(MacSettingsSection.section(forRootID: "licenses") == .about)
+        #expect(MacSettingsSection.section(forRootID: "diagnostics") == .about)
+        // Row IDs land on their owning section
+        #expect(MacSettingsSection.section(forRowID: AppearanceRows.thinkingBar) == .appearance)
+        #expect(MacSettingsSection.section(forRowID: ChatSettingsRows.fewerTimestamps) == .chat)
+        #expect(MacSettingsSection.section(forRowID: "row:share-menu") == .chat)
+        #expect(MacSettingsSection.section(forRowID: SoundsHapticsRows.completionSound) == .sounds)
+        #expect(MacSettingsSection.section(forRowID: "row:plugin-update-checks") == .capabilities)
+        #expect(MacSettingsSection.section(forRowID: "row:check-plugin-updates") == .capabilities)
+        #expect(MacSettingsSection.section(forRowID: "row:tasks") == .config("workspace"))
+    }
 }

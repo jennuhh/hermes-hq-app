@@ -61,10 +61,13 @@ enum SettingsNavigator {
 
     static func openRoot(_ id: String, router: SettingsRouter) {
         let services = router.services
+        // [mac-settings-in-window] In-window Mac Settings: top-level destinations become the pane's root directly,
+        // and sub-pages first select their owning sidebar section so `< Back` names it cleanly.
+        if router.selectRoot?(id) == true { return }
         // [Mac UI check 2026-11-13] In two columns a page of another section (Settings search, a deep link, a link on
         // another page) marks its own section in the column and opens over that section's page, so the mark and Back
         // say where it is; it stayed on General with Back naming whatever page showed before.
-        if let category = category(of: id) { router.jump?(category) }
+        if router.selectRoot == nil, let category = category(of: id) { router.jump?(category) }
         #if targetEnvironment(macCatalyst)
         // [macpass-settings2] A Bots & Tools row More holds on the iPhone (SettingsRootModel.movedFromMoreEntries).
         if id.hasPrefix("more:") {

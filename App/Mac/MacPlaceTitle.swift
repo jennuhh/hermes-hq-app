@@ -29,7 +29,7 @@ enum MacPlaceTitle {
     /// on a page a row opened, as System Settings names its pages. Settings in the main window's pane keeps the app's
     /// pushed-page title.
     static func leadInSettingsPane(_ page: UIViewController, in stack: UINavigationController) {
-        guard stack.parent is SettingsRootController else { return }
+        guard stack.parent is SettingsRootController || stack is MacSettingsNavigationController else { return }
         lead(page, afterBack: stack.viewControllers.first !== page)
     }
 
@@ -38,7 +38,7 @@ enum MacPlaceTitle {
     /// the left, and a page pushed over another after Back ("‹ Capabilities  Skills"), not centred. A chat keeps its
     /// own centred header (the bot and its model), and a page with a title view or leading buttons of its own keeps them.
     static func leadPage(_ page: UIViewController, in stack: UINavigationController) {
-        guard !(stack.parent is SettingsRootController), !(page is ChatViewController),
+        guard !(stack.parent is SettingsRootController), !(stack is MacSettingsNavigationController), !(page is ChatViewController),
               !(page is DetailPlaceholderViewController) else { return }
         let root = stack.viewControllers.first === page
         if root {

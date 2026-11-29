@@ -76,7 +76,7 @@ nonisolated enum SettingsSearch {
     static let checkPluginUpdatesLabel = "Check for Plugin Updates"
     // [mac] No Haptics switch on the Mac: Completion Sound lives in General there, and Sounds & Haptics is its own page on iOS.
     #if targetEnvironment(macCatalyst)
-    static let hasHaptics = false, soundsSection = "General"
+    static let hasHaptics = false, soundsSection = "Sounds"
     #else
     static let hasHaptics = true, soundsSection = "Sounds & Haptics"
     #endif
@@ -149,8 +149,8 @@ nonisolated enum SettingsSearch {
         .init(id: "app:new-chat-key", label: "⌘N Bot", context: "Chat", keywords: ["command n", "cmd n", "shortcut", "keyboard", "new chat", "new session", "default bot", "default profile", "new chat here"], target: .root("row:new-chat-key")),
         .init(id: "app:new-chat-project", label: "⌘N Project", context: "Chat", keywords: ["command n", "cmd n", "shortcut", "default project", "folder", "workspace"], target: .root("row:new-chat-project")),   // [cmd-n] Mac only (filtered in `index`)
         .init(id: "app:shortcut-default-bot", label: "Side Button Bot", context: "Chat", keywords: ["side button", "action button", "power button", "shortcut", "shortcuts", "default bot", "live talk", "siri"], target: .root("row:shortcut-default-bot")),   // [#559] iOS only (filtered in `index`)
-        .init(id: "app:resume", label: "Reopen Last Chat on Launch", context: DeviceWord.isMac ? "General" : "Chat", keywords: ["resume", "restore", "last session", "startup", "launch", ChatRowNotes.resumeLastChat], target: .root("row:resume-last-chat")),
-        .init(id: "app:tips", label: "In-App Tips", context: DeviceWord.isMac ? "General" : "Chat", keywords: ["tips", "hints", "help"], target: .root("row:tips")),
+        .init(id: "app:resume", label: "Reopen Last Chat on Launch", context: "Chat", keywords: ["resume", "restore", "last session", "startup", "launch", ChatRowNotes.resumeLastChat], target: .root("row:resume-last-chat")),
+        .init(id: "app:tips", label: "In-App Tips", context: "Chat", keywords: ["tips", "hints", "help"], target: .root("row:tips")),
         .init(id: "app:appearance", label: "Light or Dark", context: "Appearance", keywords: ["appearance", "dark", "light", "theme", "mode"], target: .root("row:appearance")),
         // [mac] Mac polish #131: the page is Sidebar on the Mac, and its Kanban Tab control Kanban.
         .init(id: "app:tab-order", label: SettingsWords.tabsPageTitle(), context: "Appearance", keywords: ["tabs", "tab bar", "tab order", "reorder", "rearrange", "organize", "move tabs", "sessions first", "sidebar", "hide tabs", "hide bots", "custom tabs", "add a tab", "files tab"], target: .root("tab-order")),   // [taborder]
@@ -174,14 +174,14 @@ nonisolated enum SettingsSearch {
         .init(id: "app:licenses", label: "Open-Source Licenses", context: "About", keywords: ["licence", "license", "open source"], target: .root("licenses")),
         .init(id: "app:default-folder", label: "Default Project Folder", context: sessionsPageTitle, keywords: ["folder", "directory", "project", "workspace", "cwd", "new chat"], target: .root("sessions")),
         .init(id: "app:auto-archive", label: "Auto-Archive Stale Chats", context: sessionsPageTitle, keywords: ["archive", "old chats", "retention", "inactive"], target: .root("sessions")),
-        .init(id: "app:plugin-update-checks", label: autoPluginUpdateChecksLabel, context: "Bots & Tools", keywords: ["plugin", "plugins", "updates", "automatic", "background", "manual", "slow", "check"], target: .root("row:plugin-update-checks")),
-        .init(id: "app:check-plugin-updates", label: checkPluginUpdatesLabel, context: "Bots & Tools", keywords: ["plugin", "plugins", "updates", "check", "manual"], target: .root("row:check-plugin-updates")),
+        .init(id: "app:plugin-update-checks", label: autoPluginUpdateChecksLabel, context: DeviceWord.isMac ? "Capabilities" : "Bots & Tools", keywords: ["plugin", "plugins", "updates", "automatic", "background", "manual", "slow", "check"], target: .root("row:plugin-update-checks")),
+        .init(id: "app:check-plugin-updates", label: checkPluginUpdatesLabel, context: DeviceWord.isMac ? "Capabilities" : "Bots & Tools", keywords: ["plugin", "plugins", "updates", "check", "manual"], target: .root("row:check-plugin-updates")),
     ] + shareMenuRow + VoiceSettingsCatalog.searchRows
 
     /// [macpass-settings2] The Mac's Share Menu row (General) and Window Transparency row (Appearance).
     #if targetEnvironment(macCatalyst)
     private static let shareMenuRow: [SettingsSearchEntry] = [
-        .init(id: "app:share-menu", label: "Share Menu", context: "General", keywords: ["share", "share sheet", "share extension", "send to bot", "other apps"], target: .root("row:share-menu")),
+        .init(id: "app:share-menu", label: "Share Menu", context: "Chat", keywords: ["share", "share sheet", "share extension", "send to bot", "other apps"], target: .root("row:share-menu")),
         .init(id: "app:window-transparency", label: "Window Transparency", context: "Appearance", keywords: ["transparency", "translucent", "glass", "frosted", "vibrancy", "opaque", "solid", "window", "sidebar"], target: .root("row:window-transparency")),
     ]
     #else
@@ -224,8 +224,8 @@ nonisolated enum SettingsSearch {
         ("plugins", "Plugins", ["plugins", "add-ons", "addons", "extensions", "find plugins", "install plugin", "catalog"]),   // [find-plugins]
     ].map { SettingsSearchEntry(id: "page:\($0.0)", label: $0.1, context: "Capabilities", keywords: $0.2, target: .root($0.0), isPage: true) }
 
-    /// Backup & Reset lives under Hermes on Mac and its own page on iPhone; Clear Model Favorites lives under Chat.
-    private static var actionsContext: String { DeviceWord.isMac ? "Hermes" : "Backup & Reset" }
+    /// Backup & Reset is its own section on both iOS and Mac in-window Settings; Clear Model Favorites lives under Chat.
+    private static let actionsContext = "Backup & Reset"
 
     static let actions: [SettingsSearchEntry] = [
         .init(id: "action:export", label: "Export Settings…", context: actionsContext, keywords: ["export", "backup", "save settings", "download"], target: .action("export")),

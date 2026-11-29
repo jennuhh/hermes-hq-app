@@ -221,7 +221,7 @@ final class SettingsRootModel {
             "import-sessions": ["import", "history", "claude code", "codex", "chats"],
         ]
         return SettingsRootView.movedFromMore().map {
-            SettingsSearchEntry(id: "more:\($0.id)", label: $0.title, context: "Bots & Tools", keywords: words[$0.id] ?? [],
+            SettingsSearchEntry(id: "more:\($0.id)", label: $0.title, context: "Bots & Channels", keywords: words[$0.id] ?? [],
                                 target: .root("more:\($0.id)"), isPage: true)
         }
         #else

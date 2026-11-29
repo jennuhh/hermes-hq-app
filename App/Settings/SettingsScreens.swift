@@ -62,6 +62,11 @@ enum KanbanTabOverride: String, CaseIterable, Identifiable {
     /// [Mac AAA 2026-11-16] Two columns: the gateway's page opened as the column's gateway card opens it (the card
     /// marked, the page the pane's root). Nil in one column.
     var openGateway: (() -> Void)?
+    /// [mac-settings-in-window] In-window Mac Settings: selects a top-level sidebar destination directly (returns true
+    /// when handled as the pane's root, false after selecting a parent section so the sub-page pushes cleanly).
+    var selectRoot: ((String) -> Bool)?
+    /// [mac-settings-in-window] In-window Mac Settings: selects a `ConfigSection` directly in the sidebar.
+    var selectConfigSection: ((ConfigSection, String?) -> Bool)?
     let services: any AppServices
     var settings: (any SettingsServices)? { services as? SettingsServices }
 
@@ -90,16 +95,17 @@ enum KanbanTabOverride: String, CaseIterable, Identifiable {
     /// The Bots bar's Settings button: a page sheet (large detent) holding its own navigation stack.
     static func presentSettings(from presenter: UIViewController, services: any AppServices, then: ((UINavigationController) -> Void)? = nil) {
         #if targetEnvironment(macCatalyst)
-        // [mac] Settings has its own window (⌘,): Voice Settings…, Fix… and Manage Gateways… push their page there, as
-        // Add Provider… does, not over a second Settings in a sheet that could disagree with it (Mac polish #35).
-        // [macpass-settings2] The window's own stack, whose first page is the Settings root the callers look for: in two
-        // columns `router.navigation` is the right side's stack (a hosting page first), so Voice Settings…, Fix… and
-        // Manage Gateways… only brought the window forward. The callers push through the root's router (that side).
-        // The pages they push (Voice, Text to Speech, Add Provider) are Hermes pages, so the column marks Hermes and
-        // Back names it, not whichever category was on show.
-        if MacSettingsWindow.open(category: then == nil ? nil : .gateway, then: { router in
-            if let navigation = MacSettingsWindow.root?.navigationController ?? router.navigation { then?(navigation) }
-        }) { return }
+        // [mac-settings-in-window] Settings lives inside the main Mac window (⌘,): Voice Settings…, Fix… and
+        // Manage Gateways… open directly in-window instead of presenting a separate sheet.
+        if let then {
+            if MacSettingsWindow.open(category: .gateway, then: { router in
+                if let navigation = MacSettingsWindow.controller?.paneStack ?? MacSettingsWindow.root?.navigationController ?? router.navigation {
+                    then(navigation)
+                }
+            }) { return }
+        } else if MacSettingsWindow.open() {
+            return
+        }
         #endif
         if openInPane(from: presenter, then: then) { return }   // [m9/ipad]
         let root = SettingsRootController(services: services)
@@ -142,10 +148,7 @@ enum KanbanTabOverride: String, CaseIterable, Identifiable {
     /// Settings with the Gateway page pushed (the title menu's Manage Gateways…).
     static func presentGateways(from presenter: UIViewController, services: any AppServices) {
         #if targetEnvironment(macCatalyst)
-        // [macpass-settings2] As the gateway card opens it: the card marked, the page the right side's root.
-        if MacSettingsWindow.open(then: { router in
-            if let open = MacSettingsWindow.root?.model.openGateway { open() } else { router.push(GatewayPageController(services: services, router: router)) }
-        }) { return }
+        if MacSettingsWindow.open(section: .gateway) { return }
         #endif
         presentSettings(from: presenter, services: services) { navigation in
             guard let root = navigation.viewControllers.first as? SettingsRootController else { return }

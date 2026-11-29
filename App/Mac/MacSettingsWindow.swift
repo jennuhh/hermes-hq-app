@@ -1,100 +1,106 @@
 #if targetEnvironment(macCatalyst)
 import UIKit
 
-/// [mac-layout] Owner 2026-11-03 (the Mac layout study, "I'd like to see it all built"): Settings is a window of its own
-/// on the Mac, as every Mac app's is: ⌘, (Hermes HQ › Settings…) opens it, or brings it forward when it's open, and it
-/// sits beside the main window instead of taking its panes over. The Mac build may have more than one scene for this
-/// (project.yml's post-compile step turns `UIApplicationSupportsMultipleScenes` on for the Mac only); the main window
-/// stays one, and a Settings window left open at quit is not brought back at the next launch.
+/// [mac-settings-in-window] Settings lives inside the main Mac window (like Synara): opening Settings swaps the
+/// leading sidebar to the iOS-matched Settings nav and displays the settings page inside `macCanvas`, keeping chats,
+/// workspace tabs, and the inspector untouched underneath. Every existing caller (`⌘,`, sidebar gear, Open Quickly,
+/// Add Provider…, Sidebar Settings…, Manage Gateways…) routes through this facade.
 @MainActor enum MacSettingsWindow {
     static let configurationName = "Settings"
     static let activityType = "com.hermeshq.settings-window"
 
-    /// The open Settings scene, if any.
+    /// Legacy external Settings scene (always nil now that Settings lives in-window).
     static var scene: UIWindowScene? {
-        // By its delegate: a configuration made in code (not in Info.plist) doesn't keep its name on the session, so
-        // matching the name never found the window (⌘W, to the front, close; sweep 2026-11-03).
         UIApplication.shared.connectedScenes.first { $0.delegate is SettingsSceneDelegate } as? UIWindowScene
     }
 
-    /// The Settings window is the one in front (⌘W closes it, not the main window's chat).
-    static var isKey: Bool { scene?.keyWindow?.hqIsAppKitKey == true }
-
-    /// ⌘, the sidebar's gear and every Settings link: the Settings window, opened or brought forward. Owner 2026-11-09
-    /// ("ignore my message from yesterday … set it up the way that it should be set up"): a window of its own again, as
-    /// 2026-11-03 to 11-08, now in two columns (categories and search on the left, the controls on the right) instead of
-    /// the iPhone's one list in a narrow window, which is what the owner disliked on 11-08. False while the app has no
-    /// main window to read its gateway from (the sign-in form): Settings then opens where it did.
-    @discardableResult static func open() -> Bool { openWindow(then: nil) }
-
-    /// The window, then `then` on its router (Sidebar Settings…, Add Provider…): a page beside the categories.
-    /// `category`: the one marked in the column while that page shows (Sidebar is Appearance's, Providers is Hermes').
-    @discardableResult static func open(category: SettingsCategory? = nil, then: @escaping (SettingsRouter) -> Void) -> Bool {
-        openWindow { router in
-            // [Mac UI check 2026-11-13] Through the router's jump (the column marked, the pane on that category's page,
-            // Back named for it): a window still opening has no `root` yet, so Add Provider… left General marked.
-            if let category {
-                if let jump = router.jump { jump(category) } else { root?.model.category = category }
-            }
-            then(router)
-        }
+    /// The active in-window Settings controller, when Settings is currently open in the main window.
+    static var controller: MacSettingsController? {
+        MainTabController.current?.split?.macSettings
     }
 
-    /// [provider-add] What the window shows once it is up: a page pushed over its index (the model list's Add
-    /// Provider… opens Providers there). A window already open goes back to its index first.
+    /// True while in-window Settings is active in the key main window (so `⌘W`, `⌘F`, `⌘[`, `Esc` act on Settings).
+    static var isKey: Bool {
+        guard let split = MainTabController.current?.split, split.isShowingMacSettings else { return false }
+        return split.viewIfLoaded?.window?.hqIsAppKitKey ?? true
+    }
+
+    /// Opens Settings in the main window (or keeps it open on the current section).
+    @discardableResult static func open() -> Bool { openInWindow(section: nil, then: nil) }
+
+    /// Toggles in-window Settings: closes back to chat when already open (with no modal sheet over it), opens otherwise.
+    @discardableResult static func toggle() -> Bool {
+        guard let split = MainTabController.current?.split else { return false }
+        if let active = split.macSettings {
+            if let presented = active.paneStack.presentedViewController {
+                presented.dismiss(animated: true)
+            } else {
+                split.closeMacSettings(animated: true)
+            }
+            return true
+        }
+        return openInWindow(section: nil, then: nil)
+    }
+
+    /// Opens Settings in the main window directly on `section`, optionally supplying a custom root controller
+    /// (so deep links like Add Provider… build their target root once instead of doubling) or running `then`.
+    @discardableResult static func open(
+        section: MacSettingsSection,
+        rootOverride: ((SettingsRouter) -> UIViewController)? = nil,
+        then: ((SettingsRouter) -> Void)? = nil
+    ) -> Bool {
+        openInWindow(section: section, rootOverride: rootOverride, then: then)
+    }
+
+    /// Opens Settings in the main window, mapping a legacy `SettingsCategory` to its default section, then runs `then`.
+    @discardableResult static func open(category: SettingsCategory? = nil, then: @escaping (SettingsRouter) -> Void) -> Bool {
+        openInWindow(section: category.map(MacSettingsSection.defaultSection(for:)), rootOverride: nil, then: then)
+    }
+
+    /// Legacy compatibility hook (no longer needed for in-window Settings).
     static var pendingPage: ((SettingsRouter) -> Void)?
 
-    /// The window's Settings page, while it is open.
+    /// Legacy `SettingsRootController` accessor (nil for in-window Settings; see `controller`).
     static var root: SettingsRootController? {
         (scene?.windows.first?.rootViewController as? UINavigationController)?.viewControllers.first as? SettingsRootController
     }
 
-    @discardableResult private static func openWindow(then: ((SettingsRouter) -> Void)?) -> Bool {
-        guard MainTabController.current != nil else { return false }
-        if let root {
-            if let then {
-                root.backToIndex()
-                then(root.router)
+    @discardableResult private static func openInWindow(
+        section: MacSettingsSection?,
+        rootOverride: ((SettingsRouter) -> UIViewController)? = nil,
+        then: ((SettingsRouter) -> Void)?
+    ) -> Bool {
+        guard let split = MainTabController.current?.split else { return false }
+        if let window = split.viewIfLoaded?.window {
+            if let app = (NSClassFromString("NSApplication") as? NSObject.Type)?.value(forKey: "sharedApplication") as? NSObject,
+               app.value(forKey: "hidden") as? Bool == true {
+                app.perform(NSSelectorFromString("unhideWithoutActivation"))
             }
-        } else {
-            pendingPage = then
+            window.hqMacOrderFront(activating: true)
         }
-        AppLog.note("mac", scene == nil ? "settings window: open" : "settings window: to the front")
-        // [macpass-settings2] A hidden app (⌘H) shown again by the request below put its windows back as they were
-        // left, the main window over the Settings window just made: Settings seemed to take seconds to open. Shown
-        // first, the new window opens over it.
-        if let app = (NSClassFromString("NSApplication") as? NSObject.Type)?.value(forKey: "sharedApplication") as? NSObject,
-           app.value(forKey: "hidden") as? Bool == true {
-            AppLog.note("mac", "settings window: the app was hidden, shown first")
-            app.perform(NSSelectorFromString("unhideWithoutActivation"))
-        }
-        UIApplication.shared.requestSceneSessionActivation(scene?.session, userActivity: NSUserActivity(activityType: activityType), options: nil) { error in
-            AppLog.note("mac", "settings window: couldn't open (\(error.localizedDescription))")
-        }
-        if let window = scene?.keyWindow ?? scene?.windows.first { window.hqMacOrderFront(activating: true) }
+        split.openMacSettings(section: section, rootOverride: rootOverride, animated: true, then: then)
         return true
     }
 
     static func close() {
-        guard let scene else { return }
-        UIApplication.shared.requestSceneSessionDestruction(scene.session, options: nil)
+        MainTabController.current?.split?.closeMacSettings(animated: true)
+        if let scene {
+            UIApplication.shared.requestSceneSessionDestruction(scene.session, options: nil)
+        }
     }
 
-    /// A Settings window's session, also after a relaunch (marked in `userInfo` when it connects).
+    /// A legacy Settings window's session, also after a relaunch.
     static func isSettings(_ session: UISceneSession) -> Bool {
         session.configuration.name == configurationName || session.userInfo?[userInfoKey] as? Bool == true
     }
     static let userInfoKey = "HQSettingsWindow"
-    /// [mac-feel D29] The Settings window's frame as it was left (`WindowFit.encode`, the screen's own points).
     static let frameKey = "HQMacSettingsWindowFrame"
 
-    /// The scene configuration for a Settings window being connected (a request from `open`, or one restored).
+    /// Claim any legacy restored Settings window session from an older build so `SettingsSceneDelegate` can
+    /// immediately destroy it instead of letting AppDelegate fall through to `"Default"` and spawn a second main window.
     static func configuration(for session: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration? {
-        let asked = options.userActivities.contains { $0.activityType == activityType }
-        guard asked || isSettings(session) else { return nil }
-        let configuration = UISceneConfiguration(name: configurationName, sessionRole: session.role)
-        configuration.delegateClass = SettingsSceneDelegate.self
-        return configuration
+        guard isSettings(session) else { return nil }
+        return UISceneConfiguration(name: configurationName, sessionRole: session.role)
     }
 
     #if DEBUG
@@ -149,26 +155,40 @@ import UIKit
                 }
             }
             // [provider-add] `-HQDebugSettingsWindowPage providers|add|<preset id>`: Providers, its Add Provider
-            // chooser, or a preset's page, in the window.
-            guard let page = UserDefaults.standard.string(forKey: "HQDebugSettingsWindowPage"), !page.isEmpty else { open(); return }
-            open { router in
-                let preset = ProviderPreset.all.first(where: { $0.id == page })
-                router.jump?(.gateway)   // [Mac UI check 2026-11-13] Providers is Hermes'
-                router.push("Providers", ProvidersPageView(router: router, startAdding: page == "add"))
-                guard let preset else { return }
-                let api = router.gatewaySettings?.settingsAPI
-                let env = EnvKeysModel(api: api, readOnly: false)
-                let custom = CustomProvidersModel(api: api, readOnly: false, account: MainTabController.current?.services.account?.id)
-                Task { @MainActor in
-                    await env.load()
-                    await custom.load()
-                    try? await Task.sleep(for: .seconds(0.5))
-                    let screen: UIViewController = switch ProviderAdding.route(preset, vars: env.vars) {
-                    case .key(let info): SettingsPageController(title: preset.name, EnvKeyEditor(key: info.key, label: preset.name, model: env))
-                    case .custom(let draft): SettingsPageController(title: preset.name, CustomProviderEditor(model: custom, router: router, original: draft))
+            // chooser, or a preset's page, in-window.
+            if let page = UserDefaults.standard.string(forKey: "HQDebugSettingsWindowPage"), !page.isEmpty {
+                let override: ((SettingsRouter) -> UIViewController)? = page == "add"
+                    ? { router in SettingsPageController(title: "Providers", ProvidersPageView(router: router, startAdding: true)) }
+                    : nil
+                open(section: .providers, rootOverride: override) { router in
+                    let preset = ProviderPreset.all.first(where: { $0.id == page })
+                    guard let preset else { return }
+                    let api = router.gatewaySettings?.settingsAPI
+                    let env = EnvKeysModel(api: api, readOnly: false)
+                    let custom = CustomProvidersModel(api: api, readOnly: false, account: MainTabController.current?.services.account?.id)
+                    Task { @MainActor in
+                        await env.load()
+                        await custom.load()
+                        try? await Task.sleep(for: .seconds(0.5))
+                        let screen: UIViewController = switch ProviderAdding.route(preset, vars: env.vars) {
+                        case .key(let info): SettingsPageController(title: preset.name, EnvKeyEditor(key: info.key, label: preset.name, model: env))
+                        case .custom(let draft): SettingsPageController(title: preset.name, CustomProviderEditor(model: custom, router: router, original: draft))
+                        }
+                        screen.navigationItem.largeTitleDisplayMode = .never
+                        router.push(screen)
                     }
-                    screen.navigationItem.largeTitleDisplayMode = .never
-                    router.push(screen)
+                }
+            } else {
+                open()
+            }
+            if let name = UserDefaults.standard.string(forKey: "HQDebugSettingsWindow"), !name.isEmpty,
+               let window = MainTabController.current?.view.window {
+                SettingsWindowTour.startIfAsked(window: window, name: name)
+                if UserDefaults.standard.string(forKey: "HQDebugSettingsTour")?.isEmpty != false {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + max(2.5, UserDefaults.standard.double(forKey: "HQDebugSettingsWindowWait"))) { [weak window] in
+                        guard let window else { return }
+                        MacShots.shoot(window, to: URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "\(name).png"))
+                    }
                 }
             }
         }
@@ -197,126 +217,13 @@ import UIKit
     }
 }
 
-/// The Settings window: the Settings index and its pages in one stack, titled "Settings", in the app's theme.
+/// Legacy Settings window scene delegate: immediately destroys any restored Settings window session left over
+/// from an older build so it never falls through to `"Default"` and opens a second main window.
 final class SettingsSceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
-        session.userInfo = (session.userInfo ?? [:]).merging([MacSettingsWindow.userInfoKey: true]) { $1 }
-        guard let windowScene = scene as? UIWindowScene, let services = MainTabController.current?.services else {
-            UIApplication.shared.requestSceneSessionDestruction(session, options: nil)
-            return
-        }
-        windowScene.title = "Settings"
-        windowScene.titlebar?.titleVisibility = .hidden
-        windowScene.titlebar?.toolbar = nil
-        windowScene.sizeRestrictions?.minimumSize = CGSize(width: 900, height: 600)
-        // A settings-sized window (about 860 × 640 pt on the screen at the app's 77 %: the category column and a form
-        // beside it, as System Settings), where the main window is.
-        // Mac polish #101: a system frame is in the screen's own points, not the app's (780 × 830 opened that big), and
-        // the window is kept inside the screen's visible part (its foot went under the Dock on a laptop).
-        // [mac-feel D29] Where and how big it was left, as System Settings and every Mac app's own windows are: it no
-        // longer came back at its first size beside the main window each time. Kept inside the screen it is on now (a
-        // second screen unplugged, a Dock that grew).
-        let kept = WindowFit.decode(UserDefaults.standard.string(forKey: MacSettingsWindow.frameKey), minimum: CGSize(width: 320, height: 240))
-        // [macpass-sidebar] Also with no main window to sit beside (closed, or not on show yet): it opened at the
-        // system's own size for a new window of this app, 1321 pt wide at the screen's left edge, with its content
-        // shifted up and a blank band at its foot. Now it opens as left, or settings-sized in the middle of the screen.
-        let main = MainTabController.current?.view.window?.windowScene?.effectiveGeometry.systemFrame
-        let beside = main.map { CGRect(x: $0.minX + 60, y: $0.minY + 40, width: 860, height: 640) }
-        let screen = MacSettingsWindow.visibleScreen(around: kept ?? beside ?? .zero)
-        let centred = screen.map { CGRect(x: ($0.midX - 430).rounded(), y: ($0.midY - 320).rounded(), width: 860, height: 640) }
-        if let asked = kept ?? beside ?? centred {
-            let visible = MacSettingsWindow.visibleScreen(around: asked)
-            let frame = WindowFit.inside(asked, visible: visible)
-            AppLog.note("mac", "settings window: \(kept == nil ? "" : "as left, ")\(Int(frame.width))×\(Int(frame.height)) at \(Int(frame.minX)),\(Int(frame.minY)) in \(visible.map { "\(Int($0.width))×\(Int($0.height)) at \(Int($0.minX)),\(Int($0.minY))" } ?? "an unknown screen")")
-            opening = frame
-            windowScene.requestGeometryUpdate(.Mac(systemFrame: frame)) { _ in }
-        }
-        // The frames the window passes through while it opens (the system's own first, then the one asked for) are not
-        // a place the owner chose: kept from the first frame that is the one asked for, or 1.5 s on.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.opening = nil; self?.keeps = true }
-        let window = UIWindow(windowScene: windowScene)
-        MacToolTips.install(on: window)
-        MacTitleBarClick.install(on: window)
-        AppearanceSetting.apply(to: window)
-        Theme.shared.adopt(window)
-        let root = SettingsRootController(services: services)
-        root.model.ownWindow = true
-        let navigation = UINavigationController(rootViewController: root)
-        root.router.navigation = navigation
-        root.navigationItem.largeTitleDisplayMode = .never
-        navigation.navigationBar.prefersLargeTitles = false
-        // Mac polish #2: its pages take the main window's solid page bar as they show (`MacWindow.pageBar`); a plain
-        // stack left them the system's clear one, so rows showed through under the title in a frosted band.
-        navigation.delegate = PushedPageTitles.shared
-        MacWindow.pageBar(root)
-        navigation.view.backgroundColor = HQPalette.groupedPage
-        window.rootViewController = navigation
-        window.makeKeyAndVisible()
-        self.window = window
-        AppLog.note("mac", "settings window: shown")
-        // [macpass-settings2] Opened while the app was behind another app, the window was made in 0.3 s but could stay
-        // behind the main window: it takes the front once AppKit's window is up.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak window] in window?.hqMacOrderFront(activating: false) }
-        if let page = MacSettingsWindow.pendingPage {   // [provider-add]
-            MacSettingsWindow.pendingPage = nil
-            // Once the window is laid out: the page goes beside the categories (the pane's own stack), not over them.
-            DispatchQueue.main.async {
-                navigation.view.layoutIfNeeded()
-                root.settleColumns()
-                page(root.router)
-            }
-        }
-        #if DEBUG
-        // `-HQDebugSettingsWindow <name>`: the window as <name>.png (POSTed with -HQDebugMacShotsPost) 4 s after it opens.
-        if let name = UserDefaults.standard.string(forKey: "HQDebugSettingsWindow"), !name.isEmpty {
-            SettingsWindowTour.startIfAsked(window: window, name: name)   // [Mac AAA 2026-11-16]
-            DispatchQueue.main.asyncAfter(deadline: .now() + max(4, UserDefaults.standard.double(forKey: "HQDebugSettingsWindowWait"))) { [weak window] in
-                guard let window else { return }
-                MacShots.shoot(window, to: URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "\(name).png"))
-                let nav = window.rootViewController as? UINavigationController
-                let top = nav?.topViewController
-                let scroll = top?.view.settingsScroll
-                let text = """
-                window \(window.bounds) traits \(window.traitCollection.horizontalSizeClass.rawValue)
-                bar \(nav?.navigationBar.frame ?? .zero) large \(nav?.navigationBar.prefersLargeTitles ?? false) mode \(top?.navigationItem.largeTitleDisplayMode.rawValue ?? -1)
-                safe \(top?.view.safeAreaInsets ?? .zero) search \(top?.navigationItem.searchController != nil)
-                stack \(nav?.viewControllers.map { "\($0.title ?? "-")/\($0.navigationItem.title ?? "-")/\($0.navigationItem.backButtonTitle ?? "-")" } ?? [])
-                items \(nav?.navigationBar.items?.map { "\($0.title ?? "-")/\($0.backButtonTitle ?? "-")" } ?? [])
-                scroll \(scroll.map { "\($0.frame) inset \($0.adjustedContentInset) offset \($0.contentOffset)" } ?? "none")
-                save \(nav.flatMap { KeyCommands.saveCommand(in: $0) }.map { "\(type(of: $0.owner)) \"\($0.command.title)\" \($0.command.action.map(NSStringFromSelector) ?? "-")" } ?? "none")
-                """
-                let url = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "\(name)-bar.txt")
-                try? text.write(to: url, atomically: true, encoding: .utf8)
-                MacShots.post(url)
-            }
-        }
-        #endif
-    }
-
-
-    /// The frame asked for while the window opens (nil once it has it), and whether its frame is being kept yet.
-    private var opening: CGRect?
-    private var keeps = false
-
-    // [mac-feel D29] Every move and resize: where the window is now is where it opens next time. The previous
-    // geometry is not read (UIKit passes nil for the first one, which the Swift signature cannot say).
-    func windowScene(_ windowScene: UIWindowScene, didUpdateEffectiveGeometry previousEffectiveGeometry: UIWindowScene.Geometry) {
-        let frame = windowScene.effectiveGeometry.systemFrame
-        if let opening, abs(frame.minX - opening.minX) < 2, abs(frame.minY - opening.minY) < 2,
-           abs(frame.width - opening.width) < 2, abs(frame.height - opening.height) < 2 {
-            self.opening = nil
-            keeps = true
-            return
-        }
-        // Full screen is a state of the window, not a size to come back at.
-        guard keeps, !windowScene.isFullScreen, !frame.isEmpty else { return }
-        UserDefaults.standard.set(WindowFit.encode(frame), forKey: MacSettingsWindow.frameKey)
-    }
-
-    func sceneDidDisconnect(_ scene: UIScene) {
-        AppLog.note("mac", "settings window: closed")
+        UIApplication.shared.requestSceneSessionDestruction(session, options: nil)
     }
 }
 #endif

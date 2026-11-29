@@ -191,7 +191,9 @@ private extension ProviderAddRoute {
             router.push("Providers", ProvidersPageView(router: router, startAdding: true))
         }
         #if targetEnvironment(macCatalyst)
-        if MacSettingsWindow.open(category: .accounts, then: push) { return }
+        if MacSettingsWindow.open(section: .providers, rootOverride: { router in
+            SettingsPageController(title: "Providers", ProvidersPageView(router: router, startAdding: true))
+        }) { return }
         #endif
         guard let services = MainTabController.current?.services else { return }
         var top = presenter
