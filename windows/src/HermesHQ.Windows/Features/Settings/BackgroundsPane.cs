@@ -40,8 +40,7 @@ public static class BackdropPainter
             var folder = place == BackdropPlace.Chats && state.SameAsApp ? PhotoFolder(BackdropPlace.App) : PhotoFolder(place);
             var full = Path.Combine(folder, photo.FileName);
             if (!File.Exists(full)) return null;
-            var path = state.Blur ? EnsureBlurredPhoto(full) ?? full : full;
-            return new ImageBrush { ImageSource = new BitmapImage(new Uri(path)), Stretch = Stretch.UniformToFill, Opacity = 1.0 - wash * 0.5 };
+            return new ImageBrush { ImageSource = new BitmapImage(new Uri(full)), Stretch = Stretch.UniformToFill, Opacity = 1.0 - wash * 0.5 };
         }
 
         if (source.IsSolid)
@@ -76,42 +75,6 @@ public static class BackdropPainter
         return null;
     }
 
-    private static string? EnsureBlurredPhoto(string sourcePath)
-    {
-        var cachePath = sourcePath + ".blur.png";
-        try
-        {
-            if (File.Exists(cachePath) && File.GetLastWriteTimeUtc(cachePath) >= File.GetLastWriteTimeUtc(sourcePath))
-                return cachePath;
-            using var original = SkiaSharp.SKBitmap.Decode(sourcePath);
-            if (original == null || original.Width <= 0 || original.Height <= 0) return null;
-            var scale = Math.Min(1.0, 640.0 / Math.Max(original.Width, original.Height));
-            var w = Math.Max(1, (int)Math.Round(original.Width * scale));
-            var h = Math.Max(1, (int)Math.Round(original.Height * scale));
-            var info = new SkiaSharp.SKImageInfo(w, h, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Premul);
-            using var surface = SkiaSharp.SKSurface.Create(info);
-            if (surface == null) return null;
-            using var paint = new SkiaSharp.SKPaint
-            {
-                IsAntialias = true,
-                FilterQuality = SkiaSharp.SKFilterQuality.Medium,
-                ImageFilter = SkiaSharp.SKImageFilter.CreateBlur(18f, 18f, SkiaSharp.SKShaderTileMode.Clamp),
-            };
-            surface.Canvas.DrawBitmap(original, new SkiaSharp.SKRect(0, 0, w, h), paint);
-            using var image = surface.Snapshot();
-            using var data = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 90);
-            if (data == null) return null;
-            var tmp = cachePath + ".tmp";
-            using (var fs = File.Create(tmp)) data.SaveTo(fs);
-            File.Move(tmp, cachePath, overwrite: true);
-            return cachePath;
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-    }
-
     private static Rgba BlendVeil(Rgba color, Rgba page, double wash) =>
         wash <= 0 ? color : page.Alpha(wash).Over(color);
 }
@@ -121,12 +84,10 @@ public static class BackdropPainter
 /// (Classic, Solids, Photo, Illustrated, Painted, Doodles), and WinUI 3 ColorPicker for custom Studio Matte colors.
 internal static class BackgroundsPane
 {
-    private static BackdropPlace _lastPlace = BackdropPlace.Chats;
-
     public static FrameworkElement Make()
     {
         var host = new ContentControl { IsTabStop = false, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        var place = _lastPlace;
+        var place = BackdropPlace.Chats;
         var selectedGroup = InitialGroup(BackdropPainter.Prefs.Load(place));
 
         void Draw()
@@ -150,7 +111,6 @@ internal static class BackgroundsPane
                 btn.Click += (_, _) =>
                 {
                     place = targetPlace;
-                    _lastPlace = targetPlace;
                     selectedGroup = InitialGroup(prefs.Load(place));
                     Draw();
                 };

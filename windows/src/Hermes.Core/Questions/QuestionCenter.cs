@@ -494,8 +494,7 @@ public sealed class QuestionCenter : IDisposable
         var parameters = new JsonObject { ["session_id"] = session, ["questions"] = new JsonArray(question) };
         if (LinksFor(session).Any(l => l.TurnInterrupted) || ClarifyText.Normalize(parameters.Get("questions")).Count == 0)
         {
-            _ = SharedRespondAsync(promptId, session, prompt, "")
-                .ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+            _ = SharedRespondAsync(promptId, session, prompt, "").ContinueWith(_ => { }, TaskScheduler.Default);
             return;
         }
         _undelivered.Remove(session);

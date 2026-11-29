@@ -116,8 +116,7 @@ public sealed class NousAccount(GatewaySession session)
         if (_session is { } id)
         {
             var profile = _profile;
-            _ = session.SendAsync(HttpMethod.Delete, $"/api/providers/oauth/sessions/{Uri.EscapeDataString(id)}", Q(profile))
-                .ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+            _ = session.SendAsync(HttpMethod.Delete, $"/api/providers/oauth/sessions/{Uri.EscapeDataString(id)}", Q(profile));
         }
         _session = null;
         Set(new States.SignedOut());

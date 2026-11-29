@@ -25,8 +25,8 @@ public static class Kit
     public static Brush Orange => new SolidColorBrush(ColorHelper.FromArgb(255, 0xF0, 0x8A, 0x00));
     public static Brush Green => new SolidColorBrush(ColorHelper.FromArgb(255, 0x30, 0xB9, 0x4D));
 
-    /// Desktop readable width for Windows forms and lists.
-    public const double ReadableWidth = 1120;
+    /// The Mac form's readable width (MacForm.readableWidth).
+    public const double ReadableWidth = 680;
 
     public static TextBlock Text(string text, double size = 14, Brush? color = null, bool bold = false, bool wrap = true,
         int maxLines = 0) => new()
@@ -71,7 +71,7 @@ public static class Kit
         return new Border
         {
             Child = stack, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
-            Background = Res<Brush>("HQSoftCardBrush"), BorderBrush = Res<Brush>("HQSoftCardStrokeBrush"),
+            Background = Res<Brush>("CardBackgroundFillColorDefaultBrush"), BorderBrush = Res<Brush>("CardStrokeColorDefaultBrush"),
         };
     }
 
@@ -152,24 +152,11 @@ public static class Kit
         return s;
     }
 
-    /// The page body: a scrolling column that tracks the ScrollViewer's live ViewportWidth so resizing sideways never offsets or clips cards.
+    /// The page body: a scrolling column at the readable width.
     public static ScrollViewer Column(out StackPanel content, double width = ReadableWidth)
     {
-        var panel = new StackPanel { Padding = new Thickness(24, 8, 24, 28), HorizontalAlignment = HorizontalAlignment.Stretch };
-        content = panel;
-        var scroll = new ScrollViewer
-        {
-            Content = panel,
-            HorizontalScrollMode = ScrollMode.Disabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-        };
-        scroll.SizeChanged += (_, _) =>
-        {
-            if (scroll.ViewportWidth > 0)
-                panel.Width = scroll.ViewportWidth;
-        };
-        return scroll;
+        content = new StackPanel { MaxWidth = width, Padding = new Thickness(20, 8, 20, 28), HorizontalAlignment = HorizontalAlignment.Stretch };
+        return new ScrollViewer { Content = content, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     }
 
     // ------------------------------------------------------------------ page states

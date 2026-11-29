@@ -101,9 +101,9 @@ internal static partial class ProofWalks
     private static string? RingWalkRows(ShellPage shell, bool on)
     {
         var bot = Shown(shell.SidebarList).OfType<ListViewItem>().FirstOrDefault(i => i.Tag is SidebarBot b && b.Bot.Id == RowStepsWalkProof.Bot);
-        var list = Shown(Root).OfType<SessionsPage>().FirstOrDefault()?.FindName("SessionList") as DependencyObject;
-        var chat = list == null ? null : Shown(list).OfType<ContentControl>().FirstOrDefault(i =>
-            i.Tag?.GetType().Name == "ChatRow" && AutomationProperties.GetName(i)?.StartsWith(RowStepsWalkProof.SideTitle + ". ", StringComparison.Ordinal) == true);
+        var list = Shown(Root).OfType<SessionsPage>().FirstOrDefault()?.FindName("SessionList") as ListView;
+        var chat = list == null ? null : Shown(list).OfType<ListViewItem>().FirstOrDefault(i =>
+            AutomationProperties.GetName(i)?.StartsWith(RowStepsWalkProof.SideTitle + ". ", StringComparison.Ordinal) == true);
         if (bot == null || chat == null || !RingWalkVisible(bot) || !RingWalkVisible(chat)) return "missing visible bot or session row";
         var b = Drawn(bot); var c = Drawn(chat);
         var state = RowStepsWalkProof.BotRow(b.Name, b.Texts, RowStepsWalkProof.BotName, RowStepsWalkProof.BotLine)
@@ -111,7 +111,7 @@ internal static partial class ProofWalks
         if (state != null) return state;
         if (!Shown(bot).OfType<StackPanel>().Any(p => p.Children.Count == 3 && p.Children.All(dot => dot is Ellipse e && e.Fill != null && RingWalkVisible(e))))
             return "the working bot lost its three visible dots";
-        foreach (var row in new FrameworkElement[] { bot, chat })
+        foreach (var row in new[] { bot, chat })
         {
             var rings = Shown(row).OfType<Border>().Where(r => Equals(r.Tag, "working-ring")).ToList();
             if (rings.Count != (on ? 1 : 0)) return "working row has the wrong number of rings";

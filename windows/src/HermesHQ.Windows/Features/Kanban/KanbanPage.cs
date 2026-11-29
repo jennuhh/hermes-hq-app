@@ -1,4 +1,6 @@
+using Hermes.Core;
 using Hermes.Core.Kanban;
+using Hermes.Core.Rpc;
 using HermesHQ.Services;
 using HermesHQ.Shell;
 using Microsoft.UI.Dispatching;
@@ -49,6 +51,8 @@ public sealed partial class KanbanPage : Page
     private string? _selected;
     private bool _retrying;
     private string? _dragging;
+    private bool _pendingRender;
+    private HermesClient? _watchedClient;
     // More than eight boards: the board button pushes this "Boards" list over the page (KanbanBoardListController).
     private readonly Grid _boardsPage = new() { Visibility = Visibility.Collapsed };
     private readonly Grid _pageRoot;
@@ -164,10 +168,12 @@ public sealed partial class KanbanPage : Page
     {
         base.OnNavigatedTo(e);
         if (AppState.Client is not { } client) return;
-        _store = new KanbanStore(new KanbanApi(new GatewaySessionRest(client.Session)), client.AccountId, new FileKanbanPrefs());
+        _store = new KanbanStore(new KanbanApi(new GatewaySessionRest(client.Session)), client.AccountId, new FileKanbanPrefs(),
+            dialEvents: KanbanEventsDialer.For(client.Session));
         _store.Changed += OnChanged;
         _store.WriteFailed += OnStoreNotice;
         _store.Notice += OnStoreNotice;
+        WatchClient(client);
         _store.SetVisible(true);
         AppLog.Note("kanban", "board shown");
         Render();
@@ -179,6 +185,9 @@ public sealed partial class KanbanPage : Page
         base.OnNavigatedFrom(e);
         _taskPanel?.Stop();
         CloseBoardList();
+        WatchClient(null);
+        _dragging = null;
+        _pendingRender = false;
         if (_store != null)
         {
             _store.SetVisible(false);
@@ -186,6 +195,19 @@ public sealed partial class KanbanPage : Page
             _store.WriteFailed -= OnStoreNotice;
             _store.Notice -= OnStoreNotice;
         }
+    }
+
+    private void WatchClient(HermesClient? client)
+    {
+        if (ReferenceEquals(client, _watchedClient)) return;
+        if (_watchedClient != null) _watchedClient.Rpc.StateChanged -= OnLinkChanged;
+        _watchedClient = client;
+        if (client != null) client.Rpc.StateChanged += OnLinkChanged;
+    }
+
+    private void OnLinkChanged(ConnectionState state)
+    {
+        if (state == ConnectionState.Open) _ui.TryEnqueue(() => _store?.GatewayReady());
     }
 
     private void OnChanged() => _ui.TryEnqueue(Render);
@@ -202,6 +224,8 @@ public sealed partial class KanbanPage : Page
     private void Render()
     {
         if (_store is not { } store) return;
+        if (_dragging != null) { _pendingRender = true; return; }
+        _pendingRender = false;
         RenderBoardButton(store);
         if (_boardList != null) RefreshBoardList(store);
         // [WIN-KANBAN-SEARCH-STATE] One decision for the state and the bar (KanbanSearchState, the Mac's
@@ -390,7 +414,7 @@ public sealed partial class KanbanPage : Page
         var card = new Border
         {
             Child = rows, CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1),
-            Background = Brush("HQSoftCardBrush"), BorderBrush = Brush("HQSoftCardStrokeBrush"),
+            Background = Brush("CardBackgroundFillColorDefaultBrush"), BorderBrush = Brush("CardStrokeColorDefaultBrush"),
             HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(16, 4, 16, 8),
         };
         AutomationProperties.SetAutomationId(rows, "kanban.boards.list");
@@ -607,9 +631,15 @@ public sealed partial class KanbanPage : Page
         panel.Drop += (_, _) =>
         {
             panel.BorderBrush = Solid(Microsoft.UI.Colors.Transparent);
-            if (!Takes() || store.Board?.Task(_dragging!) is not { } task) return;
+            if (!Takes() || store.Board?.Task(_dragging!) is not { } task)
+            {
+                _dragging = null;
+                if (_pendingRender) Render();
+                return;
+            }
             _dragging = null;
             _ = store.MoveAsync(task, status);
+            if (_pendingRender) Render();
         };
         return panel;
     }
@@ -645,13 +675,13 @@ public sealed partial class KanbanPage : Page
         var card = new Border
         {
             Child = stack, Padding = new Thickness(10, 9, 10, 9), CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(1),
-            Background = chosen ? AccentWash(0.14) : Brush("HQSoftCardBrush"),
-            BorderBrush = chosen ? AccentWash(0.6) : Brush("HQSoftCardStrokeBrush"), CanDrag = true,
+            Background = chosen ? AccentWash(0.14) : Brush("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = chosen ? AccentWash(0.6) : Brush("CardStrokeColorDefaultBrush"), CanDrag = true,
         };
         AutomationProperties.SetName(card, model.Spoken);
         AutomationProperties.SetAutomationId(card, "kanban-task-" + task.Id);
         card.PointerEntered += (_, _) => { if (_selected != task.Id) card.Background = Brush("CardBackgroundFillColorSecondaryBrush"); };
-        card.PointerExited += (_, _) => { if (_selected != task.Id) card.Background = Brush("HQSoftCardBrush"); };
+        card.PointerExited += (_, _) => { if (_selected != task.Id) card.Background = Brush("CardBackgroundFillColorDefaultBrush"); };
         card.Tapped += (_, _) => OpenTask(task.Id);
         card.DragStarting += (_, e) =>
         {
@@ -659,7 +689,11 @@ public sealed partial class KanbanPage : Page
             e.Data.SetText(task.Title.Length == 0 ? task.Id : task.Title);
             e.Data.RequestedOperation = DataPackageOperation.Move;
         };
-        card.DropCompleted += (_, _) => _dragging = null;
+        card.DropCompleted += (_, _) =>
+        {
+            _dragging = null;
+            if (_pendingRender) Render();
+        };
         card.ContextFlyout = CardMenu(task, store);
         return card;
     }

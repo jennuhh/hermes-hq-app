@@ -197,13 +197,7 @@ public sealed partial class TasksPage : Page, IKeyRefreshing
             if (_store != null) _ = _store.RescheduleAsync([taskId], day, preserveTime: true, zone: Zone);
         };
 
-        var listScroll = new ScrollViewer
-        {
-            Content = _list,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollMode = ScrollMode.Disabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-        };
+        var listScroll = new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollMode = ScrollMode.Disabled };
         var center = new Grid();
         center.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         center.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -459,34 +453,18 @@ public sealed partial class TasksPage : Page, IKeyRefreshing
 
         foreach (var group in groups)
         {
-            var section = new StackPanel();
             if (TodoViews.PageHeading(group.Kind, _view, searching, now, Zone, sections, BotName) is { } h)
-                section.Children.Add(GroupHeading(group, h.Title, h.Detail, TodoViews.DoneFold(group.Kind, _doneOpen, searching)));
-            if (TodoViews.ShowsRows(group.Kind, _doneOpen, searching))
+                _list.Children.Add(GroupHeading(group, h.Title, h.Detail, TodoViews.DoneFold(group.Kind, _doneOpen, searching)));
+            if (!TodoViews.ShowsRows(group.Kind, _doneOpen, searching)) continue;
+            var arranging = group.Kind == TodoGroupKind.Open && _view.ListId != null && !searching && !hasFilters;
+            if (arranging) _openIds = [.. group.Tasks.Select(t => t.Id)];
+            var allowDayDrag = _view == TodoView.Upcoming && !searching && !store.ReadOnlyGateway && !_selection.Active;
+            foreach (var task in group.Tasks) _list.Children.Add(RowView(task, group.Kind, now, arranging, allowDayDrag));
+            if (group.Kind.IsNext && group.More > 0 && group.Kind.Arg is { } list)
             {
-                var arranging = group.Kind == TodoGroupKind.Open && _view.ListId != null && !searching && !hasFilters;
-                if (arranging) _openIds = [.. group.Tasks.Select(t => t.Id)];
-                var allowDayDrag = _view == TodoView.Upcoming && !searching && !store.ReadOnlyGateway && !_selection.Active;
-                foreach (var task in group.Tasks) section.Children.Add(RowView(task, group.Kind, now, arranging, allowDayDrag));
-                if (group.Kind.IsNext && group.More > 0 && group.Kind.Arg is { } list)
-                {
-                    var more = new HyperlinkButton { Content = TodoViews.MoreLine(group.More, ListName(list) ?? "List") + " ›" };
-                    more.Click += (_, _) => SwitchView(TodoView.List(list));
-                    section.Children.Add(more);
-                }
-            }
-            if (section.Children.Count > 0)
-            {
-                _list.Children.Add(new Border
-                {
-                    Child = section,
-                    Background = Brush("HQListSoftCardBrush"),
-                    BorderBrush = Brush("HQListSoftCardStrokeBrush"),
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(HermesHQ.Features.Settings.ThemeService.State.ShapeRadius(Hermes.Core.Settings.ShapeRole.Card, 12)),
-                    Padding = new Thickness(10, 2, 10, 8),
-                    Margin = new Thickness(0, 4, 0, 8),
-                });
+                var more = new HyperlinkButton { Content = TodoViews.MoreLine(group.More, ListName(list) ?? "List") + " ›" };
+                more.Click += (_, _) => SwitchView(TodoView.List(list));
+                _list.Children.Add(more);
             }
         }
     }
@@ -975,6 +953,7 @@ public sealed partial class TasksPage : Page, IKeyRefreshing
         {
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         }
         else
         {
@@ -982,7 +961,7 @@ public sealed partial class TasksPage : Page, IKeyRefreshing
         }
         grid.Children.Add(_selection.Active ? PickCircle(task) : Circle(task, () => ToggleDone(task)));
         var middle = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        var name = new TextBlock { FontSize = wide ? 14 : 15, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
+        var name = new TextBlock { FontSize = wide ? 13.5 : 15, TextWrapping = wide ? TextWrapping.NoWrap : TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis };
         if (!task.IsDone && TodoViews.PriorityMark(task.Priority) is { } mark)
         {
             name.Inlines.Add(new Run
@@ -997,39 +976,34 @@ public sealed partial class TasksPage : Page, IKeyRefreshing
         if (words.Repeats) name.Inlines.Add(new Run { Text = "  ↻", FontSize = 12, Foreground = Secondary });
         foreach (var tag in words.Tags) name.Inlines.Add(new Run { Text = "  #" + tag, FontSize = 12, Foreground = Accent });
         middle.Children.Add(name);
+        if (!wide && words.Note is { } noteNarrow) middle.Children.Add(Text(noteNarrow, 12, color: HermesHQ.Features.Settings.ThemeService.Ink(ToneColor(words.Tone)), wrap: false));
+        Grid.SetColumn(middle, 1);
+        grid.Children.Add(middle);
 
         var markGoal = _store is { } s0 ? GoalViews.MarkGoal(task, s0.Goals) : null;
         if (wide)
         {
             var statusLabel = CalmStatusLabel(task, words);
-            var detailText = CalmDetailText(task, words);
-            if (statusLabel != null || detailText.Length > 0)
+            var statusBlock = new TextBlock
             {
-                var sub = new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
-                if (statusLabel != null)
-                {
-                    sub.Inlines.Add(new Run
-                    {
-                        Text = statusLabel,
-                        FontWeight = FontWeights.SemiBold,
-                        Foreground = HermesHQ.Features.Settings.ThemeService.Ink(ToneColor(words.Tone)),
-                    });
-                    if (detailText.Length > 0) sub.Inlines.Add(new Run { Text = "  ·  ", Foreground = Tertiary });
-                }
-                if (detailText.Length > 0)
-                    sub.Inlines.Add(new Run { Text = detailText, Foreground = Secondary });
-                middle.Children.Add(sub);
-            }
-            Grid.SetColumn(middle, 1);
-            grid.Children.Add(middle);
+                Text = statusLabel ?? "",
+                FontSize = 12.5,
+                MinWidth = statusLabel != null ? 92 : 0,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = HermesHQ.Features.Settings.ThemeService.Ink(ToneColor(words.Tone)),
+            };
+            Grid.SetColumn(statusBlock, 2);
+            grid.Children.Add(statusBlock);
 
-            var metaPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
-            if (words.When is { } when) metaPanel.Children.Add(Text(when, 12.5, color: words.Late ? Critical : Secondary, wrap: false));
-            if (markGoal != null) metaPanel.Children.Add(GoalMarkView(markGoal, task.IsDone));
-            Grid.SetColumn(metaPanel, 2);
-            grid.Children.Add(metaPanel);
+            var detailPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
+            var detailText = CalmDetailText(task, words);
+            if (detailText.Length > 0) detailPanel.Children.Add(Text(detailText, 12.5, color: Secondary, wrap: false));
+            if (words.When is { } when) detailPanel.Children.Add(Text(when, 12.5, color: words.Late ? Critical : Secondary, wrap: false));
+            if (markGoal != null) detailPanel.Children.Add(GoalMarkView(markGoal, task.IsDone));
+            Grid.SetColumn(detailPanel, 3);
+            grid.Children.Add(detailPanel);
 
-            var who = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, MinWidth = 96 };
+            var who = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center, MinWidth = 104 };
             if (task.Helper is { } helper)
             {
                 who.Children.Add(Face(helper, 18));
@@ -1040,15 +1014,11 @@ public sealed partial class TasksPage : Page, IKeyRefreshing
             {
                 who.Children.Add(Text("You", 12.5, color: Secondary, wrap: false));
             }
-            Grid.SetColumn(who, 3);
+            Grid.SetColumn(who, 4);
             grid.Children.Add(who);
         }
         else
         {
-            if (words.Note is { } noteNarrow) middle.Children.Add(Text(noteNarrow, 12, color: HermesHQ.Features.Settings.ThemeService.Ink(ToneColor(words.Tone)), wrap: false));
-            Grid.SetColumn(middle, 1);
-            grid.Children.Add(middle);
-
             var end = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
             if (words.When is { } when) end.Children.Add(Text(when, 12, color: words.Late ? Critical : Secondary, wrap: false));
             if (markGoal != null) end.Children.Add(GoalMarkView(markGoal, task.IsDone));

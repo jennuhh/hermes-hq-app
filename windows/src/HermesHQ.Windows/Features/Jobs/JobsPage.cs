@@ -237,20 +237,16 @@ public sealed partial class JobsPage : Page
         foreach (var section in Enum.GetValues<JobSection>())
         {
             if (!sections.TryGetValue(section, out var jobs)) continue;
-            var group = new StackPanel();
-            group.Children.Add(SectionHeader(section, jobs.Count, open));
+            _list.Children.Add(SectionHeader(section, jobs.Count, open));
             if (section == JobSection.Completed && !open)
             {
                 var show = new HyperlinkButton { Content = $"Show {jobs.Count} Completed", Margin = new Thickness(4, 0, 0, 0) };
                 AutomationProperties.SetAutomationId(show, "jobs.show-completed");
                 show.Click += (_, _) => { _completedOpen = true; Reload(); };
-                group.Children.Add(show);
+                _list.Children.Add(show);
+                continue;
             }
-            else
-            {
-                foreach (var job in jobs) group.Children.Add(Row(store, job, now, section));
-            }
-            _list.Children.Add(SoftSectionCard(group));
+            foreach (var job in jobs) _list.Children.Add(Row(store, job, now, section));
         }
         // Blueprints follow the jobs (and the search); with no jobs the "No Jobs" words sit above them.
         var blueprints = store.HasList ? store.Blueprints.Where(b => JobBlueprints.Matches(b, words)).ToList() : [];
@@ -268,26 +264,13 @@ public sealed partial class JobsPage : Page
                 none.Children.Add(JobsUi.Text(EmptyText(store, blueprints: true), 13, JobsUi.Secondary));
                 _list.Children.Add(none);
             }
-            var bpGroup = new StackPanel();
-            bpGroup.Children.Add(PlainHeader("Blueprints", blueprints.Count));
-            foreach (var bp in blueprints) bpGroup.Children.Add(BlueprintRow(bp));
-            _list.Children.Add(SoftSectionCard(bpGroup));
+            _list.Children.Add(PlainHeader("Blueprints", blueprints.Count));
+            foreach (var bp in blueprints) _list.Children.Add(BlueprintRow(bp));
         }
         UpdateState(store, visible.Count, words, blueprints.Count > 0);
         _unopened.Visibility = _detail == null && (visible.Count > 0 || blueprints.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
         if (_selected != null && _detail == null && store.Job(_selected) != null) Select(_selected);
     }
-
-    private static Border SoftSectionCard(UIElement child) => new()
-    {
-        Child = child,
-        Background = JobsUi.Brush("HQListSoftCardBrush"),
-        BorderBrush = JobsUi.Brush("HQListSoftCardStrokeBrush"),
-        BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(ThemeService.State.ShapeRadius(Hermes.Core.Settings.ShapeRole.Card, 12)),
-        Padding = new Thickness(6, 2, 6, 8),
-        Margin = new Thickness(0, 4, 0, 8),
-    };
 
     private void DrawScope(JobsStore store)
     {

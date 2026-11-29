@@ -41,14 +41,8 @@ public sealed partial class ConnectAppsPage : Page, IKeyRefreshing
     private readonly TextBlock _title = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBox _search = new() { Width = 240, Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _moreBtn = new() { Content = Kit.Glyph(Kit.More, 14), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0), Padding = new Thickness(8, 6, 8, 6) };
-    private readonly ScrollViewer _scroll = new()
-    {
-        HorizontalScrollMode = ScrollMode.Disabled,
-        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-        HorizontalContentAlignment = HorizontalAlignment.Stretch,
-        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-    };
-    private readonly StackPanel _column = new() { Padding = new Thickness(24, 16, 24, 32), HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly ScrollViewer _scroll = new() { HorizontalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    private readonly StackPanel _column = new() { MaxWidth = 760, Padding = new Thickness(24, 16, 24, 32) };
 
     private ComposioModel? _model;
     private string _setupKeyDraft = "";
@@ -114,11 +108,6 @@ public sealed partial class ConnectAppsPage : Page, IKeyRefreshing
         bar.Children.Add(_moreBtn);
 
         _scroll.Content = _column;
-        _scroll.SizeChanged += (_, _) =>
-        {
-            if (_scroll.ViewportWidth > 0)
-                _column.Width = _scroll.ViewportWidth;
-        };
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });

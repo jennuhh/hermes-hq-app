@@ -126,7 +126,6 @@ public static class HighContrastWalkProof
     public static readonly (string Key, string Element)[] Palette =
     [
         ("HQPageBrush", "Window"), ("HQSidebarBrush", "Window"), ("HQSidebarPanelBrush", "Window"), ("HQGroupedBrush", "Window"), ("HQCardBrush", "Window"),
-        ("HQSoftCardBrush", "Window"), ("HQListSoftCardBrush", "Window"), ("HQSoftCardStrokeBrush", "WindowText"), ("HQListSoftCardStrokeBrush", "Window"),
         ("HQLabelBrush", "WindowText"), ("HQLabel2Brush", "WindowText"), ("HQLabel3Brush", "WindowText"),
         ("HQTintBrush", "Highlight"), ("HQTintTextBrush", "Hotlight"), ("HQOnTintBrush", "HighlightText"),
         ("HQSeparatorBrush", "WindowText"), ("HQChosenRowBrush", "Highlight"), ("HQPressedBrush", "Highlight"),

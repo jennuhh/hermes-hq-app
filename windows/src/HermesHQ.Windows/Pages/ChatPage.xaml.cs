@@ -64,7 +64,7 @@ public sealed partial class ChatPage : Page
             ? state.ShapeRadius(ShapeRole.Field, 18)
             : 20);
         Background = Features.Settings.BackdropPainter.CreateBrush(BackdropPlace.Chats)
-            ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            ?? ThemeBrushes.Get("HQPageBrush");
         UpdateProjectSubtitle(force: true);
     }
 

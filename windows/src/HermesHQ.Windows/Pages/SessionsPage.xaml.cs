@@ -33,9 +33,6 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
     private CodingStore? _codingStore;
     private string? _openId;
     private string _query = "";
-    private List<string> _lastSectionSignatures = [];
-    private string? _lastModeSignature;
-    private string? _lastHeaderSignature;
 
     private abstract record Row;
     private sealed record HeaderRow(SessionGroup Group) : Row;
@@ -56,10 +53,6 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
     {
         _hub = ListsHub.Current;
         if (_hub == null) return;
-        _lastModeSignature = null;
-        _lastHeaderSignature = null;
-        _lastSectionSignatures = [];
-        SessionList.Children.Clear();
         _actions = new SessionActions(_hub, () => XamlRoot, PillHost);
         _codingStore = CodingFeature.GetStore();
         _codingStore.Changed += OnCodingChanged;
@@ -108,12 +101,7 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
         ChatPlaceholder.Visibility = Visibility.Visible;
     }
 
-    private void OnThemeChanged()
-    {
-        _lastModeSignature = null;
-        _lastHeaderSignature = null;
-        Rebuild();
-    }
+    private void OnThemeChanged() => Rebuild();
 
     private string HomeBot => Store?.Selected?.Profile ?? _hub?.Bots.Layout.Flat.FirstOrDefault()?.Id ?? "default";
 
@@ -123,35 +111,6 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
     private void OnWorkingRing() => Rebuild();
     /// [density] Theme › Density: the rows again at the new sizes.
     private void OnDensity() => Rebuild();
-
-    private static string SessionModeSignature(SessionStore store) =>
-        $"{(ThemeService.State.Compact ? '1' : '0')}|{(WorkingRing.IsOn ? '1' : '0')}|{(ThemeService.Dark ? 'D' : 'L')}|{ThemeService.State.SkinId}|{(ThemeService.State.DesktopLook ? '1' : '0')}|{ThemeService.State.ShapeRadius(Hermes.Core.Settings.ShapeRole.Card, 12):0.##}|{(store.Prefs.BotFaces ? '1' : '0')}|{(store.Prefs.RecentRows ? '1' : '0')}|{string.Join(",", store.Prefs.ShownDetail.OrderBy(d => d).Select(d => (int)d))}";
-
-    private string SessionRowSignature(Row row, SessionStore store) => row switch
-    {
-        HeaderRow h => $"H|{h.Group.Id}|{h.Group.Title}|{h.Group.Sessions.Count}|{h.Group.Total}|{h.Group.Unread}|{(h.Group.Collapsed ? '1' : '0')}",
-        ProjectRow p => $"P|{p.Group.Id}|{p.Group.Title}|{p.Group.LatestTitle}|{p.Group.Sessions.Count}|{p.Group.Total}|{p.Group.Unread}|{ListTime.Format(p.Group.Newest)}|{p.Group.Needs}|{p.Group.Ready}|{p.Group.Busy}|{p.Group.Branch}|{string.Join(",", p.Group.Profiles)}",
-        MoreRow m => $"M|{m.Group.Id}|{m.Group.More}|{(m.Group.Expanded ? '1' : '0')}",
-        ChatRow c => ChatRowSignature(c, store),
-        _ => "",
-    };
-
-    private string ChatRowSignature(ChatRow c, SessionStore store)
-    {
-        var s = c.Chat;
-        var detail = store.Prefs.ShownDetail;
-        var timeLabel = c.YesterdayGroup ? ListTime.FormatClock(s.LastActive) : ListTime.Format(s.LastActive);
-        var pending = s.Pending is { } pen ? $"{(pen.Failed ? 'F' : 'P')}:{pen.Prefix}:{pen.Text}" : "";
-        var prSig = "";
-        if (ResolvePR(s) is { } pr)
-        {
-            var showMark = pr.DrawsMark && !(pr.State == SessionPRState.Unknown && pr.UnknownReason == SessionPRUnknownReason.Unmatched);
-            var verdict = showMark ? PRVerdict.ForActiveRow(pr)?.DisplayText : null;
-            prSig = $"{(showMark ? '1' : '0')}|{(int)pr.State}|{pr.Number}|{pr.Label}|{pr.Summary}|{(CodingPipeline.IsReadyToMerge(s, pr) ? '1' : '0')}|{(CodingPipeline.HasFailingChecks(s, pr) ? '1' : '0')}|{pr.Checks?.Failed}|{verdict}";
-        }
-        var muted = _hub?.Bots.MuteOf(s.Profile, DateTimeOffset.UtcNow) != null;
-        return $"C|{s.Profile}/{s.Id}|{(s.Profile + "/" + s.Id == _openId ? 'S' : 'N')}|{s.Title}|{(int)s.Status}|{(s.IsRunning ? '1' : '0')}|{s.Step}|{timeLabel}|{(s.Unread ? '1' : '0')}|{(s.Pinned ? '1' : '0')}|{(s.Archived ? '1' : '0')}|{(c.Recent ? '1' : '0')}|{(c.YesterdayGroup ? '1' : '0')}|{(WorkingRing.ShowsChatRing(s, WorkingRing.IsOn) ? '1' : '0')}|{SessionRules.OwnerName(s.Profile, store.BotNames)}|{(muted ? '1' : '0')}|{pending}|{SessionRowWords.DetailText(s, detail)}|{SessionRowWords.Trailing(s, detail, timeLabel)}|{prSig}";
-    }
 
     private void Rebuild()
     {
@@ -188,73 +147,29 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
             PageLine.Text = string.Join(" · ", parts.Where(p => p.Length > 0));
         }
 
-        var sections = new List<List<Row>>();
+        var rows = new List<Row>();
         var recentRows = prefs.RecentRows;
         var searching = _query.Length > 0;
-        var hasOpenRow = false;
         foreach (var g in groups.Where(g => g.Id != SessionListPipeline.PageId))
         {
-            var groupRows = new List<Row>();
-            if (SessionListPipeline.IsProject(g.Id)) groupRows.Add(new ProjectRow(g));
-            else if (g.Title.Length > 0) groupRows.Add(new HeaderRow(g));
+            if (SessionListPipeline.IsProject(g.Id)) rows.Add(new ProjectRow(g));
+            else if (g.Title.Length > 0) rows.Add(new HeaderRow(g));
             var yesterday = !searching && g.Id == "yesterday";
-            foreach (var s in g.Sessions)
-            {
-                if (_openId != null && s.Profile + "/" + s.Id == _openId) hasOpenRow = true;
-                groupRows.Add(new ChatRow(s, recentRows, yesterday));
-            }
-            if (g.More > 0 || g.Expanded) groupRows.Add(new MoreRow(g));
-            if (groupRows.Count > 0) sections.Add(groupRows);
+            rows.AddRange(g.Sessions.Select(s => new ChatRow(s, recentRows, yesterday)));
+            if (g.More > 0 || g.Expanded) rows.Add(new MoreRow(g));
         }
-
-        if (_openId != null && !hasOpenRow && store.Loaded && _query.Length == 0
+        HermesHQ.Services.UiTree.DeactivateProgressRings(SessionList);
+        var items = rows.Select(r => Make(r, store)).ToList();
+        SessionList.ItemsSource = items;
+        var openItem = _openId != null ? items.FirstOrDefault(i => i.Tag is ChatRow c && c.Chat.Profile + "/" + c.Chat.Id == _openId) : null;
+        if (_openId != null && openItem == null && store.Loaded && _query.Length == 0
             && !store.LiveSummaries().Any(s => s.Profile + "/" + s.Id == _openId && (!s.Archived || store.Prefs.ShowArchived)))
         {
             CloseEmbeddedChat();
         }
-
-        var mode = SessionModeSignature(store);
-        var nextSigs = sections.Select(sec => string.Join("\n", sec.Select(r => SessionRowSignature(r, store)))).ToList();
-        var modeChanged = mode != _lastModeSignature;
-        if (!modeChanged && nextSigs.Count == _lastSectionSignatures.Count && nextSigs.SequenceEqual(_lastSectionSignatures))
-        {
-            ListLoading.IsActive = !store.Loaded;
-            Empty(store, filter, SessionList.Children.Count == 0);
-            return;
-        }
-
-        if (modeChanged || SessionList.Children.Count == 0)
-        {
-            HermesHQ.Services.UiTree.DeactivateProgressRings(SessionList);
-            SessionList.Children.Clear();
-            foreach (var sec in sections) SessionList.Children.Add(MakeSectionCard(sec, store));
-        }
-        else
-        {
-            var common = Math.Min(SessionList.Children.Count, sections.Count);
-            for (var i = 0; i < common; i++)
-            {
-                if (_lastSectionSignatures[i] != nextSigs[i])
-                {
-                    HermesHQ.Services.UiTree.DeactivateProgressRings(SessionList.Children[i]);
-                    SessionList.Children[i] = MakeSectionCard(sections[i], store);
-                }
-            }
-            while (SessionList.Children.Count > sections.Count)
-            {
-                var last = SessionList.Children.Count - 1;
-                HermesHQ.Services.UiTree.DeactivateProgressRings(SessionList.Children[last]);
-                SessionList.Children.RemoveAt(last);
-            }
-            for (var i = SessionList.Children.Count; i < sections.Count; i++)
-                SessionList.Children.Add(MakeSectionCard(sections[i], store));
-        }
-
-        _lastModeSignature = mode;
-        _lastSectionSignatures = nextSigs;
-
+        SessionList.SelectedItem = openItem;
         ListLoading.IsActive = !store.Loaded;
-        Empty(store, filter, SessionList.Children.Count == 0);
+        Empty(store, filter, items.Count == 0);
     }
 
     private static string ScopeWords(SessionStore store)
@@ -318,14 +233,9 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
             }
         }
         var projects = store.Prefs.Pills == SessionPills.Projects;
-        var scope = ScopeWords(store);
-        var headerSig = $"{(projects ? 'P' : 'C')}|{(onPage ? '1' : '0')}|{scope}|{string.Join(",", counts.Select(c => $"{(int)c.Item1}:{c.Item2}:{(c.Item3 ? '1' : '0')}"))}";
-        if (headerSig == _lastHeaderSignature && HeaderHost.Child != null) return;
-        _lastHeaderSignature = headerSig;
-
         var header = new SessionsHeaderInput(true, projects,
             () => { if (projects) ChatsSwitch_Click(this, new RoutedEventArgs()); else ProjectsSwitch_Click(this, new RoutedEventArgs()); },
-            scope, () => ScopeMenu(store), counts);
+            ScopeWords(store), () => ScopeMenu(store), counts);
         var (leading, trailing) = SessionsHeaderRow.Insets(RowInset, SessionsHeaderRow.MenuEndsRow(true, onPage, counts.Count));
         HeaderHost.Margin = new Thickness(leading, 0, trailing, 0);
         HeaderHost.Child = null;
@@ -401,24 +311,7 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
 
     private static Brush Res(string key) => ThemeBrushes.Get(key);
 
-    private Border MakeSectionCard(List<Row> sectionRows, SessionStore store)
-    {
-        var stack = new StackPanel { Spacing = 0 };
-        foreach (var row in sectionRows) stack.Children.Add(MakeRowButton(row, store));
-        var r = ThemeService.State.ShapeRadius(Hermes.Core.Settings.ShapeRole.Card, 12);
-        return new Border
-        {
-            Child = stack,
-            Background = Res("HQListSoftCardBrush"),
-            BorderBrush = Res("HQListSoftCardStrokeBrush"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(r),
-            Padding = new Thickness(6, 2, 6, 6),
-            Margin = new Thickness(0, 4, 0, 8),
-        };
-    }
-
-    private Button MakeRowButton(Row row, SessionStore store)
+    private ListViewItem Make(Row row, SessionStore store)
     {
         UIElement view = row switch
         {
@@ -432,20 +325,7 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
             ChatRow c => ChatView(c, store),
             _ => new Border(),
         };
-        var selected = row is ChatRow ch && ch.Chat.Profile + "/" + ch.Chat.Id == _openId;
-        var item = new Button
-        {
-            Content = view,
-            Tag = row,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = new Thickness(6, 0, 6, 0),
-            MinHeight = row is ChatRow ? DensitySizes.Sessions(ThemeService.State.Compact).Row : 26,
-            BorderThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(8),
-            Background = selected ? Res("SubtleFillColorSecondaryBrush") : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-        };
-        item.Click += (_, _) => HandleRowClick(row);
+        var item = new ListViewItem { Content = view, Tag = row, Padding = new Thickness(6, 0, 6, 0), MinHeight = row is ChatRow ? DensitySizes.Sessions(ThemeService.State.Compact).Row : 26, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         if (row is MoreRow m2) Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, SessionRowWords.ShowMoreLabel(m2.Group.Expanded ? 0 : m2.Group.More));
         if (row is ProjectRow proj && SessionListPipeline.ProjectKey(proj.Group.Id) is { } projKey)
         {
@@ -779,9 +659,10 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
 
     // ------------------------------------------------------------------ picks
 
-    private void HandleRowClick(Row? row)
+    private void SessionList_ItemClick(object sender, ItemClickEventArgs e)
     {
         if (Store is not { } store) return;
+        var row = (e.ClickedItem as ListViewItem)?.Tag as Row ?? SessionList.Items.OfType<ListViewItem>().FirstOrDefault(i => i.Content == e.ClickedItem)?.Tag as Row;
         switch (row)
         {
             case HeaderRow { Group: var g } when SessionListPipeline.Folds(g):
@@ -846,7 +727,6 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
         ChatPlaceholder.Visibility = Visibility.Collapsed;
         ChatFrame.Navigate(typeof(ChatPage), new ChatPage.Args(s.Profile, s.Id, s.Title), new SuppressNavigationTransitionInfo());
         ChatFrame.BackStack.Clear();
-        Rebuild();
     }
 
     private void Filter_Click(object sender, RoutedEventArgs e) => _actions?.FilterMenu(HomeBot).ShowAt(FilterButton);

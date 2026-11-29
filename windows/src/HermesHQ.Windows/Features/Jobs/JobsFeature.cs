@@ -138,10 +138,10 @@ internal static class JobsUi
     public static Border Card(UIElement child, Thickness? padding = null) => new()
     {
         Child = child,
-        Background = Brush("HQSoftCardBrush"),
-        BorderBrush = Brush("HQSoftCardStrokeBrush"),
+        Background = Brush("CardBackgroundFillColorDefaultBrush"),
+        BorderBrush = Brush("CardStrokeColorDefaultBrush"),
         BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(HermesHQ.Features.Settings.ThemeService.State.ShapeRadius(Hermes.Core.Settings.ShapeRole.Card, 10)),
+        CornerRadius = new CornerRadius(10),
         Padding = padding ?? new Thickness(16, 10, 16, 10),
     };
 

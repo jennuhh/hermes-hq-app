@@ -5,7 +5,7 @@ import Foundation
 import Network
 import UIKit
 
-nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, GatewayPluginSockets, GatewayDisplaySockets, GatewayTerminalSockets, ClientActivityReporting, Sendable {   // VOICE: GatewayTransfers; [browser] GatewayPluginSockets; [screen] GatewayDisplaySockets; [terminal] GatewayTerminalSockets
+nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, GatewayPluginSockets, GatewayDisplaySockets, GatewayTerminalSockets, GatewayKanbanSockets, ClientActivityReporting, Sendable {   // VOICE: GatewayTransfers; [browser] GatewayPluginSockets; [screen] GatewayDisplaySockets; [terminal] GatewayTerminalSockets; [kanban-live] GatewayKanbanSockets
     let account: GatewayAccount
 
     private let auth: GatewayAuth
@@ -294,6 +294,22 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
         SocketStats.shared.track(task)           // [diagnostics]
         AppLog.trace("terminal", "terminal socket opened")
         return TerminalSocket(task)
+    }
+
+    // [kanban-live] The Kanban plugin's `/events` stream (`/api/plugins/kanban/events`): a fresh single-use ticket per
+    // socket, as for Terminal and plugin sockets. `KanbanEventsWire.socketURL` builds only that one address.
+    func kanbanEventsSocket(query: [URLQueryItem]) async throws -> any KanbanEventsSocketing {
+        if closed.value { throw GatewayFailure.connectionChanged }
+        guard GatewayAddress.reachable(account.baseURL) else { throw GatewayFailure.tailscaleOff }
+        let ticket = try await auth.mintTicket(timeout: .seconds(10))
+        if closed.value { throw GatewayFailure.connectionChanged }
+        guard let url = KanbanEventsWire.socketURL(base: account.baseURL, query: query, ticket: ticket) else {
+            throw GatewayFailure.invalidURL
+        }
+        let task = try transport.webSocketTask(with: URLRequest(url: url, timeoutInterval: 15))
+        SocketStats.shared.track(task)           // [diagnostics]
+        AppLog.trace("pages", "kanban events socket opened")
+        return KanbanEventsSocket(task)
     }
 
     /// After `shutdown()` / `endClient()`: every call fails with `connectionChanged`.

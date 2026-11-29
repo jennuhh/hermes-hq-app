@@ -35,6 +35,8 @@ final class KanbanTaskModel {
     var descriptionOpen = false
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var logTask: Task<Void, Never>?
+    @ObservationIgnored private var liveObserverId: UUID?
+    @ObservationIgnored private var liveThrottle: ChangeThrottle!
     @ObservationIgnored private var noticeWork: DispatchWorkItem?
     /// Bumped when a linked task opens in the sheet: a write still on its way for the task before leaves this one's
     /// spinners and fields alone.
@@ -44,6 +46,15 @@ final class KanbanTaskModel {
         self.taskId = taskId
         self.store = store
         self.services = services
+        liveThrottle = ChangeThrottle(
+            gap: { [store] in store.timing.eventCoalesce },
+            allowed: { [weak self] in self?.liveObserverId != nil },
+            action: { [weak self] in await self?.readFromLive() }
+        )
+    }
+
+    isolated deinit {
+        if let id = liveObserverId { store.removeLiveObserver(id) }
     }
 
     var task: KanbanTask? { detail?.task }
@@ -56,10 +67,16 @@ final class KanbanTaskModel {
 
     func start() {
         pollTask?.cancel()
+        if let id = liveObserverId { store.removeLiveObserver(id) }
+        liveObserverId = store.addLiveObserver { [weak self] batch in
+            self?.handleLiveBatch(batch)
+        }
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.read()
-                await PowerPolls.wait(.seconds(30), floor: .zero)        // [offline] §6.9
+                guard let self else { return }
+                await self.read()
+                let gap = self.store.eventsLive ? self.store.timing.pollWhenLive : .seconds(30)
+                await PowerPolls.wait(gap, floor: .zero)        // [offline] §6.9
             }
         }
         restartLog()
@@ -67,7 +84,29 @@ final class KanbanTaskModel {
 
     func stop() {
         pollTask?.cancel()
+        pollTask = nil
         logTask?.cancel()
+        logTask = nil
+        if let id = liveObserverId {
+            store.removeLiveObserver(id)
+            liveObserverId = nil
+        }
+        liveThrottle.cancel()
+    }
+
+    private func handleLiveBatch(_ batch: KanbanStore.LiveBatch) {
+        guard batch.board == store.slug else { return }
+        let relevant = batch.taskIds.isEmpty
+            || batch.taskIds.contains(taskId)
+            || detail?.parents.contains(where: batch.taskIds.contains) == true
+            || detail?.children.contains(where: batch.taskIds.contains) == true
+        guard relevant else { return }
+        liveThrottle.mark()
+    }
+
+    private func readFromLive() async {
+        await read()
+        if feed == .log { await readLog() }
     }
 
     /// The log is read every 3 s while its tab shows and the task runs, 15 s while it shows otherwise, else with the task.
@@ -88,8 +127,11 @@ final class KanbanTaskModel {
         do {
             let fresh = try await store.api.task(id, board: store.slug)
             guard id == taskId else { return }
-            detail = fresh
+            let wasRunning = running
+            if detail != fresh { detail = fresh }
             error = nil
+            liveThrottle.noteRan()
+            if running != wasRunning { restartLog() }
         } catch {
             guard id == taskId else { return }
             if detail == nil { self.error = PagesREST.reason(error) }
@@ -98,7 +140,10 @@ final class KanbanTaskModel {
 
     func readLog() async {
         let id = taskId
-        if let found = try? await store.api.log(id, board: store.slug), id == taskId { log = found }
+        if let found = try? await store.api.log(id, board: store.slug), id == taskId,
+           log.exists != found.exists || log.content != found.content {
+            log = found
+        }
     }
 
     /// A linked task opens in the same sheet.
@@ -116,6 +161,7 @@ final class KanbanTaskModel {
         noticeWork?.cancel()
         feed = .comments
         log = (false, "")
+        liveThrottle.cancel()
         start()
     }
 

@@ -38,6 +38,9 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
     private string? _estimate;
     private double? _uploadProgress;
     private CancellationTokenSource? _poll;
+    private CancellationTokenSource? _liveCoalesce;
+    private bool _liveSubscribed, _liveDirty, _liveRunning;
+    private long? _lastLiveReadTick;
     private int _generation;
     private readonly StackPanel _page = new() { Spacing = 8, Padding = new Thickness(16, 4, 16, 24) };
     private readonly NoticeLine _notice = new();
@@ -104,10 +107,100 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
         _poll?.Cancel();
         var cts = _poll = new CancellationTokenSource();
         Watch(AppState.Client);
+        if (!_liveSubscribed)
+        {
+            _store.LiveEvents += OnLiveEvents;
+            _liveSubscribed = true;
+        }
         _ = PollAsync(cts.Token);
     }
 
-    public void Stop() { _epoch++; _poll?.Cancel(); _poll = null; Watch(null); _notice.Clear(); }
+    public void Stop() { _epoch++; _poll?.Cancel(); _poll = null; StopLive(); Watch(null); _notice.Clear(); }
+
+    private void StopLive()
+    {
+        CancelLiveRefresh();
+        if (_liveSubscribed)
+        {
+            _store.LiveEvents -= OnLiveEvents;
+            _liveSubscribed = false;
+        }
+    }
+
+    private void OnLiveEvents(KanbanLiveBatch batch)
+    {
+        if (batch.Board != _store.Slug) return;
+        var relevant = batch.TaskIds.Count == 0
+            || batch.TaskIds.Contains(_taskId)
+            || (_detail != null && (_detail.Parents.Any(batch.TaskIds.Contains) || _detail.Children.Any(batch.TaskIds.Contains)));
+        if (!relevant) return;
+        _ui.TryEnqueue(MarkLiveRefresh);
+    }
+
+    private void MarkLiveRefresh()
+    {
+        if (!_liveSubscribed) return;
+        _liveDirty = true;
+        PumpLiveRefresh();
+    }
+
+    private void CancelLiveRefresh()
+    {
+        _liveCoalesce?.Cancel();
+        _liveCoalesce?.Dispose();
+        _liveCoalesce = null;
+        _liveDirty = false;
+    }
+
+    private void PumpLiveRefresh()
+    {
+        if (!_liveDirty || _liveRunning || !_liveSubscribed) return;
+        var gapMs = (long)_store.Timing.EventCoalesce.TotalMilliseconds;
+        var now = Environment.TickCount64;
+        if (_lastLiveReadTick is { } last && now - last < gapMs)
+        {
+            var wait = TimeSpan.FromMilliseconds(Math.Max(1, gapMs - (now - last)));
+            _liveCoalesce?.Cancel();
+            _liveCoalesce?.Dispose();
+            var cts = _liveCoalesce = new CancellationTokenSource();
+            _ = WaitAndPumpLiveAsync(wait, cts);
+            return;
+        }
+        _liveCoalesce?.Cancel();
+        _liveCoalesce?.Dispose();
+        _liveCoalesce = null;
+        _liveDirty = false;
+        _liveRunning = true;
+        _lastLiveReadTick = now;
+        _ = RunLiveRefreshAsync();
+    }
+
+    private async Task WaitAndPumpLiveAsync(TimeSpan wait, CancellationTokenSource cts)
+    {
+        try { await System.Threading.Tasks.Task.Delay(wait, cts.Token); }
+        catch (OperationCanceledException) { return; }
+        if (ReferenceEquals(_liveCoalesce, cts))
+        {
+            _liveCoalesce.Dispose();
+            _liveCoalesce = null;
+        }
+        PumpLiveRefresh();
+    }
+
+    private async Task RunLiveRefreshAsync()
+    {
+        try
+        {
+            if (!_liveSubscribed) return;
+            await ReadAsync();
+            if (_feed == Feed.Log) await ReadLogAsync();
+        }
+        finally
+        {
+            _liveRunning = false;
+            PumpLiveRefresh();
+        }
+    }
 
     /// Add Attachment shows only while the gateway is reachable: draw again when the link changes.
     private void Watch(HermesClient? client)
@@ -128,7 +221,8 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
         {
             await ReadAsync();
             await ReadLogAsync();
-            try { await System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(_feed == Feed.Log ? (Running ? 3 : 15) : 30), ct); }
+            var gap = _feed == Feed.Log ? TimeSpan.FromSeconds(Running ? 3 : 15) : (_store.EventsLive ? _store.Timing.PollWhenLive : TimeSpan.FromSeconds(30));
+            try { await System.Threading.Tasks.Task.Delay(gap, ct); }
             catch (OperationCanceledException) { return; }
         }
     }
@@ -137,12 +231,14 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
     private async Task ReadAsync()
     {
         var at = ((IKanbanDetailHost)this).Now;
+        var wasRunning = Running;
         try
         {
             var fresh = await _store.Api.TaskAsync(at.TaskId, at.Board);
             if (!_writes.Holds(at)) return;
             _detail = fresh;
             _error = null;
+            _lastLiveReadTick = Environment.TickCount64;
         }
         catch (Exception e)
         {
@@ -150,6 +246,25 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
             if (_detail == null) _error = KanbanRest.Reason(e);
         }
         Render();
+        if (Running != wasRunning && _poll != null)
+        {
+            _poll.Cancel();
+            var cts = _poll = new CancellationTokenSource();
+            _ = RestartLogPollAsync(cts.Token);
+        }
+    }
+
+    private async Task RestartLogPollAsync(CancellationToken ct)
+    {
+        await ReadLogAsync();
+        while (!ct.IsCancellationRequested)
+        {
+            var gap = _feed == Feed.Log ? TimeSpan.FromSeconds(Running ? 3 : 15) : (_store.EventsLive ? _store.Timing.PollWhenLive : TimeSpan.FromSeconds(30));
+            try { await System.Threading.Tasks.Task.Delay(gap, ct); }
+            catch (OperationCanceledException) { return; }
+            await ReadAsync();
+            await ReadLogAsync();
+        }
     }
 
     private async Task ReadLogAsync()
@@ -181,6 +296,7 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
         _log = (false, "");
         if (_commentBox != null) _commentBox.Text = "";
         _pendingRender = false;
+        CancelLiveRefresh();
         _page.Children.Clear();
         Render();
         Start();

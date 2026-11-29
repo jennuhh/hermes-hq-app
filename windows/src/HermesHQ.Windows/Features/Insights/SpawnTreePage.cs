@@ -578,8 +578,8 @@ public sealed partial class SpawnTreePage : InsightsPage
     private static Border DashCard(UIElement child, Thickness padding) => new()
     {
         Child = child, Padding = padding, CornerRadius = new CornerRadius(12),
-        Background = Kit.Brush("HQSoftCardBrush"),
-        BorderBrush = Kit.Brush("HQSoftCardStrokeBrush"), BorderThickness = new Thickness(1),
+        Background = Kit.Brush("CardBackgroundFillColorDefaultBrush"),
+        BorderBrush = Kit.Brush("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
     };
 
     private FrameworkElement BotCard(SpawnTree.BotGroup bot,

@@ -1,12 +1,24 @@
 // The Kanban tab's data (docs/spec/1x-pages.md §4): the chosen board's snapshot painted from disk, then read; boards,
-// bots and the fallback assignee; optimistic writes that undo only the failed task (R21, §4.5); polling every 30 s while
-// the tab shows and the app is active (D-P7), a read after each write, on foreground and on a board switch.
+// bots and the fallback assignee; optimistic writes that undo only the failed task (R21, §4.5); live updates over the
+// plugin's `/events` WebSocket while the page shows and the app is active (coalesced into fresh board reads, with a
+// backstop poll and automatic fallback to 30 s polling when `/events` is unavailable); plus reads after each write, on
+// foreground and on a board switch.
 
 import Foundation
 import Observation
 
 nonisolated struct KanbanStoreTiming: Sendable {
     var poll: Duration = .seconds(30)
+    /// Gentle backstop poll while `/events` is live (keeps relative ages fresh and catches board-level renames/deletes).
+    var pollWhenLive: Duration = .seconds(60)
+    /// Coalesce bursts of `/events` frames into one board read.
+    var eventCoalesce: Duration = .milliseconds(350)
+    /// Keepalive WebSocket ping cadence and pong timeout for half-open detection.
+    var pingEvery: Duration = .seconds(25)
+    var pingTimeout: Duration = .seconds(10)
+    /// Exponential backoff between failed `/events` reconnect attempts.
+    var retryBase: Duration = .seconds(1)
+    var retryMax: Duration = .seconds(30)
     var boardsStale: TimeInterval = 30
     var profilesStale: TimeInterval = 60
     /// [perf] gateway.ready skips its board read when one landed this recently (the return's own read).
@@ -18,6 +30,16 @@ nonisolated struct KanbanStoreTiming: Sendable {
 
 @MainActor @Observable
 final class KanbanStore {
+    typealias EventsDialer = @Sendable ([URLQueryItem]) async throws -> any KanbanEventsSocketing
+
+    /// A batch of live events received for a board (empty `taskIds` means a full resync after reconnect/foreground).
+    struct LiveBatch: Sendable, Equatable {
+        var board: String
+        var taskIds: Set<String>
+        var kinds: Set<String>
+        var cursor: Int?
+    }
+
     let api: KanbanAPI
     let account: GatewayAccount
     let directory: URL?
@@ -36,6 +58,8 @@ final class KanbanStore {
     private(set) var fallback = ""
     /// `resolved_default_assignee` (New Task's preselection).
     private(set) var resolvedDefault = "default"
+    /// True while the `/events` WebSocket for the current board is open and confirmed alive.
+    private(set) var eventsLive = false
     /// The chip the user picked, per board (memory only; survives tab switches).
     private var pickedStatus: [String: String] = [:]
 
@@ -46,9 +70,20 @@ final class KanbanStore {
     @ObservationIgnored var onNotice: ((String) -> Void)?
     @ObservationIgnored var onWriteSucceeded: (() -> Void)?
 
+    @ObservationIgnored private let dialEvents: EventsDialer?
+    @ObservationIgnored private var liveObservers: [UUID: @MainActor (LiveBatch) -> Void] = [:]
     @ObservationIgnored private var visible = false
     @ObservationIgnored private var appActive = true
     @ObservationIgnored private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var eventsTask: Task<Void, Never>?
+    @ObservationIgnored private var eventsSocket: (any KanbanEventsSocketing)?
+    @ObservationIgnored private var eventsGeneration = 0
+    @ObservationIgnored private var eventCursor: Int?
+    @ObservationIgnored private var boardEventId: Int?
+    @ObservationIgnored private var eventFailures = 0
+    @ObservationIgnored private var eventsUnsupported = false
+    @ObservationIgnored private var pendingBoardsRefresh = false
+    @ObservationIgnored private var eventThrottle: ChangeThrottle!
     @ObservationIgnored private var boardGeneration = 0
     @ObservationIgnored private var boardsReadAt: Date?
     @ObservationIgnored private var profilesReadAt: Date?
@@ -60,12 +95,43 @@ final class KanbanStore {
 
     nonisolated static func slugKey(_ account: GatewayAccount) -> String { "pages.kanbanBoard.\(account.id)" }
 
-    init(api: KanbanAPI, account: GatewayAccount, directory: URL?, timing: KanbanStoreTiming = .standard) {
+    init(api: KanbanAPI, account: GatewayAccount, directory: URL?, timing: KanbanStoreTiming = .standard,
+         dialEvents: EventsDialer? = nil) {
         self.api = api
         self.account = account
         self.directory = directory
         self.timing = timing
+        if let dialEvents {
+            self.dialEvents = dialEvents
+        } else if let sockets = api.client as? any GatewayKanbanSockets {
+            self.dialEvents = { query in try await sockets.kanbanEventsSocket(query: query) }
+        } else {
+            self.dialEvents = nil
+        }
         slug = UserDefaults.standard.string(forKey: Self.slugKey(account)) ?? ""
+        eventThrottle = ChangeThrottle(
+            gap: { [timing] in timing.eventCoalesce },
+            allowed: { [weak self] in
+                guard let self else { return false }
+                return self.visible && self.appActive && self.writesInFlight == 0
+            },
+            action: { [weak self] in await self?.runEventRefresh() }
+        )
+    }
+
+    @discardableResult
+    func addLiveObserver(_ handler: @escaping @MainActor (LiveBatch) -> Void) -> UUID {
+        let id = UUID()
+        liveObservers[id] = handler
+        return id
+    }
+
+    func removeLiveObserver(_ id: UUID) {
+        liveObservers[id] = nil
+    }
+
+    private func notifyLiveObservers(_ batch: LiveBatch) {
+        for observer in liveObservers.values { observer(batch) }
     }
 
     @ObservationIgnored private var prepared = false
@@ -112,43 +178,76 @@ final class KanbanStore {
         return display(name)
     }
 
-    // MARK: Visibility and polling
+    // MARK: Visibility, polling and live events
 
     func setVisible(_ shown: Bool) {
         visible = shown
         if shown {
             prepare()
-            refreshAll(force: false)
             startPolling()
+            refreshLists(force: false)
+            Task { [weak self] in
+                guard let self else { return }
+                await self.readBoard()
+                if self.visible && self.appActive { self.startEventsIfNeeded() }
+            }
         } else {
             pollTask?.cancel()
             pollTask = nil
+            stopEvents()
         }
     }
 
     func appDidBecomeActive() {
         appActive = true
-        if visible { refreshAll(force: false); startPolling() }
+        guard visible else { return }
+        eventFailures = 0
+        stopEvents()
+        startPolling()
+        refreshLists(force: false)
+        Task { [weak self] in
+            guard let self else { return }
+            await self.readBoard()
+            if self.visible && self.appActive {
+                self.notifyLiveObservers(LiveBatch(board: self.slug, taskIds: [], kinds: ["resync"], cursor: self.eventCursor))
+                self.startEventsIfNeeded()
+            }
+        }
     }
 
     func appDidEnterBackground() {
         appActive = false
         pollTask?.cancel()
         pollTask = nil
+        stopEvents()
     }
 
     /// [perf] A return reads on becoming active and gateway.ready follows a redial: one board read, not two. The
     /// board is read again unless the return's read already landed (one sent before the network was up failed, or is
     /// still waiting, and this read supersedes it).
     func gatewayReady() {
+        eventsUnsupported = false
+        eventFailures = 0
         guard visible else { return }
-        if boardReadOKAt.map({ Date().timeIntervalSince($0) >= timing.boardFresh }) ?? true { Task { await readBoard() } }
+        let needsBoard = boardReadOKAt.map({ Date().timeIntervalSince($0) >= timing.boardFresh }) ?? true
+        if needsBoard {
+            Task { [weak self] in
+                guard let self else { return }
+                await self.readBoard()
+                if self.visible && self.appActive {
+                    self.notifyLiveObservers(LiveBatch(board: self.slug, taskIds: [], kinds: ["resync"], cursor: self.eventCursor))
+                    self.restartEventsIfNeeded()
+                }
+            }
+        } else if appActive {
+            restartEventsIfNeeded()
+        }
         refreshLists(force: false)
     }
 
     private func startPolling() {
         pollTask?.cancel()
-        let gap = timing.poll
+        let gap = eventsLive ? timing.pollWhenLive : timing.poll
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 await PowerPolls.wait(gap, floor: .zero)                  // [offline] §6.9
@@ -158,7 +257,190 @@ final class KanbanStore {
         }
     }
 
-    func stop() { pollTask?.cancel(); pollTask = nil }
+    func stop() {
+        pollTask?.cancel()
+        pollTask = nil
+        stopEvents()
+    }
+
+    // MARK: Live `/events` stream ([kanban-live])
+
+    private func startEventsIfNeeded() {
+        guard visible, appActive, dialEvents != nil, !eventsUnsupported, eventsTask == nil else { return }
+        eventsGeneration += 1
+        let generation = eventsGeneration
+        let board = slug
+        eventsTask = Task { [weak self] in
+            await self?.runEvents(generation: generation, board: board)
+        }
+    }
+
+    /// Dial right away if `/events` is not currently live (interrupting any backoff wait on reconnect).
+    private func restartEventsIfNeeded() {
+        guard visible, appActive, dialEvents != nil, !eventsUnsupported else { return }
+        if eventsLive { return }
+        stopEvents()
+        startEventsIfNeeded()
+    }
+
+    private func stopEvents() {
+        eventsGeneration += 1
+        eventsTask?.cancel()
+        eventsTask = nil
+        eventsSocket?.close()
+        eventsSocket = nil
+        eventThrottle.cancel()
+        pendingBoardsRefresh = false
+        setEventsLive(false)
+    }
+
+    private func setEventsLive(_ live: Bool) {
+        guard live != eventsLive else { return }
+        eventsLive = live
+        if visible && appActive { startPolling() }
+    }
+
+    private func backoffDelay(attempt: Int) -> Duration {
+        let factor = 1 << min(max(attempt - 1, 0), 5)
+        let scaled = timing.retryBase * factor
+        return min(scaled, timing.retryMax)
+    }
+
+    private func runEvents(generation: Int, board: String) async {
+        defer {
+            if generation == eventsGeneration {
+                eventsTask = nil
+                setEventsLive(false)
+            }
+        }
+        while !Task.isCancelled, generation == eventsGeneration, visible, appActive, !eventsUnsupported, board == slug {
+            guard let dial = dialEvents else { return }
+            let since = eventCursor
+            let query = KanbanEventsWire.query(board: board, since: since)
+            var opened: (any KanbanEventsSocketing)?
+            var sawFrame = false
+            var confirmedAt: ContinuousClock.Instant?
+            do {
+                let socket = try await dial(query)
+                opened = socket
+                guard !Task.isCancelled, generation == eventsGeneration, visible, appActive, board == slug else {
+                    socket.close()
+                    return
+                }
+                eventsSocket = socket
+                let hadPriorFailure = eventFailures > 0
+                let pinger = Task { [weak self] in
+                    await self?.pingEvents(socket: socket, generation: generation, hadPriorFailure: hadPriorFailure, hadCursor: since != nil) {
+                        confirmedAt = .now
+                    }
+                }
+                defer { pinger.cancel() }
+                while !Task.isCancelled, generation == eventsGeneration, board == slug {
+                    let text = try await socket.receive()
+                    guard generation == eventsGeneration, board == slug else { break }
+                    guard let frame = KanbanEventsWire.parse(text) else { continue }
+                    sawFrame = true
+                    eventFailures = 0
+                    if !eventsLive { setEventsLive(true) }
+                    handleEventsFrame(frame, board: board)
+                }
+            } catch let failure as GatewayFailure where failure == .connectionChanged {
+                opened?.close()
+                if eventsSocket === opened { eventsSocket = nil }
+                setEventsLive(false)
+                return
+            } catch {}
+
+            let closeCode = opened?.closeCode
+            let refusedStatus = opened?.refusedStatus
+            opened?.close()
+            if eventsSocket === opened { eventsSocket = nil }
+            setEventsLive(false)
+
+            guard !Task.isCancelled, generation == eventsGeneration, visible, appActive, board == slug else { return }
+
+            let ending = KanbanEventsWire.ending(code: closeCode, refused: refusedStatus)
+            switch ending {
+            case .unsupported:
+                eventsUnsupported = true
+                AppLog.note("pages", "kanban events socket unsupported (status \(refusedStatus ?? 0)); falling back to polling")
+                return
+            case .policyViolation:
+                AppLog.note("pages", "kanban events socket closed (1008); refreshing boards and backing off")
+                Task { [weak self] in await self?.readBoards() }
+                eventFailures += 1
+                try? await Task.sleep(for: backoffDelay(attempt: eventFailures))
+            case .retry:
+                // Reset backoff only when the connection carried traffic or stayed healthy long enough to rule out an
+                // accept-then-close loop.
+                if sawFrame || confirmedAt.map({ $0.duration(to: .now) >= min(timing.retryBase, .seconds(2)) }) == true {
+                    eventFailures = 1
+                } else {
+                    eventFailures += 1
+                }
+                let delay = backoffDelay(attempt: eventFailures)
+                AppLog.trace("pages", "kanban events socket ended (code \(closeCode.map(String.init) ?? "none")), retrying in \(delay)")
+                try? await Task.sleep(for: delay)
+            }
+        }
+    }
+
+    private func pingEvents(socket: any KanbanEventsSocketing, generation: Int, hadPriorFailure: Bool, hadCursor: Bool,
+                            onConfirmed: @escaping @MainActor () -> Void) async {
+        // Initial ping confirms the HTTP 101 upgrade actually succeeded on URLSessionWebSocketTask before marking live.
+        if timing.pingTimeout > .zero {
+            let ok = await socket.ping(timeout: timing.pingTimeout)
+            guard !Task.isCancelled, generation == eventsGeneration, eventsSocket === socket else { return }
+            guard ok else {
+                socket.close()
+                return
+            }
+            onConfirmed()
+            if !eventsLive { setEventsLive(true) }
+            if hadPriorFailure && !hadCursor { eventThrottle.mark() }
+        }
+        guard timing.pingEvery > .zero else { return }
+        while !Task.isCancelled, generation == eventsGeneration, eventsSocket === socket {
+            try? await Task.sleep(for: timing.pingEvery)
+            guard !Task.isCancelled, generation == eventsGeneration, eventsSocket === socket else { return }
+            let ok = await socket.ping(timeout: timing.pingTimeout)
+            guard !Task.isCancelled, generation == eventsGeneration, eventsSocket === socket else { return }
+            if ok {
+                eventFailures = 0
+            } else {
+                AppLog.note("pages", "kanban events socket ping timed out; reconnecting")
+                socket.close()
+                return
+            }
+        }
+    }
+
+    private func handleEventsFrame(_ frame: KanbanEventsWire.Frame, board: String) {
+        if let cursor = frame.cursor {
+            eventCursor = max(eventCursor ?? cursor, cursor)
+        }
+        guard !frame.events.isEmpty else { return }
+        let taskIds = Set(frame.events.compactMap(\.taskId))
+        let kinds = Set(frame.events.map(\.kind))
+        notifyLiveObservers(LiveBatch(board: board, taskIds: taskIds, kinds: kinds, cursor: frame.cursor))
+
+        if let cursor = frame.cursor, let applied = boardEventId, cursor <= applied {
+            return
+        }
+        if frame.events.contains(where: \.changesBoardCounts) {
+            pendingBoardsRefresh = true
+        }
+        eventThrottle.mark()
+    }
+
+    private func runEventRefresh() async {
+        guard visible, appActive, writesInFlight == 0 else { return }
+        let refreshBoards = pendingBoardsRefresh
+        pendingBoardsRefresh = false
+        if let cur = eventCursor, let applied = boardEventId, cur <= applied, !refreshBoards { return }
+        await readBoard()
+        if refreshBoards { await readBoards() }
+    }
 
     // MARK: Reads
 
@@ -191,8 +473,9 @@ final class KanbanStore {
     func readBoard() async -> String? {
         boardGeneration += 1
         let generation = boardGeneration, slug = self.slug
+        let previousBoardEventId = boardEventId
         loadingBoard = true
-        onChange?()
+        if board == nil { onChange?() }
         let start = ContinuousClock.now
         do {
             // [offline] §6.2: one quick retry, none after a timeout or while the gateway cannot be reached.
@@ -203,8 +486,26 @@ final class KanbanStore {
             boardReadOKAt = Date()
             boardError = nil
             loadingBoard = false
+            if let latest = fresh.latestEventId {
+                boardEventId = latest
+                if let prev = previousBoardEventId, latest < prev {
+                    // The board's event log reset to a lower id: re-baseline cursor.
+                    eventCursor = latest
+                } else {
+                    eventCursor = max(eventCursor ?? latest, latest)
+                }
+                if let cur = eventCursor, latest >= cur, !pendingBoardsRefresh {
+                    eventThrottle.cancel()
+                }
+            }
+            eventThrottle.noteRan()
             if let url = boardURL(slug) { PagesCache.write(PagesCached(at: Date().timeIntervalSince1970 * 1000, value: fresh), to: url) }
             onChange?()
+            if let cur = eventCursor, let latest = fresh.latestEventId, latest < cur {
+                eventThrottle.mark()
+            } else {
+                eventThrottle.pump()
+            }
             AppLog.trace("pages", "kanban board \(slug.isEmpty ? "(current)" : slug) read in \(AppLog.ms(since: start)) ms: \(fresh.columns.count) columns, \(fresh.allTasks.count) tasks")
             return nil
         } catch {
@@ -247,6 +548,11 @@ final class KanbanStore {
         let stored = next == boards?.current ? "" : next
         guard stored != slug else { return }
         AppLog.trace("pages", "kanban board switch \(slug.isEmpty ? "(current)" : slug) -> \(stored.isEmpty ? "(current)" : stored)")
+        stopEvents()
+        eventCursor = nil
+        boardEventId = nil
+        eventsUnsupported = false
+        eventFailures = 0
         slug = stored
         boardReadOKAt = nil   // an earlier board's read says nothing about this one
         UserDefaults.standard.set(stored, forKey: Self.slugKey(account))
@@ -254,7 +560,11 @@ final class KanbanStore {
         boardError = nil
         paintBoardFromCache()
         onChange?()
-        Task { await readBoard() }
+        Task { [weak self] in
+            guard let self else { return }
+            await self.readBoard()
+            if self.visible && self.appActive { self.startEventsIfNeeded() }
+        }
     }
 
     // MARK: Writes (optimistic, §4.5)
@@ -468,11 +778,17 @@ final class KanbanStore {
         await readBoards()
         if wasShown {
             // The page leaves the gone board for the server's current one (the gateway falls back to default).
-            if slug.isEmpty {
+            if self.slug.isEmpty {
+                stopEvents()
+                eventCursor = nil
+                boardEventId = nil
+                eventsUnsupported = false
+                eventFailures = 0
                 boardGeneration += 1
                 board = nil
                 onChange?()
                 await readBoard()
+                if visible && appActive { startEventsIfNeeded() }
             } else {
                 select(board: "")
             }
@@ -480,5 +796,13 @@ final class KanbanStore {
         return nil
     }
 
-    func reset() { stop(); board = nil; boards = nil }
+    func reset() {
+        stop()
+        eventCursor = nil
+        boardEventId = nil
+        eventsUnsupported = false
+        eventFailures = 0
+        board = nil
+        boards = nil
+    }
 }

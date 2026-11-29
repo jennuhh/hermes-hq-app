@@ -82,14 +82,7 @@ public sealed partial class MessageView : ContentControl
 
     // Skin colours repaint their shared brushes. Rebind only when Windows swaps the entire
     // brush dictionary, not on every Refresh (ChatBubbles already handles changes of shape).
-    private void OnPalette()
-    {
-        if (_drawnLook.SystemContrast != ThemeService.SystemHighContrast
-            || ThemeService.State.AppliedBubbleStyle is BubbleStyle.Tinted or BubbleStyle.Card)
-        {
-            Rebuild();
-        }
-    }
+    private void OnPalette() { if (_drawnLook.SystemContrast != ThemeService.SystemHighContrast) Rebuild(); }
 
     private void OnBubbles()
     {
@@ -558,7 +551,7 @@ public sealed partial class MessageView : ContentControl
         if (!mine && plain) return;
         var style = state.AppliedBubbleStyle;
         if (style == BubbleStyle.Solid) return;
-        if (style is BubbleStyle.Tinted or BubbleStyle.Glass && (!hasBackdrop || HermesHQ.Shell.GlassShell.SystemReduceTransparency)) return;
+        if (style is BubbleStyle.Tinted or BubbleStyle.Glass && !hasBackdrop) return;
 
         var (box, tail) = FindBubbleBox(lane, mine);
         if (box == null) return;

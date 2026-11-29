@@ -161,18 +161,15 @@ public sealed partial class GroupRoomPage : Page
         box.Children.Add(_send);
         var frame = new Border
         {
-            CornerRadius = new CornerRadius(Features.Settings.ThemeService.State.DesktopLook
-                ? Features.Settings.ThemeService.State.ShapeRadius(Hermes.Core.Settings.ShapeRole.Field, 20)
-                : 20), Padding = new Thickness(8, 4, 6, 4), Margin = new Thickness(16, 0, 16, 12), MaxWidth = 900,
+            CornerRadius = new CornerRadius(Features.Settings.ThemeService.State.DesktopLook ? 8 : 20), Padding = new Thickness(8, 4, 6, 4), Margin = new Thickness(16, 0, 16, 12), MaxWidth = 900,
             BorderThickness = new Thickness(1), BorderBrush = Brush("CardStrokeColorDefaultBrush"), Background = Brush("CardBackgroundFillColorDefaultBrush"),
             Child = box,
         };
         void PaintLook()
         {
-            var st = Features.Settings.ThemeService.State;
-            frame.CornerRadius = new CornerRadius(st.DesktopLook ? st.ShapeRadius(Hermes.Core.Settings.ShapeRole.Field, 20) : 20);
+            frame.CornerRadius = new CornerRadius(Features.Settings.ThemeService.State.DesktopLook ? 8 : 20);
             Background = Features.Settings.BackdropPainter.CreateBrush(Hermes.Core.Settings.BackdropPlace.Chats)
-                ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                ?? Brush("HQPageBrush");
         }
         Loaded += (_, _) =>
         {

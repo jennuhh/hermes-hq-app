@@ -103,8 +103,8 @@ internal sealed class TodoWeekStripView : UserControl
         {
             Padding = new Thickness(10, 8, 10, 10),
             CornerRadius = new CornerRadius(10),
-            Background = Brush("HQSoftCardBrush"),
-            BorderBrush = Brush("HQSoftCardStrokeBrush"),
+            Background = Brush("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = Brush("CardStrokeColorDefaultBrush"),
             BorderThickness = new Thickness(1),
             Child = _root,
         };

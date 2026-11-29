@@ -78,10 +78,8 @@
                 </Button>
             </Grid>
 
-            <ScrollViewer x:Name="SessionScroll" Grid.Row="5" VerticalScrollBarVisibility="Auto"
-                          HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="SessionList" Padding="4,0,4,12" Spacing="0" />
-            </ScrollViewer>
+            <ListView x:Name="SessionList" Grid.Row="5" SelectionMode="Single" IsItemClickEnabled="True"
+                      ItemClick="SessionList_ItemClick" Padding="0" />
             <StackPanel x:Name="ListEmpty" Grid.Row="5" VerticalAlignment="Center" Spacing="8" Visibility="Collapsed" Padding="16">
                 <TextBlock x:Name="ListEmptyTitle" HorizontalAlignment="Center" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" />
                 <TextBlock x:Name="ListEmptyText" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"

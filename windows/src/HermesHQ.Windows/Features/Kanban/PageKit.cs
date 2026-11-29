@@ -45,7 +45,7 @@ internal static class PageKit
     public static Border Card(UIElement child, double padding = 12) => new()
     {
         Child = child, Padding = new Thickness(padding), CornerRadius = new CornerRadius(8),
-        Background = Brush("HQSoftCardBrush"), BorderBrush = Brush("HQSoftCardStrokeBrush"),
+        Background = Brush("CardBackgroundFillColorDefaultBrush"), BorderBrush = Brush("CardStrokeColorDefaultBrush"),
         BorderThickness = new Thickness(1),
     };
 

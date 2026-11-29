@@ -45,7 +45,7 @@ public abstract class InsightsPage : Page
         Grid.SetColumn(BarActions, 1);
         bar.Children.Add(BarActions);
         Body = new Border();
-        var root = new Grid();
+        var root = new Grid { Background = Kit.Brush("SolidBackgroundFillColorBaseBrush") };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.Children.Add(bar);
@@ -146,25 +146,11 @@ public static class Kit
         Foreground = secondary ? Brush("TextFillColorSecondaryBrush") : Brush("TextFillColorPrimaryBrush"),
     };
 
-    /// A scrolling column that tracks the ScrollViewer's live ViewportWidth so resizing sideways never offsets or clips cards.
+    /// A scrolling column of the readable width, centred (MorePageMetrics.topGap above its first card).
     public static ScrollViewer Column(out StackPanel column, double maxWidth = ReadableWidth)
     {
-        var panel = new StackPanel { Spacing = 0, Padding = new Thickness(16, 4, 16, 24), HorizontalAlignment = HorizontalAlignment.Stretch };
-        column = panel;
-        var scroll = new ScrollViewer
-        {
-            Content = panel,
-            HorizontalScrollMode = ScrollMode.Disabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-        };
-        scroll.SizeChanged += (_, _) =>
-        {
-            if (scroll.ViewportWidth > 0)
-                panel.Width = scroll.ViewportWidth;
-        };
-        return scroll;
+        column = new StackPanel { Spacing = 0, MaxWidth = maxWidth, Padding = new Thickness(16, 4, 16, 24), HorizontalAlignment = HorizontalAlignment.Stretch };
+        return new ScrollViewer { Content = column, HorizontalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     }
 
     /// A grouped section: its header over a card of rows (dividers between), an optional footer under it.
@@ -202,8 +188,8 @@ public static class Kit
         return new Border
         {
             Child = stack, CornerRadius = new CornerRadius(10),
-            Background = Brush("HQSoftCardBrush"),
-            BorderBrush = Brush("HQSoftCardStrokeBrush"), BorderThickness = new Thickness(1),
+            Background = Brush("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = Brush("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
         };
     }
 
