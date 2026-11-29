@@ -26,6 +26,9 @@ nonisolated enum ToolCard: Hashable, Sendable {
     /// is the offer's id alone (`{offer: "waiting", id, kind}`); the card reads the offer itself from the Tasks list.
     /// A held offer (`{held: true}`) is no card.
     case goalOffer(id: String, kind: String)
+    /// [proactive-deck] `proactive_task_deck` (hermes-hq-proactive): the cards the plugin admitted, under its own
+    /// `card_id`s. The deck in chat is drawn from this and nothing else (HermesKit/Proactivity/ProactiveDeckCards.swift).
+    case proactiveDeck(ProactiveDeckCards.Deck)
 }
 
 /// [tasks] One task a bot added, as the chat card shows it.
@@ -196,6 +199,9 @@ nonisolated enum ToolCards {
             let record = ActivityJSON.object(result)
             guard record["offer"]?.string == "waiting", let id = record["id"]?.string, !id.isEmpty else { return nil }
             return .goalOffer(id: id, kind: record["kind"]?.string ?? "tasks")
+        case ProactiveDeckCards.tool:
+            // [proactive-deck] Only what the result admitted (`ok: true`); a refusal or a rejected card is no card.
+            return ProactiveDeckCards.admitted(args: args, result: result).map { .proactiveDeck($0) }
         default:
             return nil
         }
@@ -485,6 +491,8 @@ nonisolated extension ToolCard {
             return .object(["kind": "offer", "offer": value])
         case .goalOffer(let id, let kind):
             return .object(["kind": "goal-offer", "id": .string(id), "offer_kind": .string(kind)])
+        case .proactiveDeck(let deck):
+            return .object(["kind": "proactive-deck", "deck": deck.json])
         }
     }
 
@@ -516,6 +524,9 @@ nonisolated extension ToolCard {
         case "goal-offer":
             guard let id = json["id"]?.string, !id.isEmpty else { return nil }
             self = .goalOffer(id: id, kind: json["offer_kind"]?.string ?? "tasks")
+        case "proactive-deck":
+            guard let deck = ProactiveDeckCards.Deck(json: json["deck"]) else { return nil }
+            self = .proactiveDeck(deck)
         default:
             return nil
         }

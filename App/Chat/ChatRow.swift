@@ -363,6 +363,8 @@ nonisolated enum ChatRowBuilder {
         var travel = TravelCards.Answers()
         /// [asks] The chat's ask cards: which are answered, the one whose "Something else…" strip is open.
         var asks = AskRowsInput()
+        /// [proactive-deck] The chat's swipeable proactive task decks: started and hidden card IDs.
+        var proactiveDecks = ProactiveDeckRowsInput()
         /// [questions] Skipped questions answered later in the chat, by card key (`ClarifyLate.answers`).
         var clarifyLate: [String: ClarifyLate.Found] = [:]
         /// [threads] The chat's threads, by the id of the message each hangs under (oldest first), and their line's colour.
@@ -768,6 +770,7 @@ nonisolated enum ChatRowBuilder {
                 // [questions] A skipped question answered later reads as the answer: the card above shows the question.
                 // [asks] An answer to an ask card reads as the choice ("Yes") or your own words.
                 let text = DraftCards.bubbleWords(text) ?? ShoppingCards.bubbleWords(text) ?? TravelCards.bubbleWords(text) ?? AskCards.bubbleWords(text)   // [shopping] [travel] [asks]
+                    ?? ProactiveDeckCards.bubbleWords(text)   // [proactive-deck]
                     ?? ClarifyLate.bubbleWords(text) ?? text
                 rows.append(ChatRow(id: id, messageId: m.id, scope: input.scope, fingerprint: bubbleFingerprint(text, mine: true, speaker: "You"),
                                     kind: .bubble(BubbleRow(mine: true, text: text, markdown: true, partIndex: 0, joinsAbove: false,
@@ -1076,6 +1079,12 @@ nonisolated enum ChatRowBuilder {
                 }
                 // [asks] An ask card, the same way.
                 if call.name == AskCards.tool, let card = PromptRows.askRow(call, message: m, input: input) {
+                    flushRun(endingAt: i - 1)
+                    rows.append(card)
+                    continue
+                }
+                // [proactive-deck] Swipeable "Tasks I could help with:" card deck.
+                if call.name == ProactiveDeckCards.tool, let card = PromptRows.proactiveDeckRow(call, message: m, input: input) {
                     flushRun(endingAt: i - 1)
                     rows.append(card)
                     continue

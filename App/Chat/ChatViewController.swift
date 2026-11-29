@@ -329,6 +329,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     var travelAnswersShown = TravelCards.Answers()
     /// [asks] The ask answers (keyed by rowId + delivery state) the rows were last built with (App/Asks/ChatViewController+Asks.swift).
     var askAnswersShown: [String: AskCards.RowAnswer] = [:]
+    /// [proactive-deck] The deck started/hidden states the rows were last built with.
+    var proactiveDecksShown = ProactiveDeckRowsInput()
     /// [questions] The later answers to skipped questions the rows were last built with (ChatViewController+Prompts).
     var clarifyLateShown: [String: ClarifyLate.Found] = [:]
     private var pendingNewest = false
@@ -640,6 +642,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         input.shopping = ShoppingCards.answers(messages, queued: shoppingQueuedTexts)                                    // [shopping]
         input.travel = TravelCards.answers(messages, queued: travelQueuedTexts)                                          // [travel]
         input.asks = AskAnswering.shared.rowsInput(messages, queued: askQueuedTexts, scope: scope)                      // [asks]
+        input.proactiveDecks = ProactiveDeckStore.shared.rowsInput(messages, queued: proactiveDeckQueuedTexts, scope: proactiveDeckScope)   // [proactive-deck]
         input.clarifyLate = ClarifyLate.answers(messages, queued: clarifyLateQueuedTexts)                                // [questions]
         input.fewerTimes = ToolCallSettings.fewerTimestamps
         input.externalWorking = externalWorking && !ownerWaiting                                // [external-turn]
@@ -1808,6 +1811,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         #endif
         ChatPerf.mark("chat.viewDidAppear")
         chatAppeared = true
+        syncProactiveDeckIfConnected()   // [proactive-deck] announce card support + sync hidden/started states
         DroppedFilesHandOff.claim(self)   // [spring-drop] files let go on this chat's row in a list
         edgeStandIn.handOver()
         // [desktoplook4] Panels that joined the window during the push sat under its dimming wrapper then: flatten
@@ -2593,9 +2597,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         case .appended, .state, .removed: pendingTouched += draftMessagesToRebuild() + clarifyLateMessagesToRebuild() + shoppingMessagesToRebuild()   // [shopping]
             + travelMessagesToRebuild()   // [travel]
             + askMessagesToRebuild()   // [asks]
+            + proactiveDeckMessagesToRebuild()   // [proactive-deck]
         case .reset: _ = draftMessagesToRebuild(); _ = clarifyLateMessagesToRebuild(); _ = shoppingMessagesToRebuild()   // everything is rebuilt; only the answers are noted
             _ = travelMessagesToRebuild()   // [travel]
             _ = askMessagesToRebuild()   // [asks]
+            _ = proactiveDeckMessagesToRebuild()   // [proactive-deck]
         default: break
         }
         // [threads] A thread folds once the main reply under it is finished, and moves when its message is replaced.

@@ -1059,6 +1059,7 @@ nonisolated private struct Folder {
                                     ?? ShoppingCards.wholeArgsText(name: tool.name, args: tool.args)   // [shopping]
                                     ?? TravelCards.wholeArgsText(name: tool.name, args: tool.args)     // [travel]
                                     ?? AskCards.wholeArgsText(name: tool.name, args: tool.args)        // [asks]
+                                    ?? ProactiveDeckCards.wholeArgsText(name: tool.name, args: tool.args)   // [proactive-deck]
                                     ?? (tool.argsText.isEmpty ? nil : ToolArgs.boundedText(tool.args, raw: tool.argsText)),   // [activity]
                                 summary: summary, state: failed ? .failed : .done, durationSeconds: nil)
         if !failed { toolCall.card = ToolCards.card(name: tool.name, args: tool.args, result: tool.result) }   // [activity] §11.1

@@ -86,11 +86,28 @@ nonisolated enum ToolNow {
 
     /// The gateway's `tool_call` wrapper (how bots reach Composio, 2026-10-29: 400 of 400 Composio calls on this Mac came
     /// in one): the call inside it, so the row names that and not "tool call". Nil when it holds none or several.
+    ///
+    /// Every shape the gateway itself takes for one call (its `normalize_tool_call_entries`): `calls` as a list of
+    /// one, as that one entry on its own, or as either written out as JSON text; and, with no `calls` at all, the
+    /// older `{name, arguments}` at the top. An entry's `arguments` may be JSON text too. Several calls are never
+    /// unwrapped, whatever they are: a card tool beside another tool is not that card.
     static func unwrap(_ tool: String, args: [String: JSONValue]) -> (name: String, args: [String: JSONValue])? {
-        guard tool == "tool_call", case .array(let calls)? = args["calls"], calls.count == 1,
-              let inner = calls[0].object, let name = inner["name"]?.string, !name.isEmpty else { return nil }
-        var innerArgs = inner["arguments"]?.object ?? [:]
-        if innerArgs.isEmpty, let text = inner["arguments"]?.string { innerArgs = ChatJSON.parse(string: text)?.object ?? [:] }
+        guard tool == "tool_call" else { return nil }
+        var entry: [String: JSONValue]?
+        if var calls = args["calls"], !calls.isNull {
+            if let text = calls.string { calls = ChatJSON.parse(string: text) ?? .null }
+            switch calls {
+            case .array(let list): entry = list.count == 1 ? list[0].object : nil
+            case .object(let one): entry = one
+            default: entry = nil
+            }
+        } else {
+            entry = args
+        }
+        guard let entry, let name = entry["name"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty,
+              name != "tool_call" else { return nil }
+        var innerArgs = entry["arguments"]?.object ?? [:]
+        if innerArgs.isEmpty, let text = entry["arguments"]?.string { innerArgs = ChatJSON.parse(string: text)?.object ?? [:] }
         return (name, innerArgs)
     }
 

@@ -95,6 +95,8 @@ nonisolated struct PromptRow: Sendable {
         case hotels(HotelsCardRow)
         /// [asks] A bot asks before it acts for you: the question, its choices, Something else (App/Asks).
         case ask(AskCardRow)
+        /// [proactive-deck] Swipeable "Tasks I could help with:" stacked task deck (App/Proactivity).
+        case proactiveDeck(ProactiveDeckRow)
     }
     var kind: Kind
 }
@@ -195,6 +197,7 @@ nonisolated enum PromptRows {
         case .ask(let a): h.combine(6); h.combine(a)   // [asks]
         case .flights(let f): h.combine(7); h.combine(f)   // [travel]
         case .hotels(let ht): h.combine(8); h.combine(ht)   // [travel]
+        case .proactiveDeck(let d): h.combine(9); h.combine(d)   // [proactive-deck]
         }
         return ChatRow(id: id, messageId: messageId, scope: scope, fingerprint: h.finalize(), kind: .prompt(PromptRow(kind: kind)),
                        gapAbove: ChatMetrics.turnGap, variant: 0)
@@ -260,6 +263,8 @@ nonisolated struct PromptRowLayout: @unchecked Sendable {
     var travel: TravelRowLayout? = nil
     /// [asks] The ask card's buttons, links, bar and chips (App/Asks/AskCardView.swift).
     var ask: AskCardGeometry? = nil
+    /// [proactive-deck] Swipeable proactive task deck layout (App/Proactivity/ProactiveDeckView.swift).
+    var proactiveDeck: ProactiveDeckGeometry? = nil
     /// [calm-chat] Tap-to-expand toggle for a folded settled clarify card.
     var foldToggle: PromptFoldToggle? = nil
     /// VoiceOver's reading of the whole card.
@@ -324,6 +329,7 @@ nonisolated enum PromptLayout {
         case .flights(let f): return FlightsCardLayout.make(f, gap: row.gapAbove, width: width, category: style.category)   // [travel]
         case .hotels(let h): return HotelsCardLayout.make(h, gap: row.gapAbove, width: width, category: style.category)
         case .ask(let a): return AskCardLayout.make(a, gap: row.gapAbove, width: width, category: style.category)   // [asks]
+        case .proactiveDeck(let d): return ProactiveDeckLayout.make(d, gap: row.gapAbove, width: width, category: style.category)   // [proactive-deck]
         }
     }
 

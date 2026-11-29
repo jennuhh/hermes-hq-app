@@ -298,9 +298,10 @@ nonisolated final class TranscriptCache: Sendable {
             var c = m
             c.parts = m.parts.map { part in
                 // [drafts] A draft call keeps its words: its card is drawn from them (cut, it would draw as a plain step).
-                // [shopping] So do product and order cards. [asks] And ask cards.
+                // [shopping] So do product and order cards. [asks] And ask cards. [proactive-deck] And a task deck's
+                // call (its cards are on `call.card`, which no rung of the ladder cuts).
                 guard case .tool(var call) = part, call.name != DraftCards.tool, !ShoppingCards.tools.contains(call.name),
-                      call.name != AskCards.tool else { return part }
+                      call.name != AskCards.tool, call.name != ProactiveDeckCards.tool else { return part }
                 call.argsText = call.argsText.map { ChatText.clip($0, max: 512) }
                 return .tool(call)
             }
@@ -317,6 +318,9 @@ nonisolated final class TranscriptCache: Sendable {
     static let partialNote = "\n\n… _Shortened offline copy. Reconnect to load the rest._"
 
     /// Bounded display copy of the newest ≤3 messages (texts ≤ cap chars, tools without args/results, ≤24 parts).
+    /// A call's card stays (`call.card`: at most 16 short lines, or a task deck's ≤4 admitted cards), so a
+    /// [proactive-deck] deck still draws from this smallest copy with the plugin's own card ids, and what was started
+    /// or hidden still applies to it. Its arguments go like any other call's: the deck is never drawn from them.
     static func partialCopy(_ entry: TranscriptEntry, textCap: Int) -> TranscriptEntry {
         func cut(_ t: String) -> String { t.count <= textCap ? t : String(t.prefix(textCap)) + partialNote }
         let messages = entry.messages.suffix(3).map { m -> ChatMessage in
