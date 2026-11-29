@@ -57,6 +57,7 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
 
     /// [badges] The iPhone bar's count badges, over its glass (`fitBadgesInSelection`).
     private(set) var badgeOverlay: TabBadgeOverlay?
+    private var barBadgesShown = true
 
     init(services: any AppServices, makeChat: @escaping (any ChatSessionModel) -> UIViewController) {
         self.services = services
@@ -106,13 +107,36 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
     /// The bar's own badges, drawn or clear (the overlay draws them). Their values stay set either way: VoiceOver reads
     /// them there and the Desktop Look bar copies them.
     private func showBarBadges(_ shown: Bool) {
+        barBadgesShown = shown
+        applyTabBarAppearance()
+    }
+
+    /// Styles the system `UITabBar` for custom themes in the iOS look so selected and unselected icons/labels read with
+    /// the skin's own `tabSelected` / `tabIdle` colours instead of leaving unselected items in UIKit's unthemed default.
+    private func applyTabBarAppearance() {
+        let standard = Theme.isStandard(Theme.shared.state)
         let appearance = tabBar.standardAppearance.copy()
+        let selectedColor: UIColor? = standard ? nil : HQPalette.tabSelected.resolvedColor(with: tabBar.traitCollection)
+        let idleColor: UIColor? = standard ? nil : HQPalette.tabIdle.resolvedColor(with: tabBar.traitCollection)
+        tabBar.tintColor = selectedColor
+        tabBar.unselectedItemTintColor = idleColor
+        for layout in [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance] {
+            layout.normal.iconColor = idleColor
+            layout.selected.iconColor = selectedColor
+            var normalTitle = layout.normal.titleTextAttributes
+            normalTitle[.foregroundColor] = idleColor
+            layout.normal.titleTextAttributes = normalTitle
+            var selectedTitle = layout.selected.titleTextAttributes
+            selectedTitle[.foregroundColor] = selectedColor
+            layout.selected.titleTextAttributes = selectedTitle
+        }
         for state in [appearance.stackedLayoutAppearance.normal, appearance.stackedLayoutAppearance.selected] {
-            state.badgeBackgroundColor = shown ? nil : .clear
-            state.badgeTextAttributes = shown ? [:] : [.foregroundColor: UIColor.clear]
+            state.badgeBackgroundColor = barBadgesShown ? nil : .clear
+            state.badgeTextAttributes = barBadgesShown ? [:] : [.foregroundColor: UIColor.clear]
             state.badgePositionAdjustment = TabBadgeOverlay.shift
         }
         tabBar.standardAppearance = appearance
+        if tabBar.scrollEdgeAppearance != nil { tabBar.scrollEdgeAppearance = appearance }
     }
 
     override func viewDidLayoutSubviews() {
@@ -235,9 +259,20 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
     override var selectedViewController: UIViewController? {
         get { super.selectedViewController }
         set {
+            let changed = newValue !== super.selectedViewController
             if let newValue { slotIndex(for: newValue) }
-            if let newValue, newValue !== super.selectedViewController { split?.tabWillShow(newValue) }   // [mac] kwojt's freeze
+            if let newValue, changed { split?.tabWillShow(newValue) }   // [mac] kwojt's freeze
             super.selectedViewController = newValue
+            if changed { reportShownTab() }
+        }
+    }
+    #else
+    override var selectedViewController: UIViewController? {
+        get { super.selectedViewController }
+        set {
+            let changed = newValue !== super.selectedViewController
+            super.selectedViewController = newValue
+            if changed { reportShownTab() }
         }
     }
     #endif
@@ -484,11 +519,20 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = HQPalette.panePage
+        applyTabBarAppearance()
+        NotificationCenter.default.addObserver(self, selector: #selector(themeDidChange), name: Theme.didChange, object: nil)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitAccessibilityContrast.self]) { (self: MainTabController, _) in
+            self.applyTabBarAppearance()
+        }
         desktopTabBar.sync()                 // [desktoplook] shows only with the look on (or on the Mac); follows Theme.didChange itself
         // Both lists listen from the start, so the tab badges are right before Sessions is first opened.
         botsViewController.loadViewIfNeeded()
         sessionsViewController.loadViewIfNeeded()
         updateBadges()
+    }
+
+    @objc private func themeDidChange() {
+        applyTabBarAppearance()
     }
 
     override func viewIsAppearing(_ animated: Bool) {

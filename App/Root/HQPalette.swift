@@ -49,6 +49,9 @@ nonisolated enum HQPalette {
     static let chosenRow = ThemedColor.make(\.chosenRow)
     /// Tint as small text (times on unread rows).
     static let tintText = ThemedColor.make(\.tintText)
+    /// Bottom tab bar active and inactive icon/label colours.
+    static let tabSelected = ThemedColor.make(\.tabSelected)
+    static let tabIdle = ThemedColor.make(\.tabIdle)
     static let separator = ThemedColor.make(\.separator)
     #if targetEnvironment(macCatalyst)
     /// [mac] Stress test 2026-10-28 #26: the lines between the sidebar, the list and the chat. The Desktop Look's
@@ -625,6 +628,8 @@ extension Color {
     static var hqLabel3: Color { themed(\.label3) }
     static var hqTint: Color { themed(\.tint) }
     static var hqTintText: Color { themed(\.tintText) }
+    static var hqTabSelected: Color { themed(\.tabSelected) }
+    static var hqTabIdle: Color { themed(\.tabIdle) }
     static var hqFill3: Color { themed(\.fill3) }
     static var hqOrange: Color { themed(\.orange) }
     static var hqRed: Color { themed(\.red) }

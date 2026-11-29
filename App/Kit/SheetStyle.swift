@@ -382,8 +382,8 @@ import UIKit
         } else {
             navigation.traitOverrides[GlassSheetTrait.self] = true
             // Glass alone let a chat's coloured bubbles show through the rows (blue behind a model's price); a veil
-            // of the page's own colour over it keeps the glass at the edges and the words on a quiet ground.
-            navigation.view.backgroundColor = HQPalette.page.withAlphaComponent(0.82)
+            // of the elevated menu surface keeps glass at the edges while separating the popover from the page behind.
+            navigation.view.backgroundColor = ChatPalette.elevated.withAlphaComponent(0.88)
         }
         // `bar: false`: a pop-over with nothing in its bar but a name its button already says (Chat Info under the
         // chat's title, New Chat under the compose button) starts at its first row.

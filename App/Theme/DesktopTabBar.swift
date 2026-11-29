@@ -432,7 +432,7 @@ final class DesktopTabBar: UIView {
                 desktopVeil.backgroundColor = DesktopFrost.tint(surface, alpha: DesktopFrost.tabBarTintAlpha)
             }
             topHairline.isHidden = false
-            topHairline.backgroundColor = DesktopFrost.whisperLine
+            topHairline.backgroundColor = ChatPalette.strokeSecondary
         }
         for (index, button) in buttons.enumerated() { button.apply(selected: index == host.selectedIndex) }
     }
@@ -652,20 +652,24 @@ private final class TabButton: UIControl {
 
     func apply(selected: Bool) {
         if style == .glass {
-            // The system's colours: the accent for the selected tab, the label colour for the rest.
-            let colour: UIColor = selected ? (tintColor ?? .tintColor) : .label
+            let standard = Theme.isStandard(Theme.shared.state)
+            let colour: UIColor = selected
+                ? (standard ? (tintColor ?? .tintColor) : HQPalette.tabSelected)
+                : (standard ? .label : HQPalette.tabIdle)
             icon.tintColor = colour
             label.font = DesktopTabBar.paperPhone
-                ? UIFont.systemFont(ofSize: 10, weight: .medium)   // a11y-font-ok: the iPhone system tab bar's label (Paper's stand-in)
+                ? UIFont.systemFont(ofSize: 10, weight: selected ? .semibold : .medium)   // a11y-font-ok: the iPhone system tab bar's label (Paper's stand-in)
                 : HQFont.macTabLabel
             label.textColor = colour
             accessibilityTraits = selected ? [.button, .selected] : .button
             return
         }
-        let colour = selected ? ChatPalette.tintText : ChatPalette.tabIdle
+        let colour = selected ? ChatPalette.tabSelected : ChatPalette.tabIdle
         let scale = min(HQFont.scale, 1.25)
         icon.tintColor = colour
-        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: TabIcons.pointSize * scale, weight: .regular)
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(
+            pointSize: TabIcons.pointSize * scale, weight: selected ? .semibold : .regular
+        )
         badgeLeading?.constant = Self.badgeOffset * scale   // the glyph grows with UI Scale; the badge stays at its edge
         // A drawn glyph (Bots, Kanban) ignores the symbol configuration: redraw it at the same size so it scales with UI Scale.
         if scale != drawnScale, let image = TabIcons.redrawn(item.image, pointSize: TabIcons.pointSize * scale) {
@@ -674,7 +678,7 @@ private final class TabButton: UIControl {
         }
         let size = min(10 * HQFont.scale, 12.5)
         label.attributedText = NSAttributedString(string: item.title ?? "", attributes: [
-            .font: HQFont.face(ofSize: size, weight: .medium), .foregroundColor: colour,
+            .font: HQFont.face(ofSize: size, weight: selected ? .semibold : .medium), .foregroundColor: colour,
         ])
         accessibilityTraits = selected ? [.button, .selected] : .button
     }

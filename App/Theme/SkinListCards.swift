@@ -221,6 +221,15 @@ import UIKit
 /// again when the theme changes under it.
 @MainActor enum SkinSegments {
     private static let watchedKey = malloc(1)!
+    private static let trackFill = UIColor { @Sendable traits in
+        let card = HQPalette.card.resolvedColor(with: traits)
+        guard traits.userInterfaceStyle != .dark else { return card }
+        // In light mode, step the track softly toward the skin's ink so the `card`-coloured selected thumb visibly lifts off it.
+        let ink = HQPalette.label.resolvedColor(with: traits)
+        var (r, g, b, a) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0)), (ir, ig, ib, ia) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
+        card.getRed(&r, green: &g, blue: &b, alpha: &a); ink.getRed(&ir, green: &ig, blue: &ib, alpha: &ia)
+        return UIColor(red: r + (ir - r) * 0.08, green: g + (ig - g) * 0.08, blue: b + (ib - b) * 0.08, alpha: 1)
+    }
     private static let chosenFill = UIColor { @Sendable traits in
         let card = HQPalette.card.resolvedColor(with: traits)
         guard traits.userInterfaceStyle == .dark else { return card }
@@ -236,7 +245,7 @@ import UIKit
             control.registerForTraitChanges([ThemeGenerationTrait.self]) { (control: UISegmentedControl, _) in apply(control) }
         }
         let skinned = SkinListCards.skinned(control.traitCollection)
-        let track: UIColor? = skinned ? HQPalette.card : nil
+        let track: UIColor? = skinned ? trackFill : nil
         if control.backgroundColor != track { control.backgroundColor = track }
         let chosen: UIColor? = skinned ? chosenFill : nil
         if control.selectedSegmentTintColor != chosen { control.selectedSegmentTintColor = chosen }

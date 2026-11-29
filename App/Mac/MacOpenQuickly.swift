@@ -239,7 +239,7 @@ import UIKit
         }
         glassBack.isHidden = desktop
         veil.isHidden = desktop   // L13: the Desktop Look's panel is solid already
-        veil.backgroundColor = HQPalette.page.withAlphaComponent(0.94)
+        veil.backgroundColor = ChatPalette.popupVeil
         // [mac] Stress test 2026-10-31: the Desktop Look's panel is the raised surface with the stronger line, over a
         // shadow dark enough to read on a dark page. In the editor colour with the pane line it was the page's own
         // colour, so the panel had no edge over the page behind it.

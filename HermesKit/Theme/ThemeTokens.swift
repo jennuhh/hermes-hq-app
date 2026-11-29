@@ -64,6 +64,8 @@ nonisolated struct ThemeTokens: Sendable, Hashable {
     var composerGlyph: RGBA
     /// The message field's caret: the tint, the text colour in the Desktop Look (a desktop textarea's own caret).
     var caret: RGBA
+    /// The active tab's icon and label colour (bottom tab bar): vivid accent at 3:1+ non-text contrast, guaranteed distinct from `tabIdle`.
+    var tabSelected: RGBA
     /// A tab that is not picked.
     var tabIdle: RGBA
     /// A skin's own code colours, readable on its code card (nil: the GitHub colours, `SyntaxPalette`).
@@ -190,7 +192,7 @@ nonisolated enum ThemeResolver {
             editor: groupedCard, elevated: groupedCard, sidebar: pick(RGBA(hex: 0xF6F8FA), RGBA(hex: 0x010409)),
             strokePrimary: separator, strokeSecondary: separator, strokeTertiary: separator,
             meBorder: RGBA(unit: 0, 0, 0, 0), composerBorder: separator, composerGlyph: ink.alpha(0.74), caret: tint,
-            tabIdle: ink.alpha(0.36))
+            tabSelected: tint, tabIdle: ink.alpha(dark ? 0.56 : 0.54))
     }
 
     /// The desktop's chat surface (`--ui-bg-chrome`): the skin's background pulled toward a neutral
@@ -253,7 +255,13 @@ nonisolated enum ThemeResolver {
             // In dark an accent is brightened to CIELAB L 57, as iOS brightens its tints (phone-ios-tokens.css:109).
             t.tint = dark ? seeds.brand.raisingL(to: 57) : seeds.brand
             let rawGrouped = seeds.sidebarBackground ?? seeds.background
-            t.grouped = !dark && rawGrouped == seeds.background ? t.page.mix(94, neutral) : rawGrouped
+            if !dark && rawGrouped == seeds.background {
+                t.grouped = t.page.mix(94, neutral)
+            } else if dark && own == nil && rawGrouped.over(.white).labDistance(to: t.page.over(.white)) < 2.8 {
+                t.grouped = steppedGroupedDark(page: t.page, ink: ink, minDelta: 3.0)
+            } else {
+                t.grouped = rawGrouped
+            }
             t.codeText = dark ? ink.mix(72, t.page) : ink
             // Hue-matched neutrals for every custom skin so search fields, chips, separators, and tables sit inside
             // the skin's palette instead of falling back to cold iOS (120, 120, 128) grey.
@@ -271,7 +279,8 @@ nonisolated enum ThemeResolver {
             let card = dark ? t.page.mix(91, ink) : (t.page.labL > 96 ? .white : t.page.mix(32, .white))
             t.groupedCard = card
             t.lifted = dark ? card : t.page.mix(24, .white)
-            t.editor = card; t.elevated = card
+            t.editor = card
+            t.elevated = steppedMenuSurface(candidate: card, page: t.page, ink: ink, dark: dark, minDelta: 3.8)
             t.cellPressed = t.page.mix(dark ? 83 : 88, ink)
             // The bot's bubble and code card stay inside the skin's hue.
             t.botBubble = t.page.mix(dark ? 87 : 91, ink)
@@ -294,6 +303,7 @@ nonisolated enum ThemeResolver {
             if let own {
                 paint(&t, own, ink: ink)
                 t.ownLook = own
+                t.elevated = steppedMenuSurface(candidate: t.elevated, page: t.page, ink: ink, dark: dark, minDelta: 3.8)
                 // [Mac AAA 2026-11-16] Paper's chosen row is its own warm grey, not its ink (a message colour still wins).
                 if let row = own.chosenRow { t.rowAccent = row }
             }
@@ -350,7 +360,17 @@ nonisolated enum ThemeResolver {
         t.statusWorking = dark ? t.label : t.tintText
         t.fill2OnPage = t.fill2.over(t.page)
         t.sidebar = t.grouped
-        t.tabIdle = t.label3
+        let pageGround = t.page.over(.white)
+        if skin.id == SkinCatalog.iosID {
+            t.tabSelected = t.tint
+            t.tabIdle = ThemeMath.readable(t.label.alpha(dark ? 0.56 : 0.54), text: t.label, on: [pageGround], ratio: 3.0)
+        } else {
+            let idleSeed = skin.ownLook?.pick(dark).muted ?? t.label.alpha(dark ? 0.56 : 0.52)
+            t.tabIdle = resolveTabIdle(seed: idleSeed, label: t.label, on: pageGround)
+            let accentSeed = skin.id == "nous-alt" && dark ? seeds.ring : t.tint
+            t.tabSelected = resolveTabSelected(accent: accentSeed, label: t.label, idle: t.tabIdle,
+                                               grounds: [pageGround, t.elevated.over(pageGround)], dark: dark)
+        }
         return t
     }
 
@@ -500,20 +520,31 @@ nonisolated enum ThemeResolver {
         let ink = seeds.foreground, accent = seeds.brand
         let neutralCard = dark ? RGBA(hex: 0x161618) : RGBA(hex: 0xFCFCFC)
         let page = chrome(seeds, dark: dark)
+        let pageGround = page.over(.white)
         var editor = seeds.card.mix(dark ? 38 : 22, neutralCard)
-        let elevated = seeds.popover.mix(dark ? 46 : 28, neutralCard)
-        let sidebar = seeds.sidebarBackground ?? seeds.background
+        if !contrast, editor.over(pageGround).labDistance(to: pageGround) < 2.8
+            || (dark && editor.over(pageGround).labL <= pageGround.labL) {
+            editor = steppedMenuSurface(candidate: editor, page: page, ink: ink, dark: dark, minDelta: 3.2)
+        }
+        let rawElevated = seeds.popover.mix(dark ? 46 : 28, neutralCard)
+        let elevated = steppedMenuSurface(candidate: rawElevated, page: page, ink: ink, dark: dark, minDelta: 4.0)
+        let sidebar = steppedDesktopSidebar(seeds: seeds, page: page, ink: ink, dark: dark, skinID: skinID, minDelta: 3.2)
         let textPrimary = ink.alpha(0.94), textSecondary = ink.alpha(0.74), textTertiary = ink.alpha(0.54)
         let textQuaternary = ink.alpha(0.36)
         func tinted(_ accentShare: Double, _ inkShare: Double) -> RGBA { accent.mix(accentShare, ink.faded(inkShare)) }
         var strokePrimary = tinted(24, 10), strokeSecondary = tinted(16, 7), strokeTertiary = tinted(10, 5)
+        if !contrast, strokeSecondary.over(pageGround).contrast(with: pageGround) < 1.38 {
+            strokeSecondary = boostStroke(strokeSecondary, on: pageGround, targetContrast: 1.42)
+            if strokePrimary.over(pageGround).contrast(with: pageGround) < 1.55 {
+                strokePrimary = boostStroke(strokePrimary, on: pageGround, targetContrast: 1.60)
+            }
+        }
         let bgTertiary = tinted(8, 5), bgQuaternary = tinted(5, 4)
         var bgCard = tinted(4, 4)
         var rowActive = tinted(8, 5)
-        var meBubble = (seeds.userBubble ?? seeds.popover).mix(dark ? 46 : 0, neutralCard)
+        var meBubble = dark ? (seeds.userBubble ?? seeds.popover).mix(46, neutralCard) : (seeds.userBubble ?? seeds.popover)
         var meBorder = seeds.userBubbleBorder ?? seeds.border
         // Repair skins (such as Everforest) whose seed border equals the page background so the message box keeps an edge.
-        let pageGround = page.over(.white)
         let bubbleGround = meBubble.over(pageGround)
         if meBorder.over(pageGround).contrast(with: pageGround) < 1.15 &&
            meBorder.over(bubbleGround).contrast(with: bubbleGround) < 1.15 {
@@ -598,6 +629,10 @@ nonisolated enum ThemeResolver {
         t.strokePrimary = strokePrimary; t.strokeSecondary = strokeSecondary; t.strokeTertiary = strokeTertiary
         t.meBorder = meBorder; t.composerBorder = composerBorder
         t.tabIdle = ThemeMath.readable(tabIdle, text: primaryLabel, on: [sidebarGround, elevatedGround], ratio: 3.0)
+        let barGround = dark ? elevatedGround : sidebarGround
+        let tabSeed = skinID == "nous-alt" && dark ? seeds.ring : (dark ? accent.raisingL(to: 57) : accent)
+        t.tabSelected = resolveTabSelected(accent: tabSeed, label: contrast ? anchor : primaryLabel,
+                                           idle: t.tabIdle, grounds: [barGround, pageGround], dark: dark)
         t.composerGlyph = ThemeMath.readable(label3, text: primaryLabel, on: [editorGround], ratio: 3.0)
         t.caret = primaryLabel
         // Status colours keep iOS's own (a Failed job, an error), in the shade that reads on page, cards and bubbles.
@@ -606,6 +641,163 @@ nonisolated enum ThemeResolver {
         t.orange = ThemeMath.readable(t.orange, text: anchor, on: statusGrounds, ratio: 4.5)
         t.green = ThemeMath.readable(t.green, text: anchor, on: statusGrounds, ratio: 4.5)
         return t
+    }
+
+    /// [theme-refine] Deepens a dark grouped canvas away from `page` when the seed sidebar equals or sits within
+    /// `minDelta` of `page`, so Settings, More, and sheets stay visually distinct from the chat canvas.
+    static func steppedGroupedDark(page: RGBA, ink: RGBA, minDelta: Double) -> RGBA {
+        let ground = page.over(.white)
+        // If page is already near-black, lift slightly toward ink; otherwise recess gently toward black.
+        if ground.labL < 6 {
+            var keep = 96.0
+            var candidate = ground.mix(keep, ink)
+            while keep > 82, candidate.labDistance(to: ground) < minDelta {
+                keep -= 1
+                candidate = ground.mix(keep, ink)
+            }
+            return candidate
+        }
+        var keep = 92.0
+        var candidate = ground.mix(keep, .black)
+        while keep > 40, candidate.labDistance(to: ground) < minDelta {
+            keep -= 4
+            candidate = ground.mix(keep, .black)
+        }
+        if candidate.labDistance(to: ground) >= minDelta { return candidate }
+        // Page is too close to black to recess further: lift gently toward ink instead.
+        var liftKeep = 96.0
+        var lifted = ground.mix(liftKeep, ink)
+        while liftKeep > 82, lifted.labDistance(to: ground) < minDelta {
+            liftKeep -= 1
+            lifted = ground.mix(liftKeep, ink)
+        }
+        return lifted
+    }
+
+    /// [theme-refine] Ensures floating menus, popovers, and elevated panels cleanly separate from `page`:
+    /// in dark mode, always lifts above `page` (never sinks darker); in light mode, lifts toward white on tinted
+    /// pages and steps subtly toward `ink` on near-white pages where white has no headroom.
+    static func steppedMenuSurface(candidate: RGBA, page: RGBA, ink: RGBA, dark: Bool, minDelta: Double) -> RGBA {
+        let ground = page.over(.white)
+        let resolved = candidate.over(ground)
+        if dark {
+            if resolved.labL > ground.labL && resolved.labDistance(to: ground) >= minDelta { return resolved }
+            var keep = 94.0
+            var lifted = ground.mix(keep, ink)
+            while keep > 76, lifted.labDistance(to: ground) < minDelta {
+                keep -= 1
+                lifted = ground.mix(keep, ink)
+            }
+            return lifted
+        }
+        if resolved.labDistance(to: ground) >= minDelta { return resolved }
+        if ground.labL < 96.5 {
+            let light = RGBA.white.mix(88, ground)
+            if light.labDistance(to: ground) >= minDelta { return light }
+        }
+        var keep = 96.0
+        var stepped = ground.mix(keep, ink)
+        while keep > 84, stepped.labDistance(to: ground) < minDelta {
+            keep -= 1
+            stepped = ground.mix(keep, ink)
+        }
+        return stepped
+    }
+
+    /// [theme-refine] Ensures the Desktop Look sidebar and light docked tab bar visibly separate from `page`
+    /// (including skins whose seed `sidebarBackground` equals `background`, such as Everforest and Rosé Pine).
+    static func steppedDesktopSidebar(seeds: SkinSeeds, page: RGBA, ink: RGBA, dark: Bool, skinID: String, minDelta: Double) -> RGBA {
+        let ground = page.over(.white)
+        let seedSidebar: RGBA
+        if let explicit = seeds.sidebarBackground, explicit != seeds.background {
+            seedSidebar = explicit
+        } else if let ownGrouped = SkinCatalog.ownLooks[skinID]?.pick(dark).grouped {
+            seedSidebar = ownGrouped
+        } else {
+            seedSidebar = dark ? ground.mix(76, .black) : ground.mix(93, seeds.mutedForeground)
+        }
+        let resolved = seedSidebar.over(ground)
+        if resolved.labDistance(to: ground) >= minDelta { return resolved }
+        if dark {
+            return steppedGroupedDark(page: ground, ink: ink, minDelta: minDelta)
+        }
+        var keep = 94.0
+        var stepped = ground.mix(keep, seeds.mutedForeground)
+        while keep > 76, stepped.labDistance(to: ground) < minDelta {
+            keep -= 2
+            stepped = ground.mix(keep, seeds.mutedForeground)
+        }
+        if stepped.labDistance(to: ground) < minDelta {
+            keep = 95.0
+            stepped = ground.mix(keep, ink)
+            while keep > 84, stepped.labDistance(to: ground) < minDelta {
+                keep -= 1
+                stepped = ground.mix(keep, ink)
+            }
+        }
+        return stepped
+    }
+
+    /// [theme-refine] Raises a faint translucent border's alpha in place until it reaches `targetContrast` on `ground`.
+    private static func boostStroke(_ stroke: RGBA, on ground: RGBA, targetContrast: Double) -> RGBA {
+        var alpha = stroke.a
+        var result = stroke
+        while alpha < 0.30, result.over(ground).contrast(with: ground) < targetContrast {
+            alpha = min(0.30, alpha + 0.02)
+            result = stroke.alpha(alpha)
+        }
+        return result
+    }
+
+    /// [theme-refine] Idle tab icon/label colour: legible (>= 3.0:1) yet quiet (capped around ~4.6:1 when possible)
+    /// so the active tab always reads clearly ahead of inactive tabs.
+    static func resolveTabIdle(seed: RGBA, label: RGBA, on ground: RGBA) -> RGBA {
+        let readable = ThemeMath.readable(seed, text: label, on: [ground], ratio: 3.1)
+        let solid = readable.over(ground)
+        if solid.contrast(with: ground) <= 5.2 { return solid }
+        // Pull overly bright idle seeds gently toward the background without dropping below 3.5:1.
+        var current = solid
+        for keep in stride(from: 95.0, through: 40.0, by: -5.0) {
+            let softer = solid.mixOklab(keep, ground)
+            if softer.contrast(with: ground) < 3.6 { break }
+            current = softer
+            if current.contrast(with: ground) <= 4.6 { break }
+        }
+        return current
+    }
+
+    /// [theme-refine] Active tab icon/label colour: starts from the skin's vivid brand accent at 3.2:1 non-text
+    /// contrast (preserving hue instead of desaturating to 4.5:1 body-text rules), and guarantees perceptual
+    /// separation from `idle` (promoting to strong ink on achromatic/ink skins like Paper and Mono).
+    static func resolveTabSelected(accent: RGBA, label: RGBA, idle: RGBA, grounds: [RGBA], dark: Bool) -> RGBA {
+        let solidGrounds = grounds.map { $0.over(.white) }
+        guard let bar = solidGrounds.first else { return accent }
+        let idleOnBar = idle.over(bar)
+        let candidate = ThemeMath.readable(accent, text: label, on: solidGrounds, ratio: 3.2).over(bar)
+        let chroma = (max(candidate.r, max(candidate.g, candidate.b)) - min(candidate.r, min(candidate.g, candidate.b))) * 100.0
+        let delta = candidate.labDistance(to: idleOnBar)
+        let lumRatio = candidate.contrast(with: idleOnBar)
+        // Vivid accents clearly separated from idle keep their exact hue.
+        if delta >= 24 && (chroma >= 20 || lumRatio >= 1.65) { return candidate }
+        // Muted accents (e.g. Rosé Pine Dawn iris) whose lightness sits right on top of idle: deepen/brighten
+        // toward pure black/white while keeping hue before falling back to full label.
+        if chroma >= 12 {
+            let pole: RGBA = dark ? .white : .black
+            for keep in stride(from: 90.0, through: 55.0, by: -5.0) {
+                let shifted = candidate.mixOklab(keep, pole)
+                let passesGrounds = solidGrounds.allSatisfy { shifted.over($0).contrast(with: $0) >= 3.2 }
+                if passesGrounds, shifted.labDistance(to: idleOnBar) >= 24, shifted.contrast(with: idleOnBar) >= 1.55 {
+                    return shifted
+                }
+            }
+        }
+        // Achromatic or ink-accent skins (Paper, Mono): use full primary ink/anchor so active clearly outshines idle.
+        let anchor: RGBA = dark ? .white : .black
+        let strongLabel = label.over(bar)
+        if strongLabel.labDistance(to: idleOnBar) >= 24 && strongLabel.contrast(with: idleOnBar) >= 1.65 {
+            return strongLabel
+        }
+        return anchor
     }
 
     /// [cards] A standalone chat card's surface: clearly separated from `page` in the skin's own hue while keeping

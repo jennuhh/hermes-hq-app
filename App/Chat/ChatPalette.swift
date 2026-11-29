@@ -93,8 +93,8 @@ nonisolated enum ChatPalette {
     static let editor = ThemedColor.make(\.editor)
     static let elevated = ThemedColor.make(\.elevated)
     /// [Mac UI check 2026-11-13] L2, L9: the backing under a pop-up's glass on the Mac (Commands, Models, the slash
-    /// drawer): the page at 86 %, so the chat behind tints the card but never reads through it as words.
-    static let popupVeil = UIColor { @Sendable traits in page.resolvedColor(with: traits).withAlphaComponent(0.94) }
+    /// drawer): the elevated menu surface at 94 %, so the popover lifts cleanly off the page behind it.
+    static let popupVeil = UIColor { @Sendable traits in elevated.resolvedColor(with: traits).withAlphaComponent(0.94) }
     static let sidebar = ThemedColor.make(\.sidebar)
     static let strokePrimary = ThemedColor.make(\.strokePrimary)
     static let strokeSecondary = ThemedColor.make(\.strokeSecondary)
@@ -103,6 +103,7 @@ nonisolated enum ChatPalette {
     static let composerBorder = ThemedColor.make(\.composerBorder)
     static let composerGlyph = ThemedColor.make(\.composerGlyph)
     static let caret = ThemedColor.make(\.caret)
+    static let tabSelected = ThemedColor.make(\.tabSelected)
     static let tabIdle = ThemedColor.make(\.tabIdle)
 }
 

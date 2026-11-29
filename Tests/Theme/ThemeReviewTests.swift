@@ -91,7 +91,7 @@ private func look(_ scale: Int = 100, skin: String = "midnight") -> ThemeSet {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         let system = window.tintColor
         // What adopt() assigns for each state.
-        window.tintColor = Theme.isStandard(.default) ? nil : HQPalette.tint
+        window.tintColor = Theme.isStandard(.default) ? nil : HQPalette.tintText
         #expect(window.tintColor == system, "system blue, inherited")
         var picked = ThemeState.default
         picked.skinID = "midnight"

@@ -2299,18 +2299,51 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
                         let editor = tokens.editor.over(page)
                         let sidebar = tokens.sidebar.over(page)
                         let elevated = tokens.elevated.over(page)
+                        let bar = mode == "dark" || skin.hasOneLook ? elevated : sidebar
                         #expect(tokens.composerGlyph.over(editor).contrast(with: editor) >= 3.0 - 0.01, "\(tag) composerGlyph")
                         #expect(tokens.tabIdle.over(sidebar).contrast(with: sidebar) >= 3.0 - 0.01, "\(tag) tabIdle sidebar")
                         #expect(tokens.tabIdle.over(elevated).contrast(with: elevated) >= 3.0 - 0.01, "\(tag) tabIdle elevated")
+                        // [theme-refine] Active vs inactive tab distinction and bar/panel/card separation from page.
+                        #expect(tokens.tabSelected.over(bar).contrast(with: bar) >= 3.2 - 0.01, "\(tag) tabSelected on bar")
+                        #expect(tokens.tabSelected.over(bar).labDistance(to: tokens.tabIdle.over(bar)) >= (hc ? 18.0 : 24.0),
+                                "\(tag) tabSelected vs tabIdle")
+                        #expect(bar.labDistance(to: page) >= 3.0, "\(tag) docked bar vs page")
+                        #expect(sidebar.labDistance(to: page) >= 3.0, "\(tag) sidebar vs page")
+                        #expect(elevated.labDistance(to: page) >= 3.8, "\(tag) elevated vs page")
+                        if !hc {
+                            #expect(editor.labDistance(to: page) >= 2.7, "\(tag) editor vs page")
+                            #expect(tokens.strokeSecondary.over(page).contrast(with: page) >= 1.38 - 0.01, "\(tag) strokeSecondary")
+                            if mode == "dark" || skin.hasOneLook {
+                                #expect(elevated.labL > page.labL, "\(tag) dark elevated lifts above page")
+                                #expect(editor.labL > page.labL, "\(tag) dark editor lifts above page")
+                            }
+                        }
                         if hc {
                             #expect(tokens.tableHead.over(bubble).labDistance(to: bubble) >= 3.0, "\(tag) HC tableHead")
                         }
+                    } else {
+                        // [theme-refine] iOS Look: tabSelected vs tabIdle and elevated menu surface separation.
+                        let elevated = tokens.elevated.over(page)
+                        #expect(tokens.tabSelected.over(page).contrast(with: page) >= 3.2 - 0.01, "\(tag) iOS tabSelected on page")
+                        #expect(tokens.tabIdle.over(page).contrast(with: page) >= 3.0 - 0.01, "\(tag) iOS tabIdle on page")
+                        #expect(tokens.tabSelected.over(page).labDistance(to: tokens.tabIdle.over(page)) >= 24.0,
+                                "\(tag) iOS tabSelected vs tabIdle")
+                        #expect(elevated.labDistance(to: page) >= 3.5, "\(tag) iOS elevated menu vs page")
                     }
                 }
             }
         }
-        // H7: Vercel Light iOS Look grouped cards separate cleanly from grouped canvas.
+        // H7 & [theme-refine]: grouped card separation on Vercel Light, Rosé Pine Dark, Paper Dark, Vercel Dark, Notion Dark.
         let vercelLight = ThemeResolver.resolve(ThemeState(skinID: "vercel")).light
         #expect(vercelLight.groupedCard.labDistance(to: vercelLight.grouped) >= 2.0, "Vercel light groupedCard vs grouped")
+        for id in ["rose-pine", "paper", "vercel", "notion"] {
+            let dark = ThemeResolver.resolve(ThemeState(skinID: id)).dark
+            #expect(dark.grouped != dark.page, "\(id) dark grouped separates from page")
+            #expect(dark.groupedCard.over(dark.grouped).labDistance(to: dark.grouped.over(.white)) >= 5.0,
+                    "\(id) dark groupedCard lifts cleanly off grouped")
+        }
+        // [theme-refine] Light Desktop Look user message bubble preserves its skin seed (not collapsed to #FCFCFC).
+        let nousDesktopLight = ThemeResolver.resolve(ThemeState(skinID: "nous", desktopLook: true)).light
+        #expect(nousDesktopLight.meBubble == SkinCatalog.skin("nous")!.light.userBubble)
     }
 }

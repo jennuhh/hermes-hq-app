@@ -115,7 +115,7 @@ nonisolated extension SkinCatalog {
             "charcoal": [0x262624, 0x30302D, 0x1F1E1D, 0x3A3A37, 0x3D3C38],
             "deep": [0x1C1B19, 0x262523, 0x151413, 0x302F2C, 0x33322F],
             "night": [0x121211, 0x1C1C1A, 0x0B0B0A, 0x262624, 0x2A2A27],
-            "black": [0x000000, 0x161615, 0x0E0E0D, 0x1E1E1C, 0x242422],
+            "black": [0x000000, 0x1B1B19, 0x0E0E0D, 0x222220, 0x242422],
         ]
         private static let chosen: [UInt32] = {
             #if DEBUG
@@ -139,7 +139,8 @@ nonisolated extension SkinCatalog {
                               codeFill: Charcoal.deep, grey: Charcoal.grey, fillAlphas: [0.36, 0.32, 0.24, 0.12],
                               separator: Charcoal.grey.alpha(0.3), replyEdge: RGBA(unit: 0, 0, 0, 0),
                               tableHead: Charcoal.grey.alpha(0.2), replyGlassTint: 0.85, subtle: Charcoal.subtle,
-                              muted: Charcoal.muted, reply: Charcoal.page, iconTile: Charcoal.selected, plainIcons: true,
+                              muted: Charcoal.muted, reply: Charcoal.page, grouped: RGBA(hex: 0x0A0A09),
+                              iconTile: Charcoal.selected, plainIcons: true,
                               flatPills: true, chosenRow: Charcoal.grey)),
         "rose-pine": SkinOwnLook.Pair(
             // Your box: the mockup's lavender, iris leaning to love.
@@ -152,7 +153,7 @@ nonisolated extension SkinCatalog {
             dark: SkinOwnLook(page: Main.base, card: Main.surface, pressed: Main.overlay, meBubble: RGBA(hex: 0x4D3357),
                               codeFill: Main.base, grey: Main.muted, fillAlphas: [0.36, 0.32, 0.24, 0.12],
                               separator: Main.muted.alpha(0.3), replyEdge: Main.muted.alpha(0.3), tableHead: Main.muted.alpha(0.2),
-                              replyGlassTint: 0.85, subtle: Main.subtle, muted: Main.muted)),
+                              replyGlassTint: 0.85, subtle: Main.subtle, muted: Main.muted, grouped: RGBA(hex: 0x13111C))),
         "everforest": SkinOwnLook.Pair(
             // Warm sage neutrals, crisp ivory card lift off a warm grouped canvas, and harmonized sage row tiles.
             light: SkinOwnLook(page: RGBA(hex: 0xFDF6E3), card: RGBA(hex: 0xFFFDF5), pressed: RGBA(hex: 0xEAE3CD),
@@ -191,19 +192,19 @@ nonisolated extension SkinCatalog {
         }(),
         "vercel": SkinOwnLook.Pair(
             // Pure white in light and true OLED black in dark, keeping crisp neutral elevation and electric blue bubbles.
-            // Light grouped cards stay pure white (#FFFFFF) over #EFEFF1 grouped pages while chat replies keep #F4F4F5.
+            // Light grouped cards stay pure white (#FFFFFF) so they lift cleanly off #F5F5F6 grouped pages while replies keep #F4F4F5.
             light: SkinOwnLook(page: RGBA(hex: 0xFFFFFF), card: RGBA(hex: 0xFFFFFF), pressed: RGBA(hex: 0xE6E6E8),
                                meBubble: RGBA(hex: 0x006AFF), codeFill: RGBA(hex: 0xEFEFF1), grey: RGBA(hex: 0x737373),
                                fillAlphas: [0.20, 0.16, 0.12, 0.08], separator: RGBA(hex: 0x737373).alpha(0.32),
                                replyEdge: RGBA(hex: 0x737373).alpha(0.24), tableHead: RGBA(hex: 0xEAEAEC),
                                replyGlassTint: 0.85, subtle: RGBA(hex: 0x555555), muted: RGBA(hex: 0x737373),
                                reply: RGBA(hex: 0xF4F4F5), grouped: RGBA(hex: 0xEFEFF1), meText: .white),
-            dark: SkinOwnLook(page: RGBA(hex: 0x000000), card: RGBA(hex: 0x141414), pressed: RGBA(hex: 0x222222),
+            dark: SkinOwnLook(page: RGBA(hex: 0x000000), card: RGBA(hex: 0x191919), pressed: RGBA(hex: 0x262626),
                               meBubble: RGBA(hex: 0x005CE0), codeFill: RGBA(hex: 0x0C0C0C), grey: RGBA(hex: 0x888888),
                               fillAlphas: [0.34, 0.28, 0.22, 0.14], separator: RGBA(hex: 0x888888).alpha(0.32),
-                              replyEdge: RGBA(hex: 0x888888).alpha(0.24), tableHead: RGBA(hex: 0x1A1A1A),
+                              replyEdge: RGBA(hex: 0x888888).alpha(0.24), tableHead: RGBA(hex: 0x1E1E1E),
                               replyGlassTint: 0.85, subtle: RGBA(hex: 0xA1A1A1), muted: RGBA(hex: 0x737373),
-                              reply: RGBA(hex: 0x141414), grouped: RGBA(hex: 0x0A0A0A), meText: .white)),
+                              reply: RGBA(hex: 0x161616), grouped: RGBA(hex: 0x080808), meText: .white)),
     ]
 
     /// Skin-matched code syntax palettes; each colour is checked against the skin's code surface for 4.5:1 readability

@@ -179,4 +179,24 @@ import UIKit
         bar.sync(wanted: .glass)
         #expect(frost.isHidden, "glass capsule hides the docked frost backing")
     }
+
+    @Test func desktopBarColorsSelectedTabWithoutBackgroundPill() {
+        let tabs = host()
+        let bar = DesktopTabBar(host: tabs)
+        bar.sync(wanted: .desktop)
+        tabs.view.layoutIfNeeded()
+        let tabButtons = buttons(bar)
+        #expect(tabButtons.count == 5)
+        // Selected tab uses tabSelected (icon + label) with no background pill behind it.
+        func labelColor(of button: UIControl) -> UIColor? {
+            button.subviews.compactMap { $0 as? UILabel }.first { !$0.isHidden }?.attributedText?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor
+        }
+        #expect(labelColor(of: tabButtons[0]) === ChatPalette.tabSelected)
+        #expect(tabButtons.dropFirst().allSatisfy { labelColor(of: $0) === ChatPalette.tabIdle })
+        #expect(tabButtons.allSatisfy { button in !button.subviews.contains { $0.layer.cornerRadius == 8 && $0.accessibilityElementsHidden } })
+        tabs.selectedIndex = 2
+        bar.selectionChanged()
+        #expect(labelColor(of: tabButtons[0]) === ChatPalette.tabIdle)
+        #expect(labelColor(of: tabButtons[2]) === ChatPalette.tabSelected)
+    }
 }

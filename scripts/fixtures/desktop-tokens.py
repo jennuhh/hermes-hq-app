@@ -73,7 +73,7 @@ APP_ONLY = {
         {"background": "#191919", "foreground": "#d9d9d8", "card": "#202020", "muted": "#262626",
          "mutedForeground": "#9b9a97", "popover": "#252525", "primary": "#3183d8", "secondary": "#1e3247",
          "accent": "#1b2c3d", "border": "#333333", "input": "#1e1e1e", "ring": "#3183d8", "midground": "#3183d8",
-         "composerRing": "#3183d8", "destructive": "#fa423e", "sidebarBackground": "#202020",
+         "composerRing": "#3183d8", "destructive": "#fa423e", "sidebarBackground": "#121212",
          "sidebarBorder": "#2f2f2f", "userBubble": "#1d3044", "userBubbleBorder": "#2e4b69"},
     ),
     "vercel": (
@@ -91,7 +91,7 @@ APP_ONLY = {
     "night-owl": (
         {"background": "#011627", "foreground": "#d6deeb", "card": "#0b253a", "muted": "#0d2940",
          "mutedForeground": "#7e97ac", "popover": "#0b253a", "primary": "#d6deeb", "secondary": "#15344e",
-         "accent": "#122d45", "border": "#1d3b53", "input": "#0b253a", "ring": "#44596b", "midground": "#44596b",
+         "accent": "#122d45", "border": "#1d3b53", "input": "#0b253a", "ring": "#82aaff", "midground": "#82aaff",
          "destructive": "#ef5350", "sidebarBackground": "#01111d", "sidebarBorder": "#163047",
          "userBubble": "#13314a", "userBubbleBorder": "#234968"},
         None,
