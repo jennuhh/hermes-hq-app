@@ -411,7 +411,8 @@ extension MoreViewController: KeySearchable {}
     #if targetEnvironment(macCatalyst)
     /// [mac-audit K] View's Escape item, named for the step of the ladder a press takes now (`hqEscape`).
     static func escapeTitle(_ root: MainTabController) -> String {
-        switch EscapeAction.decide(escapeState(root)) {
+        if dictatingKanbanTask(root) != nil { return "Cancel Dictation" }
+        return switch EscapeAction.decide(escapeState(root)) {
         case .dismissPresented, .closeModelPanel: "Close"
         case .closeFind: "Close Find"
         case .closeDrawer: "Close Suggestions"
@@ -436,6 +437,25 @@ extension MoreViewController: KeySearchable {}
         return dock
     }
     #endif
+
+    /// The Kanban task on show (either the top presented sheet or the open detail page beside the board).
+    static func kanbanTask(_ root: MainTabController) -> KanbanTaskHostController? {
+        if let top = presented(root) {
+            let page = (top as? UINavigationController)?.topViewController ?? top
+            return page as? KanbanTaskHostController
+        }
+        if let split = root.split, split.isDouble, !split.detailIsEmpty,
+           let task = split.detail.topViewController as? KanbanTaskHostController {
+            return task
+        }
+        return (root.selectedViewController as? UINavigationController)?.topViewController as? KanbanTaskHostController
+    }
+
+    /// A visible Kanban task currently dictating into its comment field: Escape cancels dictation before closing it.
+    static func dictatingKanbanTask(_ root: MainTabController) -> KanbanTaskHostController? {
+        guard let task = kanbanTask(root), task.model.dictation.isActive else { return nil }
+        return task
+    }
 
     static func presented(_ root: UIViewController) -> UIViewController? {
         var top = (root.parent ?? root).presentedViewController ?? root.presentedViewController
@@ -1029,6 +1049,10 @@ extension AppDelegate {
             if KeyCommands.typing(root), root.view.window?.hqFirstResponder?.hqTypingInput?.hasText == true { enabled = false }
             #endif
         case KeyCommands.escape:
+            if KeyCommands.dictatingKanbanTask(root) != nil {
+                enabled = true
+                break
+            }
             // An alert or a menu on top: the system's own Escape closes it, so this command must not take the key.
             let action = EscapeAction.decide(KeyCommands.escapeState(root))
             enabled = action != .nothing && action != .system
@@ -1744,6 +1768,12 @@ extension AppDelegate {
         if let file = KeyCommands.fileInFront { escapeInFileWindow(file); return }   // [mac-files]
         #endif
         guard let root = KeyCommands.root else { return }
+        if let task = KeyCommands.dictatingKanbanTask(root) {
+            AppLog.note("keys", "escape: cancel kanban comment dictation")
+            Haptics.play(.rigid)
+            task.model.dictation.cancel(why: "cancelled")
+            return
+        }
         // Each press takes one step of the ladder (the commands do not repeat while held), so Escape, Escape closes
         // Find and then stops the reply however quickly they come.
         let action = EscapeAction.decide(KeyCommands.escapeState(root))

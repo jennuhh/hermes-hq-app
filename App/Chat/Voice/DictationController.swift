@@ -47,15 +47,15 @@ import UIKit
     // MARK: What tests swap
 
     var makeRecorder: @MainActor () -> any DictationCapturing = { DictationRecorder() }
-    var loadConfig: @MainActor (any ChatVoiceTurns) async -> TalkConfig = { chat in
-        await VoiceGateway.config(client: chat.voiceClient, profile: chat.profile.isEmpty ? nil : chat.profile)
+    var loadConfig: @MainActor (any DictationSource) async -> TalkConfig = { source in
+        await VoiceGateway.config(client: source.voiceClient, profile: source.profile.isEmpty ? nil : source.profile)
     }
-    var transcribe: @MainActor (any ChatVoiceTurns, DictationTake) async -> Result<String, VoiceFailure> = { chat, take in
-        await VoiceGateway.transcribe(client: chat.voiceClient, file: take.url, mime: take.mime, profile: chat.profile.isEmpty ? nil : chat.profile)
+    var transcribe: @MainActor (any DictationSource, DictationTake) async -> Result<String, VoiceFailure> = { source, take in
+        await VoiceGateway.transcribe(client: source.voiceClient, file: take.url, mime: take.mime, profile: source.profile.isEmpty ? nil : source.profile)
     }
     var holdsLeases = true
     /// [live words] What hears a take as it's recorded, and whether the microphone is tapped for it (as for memos).
-    /// nil: `LiveWords.listen`, with the chat's gateway behind it when Words From is Hermes.
+    /// nil: `LiveWords.listen`, with the gateway behind it when Words From is Hermes.
     var makeWords: (@MainActor (@escaping @MainActor (LiveWordsText) -> Void) -> (any LiveWordsListening)?)?
     var tapsMicrophone = true
     var isOnScreen: @MainActor () -> Bool = { UIApplication.shared.applicationState == .active }
@@ -67,10 +67,12 @@ import UIKit
     var clockScale = 1.0
 
     private final class Take {
-        let chat: any ChatVoiceTurns
-        /// [question-dictate] What the words are for: nil, the chat's composer; else the question card's dictation.
+        let source: any DictationSource
+        /// [question-dictate] What the words are for: nil, the chat's composer; else the question card's or Kanban
+        /// comment's dictation host.
         let owner: AnyObject?
         let recorder: any DictationCapturing
+        let onNotice: (@MainActor (MemoNotice) -> Void)?
         let deliver: @MainActor (String) -> Void
         var phase = Phase.starting
         var limit = Double(TalkConfig().maxRecordingSeconds)
@@ -87,10 +89,12 @@ import UIKit
         var listener: (any LiveWordsListening)?
         var mic: LiveWordsMic?
 
-        init(chat: any ChatVoiceTurns, owner: AnyObject?, recorder: any DictationCapturing, deliver: @escaping @MainActor (String) -> Void) {
-            self.chat = chat
+        init(source: any DictationSource, owner: AnyObject?, recorder: any DictationCapturing,
+             onNotice: (@MainActor (MemoNotice) -> Void)?, deliver: @escaping @MainActor (String) -> Void) {
+            self.source = source
             self.owner = owner
             self.recorder = recorder
+            self.onNotice = onNotice
             self.deliver = deliver
         }
     }
@@ -130,10 +134,10 @@ import UIKit
 
     var phase: Phase { take?.phase ?? .idle }
     var isActive: Bool { take != nil }
-    func isActive(in chat: (any ChatVoiceTurns)?) -> Bool { chat != nil && take?.chat === chat }
-    /// [question-dictate] A take for `chat` types into `owner` (nil: the chat's composer).
-    func isActive(in chat: (any ChatVoiceTurns)?, for owner: AnyObject?) -> Bool { isActive(in: chat) && take?.owner === owner }
-    /// [question-dictate] A take types into `owner`, whatever its chat.
+    func isActive(in source: (any DictationSource)?) -> Bool { source != nil && take?.source === source }
+    /// [question-dictate] A take for `source` types into `owner` (nil: the chat's composer).
+    func isActive(in source: (any DictationSource)?, for owner: AnyObject?) -> Bool { isActive(in: source) && take?.owner === owner }
+    /// [question-dictate] A take types into `owner`, whatever its source.
     func isActive(for owner: AnyObject) -> Bool { take?.owner === owner }
     /// The limit of the dictation that runs, in seconds.
     var limit: Double { take?.limit ?? 0 }
@@ -196,20 +200,23 @@ import UIKit
     // MARK: Asking
 
     /// "Dictate with Hermes". `deliver` gets the words (trimmed, never empty) when they arrive. `owner`: what they are
-    /// typed into, nil for the chat's composer ([question-dictate] the question card passes its dictation).
-    func start(in chat: any ChatVoiceTurns, for owner: AnyObject? = nil, deliver: @escaping @MainActor (String) -> Void) {
+    /// typed into, nil for the chat's composer ([question-dictate] the question card and Kanban comments pass their own
+    /// host). `onNotice`: non-chat surfaces handle failure/warning cards themselves; nil posts through `self.onNotice`.
+    func start(in source: any DictationSource, for owner: AnyObject? = nil,
+               onNotice: (@MainActor (MemoNotice) -> Void)? = nil,
+               deliver: @escaping @MainActor (String) -> Void) {
         guard take == nil else { return }
         guard isOnScreen() else {
             VoiceEvents.note("dictation did not start: the app is not on screen")
-            AppLog.note("talk", "dictation \(AppLog.tag(chat.memoScope)) refused: app not on screen")
+            AppLog.note("talk", "dictation \(AppLog.tag(source.memoScope)) refused: app not on screen")
             return
         }
-        let take = Take(chat: chat, owner: owner, recorder: makeRecorder(), deliver: deliver)
+        let take = Take(source: source, owner: owner, recorder: makeRecorder(), onNotice: onNotice, deliver: deliver)
         self.take = take
         started += 1
         KeepAwake.hold(.dictation)
         VoiceEvents.note("dictation: starting")
-        AppLog.trace("talk", "dictation \(AppLog.tag(chat.memoScope)) starting")
+        AppLog.trace("talk", "dictation \(AppLog.tag(source.memoScope)) starting")
         publish()
         Task { [weak self] in await self?.begin(take) }
         Task { [weak self, weak take] in
@@ -221,7 +228,7 @@ import UIKit
     }
 
     private func begin(_ take: Take) async {
-        let config = await loadConfig(take.chat)
+        let config = await loadConfig(take.source)
         guard self.take === take else { return }
         guard config.sttEnabled else {
             fail(take, Self.speechToTextOff, why: "Speech to Text is off")
@@ -254,11 +261,11 @@ import UIKit
         startWords(take)   // [live words]
         if holdsLeases {
             take.leased = true
-            VoiceGateway.lease(client: take.chat.voiceClient, kind: .stt, lease: .voiceInput, active: true, profile: take.chat.profile.isEmpty ? nil : take.chat.profile)
+            VoiceGateway.lease(client: take.source.voiceClient, kind: .stt, lease: .voiceInput, active: true, profile: take.source.profile.isEmpty ? nil : take.source.profile)
         }
         if haptics { Haptics.play(.selection) }
         VoiceEvents.note("dictation: recording (limit \(Int(take.limit)) s)")
-        AppLog.trace("talk", "dictation \(AppLog.tag(take.chat.memoScope)) recording (limit \(Int(take.limit))s)")
+        AppLog.trace("talk", "dictation \(AppLog.tag(take.source.memoScope)) recording (limit \(Int(take.limit))s)")
         startTicker()
         publish()
     }
@@ -312,7 +319,7 @@ import UIKit
             heardHere += 1
             // "as it recorded": this device's words, or Hermes' live ones (Voice Diagnostics' Live words row says which).
             VoiceEvents.note("dictation: words heard as it recorded")
-            AppLog.trace("talk", "dictation \(AppLog.tag(take.chat.memoScope)): words heard as it recorded (\(LiveWords.diagnosticsLine))")
+            AppLog.trace("talk", "dictation \(AppLog.tag(take.source.memoScope)): words heard as it recorded (\(LiveWords.diagnosticsLine))")
             result = .success(said)
         } else {
             guard let recorded else {
@@ -320,12 +327,12 @@ import UIKit
                 return
             }
             VoiceEvents.note("dictation: transcribing \(Int(recorded.seconds.rounded())) s\(heard == nil ? "" : " (this device heard no words)")")
-            AppLog.trace("talk", "dictation \(AppLog.tag(take.chat.memoScope)) transcribing \(Int(recorded.seconds.rounded()))s")
-            result = await transcribe(take.chat, recorded)
+            AppLog.trace("talk", "dictation \(AppLog.tag(take.source.memoScope)) transcribing \(Int(recorded.seconds.rounded()))s")
+            result = await transcribe(take.source, recorded)
             // Cancelled while the words were on their way: they are dropped, and `close` already deleted the file.
             guard self.take === take else { return }
         }
-        let scope = take.chat.memoScope
+        let scope = take.source.memoScope
         close(take)
         switch result {
         case .success(let words):
@@ -334,7 +341,7 @@ import UIKit
                 VoiceEvents.note("dictation: no speech detected")
                 AppLog.trace("talk", "dictation \(AppLog.tag(scope: scope)): no speech detected")
                 if haptics { Haptics.play(.warning) }
-                onNotice(scope, Self.noSpeech)
+                postNotice(for: take, Self.noSpeech)
             } else {
                 VoiceEvents.note("dictation: \(trimmed.count) characters typed")
                 AppLog.trace("talk", "dictation \(AppLog.tag(scope: scope)): \(trimmed.count) characters typed")
@@ -347,7 +354,7 @@ import UIKit
             VoiceEvents.note("dictation: transcription failed: \(failure.reason)")
             AppLog.note("talk", "dictation \(AppLog.tag(scope: scope)) transcription failed: \(AppLog.scrub(failure.reason))")
             if haptics { Haptics.play(.error) }
-            onNotice(scope, Self.transcriptionFailed(failure))
+            postNotice(for: take, Self.transcriptionFailed(failure))
         }
     }
 
@@ -355,15 +362,15 @@ import UIKit
     /// is typed. No card.
     func cancel() { cancel(why: "cancelled") }
 
-    /// Cancels a dictation that belongs to `chat` (its screen left, a question took the composer's place), whatever
+    /// Cancels a dictation that belongs to `source` (its screen left, a question took the composer's place), whatever
     /// field it types into.
-    func cancel(in chat: (any ChatVoiceTurns)?) {
-        guard isActive(in: chat) else { return }
+    func cancel(in source: (any DictationSource)?) {
+        guard isActive(in: source) else { return }
         cancel(why: "its chat gave up the composer")
     }
 
-    /// [question-dictate] Cancels the take that types into `owner` (the question card was sent, skipped, minimized or
-    /// left the screen, or its field went), and no other.
+    /// [question-dictate] Cancels the take that types into `owner` (the question card or Kanban task was sent, skipped,
+    /// minimized, switched or left the screen), and no other.
     func cancel(for owner: AnyObject, why: String) {
         guard isActive(for: owner) else { return }
         cancel(why: why)
@@ -378,10 +385,10 @@ import UIKit
             cancel(why: "the app left the screen before recording started")
         case .recording:
             VoiceEvents.note("dictation continuing in background")
-            AppLog.trace("talk", "dictation \(AppLog.tag(take.chat.memoScope)) continuing in background")
+            AppLog.trace("talk", "dictation \(AppLog.tag(take.source.memoScope)) continuing in background")
         case .transcribing:
             VoiceEvents.note("dictation kept: the app left the screen after it finished recording")
-            AppLog.trace("talk", "dictation \(AppLog.tag(take.chat.memoScope)) kept while transcribing in background")
+            AppLog.trace("talk", "dictation \(AppLog.tag(take.source.memoScope)) kept while transcribing in background")
         case .idle:
             break
         }
@@ -392,7 +399,7 @@ import UIKit
     private func cancelRecording(why: String) {
         if let take, take.phase == .transcribing {
             VoiceEvents.note("dictation kept: \(why) after it finished recording")
-            AppLog.trace("talk", "dictation \(AppLog.tag(take.chat.memoScope)) kept: \(AppLog.scrub(why)) while transcribing")
+            AppLog.trace("talk", "dictation \(AppLog.tag(take.source.memoScope)) kept: \(AppLog.scrub(why)) while transcribing")
             return
         }
         cancel(why: why)
@@ -401,19 +408,22 @@ import UIKit
     private func cancel(why: String) {
         guard let take else { return }
         VoiceEvents.note("dictation cancelled: \(why)")
-        AppLog.trace("talk", "dictation \(AppLog.tag(take.chat.memoScope)) cancelled: \(AppLog.scrub(why))")
+        AppLog.trace("talk", "dictation \(AppLog.tag(take.source.memoScope)) cancelled: \(AppLog.scrub(why))")
         take.recorder.cancel()
         close(take)
     }
 
     private func fail(_ take: Take, _ notice: MemoNotice, why: String) {
         VoiceEvents.note("dictation stopped: \(why)")
-        AppLog.note("talk", "dictation \(AppLog.tag(take.chat.memoScope)) failed to start: \(AppLog.scrub(why))")
-        let scope = take.chat.memoScope
+        AppLog.note("talk", "dictation \(AppLog.tag(take.source.memoScope)) failed to start: \(AppLog.scrub(why))")
         take.recorder.cancel()
         close(take)
         if haptics { Haptics.play(notice.tone == .error ? .error : .warning) }
-        onNotice(scope, notice)
+        postNotice(for: take, notice)
+    }
+
+    private func postNotice(for take: Take, _ notice: MemoNotice) {
+        if let custom = take.onNotice { custom(notice) } else { onNotice(take.source.memoScope, notice) }
     }
 
     /// Always at the end: the lease, the screen lock, the ticker and the take's file.
@@ -422,7 +432,7 @@ import UIKit
         self.take = nil
         stopTicker()
         dropWords(take)   // [live words]
-        if take.leased { VoiceGateway.lease(client: take.chat.voiceClient, kind: .stt, lease: .voiceInput, active: false, profile: take.chat.profile.isEmpty ? nil : take.chat.profile) }
+        if take.leased { VoiceGateway.lease(client: take.source.voiceClient, kind: .stt, lease: .voiceInput, active: false, profile: take.source.profile.isEmpty ? nil : take.source.profile) }
         KeepAwake.release(.dictation)
         if let file = take.file { TalkCaptureCore.discard(file) }
         publish()
@@ -433,8 +443,8 @@ import UIKit
     /// A listener and its microphone tap for the take that just started recording (nothing when Live Words can't run:
     /// the gateway transcribes it then).
     private func startWords(_ take: Take) {
-        let chat = take.chat
-        let make = makeWords ?? { LiveWords.listen(hermes: GatewayWordsLink.forTake(client: chat.voiceClient, profile: chat.profile), onText: $0) }
+        let source = take.source
+        let make = makeWords ?? { LiveWords.listen(hermes: GatewayWordsLink.forTake(client: source.voiceClient, profile: source.profile), onText: $0) }
         guard let listener = make({ [weak self, weak take] text in
             guard let self, let take, self.take === take, take.listener != nil else { return }
             self.words = text

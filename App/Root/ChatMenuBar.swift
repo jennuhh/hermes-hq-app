@@ -115,6 +115,14 @@ import UIKit
         return root.chatOnShow
     }
 
+    static var kanbanTask: KanbanTaskHostController? {
+        #if targetEnvironment(macCatalyst)
+        if MacSettingsWindow.isKey || MacFileWindow.isKey { return nil }
+        #endif
+        guard let root = KeyCommands.root else { return nil }
+        return KeyCommands.kanbanTask(root)
+    }
+
     static func canMemo(_ chat: ChatViewController) -> Bool {
         let composer = chat.composer
         return chat.voice.isAvailable && composer.micAvailable && composer.isEnabled && !composer.memoActive && !composer.dictating
@@ -128,6 +136,12 @@ import UIKit
         let composer = chat.composer
         return chat.voice.isAvailable && chat.voice.isOnScreen && composer.isEnabled && !composer.memoActive && !composer.dictating
             && TalkMenus.dictation(for: chat) == .on
+    }
+
+    static func canDictate(_ task: KanbanTaskHostController) -> Bool {
+        let model = task.model
+        let sending = model.busy.contains("comment") || model.busy.contains("requeue")
+        return model.detail != nil && !sending && model.dictation.canBegin
     }
 
     static func canTalk(_ chat: ChatViewController) -> Bool {
@@ -180,7 +194,8 @@ extension AppDelegate {
         case ChatMenuBar.memo:
             enabled = chat.map(ChatMenuBar.canMemo) ?? false
         case ChatMenuBar.dictate:
-            enabled = chat.map(ChatMenuBar.canDictate) ?? false
+            enabled = (chat.map(ChatMenuBar.canDictate) ?? false)
+                || (ChatMenuBar.kanbanTask.map(ChatMenuBar.canDictate) ?? false)
         case ChatMenuBar.talk:
             enabled = chat.map(ChatMenuBar.canTalk) ?? false
             command.title = chat.map { "Talk to \($0.voice.talk.name)" } ?? "Talk"
@@ -242,9 +257,15 @@ extension AppDelegate {
     }
 
     @objc func hqDictate(_ sender: Any?) {
-        guard let chat = ChatMenuBar.chat, ChatMenuBar.canDictate(chat) else { return }
-        AppLog.note("keys", "dictate")
-        TalkMenus.dictate?(chat)
+        if let chat = ChatMenuBar.chat, ChatMenuBar.canDictate(chat) {
+            AppLog.note("keys", "dictate")
+            TalkMenus.dictate?(chat)
+            return
+        }
+        if let task = ChatMenuBar.kanbanTask, ChatMenuBar.canDictate(task) {
+            AppLog.note("keys", "dictate kanban comment")
+            task.model.dictateComment()
+        }
     }
 
     @objc func hqTalk(_ sender: Any?) {

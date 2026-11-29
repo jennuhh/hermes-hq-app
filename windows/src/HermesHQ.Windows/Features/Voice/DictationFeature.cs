@@ -48,10 +48,27 @@ public static class DictationFeature
     /// Starts dictation into `ctx`'s composer text box.
     public static void StartDictation(ChatContext ctx)
     {
+        var scope = ctx.Session.MemoScope ?? ctx.Session.DraftScope;
+        StartDictation(scope, ctx.Session.Profile);
+    }
+
+    /// Starts dictation into any scoped text field (such as a Kanban task's comment box).
+    public static void StartDictation(string scope, string? profile = null)
+    {
         ReadAloudFeature.Center.Stop();
         if (TalkFeature.Controller.IsActive) TalkFeature.Controller.End(TalkEnd.Replaced);
-        var scope = ctx.Session.MemoScope ?? ctx.Session.DraftScope;
-        _ = Controller.StartAsync(scope, ctx.Session.Profile);
+        _ = Controller.StartAsync(scope, profile);
+    }
+
+    /// Inserts dictated words into `box` at the caret with whitespace spacing at word boundaries.
+    public static void InsertAtCaret(TextBox box, string dictated)
+    {
+        var (text, caret) = Hermes.Core.Kanban.KanbanCommentDraft.InsertDictation(
+            box.Text, box.SelectionStart, box.SelectionLength, dictated);
+        if (text == (box.Text ?? "")) return;
+        box.Text = text;
+        box.SelectionStart = caret;
+        box.SelectionLength = 0;
     }
 
     public static void CancelDictation()
@@ -131,25 +148,8 @@ public static class DictationFeature
             });
         }
 
-        public static void InsertAtCaret(TextBox box, string dictated)
-        {
-            var clean = dictated.Trim();
-            if (clean.Length == 0) return;
-
-            var existing = box.Text ?? "";
-            var start = Math.Clamp(box.SelectionStart, 0, existing.Length);
-            var len = Math.Clamp(box.SelectionLength, 0, existing.Length - start);
-
-            var before = existing[..start];
-            var after = existing[(start + len)..];
-            var needLeadSpace = before.Length > 0 && !char.IsWhiteSpace(before[^1]);
-            var needTrailSpace = after.Length > 0 && !char.IsWhiteSpace(after[0]);
-            var inserted = (needLeadSpace ? " " : "") + clean + (needTrailSpace ? " " : "");
-
-            box.Text = before + inserted + after;
-            box.SelectionStart = before.Length + inserted.Length;
-            box.SelectionLength = 0;
-        }
+        public static void InsertAtCaret(TextBox box, string dictated) =>
+            DictationFeature.InsertAtCaret(box, dictated);
 
         public void Dispose()
         {

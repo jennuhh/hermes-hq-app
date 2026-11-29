@@ -2,7 +2,10 @@ using System.Text.Json.Nodes;
 using Hermes.Core;
 using Hermes.Core.Kanban;
 using Hermes.Core.Rpc;
+using Hermes.Core.Voice;
+using HermesHQ.Features.Voice;
 using HermesHQ.Services;
+using HermesHQ.Shell;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -45,8 +48,14 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
     private readonly StackPanel _page = new() { Spacing = 8, Padding = new Thickness(16, 4, 16, 24) };
     private readonly NoticeLine _notice = new();
     private TextBox? _commentBox;
+    private Button? _dictate;
     private Button? _send;
     private HyperlinkButton? _requeue;
+    private DictationRowView? _dictationRow;
+    private MemoNoticeCardView? _dictationNotice;
+    private MemoNotice? _dictationNoticeData;
+    private string? _dictationScope;
+    private bool _dictationSubscribed;
     private bool _pendingRender;
     private TextBox? _bodyBox;
     /// Moves whenever the panel leaves the task it shows (a linked task opened, the panel stopped or closed): a picker
@@ -94,11 +103,21 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
         Grid.SetRow(_notice.Bar, 1);
         root.Children.Add(_notice.Bar);
         Content = root;
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == VirtualKey.Escape && IsDictatingHere)
+            {
+                e.Handled = true;
+                CancelDictationHere();
+            }
+        };
         Render();
     }
 
     private KanbanTask? Task => _detail?.Task;
     private bool Running => Task?.Status == "running";
+    private string DictationScope => $"kanban|{_store.AccountId}|{_store.Slug}|{_taskId}|{_epoch}";
+    private bool IsDictatingHere => DictationFeature.Controller.IsActiveIn(DictationScope);
 
     // ------------------------------------------------------------------ reads
 
@@ -112,10 +131,122 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
             _store.LiveEvents += OnLiveEvents;
             _liveSubscribed = true;
         }
+        SubscribeDictation();
         _ = PollAsync(cts.Token);
     }
 
-    public void Stop() { _epoch++; _poll?.Cancel(); _poll = null; StopLive(); Watch(null); _notice.Clear(); }
+    public void Stop() { _epoch++; StopDictation(); _poll?.Cancel(); _poll = null; StopLive(); Watch(null); _notice.Clear(); }
+
+    private void StopDictation()
+    {
+        CancelDictationHere();
+        UnsubscribeDictation();
+        ClearDictationNotice();
+    }
+
+    private void SubscribeDictation()
+    {
+        if (_dictationSubscribed) return;
+        _dictationSubscribed = true;
+        var ctrl = DictationFeature.Controller;
+        ctrl.Changed += OnDictationChanged;
+        ctrl.Completed += OnDictationCompleted;
+        ctrl.NoticePosted += OnDictationNoticePosted;
+        SyncDictationUI(ctrl.State);
+    }
+
+    private void UnsubscribeDictation()
+    {
+        if (!_dictationSubscribed) return;
+        _dictationSubscribed = false;
+        var ctrl = DictationFeature.Controller;
+        ctrl.Changed -= OnDictationChanged;
+        ctrl.Completed -= OnDictationCompleted;
+        ctrl.NoticePosted -= OnDictationNoticePosted;
+    }
+
+    private void CancelDictationHere()
+    {
+        var ctrl = DictationFeature.Controller;
+        if (IsDictatingHere || (_dictationScope is { } prev && ctrl.IsActiveIn(prev))) ctrl.Cancel();
+        _dictationScope = null;
+    }
+
+    private void ClearDictationNotice()
+    {
+        _dictationNoticeData = null;
+        _dictationNotice?.Update(null);
+    }
+
+    private void StartDictation()
+    {
+        ClearDictationNotice();
+        var ctrl = DictationFeature.Controller;
+        if (!KanbanCommentDraft.CanDictate(_store.ReadOnlyGateway, AppState.Client != null, Sending(),
+                ctrl.IsActive && !IsDictatingHere, IsDictatingHere)) return;
+        _dictationScope = DictationScope;
+        DictationFeature.StartDictation(DictationScope);
+    }
+
+    private void OnDictationChanged(DictationState state) =>
+        _ui.TryEnqueue(() => SyncDictationUI(state));
+
+    private void SyncDictationUI(DictationState state)
+    {
+        var activeHere = state.TargetScope == DictationScope && state.IsActive;
+        _dictationRow?.Update(state, activeHere);
+        UpdateCommentButtons();
+        if (!activeHere && _pendingRender && !Typing) Render();
+    }
+
+    private void OnDictationCompleted(string scope, string text)
+    {
+        if (scope != DictationScope) return;
+        _ui.TryEnqueue(() =>
+        {
+            if (scope != DictationScope) return;
+            if (_commentBox != null)
+            {
+                DictationFeature.InsertAtCaret(_commentBox, text);
+                _comment = KanbanCommentDraft.Normalize(_commentBox.Text);
+                _commentBox.Focus(FocusState.Programmatic);
+            }
+            else
+            {
+                var (updated, _) = KanbanCommentDraft.InsertDictation(_comment, _comment.Length, 0, text);
+                _comment = KanbanCommentDraft.Normalize(updated);
+            }
+            UpdateCommentButtons();
+        });
+    }
+
+    private void OnDictationNoticePosted(string scope, MemoNotice notice)
+    {
+        if (scope != DictationScope) return;
+        _ui.TryEnqueue(() =>
+        {
+            if (scope != DictationScope) return;
+            _dictationNoticeData = notice;
+            _dictationNotice?.Update(notice);
+        });
+    }
+
+    private void OnDictationNoticeAction(MemoNoticeAction action)
+    {
+        ClearDictationNotice();
+        switch (action)
+        {
+            case MemoNoticeAction.OpenSettings:
+                VoiceMemosFeature.OpenMicrophoneSettings();
+                break;
+            case MemoNoticeAction.VoiceSettings:
+                SettingsWindows.Show("voice");
+                break;
+            case MemoNoticeAction.RetryDictation:
+                StartDictation();
+                break;
+        }
+    }
 
     private void StopLive()
     {
@@ -281,6 +412,8 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
     /// A linked task opens in the same panel.
     private void Open(string id)
     {
+        CancelDictationHere();
+        ClearDictationNotice();
         _taskId = id;
         _generation++;
         _epoch++;
@@ -362,7 +495,7 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
     private void SendComment(bool requeue)
     {
         // Once at a time and only with words: Return, Send and Post and Start Over all come through here.
-        if (Task is not { } task || !KanbanCommentDraft.CanSend(_comment, Sending())) return;
+        if (Task is not { } task || IsDictatingHere || !KanbanCommentDraft.CanSend(_comment, Sending())) return;
         var body = KanbanCommentDraft.Body(_comment);
         var id = task.Id;
         // Post and Start Over is two writes, told apart: once the comment is posted the box clears; only the start
@@ -530,9 +663,10 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
         return item;
     }
 
-    /// Someone is typing a comment or a description: a read waits to draw until they leave the field.
+    /// Someone is typing a comment or a description (or dictating): a read waits to draw until they finish.
     private bool Typing => (_commentBox != null && _commentBox.FocusState != FocusState.Unfocused)
-        || (_bodyBox != null && _bodyBox.FocusState != FocusState.Unfocused);
+        || (_bodyBox != null && _bodyBox.FocusState != FocusState.Unfocused)
+        || IsDictatingHere;
 
     private void Render()
     {
@@ -956,7 +1090,7 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
                     _ => KanbanCopy.Log,
                 };
                 var tab = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Content = label, IsChecked = f == shown };
-                tab.Click += (_, _) => { _feed = f; Render(); if (f == Feed.Log) _ = ReadLogAsync(); };
+                tab.Click += (_, _) => { if (f != Feed.Comments) CancelDictationHere(); _feed = f; Render(); if (f == Feed.Log) _ = ReadLogAsync(); };
                 tabs.Children.Add(tab);
             }
             AutomationProperties.SetName(tabs, "Task history");
@@ -1053,8 +1187,8 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
             // [WIN-08] CI run 45014201465: Edit's drawing threw here ("No installed components were detected", an
             // element still a child elsewhere) when the field was moved from the last drawing. Say where it still sat,
             // then make the field afresh (what was typed is kept in _comment) rather than lose the whole panel.
-            AppLog.Note("kanban", $"comment field kept its old place ({Holder(_commentBox)}, {Holder(_send)}, {Holder(_requeue)}): {x.HResult:X8}; made anew");
-            _commentBox = null; _send = null; _requeue = null;
+            AppLog.Note("kanban", $"comment field kept its old place ({Holder(_commentBox)}, {Holder(_dictate)}, {Holder(_send)}, {Holder(_requeue)}): {x.HResult:X8}; made anew");
+            _commentBox = null; _dictate = null; _send = null; _requeue = null; _dictationRow = null; _dictationNotice = null;
             return CommentBoxOnce();
         }
     }
@@ -1064,23 +1198,40 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
 
     private FrameworkElement CommentBoxOnce()
     {
-        // The field, its send button and Post and Start Over are made once and moved into each drawing, so what is
-        // typed and the focus stay through a read.
+        // The field, its dictation controls, its send button and Post and Start Over are made once and moved into each
+        // drawing, so what is typed and the focus stay through a read.
         if (_commentBox == null)
         {
             // AcceptsReturn on (and first), so a pasted paragraph keeps every line: off, WinUI kept only the first.
             _commentBox = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 140 };
             AutomationProperties.SetAutomationId(_commentBox, "kanban.task.comment");
+            _dictate = new Button { Content = new FontIcon { Glyph = "\uE720", FontSize = 14 }, VerticalAlignment = VerticalAlignment.Bottom, Style = Style("QuietButtonStyle") };
+            AutomationProperties.SetAutomationId(_dictate, "kanban.task.dictate");
+            AutomationProperties.SetName(_dictate, "Dictate");
+            ToolTipService.SetToolTip(_dictate, "Dictate");
             _send = new Button { Content = new FontIcon { Glyph = "\uE724", FontSize = 14 }, VerticalAlignment = VerticalAlignment.Bottom, Style = Style("AccentButtonStyle") };
             AutomationProperties.SetAutomationId(_send, "kanban.task.send");
             _requeue = new HyperlinkButton { Content = KanbanCopy.PostAndStartOver };
             AutomationProperties.SetAutomationId(_requeue, "kanban.task.requeue");
+            _dictationRow = new DictationRowView();
+            _dictationRow.CancelClicked += () => CancelDictationHere();
+            _dictationRow.DoneClicked += () => { if (IsDictatingHere) _ = DictationFeature.Controller.DoneAsync(); };
+            _dictationNotice = new MemoNoticeCardView();
+            _dictationNotice.ActionClicked += OnDictationNoticeAction;
+            _dictationNotice.DismissClicked += ClearDictationNotice;
             _commentBox.TextChanged += (_, _) => { _comment = KanbanCommentDraft.Normalize(_commentBox.Text); UpdateCommentButtons(); };
             // Return posts the comment once, as a message field does, and never makes a line; Shift+Return does. A
             // multi-line TextBox takes Return before KeyDown, so it is read here first.
             _commentBox.PreviewKeyDown += (_, e) =>
             {
+                if (e.Key == VirtualKey.Escape && IsDictatingHere)
+                {
+                    e.Handled = true;
+                    CancelDictationHere();
+                    return;
+                }
                 if (e.Key != VirtualKey.Enter) return;
+                if (IsDictatingHere) { e.Handled = true; return; }
                 var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
                     .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
                 var action = KanbanCommentDraft.OnReturn(_comment, Sending(), shift, e.KeyStatus.WasKeyDown);
@@ -1089,10 +1240,11 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
                 if (action == KanbanCommentDraft.ReturnAction.Post) SendComment(false);
             };
             _commentBox.LostFocus += (_, _) => { if (_pendingRender) Render(); };
+            _dictate.Click += (_, _) => StartDictation();
             _send.Click += (_, _) => SendComment(false);
             _requeue.Click += (_, _) => SendComment(true);
         }
-        foreach (var e in new FrameworkElement[] { _commentBox, _send!, _requeue! })
+        foreach (var e in new FrameworkElement[] { _commentBox, _dictate!, _send!, _requeue!, _dictationRow!, _dictationNotice! })
         {
             if (e.Parent is Panel panel) panel.Children.Remove(e);
             else if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(e) is Panel shown) shown.Children.Remove(e);
@@ -1100,14 +1252,21 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
         if (KanbanCommentDraft.FieldDiffers(_commentBox.Text, _comment)) _commentBox.Text = _comment;
         _commentBox.PlaceholderText = Running ? KanbanCopy.MessageWorker : KanbanCopy.AddComment;
         AutomationProperties.SetName(_send!, Running ? "Send" : "Comment");
+        _dictationRow!.Update(DictationFeature.Controller.State, IsDictatingHere);
+        _dictationNotice!.Update(_dictationNoticeData);
         UpdateCommentButtons();
         var row = new Grid { ColumnSpacing = 8 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.Children.Add(_commentBox);
-        Grid.SetColumn(_send!, 1);
+        Grid.SetColumn(_dictate!, 1);
+        row.Children.Add(_dictate!);
+        Grid.SetColumn(_send!, 2);
         row.Children.Add(_send!);
         var stack = new StackPanel { Spacing = 8 };
+        stack.Children.Add(_dictationNotice!);
+        stack.Children.Add(_dictationRow!);
         stack.Children.Add(row);
         stack.Children.Add(_requeue!);
         return stack;
@@ -1118,11 +1277,20 @@ internal sealed class KanbanTaskPanel : UserControl, IKanbanDetailHost
     private void UpdateCommentButtons()
     {
         if (_send == null || _requeue == null) return;
+        var dictatingHere = IsDictatingHere;
         var typed = KanbanCommentDraft.Body(_comment).Length > 0;
-        _send.IsEnabled = KanbanCommentDraft.CanSend(_comment, Sending());
+        _send.IsEnabled = !dictatingHere && KanbanCommentDraft.CanSend(_comment, Sending());
+        if (_dictate != null)
+        {
+            var ctrl = DictationFeature.Controller;
+            _dictate.Visibility = !_store.ReadOnlyGateway ? Visibility.Visible : Visibility.Collapsed;
+            _dictate.IsEnabled = KanbanCommentDraft.CanDictate(
+                _store.ReadOnlyGateway, AppState.Client != null, Sending(),
+                ctrl.IsActive && !dictatingHere, dictatingHere);
+        }
         // Only once there is a comment to post: greyed out under an empty field it read as more placeholder text.
         _requeue.Visibility = Running && typed ? Visibility.Visible : Visibility.Collapsed;
-        _requeue.IsEnabled = !Sending();
+        _requeue.IsEnabled = !Sending() && !dictatingHere;
     }
 
     private void Attachments(IReadOnlyList<KanbanAttachment> attachments)

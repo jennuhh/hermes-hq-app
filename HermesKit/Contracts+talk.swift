@@ -3,13 +3,22 @@
 
 import Foundation
 
+/// What dictation needs from the gateway: a client, a profile (empty for the gateway's default), and a scope for logs
+/// and notices. Adopted by every `ChatVoiceTurns` and by non-chat surfaces that dictate (such as Kanban comments).
+@MainActor
+protocol DictationSource: AnyObject {
+    /// "<account id>|<profile>|<stored session id>" (or a surface's own scope).
+    var memoScope: String { get }
+    var profile: String { get }
+    /// The gateway this surface talks to (speech to text, text to speech).
+    var voiceClient: any GatewayClient { get }
+}
+
 /// A chat that can hold a live voice conversation (adopted by `LiveChatSession`, and by a fake in tests).
 @MainActor
-protocol ChatVoiceTurns: AnyObject {
+protocol ChatVoiceTurns: DictationSource {
     /// False in a group room (T25) and for a chat that cannot send.
     var allowsTalk: Bool { get }
-    /// "<account id>|<profile>|<stored session id>": the same scope the memo stores use.
-    var memoScope: String { get }
     var isRunning: Bool { get }
     var connection: ConnectionState { get }
     /// An ordinary send whose `prompt.submit` carries `interrupted: true` when asked (T2). Shows the usual bubble.
@@ -26,9 +35,6 @@ protocol ChatVoiceTurns: AnyObject {
     /// False for a brand-new chat that nothing could lead back to yet (no saved id and not a bot's own chat): a
     /// conversation there ends when its screen is left (§6.6, DECISION).
     var canReopen: Bool { get }
-    var profile: String { get }
-    /// The gateway this chat talks to (speech to text, text to speech).
-    var voiceClient: any GatewayClient { get }
     /// A reply by its message id (Read Aloud on an older message).
     func spokenText(messageId: String) -> SpokenReply?
     // [gpt-live] defaults below

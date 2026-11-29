@@ -29,10 +29,13 @@ final class KanbanTaskModel {
     var uploadProgress: Double?
     var feed: Feed = .comments
     var comment = ""
+    /// Bumped when dictated words are inserted so the view focuses and reveals the comment box.
+    var commentFocusRequest = 0
     var editing: String?
     var estimate: String?
     var notice: String?
     var descriptionOpen = false
+    @ObservationIgnored private(set) var dictation: KanbanCommentDictation!
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var logTask: Task<Void, Never>?
     @ObservationIgnored private var liveObserverId: UUID?
@@ -42,7 +45,7 @@ final class KanbanTaskModel {
     /// spinners and fields alone.
     @ObservationIgnored private var generation = 0
 
-    init(taskId: String, store: KanbanStore, services: PagesServices) {
+    init(taskId: String, store: KanbanStore, services: PagesServices, dictationController: DictationController = .shared) {
         self.taskId = taskId
         self.store = store
         self.services = services
@@ -50,6 +53,26 @@ final class KanbanTaskModel {
             gap: { [store] in store.timing.eventCoalesce },
             allowed: { [weak self] in self?.liveObserverId != nil },
             action: { [weak self] in await self?.readFromLive() }
+        )
+        dictation = KanbanCommentDictation(
+            controller: dictationController,
+            source: { [weak self] in
+                guard let self, let client = self.services?.gateway, let account = self.services?.account else { return nil }
+                return KanbanDictationSource(accountId: account.id, taskId: self.taskId, client: client)
+            },
+            isAvailable: { [weak self] in self?.canDictateComment ?? false },
+            isOnScreen: { [weak self] in self?.controller?.viewIfLoaded?.window != nil },
+            currentTaskKey: { [weak self] in
+                guard let self else { return "" }
+                return "\(self.taskId)|\(self.generation)"
+            },
+            onDeliver: { [weak self] words in
+                self?.insertDictatedComment(words)
+            },
+            onOpenVoiceSettings: { [weak self] in
+                guard let controller = self?.controller else { return }
+                TalkMenus.openVoiceSettings(from: controller)
+            }
         )
     }
 
@@ -59,6 +82,21 @@ final class KanbanTaskModel {
 
     var task: KanbanTask? { detail?.task }
     var running: Bool { task?.status == "running" }
+    /// Dictation is offered in the comment box when the gateway takes writes and has a live client.
+    var canDictateComment: Bool { !store.readOnlyGateway && services?.gateway != nil && services?.account != nil }
+
+    func insertDictatedComment(_ words: String) {
+        let updated = KanbanCommentDictation.insert(words, into: comment)
+        guard updated != comment else { return }
+        comment = updated
+        commentFocusRequest += 1
+    }
+
+    func dictateComment() {
+        guard detail != nil, canDictateComment else { return }
+        if feed != .comments { feed = .comments }
+        dictation.begin()
+    }
 
     func botName(_ name: String?) -> String { PagesNames.botName(name, bots: services?.bots ?? []) }
     func head(_ name: String) -> JSONValue? { PagesNames.head(name, bots: services?.bots ?? []) }
@@ -71,6 +109,7 @@ final class KanbanTaskModel {
         liveObserverId = store.addLiveObserver { [weak self] batch in
             self?.handleLiveBatch(batch)
         }
+        if canDictateComment { LiveWords.prepare(.chatOpened) }
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
@@ -83,6 +122,7 @@ final class KanbanTaskModel {
     }
 
     func stop() {
+        dictation.cancel(why: "the task left the screen")
         pollTask?.cancel()
         pollTask = nil
         logTask?.cancel()
@@ -148,6 +188,8 @@ final class KanbanTaskModel {
 
     /// A linked task opens in the same sheet.
     func open(_ id: String) {
+        dictation.cancel(why: "opened another task")
+        dictation.dismissNotice()
         taskId = id
         generation += 1
         detail = nil
@@ -234,6 +276,7 @@ final class KanbanTaskModel {
     }
 
     func sendComment(requeue: Bool) {
+        guard !dictation.isActive else { return }
         let body = comment.pgTrim
         guard let task, !body.isEmpty else { return }
         let id = task.id
@@ -269,6 +312,7 @@ final class KanbanTaskModel {
 
     func archive() {
         guard let task else { return }
+        dictation.cancel(why: "the task was archived")
         let id = task.id, from = task.status, board = self.store.slug, store = self.store
         run("archive", { api, board in try await api.patch(id, ["status": "archived"], board: board) }) { [weak self] in
             // [#133] The board's "Archived" pill with Undo once the sheet is down (it closed with no word before).
@@ -287,6 +331,7 @@ final class KanbanTaskModel {
                                       preferredStyle: .actionSheet)
         let id = task.id
         sheet.addAction(UIAlertAction(title: "Delete Task", style: .destructive) { [weak self] _ in
+            self?.dictation.cancel(why: "the task was deleted")
             self?.run("delete", { api, board in try await api.delete(id, board: board) }) { [weak self] in
                 (self?.controller as? KanbanTaskHostController)?.close()
             }
@@ -544,7 +589,10 @@ struct KanbanTaskView: View {
             }
         }
         .animation(.easeInOut(duration: HQMotion.fade), value: model.notice)   // motion-ok: the notice fades (opacity transition)
-        .onChange(of: model.feed) { model.restartLog() }
+        .onChange(of: model.feed) { _, next in
+            if next != .comments { model.dictation.cancel(why: "switched away from comments") }
+            model.restartLog()
+        }
         .environment(\.kanbanTaskPanel, panel)
         .ignoresSafeArea(.keyboard)   // the host controller turns the keyboard into a bottom safe-area inset
     }
@@ -640,6 +688,13 @@ struct KanbanTaskView: View {
         }
         // A posted comment adds a row above the field: keep it in sight.
         .onChange(of: detail.comments.count) { _, _ in if focus == .comment { reveal(.comment, proxy) } }
+        .onChange(of: model.dictation.showsRow) { _, shown in
+            if shown { reveal(.comment, proxy, delay: 0.05) }
+        }
+        .onChange(of: model.commentFocusRequest) { _, _ in
+            focus = .comment
+            reveal(.comment, proxy)
+        }
         #if DEBUG
         // -HQDebugTour task -HQDebugTourTaskScroll YES | end: the history box (or the last box) in view, for the screenshot tour.
         // -HQDebugTourTaskComment <text>: a comment already typed.
@@ -1231,31 +1286,62 @@ struct KanbanTaskView: View {
             .padding(.vertical, 4)
         }
         let running = model.running
+        let sending = model.busy.contains("comment") || model.busy.contains("requeue")
+        let dictating = model.dictation.isActive
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField(running ? "Message the bot working on this" : "Add a comment", text: $model.comment, axis: .vertical)
-                    .lineLimit(1...6)
-                    .focused($focus, equals: .comment)
+            if let dictationNotice = model.dictation.notice {
+                KanbanDictationNoticeView(
+                    notice: dictationNotice,
+                    onAction: { model.dictation.handleNoticeAction($0) },
+                    onDismiss: { model.dictation.dismissNotice() }
+                )
+            }
+            if model.dictation.showsRow {
+                KanbanDictationRowView(dictation: model.dictation, panel: panel)
                     .modifier(TaskPanelField(panel: panel))
-                    .accessibilityIdentifier("kanban.task.comment")
-                    // Mac: Return posts the comment, as a Mac message field does (it had only ever made a new line, so a
-                    // comment went out only by the arrow). The field's text view takes Return before any key handler,
-                    // so this reads the one typed line break; a pasted block with line breaks stays as pasted.
-                    .onChange(of: model.comment) { old, new in
-                        guard DeviceWord.isMac, new.count == old.count + 1, new.hasSuffix("\n") else { return }
-                        model.comment = String(new.dropLast())
-                        if !model.comment.pgTrim.isEmpty, !model.busy.contains("comment"), !model.busy.contains("requeue") {
-                            model.sendComment(requeue: false)
+            } else {
+                HStack(alignment: .bottom, spacing: 8) {
+                    TextField(running ? "Message the bot working on this" : "Add a comment", text: $model.comment, axis: .vertical)
+                        .lineLimit(1...6)
+                        .focused($focus, equals: .comment)
+                        .modifier(TaskPanelField(panel: panel))
+                        .accessibilityIdentifier("kanban.task.comment")
+                        // Mac: Return posts the comment, as a Mac message field does (it had only ever made a new line, so a
+                        // comment went out only by the arrow). The field's text view takes Return before any key handler,
+                        // so this reads the one typed line break; a pasted block with line breaks stays as pasted.
+                        .onChange(of: model.comment) { old, new in
+                            guard DeviceWord.isMac, new.count == old.count + 1, new.hasSuffix("\n") else { return }
+                            model.comment = String(new.dropLast())
+                            if !model.comment.pgTrim.isEmpty, !sending, !model.dictation.isActive {
+                                model.sendComment(requeue: false)
+                            }
                         }
+                    if model.dictation.isAvailable() {
+                        let dictateOn = model.dictation.micEnabled && !sending
+                        Button {
+                            model.dictation.begin()
+                        } label: {
+                            Image(systemName: "mic")
+                                .hqSymbolFont(panel ? 15 : 19, weight: .medium, cap: 28)
+                                .foregroundStyle(dictateOn ? Color.hqTint : Color.hqLabel3)
+                                .frame(width: panel ? 24 : 32, height: panel ? 24 : 32)
+                                .contentShape(Rectangle())
+                        }
+                        .hqPointerFill(Circle())
+                        .disabled(!dictateOn)
+                        .hqIconLabel("Dictate")
+                        .accessibilityHint("Say your comment. The words go in this field.")
+                        .accessibilityIdentifier("kanban.task.dictate")
                     }
-                Button {
-                    model.sendComment(requeue: false)
-                } label: {
-                    Image(systemName: "arrow.up.circle.fill").hqSymbolFont(panel ? 22 : 28, cap: 40)
+                    Button {
+                        model.sendComment(requeue: false)
+                    } label: {
+                        Image(systemName: "arrow.up.circle.fill").hqSymbolFont(panel ? 22 : 28, cap: 40)
+                    }
+                    .disabled(model.comment.pgTrim.isEmpty || sending || dictating)
+                    .hqIconLabel(running ? "Send" : "Comment")
+                    .accessibilityIdentifier("kanban.task.send")
                 }
-                .disabled(model.comment.pgTrim.isEmpty || model.busy.contains("comment") || model.busy.contains("requeue"))
-                .hqIconLabel(running ? "Send" : "Comment")
-                .accessibilityIdentifier("kanban.task.send")
             }
             // Only once there is a comment to post: greyed out under an empty field it read as more placeholder text.
             if running && !model.comment.pgTrim.isEmpty {
@@ -1264,13 +1350,18 @@ struct KanbanTaskView: View {
                         .font(Font.hq(.subheadline).weight(.semibold))
                 }
                 .tint(Color.hqTint)
-                .disabled(model.busy.contains("requeue") || model.busy.contains("comment"))
+                .disabled(sending || dictating)
                 .accessibilityIdentifier("kanban.task.requeue")
             }
         }
         .buttonStyle(.borderless)
         .id(Self.commentBoxId)
     }
+}
+
+extension View {
+    /// The Kanban task page's own card: the grouped card colour, outlined with 4 pt corners in the look.
+    func kanbanTaskCard(tint: Color? = nil) -> some View { modifier(TaskCard(tint: tint)) }
 }
 
 private extension View {
@@ -1284,7 +1375,7 @@ private extension View {
     }
 
     /// The page's own card: the grouped card colour, outlined with 4 pt corners in the look.
-    func taskCard(tint: Color? = nil) -> some View { modifier(TaskCard(tint: tint)) }
+    func taskCard(tint: Color? = nil) -> some View { kanbanTaskCard(tint: tint) }
 }
 
 /// [mac-tools] In the board's panel.

@@ -40,4 +40,30 @@ public static class KanbanCommentDraft
         if (repeat) return ReturnAction.Swallow;
         return CanSend(draft, sending) ? ReturnAction.Post : ReturnAction.Swallow;
     }
+
+    /// Whether dictation can start from the comment box's mic button.
+    public static bool CanDictate(bool readOnlyGateway, bool hasClient, bool sending, bool dictatingElsewhere, bool dictatingHere) =>
+        !readOnlyGateway && hasClient && !sending && !dictatingElsewhere && !dictatingHere;
+
+    /// Inserts dictated `words` into `fieldText` at the current selection (adding spaces around non-whitespace
+    /// boundaries as the chat composer does) and returns the updated text and caret position.
+    public static (string Text, int Caret) InsertDictation(string? fieldText, int selectionStart, int selectionLength, string? words)
+    {
+        var existing = fieldText ?? "";
+        var clean = (words ?? "").Trim();
+        if (clean.Length == 0)
+        {
+            var clamped = Math.Clamp(selectionStart, 0, existing.Length);
+            return (existing, clamped);
+        }
+
+        var start = Math.Clamp(selectionStart, 0, existing.Length);
+        var len = Math.Clamp(selectionLength, 0, existing.Length - start);
+        var before = existing[..start];
+        var after = existing[(start + len)..];
+        var needLeadSpace = before.Length > 0 && !char.IsWhiteSpace(before[^1]);
+        var needTrailSpace = after.Length > 0 && !char.IsWhiteSpace(after[0]);
+        var inserted = (needLeadSpace ? " " : "") + clean + (needTrailSpace ? " " : "");
+        return (before + inserted + after, before.Length + inserted.Length);
+    }
 }
