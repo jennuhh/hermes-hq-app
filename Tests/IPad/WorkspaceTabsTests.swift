@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import HermesHQNative
@@ -124,5 +125,130 @@ struct WorkspaceTabsTests {
         #expect(WorkspaceTabList.cycledIndex(count: 3, active: nil, step: -1) == 2)
         #expect(WorkspaceTabList.cycledIndex(count: 1, active: nil, step: 1) == 0)
         #expect(WorkspaceTabList.cycledIndex(count: 3, active: 7, step: 1) == 0)
+    }
+
+    @Test("Moving a tab by index or offset reorders sessions and bot chats and clamps bounds")
+    func moveByIndexAndOffset() {
+        var list = WorkspaceTabList(tabs: [session("s1"), bot("otto"), session("s2"), bot("ivy")])
+
+        let movedToFront = list.move(tabId: "bot:ivy", toIndex: 0)
+        #expect(movedToFront)
+        #expect(list.tabs.map(\.tabId) == ["bot:ivy", "session:otto:s1", "bot:otto", "session:otto:s2"])
+
+        // Out-of-bounds target clamps to the ends
+        let movedToEnd = list.move(tabId: "bot:ivy", toIndex: 99)
+        #expect(movedToEnd)
+        #expect(list.tabs.map(\.tabId) == ["session:otto:s1", "bot:otto", "session:otto:s2", "bot:ivy"])
+
+        // Moving to same slot or unknown id is a no-op
+        let sameSlot = list.move(tabId: "bot:ivy", toIndex: 3)
+        let unknown = list.move(tabId: "session:otto:missing", toIndex: 0)
+        #expect(!sameSlot)
+        #expect(!unknown)
+
+        // Step left/right
+        let steppedRight = list.move(tabId: "bot:otto", by: 1)
+        #expect(steppedRight)
+        #expect(list.tabs.map(\.tabId) == ["session:otto:s1", "session:otto:s2", "bot:otto", "bot:ivy"])
+        let steppedLeft = list.move(tabId: "bot:otto", by: -2)
+        #expect(steppedLeft)
+        #expect(list.tabs.map(\.tabId) == ["bot:otto", "session:otto:s1", "session:otto:s2", "bot:ivy"])
+
+        // Edge refusals and zero offset
+        let pastLeft = list.move(tabId: "bot:otto", by: -1)
+        let pastRight = list.move(tabId: "bot:ivy", by: 1)
+        let zeroOffset = list.move(tabId: "session:otto:s1", by: 0)
+        #expect(!pastLeft)
+        #expect(!pastRight)
+        #expect(!zeroOffset)
+    }
+
+    @Test("Reordering by id list deduplicates, ignores unknown ids, preserves newly added tabs, and persists")
+    func reorderByIdsAndPersist() {
+        let suiteName = "hq.tests.workspace-tabs.reorder.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        var list = WorkspaceTabList(tabs: [session("s1"), bot("otto"), session("s2"), bot("ivy")])
+        // Unknown id ignored, duplicate ignored, unlisted tab ("bot:ivy") preserved at the end
+        let reordered = list.reorder(tabIds: ["session:otto:s2", "bot:missing", "session:otto:s1", "session:otto:s2", "bot:otto"])
+        #expect(reordered)
+        #expect(list.tabs.map(\.tabId) == ["session:otto:s2", "session:otto:s1", "bot:otto", "bot:ivy"])
+
+        // Reapplying identical order is a no-op
+        let repeated = list.reorder(tabIds: ["session:otto:s2", "session:otto:s1", "bot:otto", "bot:ivy"])
+        #expect(!repeated)
+
+        // Persisted order survives reload
+        list.save(gatewayId: "gw-reorder", defaults: defaults)
+        let loaded = WorkspaceTabList.load(gatewayId: "gw-reorder", defaults: defaults)
+        #expect(loaded.tabs.map(\.tabId) == ["session:otto:s2", "session:otto:s1", "bot:otto", "bot:ivy"])
+
+        // Closing after reorder picks the new neighbor on the right
+        let closed = list.close(tabId: "session:otto:s1", activeTabId: "session:otto:s1")
+        #expect(closed.removed && closed.nextActive?.tabId == "bot:otto")
+    }
+
+    @Test("Horizontal drag reorder swaps past neighbor midpoints without oscillating across variable widths")
+    func dragReorderVariableWidths() {
+        let order = ["wide", "narrow", "mid"]
+        let widths: [String: CGFloat] = ["wide": 240, "narrow": 100, "mid": 160]
+        let spacing: CGFloat = 4
+        let total = WorkspaceTabList.totalWidth(for: order, widths: widths, spacing: spacing)
+        #expect(total == 508)
+
+        // Clamping keeps dragged tab within strip bounds
+        #expect(WorkspaceTabList.clampedDragMinX(-25, draggedWidth: 240, totalWidth: total) == 0)
+        #expect(WorkspaceTabList.clampedDragMinX(999, draggedWidth: 240, totalWidth: total) == total - 240)
+
+        // Dragging "wide" right: narrow sits at [244, 344], mid = 294.
+        // Before crossing midpoint (trailing = 293 -> minX = 53): stays in place.
+        #expect(WorkspaceTabList.reorderedDuringDrag(
+            order: order, draggedId: "wide", draggedMinX: 53, widths: widths, spacing: spacing
+        ) == ["wide", "narrow", "mid"])
+
+        // Crossing midpoint (trailing = 295 -> minX = 55): swaps past "narrow".
+        let afterSwap = WorkspaceTabList.reorderedDuringDrag(
+            order: order, draggedId: "wide", draggedMinX: 55, widths: widths, spacing: spacing
+        )
+        #expect(afterSwap == ["narrow", "wide", "mid"])
+
+        // Holding the exact same x after swap MUST NOT oscillate back ("narrow" mid is now 50 < 55).
+        #expect(WorkspaceTabList.reorderedDuringDrag(
+            order: afterSwap, draggedId: "wide", draggedMinX: 55, widths: widths, spacing: spacing
+        ) == ["narrow", "wide", "mid"])
+
+        // Fast jump all the way to the trailing edge crosses multiple tabs in a single step.
+        #expect(WorkspaceTabList.reorderedDuringDrag(
+            order: order, draggedId: "wide", draggedMinX: total - 240, widths: widths, spacing: spacing
+        ) == ["narrow", "mid", "wide"])
+
+        // Dragging "mid" left all the way to 0 moves it to slot 0 cleanly.
+        let movedLeft = WorkspaceTabList.reorderedDuringDrag(
+            order: order, draggedId: "mid", draggedMinX: 0, widths: widths, spacing: spacing
+        )
+        #expect(movedLeft == ["mid", "wide", "narrow"])
+        #expect(WorkspaceTabList.reorderedDuringDrag(
+            order: movedLeft, draggedId: "mid", draggedMinX: 0, widths: widths, spacing: spacing
+        ) == ["mid", "wide", "narrow"])
+    }
+
+    @Test("Horizontal drag reorder handles right-to-left visual slot mapping")
+    func dragReorderRTL() {
+        let order = ["first", "second", "third"]
+        let widths: [String: CGFloat] = ["first": 100, "second": 100, "third": 100]
+        let spacing: CGFloat = 4
+        // In RTL, visual left-to-right is ["third", "second", "first"]:
+        // third: 0..100, second: 104..204, first: 208..308
+        let starts = WorkspaceTabList.slotStarts(for: order, widths: widths, spacing: spacing, rightToLeft: true)
+        #expect(starts["third"] == 0)
+        #expect(starts["second"] == 104)
+        #expect(starts["first"] == 208)
+
+        // Dragging "first" (at x=208) visually left past "second"'s midpoint (154) swaps it after "second" logically.
+        let moved = WorkspaceTabList.reorderedDuringDrag(
+            order: order, draggedId: "first", draggedMinX: 150, widths: widths, spacing: spacing, rightToLeft: true
+        )
+        #expect(moved == ["second", "first", "third"])
     }
 }

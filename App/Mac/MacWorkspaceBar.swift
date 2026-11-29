@@ -71,6 +71,28 @@ final class MacWorkspaceBar: UIView {
     private var centerYOffset: CGFloat = 0
     private var didAlignTrafficLights = false
 
+    // Drag-to-reorder state
+    private struct DragState {
+        let draggedId: String
+        let originalOrder: [String]
+        var order: [String]
+        let widths: [String: CGFloat]
+        let initialMinX: [String: CGFloat]
+        let totalWidth: CGFloat
+        let grabOffsetX: CGFloat
+        let rightToLeft: Bool
+        var lastScrollTimestamp: CFTimeInterval = 0
+    }
+
+    private let windowDragGesture = UIPanGestureRecognizer()
+    private lazy var tabDragGesture = MacGripPan(target: self, action: #selector(handleTabDrag(_:)))
+    private weak var pendingDragTab: WorkspaceTabButton?
+    private var dragState: DragState?
+    private var settlingDrag = false
+    private var needsRebuildAfterDrag = false
+    private var dragGeneration = 0
+    private var autoScrollLink: CADisplayLink?
+
     init(split: RootSplitController, tabs: MainTabController) {
         self.split = split
         self.tabs = tabs
@@ -122,10 +144,18 @@ final class MacWorkspaceBar: UIView {
         }, for: .touchUpInside)
 
         // Window drag on empty background space of the bar.
-        let drag = UIPanGestureRecognizer(target: self, action: #selector(handleWindowDrag(_:)))
-        drag.delegate = self
-        drag.minimumNumberOfTouches = 1
-        addGestureRecognizer(drag)
+        windowDragGesture.addTarget(self, action: #selector(handleWindowDrag(_:)))
+        windowDragGesture.delegate = self
+        windowDragGesture.minimumNumberOfTouches = 1
+        addGestureRecognizer(windowDragGesture)
+
+        // Direct horizontal drag on tabs to reorder sessions and bot chats in place.
+        tabDragGesture.delegate = self
+        tabDragGesture.minimumNumberOfTouches = 1
+        tabDragGesture.maximumNumberOfTouches = 1
+        tabDragGesture.allowedScrollTypesMask = []
+        tabDragGesture.cancelsTouchesInView = true
+        strip.addGestureRecognizer(tabDragGesture)
 
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (bar: MacWorkspaceBar, _) in
             bar.recolor()
@@ -147,8 +177,15 @@ final class MacWorkspaceBar: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     isolated deinit {
+        autoScrollLink?.invalidate()
+        autoScrollLink = nil
         if let themeToken { NotificationCenter.default.removeObserver(themeToken) }
         if let attachToken { NotificationCenter.default.removeObserver(attachToken) }
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { cancelDragIfNeeded() }
     }
 
     override func didMoveToWindow() {
@@ -242,6 +279,7 @@ final class MacWorkspaceBar: UIView {
 
     /// Called when the user switches gateways (`RootSplitController.tabsRebuilt()`).
     func reloadForGateway() {
+        cancelDragIfNeeded()
         history.removeAll()
         historyIndex = -1
         loadedGatewayId = nil
@@ -415,6 +453,10 @@ final class MacWorkspaceBar: UIView {
 
     private func rebuildTabStrip() {
         guard let tabs else { return }
+        if dragState != nil || settlingDrag {
+            needsRebuildAfterDrag = true
+            return
+        }
         let inSettings = split?.isShowingMacSettings == true
         let current = inSettings ? nil : currentDestination()
 
@@ -464,10 +506,14 @@ final class MacWorkspaceBar: UIView {
         strip.arrangedSubviews.forEach { $0.removeFromSuperview() }
         tabViews.removeAll()
 
-        for item in displayItems {
+        let count = displayItems.count
+        for (idx, item) in displayItems.enumerated() {
             let btn = WorkspaceTabButton(item: item)
             btn.onSelect = { [weak self] in self?.activate(item.destination) }
             btn.onClose = item.closable ? { [weak self] in self?.closeTab(id: item.id) } : nil
+            btn.onMoveLeft = item.closable ? { [weak self] in self?.moveTab(id: item.id, by: -1) } : nil
+            btn.onMoveRight = item.closable ? { [weak self] in self?.moveTab(id: item.id, by: 1) } : nil
+            btn.updateReorderActions(canMoveLeft: item.closable && idx > 0, canMoveRight: item.closable && idx + 1 < count)
             btn.contextMenuProvider = item.closable ? { [weak self] in self?.contextMenu(forTabId: item.id) } : nil
             tabViews.append(btn)
             strip.addArrangedSubview(btn)
@@ -476,9 +522,9 @@ final class MacWorkspaceBar: UIView {
     }
 
     private func scrollActiveTabIntoView() {
-        guard let active = tabViews.first(where: { $0.item.isActive }) else { return }
+        guard dragState == nil, !settlingDrag, let active = tabViews.first(where: { $0.item.isActive }) else { return }
         DispatchQueue.main.async { [weak self, weak active] in
-            guard let self, let active, active.superview != nil else { return }
+            guard let self, self.dragState == nil, !self.settlingDrag, let active, active.superview != nil else { return }
             self.scroll.layoutIfNeeded()
             let rect = active.convert(active.bounds, to: self.scroll).insetBy(dx: -12, dy: 0)
             self.scroll.scrollRectToVisible(rect, animated: !HQMotion.reduced)
@@ -488,12 +534,23 @@ final class MacWorkspaceBar: UIView {
     private func contextMenu(forTabId id: String) -> UIMenu? {
         guard let idx = tabList.tabs.firstIndex(where: { $0.tabId == id }) else { return nil }
         let hasOthers = tabList.tabs.count > 1
+        let hasLeft = idx > 0
         let hasRight = idx + 1 < tabList.tabs.count
         var items: [UIMenuElement] = [
             UIAction(title: "Close Tab", image: UIImage(systemName: "xmark")) { [weak self] _ in
                 self?.closeTab(id: id)
             }
         ]
+        if hasOthers {
+            items.append(UIMenu(options: .displayInline, children: [
+                UIAction(title: "Move Tab Left", image: UIImage(systemName: "arrow.left"), attributes: hasLeft ? [] : .disabled) { [weak self] _ in
+                    self?.moveTab(id: id, by: -1)
+                },
+                UIAction(title: "Move Tab Right", image: UIImage(systemName: "arrow.right"), attributes: hasRight ? [] : .disabled) { [weak self] _ in
+                    self?.moveTab(id: id, by: 1)
+                },
+            ]))
+        }
         var groupActions: [UIAction] = []
         if hasOthers {
             groupActions.append(UIAction(title: "Close Other Tabs") { [weak self] _ in
@@ -593,6 +650,7 @@ final class MacWorkspaceBar: UIView {
     }
 
     private func closeTab(id: String) {
+        cancelDragIfNeeded()
         let activeId = currentDestination().flatMap(tabId(for:))
         let result = tabList.close(tabId: id, activeTabId: activeId)
         guard result.removed else { return }
@@ -610,6 +668,7 @@ final class MacWorkspaceBar: UIView {
     }
 
     private func closeOtherTabs(keeping id: String) {
+        cancelDragIfNeeded()
         let activeId = currentDestination().flatMap(tabId(for:))
         let beforeIds = Set(tabList.tabs.map(\.tabId))
         guard tabList.closeOthers(keeping: id) else { return }
@@ -627,6 +686,7 @@ final class MacWorkspaceBar: UIView {
     }
 
     private func closeTabsToRight(of id: String) {
+        cancelDragIfNeeded()
         let activeId = currentDestination().flatMap(tabId(for:))
         let beforeIds = Set(tabList.tabs.map(\.tabId))
         guard tabList.closeToRight(of: id) else { return }
@@ -644,6 +704,7 @@ final class MacWorkspaceBar: UIView {
     }
 
     private func closeAllTabs() {
+        cancelDragIfNeeded()
         let activeId = currentDestination().flatMap(tabId(for:))
         let beforeIds = Set(tabList.tabs.map(\.tabId))
         guard tabList.closeAll() else { return }
@@ -703,6 +764,346 @@ final class MacWorkspaceBar: UIView {
         }
     }
 
+    // MARK: - Drag-to-Reorder
+
+    private func tabView(for id: String) -> WorkspaceTabButton? {
+        tabViews.first { $0.item.id == id }
+    }
+
+    private func tabButton(containing view: UIView?) -> WorkspaceTabButton? {
+        var current = view
+        while let v = current, v !== strip {
+            if let tab = v as? WorkspaceTabButton { return tab }
+            current = v.superview
+        }
+        return nil
+    }
+
+    @objc private func handleTabDrag(_ pan: MacGripPan) {
+        switch pan.state {
+        case .began:
+            beginTabDrag(pan)
+        case .changed:
+            updateDrag(pointerXInStrip: pan.location(in: strip).x)
+        case .ended:
+            finishDrag(commit: true)
+        case .cancelled, .failed:
+            finishDrag(commit: false)
+        default:
+            break
+        }
+    }
+
+    private func beginTabDrag(_ pan: MacGripPan) {
+        guard dragState == nil, !settlingDrag, tabViews.count > 1,
+              let tab = pendingDragTab ?? tabButton(containing: strip.hitTest(pan.location(in: strip), with: nil)),
+              tab.superview === strip, tab.item.closable else {
+            pendingDragTab = nil
+            return
+        }
+        pendingDragTab = nil
+        strip.layoutIfNeeded()
+
+        let order = tabViews.map(\.item.id)
+        var widths: [String: CGFloat] = [:]
+        var initialMinX: [String: CGFloat] = [:]
+        widths.reserveCapacity(tabViews.count)
+        initialMinX.reserveCapacity(tabViews.count)
+        for view in tabViews {
+            widths[view.item.id] = view.frame.width
+            initialMinX[view.item.id] = view.frame.minX
+        }
+        let draggedId = tab.item.id
+        let isRTL = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let totalWidth = WorkspaceTabList.totalWidth(for: order, widths: widths, spacing: strip.spacing)
+        let nowInStrip = pan.location(in: strip)
+        let travel = pan.travel(in: strip)
+        let downX = nowInStrip.x - travel.x
+        let tabMinX = initialMinX[draggedId] ?? tab.frame.minX
+        let tabWidth = widths[draggedId] ?? tab.frame.width
+        let grabOffsetX = min(max(0, downX - tabMinX), tabWidth)
+
+        dragState = DragState(
+            draggedId: draggedId,
+            originalOrder: order,
+            order: order,
+            widths: widths,
+            initialMinX: initialMinX,
+            totalWidth: totalWidth,
+            grabOffsetX: grabOffsetX,
+            rightToLeft: isRTL
+        )
+        tab.isDragging = true
+        strip.bringSubviewToFront(tab)
+        startDragAutoScroll()
+        updateDrag(pointerXInStrip: nowInStrip.x)
+    }
+
+    private func updateDrag(pointerXInStrip: CGFloat) {
+        guard var state = dragState, let draggedView = tabView(for: state.draggedId) else { return }
+        let draggedWidth = state.widths[state.draggedId] ?? draggedView.frame.width
+        let draggedMinX = WorkspaceTabList.clampedDragMinX(
+            pointerXInStrip - state.grabOffsetX,
+            draggedWidth: draggedWidth,
+            totalWidth: state.totalWidth
+        )
+        let initialX = state.initialMinX[state.draggedId] ?? 0
+        draggedView.transform = CGAffineTransform(translationX: draggedMinX - initialX, y: 0)
+
+        let nextOrder = WorkspaceTabList.reorderedDuringDrag(
+            order: state.order,
+            draggedId: state.draggedId,
+            draggedMinX: draggedMinX,
+            widths: state.widths,
+            spacing: strip.spacing,
+            rightToLeft: state.rightToLeft
+        )
+        if nextOrder != state.order {
+            state.order = nextOrder
+            dragState = state
+            animateSiblingTabs(for: state)
+        } else {
+            dragState = state
+        }
+    }
+
+    private func animateSiblingTabs(for state: DragState) {
+        let starts = WorkspaceTabList.slotStarts(
+            for: state.order,
+            widths: state.widths,
+            spacing: strip.spacing,
+            rightToLeft: state.rightToLeft
+        )
+        let apply = {
+            for view in self.tabViews where view.item.id != state.draggedId {
+                let targetX = starts[view.item.id] ?? state.initialMinX[view.item.id] ?? 0
+                let originX = state.initialMinX[view.item.id] ?? 0
+                view.transform = CGAffineTransform(translationX: targetX - originX, y: 0)
+            }
+        }
+        if HQMotion.reduced {
+            apply()
+        } else {
+            UIView.animate(
+                withDuration: 0.22,
+                delay: 0,
+                usingSpringWithDamping: 0.86,
+                initialSpringVelocity: 0,
+                options: [.beginFromCurrentState, .allowUserInteraction],
+                animations: apply
+            )
+        }
+        Haptics.play(.selection)
+    }
+
+    private func finishDrag(commit: Bool) {
+        guard let state = dragState else { return }
+        stopDragAutoScroll()
+        dragState = nil
+
+        let didChange = commit && state.order != state.originalOrder
+        let finalOrder = didChange ? state.order : state.originalOrder
+        if didChange {
+            if tabList.reorder(tabIds: finalOrder) {
+                persistTabs()
+            }
+            AppLog.note("mac", "workspace bar: reordered tab \(state.draggedId)")
+            if let title = tabView(for: state.draggedId)?.item.title {
+                HQAnnounce.say("\(title), moved")
+            }
+        }
+
+        let finalStarts = WorkspaceTabList.slotStarts(
+            for: finalOrder,
+            widths: state.widths,
+            spacing: strip.spacing,
+            rightToLeft: state.rightToLeft
+        )
+        dragGeneration += 1
+        let gen = dragGeneration
+        settlingDrag = true
+
+        let settle = {
+            for view in self.tabViews {
+                let targetX = finalStarts[view.item.id] ?? state.initialMinX[view.item.id] ?? 0
+                let originX = state.initialMinX[view.item.id] ?? 0
+                view.transform = CGAffineTransform(translationX: targetX - originX, y: 0)
+                view.isDragging = false
+            }
+        }
+        let complete = {
+            guard self.dragGeneration == gen else { return }
+            self.settlingDrag = false
+            let shouldRebuild = self.needsRebuildAfterDrag
+            self.needsRebuildAfterDrag = false
+            UIView.performWithoutAnimation {
+                for view in self.tabViews {
+                    view.transform = .identity
+                    view.isDragging = false
+                }
+                if shouldRebuild {
+                    let savedOffset = self.scroll.contentOffset
+                    self.rebuildTabStrip()
+                    self.recolor()
+                    self.scroll.layoutIfNeeded()
+                    let maxOffset = max(0, self.scroll.contentSize.width - self.scroll.bounds.width)
+                    self.scroll.contentOffset.x = min(max(0, savedOffset.x), maxOffset)
+                    self.updateScrollFade()
+                } else if didChange {
+                    self.applyCommittedTabOrderInPlace(finalOrder)
+                    self.strip.layoutIfNeeded()
+                    self.updateScrollFade()
+                }
+            }
+        }
+
+        if HQMotion.reduced || window == nil {
+            settle()
+            complete()
+        } else {
+            UIView.animate(
+                withDuration: 0.18,
+                delay: 0,
+                options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+                animations: settle
+            ) { _ in
+                complete()
+            }
+        }
+    }
+
+    private func cancelDragIfNeeded() {
+        stopDragAutoScroll()
+        pendingDragTab = nil
+        let hadActive = dragState != nil || settlingDrag
+        dragState = nil
+        settlingDrag = false
+        needsRebuildAfterDrag = false
+        dragGeneration += 1
+        guard hadActive else { return }
+        UIView.performWithoutAnimation {
+            for view in tabViews {
+                view.transform = .identity
+                view.isDragging = false
+            }
+        }
+    }
+
+    private func applyCommittedTabOrderInPlace(_ order: [String]) {
+        let byId = Dictionary(uniqueKeysWithValues: tabViews.map { ($0.item.id, $0) })
+        let itemsById = Dictionary(uniqueKeysWithValues: shownItems.map { ($0.id, $0) })
+        var nextViews: [WorkspaceTabButton] = []
+        var nextItems: [TabItem] = []
+        var seen = Set<String>()
+        for id in order where seen.insert(id).inserted {
+            if let v = byId[id] { nextViews.append(v) }
+            if let item = itemsById[id] { nextItems.append(item) }
+        }
+        for v in tabViews where !seen.contains(v.item.id) { nextViews.append(v) }
+        for item in shownItems where !seen.contains(item.id) { nextItems.append(item) }
+        tabViews = nextViews
+        shownItems = nextItems
+        let count = tabViews.count
+        for (idx, view) in tabViews.enumerated() {
+            strip.removeArrangedSubview(view)
+            strip.insertArrangedSubview(view, at: idx)
+            view.updateReorderActions(canMoveLeft: view.item.closable && idx > 0, canMoveRight: view.item.closable && idx + 1 < count)
+        }
+    }
+
+    private func moveTab(id: String, by offset: Int) {
+        cancelDragIfNeeded()
+        guard tabList.move(tabId: id, by: offset) else { return }
+        persistTabs()
+        let newOrder = tabList.tabs.map(\.tabId)
+        let movedTitle = tabList.tabs.first(where: { $0.tabId == id })?.title
+        if tabViews.count == newOrder.count, Set(tabViews.map(\.item.id)) == Set(newOrder) {
+            let apply = {
+                self.applyCommittedTabOrderInPlace(newOrder)
+                self.strip.layoutIfNeeded()
+                self.updateScrollFade()
+            }
+            if HQMotion.reduced || window == nil {
+                apply()
+            } else {
+                UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseInOut, .allowUserInteraction], animations: apply)
+            }
+        } else {
+            rebuildTabStrip()
+            recolor()
+            scroll.layoutIfNeeded()
+        }
+        if let movedView = tabView(for: id) {
+            let rect = movedView.convert(movedView.bounds, to: scroll).insetBy(dx: -12, dy: 0)
+            scroll.scrollRectToVisible(rect, animated: !HQMotion.reduced)
+        }
+        if let movedTitle { HQAnnounce.say("\(movedTitle), moved") }
+        AppLog.note("mac", "workspace bar: moved tab \(id) by \(offset)")
+    }
+
+    private func startDragAutoScroll() {
+        stopDragAutoScroll()
+        let proxy = DisplayLinkProxy { [weak self] link in
+            self?.stepDragAutoScroll(link)
+        }
+        // motion-ok: edge auto-scroll tracks the pointer while dragging a tab past the visible edge.
+        let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        autoScrollLink = link
+    }
+
+    private func stopDragAutoScroll() {
+        autoScrollLink?.invalidate()
+        autoScrollLink = nil
+    }
+
+    private func stepDragAutoScroll(_ link: CADisplayLink) {
+        guard var state = dragState else {
+            stopDragAutoScroll()
+            return
+        }
+        let now = link.timestamp
+        let dt = state.lastScrollTimestamp > 0 ? min(0.05, max(0, now - state.lastScrollTimestamp)) : 0
+        state.lastScrollTimestamp = now
+        dragState = state
+        guard dt > 0 else { return }
+
+        let visibleWidth = scrollHost.bounds.width
+        let maxOffset = max(0, scroll.contentSize.width - visibleWidth)
+        guard maxOffset > 0.5 else { return }
+
+        let pointerXInHost = tabDragGesture.location(in: scrollHost).x
+        let edgeZone: CGFloat = 40
+        let maxSpeed: CGFloat = 420
+        var velocity: CGFloat = 0
+        if pointerXInHost < edgeZone, scroll.contentOffset.x > 0 {
+            let factor = min(1, max(0, (edgeZone - pointerXInHost) / edgeZone))
+            velocity = -maxSpeed * factor
+        } else if pointerXInHost > visibleWidth - edgeZone, scroll.contentOffset.x < maxOffset {
+            let factor = min(1, max(0, (pointerXInHost - (visibleWidth - edgeZone)) / edgeZone))
+            velocity = maxSpeed * factor
+        }
+        guard velocity != 0 else { return }
+
+        let nextOffset = min(maxOffset, max(0, scroll.contentOffset.x + velocity * CGFloat(dt)))
+        guard abs(nextOffset - scroll.contentOffset.x) > 0.05 else { return }
+        scroll.contentOffset.x = nextOffset
+        updateScrollFade()
+        updateDrag(pointerXInStrip: tabDragGesture.location(in: strip).x)
+    }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === tabDragGesture {
+            guard let tab = pendingDragTab, tab.superview === strip, tabViews.count > 1,
+                  dragState == nil, !settlingDrag else {
+                return false
+            }
+            let delta = tabDragGesture.travel(in: strip)
+            return abs(delta.x) > 0 && abs(delta.x) >= abs(delta.y) * 0.5
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
     func recolor() {
         searchButton.recolor()
         backButton.recolor()
@@ -719,7 +1120,26 @@ extension MacWorkspaceBar: UIScrollViewDelegate {
 }
 
 extension MacWorkspaceBar: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool {
+        let secondaryButton: UIEvent.ButtonMask = .secondary
+        if gestureRecognizer === tabDragGesture, event.buttonMask.contains(secondaryButton) {
+            return false
+        }
+        return true
+    }
+
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === tabDragGesture {
+            guard dragState == nil, !settlingDrag, tabViews.count > 1,
+                  let tab = tabButton(containing: touch.view),
+                  tab.item.closable,
+                  !tab.isCloseControl(touch.view) else {
+                pendingDragTab = nil
+                return false
+            }
+            pendingDragTab = tab
+            return true
+        }
         var v = touch.view
         while let current = v, current !== self {
             if current is UIControl { return false }
@@ -727,6 +1147,18 @@ extension MacWorkspaceBar: UIGestureRecognizerDelegate {
         }
         return true
     }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        gestureRecognizer === tabDragGesture && otherGestureRecognizer === scroll.panGestureRecognizer
+    }
+}
+
+@MainActor
+private final class DisplayLinkProxy: NSObject {
+    private let handler: (CADisplayLink) -> Void
+    init(_ handler: @escaping (CADisplayLink) -> Void) { self.handler = handler }
+    @objc func tick(_ link: CADisplayLink) { handler(link) }
 }
 
 // MARK: - Sub-controls
@@ -812,7 +1244,17 @@ private final class WorkspaceTabButton: UIControl {
     let item: MacWorkspaceBar.TabItem
     var onSelect: (() -> Void)?
     var onClose: (() -> Void)?
+    var onMoveLeft: (() -> Void)?
+    var onMoveRight: (() -> Void)?
     var contextMenuProvider: (() -> UIMenu?)?
+    var isDragging = false {
+        didSet {
+            guard isDragging != oldValue else { return }
+            layer.zPosition = isDragging ? 10 : 0
+            toolTip = isDragging ? nil : item.title
+            recolor()
+        }
+    }
 
     private let bg = UIView()
     private let stack = UIStackView()
@@ -934,6 +1376,32 @@ private final class WorkspaceTabButton: UIControl {
 
     override var isHighlighted: Bool { didSet { recolor() } }
 
+    func isCloseControl(_ view: UIView?) -> Bool {
+        var current = view
+        while let v = current, v !== self {
+            if v === closeButton { return true }
+            current = v.superview
+        }
+        return false
+    }
+
+    func updateReorderActions(canMoveLeft: Bool, canMoveRight: Bool) {
+        var actions: [UIAccessibilityCustomAction] = []
+        if canMoveLeft {
+            actions.append(UIAccessibilityCustomAction(name: "Move Left") { [weak self] _ in
+                self?.onMoveLeft?()
+                return true
+            })
+        }
+        if canMoveRight {
+            actions.append(UIAccessibilityCustomAction(name: "Move Right") { [weak self] _ in
+                self?.onMoveRight?()
+                return true
+            })
+        }
+        accessibilityCustomActions = actions.isEmpty ? nil : actions
+    }
+
     @objc private func hover(_ g: UIHoverGestureRecognizer) {
         hovered = g.state == .began || g.state == .changed
         recolor()
@@ -942,28 +1410,41 @@ private final class WorkspaceTabButton: UIControl {
     func recolor() {
         let dark = traitCollection.userInterfaceStyle == .dark
         let active = item.isActive
-        titleLabel.font = MacSidebar.font(17, weight: active ? .medium : .regular)
+        let elevated = active || isDragging
+        titleLabel.font = MacSidebar.font(17, weight: elevated ? .medium : .regular)
         closeButton.configuration?.image = UIImage(systemName: "xmark", withConfiguration: MacGlyph.close())
-        titleLabel.textColor = active ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.68 : 0.62)
-        iconView.tintColor = active ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.60 : 0.52)
-        spinner.color = active ? HQPalette.tint : HQPalette.label2
+        titleLabel.textColor = elevated ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.68 : 0.62)
+        iconView.tintColor = elevated ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.60 : 0.52)
+        spinner.color = elevated ? HQPalette.tint : HQPalette.label2
         dot.backgroundColor = item.isWorking ? HQPalette.tint : (item.isUnread ? HQPalette.tint : .clear)
         closeButton.tintColor = HQPalette.label2
-        closeButton.alpha = (item.closable && hovered) ? 0.85 : 0
+        closeButton.alpha = (item.closable && hovered && !isDragging) ? 0.85 : 0
 
-        if active {
+        if isDragging {
+            bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.18) : UIColor(white: 1, alpha: 0.92)
+            bg.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
+            bg.layer.borderColor = (dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 0, alpha: 0.08)).cgColor
+            bg.layer.shadowColor = UIColor.black.cgColor
+            bg.layer.shadowOpacity = dark ? 0.26 : 0.12
+            bg.layer.shadowRadius = 5
+            bg.layer.shadowOffset = CGSize(width: 0, height: 1.5)
+        } else if active {
             bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 1, alpha: 0.78)
             bg.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
             bg.layer.borderColor = (dark ? UIColor(white: 1, alpha: 0.11) : UIColor(white: 0, alpha: 0.05)).cgColor
+            bg.layer.shadowOpacity = 0
         } else if isHighlighted {
             bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.10) : UIColor(white: 0, alpha: 0.07)
             bg.layer.borderWidth = 0
+            bg.layer.shadowOpacity = 0
         } else if hovered {
             bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.07) : UIColor(white: 0, alpha: 0.045)
             bg.layer.borderWidth = 0
+            bg.layer.shadowOpacity = 0
         } else {
             bg.backgroundColor = .clear
             bg.layer.borderWidth = 0
+            bg.layer.shadowOpacity = 0
         }
     }
 }

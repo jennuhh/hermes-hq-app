@@ -1,7 +1,9 @@
+import CoreGraphics
 import Foundation
 
 /// Pure state & persistence rules for browser-style workspace tabs on Mac:
 /// - Opened sessions and bot chats append on the right and stay until explicitly closed (no auto-eviction cap).
+/// - Tabs can be reordered by dragging or moving left/right, and their order persists per gateway across launches.
 /// - Closing the active tab selects the neighboring tab (right if present, otherwise left; nil if last tab).
 /// - Closing an inactive tab leaves the current view untouched.
 /// - Open tabs persist per gateway account across app launches.
@@ -104,6 +106,121 @@ nonisolated public struct WorkspaceTabList: Equatable, Sendable {
         guard !tabs.isEmpty else { return false }
         tabs.removeAll()
         return true
+    }
+
+    /// Moves `tabId` to `targetIndex` (clamped to valid bounds). Returns true if the tab's position changed.
+    @discardableResult
+    public mutating func move(tabId: String, toIndex targetIndex: Int) -> Bool {
+        guard let from = tabs.firstIndex(where: { $0.tabId == tabId }) else { return false }
+        let to = max(0, min(targetIndex, tabs.count - 1))
+        guard from != to else { return false }
+        let moved = tabs.remove(at: from)
+        tabs.insert(moved, at: to)
+        return true
+    }
+
+    /// Moves `tabId` by `offset` slots (`-1` left, `+1` right). Returns true if the move stayed in bounds and changed order.
+    @discardableResult
+    public mutating func move(tabId: String, by offset: Int) -> Bool {
+        guard offset != 0, let from = tabs.firstIndex(where: { $0.tabId == tabId }) else { return false }
+        let to = from + offset
+        guard tabs.indices.contains(to) else { return false }
+        return move(tabId: tabId, toIndex: to)
+    }
+
+    /// Reorders existing tabs to match `tabIds` (ignoring unknown/duplicate ids and preserving any tabs not listed
+    /// at the end in their current relative order). Returns true if the order changed.
+    @discardableResult
+    public mutating func reorder(tabIds: [String]) -> Bool {
+        guard tabs.count > 1 else { return false }
+        let byId = Dictionary(uniqueKeysWithValues: tabs.map { ($0.tabId, $0) })
+        var seen = Set<String>()
+        var next: [WorkspaceTabRecord] = []
+        next.reserveCapacity(tabs.count)
+        for id in tabIds where seen.insert(id).inserted {
+            if let record = byId[id] { next.append(record) }
+        }
+        for record in tabs where !seen.contains(record.tabId) {
+            next.append(record)
+        }
+        guard next != tabs else { return false }
+        tabs = next
+        return true
+    }
+
+    // MARK: - Drag-reorder geometry
+
+    /// Total width occupied by `order` with `spacing` between adjacent tabs.
+    public static func totalWidth(for order: [String], widths: [String: CGFloat], spacing: CGFloat) -> CGFloat {
+        guard !order.isEmpty else { return 0 }
+        let sum = order.reduce(CGFloat(0)) { $0 + (widths[$1] ?? 0) }
+        return sum + spacing * CGFloat(order.count - 1)
+    }
+
+    /// Leading x-coordinate of each tab in strip coordinates for `order`.
+    /// In right-to-left layout, logical index 0 sits at the rightmost edge and visual order runs reversed.
+    public static func slotStarts(
+        for order: [String],
+        widths: [String: CGFloat],
+        spacing: CGFloat,
+        rightToLeft: Bool = false
+    ) -> [String: CGFloat] {
+        let visual = rightToLeft ? Array(order.reversed()) : order
+        var starts: [String: CGFloat] = [:]
+        starts.reserveCapacity(visual.count)
+        var x: CGFloat = 0
+        for id in visual {
+            starts[id] = x
+            x += (widths[id] ?? 0) + spacing
+        }
+        return starts
+    }
+
+    /// Clamps a dragged tab's leading edge so it stays inside `[0, totalWidth - draggedWidth]`.
+    public static func clampedDragMinX(_ proposed: CGFloat, draggedWidth: CGFloat, totalWidth: CGFloat) -> CGFloat {
+        let maxX = max(0, totalWidth - draggedWidth)
+        return min(maxX, max(0, proposed))
+    }
+
+    /// Returns the updated logical tab order while `draggedId` is positioned at `draggedMinX` (in visual strip x).
+    /// A neighbor swaps as soon as the dragged tab's leading or trailing edge crosses that neighbor's midpoint;
+    /// with non-negative `spacing`, this has natural hysteresis and never oscillates for variable tab widths.
+    public static func reorderedDuringDrag(
+        order: [String],
+        draggedId: String,
+        draggedMinX: CGFloat,
+        widths: [String: CGFloat],
+        spacing: CGFloat,
+        rightToLeft: Bool = false
+    ) -> [String] {
+        guard order.count > 1, order.contains(draggedId) else { return order }
+        var visual = rightToLeft ? Array(order.reversed()) : order
+        let draggedWidth = widths[draggedId] ?? 0
+        let leading = draggedMinX
+        let trailing = draggedMinX + draggedWidth
+
+        for _ in visual {
+            guard let index = visual.firstIndex(of: draggedId) else { break }
+            let starts = slotStarts(for: visual, widths: widths, spacing: spacing, rightToLeft: false)
+            if index + 1 < visual.count {
+                let nextId = visual[index + 1]
+                let nextMid = (starts[nextId] ?? 0) + (widths[nextId] ?? 0) / 2
+                if trailing > nextMid {
+                    visual.swapAt(index, index + 1)
+                    continue
+                }
+            }
+            if index > 0 {
+                let prevId = visual[index - 1]
+                let prevMid = (starts[prevId] ?? 0) + (widths[prevId] ?? 0) / 2
+                if leading < prevMid {
+                    visual.swapAt(index, index - 1)
+                    continue
+                }
+            }
+            break
+        }
+        return rightToLeft ? Array(visual.reversed()) : visual
     }
 
     /// The slot Show Next Tab (`step` 1) or Show Previous Tab (`step` -1) lands on in a row of `count` tabs, the one at
