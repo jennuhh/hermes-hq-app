@@ -513,7 +513,7 @@ final class PagesTests: XCTestCase {
         task.tap()
         XCTAssertTrue(app.staticTexts["kanban.task.title"].waitForExistence(timeout: 8))
         shot("kanban-task-sheet")
-        let field = app.textFields["kanban.task.comment"]
+        let field = app.textViews["kanban.task.comment"]
         for _ in 0..<6 where !field.isHittable { app.swipeUp() }
         field.tap()
         // The field (and its Send) scroll above the keyboard once it rises (verify round 1: cut in half by the keys).
@@ -549,7 +549,7 @@ final class PagesTests: XCTestCase {
         XCTAssertTrue(task.waitForExistence(timeout: 10))
         task.tap()
         XCTAssertTrue(app.staticTexts["kanban.task.title"].waitForExistence(timeout: 8))
-        let field = app.textFields["kanban.task.comment"]
+        let field = app.textViews["kanban.task.comment"]
         for _ in 0..<6 where !field.isHittable { app.swipeUp() }
         XCTAssertTrue(field.isHittable)
         XCTAssertFalse(app.buttons["kanban.task.requeue"].exists, "no Post and Start Over under an empty field")

@@ -277,8 +277,9 @@ final class KanbanTaskModel {
 
     func sendComment(requeue: Bool) {
         guard !dictation.isActive else { return }
+        let sending = busy.contains("comment") || busy.contains("requeue")
+        guard let task, KanbanCommentReturn.canSend(comment, sending: sending) else { return }
         let body = comment.pgTrim
-        guard let task, !body.isEmpty else { return }
         let id = task.id
         // Post and Start Over is two writes, told apart (audit 863: a failed start again said the comment failed, and
         // Try Again, or Send with the words still in the box, posted the comment twice). Once the comment is posted
@@ -548,7 +549,10 @@ struct KanbanTaskView: View {
     /// The field being typed in: it is scrolled above the keyboard (verify round 1: the List in a page sheet left the
     /// comment field and the description editor behind the keys).
     @FocusState private var focus: Field?
+    @State private var commentFocused = false
+    @State private var commentFocusRequested = false
     enum Field: Hashable { case comment, body }
+    private var activeField: Field? { commentFocused ? .comment : focus }
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .subheadline) private var statusDot: CGFloat = 8
     static let commentBoxId = "kanban.task.comment-box"
@@ -682,17 +686,23 @@ struct KanbanTaskView: View {
         .listSectionSpacing(.compact)
         .refreshable { await model.read() }
         .onChange(of: focus) { _, field in reveal(field, proxy) }
+        .onChange(of: commentFocused) { _, focused in
+            if focused {
+                if focus == .body { focus = nil }
+                reveal(.comment, proxy)
+            }
+        }
         // Once the keyboard has finished rising the list's inset is final: place the field again against it.
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-            reveal(focus, proxy, delay: 0.05)
+            reveal(activeField, proxy, delay: 0.05)
         }
         // A posted comment adds a row above the field: keep it in sight.
-        .onChange(of: detail.comments.count) { _, _ in if focus == .comment { reveal(.comment, proxy) } }
+        .onChange(of: detail.comments.count) { _, _ in if commentFocused { reveal(.comment, proxy) } }
         .onChange(of: model.dictation.showsRow) { _, shown in
             if shown { reveal(.comment, proxy, delay: 0.05) }
         }
         .onChange(of: model.commentFocusRequest) { _, _ in
-            focus = .comment
+            commentFocusRequested = true
             reveal(.comment, proxy)
         }
         #if DEBUG
@@ -1301,21 +1311,16 @@ struct KanbanTaskView: View {
                     .modifier(TaskPanelField(panel: panel))
             } else {
                 HStack(alignment: .bottom, spacing: 8) {
-                    TextField(running ? "Message the bot working on this" : "Add a comment", text: $model.comment, axis: .vertical)
-                        .lineLimit(1...6)
-                        .focused($focus, equals: .comment)
-                        .modifier(TaskPanelField(panel: panel))
-                        .accessibilityIdentifier("kanban.task.comment")
-                        // Mac: Return posts the comment, as a Mac message field does (it had only ever made a new line, so a
-                        // comment went out only by the arrow). The field's text view takes Return before any key handler,
-                        // so this reads the one typed line break; a pasted block with line breaks stays as pasted.
-                        .onChange(of: model.comment) { old, new in
-                            guard DeviceWord.isMac, new.count == old.count + 1, new.hasSuffix("\n") else { return }
-                            model.comment = String(new.dropLast())
-                            if !model.comment.pgTrim.isEmpty, !sending, !model.dictation.isActive {
-                                model.sendComment(requeue: false)
-                            }
-                        }
+                    KanbanCommentField(
+                        placeholder: running ? "Message the bot working on this" : "Add a comment",
+                        text: $model.comment,
+                        panel: panel,
+                        sending: sending || dictating,
+                        focusRequested: $commentFocusRequested,
+                        onSubmit: { model.sendComment(requeue: false) },
+                        onFocusChange: { commentFocused = $0 }
+                    )
+                    .modifier(TaskPanelField(panel: panel))
                     if model.dictation.isAvailable() {
                         let dictateOn = model.dictation.micEnabled && !sending
                         Button {
@@ -1338,7 +1343,7 @@ struct KanbanTaskView: View {
                     } label: {
                         Image(systemName: "arrow.up.circle.fill").hqSymbolFont(panel ? 22 : 28, cap: 40)
                     }
-                    .disabled(model.comment.pgTrim.isEmpty || sending || dictating)
+                    .disabled(!KanbanCommentReturn.canSend(model.comment, sending: sending || dictating))
                     .hqIconLabel(running ? "Send" : "Comment")
                     .accessibilityIdentifier("kanban.task.send")
                 }
