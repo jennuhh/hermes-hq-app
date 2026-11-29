@@ -86,7 +86,7 @@ public static class SettingsSearch
     [
         new("page:gateway", "Gateway", "", ["gateways", "connection", "address"], "gateway", true),
         new("page:notifications", "Notifications", "", ["alerts", "push", "notify"], "notifications", true),
-        new("page:proactivity-beta", ProactivityBeta.PageLabel, "", ["proactive", "proactivity", "beta", "open loops", "daily brief", "follow up", "anticipation", "calibration", ProactivityBeta.PluginName], "proactivity-beta", true),
+        new("page:proactivity-beta", ProactivityBeta.PageLabel, "", ["proactive", "proactivity", "beta", "open loops", "daily brief", "follow up", "morning check-in", "check-in", "check in", "quiet hours", "open items", "daytime looks", "messages a day", ProactivityBeta.PluginName], "proactivity-beta", true),
         new("page:models", SettingsWords.ModelsLabel, "Hermes", ["model", "main model", "default model", "change model", "fallback models", "fallback", "moa", "mixture of agents"], "models", true),
         new("page:auxiliary-models", SettingsWords.AuxiliaryModelsLabel, "Models", ["auxiliary", "helper", "vision", "compression", "titles", "review", "triage", "curator"], "auxiliary-models", true),
         new("page:sessions", SettingsWords.SessionsPageTitle, "", ["sessions", "archive", "chats", "project folder", "chat folder", "retention"], "sessions", true),

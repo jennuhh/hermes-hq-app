@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -130,6 +131,8 @@ public sealed class SettingsReorgAndProactivityTests
         Assert.Contains(SettingsSearch.Results("session strip", index), h => h.Target == "row:session-strip");
         Assert.Contains(SettingsSearch.Results("proactivity", index), h => h.Target == "proactivity-beta" && h.Label == ProactivityBeta.PageLabel);
         Assert.Contains(SettingsSearch.Results("open loops", index), h => h.Target == "proactivity-beta");
+        foreach (var q in new[] { "morning check-in", "quiet hours", "open items", "daytime looks", "daily brief", "proactive" })
+            Assert.Contains(SettingsSearch.Results(q, index), h => h.Target == "proactivity-beta");
         Assert.Contains(SettingsSearch.Results("auxiliary models", index), h => h.Target == "auxiliary-models");
         Assert.Contains(SettingsSearch.Results("fallback models", index), h => h.Target == "models");
         Assert.Contains(SettingsSearch.Results("discord", index), h => h.Target == "discord");
@@ -139,73 +142,178 @@ public sealed class SettingsReorgAndProactivityTests
 
     // ---------------------------------------------------------------- Proactivity (Beta) (`b446e2abf`, `6bedd2ea3`)
 
+    private const string ProactivityFullJson = """
+    {
+      "plugin": "hermes-hq-proactive",
+      "version": "0.6.0-beta.3",
+      "beta": true,
+      "enabled": true,
+      "quiet_hours_active": false,
+      "timezone": "UTC",
+      "local_time": "09:30",
+      "budgets": {"offers_used_24h": 4, "offers_limit_24h": 6, "messages_used_24h": 1, "messages_limit_24h": 3},
+      "counts": {"pending_offers": 4, "waiting_offers": 2, "pending_tasks": 1, "open_loops": 3, "snoozed_loops": 1, "active_watches": 2},
+      "last_check": {"at": "2026-11-26T09:00:00Z", "summary": "Looked at 3 chats"},
+      "inbox": {"goes_to": "chat", "to_chat": true, "note": "Finds go to otto's chat."},
+      "brief_job": "on",
+      "midday_job": "off",
+      "radar_job": "on",
+      "next_checkin": {"at": "2026-11-27T08:00:00+00:00", "slot": "morning"},
+      "last_checkin": {"outcome": "said"},
+      "settings": {
+        "enabled": true, "morning_checkin": true, "checkin_time": "07:30", "checkin_days": "weekdays",
+        "midday_checkin": true, "midday_time": "12:30", "live_radar_hours": 3, "scout_tools_enabled": false,
+        "daily_message_budget": 3, "quiet_start": "21:30", "quiet_end": "07:00"
+      }
+    }
+    """;
+
+    private const string ProactivityLegacyJson = """
+    {
+      "plugin": "hermes-hq-proactive",
+      "version": "0.1.0-beta.1",
+      "beta": true,
+      "enabled": false,
+      "autonomy_mode": "prep",
+      "quiet_hours_active": false,
+      "budgets": {"offers_used_24h": 0, "offers_limit_24h": 6, "interrupts_used_24h": 0, "interrupts_limit_24h": 2},
+      "counts": {"pending_offers": 0, "open_loops": 0, "snoozed_loops": 0, "active_watches": 0},
+      "settings": {"enabled": false, "quiet_start": "22:00", "quiet_end": "08:00", "daily_brief_enabled": true, "brief_hour": 9}
+    }
+    """;
+
+    private static readonly CultureInfo Us = CultureInfo.GetCultureInfo("en-US");
+
     [Fact]
-    public void ProactivityStatusParsesOffByDefaultAndActivePayloads()
+    public void ProactivityStatusParsesThe060PayloadAndTheFirstBeta()
     {
         Assert.Equal("hermes-hq-proactive", ProactivityBeta.PluginName);
         Assert.Equal("mrcharlesiv/hermes-hq-plugins/hermes-hq-proactive", ProactivityBeta.PluginSource);
         Assert.Equal("/api/plugins/hermes-hq-proactive", ProactivityBeta.Route);
+        Assert.Equal("0.6.0-beta.3", ProactivityBeta.FallbackVersion);
 
-        const string offJson = """
-        {
-          "plugin": "hermes-hq-proactive",
-          "version": "0.1.0-beta.1",
-          "beta": true,
-          "enabled": false,
-          "autonomy_mode": "prep",
-          "quiet_hours_active": false,
-          "budgets": {"offers_used_24h": 0, "offers_limit_24h": 6, "interrupts_used_24h": 0, "interrupts_limit_24h": 2},
-          "counts": {"pending_offers": 0, "open_loops": 0, "snoozed_loops": 0, "active_watches": 0},
-          "settings": {
-            "enabled": false,
-            "autonomy_mode": "prep",
-            "quiet_start": "22:00",
-            "quiet_end": "08:00",
-            "in_turn_enabled": true,
-            "loop_radar_enabled": true,
-            "idle_sweep_enabled": true,
-            "daily_brief_enabled": true,
-            "pattern_detection_enabled": true,
-            "allow_llm_in_sweep": true
-          }
-        }
-        """;
-        var off = ProactivityStatus.Parse(offJson);
-        Assert.True(off.Beta);
-        Assert.False(off.Enabled);
-        Assert.Equal(AutonomyMode.Prep, off.AutonomyMode);
-        Assert.Equal(6, off.OffersLimit24h);
-        Assert.Equal("22:00", off.QuietStart);
-        Assert.Equal("08:00", off.QuietEnd);
+        var s = ProactivityStatus.Parse(ProactivityFullJson);
+        Assert.True(s.Enabled);
+        Assert.Equal("UTC", s.Timezone);
+        Assert.Equal("07:30", s.CheckinTime);
+        Assert.Equal("weekdays", s.CheckinDays);
+        Assert.True(s.MiddayCheckin);
+        Assert.Equal("12:30", s.MiddayTime);
+        Assert.Equal(3, s.LiveRadarHours);
+        Assert.False(s.ScoutToolsEnabled);
+        Assert.Equal(1, s.MessagesUsed24h);
+        Assert.Equal(3, s.MessagesLimit24h);
+        Assert.Equal(3, s.Waiting);
+        Assert.Equal(3, s.OpenLoops);
+        Assert.Equal(1, s.SnoozedLoops);
+        Assert.Equal(2, s.ActiveWatches);
+        Assert.Equal(DateTimeOffset.Parse("2026-11-26T09:00:00Z", CultureInfo.InvariantCulture), s.LastCheckAt);
+        Assert.Equal("Looked at 3 chats", s.LastCheckSummary);
+        Assert.Equal("on", s.BriefJob);
+        Assert.Equal("chat", s.InboxGoesTo);
+        Assert.Equal(DateTimeOffset.Parse("2026-11-27T08:00:00Z", CultureInfo.InvariantCulture), s.NextCheckinAt);
+        Assert.Equal("morning", s.NextCheckinSlot);
+        Assert.False(s.CheckingInNow);
+        Assert.Equal("21:30", s.QuietStart);
 
-        const string activeJson = """
-        {
-          "version": "0.2.0-beta.1",
-          "beta": true,
-          "enabled": true,
-          "autonomy_mode": "full",
-          "quiet_hours_active": true,
-          "budgets": {"offers_used_24h": 3, "offers_limit_24h": 8, "interrupts_used_24h": 1, "interrupts_limit_24h": 2},
-          "counts": {"pending_offers": 2, "open_loops": 5, "snoozed_loops": 1, "active_watches": 3},
-          "settings": {"in_turn_enabled": true, "loop_radar_enabled": false, "idle_sweep_enabled": true}
-        }
-        """;
-        var active = ProactivityStatus.Parse(activeJson);
-        Assert.True(active.Enabled);
-        Assert.Equal(AutonomyMode.Full, active.AutonomyMode);
-        Assert.True(active.QuietHoursActive);
-        Assert.Equal(3, active.OffersUsed24h);
-        Assert.Equal(2, active.PendingOffers);
-        Assert.Equal(5, active.OpenLoops);
-        Assert.Equal(1, active.SnoozedLoops);
-        Assert.False(active.LoopRadarEnabled);
-        Assert.True(active.InTurnEnabled);
-        Assert.Equal("Prep + Urgent", AutonomyMode.Full.Title());
-        Assert.Equal("observe", AutonomyMode.Observe.Raw());
+        var old = ProactivityStatus.Parse(ProactivityLegacyJson);
+        Assert.Equal("0.1.0-beta.1", old.Version);
+        Assert.False(old.Enabled);
+        Assert.True(old.MorningCheckin);
+        Assert.Equal("09:00", old.CheckinTime);
+        Assert.Equal("daily", old.CheckinDays);
+        Assert.Equal(0, old.LiveRadarHours);
+        Assert.Equal(6, old.MessagesLimit24h);
+        Assert.Null(old.LastCheckAt);
+        Assert.Null(old.NextCheckinAt);
+        Assert.Equal("", old.BriefJob);
+
+        var empty = ProactivityStatus.Parse("{}");
+        Assert.Equal("08:00", empty.CheckinTime);
+        Assert.Equal(1, empty.MessagesLimit24h);
+        Assert.True(ProactivityStatus.Parse("""{"last_checkin":{"outcome":"running"}}""").CheckingInNow);
     }
 
     [Fact]
-    public async Task ProactivityApiHandlesStatusUpdateSweepAnd404NotFound()
+    public void ProactivityWordsReadPlainly()
+    {
+        Assert.Equal("8:00 AM", ProactivityBeta.ClockWords("08:00", Us));
+        Assert.Equal("10:00 PM", ProactivityBeta.ClockWords("22:00", Us));
+        Assert.Equal("nonsense", ProactivityBeta.ClockWords("nonsense", Us));
+        Assert.Equal(48, ProactivityBeta.HalfHours().Count);
+        Assert.Equal(49, ProactivityBeta.HalfHours("08:15").Count);
+
+        var s = ProactivityStatus.Parse(ProactivityFullJson);
+        var thursday = DateTimeOffset.Parse("2026-11-26T10:00:00Z", CultureInfo.InvariantCulture);
+        Assert.Equal("tomorrow, 8:00 AM", ProactivityBeta.NextCheckinSummary(s, thursday, Us));
+        Assert.Equal(new ProactivityHeadline("On · Next check-in tomorrow, 8:00 AM", ProactivityTone.On), ProactivityBeta.Headline(s, thursday, Us));
+
+        var fallback = s with { HasNextCheckinField = false, NextCheckinAt = null };
+        Assert.Equal("today, 12:30 PM", ProactivityBeta.NextCheckinSummary(fallback, thursday, Us));
+        var friday = DateTimeOffset.Parse("2026-11-27T13:00:00Z", CultureInfo.InvariantCulture);
+        Assert.Equal("Monday, 7:30 AM", ProactivityBeta.NextCheckinSummary(fallback, friday, Us));
+        Assert.Equal("tomorrow, 7:30 AM", ProactivityBeta.NextCheckinSummary(fallback with { CheckinDays = "daily", MiddayCheckin = false }, friday, Us));
+        var none = fallback with { MorningCheckin = false, MiddayCheckin = false };
+        Assert.Null(ProactivityBeta.NextCheckinSummary(none, friday, Us));
+        Assert.Equal(new ProactivityHeadline("On · No check-in scheduled", ProactivityTone.Warn), ProactivityBeta.Headline(none, friday, Us));
+
+        // Explicit null next_checkin or observe mode never invents a check-in time.
+        var observe = ProactivityStatus.Parse("""{"enabled":true,"autonomy_mode":"observe","brief_job":"degraded","next_checkin":null,"settings":{"morning_checkin":true}}""");
+        Assert.True(observe.IsObserveOnly);
+        Assert.False(ProactivityBeta.ScheduleTrouble(observe));
+        Assert.Equal(new ProactivityHeadline("On · Keeping track only", ProactivityTone.On), ProactivityBeta.Headline(observe, thursday, Us));
+        var explicitNull = ProactivityStatus.Parse("""{"enabled":true,"autonomy_mode":"prep","next_checkin":null,"settings":{"morning_checkin":true}}""");
+        Assert.Null(ProactivityBeta.NextCheckinSummary(explicitNull, thursday, Us));
+        Assert.Equal(new ProactivityHeadline("On · No check-in scheduled", ProactivityTone.Warn), ProactivityBeta.Headline(explicitNull, thursday, Us));
+        // Minutes-only and fractional ISO timestamps parse cleanly.
+        Assert.NotNull(ProactivityBeta.Date("2026-11-29T08:00-06:00"));
+        Assert.NotNull(ProactivityBeta.Date("2026-11-29T08:00:00.123456+00:00"));
+        Assert.Equal("0.6.0-beta.3", ProactivityBeta.FallbackPage.Version);
+
+        Assert.Equal(new ProactivityHeadline("Quiet until 7:00 AM · Next check-in tomorrow, 8:00 AM", ProactivityTone.Quiet), ProactivityBeta.Headline(s with { QuietHoursActive = true }, thursday, Us));
+        Assert.Equal(ProactivityTone.Busy, ProactivityBeta.Headline(s with { LastCheckinOutcome = "running" }, thursday, Us).Tone);
+        Assert.Equal(new ProactivityHeadline("Check-in couldn’t be scheduled", ProactivityTone.Warn), ProactivityBeta.Headline(s with { BriefJob = "degraded" }, thursday, Us));
+        Assert.Equal(new ProactivityHeadline("Off · Nothing is read, noted or sent", ProactivityTone.Off), ProactivityBeta.Headline(s with { Enabled = false }, thursday, Us));
+
+        Assert.Equal("3 waiting · 3 open", ProactivityBeta.BridgeSummary(s));
+        Assert.Equal("Overview & settings", ProactivityBeta.BridgeSummary(null));
+        Assert.Equal("Overview & settings", ProactivityBeta.BridgeSummary(ProactivityStatus.Parse(ProactivityLegacyJson)));
+        Assert.Equal("3 open · 1 snoozed", ProactivityBeta.OpenItemsWords(s));
+        Assert.Equal("None", ProactivityBeta.OpenItemsWords(ProactivityStatus.Parse("{}")));
+        Assert.Equal("Messages Today", ProactivityBeta.UsageTodayLabel(s));
+        Assert.Equal("1 of 3", ProactivityBeta.MessagesTodayWords(s));
+        Assert.Equal("Suggestions Today", ProactivityBeta.UsageTodayLabel(s with { InboxToChat = false }));
+        Assert.Equal("4 of 6", ProactivityBeta.MessagesTodayWords(s with { InboxToChat = false }));
+        Assert.Equal("None", ProactivityBeta.MessagesADayWords(0));
+        Assert.Equal("Not yet", ProactivityBeta.LastLookedWords(null));
+        Assert.Equal("Just now", ProactivityBeta.LastLookedWords(thursday, thursday.AddSeconds(20)));
+        Assert.Equal("5m ago", ProactivityBeta.LastLookedWords(thursday, thursday.AddMinutes(5)));
+        Assert.Equal("1h ago", ProactivityBeta.LastLookedWords(thursday, thursday.AddHours(1)));
+        Assert.Equal("Yesterday", ProactivityBeta.LastLookedWords(thursday, thursday.AddDays(1)));
+        Assert.Equal("3d ago", ProactivityBeta.LastLookedWords(thursday, thursday.AddDays(3)));
+        Assert.Equal("Weekdays", ProactivityBeta.DaysWords("weekdays"));
+        Assert.Equal("Every 3 hours", ProactivityBeta.LooksWords(3));
+        Assert.Equal("Off", ProactivityBeta.LooksWords(0));
+    }
+
+    [Fact]
+    public void ProactivityPaneCopyHasNoOldJargon()
+    {
+        string[] banned = ["Autonomy Mode", "Tier 0", "In-Turn Next-Step Anticipation", "Open-Loop & Commitment Radar", "Signal-Gated Idle Sweeps",
+            "Unified Daily Brief", "Repetition Spotter", "Pending Offers", "Open Loops", "24h Offer Budget", "Run Signal Check Now",
+            "Hard safety fence", "calibration"];
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !Directory.Exists(Path.Combine(dir.FullName, "src", "HermesHQ.Windows"))) dir = dir.Parent;
+        Assert.NotNull(dir);
+        foreach (var file in new[] { "src/HermesHQ.Windows/Features/Settings/ProactivityBetaPane.cs", "src/Hermes.Core/Settings/ProactivityBeta.cs" })
+        {
+            var text = File.ReadAllText(Path.Combine(dir!.FullName, file));
+            foreach (var phrase in banned) Assert.DoesNotContain(phrase, text);
+        }
+    }
+
+    [Fact]
+    public async Task ProactivityApiHandlesStatusUpdateCheckInAnd404NotFound()
     {
         var handler = new StubHandler((req, _) =>
         {
@@ -214,15 +322,17 @@ public sealed class SettingsReorgAndProactivityTests
             {
                 if (req.RequestUri.Query.Contains("profile=missing"))
                     return JsonResponse(HttpStatusCode.NotFound, """{"detail":"Plugin not found"}""");
-                return JsonResponse(HttpStatusCode.OK, """{"version":"0.1.0-beta.1","enabled":true,"autonomy_mode":"prep","counts":{"open_loops":2}}""");
+                return JsonResponse(HttpStatusCode.OK, """{"version":"0.6.0-beta.3","enabled":true,"counts":{"open_loops":2}}""");
             }
             if (req.Method == HttpMethod.Patch && path == "/api/plugins/hermes-hq-proactive/settings")
             {
-                return JsonResponse(HttpStatusCode.OK, """{"status":{"version":"0.1.0-beta.1","enabled":true,"autonomy_mode":"observe"}}""");
+                return JsonResponse(HttpStatusCode.OK, """{"status":{"version":"0.6.0-beta.3","enabled":true,"settings":{"checkin_time":"06:30"}}}""");
             }
-            if (req.Method == HttpMethod.Post && path == "/api/plugins/hermes-hq-proactive/sweep")
+            if (req.Method == HttpMethod.Post && path == "/api/plugins/hermes-hq-proactive/checkin")
             {
-                return JsonResponse(HttpStatusCode.OK, """{"quiet":false,"signals_detected":4,"created_offers":1,"tokens_used":120}""");
+                if (req.RequestUri.Query.Contains("profile=wren"))
+                    return JsonResponse(HttpStatusCode.Conflict, """{"detail":"wren is busy in another chat."}""");
+                return JsonResponse(HttpStatusCode.OK, """{"ok":true,"delivery_id":"d_9","slot":"manual"}""");
             }
             return JsonResponse(HttpStatusCode.InternalServerError, """{"detail":"unexpected"}""");
         });
@@ -239,17 +349,21 @@ public sealed class SettingsReorgAndProactivityTests
         Assert.Equal(2, st.OpenLoops);
         Assert.DoesNotContain("profile=", handler.Requests[^1].Query);
 
-        var updated = await api.UpdateSettingsAsync(new JsonObject { ["autonomy_mode"] = "observe" }, "otto");
-        Assert.Equal(AutonomyMode.Observe, updated.AutonomyMode);
+        var updated = await api.UpdateSettingsAsync(new JsonObject { ["checkin_time"] = "06:30" }, "otto");
+        Assert.Equal("06:30", updated.CheckinTime);
         Assert.Contains("profile=otto", handler.Requests[^1].Query);
+        Assert.Contains("\"checkin_time\":\"06:30\"", handler.Requests[^1].Body);
 
-        var sweep = await api.SweepAsync(forceBrief: true, "otto");
-        Assert.False(sweep.Quiet);
-        Assert.Equal(4, sweep.SignalsDetected);
-        Assert.Equal(1, sweep.CreatedOffers);
-        Assert.Equal("Checked 4 signal(s), staged 1 offer(s).", ProactivityBetaApi.SweepSummary(sweep));
-        Assert.Equal("Signal check quiet — nothing crossed threshold (0 tokens).",
-            ProactivityBetaApi.SweepSummary(new SweepOutcome(true, 0, 0, 0)));
+        var checkIn = await api.CheckInAsync("otto");
+        Assert.Equal("d_9", checkIn.DeliveryId);
+        Assert.Equal(HttpMethod.Post, handler.Requests[^1].Method);
+        Assert.Equal("/api/plugins/hermes-hq-proactive/checkin", handler.Requests[^1].Path);
+        Assert.Contains("\"slot\":\"manual\"", handler.Requests[^1].Body);
+
+        var busy = await Assert.ThrowsAsync<GatewayException>(() => api.CheckInAsync("wren"));
+        Assert.Equal(409, busy.Status);
+        Assert.Equal("wren is busy in another chat.", ProactivityBetaApi.ErrorWords(busy));
+        Assert.Equal("The chat is busy right now. Try again in a moment.", ProactivityBetaApi.ErrorWords(new GatewayException("http", "409", 409, "")));
 
         // 404 Plugin not found is classified cleanly as route missing -> NeedsRestart vs NotInstalled.
         var ex = await Assert.ThrowsAsync<GatewayException>(() => api.StatusAsync("missing"));

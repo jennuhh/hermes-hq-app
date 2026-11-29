@@ -994,7 +994,7 @@ struct SettingsRootView: View {
                     .accessibilityIdentifier("settings.device-access")
                     // [proactivity-beta] Opt-in Beta proactivity add-on (off by default).
                     if model.configStore != nil {
-                        NavRow(title: ProactivityBetaPage.title, systemImage: "sparkles", value: "Beta") {
+                        NavRow(title: ProactivityBetaPage.title, systemImage: ProactivityBeta.symbol, value: "Beta") {
                             router.push(ProactivityBetaPage.make(router: router))
                         }
                         .accessibilityIdentifier("settings.proactivity-beta")
@@ -1070,7 +1070,7 @@ struct SettingsRootView: View {
                     .accessibilityIdentifier("settings.device-access")
                     // [proactivity-beta] Opt-in Beta proactivity add-on (off by default).
                     if model.configStore != nil {
-                        NavRow(title: ProactivityBetaPage.title, systemImage: "sparkles", value: "Beta") {
+                        NavRow(title: ProactivityBetaPage.title, systemImage: ProactivityBeta.symbol, value: "Beta") {
                             router.push(ProactivityBetaPage.make(router: router))
                         }
                         .accessibilityIdentifier("settings.proactivity-beta")
@@ -1874,6 +1874,11 @@ extension SettingsRowLabel {
         "creditcard": ("creditcard.fill", Tile.green),
         "cloud": ("cloud.fill", Tile.sky),
         "sparkles": ("sparkles", Tile.purple),
+        // [proactivity-settings] Proactivity's sunrise, its page row, and its quiet-hours rows
+        "sun.horizon": ("sun.horizon.fill", Tile.amber),
+        "rectangle.stack": ("rectangle.stack.fill", Tile.blue),
+        "moon": ("moon.fill", Tile.indigo),
+        "sunrise": ("sunrise.fill", Tile.orange),
         "point.3.connected.trianglepath.dotted": ("point.3.filled.connected.trianglepath.dotted", Tile.teal),
         "powerplug": ("powerplug.fill", Tile.teal),   // Capabilities › Connectors (Mac polish #90)
         "rectangle.split.3x1": ("rectangle.split.3x1.fill", Tile.amber),   // More's Kanban tile

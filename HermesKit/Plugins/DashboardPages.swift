@@ -88,6 +88,7 @@ nonisolated struct PluginDashboardPage: Sendable, Hashable, Identifiable {
             "shield": "shield", "lock": "lock", "key": "key", "smartphone": "iphone", "monitor": "display",
             "map": "map", "compass": "safari", "zap": "bolt", "flame": "flame", "heart": "heart", "dollarsign": "dollarsign.circle",
             "wallet": "wallet.bifold", "package": "shippingbox", "puzzle": "puzzlepiece.extension", "layers": "square.3.layers.3d",
+            "sunrise": "sun.horizon", "sun": "sun.max", "moon": "moon",
         ]
         return table[key] ?? "square.grid.2x2"
     }
