@@ -141,6 +141,15 @@ extension LiveChatSession: ChatBackgroundResultSource {
     func backgroundResult(_ messageId: String) -> String? { meta(for: messageId)?.asyncResult }
 }
 
+/// A chat whose local slash output rows can mark extension commands (`MessageMeta.isExtensionSlash`).
+protocol ChatSlashMetaSource: AnyObject {
+    func isExtensionSlash(_ messageId: String) -> Bool
+}
+
+extension LiveChatSession: ChatSlashMetaSource {
+    func isExtensionSlash(_ messageId: String) -> Bool { meta(for: messageId)?.isExtensionSlash == true }
+}
+
 /// [botdm] This chat's bot messaging another (`message_agent`): one line, "To Hermes: <the message>", with Hermes's
 /// face, that opens on the whole message. Drawn like the reply that comes back (a delivery's row), so the exchange
 /// reads as two bots talking, not a tool run and a process note. A call that failed sent nothing: no line ("Not sent

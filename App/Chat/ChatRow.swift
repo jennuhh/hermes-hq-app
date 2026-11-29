@@ -31,8 +31,9 @@ nonisolated struct ChatRow: @unchecked Sendable {
         case actions(ActionsRow)
         /// [questions] The approval card, the clarify note and the settled Q&A (App/Questions/PromptRows.swift).
         case prompt(PromptRow)
-        /// MENUS (spec 1x §8.4): a slash command's output row — its command and what it answered.
-        case slashOutput(command: String, output: String)
+        /// MENUS (spec 1x §8.4): a slash command's output row — its command, what it answered, and whether an extension
+        /// command's prose output renders as Markdown.
+        case slashOutput(command: String, output: String, markdown: Bool = false)
         /// [activity] Tool bubbles, the delegate card, the generated image (docs/spec/1x-activity.md §10.2, §11).
         case activity(ActivityRowKind)
         /// Tapback badges under a message's last bubble, on its side (ChatGatewayExtras.swift).
@@ -350,6 +351,8 @@ nonisolated enum ChatRowBuilder {
         var turnSeconds: [String: Double] = [:]
         /// What a finished subagent / background process reported, by the id of its timeline note.
         var backgroundResults: [String: String] = [:]
+        /// Message ids of local slash output rows from extension commands (quick/plugin commands) whose prose draws as Markdown.
+        var extensionSlashIds: Set<String> = []
         /// [botdm] The bots a `message_agent` call can name (`DeliveryRoster.seats`).
         var bots: [DeliveryMessages.Seat] = []
         /// [transcript] An edit tool's diff, by its call id (`ChatToolDetails.inlineDiff`; §12, n20 F10): the files
@@ -567,9 +570,11 @@ nonisolated enum ChatRowBuilder {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             // MENUS (spec 1x §8.4): slash output rows draw as their own kind.
             if SlashOutputRow.isSlashRow(m), let slash = SlashOutputRow.parse(text) {
-                rows.append(ChatRow(id: "\(m.id)|slash", messageId: m.id, scope: input.scope, fingerprint: RowHash.of(text),
-                                    kind: .slashOutput(command: slash.command, output: slash.output), gapAbove: ChatMetrics.turnGap,
-                                    variant: 0))
+                let markdown = input.extensionSlashIds.contains(m.id)
+                rows.append(ChatRow(id: "\(m.id)|slash", messageId: m.id, scope: input.scope,
+                                    fingerprint: RowHash.of(markdown ? "md|" + text : text),
+                                    kind: .slashOutput(command: slash.command, output: slash.output, markdown: markdown),
+                                    gapAbove: ChatMetrics.turnGap, variant: 0))
                 return
             }
             // /btw and /bg results (SideTasks.swift): one line that opens on the answer, as a finished subagent's, its

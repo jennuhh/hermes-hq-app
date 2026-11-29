@@ -126,6 +126,52 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         // with the text (at Large, 28 pt, the same as the web); a marker wider than this widens its own list.
         listIndent = min((1.625 * body.pointSize).rounded(), (30 * body.pointSize / 17).rounded())
     }
+
+    /// Footnote-scaled copy for Markdown inside an extension slash command's output row (spec 1x §8.4): prose, bold,
+    /// italic, inline code, headings and lists stay at the row's Footnote size instead of jumping to bubble body size.
+    func forSlashMarkdown() -> ChatStyle {
+        let base = notice
+        func w(_ weight: UIFont.Weight) -> UIFont.Weight { HQFont.drawn(weight, bold: bold) }
+        func withTraits(_ f: UIFont, _ t: UIFontDescriptor.SymbolicTraits) -> UIFont {
+            guard let d = f.fontDescriptor.withSymbolicTraits(f.fontDescriptor.symbolicTraits.union(t)) else { return f }
+            return UIFont(descriptor: d, size: f.pointSize)
+        }
+        let boldFont = bold ? HQFont.face(ofSize: base.pointSize, weight: .heavy) : withTraits(base, .traitBold)
+        let italicFont = withTraits(base, .traitItalic)
+        let boldItalicFont = withTraits(boldFont, .traitItalic)
+        let lineHeight = (base.pointSize * (DeviceWord.isMac ? 1.4 : 1.35)).rounded(.up)
+        let monoInline = HQFont.monoFace(ofSize: (base.pointSize * 0.92).rounded(), weight: w(.regular))
+        let headingFonts = [1.15, 1.08, 1.0].map { HQFont.face(ofSize: (base.pointSize * $0).rounded(), weight: w(.semibold)) }
+        let gap = (7 * base.pointSize / 13).rounded()
+        let indent = min((1.5 * base.pointSize).rounded(), (24 * base.pointSize / 13).rounded())
+        return ChatStyle(category: category, isAccessibilitySize: isAccessibilitySize, bold: bold,
+                         body: base, chromeBody: chromeBody, bodyBold: boldFont, bodyItalic: italicFont,
+                         bodyBoldItalic: boldItalicFont, bodyLineHeight: lineHeight, stoppedLine: stoppedLine,
+                         inlineCode: monoInline, code: code, codeLineHeight: codeLineHeight, codeLabel: codeLabel,
+                         table: table, tableBold: tableBold, tableLineHeight: tableLineHeight, headings: headingFonts,
+                         time: time, timeBold: timeBold, timeLineHeight: timeLineHeight, day: day, tool: tool,
+                         toolMeta: toolMeta, notice: notice, caption: caption, errorTitle: errorTitle,
+                         errorBody: errorBody, paragraphGap: gap, listIndent: indent, toolGlyph: toolGlyph,
+                         toolChevron: toolChevron)
+    }
+
+    private init(category: UIContentSizeCategory, isAccessibilitySize: Bool, bold: Bool, body: UIFont, chromeBody: CGFloat,
+                 bodyBold: UIFont, bodyItalic: UIFont, bodyBoldItalic: UIFont, bodyLineHeight: CGFloat, stoppedLine: UIFont,
+                 inlineCode: UIFont, code: UIFont, codeLineHeight: CGFloat, codeLabel: UIFont, table: UIFont,
+                 tableBold: UIFont, tableLineHeight: CGFloat, headings: [UIFont], time: UIFont, timeBold: UIFont,
+                 timeLineHeight: CGFloat, day: UIFont, tool: UIFont, toolMeta: UIFont, notice: UIFont, caption: UIFont,
+                 errorTitle: UIFont, errorBody: UIFont, paragraphGap: CGFloat, listIndent: CGFloat, toolGlyph: CGFloat,
+                 toolChevron: CGFloat) {
+        self.category = category; self.isAccessibilitySize = isAccessibilitySize; self.bold = bold
+        self.body = body; self.chromeBody = chromeBody; self.bodyBold = bodyBold; self.bodyItalic = bodyItalic
+        self.bodyBoldItalic = bodyBoldItalic; self.bodyLineHeight = bodyLineHeight; self.stoppedLine = stoppedLine
+        self.inlineCode = inlineCode; self.code = code; self.codeLineHeight = codeLineHeight; self.codeLabel = codeLabel
+        self.table = table; self.tableBold = tableBold; self.tableLineHeight = tableLineHeight; self.headings = headings
+        self.time = time; self.timeBold = timeBold; self.timeLineHeight = timeLineHeight; self.day = day
+        self.tool = tool; self.toolMeta = toolMeta; self.notice = notice; self.caption = caption
+        self.errorTitle = errorTitle; self.errorBody = errorBody; self.paragraphGap = paragraphGap
+        self.listIndent = listIndent; self.toolGlyph = toolGlyph; self.toolChevron = toolChevron
+    }
 }
 
 /// Process-wide cache of styles per Dynamic Type size (thread-safe).

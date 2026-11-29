@@ -408,6 +408,37 @@ struct MenusSlashTests {
         #expect(userBubbles(f).isEmpty)
     }
 
+    @Test func extensionSlashMarksMessageMetaAndReplacesRunningPlaceholder() async {
+        let f = MenusFixtureChat()
+        f.session.menus.runningPlaceholderAfter = .milliseconds(25)
+        f.script.on("session.status") { _, _ in ["output": "Session · idle"] }
+        f.script.on("slash.exec") { p, _ in
+            if (p["command"]?.string ?? "") == "prices" {
+                try await Task.sleep(for: .milliseconds(70))
+                return ["output": "- **Item A** · $10"]
+            }
+            return ["output": "ok"]
+        }
+        await f.session.performSlash("/status", recordInput: true)
+        let slashTask = Task { await f.session.performSlash("/prices", recordInput: true) }
+        #expect(await waitUntil(timeout: .seconds(2)) {
+            f.session.messages.contains { SlashOutputRow.isSlashRow($0) && $0.plainText == "slash:/prices\nRunning…" }
+        })
+        let runningRow = try? #require(f.session.messages.first { $0.plainText == "slash:/prices\nRunning…" })
+        #expect(runningRow != nil)
+        if let runningRow {
+            #expect(f.session.meta(for: runningRow.id)?.isExtensionSlash != true, "Running… placeholder stays plain")
+        }
+        await slashTask.value
+        let slashMessages = f.session.messages.filter { SlashOutputRow.isSlashRow($0) }
+        #expect(slashMessages.count == 2)
+        #expect(f.session.meta(for: slashMessages[0].id)?.isExtensionSlash != true, "built-in /status stays monospaced")
+        #expect(f.session.meta(for: slashMessages[1].id)?.isExtensionSlash == true, "extension /prices sets isExtensionSlash")
+        if let runningRow {
+            #expect(slashMessages[1].id == runningRow.id, "Running… row replaced in place")
+        }
+    }
+
     @Test func execOutputsAndErrors() async {
         let f = MenusFixtureChat()
         f.script.on("slash.exec") { p, _ in

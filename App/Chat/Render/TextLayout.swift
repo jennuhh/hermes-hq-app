@@ -837,8 +837,8 @@ nonisolated enum TextLayout {
             let tapW = max(44, textW + 24)
             let tap = CGRect(x: width - ChatMetrics.sideInset - tapW, y: gap, width: tapW, height: rowH)
             return RowLayout(height: ceil(gap + rowH), content: .line(LineLayout(text: tk, frame: frame, tapFrame: state.actionable ? tap : nil)))
-        case .slashOutput(let command, let output):
-            return slashOutput(command: command, output: output, gap: gap, width: width, style: style)   // MENUS (spec 1x §8.4)
+        case .slashOutput(let command, let output, let markdown):
+            return slashOutput(command: command, output: output, gap: gap, width: width, style: style, markdown: markdown)   // MENUS (spec 1x §8.4)
         case .actions:
             return RowLayout(height: gap + 44,
                              content: .actions(ActionsLayout(copyFrame: CGRect(x: ChatMetrics.sideInset - 10, y: gap, width: 44, height: 44))))

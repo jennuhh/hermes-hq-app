@@ -192,11 +192,13 @@ extension LiveChatSession: ChatSlashRunning {
         default:
             break
         }
+        let isExtension = SlashCatalog.isExtension("/\(name)", catalog: catalog)
         let compress = spec?.surface == .action("compress")
         if compress { menus.compressing = true }
         defer { if compress { menus.compressing = false } }
         let out = SlashOutput(session: self, command: shown, placeholderAfter: menus.runningPlaceholderAfter,
-                              running: compress ? SlashResults.compressing(topic: arg) : SlashOutput.running)
+                              running: compress ? SlashResults.compressing(topic: arg) : SlashOutput.running,
+                              isExtension: isExtension)
         out.logLabel = label
         // Every path from here talks to the chat's live session: resume it first (spec 1x §8.1).
         if runtimeSessionId == nil {

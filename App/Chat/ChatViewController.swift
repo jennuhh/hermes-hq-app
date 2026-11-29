@@ -655,6 +655,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                 input.backgroundResults[m.id] = shown
             }
         }
+        if let slashSource = session as? ChatSlashMetaSource {
+            for m in messages where SlashOutputRow.isSlashRow(m) && slashSource.isExtensionSlash(m.id) {
+                input.extensionSlashIds.insert(m.id)
+            }
+        }
         if let room = session as? ChatRoomSurface {                                            // [groups]
             input.room = RoomRowsInput(typing: room.typing, undelivered: room.undelivered, retrying: room.retrying)
         }

@@ -74,6 +74,8 @@ nonisolated struct MessageMeta: Hashable, Sendable {
     var tools: [String: ToolDetail] = [:]
     /// [attachments] Photos and files the message shows (docs/spec/1x-attachments.md §7.2).
     var attachments: [MessageAttachment] = []
+    /// Local slash output from an extension command (quick command or plugin command) whose prose renders as Markdown.
+    var isExtensionSlash = false
 
     var isDefault: Bool { self == MessageMeta() }
 }

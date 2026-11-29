@@ -114,6 +114,10 @@ nonisolated struct MarkdownTheme: @unchecked Sendable, Hashable {
     static let bot = MarkdownTheme(text: ChatPalette.label, secondary: ChatPalette.label2, marker: ChatPalette.label2,
                                    link: ChatPalette.tintText, underlineLinks: false,
                                    inlineCodeFill: ChatPalette.inlineCodeFill, variant: 0)
+    /// Extension slash command output (spec 1x §8.4): secondary ink matching built-in slash rows, tint links.
+    static let slash = MarkdownTheme(text: ChatPalette.label2, secondary: ChatPalette.label2, marker: ChatPalette.label2,
+                                     link: ChatPalette.tintText, underlineLinks: false,
+                                     inlineCodeFill: ChatPalette.inlineCodeFill, variant: 2)
     /// [theme review M2] Your bubble's quotes, table headers and list markers: its time colour, moved toward your text's
     /// ink until it reads at 4.5:1 on the bubble (the Desktop Look's 54 % time colour left quotes at 2 to 3:1).
     static let meSecondary = UIColor { @Sendable traits in

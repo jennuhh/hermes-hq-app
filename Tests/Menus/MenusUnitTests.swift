@@ -587,11 +587,12 @@ struct MenusSlashRowTests {
             ChatMessage(id: "local-slash-3", role: .system, parts: [.text("empty slash command")], timestamp: Date(), rowId: nil),
         ]
         let rows = ChatRowBuilder.build(ChatRowBuilder.Input(messages: messages, isRunning: false, botName: "Hermes", expanded: []))
-        let slash = rows.compactMap { row -> (String, String)? in
-            if case .slashOutput(let c, let o) = row.kind { return (c, o) } else { return nil }
+        let slash = rows.compactMap { row -> (String, String, Bool)? in
+            if case .slashOutput(let c, let o, let md) = row.kind { return (c, o, md) } else { return nil }
         }
         #expect(slash.map(\.0) == ["/status", "/usage"])
         #expect(slash.map(\.1) == ["Session · idle", "line one\nline two"])
+        #expect(slash.map(\.2) == [false, false])
         #expect(rows.contains { if case .notice("empty slash command") = $0.kind { true } else { false } })
         // No Copy action row under a reply that a slash row follows; heights are exact layouts.
         let style = ChatStyleCache.shared.style(for: .large)
@@ -607,6 +608,90 @@ struct MenusSlashRowTests {
         let commandFont = text.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
         let bodyFont = text.attribute(.font, at: text.length - 1, effectiveRange: nil) as? UIFont
         #expect(bodyFont != nil && bodyFont == commandFont, "the output is set in the command's monospaced face")
+    }
+
+    @Test func extensionMarkdownAndFallbacks() {
+        let style = ChatStyleCache.shared.style(for: .large)
+        let sample = """
+        Prices today: 2 offers
+        - **Item A** · $10 · in stock
+          https://example.com/a
+        - **Item B** · $12 · [details](https://example.com/b)
+        """
+        // Built-in stays monospaced with literal asterisks.
+        let builtin = TextLayout.slashOutput(command: "/usage", output: sample, gap: 6, width: 402, style: style, markdown: false)
+        guard case .line(let builtinLine) = builtin.content else { Issue.record("a line layout"); return }
+        let builtinText = builtinLine.text.text
+        #expect(builtinText.string.contains("**Item A**"))
+        let builtinCmdFont = builtinText.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
+        let builtinBodyFont = builtinText.attribute(.font, at: builtinText.length - 1, effectiveRange: nil) as? UIFont
+        #expect(builtinCmdFont != nil && builtinBodyFont == builtinCmdFont)
+
+        // Extension command renders Markdown prose and lists at Footnote size, keeping the centred <= 85 % layout.
+        let ext = TextLayout.slashOutput(command: "/prices", output: sample, gap: 6, width: 402, style: style, markdown: true)
+        guard case .line(let extLine) = ext.content else { Issue.record("a line layout"); return }
+        #expect(abs(extLine.frame.midX - 201) < 1, "centred")
+        #expect(extLine.frame.width <= (402 - 32) * 0.85 + 0.5, "at most 85 % of the content width")
+        let extText = extLine.text.text
+        #expect(extText.string.hasPrefix("/prices\n"))
+        #expect(!extText.string.contains("**"))
+        #expect(extText.string.contains("•\t"))
+        let extCmdFont = extText.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
+        #expect(extCmdFont == builtinCmdFont, "command stays monospaced Footnote")
+        let itemARange = (extText.string as NSString).range(of: "Item A")
+        #expect(itemARange.location != NSNotFound)
+        let itemAFont = extText.attribute(.font, at: itemARange.location, effectiveRange: nil) as? UIFont
+        #expect(itemAFont?.fontDescriptor.symbolicTraits.contains(.traitBold) == true, "**Item A** renders bold")
+        var links: [String] = []
+        extText.enumerateAttribute(.chatLink, in: NSRange(location: 0, length: extText.length)) { value, _, _ in
+            if let url = value as? URL { links.append(url.absoluteString) }
+        }
+        #expect(links == ["https://example.com/a", "https://example.com/b"])
+
+        // Single-line extension Markdown also renders bold under the command line.
+        let single = TextLayout.slashOutput(command: "/prices", output: "**2 offers** today", gap: 6, width: 402, style: style, markdown: true)
+        guard case .line(let singleLine) = single.content else { Issue.record("a line layout"); return }
+        #expect(!singleLine.text.text.string.contains("**"))
+        let twoRange = (singleLine.text.text.string as NSString).range(of: "2 offers")
+        let twoFont = singleLine.text.text.attribute(.font, at: twoRange.location, effectiveRange: nil) as? UIFont
+        #expect(twoFont?.fontDescriptor.symbolicTraits.contains(.traitBold) == true)
+
+        // GFM table falls back to monospaced text.
+        let table = "| Item | Price |\n|---|---|\n| **A** | $10 |"
+        let tableRow = TextLayout.slashOutput(command: "/prices", output: table, gap: 6, width: 402, style: style, markdown: true)
+        guard case .line(let tableLine) = tableRow.content else { Issue.record("a line layout"); return }
+        let tableText = tableLine.text.text
+        #expect(tableText.string.contains("| **A** | $10 |"))
+        let tableCmdFont = tableText.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
+        let tableBodyFont = tableText.attribute(.font, at: tableText.length - 1, effectiveRange: nil) as? UIFont
+        #expect(tableCmdFont != nil && tableBodyFont == tableCmdFont)
+
+        // Fenced code block falls back to monospaced text.
+        let code = "Summary:\n```\nlet x = 1\n```"
+        let codeRow = TextLayout.slashOutput(command: "/prices", output: code, gap: 6, width: 402, style: style, markdown: true)
+        guard case .line(let codeLine) = codeRow.content else { Issue.record("a line layout"); return }
+        let codeText = codeLine.text.text
+        #expect(codeText.string.contains("```"))
+        let codeCmdFont = codeText.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
+        let codeBodyFont = codeText.attribute(.font, at: codeText.length - 1, effectiveRange: nil) as? UIFont
+        #expect(codeCmdFont != nil && codeBodyFont == codeCmdFont)
+    }
+
+    @Test func builderCarriesExtensionSlashFlagAndFingerprint() {
+        let messages = [
+            ChatMessage(id: "local-slash-1", role: .system, parts: [.text("slash:/status\n**ok**")], timestamp: Date(), rowId: nil),
+            ChatMessage(id: "local-slash-2", role: .system, parts: [.text("slash:/prices\n- **Item A**")], timestamp: Date(), rowId: nil),
+        ]
+        var input = ChatRowBuilder.Input(messages: messages, isRunning: false, botName: "Hermes", expanded: [])
+        let plainRows = ChatRowBuilder.build(input)
+        input.extensionSlashIds = ["local-slash-2"]
+        let markedRows = ChatRowBuilder.build(input)
+        let slash = markedRows.compactMap { row -> (String, Bool)? in
+            if case .slashOutput(let c, _, let md) = row.kind { return (c, md) } else { return nil }
+        }
+        #expect(slash.map(\.0) == ["/status", "/prices"])
+        #expect(slash.map(\.1) == [false, true])
+        #expect(plainRows.last?.fingerprint != markedRows.last?.fingerprint, "flipping extension markdown invalidates row cache")
     }
 }
 

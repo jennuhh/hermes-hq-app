@@ -349,6 +349,8 @@ extension LiveChatSession: ChatSessionActions {
 final class SlashOutput {
     private weak var session: LiveChatSession?
     let command: String?
+    /// Whether this command is an extension (quick/plugin command) whose prose output draws as Markdown.
+    let isExtension: Bool
     private(set) var rowId: String?
     private var placeholder: Task<Void, Never>?
     private var finished = false
@@ -358,9 +360,11 @@ final class SlashOutput {
     private let began = ContinuousClock.now
 
     /// `running`: the placeholder's words ("Compressing context…" for /compress).
-    init(session: LiveChatSession, command: String?, placeholderAfter: Duration?, running: String = SlashOutput.running) {
+    init(session: LiveChatSession, command: String?, placeholderAfter: Duration?, running: String = SlashOutput.running,
+         isExtension: Bool = false) {
         self.session = session
         self.command = command
+        self.isExtension = isExtension
         if let placeholderAfter {
             placeholder = Task { [weak self] in
                 try? await Task.sleep(for: placeholderAfter)
@@ -377,9 +381,9 @@ final class SlashOutput {
         AppLog.trace("chat", "slash \(logLabel) finished: \(outcome), \(output.count) chars, \(AppLog.ms(since: began)) ms\(session == nil ? " (chat gone)" : "")")
         guard let session else { return }
         if let rowId, !finished {
-            session.updateSlashRow(rowId, command: command, output: output)
+            session.updateSlashRow(rowId, command: command, output: output, isExtension: isExtension)
         } else {
-            rowId = session.appendSlashRow(command: command, output: output)
+            rowId = session.appendSlashRow(command: command, output: output, isExtension: isExtension)
         }
         finished = true
     }
@@ -395,21 +399,35 @@ final class SlashOutput {
 
 extension LiveChatSession {
     @discardableResult
-    func appendSlashRow(command: String?, output: String) -> String {
+    func appendSlashRow(command: String?, output: String, isExtension: Bool = false) -> String {
         menus.slashCounter += 1
         let id = "\(SlashOutputRow.idPrefix)\(menus.slashCounter)"
+        if isExtension {
+            var meta = metaById[id] ?? MessageMeta()
+            meta.isExtensionSlash = true
+            metaById[id] = meta
+        }
         appendMessage(ChatMessage(id: id, role: .system, parts: [.text(SlashOutputRow.text(command: command, output: output))],
                                   timestamp: Date(), rowId: nil))
         scheduleFlush()
         return id
     }
 
-    func updateSlashRow(_ id: String, command: String?, output: String) {
+    func updateSlashRow(_ id: String, command: String?, output: String, isExtension: Bool = false) {
+        if isExtension {
+            var meta = metaById[id] ?? MessageMeta()
+            meta.isExtensionSlash = true
+            metaById[id] = meta
+        } else if var meta = metaById[id], meta.isExtensionSlash {
+            meta.isExtensionSlash = false
+            metaById[id] = meta.isDefault ? nil : meta
+        }
         updateMessage(id) { m in m.parts = [.text(SlashOutputRow.text(command: command, output: output))] }
         scheduleFlush()
     }
 
     func removeSlashRow(_ id: String) {
+        metaById[id] = nil
         removeMessage(id)
         scheduleFlush()
     }
