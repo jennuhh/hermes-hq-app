@@ -376,7 +376,8 @@ Sort (`V/store/sidebar-sort.ts`), ties always broken by recency (newest first), 
   `session.create` (`ProjectNewChat.createParams`); with nothing chosen the call is what it was.
 - **DECISION (2026-11-21, owner): a project has an icon and a colour** [project-look]. Look › Icon (one emoji) and
   Color (the chat colours' swatches, `SessionColors`; None clears) (`projectLooks`, `ProjectLook`). Drawn on its pill
-  (`ProjectPillMark`: in the folder's place, the project's state as a small badge on its corner), before its name on
+  (`ProjectPillMark`: in the folder's place, with Needs You / Ready as a corner dot and Working as a concentric
+  spinning ring orbiting the icon, custom or default folder), before its name on
   its page (`ProjectPageHeader`) and in the folder's place on its row or card (`ProjectCardHeader`). An emoji with a
   colour stands on a disc of it; a colour alone fills the folder. An archived project's pill keeps its box.
 - **DECISION (2026-11-21, owner): a coding project's rows can show their branch** [project-branch-rows]. Look › Show

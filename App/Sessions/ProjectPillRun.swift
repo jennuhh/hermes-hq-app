@@ -113,8 +113,9 @@ struct ProjectPillRun: View {
         let spoken = [project.label + " project", project.state.spoken, project.archived ? "Archived" : nil]
             .compactMap { $0 }.joined(separator: ", ")
         let archive = project.archived ? "Unarchive Project" : "Archive Project"
+        let lead = ProjectPillMark.pillLead(state: project.state, archived: project.archived)
         SessionPill(caption: project.label, name: spoken, picked: picked,
-                    identifier: "sessions.chip.project.\(index)", hasFace: true, lead: 12, lifted: lifted) {
+                    identifier: "sessions.chip.project.\(index)", hasFace: true, lead: lead, lifted: lifted) {
             if Date() >= noTapUntil { model.onPickProject(picked ? nil : project.key) }
         } face: {
             ProjectPillMark(state: project.state, archived: project.archived, picked: picked,

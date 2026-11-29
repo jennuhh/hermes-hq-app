@@ -768,48 +768,237 @@ struct StatusChipMark: View {
 }
 
 /// [project-pills] A project pill's mark: what its chats are doing. Needs You an orange dot, Ready the tint's dot,
-/// Working the still quarter ring (the rail draws no motion), quiet a folder; archived an archive box.
+/// Working a concentric spinning ring orbiting the project's icon (custom or default folder), quiet a folder; archived
+/// an archive box.
 struct ProjectPillMark: View {
     var state: SessionProjectState
     var archived: Bool
     var picked: Bool
-    /// [project-look] The project's own emoji and colour: they stand where the folder did, and a project that needs the
-    /// owner, has a new reply or is at work keeps that state's mark as a small badge on its corner.
+    /// [project-look] The project's own emoji, symbol and colour: they stand where the folder did; Needs You and Ready
+    /// show a small dot on its corner, while Working frames the icon inside a concentric spinning ring.
     var look = ProjectLook()
 
+    /// Whether this pill draws the orbiting working ring around its icon.
+    nonisolated static func showsOrbitRing(state: SessionProjectState, archived: Bool) -> Bool {
+        !archived && state == .working
+    }
+
+    /// Concentric diameter of the orbiting ring inside `SessionPill.height` (22 pt on iOS's 34 pt capsule, 20 pt on
+    /// Desktop Look's 28 pt box, scaling with UI Scale).
+    static var orbitDiameter: CGFloat {
+        orbitDiameter(desktop: Theme.isDesktop, scale: HQFont.scale)
+    }
+
+    nonisolated static func orbitDiameter(desktop: Bool, scale: CGFloat) -> CGFloat {
+        ((desktop ? 20 : 22) * scale * 2).rounded() / 2
+    }
+
+    static var orbitLineWidth: CGFloat {
+        orbitLineWidth(desktop: Theme.isDesktop)
+    }
+
+    nonisolated static func orbitLineWidth(desktop: Bool) -> CGFloat {
+        desktop ? 1.5 : 1.75
+    }
+
+    /// `ProjectLookMark.size` nested inside the orbiting ring (leaves clean clearance inside the stroke for colored
+    /// folders, plain folders, emojis and SF Symbols alike).
+    static var orbitIconSize: CGFloat {
+        orbitIconSize(desktop: Theme.isDesktop)
+    }
+
+    nonisolated static func orbitIconSize(desktop: Bool) -> CGFloat {
+        desktop ? 10.5 : 12
+    }
+
+    /// Leading inset for a project pill: concentric with the pill's left endcap when the orbiting ring shows
+    /// (`(height - orbitDiameter) / 2`, 6 pt on iOS / 4 pt on Desktop Look) so working adds ~0 pt of pill width.
+    static func pillLead(state: SessionProjectState, archived: Bool) -> CGFloat {
+        pillLead(state: state, archived: archived,
+                 pillHeight: SessionPill<EmptyView>.height, orbitDiameter: orbitDiameter)
+    }
+
+    nonisolated static func pillLead(state: SessionProjectState, archived: Bool,
+                                     pillHeight: CGFloat, orbitDiameter: CGFloat) -> CGFloat {
+        guard showsOrbitRing(state: state, archived: archived) else { return 12 }
+        return max(4, ((pillHeight - orbitDiameter) / 2 * 2).rounded() / 2)
+    }
+
     var body: some View {
-        let ink = picked ? Color.hqOnTint : Color.hqLabel
+        let pickedInk = Theme.pickedPillInk
+        let ink = picked ? pickedInk : Color.hqLabel
         Group {
             if archived {
                 Image(systemName: "archivebox").font(Font.hqSystem(size: HQFont.scaled(13), weight: .medium)).foregroundStyle(ink.opacity(0.7))
+            } else if Self.showsOrbitRing(state: state, archived: archived) {
+                let diameter = Self.orbitDiameter
+                ZStack {
+                    ProjectWorkingRing(diameter: diameter, picked: picked, lineWidth: Self.orbitLineWidth)
+                    ProjectLookMark(look: look, size: Self.orbitIconSize,
+                                    ink: picked ? pickedInk : nil, defaultFilled: picked)
+                }
+                .frame(width: diameter, height: diameter)
             } else if !look.isEmpty {
                 // On a picked pill a colour would fight the tint: the folder takes the pill's ink (an emoji keeps its own).
-                ProjectLookMark(look: look, size: 15, ink: picked ? Color.hqOnTint : nil)
+                ProjectLookMark(look: look, size: 15, ink: picked ? pickedInk : nil)
                     .overlay(alignment: .topTrailing) {
                         Group {
                             switch state {
-                            case .needsYou: Circle().fill(picked ? Color.hqOnTint : Color.hqOrange).frame(width: 7, height: 7)
-                            case .ready: Circle().fill(picked ? Color.hqOnTint : Color.hqTint).frame(width: 7, height: 7)
-                            case .working: StatusChipMark(chip: .working, picked: picked).scaleEffect(0.7)
-                            case .quiet: EmptyView()
+                            case .needsYou: Circle().fill(picked ? pickedInk : Color.hqOrange).frame(width: 7, height: 7)
+                            case .ready: Circle().fill(picked ? pickedInk : Color.hqTint).frame(width: 7, height: 7)
+                            case .working, .quiet: EmptyView()
                             }
                         }
                         .offset(x: 3, y: -3)
                     }
             } else {
                 switch state {
-                case .needsYou: Circle().fill(picked ? Color.hqOnTint : Color.hqOrange).frame(width: 8, height: 8)
-                case .ready: Circle().fill(picked ? Color.hqOnTint : Color.hqTint).frame(width: 8, height: 8)
-                case .working: StatusChipMark(chip: .working, picked: picked)
-                case .quiet:
+                case .needsYou: Circle().fill(picked ? pickedInk : Color.hqOrange).frame(width: 8, height: 8)
+                case .ready: Circle().fill(picked ? pickedInk : Color.hqTint).frame(width: 8, height: 8)
+                case .working, .quiet:
                     Image(systemName: picked ? "folder.fill" : "folder")
                         .font(Font.hqSystem(size: HQFont.scaled(14), weight: .medium))
-                        .foregroundStyle(picked ? Color.hqOnTint : Color.hqLabel2)
+                        .foregroundStyle(picked ? pickedInk : Color.hqLabel2)
                 }
             }
         }
         .frame(minWidth: 14)
         .accessibilityHidden(true)
+    }
+}
+
+/// [project-pills] Concentric spinning ring framing a working project pill's icon: Core Animation rotation at
+/// 60–120 Hz on the render server, restarting cleanly on window attach and foreground return; still under Reduce
+/// Motion so active work stays legible without motion.
+struct ProjectWorkingRing: UIViewRepresentable {
+    var diameter: CGFloat
+    var picked: Bool
+    var lineWidth: CGFloat = ProjectPillMark.orbitLineWidth
+
+    func makeUIView(context: Context) -> ProjectWorkingRingView { ProjectWorkingRingView() }
+
+    func updateUIView(_ view: ProjectWorkingRingView, context: Context) {
+        let _ = Theme.touch()
+        view.picked = picked
+        view.softPaperPicked = Theme.paperPills == .soft
+        view.lineWidth = lineWidth
+        view.paint()
+        view.syncAnimation()
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ProjectWorkingRingView, context: Context) -> CGSize {
+        CGSize(width: diameter, height: diameter)
+    }
+}
+
+final class ProjectWorkingRingView: UIView {
+    static let spinKey = "hq.project-pill-spin"
+    static let lap: CFTimeInterval = 1.05
+    /// ~108° rounded arc (30% of the circle) so the spin reads crisply at 20–22 pt.
+    static let arcSweep: CGFloat = 0.30
+
+    var picked = false { didSet { if picked != oldValue { paint() } } }
+    var softPaperPicked = false { didSet { if softPaperPicked != oldValue { paint() } } }
+    var lineWidth: CGFloat = 1.75 { didSet { if lineWidth != oldValue { setNeedsLayout() } } }
+
+    let trackLayer = CAShapeLayer()
+    let arcLayer = CAShapeLayer()
+    private var observers: [NSObjectProtocol] = []
+    private var lastLayoutKey: (size: CGSize, lineWidth: CGFloat)?
+
+    var isSpinning: Bool { arcLayer.animation(forKey: Self.spinKey) != nil }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+
+        trackLayer.fillColor = nil
+        arcLayer.fillColor = nil
+        arcLayer.lineCap = .round
+        layer.addSublayer(trackLayer)
+        layer.addSublayer(arcLayer)
+
+        let center = NotificationCenter.default
+        for name in [HQAccessibility.didChange, UIApplication.willEnterForegroundNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncAnimation() }
+            })
+        }
+        registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance + [ThemeGenerationTrait.self]) { (self: ProjectWorkingRingView, _) in
+            self.paint()
+        }
+        paint()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    isolated deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        paint()
+        syncAnimation()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let side = min(bounds.width, bounds.height)
+        guard side > 0 else { return }
+        if let key = lastLayoutKey, key.size == bounds.size, key.lineWidth == lineWidth { return }
+        lastLayoutKey = (bounds.size, lineWidth)
+
+        let layerBounds = CGRect(origin: .zero, size: bounds.size)
+        let localCenter = CGPoint(x: layerBounds.midX, y: layerBounds.midY)
+        let position = CGPoint(x: bounds.midX, y: bounds.midY)
+        let radius = max(0, (side - lineWidth) / 2)
+        let start: CGFloat = -.pi / 2
+        let end = start + 2 * .pi * Self.arcSweep
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // Set bounds + position (never .frame) so an active rotation transform is never distorted during relayout.
+        trackLayer.bounds = layerBounds
+        trackLayer.position = position
+        trackLayer.lineWidth = lineWidth
+        trackLayer.path = UIBezierPath(arcCenter: localCenter, radius: radius, startAngle: 0, endAngle: 2 * .pi, clockwise: true).cgPath
+
+        arcLayer.bounds = layerBounds
+        arcLayer.position = position
+        arcLayer.lineWidth = lineWidth
+        arcLayer.path = UIBezierPath(arcCenter: localCenter, radius: radius, startAngle: start, endAngle: end, clockwise: true).cgPath
+        CATransaction.commit()
+    }
+
+    func paint() {
+        let high = traitCollection.accessibilityContrast == .high
+        let base: UIColor = picked ? (softPaperPicked ? HQPalette.label : HQPalette.onTint) : HQPalette.tint
+        let resolved = base.resolvedColor(with: traitCollection)
+        let trackAlpha: CGFloat = picked ? (high ? 0.45 : 0.32) : (high ? 0.36 : 0.22)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        trackLayer.strokeColor = resolved.withAlphaComponent(trackAlpha).cgColor
+        arcLayer.strokeColor = resolved.cgColor
+        CATransaction.commit()
+    }
+
+    func syncAnimation(reduced: Bool = HQMotion.reduced) {
+        guard window != nil, !reduced else {
+            arcLayer.removeAnimation(forKey: Self.spinKey)
+            return
+        }
+        guard arcLayer.animation(forKey: Self.spinKey) == nil else { return }
+        let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+        spin.fromValue = 0
+        spin.toValue = 2 * CGFloat.pi
+        spin.duration = Self.lap
+        spin.repeatCount = .infinity
+        spin.isRemovedOnCompletion = false
+        spin.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        arcLayer.add(spin, forKey: Self.spinKey)
     }
 }
 
