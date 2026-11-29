@@ -342,6 +342,7 @@ nonisolated enum PluginAction: Sendable, Equatable {
 
     var timeout: Duration {
         switch self {
+        case .update: .seconds(180)
         case .install, .installCatalog: .seconds(120)
         default: .seconds(60)
         }

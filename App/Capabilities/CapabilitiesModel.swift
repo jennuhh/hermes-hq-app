@@ -151,7 +151,10 @@ final class CapabilitiesModel {
     /// memory whenever Capabilities/Marketplace is not open.
     static func trimCaches() {
         let models = liveModels.allObjects
-        for model in models { model.trimInactiveProfiles() }
+        for model in models {
+            model.trimInactiveProfiles()
+            model.store?.recentPluginLists.removeAll()
+        }
         if models.isEmpty {
             PluginCatalogStore.shared.trimMemory()
             SkillCatalogStore.shared.trimMemory()

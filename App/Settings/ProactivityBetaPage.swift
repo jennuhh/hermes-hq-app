@@ -556,7 +556,7 @@ struct ProactivityBetaView: View {
             let updating = AddOnUpdate.shared.busy && AddOnUpdate.shared.pluginRun
             Section {
                 Button {
-                    PluginUpdateFlow.shared.run(model: app, only: .init(profile: model.profile, name: ProactivityBeta.pluginName), from: router.presenter)
+                    PluginUpdateFlow.shared.run(model: app, only: .init(profile: model.profile, name: ProactivityBeta.pluginName), preferCached: true, from: router.presenter)
                 } label: {
                     HStack(spacing: 12) {
                         SettingsRowLabel(title: updating ? "Updating Proactivity…" : "Update Available", systemImage: "arrow.down.circle")

@@ -668,21 +668,33 @@ import UserNotifications
             return true
         }
         if !toRead.isEmpty {
-            AppLog.trace("push", "setup: reading \(toRead.count) of \(others.count) bots' add-on lists, one at a time")
-            for id in toRead {
-                guard !Task.isCancelled else { complete = false; break }
-                if !fresh, !PluginUpdateReminder.isAutomatic(account: account.id, defaults: defaults) {
-                    complete = false
-                    break
+            if fresh {
+                AppLog.trace("push", "setup: reading \(toRead.count) of \(others.count) bots' add-on lists, \(PluginUpdateFlow.foregroundListReadWidth) at a time")
+                let result = await PluginUpdateFlow.readListsWithErrors(store: store, profiles: toRead, width: PluginUpdateFlow.foregroundListReadWidth)
+                for id in toRead {
+                    if let list = result.lists[id] {
+                        if !PushPolicy.botHasPlugin(list) { lacking.insert(id) }
+                    } else {
+                        complete = false
+                    }
                 }
-                do {
-                    let list = try await store.plugins(id)
-                    if !PushPolicy.botHasPlugin(list) { lacking.insert(id) }
-                } catch {
-                    complete = false
-                    if !fresh, QueryRetry.timedOut(error) {
-                        AppLog.note("push", "setup: stopping launch add-on list read after timeout")
+            } else {
+                AppLog.trace("push", "setup: reading \(toRead.count) of \(others.count) bots' add-on lists, one at a time")
+                for id in toRead {
+                    guard !Task.isCancelled else { complete = false; break }
+                    if !PluginUpdateReminder.isAutomatic(account: account.id, defaults: defaults) {
+                        complete = false
                         break
+                    }
+                    do {
+                        let list = try await store.plugins(id)
+                        if !PushPolicy.botHasPlugin(list) { lacking.insert(id) }
+                    } catch {
+                        complete = false
+                        if QueryRetry.timedOut(error) {
+                            AppLog.note("push", "setup: stopping launch add-on list read after timeout")
+                            break
+                        }
                     }
                 }
             }

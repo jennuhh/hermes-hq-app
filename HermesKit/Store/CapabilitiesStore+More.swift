@@ -303,22 +303,32 @@ extension CapabilitiesStore {
     func invalidatePluginListFlight(_ profile: String) {
         pluginListGeneration[profile, default: 0] &+= 1
         pluginListFlights[profile] = nil
+        recentPluginLists[profile] = nil
+    }
+
+    /// Returns the most recently read full plugin list for `profile` if it is still within `maxAge` and no mutation
+    /// has invalidated it.
+    func recentPlugins(_ profile: String, maxAge: TimeInterval = PluginUpdateReminder.keep) -> [PluginInfo]? {
+        guard let cached = recentPluginLists[profile] else { return nil }
+        let age = pluginListNow().timeIntervalSince(cached.at)
+        return age >= 0 && age < maxAge ? cached.list : nil
     }
 
     /// Every list read here is kept for the launch's add-on check ([load-cache] PluginListCache).
-    /// Concurrent reads for the same profile join one in-flight RPC; reads across profiles run one at a time
-    /// so a slow backend cannot saturate Hermes's shared RPC pool.
-    func plugins(_ profile: String) async throws -> [PluginInfo] {
+    /// Concurrent reads for the same profile join one in-flight RPC; background reads (`concurrent == false`) run
+    /// one at a time across profiles so a slow backend cannot saturate Hermes's shared RPC pool, while user-initiated
+    /// foreground checks (`concurrent == true`) run without waiting on the background serial tail.
+    func plugins(_ profile: String, concurrent: Bool = false) async throws -> [PluginInfo] {
         try Task.checkCancellation()
         let flight: PluginListFlight
-        if let existing = pluginListFlights[profile] {
+        if let existing = pluginListFlights[profile], !concurrent || existing.concurrent {
             flight = existing
         } else {
             nextPluginListFlightId &+= 1
             let id = nextPluginListFlightId
             let generation = pluginListGeneration[profile, default: 0]
-            let created = PluginListFlight(id: id, generation: generation)
-            let previous = pluginListTail
+            let created = PluginListFlight(id: id, generation: generation, concurrent: concurrent)
+            let previous = concurrent ? nil : pluginListTail
             created.task = Task { @MainActor [weak self] () async throws -> [PluginInfo] in
                 await previous?.value
                 try Task.checkCancellation()
@@ -331,6 +341,7 @@ extension CapabilitiesStore {
                     let list = (value["plugins"]?.array ?? []).compactMap(PluginInfo.read)
                     self.pluginListTimedOutAt = nil
                     if value["plugins"]?.array != nil, self.pluginListGeneration[profile, default: 0] == generation {
+                        self.recentPluginLists[profile] = (self.pluginListNow(), list)
                         self.pluginLists.store(list, account: self.client.account, profile: profile)
                         // [plugin-updates] Every list read says which of the bot's plugins have an update (none to make on a
                         // gateway this phone only reads).
@@ -342,7 +353,9 @@ extension CapabilitiesStore {
                     throw error
                 }
             }
-            pluginListTail = Task { @MainActor in _ = try? await created.task.value }
+            if !concurrent {
+                pluginListTail = Task { @MainActor in _ = try? await created.task.value }
+            }
             pluginListFlights[profile] = created
             flight = created
         }

@@ -348,7 +348,7 @@ final class PluginPageModel {
             Task { @MainActor in _ = await PushSetupOffer.shared.check(model: app, fromSettings: true, confirm: true, from: presenter) }
             return
         }
-        PluginUpdateFlow.shared.run(model: app, only: .init(profile: profile, name: name), from: presenter)
+        PluginUpdateFlow.shared.run(model: app, only: .init(profile: profile, name: name), preferCached: true, from: presenter)
     }
 
     func uninstall() {

@@ -430,4 +430,143 @@ import Testing
         #expect(SettingsRootModel.category(ofRow: "row:plugin-update-checks") == .tools)
         #expect(SettingsRootModel.category(ofRow: "row:check-plugin-updates") == .tools)
     }
+
+    // MARK: Speed and reliability
+
+    @Test func updateActionHasExtendedTimeoutAndRetryableErrorClassification() {
+        #expect(PluginAction.update(name: "web-clipper", accept: false).timeout == .seconds(180))
+        #expect(PluginAction.install(identifier: "a/b", force: false, enable: true, ref: nil).timeout == .seconds(120))
+        #expect(PluginAction.remove(name: "web-clipper").timeout == .seconds(60))
+
+        // Client transport RPCErrors and Hermes update lock contention are retryable.
+        #expect(PluginUpdateFlow.isRetryableUpdateError(RPCError.timedOut("plugins.manage", after: .seconds(180))))
+        #expect(PluginUpdateFlow.isRetryableUpdateError(RPCError.connectionLost("plugins.manage")))
+        #expect(PluginUpdateFlow.isRetryableUpdateError(RPCError.notSent(.socketDead)))
+        #expect(PluginUpdateFlow.isRetryableUpdateError(RPCError(code: 4021, message: "Plugin 'web-clipper' is already being updated by another Hermes process; nothing was changed.", data: nil)))
+
+        // Auth rejections, real refusals, and cancellation are never retried.
+        #expect(!PluginUpdateFlow.isRetryableUpdateError(RPCError.notSent(.sessionEnded)))
+        #expect(!PluginUpdateFlow.isRetryableUpdateError(RPCError(code: 4021, message: "Plugin 'web-clipper' is pinned to abc123", data: nil)))
+        #expect(!PluginUpdateFlow.isRetryableUpdateError(RPCError(code: 4021, message: "The update declares new Python dependencies (tzdata); run `hermes plugins update web-clipper` in a terminal to review them.", data: nil)))
+        #expect(!PluginUpdateFlow.isRetryableUpdateError(CancellationError()))
+    }
+
+    @Test func updateOneRetriesTransientRPCTimeoutsDisconnectsAndLocks() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "plugin-retry-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let client = FakeGatewayClient()
+        let attempts = Mutex(0)
+        client.onCall { method, params in
+            guard method == "plugins.manage", params["action"]?.string == "update" else { return .object(["ok": true]) }
+            let n = attempts.withLock { c -> Int in c += 1; return c }
+            switch n {
+            case 1: throw RPCError.timedOut("plugins.manage", after: .seconds(180))
+            case 2: throw RPCError.connectionLost("plugins.manage")
+            case 3: throw RPCError(code: 4021, message: "Plugin 'web-clipper' is already being updated by another Hermes process; nothing was changed.", data: nil)
+            default: return .object(["ok": true, "unchanged": true])
+            }
+        }
+        let store = CapabilitiesStore(client: client)
+        store.pluginLists = PluginListCache(root: root)
+        let item = PluginUpdateFlow.Item(profile: "default", bot: "Hermes", plugin: Self.plugin("web-clipper"))
+
+        let result = await PluginUpdateFlow.updateOne(item, accept: false, store: store, attempts: 4, retryDelay: .milliseconds(5))
+        #expect(result == .done)
+        #expect(attempts.withLock { $0 } == 4)
+
+        // A real gateway refusal stops on the first try without retrying.
+        let refusalAttempts = Mutex(0)
+        client.onCall { method, _ in
+            guard method == "plugins.manage" else { return .object(["ok": true]) }
+            refusalAttempts.withLock { $0 += 1 }
+            throw RPCError(code: 4021, message: "Plugin 'web-clipper' is pinned to abc123", data: nil)
+        }
+        let refused = await PluginUpdateFlow.updateOne(item, accept: false, store: store, attempts: 4, retryDelay: .milliseconds(5))
+        #expect(refused == .failed("Plugin 'web-clipper' is pinned to abc123"))
+        #expect(refusalAttempts.withLock { $0 } == 1)
+
+        // Python dependencies refusal returns `.computer` immediately without retrying.
+        let depAttempts = Mutex(0)
+        client.onCall { method, _ in
+            guard method == "plugins.manage" else { return .object(["ok": true]) }
+            depAttempts.withLock { $0 += 1 }
+            throw RPCError(code: 4021, message: "The update declares new Python dependencies (tzdata); run `hermes plugins update web-clipper` in a terminal to review them.", data: nil)
+        }
+        let computer = await PluginUpdateFlow.updateOne(item, accept: false, store: store, attempts: 4, retryDelay: .milliseconds(5))
+        #expect(computer == .computer(packages: "tzdata"))
+        #expect(depAttempts.withLock { $0 } == 1)
+    }
+
+    @Test func foregroundListReadsRunConcurrentlyAndReportProgress() async {
+        let root = FileManager.default.temporaryDirectory.appending(path: "plugin-concurrent-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let state = Mutex((out: 0, most: 0))
+        let client = FakeGatewayClient()
+        client.onCall { method, params in
+            guard method == "plugins.manage", params["action"]?.string == "list" else { return .object(["ok": true]) }
+            state.withLock { s in s.out += 1; s.most = max(s.most, s.out) }
+            try? await Task.sleep(for: .milliseconds(40))
+            state.withLock { $0.out -= 1 }
+            return .object(["plugins": .array([.object(["name": "web-clipper", "version": "1.0.0", "status": "enabled",
+                                                        "update_available": true, "catalog_version": "1.1.0"])])])
+        }
+        let store = CapabilitiesStore(client: client)
+        store.pluginLists = PluginListCache(root: root)
+
+        let profiles = ["default", "otto", "herald", "ivy", "wren", "juno"]
+        var ticks: [(Int, Int)] = []
+        let batch = await PluginUpdateFlow.readListsWithErrors(store: store, profiles: profiles, width: PluginUpdateFlow.foregroundListReadWidth) { done, total in
+            ticks.append((done, total))
+        }
+        #expect(batch.lists.count == profiles.count && !batch.unknownMethod)
+        #expect(ticks.count == profiles.count && ticks.last?.0 == profiles.count && ticks.last?.1 == profiles.count)
+        let peak = state.withLock { $0.most }
+        #expect(peak > 1 && peak <= PluginUpdateFlow.foregroundListReadWidth, "foreground checks run up to \(PluginUpdateFlow.foregroundListReadWidth) bots at once")
+    }
+
+    @Test func cachedListsReuseFreshMemoryAndReminderEntriesAndInvalidateOnMutation() async throws {
+        let defaults = try #require(UserDefaults(suiteName: "plugin-cached-\(UUID().uuidString)"))
+        let root = FileManager.default.temporaryDirectory.appending(path: "plugin-cached-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let client = FakeGatewayClient()
+        client.onCall { method, params in
+            guard method == "plugins.manage" else { return .object(["ok": true]) }
+            if params["action"]?.string == "list" {
+                return .object(["plugins": .array([.object(["name": "web-clipper", "version": "1.0.0", "description": "Clip pages",
+                                                            "status": "enabled", "update_available": true, "catalog_version": "1.1.0"])])])
+            }
+            return .object(["ok": true])
+        }
+        let store = CapabilitiesStore(client: client)
+        store.pluginLists = PluginListCache(root: root)
+        let reminder = PluginUpdateReminder(defaults: defaults)
+        let account = client.account.id
+
+        // Read "default" live (populates recentPluginLists), report "otto" fresh in reminder only, leave "ivy" stale.
+        _ = try await store.plugins("default")
+        reminder.report(account: account, profile: "otto", list: [Self.plugin("field-notes", version: "2.0.0", to: "2.1.0")])
+
+        let cached = PluginUpdateFlow.cachedLists(store: store, account: account, profiles: ["default", "otto", "ivy"], target: nil, reminder: reminder)
+        #expect(cached.lists["default"]?.first?.description == "Clip pages", "uses full in-memory list when available")
+        #expect(cached.lists["otto"]?.first?.name == "field-notes" && cached.lists["otto"]?.first?.newVersion == "2.1.0", "falls back to fresh reminder entry")
+        #expect(cached.missing == ["ivy"], "only stale profiles need a live read")
+
+        // A plugin mutation invalidates the in-memory list for that profile.
+        _ = try await store.plugin(.update(name: "web-clipper", accept: false), profile: "default")
+        #expect(store.recentPlugins("default") == nil)
+    }
+
+    @Test func checkingPhaseShowsStepDetailAsLine() {
+        let update = AddOnUpdate.shared
+        update.reset()
+        defer { update.reset() }
+        let app = AppModel()
+        update.beginPlugins(model: app)
+        #expect(update.phase == .checking && update.line == nil)
+        update.detail(.check, "Checking 3 of 12 bots…")
+        #expect(update.line == "Checking 3 of 12 bots…")
+    }
 }

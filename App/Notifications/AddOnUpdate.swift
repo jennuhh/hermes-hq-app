@@ -677,7 +677,8 @@ import UIKit
     /// The line under the headline.
     var line: String? {
         switch phase {
-        case .idle, .checking: return nil
+        case .idle: return nil
+        case .checking: return steps.first(where: { $0.id == .check })?.detail
         case .asking: return why
         case .working: return Self.keepsGoing
         case .ended(let end):

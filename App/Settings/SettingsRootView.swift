@@ -902,7 +902,7 @@ struct SettingsRootView: View {
         if let title = busy ? update.rowLabel : reminder.title, let app = model.services as? AppModel {
             Section {
                 Button {
-                    PluginUpdateFlow.shared.run(model: app, from: router.presenter)
+                    PluginUpdateFlow.shared.run(model: app, preferCached: true, from: router.presenter)
                 } label: {
                     HStack(spacing: 12) {
                         SettingsRowLabel(title: title, systemImage: "puzzlepiece.extension")
