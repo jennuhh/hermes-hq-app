@@ -10,13 +10,12 @@ import UIKit
 enum DesktopFrost {
     /// How much of the page colour lies over the blur: the content reads through, never against the bar's own text.
     nonisolated static let tintAlpha: CGFloat = 0.3
-    /// [Mac glass 2026-11-17] The bars' and bands' own veil. On the Mac it carries the pop-overs' 94 % page veil over
-    /// the frost. On iPhone and iPad it uses a 72 % skin-tinted veil over `.systemThinMaterial` (Crisp Frosted Chrome):
-    /// genuinely translucent so scrolled rows breathe behind the bar, while preserving dark/colored skin hues and AA
-    /// contrast over bold rows or chat bubbles. Selection colours and other `tint` users keep `tintAlpha`.
+    /// [Mac glass 2026-11-17] The top bars' own veil. Airy frosted glass (35 % skin-tinted veil over
+    /// `.systemUltraThinMaterial` on iPhone/iPad; 55 % over `.systemThinMaterial` on Mac) so scrolling content softly
+    /// diffuses behind the bar while preserving the skin's chrome surface and crisp bottom hairline.
     static var barTintAlpha: CGFloat {
         #if targetEnvironment(macCatalyst)
-        return 0.94
+        return 0.55
         #else
         #if DEBUG
         // `-HQDebugBarTintAlpha <0…1>`: the iPhone's and iPad's bar veil for a picture (choosing its value).
@@ -24,7 +23,7 @@ enum DesktopFrost {
             return CGFloat(value)
         }
         #endif
-        return 0.72
+        return 0.35
         #endif
     }
     /// Docked bottom tab bar veil in the Hermes / Desktop Look: slightly denser than the top bar so 10 pt labels and
@@ -43,9 +42,9 @@ enum DesktopFrost {
     /// The blur under the tint (the system's plain blur, light and dark by itself; not glass).
     static func blur() -> UIBlurEffect {
         #if targetEnvironment(macCatalyst)
-        UIBlurEffect(style: .regular)
-        #else
         UIBlurEffect(style: .systemThinMaterial)
+        #else
+        UIBlurEffect(style: .systemUltraThinMaterial)
         #endif
     }
 
@@ -54,15 +53,15 @@ enum DesktopFrost {
         UIColor { @Sendable traits in base.resolvedColor(with: traits).withAlphaComponent(alpha) }
     }
 
-    /// A bar in the look (every state, sheets included): the same frost, no line.
-    static func barAppearance(_ appearance: UINavigationBarAppearance, color: UIColor) {
+    /// A bar in the look (every state, sheets included): frosted chrome surface with optional bottom hairline.
+    static func barAppearance(_ appearance: UINavigationBarAppearance, color: UIColor, hairline: UIColor? = nil) {
         // Opaque's configuration, then made see-through: on iOS 26 the default configuration leaves the background to
         // the scroll edge effect and draws neither the effect nor the colour set here.
         let solid = HQAccessibility.reduceTransparency
         appearance.configureWithOpaqueBackground()
         appearance.backgroundEffect = solid ? nil : blur()
         appearance.backgroundColor = solid ? color : tint(color, alpha: barTintAlpha)
-        appearance.shadowColor = .clear
+        appearance.shadowColor = hairline ?? .clear
     }
 }
 

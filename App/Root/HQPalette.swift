@@ -52,6 +52,12 @@ nonisolated enum HQPalette {
     /// Bottom tab bar active and inactive icon/label colours.
     static let tabSelected = ThemedColor.make(\.tabSelected)
     static let tabIdle = ThemedColor.make(\.tabIdle)
+    /// Hermes / Desktop Look chrome surface shared by top navigation bars and the docked bottom bar:
+    /// lifted `elevated` in dark mode, distinct `sidebar` tone in light mode.
+    static let barSurface = UIColor { @Sendable traits in
+        let dark = traits.userInterfaceStyle == .dark
+        return (dark ? ChatPalette.elevated : ChatPalette.sidebar).resolvedColor(with: traits)
+    }
     static let separator = ThemedColor.make(\.separator)
     #if targetEnvironment(macCatalyst)
     /// [mac] Stress test 2026-10-28 #26: the lines between the sidebar, the list and the chat. The Desktop Look's
@@ -211,10 +217,14 @@ enum ListBarAppearance {
                     bar.shadowColor = .clear
                 }
             } else {
-                for bar in [rest, scrolled] { DesktopFrost.barAppearance(bar, color: grouped ? HQPalette.groupedPage : HQPalette.page) }
+                for bar in [rest, scrolled] {
+                    DesktopFrost.barAppearance(bar, color: HQPalette.barSurface, hairline: ChatPalette.strokeSecondary)
+                }
             }
             #else
-            for bar in [rest, scrolled] { DesktopFrost.barAppearance(bar, color: grouped ? HQPalette.groupedPage : HQPalette.page) }
+            for bar in [rest, scrolled] {
+                DesktopFrost.barAppearance(bar, color: HQPalette.barSurface, hairline: ChatPalette.strokeSecondary)
+            }
             #endif
             // [mac] Stress test 2026-10-28 #57: the right pane's bars are the look's frost (`ThemeChrome.apply`) and the
             // list's were solid, so the two pane headers never matched. Owner 2026-11-01: the phone's tabs too, so a
@@ -408,7 +418,7 @@ private final class EdgeHostScrollView: UIScrollView {
     /// Look the system's hard edge ended at the bar's foot whatever its reach said, leaving Sessions' chips and Tasks'
     /// pills over sharp rows. In the look the band is ours, as the Mac chat's `barBlur`: a frost from the top down the
     /// whole header (the bar and the strip under it), cut off straight with a hairline, once rows are under it.
-    private let desktopBand = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
+    private let desktopBand = UIVisualEffectView(effect: DesktopFrost.blur())
     /// [tinted-top-band] Owner 2026-11-22 (a recording of Sessions on a dark skin): the band came in as a neutral grey
     /// (#2B2D2F over a #13151B page), a block of another colour. It carries the look's bar veil over the frost, as the
     /// chat's band does (`DesktopFrost.barTintAlpha`), so it reads as the page frosted.
@@ -433,12 +443,12 @@ private final class EdgeHostScrollView: UIScrollView {
         let solid = HQAccessibility.reduceTransparency
         if solid {
             if desktopBand.effect != nil { desktopBand.effect = nil }
-            desktopVeil.backgroundColor = pageColour
+            desktopVeil.backgroundColor = HQPalette.barSurface
         } else {
-            if desktopBand.effect == nil { desktopBand.effect = UIBlurEffect(style: .systemThinMaterial) }
-            desktopVeil.backgroundColor = DesktopFrost.tint(pageColour, alpha: DesktopFrost.barTintAlpha)
+            if desktopBand.effect == nil { desktopBand.effect = DesktopFrost.blur() }
+            desktopVeil.backgroundColor = DesktopFrost.tint(HQPalette.barSurface, alpha: DesktopFrost.barTintAlpha)
         }
-        desktopLine.backgroundColor = DesktopFrost.whisperLine
+        desktopLine.backgroundColor = ChatPalette.strokeSecondary
     }
     #endif
 
@@ -539,13 +549,12 @@ private final class EdgeHostScrollView: UIScrollView {
             desktopLine.frame = CGRect(x: 0, y: bandFrame.height - line, width: bandFrame.width, height: line)
             CATransaction.commit()
         }
-        desktopLine.backgroundColor = DesktopFrost.whisperLine
-        // A fast swipe can put a row under the filters on the first frame. Fade only the hairline:
-        // fading the frost and its page tint let the moving row's letters show through until they caught up.
-        let hideBand = !desktop || scrolledUnder <= 0
+        desktopLine.backgroundColor = ChatPalette.strokeSecondary
+        // Keep the top bar's frosted chrome surface and bottom hairline visible at rest as well as while scrolling
+        // so the top navigation bar mirrors the docked bottom bar instead of blending into the page.
+        let hideBand = !desktop
         if desktopBand.isHidden != hideBand {
             desktopBand.isHidden = hideBand
-            if !hideBand, window != nil { desktopLine.hqFadeIn(HQMotion.fade) }
         }
         #endif
         if topEdgeEffect.isHidden != hidden { topEdgeEffect.isHidden = hidden }

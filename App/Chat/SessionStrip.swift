@@ -892,7 +892,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         if tabs {
             macDesktopFrost.isHidden = !desktop
             macDesktopFrost.effectView.isHidden = solid
-            macDesktopFrost.color = ChatPalette.page
+            macDesktopFrost.color = HQPalette.barSurface
             macDesktopFrost.tintAlpha = solid ? 1 : DesktopFrost.barTintAlpha
             macIOSBand.isHidden = desktop
             macIOSBand.effect = solid ? nil : UIBlurEffect(style: .systemUltraThinMaterial)

@@ -52,14 +52,16 @@ nonisolated enum DesktopRows {
 @MainActor enum DesktopLayout {
     static var on: Bool { Theme.isDesktop }
 
-    /// A list row's background in the look: nothing at rest; pressed or selected, one flat rounded box inset in the
-    /// row (its ⋯ included), in the desktop's active-row fill. No iOS full-bleed grey.
-    static func rowBackground(_ state: UICellConfigurationState) -> UIBackgroundConfiguration {
+    /// A list row's background in the look: clear on plain lists, `ChatPalette.editor` on boxed grouped panes so panes
+    /// visibly separate from the page background; pressed or selected, one flat rounded box inset in the row.
+    static func rowBackground(_ state: UICellConfigurationState, filled: Bool = false) -> UIBackgroundConfiguration {
         var background = UIBackgroundConfiguration.clear()
         if state.isHighlighted || state.isSelected {
             background.backgroundColor = HQPalette.cellPressed
             background.backgroundInsets = DesktopRows.pressInset
             background.cornerRadius = DesktopRows.radius
+        } else if filled {
+            background.backgroundColor = ChatPalette.editor
         }
         return background
     }

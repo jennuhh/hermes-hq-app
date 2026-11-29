@@ -82,9 +82,9 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
         #endif
         let cell = UICollectionView.CellRegistration<RowCell, String> { [weak self] cell, _, id in
             guard let row = self?.row(id) else { return }
-            // [desktoplook2] flat rows in an outlined box, the press as the desktop's inset box
+            // [desktoplook2] filled panes inside an outlined box, the press as the desktop's inset box
             if Theme.isDesktop {
-                cell.configurationUpdateHandler = { cell, state in cell.backgroundConfiguration = DesktopLayout.rowBackground(state) }
+                cell.configurationUpdateHandler = { cell, state in cell.backgroundConfiguration = DesktopLayout.rowBackground(state, filled: true) }
             } else if cell.configurationUpdateHandler != nil {
                 cell.configurationUpdateHandler = nil
                 cell.backgroundConfiguration = cell.defaultBackgroundConfiguration()

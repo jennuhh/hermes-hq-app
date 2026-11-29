@@ -36,15 +36,11 @@ private func appearances(_ bar: UINavigationBar) -> [UINavigationBarAppearance?]
             navigation.navigationBar.setNeedsLayout()
             navigation.navigationBar.layoutIfNeeded()
             let bar = navigation.navigationBar
-            for appearance in [bar.standardAppearance, bar.compactAppearance] {
-                // Neither a background nor a scroll edge effect behind the title: text runs under it.
-                #expect(isFrosted(appearance), "a bar in the look is frosted once content runs under it")
-            }
-            // [desktop-top-bar] Owner 2026-11-05 (Messaging): a pushed page's bar at rest is clear, the page itself; the
-            // frost there drew a lighter band with the first card against it. (A sheet's stays opaque: ThemeChromeSheetTests.)
-            for appearance in [bar.scrollEdgeAppearance, bar.compactScrollEdgeAppearance] {
-                let color = appearance?.backgroundColor?.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
-                #expect(appearance?.backgroundEffect == nil && (color?.cgColor.alpha ?? 0) == 0, "clear at rest")
+            for appearance in appearances(bar) {
+                // Every state (at rest and scrolled) keeps the frosted chrome bar surface + bottom hairline so the top
+                // bar mirrors the docked bottom bar instead of blending into the page.
+                #expect(isFrosted(appearance), "a bar in the look is frosted at rest and while scrolling")
+                #expect(appearance?.shadowColor != nil && appearance?.shadowColor != .clear, "top bar draws a bottom hairline")
             }
             window.isHidden = true
         }
@@ -54,9 +50,9 @@ private func appearances(_ bar: UINavigationBar) -> [UINavigationBarAppearance?]
     /// and iPad 72 % top bar / 76 % docked bottom tab bar) with a whisper hairline. Selections keep the 30 % tint.
     @Test func theBarsHaveTheirOwnBacking() {
         #if targetEnvironment(macCatalyst)
-        #expect(DesktopFrost.barTintAlpha == 0.94)
+        #expect(DesktopFrost.barTintAlpha == 0.55)
         #else
-        #expect(DesktopFrost.barTintAlpha == 0.72)
+        #expect(DesktopFrost.barTintAlpha == 0.35)
         #endif
         #expect(DesktopFrost.tabBarTintAlpha == 0.76)
         #expect(DesktopFrost.tintAlpha == 0.3)
@@ -112,6 +108,21 @@ private func appearances(_ bar: UINavigationBar) -> [UINavigationBarAppearance?]
             jump.applyLook()
             #expect(jump.preferredWidth == ChatMetrics.jumpSize)
             #expect(Self.hasGlass(jump), "the glass circle off the look")
+        }
+    }
+
+    @Test func groupedPanesFillWithEditorAndTopBarMatchesBarSurface() {
+        ThemeTable.$testSet.withValue(set(look: true)) {
+            let filled = DesktopLayout.rowBackground(UICellConfigurationState(traitCollection: .current), filled: true)
+            let plain = DesktopLayout.rowBackground(UICellConfigurationState(traitCollection: .current), filled: false)
+            #expect(filled.backgroundColor === ChatPalette.editor)
+            #expect(plain.backgroundColor == .clear)
+            let light = UITraitCollection(userInterfaceStyle: .light)
+            let dark = UITraitCollection(userInterfaceStyle: .dark)
+            #expect(HQPalette.barSurface.resolvedColor(with: light) == ChatPalette.sidebar.resolvedColor(with: light))
+            #expect(HQPalette.barSurface.resolvedColor(with: dark) == ChatPalette.elevated.resolvedColor(with: dark))
+            let bar = ThemeChrome.solidBar(frosted: true)
+            #expect(bar.shadowColor === ChatPalette.strokeSecondary)
         }
     }
 

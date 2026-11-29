@@ -140,7 +140,7 @@ import UIKit
             for overscroll in [0, -12] as [CGFloat] {
                 list.contentOffset.y = rest + overscroll
                 CATransaction.flush()
-                #expect(band.isHidden || band.alpha == 0, "the page has no frosted strip at rest or when pulled down")
+                #expect(!band.isHidden && band.alpha == 1, "the Hermes top bar stays framed at rest and when pulled down")
                 list.contentOffset.y = rest + 64
                 CATransaction.flush()
                 #expect(!band.isHidden && band.alpha == 1)

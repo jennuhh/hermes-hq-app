@@ -696,7 +696,7 @@ struct HermesCornersRow: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity)
-            .background(Color(uiColor: ChatPalette.editor), in: RoundedRectangle(cornerRadius: cardR, style: .continuous))
+            .background(Color.hqPage, in: RoundedRectangle(cornerRadius: cardR, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: cardR, style: .continuous)
                 .strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
             .accessibilityHidden(true)

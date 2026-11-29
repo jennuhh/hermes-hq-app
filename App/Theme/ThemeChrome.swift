@@ -32,13 +32,14 @@ enum ThemeChrome {
         let appearance = UINavigationBarAppearance()
         if solid {
             appearance.configureWithOpaqueBackground()
-            appearance.backgroundColor = HQPalette.page
+            appearance.backgroundColor = HQPalette.barSurface
+            appearance.shadowColor = ChatPalette.strokeSecondary
         } else if frosted {
-            DesktopFrost.barAppearance(appearance, color: HQPalette.page)
+            DesktopFrost.barAppearance(appearance, color: HQPalette.barSurface, hairline: ChatPalette.strokeSecondary)
         } else {
             appearance.configureWithTransparentBackground()
+            appearance.shadowColor = .clear
         }
-        appearance.shadowColor = .clear
         appearance.titleTextAttributes = [.font: barTitleFont, .foregroundColor: HQPalette.label]
         // Unified Title Case bar title (matches Mac Desktop Look V17), keeping tracked small caps for section headers.
         appearance.largeTitleTextAttributes = [.font: barTitleFont, .foregroundColor: HQPalette.label]
@@ -90,17 +91,8 @@ enum ThemeChrome {
                 saved.tint = bar.hqOwnTint
                 objc_setAssociatedObject(bar, barStashKey, saved, .OBJC_ASSOCIATION_RETAIN)
             }
-            // [desktop-frost] Frosted in every state: with the soft scroll edges gone (DesktopEdges) nothing else is
-            // behind a bar, and a bar that never learns its page scrolled (a sheet's) stayed clear over the text (owner,
-            // build 321, How Kanban Works). Over the page at rest the frost reads as the page itself.
             let frosted = solidBar(frosted: true)
-            // A sheet's bar at rest is the sheet's own page colour, opaque (UX study #122: over the sheet the frost read
-            // as a lighter band on top of it); it frosts once content scrolls under it. Opaque, never clear, so a
-            // sheet that does not tell its bar it scrolled still never shows text through (the build-321 note above).
-            // [desktop-top-bar] Owner 2026-11-05 (Messaging): a pushed page's bar at rest is clear, as the page under
-            // it whatever its colour (plain or grouped, any skin). The frost at rest drew the same lighter band over the
-            // page as over a sheet, and the first card sat against its edge. It frosts once content scrolls under it.
-            let rest = isSheetBar(bar) ? solidBar(solid: true) : solidBar()
+            let rest = isSheetBar(bar) ? solidBar(solid: true) : frosted
             bar.standardAppearance = frosted
             bar.scrollEdgeAppearance = rest
             bar.compactAppearance = frosted

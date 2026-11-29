@@ -2331,7 +2331,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let edgeStyle: UIScrollEdgeEffect.Style = desktop ? .hard : .soft
         if edgeHost.topEdgeEffect.style != edgeStyle { edgeHost.topEdgeEffect.style = edgeStyle }
         edgeStandIn.hard = hardTop
-        edgeStandIn.showsHairline = !desktop && hardTop
+        edgeStandIn.showsHairline = hardTop
         // [edge-fade-height] The iOS look's top fade is the stand-in, which ends where the top edge element does; the
         // system's soft edge ran ~30 pt further down (owner 2026-11-17, "goes down too far").
         // [Mac AAA rest 2026-11-17] In Desktop Look it stays over the system's hard edge (`DesktopFrost.barTintAlpha`);

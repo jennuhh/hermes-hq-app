@@ -133,14 +133,13 @@ import UIKit
         return true
     }
 
-    /// SwiftUI's rows keep its grouped card colour: in the look the card is the page (flat), and a press is the
-    /// desktop's inset box.
+    /// SwiftUI's grouped panes take the look's `editor` surface inside their outline stroke so panes visibly separate
+    /// from the page background; bare rows stay clear, and a press draws the desktop's inset box.
     private func clearCards(in list: UICollectionView) {
         for cell in list.visibleCells {
             guard let cell = cell as? UICollectionViewListCell else { continue }
             var background = cell.backgroundConfiguration ?? UIBackgroundConfiguration.listCell()
             let pressed = cell.isHighlighted || cell.isSelected
-            let wanted: UIColor = pressed ? HQPalette.cellPressed : .clear
             // A row SwiftUI drew clear on purpose (listRowBackground(Color.clear)) stays bare.
             // Checked before fitting corners so the very first pass leaves bare rows unclipped.
             if background.backgroundColor == .clear, background.customView == nil, !cell.hqDesktopCleared {
@@ -159,11 +158,16 @@ import UIKit
             // [press-corners] the others clip to the outline's 4 pt.
             DesktopCardCorners.fitLater(cell, bare: cell.hqBareRow)
             #endif
-            if background.backgroundColor != wanted || background.cornerRadius != DesktopRows.radius {
+            let boxed = list.indexPath(for: cell).map { boxes($0.section) } ?? true
+            let fillPane = boxed && !cell.hqBareRow
+            let wanted: UIColor = pressed ? HQPalette.cellPressed : (fillPane ? ChatPalette.editor : .clear)
+            let targetRadius: CGFloat = pressed ? DesktopRows.radius : 0
+            let targetInsets: NSDirectionalEdgeInsets = pressed ? DesktopRows.pressInset : .zero
+            if background.backgroundColor !== wanted || background.cornerRadius != targetRadius || background.backgroundInsets != targetInsets {
                 background.backgroundColor = wanted
                 background.backgroundColorTransformer = nil
-                background.cornerRadius = DesktopRows.radius
-                background.backgroundInsets = pressed ? DesktopRows.pressInset : .zero
+                background.cornerRadius = targetRadius
+                background.backgroundInsets = targetInsets
                 background.visualEffect = nil
                 cell.backgroundConfiguration = background
                 cell.hqDesktopCleared = true
@@ -475,7 +479,7 @@ struct DesktopBareRowMarker: UIViewRepresentable {
             objc_setAssociatedObject(cell, cellKey, true, .OBJC_ASSOCIATION_RETAIN)
             cell.configurationUpdateHandler = { cell, state in
                 if Theme.isDesktop {
-                    cell.backgroundConfiguration = DesktopLayout.rowBackground(state)
+                    cell.backgroundConfiguration = DesktopLayout.rowBackground(state, filled: true)
                 } else {
                     cell.backgroundConfiguration = own?.updated(for: state)
                 }

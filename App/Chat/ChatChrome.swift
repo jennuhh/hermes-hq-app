@@ -1175,10 +1175,10 @@ final class ChatEdgeStandIn: UIView {
             blur.layer.mask = nil
             #if targetEnvironment(macCatalyst)
             let macGlass = traitCollection[MacGlassCanvasTrait.self] && MacGlassShell.isTransparencyEnabled
-            let page = (macGlass ? MacGlassShell.canvasBaseColor : ChatPalette.page).resolvedColor(with: traitCollection)
+            let page = (macGlass ? MacGlassShell.canvasBaseColor : (nativeSheet ? ChatPalette.page : HQPalette.barSurface)).resolvedColor(with: traitCollection)
             #else
             let macGlass = false
-            let page = ChatPalette.page.resolvedColor(with: traitCollection)
+            let page = (nativeSheet ? ChatPalette.page : HQPalette.barSurface).resolvedColor(with: traitCollection)
             #endif
             // [Mac AAA rest 2026-11-17] In Desktop Look the band carries `DesktopFrost.barTintAlpha`; in Native mode
             // with the extra-chats banner this is the sole frosted sheet (no `edgeHost.topEdgeEffect` stacked behind
@@ -1191,12 +1191,12 @@ final class ChatEdgeStandIn: UIView {
             } else if macGlass {
                 veil = keeps ? 0.45 : 0.42
             } else {
-                veil = keeps ? DesktopFrost.barTintAlpha : 0.6
+                veil = DesktopFrost.barTintAlpha
             }
             wash.colors = [page.withAlphaComponent(veil).cgColor, page.withAlphaComponent(veil).cgColor]
             wash.locations = [0, 1]
             hairline.isHidden = !showsHairline
-            hairline.backgroundColor = DesktopFrost.whisperLine.resolvedColor(with: traitCollection).cgColor
+            hairline.backgroundColor = (nativeSheet ? DesktopFrost.whisperLine : ChatPalette.strokeSecondary).resolvedColor(with: traitCollection).cgColor
             #if DEBUG
             accessibilityValue = solid ? "opaque=1" : "opaque=0"
             #endif
