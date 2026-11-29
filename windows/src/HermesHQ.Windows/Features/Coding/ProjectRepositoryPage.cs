@@ -18,7 +18,7 @@ public sealed partial class ProjectRepositoryPage : Page
 {
     private readonly CodingStore _store;
     private CodingProjectContext _project = new("default", "Project");
-    private readonly StackPanel _body = new() { Spacing = 10, Padding = new Thickness(20, 12, 20, 28), MaxWidth = 640 };
+    private readonly StackPanel _body = new() { Spacing = 10, Padding = new Thickness(20, 12, 20, 28), HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly TextBlock _barTitle = new() { Text = "Repository", VerticalAlignment = VerticalAlignment.Center };
     private readonly NoticeLine _notice = new();
 
@@ -50,7 +50,19 @@ public sealed partial class ProjectRepositoryPage : Page
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.Children.Add(bar);
-        var scroller = new ScrollViewer { Content = _body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var scroller = new ScrollViewer
+        {
+            Content = _body,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollMode = ScrollMode.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
+        scroller.SizeChanged += (_, _) =>
+        {
+            if (scroller.ViewportWidth > 0)
+                _body.Width = scroller.ViewportWidth;
+        };
         Grid.SetRow(scroller, 1);
         root.Children.Add(scroller);
         Grid.SetRow(_notice.Bar, 1);

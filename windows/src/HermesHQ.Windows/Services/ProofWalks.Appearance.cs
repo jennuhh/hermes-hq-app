@@ -292,8 +292,8 @@ internal static partial class ProofWalks
     /// Sessions' chat rows (SessionsPage's own ChatRow tag): their height and the room over their words.
     private static List<(double, double)> SessionRows()
     {
-        if (Shown(Root).OfType<SessionsPage>().FirstOrDefault() is not { } sessions || sessions.FindName("SessionList") is not ListView list) return [];
-        return [.. (list.ItemsSource as IEnumerable<object> ?? []).OfType<ListViewItem>().Where(i => i.Tag?.GetType().Name == "ChatRow")
+        if (Shown(Root).OfType<SessionsPage>().FirstOrDefault() is not { } sessions || sessions.FindName("SessionList") is not DependencyObject list) return [];
+        return [.. Shown(list).OfType<ContentControl>().Where(i => i.Tag?.GetType().Name == "ChatRow")
             .Select(i => (i.MinHeight, (i.Content as Grid)?.Padding.Top ?? double.NaN))];
     }
 

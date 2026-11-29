@@ -384,11 +384,11 @@ internal sealed class MarketplaceScreen : Screen
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Padding = new Thickness(10, 8, 10, 8),
-            BorderBrush = Kit.Brush("CardStrokeColorDefaultBrush"),
+            BorderBrush = Kit.Brush("HQSoftCardStrokeBrush"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
         };
-        AttachHover(card, Kit.Brush("CardBackgroundFillColorDefaultBrush"), Kit.Brush("CardBackgroundFillColorSecondaryBrush"));
+        AttachHover(card, Kit.Brush("HQSoftCardBrush"), Kit.Brush("CardBackgroundFillColorSecondaryBrush"));
         AutomationProperties.SetName(card, $"Featured pick: {e.Title}, by {e.Maintainer}");
         card.Click += (_, _) => Push(new PluginCatalogEntryScreen(_m, e));
         return card;
@@ -493,8 +493,8 @@ internal sealed class MarketplaceScreen : Screen
             Width = width,
             Child = stack,
             CornerRadius = new CornerRadius(10),
-            Background = Kit.Brush("CardBackgroundFillColorDefaultBrush"),
-            BorderBrush = Kit.Brush("CardStrokeColorDefaultBrush"),
+            Background = Kit.Brush("HQSoftCardBrush"),
+            BorderBrush = Kit.Brush("HQSoftCardStrokeBrush"),
             BorderThickness = new Thickness(1),
         };
     }
@@ -550,8 +550,8 @@ internal sealed class MarketplaceScreen : Screen
             Child = inner,
             Padding = new Thickness(16),
             CornerRadius = new CornerRadius(10),
-            Background = Kit.Brush("CardBackgroundFillColorDefaultBrush"),
-            BorderBrush = Kit.Brush("CardStrokeColorDefaultBrush"),
+            Background = Kit.Brush("HQSoftCardBrush"),
+            BorderBrush = Kit.Brush("HQSoftCardStrokeBrush"),
             BorderThickness = new Thickness(1),
             Margin = new Thickness(0, 0, 0, bottomMargin),
         };

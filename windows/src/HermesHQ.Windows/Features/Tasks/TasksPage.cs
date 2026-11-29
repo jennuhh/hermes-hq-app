@@ -459,18 +459,34 @@ public sealed partial class TasksPage : Page, IKeyRefreshing
 
         foreach (var group in groups)
         {
+            var section = new StackPanel();
             if (TodoViews.PageHeading(group.Kind, _view, searching, now, Zone, sections, BotName) is { } h)
-                _list.Children.Add(GroupHeading(group, h.Title, h.Detail, TodoViews.DoneFold(group.Kind, _doneOpen, searching)));
-            if (!TodoViews.ShowsRows(group.Kind, _doneOpen, searching)) continue;
-            var arranging = group.Kind == TodoGroupKind.Open && _view.ListId != null && !searching && !hasFilters;
-            if (arranging) _openIds = [.. group.Tasks.Select(t => t.Id)];
-            var allowDayDrag = _view == TodoView.Upcoming && !searching && !store.ReadOnlyGateway && !_selection.Active;
-            foreach (var task in group.Tasks) _list.Children.Add(RowView(task, group.Kind, now, arranging, allowDayDrag));
-            if (group.Kind.IsNext && group.More > 0 && group.Kind.Arg is { } list)
+                section.Children.Add(GroupHeading(group, h.Title, h.Detail, TodoViews.DoneFold(group.Kind, _doneOpen, searching)));
+            if (TodoViews.ShowsRows(group.Kind, _doneOpen, searching))
             {
-                var more = new HyperlinkButton { Content = TodoViews.MoreLine(group.More, ListName(list) ?? "List") + " ›" };
-                more.Click += (_, _) => SwitchView(TodoView.List(list));
-                _list.Children.Add(more);
+                var arranging = group.Kind == TodoGroupKind.Open && _view.ListId != null && !searching && !hasFilters;
+                if (arranging) _openIds = [.. group.Tasks.Select(t => t.Id)];
+                var allowDayDrag = _view == TodoView.Upcoming && !searching && !store.ReadOnlyGateway && !_selection.Active;
+                foreach (var task in group.Tasks) section.Children.Add(RowView(task, group.Kind, now, arranging, allowDayDrag));
+                if (group.Kind.IsNext && group.More > 0 && group.Kind.Arg is { } list)
+                {
+                    var more = new HyperlinkButton { Content = TodoViews.MoreLine(group.More, ListName(list) ?? "List") + " ›" };
+                    more.Click += (_, _) => SwitchView(TodoView.List(list));
+                    section.Children.Add(more);
+                }
+            }
+            if (section.Children.Count > 0)
+            {
+                _list.Children.Add(new Border
+                {
+                    Child = section,
+                    Background = Brush("HQListSoftCardBrush"),
+                    BorderBrush = Brush("HQListSoftCardStrokeBrush"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(HermesHQ.Features.Settings.ThemeService.State.ShapeRadius(Hermes.Core.Settings.ShapeRole.Card, 12)),
+                    Padding = new Thickness(10, 2, 10, 8),
+                    Margin = new Thickness(0, 4, 0, 8),
+                });
             }
         }
     }

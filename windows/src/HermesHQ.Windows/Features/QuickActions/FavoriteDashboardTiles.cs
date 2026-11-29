@@ -187,8 +187,8 @@ internal sealed class FavoriteTiles : IDisposable
             VerticalContentAlignment = VerticalAlignment.Stretch,
             Padding = new Thickness(10, 10, 10, 8),
             CornerRadius = new CornerRadius(14),
-            Background = PageKit.Brush("CardBackgroundFillColorDefaultBrush"),
-            BorderBrush = PageKit.Brush("CardStrokeColorDefaultBrush"),
+            Background = PageKit.Brush("HQSoftCardBrush"),
+            BorderBrush = PageKit.Brush("HQSoftCardStrokeBrush"),
             BorderThickness = new Thickness(1),
         };
         AutomationProperties.SetAutomationId(btn, "quick-tile-" + tile.Id);

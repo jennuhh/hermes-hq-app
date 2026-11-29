@@ -390,7 +390,7 @@ public sealed partial class KanbanPage : Page
         var card = new Border
         {
             Child = rows, CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1),
-            Background = Brush("CardBackgroundFillColorDefaultBrush"), BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+            Background = Brush("HQSoftCardBrush"), BorderBrush = Brush("HQSoftCardStrokeBrush"),
             HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(16, 4, 16, 8),
         };
         AutomationProperties.SetAutomationId(rows, "kanban.boards.list");
@@ -645,13 +645,13 @@ public sealed partial class KanbanPage : Page
         var card = new Border
         {
             Child = stack, Padding = new Thickness(10, 9, 10, 9), CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(1),
-            Background = chosen ? AccentWash(0.14) : Brush("CardBackgroundFillColorDefaultBrush"),
-            BorderBrush = chosen ? AccentWash(0.6) : Brush("CardStrokeColorDefaultBrush"), CanDrag = true,
+            Background = chosen ? AccentWash(0.14) : Brush("HQSoftCardBrush"),
+            BorderBrush = chosen ? AccentWash(0.6) : Brush("HQSoftCardStrokeBrush"), CanDrag = true,
         };
         AutomationProperties.SetName(card, model.Spoken);
         AutomationProperties.SetAutomationId(card, "kanban-task-" + task.Id);
         card.PointerEntered += (_, _) => { if (_selected != task.Id) card.Background = Brush("CardBackgroundFillColorSecondaryBrush"); };
-        card.PointerExited += (_, _) => { if (_selected != task.Id) card.Background = Brush("CardBackgroundFillColorDefaultBrush"); };
+        card.PointerExited += (_, _) => { if (_selected != task.Id) card.Background = Brush("HQSoftCardBrush"); };
         card.Tapped += (_, _) => OpenTask(task.Id);
         card.DragStarting += (_, e) =>
         {

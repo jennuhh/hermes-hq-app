@@ -129,6 +129,10 @@ public static class ThemeService
     ];
 
     private static readonly Dictionary<string, SolidColorBrush> Brushes = [];
+    private static AcrylicBrush? _softCardBrush;
+    private static AcrylicBrush? _listSoftCardBrush;
+    private static SolidColorBrush? _softCardStrokeBrush;
+    private static SolidColorBrush? _listSoftCardStrokeBrush;
     private static FrameworkElement? _root;
     private static Frame? _content;
     private static bool _paintedRoot;
@@ -178,8 +182,104 @@ public static class ThemeService
                 contrast[key] = inContrast;
             }
         }
+        _softCardBrush = new AcrylicBrush { AlwaysUseFallback = true };
+        _listSoftCardBrush = new AcrylicBrush { AlwaysUseFallback = true };
+        light["HQSoftCardBrush"] = _softCardBrush;
+        dark["HQSoftCardBrush"] = _softCardBrush;
+        light["HQListSoftCardBrush"] = _listSoftCardBrush;
+        dark["HQListSoftCardBrush"] = _listSoftCardBrush;
+        _softCardStrokeBrush = new SolidColorBrush();
+        _listSoftCardStrokeBrush = new SolidColorBrush();
+        Brushes["HQSoftCardStrokeBrush"] = _softCardStrokeBrush;
+        Brushes["HQListSoftCardStrokeBrush"] = _listSoftCardStrokeBrush;
+        light["HQSoftCardStrokeBrush"] = _softCardStrokeBrush;
+        dark["HQSoftCardStrokeBrush"] = _softCardStrokeBrush;
+        light["HQListSoftCardStrokeBrush"] = _listSoftCardStrokeBrush;
+        dark["HQListSoftCardStrokeBrush"] = _listSoftCardStrokeBrush;
+        foreach (var key in new[] { "HQSoftCardBrush", "HQListSoftCardBrush", "HQSoftCardStrokeBrush", "HQListSoftCardStrokeBrush" })
+        {
+            if (Hermes.Core.Shell.HighContrastWalkProof.SystemColourFor(key) is { } element)
+            {
+                var inContrast = new SolidColorBrush();
+                ContrastBrushes[key] = (inContrast, Enum.Parse<Windows.UI.ViewManagement.UIElementType>(element));
+                contrast[key] = inContrast;
+            }
+        }
         Paint();
+        BackdropPrefs.Changed -= OnBackdropChanged;
+        BackdropPrefs.Changed += OnBackdropChanged;
     }
+
+    private static void OnBackdropChanged()
+    {
+        if (AppShutdown.Stopping) return;
+        // Repaint live brush colors in place without raising ThemeService.Changed, which would rebuild SettingsPage mid-drag.
+        if (_root?.DispatcherQueue is { } q && !q.HasThreadAccess)
+            q.TryEnqueue(() => { if (!AppShutdown.Stopping) Paint(); });
+        else
+            Paint();
+    }
+
+    private static void PaintSoftCards(ThemeTokens t)
+    {
+        if (_softCardBrush == null || _listSoftCardBrush == null) return;
+        var appBg = new BackdropPrefs(FilePreferences.Shared).Load(BackdropPlace.App);
+        var active = !SystemHighContrast && !State.DesktopLook && appBg.Source != null;
+        var style = active ? appBg.CardStyle.Effective(HermesHQ.Shell.GlassShell.SystemReduceTransparency) : CardStyle.Off;
+
+        ApplySoftCard(_softCardBrush, t, active ? style : CardStyle.Solid, transparentWhenOff: false);
+        ApplySoftCard(_listSoftCardBrush, t, style, transparentWhenOff: true);
+        if (_softCardStrokeBrush != null)
+            _softCardStrokeBrush.Color = ToColor(CardStroke(t, active, style));
+        if (_listSoftCardStrokeBrush != null)
+            _listSoftCardStrokeBrush.Color = ToColor(ListCardStroke(t, active, style));
+    }
+
+    private static void ApplySoftCard(AcrylicBrush brush, ThemeTokens t, CardStyle style, bool transparentWhenOff)
+    {
+        if (style == CardStyle.Off)
+        {
+            brush.AlwaysUseFallback = true;
+            brush.FallbackColor = transparentWhenOff ? Colors.Transparent : ToColor(t.GroupedCard);
+            return;
+        }
+        if (style == CardStyle.Glass)
+        {
+            // Liquid Glass: real in-app GPU-blurred Acrylic over the App Background.
+            brush.AlwaysUseFallback = false;
+            brush.TintColor = Dark ? Color.FromArgb(255, 28, 30, 36) : Color.FromArgb(255, 255, 255, 255);
+            brush.TintOpacity = Dark ? 0.22 : 0.16;
+            brush.TintLuminosityOpacity = Dark ? 0.34 : 0.28;
+            brush.FallbackColor = ToColor(t.Page.Alpha(Dark ? 0.42 : 0.48));
+            return;
+        }
+        if (style == CardStyle.Tinted)
+        {
+            // Windows-focused soft theme-tinted surface: subtle accent tint blended onto GroupedCard.
+            var tinted = t.Tint.Alpha(Dark ? 0.14 : 0.10).Over(t.GroupedCard).Alpha(Dark ? 0.84 : 0.86);
+            brush.AlwaysUseFallback = true;
+            brush.FallbackColor = ToColor(tinted);
+            return;
+        }
+        // Solid: opaque theme card color.
+        brush.AlwaysUseFallback = true;
+        brush.FallbackColor = ToColor(t.GroupedCard);
+    }
+
+    private static Hermes.Core.Settings.Rgba CardStroke(ThemeTokens t, bool active, CardStyle style)
+    {
+        if (!active) return t.Separator;
+        return style switch
+        {
+            CardStyle.Off => t.Separator,
+            CardStyle.Tinted => t.Tint.Alpha(Dark ? 0.14 : 0.10),
+            CardStyle.Glass => Dark ? Hermes.Core.Settings.Rgba.White.Alpha(0.28) : Hermes.Core.Settings.Rgba.White.Alpha(0.88),
+            _ => t.Separator,
+        };
+    }
+
+    private static Hermes.Core.Settings.Rgba ListCardStroke(ThemeTokens t, bool active, CardStyle style) =>
+        !active || style == CardStyle.Off ? Hermes.Core.Settings.Rgba.Clear : CardStroke(t, active, style);
 
     private static readonly Dictionary<string, (SolidColorBrush Brush, Windows.UI.ViewManagement.UIElementType Element)> ContrastBrushes = [];
     // Made on first use, never in the type's initializer (ApplyStartupTheme runs in App's constructor).
@@ -413,6 +513,7 @@ public static class ThemeService
     {
         var tokens = Set.Tokens(Dark);
         foreach (var (key, pick) in Map) Brushes[key].Color = ToColor(pick(tokens));
+        PaintSoftCards(tokens);
         RefreshContrastBrushes();
         try { Application.Current.Resources["BubbleCorner"] = new CornerRadius(State.AppliedBubbleCorners); }
         catch (Exception x) { AppLog.Note("settings", $"bubble corner not set: {x.GetType().Name}"); }
@@ -432,7 +533,7 @@ public static class ThemeService
     /// buttons take the text colour; the Desktop Look draws a skin's own typeface.
     private static void PaintWindow()
     {
-        if (_root is Panel panel)
+        if (_root is Panel panel && !HermesHQ.Shell.GlassShell.IsTransparencyEffective)
         {
             if (!Set.IsStandardLook)
             {
