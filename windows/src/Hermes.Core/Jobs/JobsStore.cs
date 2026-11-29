@@ -648,12 +648,18 @@ public sealed class JobsStore : IDisposable
                     _stillRunningSeenOut.Remove(job.Key);
                 }
                 Notify();
+                var ct = _life.Token;
                 _ = Task.Run(async () =>
                 {
-                    await Task.Delay(Timing.StillRunningRecheck).ConfigureAwait(false);
-                    await ReloadAsync(job).ConfigureAwait(false);
-                    await RefreshAsync().ConfigureAwait(false);
-                });
+                    try
+                    {
+                        await Task.Delay(Timing.StillRunningRecheck, ct).ConfigureAwait(false);
+                        if (ct.IsCancellationRequested) return;
+                        await ReloadAsync(job).ConfigureAwait(false);
+                        await RefreshAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception) { }
+                }, CancellationToken.None);
                 return new(RunKind.StillRunning);
             }
             if (JobErrors.Status(e) == 409) return new(RunKind.AlreadyRunning, JobErrors.Reason(e));

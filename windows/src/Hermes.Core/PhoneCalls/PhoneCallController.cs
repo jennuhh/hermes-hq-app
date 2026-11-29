@@ -289,7 +289,25 @@ public sealed class PhoneCallController
         };
         Changed?.Invoke();
 
-        await _api.DeliverAnswerAsync(apiKey, call.ConversationId, toolCallId, clean, ct);
+        try
+        {
+            await _api.DeliverAnswerAsync(apiKey, call.ConversationId, toolCallId, clean, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _pendingOwnerLines.Remove(pendingLine);
+            if (ActiveCall is { Id: var id } cur && id == call.Id)
+            {
+                ActiveCall = cur with
+                {
+                    PendingQuestion = call.PendingQuestion,
+                    QAs = call.QAs,
+                    Lines = cur.Lines.Where(l => l.Id != pendingLine.Id).ToList(),
+                    Error = ex.Message,
+                };
+                Changed?.Invoke();
+            }
+        }
     }
 
     public async Task TellAssistantAsync(string instruction, CancellationToken ct = default)
@@ -304,7 +322,23 @@ public sealed class PhoneCallController
         ActiveCall = call with { Lines = [.. call.Lines, pendingLine] };
         Changed?.Invoke();
 
-        await _api.SendOwnerMessageAsync(apiKey, call.ConversationId, clean, ct);
+        try
+        {
+            await _api.SendOwnerMessageAsync(apiKey, call.ConversationId, clean, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _pendingOwnerLines.Remove(pendingLine);
+            if (ActiveCall is { Id: var id } cur && id == call.Id)
+            {
+                ActiveCall = cur with
+                {
+                    Lines = cur.Lines.Where(l => l.Id != pendingLine.Id).ToList(),
+                    Error = ex.Message,
+                };
+                Changed?.Invoke();
+            }
+        }
     }
 
     public async Task ToggleMuteAsync(CancellationToken ct = default)
@@ -314,9 +348,23 @@ public sealed class PhoneCallController
         if (string.IsNullOrWhiteSpace(apiKey)) return;
 
         var nextMuted = !call.IsMuted;
-        await _api.SetMuteAsync(apiKey, call.CallControlId, nextMuted, ct);
-        ActiveCall = call with { IsMuted = nextMuted };
-        Changed?.Invoke();
+        try
+        {
+            await _api.SetMuteAsync(apiKey, call.CallControlId, nextMuted, ct);
+            if (ActiveCall is { Id: var id } cur && id == call.Id)
+            {
+                ActiveCall = cur with { IsMuted = nextMuted };
+                Changed?.Invoke();
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            if (ActiveCall is { Id: var id } cur && id == call.Id)
+            {
+                ActiveCall = cur with { Error = ex.Message };
+                Changed?.Invoke();
+            }
+        }
     }
 
     public async Task ToggleHoldAsync(CancellationToken ct = default)
@@ -326,9 +374,23 @@ public sealed class PhoneCallController
         if (string.IsNullOrWhiteSpace(apiKey)) return;
 
         var nextHold = !call.IsOnHold;
-        await _api.SetHoldAsync(apiKey, call.CallControlId, nextHold, ct);
-        ActiveCall = call with { State = nextHold ? PhoneCallState.OnHold : PhoneCallState.Connected };
-        Changed?.Invoke();
+        try
+        {
+            await _api.SetHoldAsync(apiKey, call.CallControlId, nextHold, ct);
+            if (ActiveCall is { Id: var id } cur && id == call.Id)
+            {
+                ActiveCall = cur with { State = nextHold ? PhoneCallState.OnHold : PhoneCallState.Connected };
+                Changed?.Invoke();
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            if (ActiveCall is { Id: var id } cur && id == call.Id)
+            {
+                ActiveCall = cur with { Error = ex.Message };
+                Changed?.Invoke();
+            }
+        }
     }
 
     public async Task<PhoneCallRecord?> HangupAsync(PhoneLocalEnd localEnd = PhoneLocalEnd.YouHungUp, CancellationToken ct = default)

@@ -298,6 +298,7 @@ public static class HelperStatusRows
         Render();
 
         using var cts = new CancellationTokenSource();
+        var token = cts.Token;
         if (loading && session.RuntimeId is { } rid)
         {
             _ = Task.Run(async () =>
@@ -307,7 +308,7 @@ public static class HelperStatusRows
                 try
                 {
                     fetched = await BackgroundProcessesApi.ReadSubagentTailAsync(
-                        session.Client, rid, child.Id, session.Profile, cts.Token).ConfigureAwait(false);
+                        session.Client, rid, child.Id, session.Profile, token).ConfigureAwait(false);
                     if (fetched is null)
                     {
                         note = "Live output isn’t supported by this gateway.";
@@ -340,10 +341,10 @@ public static class HelperStatusRows
                     note = "Live output unavailable.";
                 }
 
-                if (cts.IsCancellationRequested || AppShutdown.Stopping) return;
+                if (token.IsCancellationRequested || AppShutdown.Stopping) return;
                 ui?.TryEnqueue(() =>
                 {
-                    if (cts.IsCancellationRequested || AppShutdown.Stopping) return;
+                    if (token.IsCancellationRequested || AppShutdown.Stopping) return;
                     loading = false;
                     fetchNote = note;
                     if (fetched is not null) currentReport = HelperTailReport.Combine(child, fetched);

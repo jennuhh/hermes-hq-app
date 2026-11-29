@@ -270,21 +270,28 @@ public sealed partial class ChatPage : Page
     /// Starts a new chat with the current bot (in the current project's folder when applicable) from the strip's "+".
     private async void StartNewChatFromStrip()
     {
-        if (_context is not { } ctx || Features.Bots.ListsHub.Current is not { } hub) return;
-        var profile = ctx.Session.Profile;
-        string? folder = null;
-        if (!ctx.IsBotChat)
+        try
         {
-            var cwd = ctx.Session.Cwd ?? hub.Sessions.Row(profile, ctx.Session.StoredId)?.Cwd;
-            if (hub.Sessions.ProjectsByProfile.TryGetValue(profile, out var projects)
-                && SessionProject.OwnerOf(cwd, projects) is { } ownerId)
+            if (_context is not { } ctx || Features.Bots.ListsHub.Current is not { } hub) return;
+            var profile = ctx.Session.Profile;
+            string? folder = null;
+            if (!ctx.IsBotChat)
             {
-                folder = projects.FirstOrDefault(p => p.Id == ownerId)?.Root;
+                var cwd = ctx.Session.Cwd ?? hub.Sessions.Row(profile, ctx.Session.StoredId)?.Cwd;
+                if (hub.Sessions.ProjectsByProfile.TryGetValue(profile, out var projects)
+                    && SessionProject.OwnerOf(cwd, projects) is { } ownerId)
+                {
+                    folder = projects.FirstOrDefault(p => p.Id == ownerId)?.Root;
+                }
             }
+            string? id = null;
+            await Features.Bots.Prompts.RunAsync(XamlRoot, "Couldn’t Start a New Chat", async () => id = await hub.Sessions.NewChatAsync(profile, folder));
+            if (id != null) Navigator.Go(new ChatDestination(profile, id, "New Chat"));
         }
-        string? id = null;
-        await Features.Bots.Prompts.RunAsync(XamlRoot, "Couldn’t Start a New Chat", async () => id = await hub.Sessions.NewChatAsync(profile, folder));
-        if (id != null) Navigator.Go(new ChatDestination(profile, id, "New Chat"));
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            AppLog.Note("chatui", $"start new chat failed: {ex.GetType().Name}");
+        }
     }
 
     /// [new-chat-project] 643492b44: resolves and renders the project subtitle (emoji or colored folder glyph + project
@@ -569,9 +576,9 @@ public sealed partial class ChatPage : Page
             _stickToEnd = true;
             return;
         }
-        // Photos and files in the tray go with the words (Features/Attachments); the composer's queue and steering
-        // take every other send (Features/Composer). Either clears the box when it takes the send.
-        var taken = _context?.HasDraftContent.Any(has => has()) == true && _context.SendHandlers.Any(take => take(typed));
+        // Photos/files in the tray, voice memos, Talk stop phrases, and proactive busy-chat thread routing take
+        // priority when applicable; each handler returns false if it doesn't claim the send.
+        var taken = _context?.SendHandlers.Any(take => take(typed)) == true;
         if (!taken && _context?.SendHandler is { } handler)
         {
             if (!handler(typed)) return;

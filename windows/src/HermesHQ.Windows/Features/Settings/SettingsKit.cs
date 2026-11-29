@@ -238,13 +238,18 @@ internal static class Kit
     /// Marks a row for a moment (a search result's landing, the Mac's `revealRow`).
     public static async void Flash(FrameworkElement row)
     {
-        row.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0.4, AnimationDesired = true });
-        if (row is not Panel and not Control) return;
-        var before = row is Panel p ? p.Background : ((Control)row).Background;
-        void Paint(Brush? b) { if (row is Panel pp) pp.Background = b; else ((Control)row).Background = b; }
-        Paint(B("HQChosenRowBrush"));
-        await Task.Delay(1400);
-        Paint(before);
+        try
+        {
+            row.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0.4, AnimationDesired = true });
+            if (row is not Panel and not Control) return;
+            var before = row is Panel p ? p.Background : ((Control)row).Background;
+            void Paint(Brush? b) { if (row is Panel pp) pp.Background = b; else ((Control)row).Background = b; }
+            Paint(B("HQChosenRowBrush"));
+            await Task.Delay(1400);
+            if (!row.IsLoaded || Services.AppShutdown.Stopping) return;
+            Paint(before);
+        }
+        catch (Exception) { }
     }
 
     /// The row inside `root` whose Tag is `id`.

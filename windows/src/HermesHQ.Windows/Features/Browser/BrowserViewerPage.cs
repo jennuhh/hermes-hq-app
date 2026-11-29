@@ -354,6 +354,7 @@ public sealed class BrowserViewerPage : Grid, IBrowserViewerHost, IDisposable
         _content.Children.Add(_emptyPanel);
         _content.Children.Add(_noticePill);
         _content.Children.Add(_hintPill);
+        _content.Children.Add(_focusSink);
 
         _addressField.OnTryBeginEdit = () =>
         {
@@ -369,7 +370,7 @@ public sealed class BrowserViewerPage : Grid, IBrowserViewerHost, IDisposable
         _keyField.OnPasteShortcut = () => _ = viewer.PasteAsync();
         _keyField.OnSelectAllShortcut = () => viewer.SelectAll();
         _keyField.OnFocusChanged = focused => viewer.KeyboardFocusChanged(focused);
-        _keyField.OnRequestFocusClear = () => Focus(FocusState.Programmatic);
+        _keyField.OnRequestFocusClear = () => _focusSink.Focus(FocusState.Programmatic);
 
         viewer.Load();
     }
@@ -600,12 +601,14 @@ public sealed class BrowserViewerPage : Grid, IBrowserViewerHost, IDisposable
         catch (Exception) { return null; }
     }
 
+    private readonly ContentControl _focusSink = new() { Width = 1, Height = 1, Opacity = 0, IsTabStop = true, UseSystemFocusVisuals = false, IsHitTestVisible = false };
+
     public bool KeyboardFocused => _keyField.IsFocused;
     public BrowserKeyboardSlot? FocusedSlot => _keyField.FocusedSlot;
     public void RaiseKeyboard(BrowserKeyboardSlot slot, BrowserKeyboardKind kind) => _keyField.Raise(slot, kind);
     public void UpdateKeyboard(BrowserKeyboardKind kind) => _keyField.UpdateKind(kind);
     public void LowerKeyboard() => _keyField.Lower();
-    public void TakeKeys() => Focus(FocusState.Programmatic);
+    public void TakeKeys() => _focusSink.Focus(FocusState.Programmatic);
 
     public (double Width, double Height, double Scale) StageMetrics => _stage?.Metrics ?? (0, 0, 1);
 

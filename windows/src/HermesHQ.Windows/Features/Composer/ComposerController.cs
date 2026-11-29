@@ -297,10 +297,11 @@ internal sealed class ComposerController : IModelSwitchUi
                     AskDrawer();
                 });
             }
-            catch (Exception x) when (x is GatewayException or OperationCanceledException)
+            catch (Exception)
             {
                 _ui.TryEnqueue(() =>
                 {
+                    if (_closed || AppShutdown.Stopping) return;
                     _memory.Fail(key);
                     if (_gate.Finished(key)) UpdateDrawer();
                     AskDrawer();
@@ -316,9 +317,10 @@ internal sealed class ComposerController : IModelSwitchUi
         {
             CommandsCatalog? catalog = null;
             try { catalog = await _c.LoadCommandsAsync(fresh); }
-            catch (GatewayException x) { AppLog.Note("composer", $"commands catalog: {x.Code}"); }
+            catch (Exception x) when (x is not OperationCanceledException) { AppLog.Note("composer", $"commands catalog: {x.GetType().Name}"); }
             _ui.TryEnqueue(() =>
             {
+                if (_closed || AppShutdown.Stopping) return;
                 _catalog = catalog ?? _catalog;
                 _catalogLoading = false;
                 _catalogFailed = catalog == null;

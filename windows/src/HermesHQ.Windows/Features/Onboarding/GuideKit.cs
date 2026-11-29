@@ -304,7 +304,9 @@ public static class GuideKit
     public static async void OpenLink(GuideActions actions, string address, TextBlock error, Func<string, string>? failure = null)
     {
         Say(error, "");
-        var opened = Uri.TryCreate(address, UriKind.Absolute, out var url) && await actions.Open(url);
+        var opened = false;
+        try { opened = Uri.TryCreate(address, UriKind.Absolute, out var url) && await actions.Open(url); }
+        catch (Exception) { opened = false; }
         if (!opened) Say(error, (failure ?? OnboardingCopy.CouldNotOpen)(address));
     }
 }

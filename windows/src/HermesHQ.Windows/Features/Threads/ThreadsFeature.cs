@@ -206,22 +206,29 @@ public static class ThreadsFeature
         AutomationProperties.SetAutomationId(startItem, "chat.more.replyInThread");
         startItem.Click += async (_, _) =>
         {
-            var box = new TextBox { PlaceholderText = "Start a side thread…" };
-            var dialog = new ContentDialog
+            try
             {
-                Title = "Reply in Thread",
-                Content = box,
-                PrimaryButtonText = "Send",
-                CloseButtonText = "Cancel",
-                DefaultButton = ContentDialogButton.Primary,
-            };
-            if (await SafeDialog.ShowAsync(ctx.Page.XamlRoot, dialog) != ContentDialogResult.Primary) return;
-            var prompt = box.Text.Trim();
-            if (prompt.Length == 0) return;
-            var anchor = ThreadRules.ComposerAnchor(session.Messages, session.Busy);
-            var key = await store.StartAsync(prompt, session, anchor);
-            RefreshUi();
-            if (key != null) OpenThreadKey(key);
+                var box = new TextBox { PlaceholderText = "Start a side thread…" };
+                var dialog = new ContentDialog
+                {
+                    Title = "Reply in Thread",
+                    Content = box,
+                    PrimaryButtonText = "Send",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Primary,
+                };
+                if (await SafeDialog.ShowAsync(ctx.Page.XamlRoot, dialog) != ContentDialogResult.Primary) return;
+                var prompt = box.Text.Trim();
+                if (prompt.Length == 0) return;
+                var anchor = ThreadRules.ComposerAnchor(session.Messages, session.Busy);
+                var key = await store.StartAsync(prompt, session, anchor);
+                RefreshUi();
+                if (key != null) OpenThreadKey(key);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                AppLog.Note("threads", $"reply in thread failed: {ex.GetType().Name}");
+            }
         };
         ctx.MoreMenu.Items.Add(startItem);
 

@@ -203,7 +203,7 @@ internal static class ModelsDialog
                 {
                     if (!ThinkingSteps.ShouldCommit(level, effort) || level is null) return;
                     effort = level;   // the card's state.effort: the same level settling again sends nothing more
-                    _ = c.SetReasoningAsync(level, ui).ContinueWith(_ => dispatcher.TryEnqueue(Redraw));
+                    _ = c.SetReasoningAsync(level, ui).ContinueWith(t => { _ = t.Exception; if (!closed) dispatcher.TryEnqueue(Redraw); });
                 };
                 rows.Children.Add(bar);
                 rows.Children.Add(Line(horizontal: true));
@@ -218,7 +218,7 @@ internal static class ModelsDialog
                 warning: false, enabled.Fast, input.FastSupported, ModelSettingsFoot.FastTip(input.FastSupported), note: null,
                 tabIndex: 2, tabStop: stops.Contains(FootStop.Fast), on =>
                 {
-                    if (on != input.FastOn) _ = c.SetFastAsync(on, ui).ContinueWith(_ => dispatcher.TryEnqueue(Redraw));
+                    if (on != input.FastOn) _ = c.SetFastAsync(on, ui).ContinueWith(t => { _ = t.Exception; if (!closed) dispatcher.TryEnqueue(Redraw); });
                 });
             halves.Children.Add(fast);
             var upright = Line(horizontal: false);
@@ -376,7 +376,8 @@ internal static class ModelsDialog
             if (!ModelSettingsFoot.ShouldLoadApprovals(c.ModelState.ApprovalMode, c.Offline)) return;
             _ = Task.Run(async () =>
             {
-                await c.LoadApprovalModeAsync();
+                try { await c.LoadApprovalModeAsync(); }
+                catch (Exception) { return; }
                 dispatcher.TryEnqueue(() =>
                 {
                     if (ModelSettingsFoot.RepaintAfterLoad(closed, c.ModelState.ApprovalMode)) DrawStrip();
