@@ -62,7 +62,7 @@
   #root {
     max-width: 1100px;
     margin: 0 auto;
-    padding: var(--hq-page-pad-top, 12px) max(var(--hq-page-pad, 16px), env(safe-area-inset-right))
+    padding: calc(var(--hq-page-pad-top, 12px) + env(safe-area-inset-top)) max(var(--hq-page-pad, 16px), env(safe-area-inset-right))
              calc(28px + env(safe-area-inset-bottom)) max(var(--hq-page-pad, 16px), env(safe-area-inset-left));
   }
   a { color: inherit; text-decoration: none; }
@@ -172,11 +172,13 @@
 
   .hq-overlay {
     position: fixed; inset: 0; z-index: 50;
-    display: flex; align-items: center; justify-content: center; padding: 20px;
+    display: flex; align-items: center; justify-content: center;
+    padding: calc(20px + env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
+             calc(20px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
     background: rgba(0, 0, 0, 0.3);
   }
   .hq-dialog {
-    width: 100%; max-width: 420px; max-height: 85vh; overflow: auto;
+    width: 100%; max-width: 420px; max-height: min(85vh, 100%); overflow: auto;
     border-radius: 24px; border: 0.5px solid var(--hq-glass-edge);
     background: var(--hq-glass);
     -webkit-backdrop-filter: blur(28px) saturate(1.6); backdrop-filter: blur(28px) saturate(1.6);

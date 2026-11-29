@@ -698,6 +698,7 @@ struct SoftEdgeOnlyScrolled: ViewModifier {
 }
 
 struct SettingsRootView: View {
+    @Environment(\.displayScale) private var displayScale
     @Bindable var model: SettingsRootModel
     let router: SettingsRouter
     let actions: SettingsFileActions
@@ -712,13 +713,17 @@ struct SettingsRootView: View {
             // pushed page (Notifications, Theme) slides in there and the categories never leave.
             HStack(spacing: 0) {
                 SettingsCategoryColumn(model: model, router: router)
-                // [Mac AAA 2026-11-16] The Mac's pane line, as between the sidebar and the chat: the stroke token drew
-                // the column's edge darker than the page in dark (it could not be seen at all).
-                #if targetEnvironment(macCatalyst)
-                Rectangle().fill(Color(uiColor: HQPalette.paneLine)).frame(width: HQShape.pixel(UIScreen.main.scale)).ignoresSafeArea()
-                #else
-                Rectangle().fill(Color.hqStroke).frame(width: HQShape.pixel(UIScreen.main.scale)).ignoresSafeArea()
-                #endif
+                    .overlay(alignment: .trailing) {
+                        // [Mac AAA 2026-11-16] The Mac's pane line, as between the sidebar and the chat: the stroke token drew
+                        // the column's edge darker than the page in dark (it could not be seen at all).
+                        // Overlaid on the column rather than taking fractional width in the HStack, so a 1-pixel divider on
+                        // 2x Retina Macs never shifts `SettingsPaneHost` to a half-point origin/width.
+                        #if targetEnvironment(macCatalyst)
+                        Rectangle().fill(Color(uiColor: HQPalette.paneLine)).frame(width: HQShape.pixel(displayScale)).ignoresSafeArea()
+                        #else
+                        Rectangle().fill(Color.hqStroke).frame(width: HQShape.pixel(displayScale)).ignoresSafeArea()
+                        #endif
+                    }
                 if let pane = model.pane {
                     SettingsPaneHost(stack: pane).ignoresSafeArea()
                 } else {

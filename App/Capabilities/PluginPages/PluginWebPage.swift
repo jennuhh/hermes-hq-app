@@ -43,6 +43,7 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
     private weak var services: AppModel?
     let state = PluginWebPageState()
     private var web: WKWebView?
+    private var webTrailing: NSLayoutConstraint?
     private var schemes: PluginPageSchemeHandler?
     private var status: UIHostingController<HQScaledRoot<PluginWebPageStatus>>?
     private var troubleBar: UIHostingController<HQScaledRoot<PluginWebPageTrouble>>?
@@ -83,6 +84,16 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         installBarItemTips()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        syncWebTrailing()
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        syncScrollIndicators()
     }
 
     override func viewDidLoad() {
@@ -215,7 +226,12 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
         web.isOpaque = false
         web.backgroundColor = HQPalette.groupedPage
         web.scrollView.backgroundColor = HQPalette.groupedPage
-        web.scrollView.contentInsetAdjustmentBehavior = .automatic
+        // Never let UIKit toggle horizontal safe-area content insets based on `contentSize.width > bounds.width`:
+        // on fractional widths (2x Retina Mac Settings / Catalyst 77% scaling) or responsive breakpoints with non-zero
+        // side safe area, `.automatic` creates an infinite feedback loop where WebKit alternates between full and
+        // inset viewport widths every frame. `host.css` pads `#root` with `env(safe-area-inset-*)` on all four edges.
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        web.scrollView.automaticallyAdjustsScrollIndicatorInsets = false
         web.scrollView.keyboardDismissMode = .interactive
         web.allowsBackForwardNavigationGestures = false
         web.accessibilityIdentifier = "plugin-web-page.web"
@@ -224,13 +240,18 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
         #endif
         web.translatesAutoresizingMaskIntoConstraints = false
         view.insertSubview(web, at: 0)
+        let trailing = web.trailingAnchor.constraint(equalTo: view.trailingAnchor,
+                                                     constant: Self.integralWidthTrailingInset(for: view.bounds.width))
+        webTrailing = trailing
         NSLayoutConstraint.activate([
             web.topAnchor.constraint(equalTo: view.topAnchor),
             web.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             web.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            web.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            trailing,
         ])
         self.web = web
+        setContentScrollView(web.scrollView, for: .top)
+        syncScrollIndicators()
         web.accessibilityElementsHidden = state.phase != .ready
         web.load(URLRequest(url: URL(string: "\(Self.scheme)://page\(pageURLPath)")!))
         watchdog = Task { [weak self] in
@@ -239,6 +260,45 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
             AppLog.note("plugin-pages", "\(self.page.name) never said it was ready")
             self.state.phase = .failed(title: "\(self.page.label) Didn’t Start", words: "Its page took too long to load. Try again.")
         }
+    }
+
+    private func syncWebTrailing() {
+        guard let webTrailing else { return }
+        let constant = Self.integralWidthTrailingInset(for: view.bounds.width)
+        if abs(webTrailing.constant - constant) > 0.001 {
+            webTrailing.constant = constant
+        }
+    }
+
+    private func syncScrollIndicators() {
+        guard let scroll = web?.scrollView else { return }
+        let vertical = Self.verticalScrollIndicatorInsets(for: view.safeAreaInsets)
+        if scroll.verticalScrollIndicatorInsets != vertical {
+            scroll.verticalScrollIndicatorInsets = vertical
+        }
+        let horizontal = Self.horizontalScrollIndicatorInsets(for: view.safeAreaInsets)
+        if scroll.horizontalScrollIndicatorInsets != horizontal {
+            scroll.horizontalScrollIndicatorInsets = horizontal
+        }
+    }
+
+    /// Trailing inset (`<= 0`) that floors `width` to a whole point so WebKit's integer-rounded CSS viewport width
+    /// never exceeds `web.bounds.width` by a fraction of a point and shows a phantom horizontal scrollbar.
+    nonisolated static func integralWidthTrailingInset(for width: CGFloat) -> CGFloat {
+        guard width.isFinite, width > 1 else { return 0 }
+        let remainder = width - floor(width)
+        return remainder > 0.001 ? -remainder : 0
+    }
+
+    /// Vertical scrollbar insets when `contentInsetAdjustmentBehavior == .never`: keeps the indicator clear of the
+    /// navigation bar and home indicator / rounded sheet foot while leaving its side inset at zero.
+    nonisolated static func verticalScrollIndicatorInsets(for safeArea: UIEdgeInsets) -> UIEdgeInsets {
+        UIEdgeInsets(top: max(0, safeArea.top), left: 0, bottom: max(0, safeArea.bottom), right: 0)
+    }
+
+    /// Horizontal scrollbar insets when `contentInsetAdjustmentBehavior == .never`.
+    nonisolated static func horizontalScrollIndicatorInsets(for safeArea: UIEdgeInsets) -> UIEdgeInsets {
+        UIEdgeInsets(top: 0, left: max(0, safeArea.left), bottom: max(0, safeArea.bottom), right: max(0, safeArea.right))
     }
 
     /// [plugin-pages-more] The bots that have this page; picking one shows its page in this one's place.
