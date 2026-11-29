@@ -282,6 +282,14 @@ internal static class SettingsPanes
 
     // ---------------------------------------------------------------- Appearance (AppearancePage.swift: LookModePicker, HermesCornersRow, Window Transparency, BotChatsStyle, Reset)
 
+    private static string BackdropSummary()
+    {
+        var app = BackdropPainter.Prefs.Load(BackdropPlace.App);
+        var chats = BackdropPainter.Prefs.Load(BackdropPlace.Chats);
+        if (app.Source != null) return app.Summary(app);
+        return chats.Summary(app);
+    }
+
     private static FrameworkElement Appearance(SettingsPage page)
     {
         var state = ThemeService.State;
@@ -352,7 +360,7 @@ internal static class SettingsPanes
             // [theme-pages] Chats (AppearancePage `chats`): Chat Bubbles, Backgrounds (Native look), Thinking Bar.
             Kit.Section(ChatBubbles.SectionTitle, null,
                 Kit.Nav(GBubbles, ChatBubbles.Label, ChatBubbles.Value(state), () => Go(page, ChatBubbles.Target), ChatBubbles.RowId),
-                !state.DesktopLook ? Kit.Nav(GPalette, BackdropPrefs.Title, BackdropPainter.Prefs.Load(BackdropPlace.Chats).Summary(BackdropPainter.Prefs.Load(BackdropPlace.App)), () => Go(page, BackdropPrefs.Target), "settings.backgrounds") : null,
+                !state.DesktopLook ? Kit.Nav(GPalette, BackdropPrefs.Title, BackdropSummary(), () => Go(page, BackdropPrefs.Target), "settings.backgrounds") : null,
                 ThinkingBarControl()),
             // [density] [working-ring] [chats-under] Bots & Sessions (AppearancePage `lists`): Density, BotChatsStyle, Working Ring.
             Kit.Section(WorkingRing.SectionTitle, DensityRow.ListsNote(state),

@@ -71,7 +71,7 @@ public static class Kit
         return new Border
         {
             Child = stack, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
-            Background = Res<Brush>("CardBackgroundFillColorDefaultBrush"), BorderBrush = Res<Brush>("CardStrokeColorDefaultBrush"),
+            Background = Res<Brush>("HQSoftCardBrush"), BorderBrush = Res<Brush>("HQSoftCardStrokeBrush"),
         };
     }
 

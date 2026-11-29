@@ -63,8 +63,8 @@ internal static class Kit
             }
             s.Children.Add(new Border
             {
-                Child = card, CornerRadius = new CornerRadius(8), Background = Brush("CardBackgroundFillColorDefaultBrush"),
-                BorderBrush = Brush("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
+                Child = card, CornerRadius = new CornerRadius(8), Background = Brush("HQSoftCardBrush"),
+                BorderBrush = Brush("HQSoftCardStrokeBrush"), BorderThickness = new Thickness(1),
             });
         }
         if (footer is { Length: > 0 }) s.Children.Add(new TextBlock { Text = footer, FontSize = 12, Foreground = Secondary, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14, 6, 14, 0) });

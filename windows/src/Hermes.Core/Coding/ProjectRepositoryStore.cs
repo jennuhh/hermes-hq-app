@@ -259,7 +259,9 @@ public sealed class CodingApi(IPagesRest rest)
     public const string Base = "/api/plugins/hermes-hq-push/sessions";
     public IPagesRest Rest { get; } = rest;
 
-    /// `POST /api/plugins/hermes-hq-push/sessions/pr-status`
+    public const int MaxPRStatusBatch = 32;
+
+    /// `POST /api/plugins/hermes-hq-push/sessions/pr-status` (chunked to <= 32 items per request to match server validation).
     public async Task<Dictionary<string, SessionPRStatus>> FetchPRStatusAsync(
         IReadOnlyList<(string Profile, string SessionId)> sessions,
         bool fresh = false,
@@ -269,31 +271,35 @@ public sealed class CodingApi(IPagesRest rest)
         var result = new Dictionary<string, SessionPRStatus>(StringComparer.Ordinal);
         if (sessions.Count == 0) return result;
 
-        var body = new JsonObject
+        for (var offset = 0; offset < sessions.Count; offset += MaxPRStatusBatch)
         {
-            ["sessions"] = new JsonArray([.. sessions.Select(s => (JsonNode)new JsonObject
+            var chunk = sessions.Skip(offset).Take(MaxPRStatusBatch).ToList();
+            var body = new JsonObject
             {
-                ["profile"] = s.Profile,
-                ["id"] = s.SessionId,
-            })]),
-        };
-        if (fresh) body["fresh"] = true;
-        if (detail && sessions.Count <= 4) body["detail"] = true;
+                ["sessions"] = new JsonArray([.. chunk.Select(s => (JsonNode)new JsonObject
+                {
+                    ["profile"] = s.Profile,
+                    ["id"] = s.SessionId,
+                })]),
+            };
+            if (fresh) body["fresh"] = true;
+            if (detail && sessions.Count <= 4) body["detail"] = true;
 
-        var json = await Rest.JsonAsync(HttpMethod.Post, Base + "/pr-status", body: body, ct: ct);
-        if (json.Obj("statuses") is { } map)
-        {
-            foreach (var (key, value) in map)
-                result[key] = PRFacts.ParseStatus(value);
-        }
-        else if (json.Arr("items") is { } list)
-        {
-            foreach (var item in list)
+            var json = await Rest.JsonAsync(HttpMethod.Post, Base + "/pr-status", body: body, ct: ct);
+            if (json.Obj("statuses") is { } map)
             {
-                var profile = item.Text("profile");
-                var id = item.Text("id");
-                if (profile != null && id != null)
-                    result[$"{profile}:{id}"] = PRFacts.ParseStatus(item.Get("status") ?? item);
+                foreach (var (key, value) in map)
+                    result[key] = PRFacts.ParseStatus(value);
+            }
+            else if ((json.Arr("sessions") ?? json.Arr("items")) is { } list)
+            {
+                foreach (var item in list)
+                {
+                    var profile = item.Text("profile");
+                    var id = item.Text("id");
+                    if (profile != null && id != null)
+                        result[$"{profile}:{id}"] = PRFacts.ParseStatus(item.Get("status") ?? item);
+                }
             }
         }
         return result;
@@ -644,9 +650,16 @@ public sealed class CodingStore(CodingApi? api, IKeyValueStore? prefs = null)
             PutStatus(key, existing with { State = closed ? SessionPRState.Closed : SessionPRState.Open, Manual = closed });
             return true;
         }
-        var updated = await Api.MarkClosedAsync(profile, sessionId, closed, ct);
-        if (updated != null) PutStatus(key, updated);
-        return updated != null;
+        try
+        {
+            var updated = await Api.MarkClosedAsync(profile, sessionId, closed, ct);
+            if (updated != null) PutStatus(key, updated);
+            return updated != null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
     }
 
     private static string SettingsStorageKey(string projectKey) => "project.settings." + projectKey;
