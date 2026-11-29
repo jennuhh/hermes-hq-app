@@ -163,6 +163,10 @@ public class TextScaleWalkTests
         Assert.Equal("Highlight", HighContrastWalkProof.SystemColourFor("HQMeBubbleBrush"));
         Assert.Equal("HighlightText", HighContrastWalkProof.SystemColourFor("HQMeTextBrush"));
         Assert.Equal("Highlight", HighContrastWalkProof.SystemColourFor("HQMeBorderBrush"));
+        Assert.Equal("Window", HighContrastWalkProof.SystemColourFor("HQSoftCardBrush"));
+        Assert.Equal("Window", HighContrastWalkProof.SystemColourFor("HQListSoftCardBrush"));
+        Assert.Equal("WindowText", HighContrastWalkProof.SystemColourFor("HQSoftCardStrokeBrush"));
+        Assert.Equal("Window", HighContrastWalkProof.SystemColourFor("HQListSoftCardStrokeBrush"));
         Assert.Null(HighContrastWalkProof.SystemColourFor("HQNoSuchBrush"));
         foreach (var (_, element) in HighContrastWalkProof.Palette)
             Assert.Contains(element, HighContrastWalkProof.SystemColours);

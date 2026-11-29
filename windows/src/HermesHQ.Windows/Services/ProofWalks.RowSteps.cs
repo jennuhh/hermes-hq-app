@@ -122,7 +122,7 @@ internal static partial class ProofWalks
     /// A row as drawn: its UI Automation name and every word it draws.
     private readonly record struct DrawnRow(string? Name, IReadOnlyList<string> Texts);
 
-    private static DrawnRow Drawn(ListViewItem? item) => item == null ? new(null, [])
+    private static DrawnRow Drawn(FrameworkElement? item) => item == null ? new(null, [])
         : new(AutomationProperties.GetName(item), [.. Shown(item).OfType<TextBlock>().Select(t => t.Text)]);
 
     /// The open sidebar's row of that bot, checked as drawn.
@@ -133,10 +133,10 @@ internal static partial class ProofWalks
     /// The Sessions page's row whose name starts with that title, checked as drawn (brought into view first).
     private static string? SessionRowSays(string title, Func<DrawnRow, string?> check)
     {
-        if (Shown(Root).OfType<SessionsPage>().FirstOrDefault()?.FindName("SessionList") is not ListView list) return check(new(null, []));
-        var item = (list.ItemsSource as IEnumerable<object> ?? []).OfType<ListViewItem>()
-            .FirstOrDefault(i => AutomationProperties.GetName(i) is { } name && name.StartsWith(title + ". ", StringComparison.Ordinal));
-        if (item != null && !item.IsLoaded) list.ScrollIntoView(item);
+        if (Shown(Root).OfType<SessionsPage>().FirstOrDefault()?.FindName("SessionList") is not DependencyObject list) return check(new(null, []));
+        var item = Shown(list).OfType<ContentControl>()
+            .FirstOrDefault(i => i.Tag?.GetType().Name == "ChatRow" && AutomationProperties.GetName(i) is { } name && name.StartsWith(title + ". ", StringComparison.Ordinal));
+        if (item != null) item.StartBringIntoView();
         return check(Drawn(item));
     }
 

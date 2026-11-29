@@ -92,8 +92,6 @@ public static class ThemeService
         ("HQSidebarPanelBrush", t => t.SidebarPanel),
         ("HQGroupedBrush", t => t.Grouped),
         ("HQCardBrush", t => t.GroupedCard),
-        ("HQSoftCardStrokeBrush", t => CardStroke(t)),
-        ("HQListSoftCardStrokeBrush", t => ListCardStroke(t)),
         ("HQLabelBrush", t => t.Label),
         ("HQLabel2Brush", t => t.Label2),
         ("HQLabel3Brush", t => t.Label3),
@@ -133,6 +131,8 @@ public static class ThemeService
     private static readonly Dictionary<string, SolidColorBrush> Brushes = [];
     private static AcrylicBrush? _softCardBrush;
     private static AcrylicBrush? _listSoftCardBrush;
+    private static SolidColorBrush? _softCardStrokeBrush;
+    private static SolidColorBrush? _listSoftCardStrokeBrush;
     private static FrameworkElement? _root;
     private static Frame? _content;
     private static bool _paintedRoot;
@@ -186,10 +186,25 @@ public static class ThemeService
         _listSoftCardBrush = new AcrylicBrush { AlwaysUseFallback = true };
         light["HQSoftCardBrush"] = _softCardBrush;
         dark["HQSoftCardBrush"] = _softCardBrush;
-        contrast["HQSoftCardBrush"] = _softCardBrush;
         light["HQListSoftCardBrush"] = _listSoftCardBrush;
         dark["HQListSoftCardBrush"] = _listSoftCardBrush;
-        contrast["HQListSoftCardBrush"] = _listSoftCardBrush;
+        _softCardStrokeBrush = new SolidColorBrush();
+        _listSoftCardStrokeBrush = new SolidColorBrush();
+        Brushes["HQSoftCardStrokeBrush"] = _softCardStrokeBrush;
+        Brushes["HQListSoftCardStrokeBrush"] = _listSoftCardStrokeBrush;
+        light["HQSoftCardStrokeBrush"] = _softCardStrokeBrush;
+        dark["HQSoftCardStrokeBrush"] = _softCardStrokeBrush;
+        light["HQListSoftCardStrokeBrush"] = _listSoftCardStrokeBrush;
+        dark["HQListSoftCardStrokeBrush"] = _listSoftCardStrokeBrush;
+        foreach (var key in new[] { "HQSoftCardBrush", "HQListSoftCardBrush", "HQSoftCardStrokeBrush", "HQListSoftCardStrokeBrush" })
+        {
+            if (Hermes.Core.Shell.HighContrastWalkProof.SystemColourFor(key) is { } element)
+            {
+                var inContrast = new SolidColorBrush();
+                ContrastBrushes[key] = (inContrast, Enum.Parse<Windows.UI.ViewManagement.UIElementType>(element));
+                contrast[key] = inContrast;
+            }
+        }
         Paint();
         BackdropPrefs.Changed -= OnBackdropChanged;
         BackdropPrefs.Changed += OnBackdropChanged;
@@ -214,6 +229,10 @@ public static class ThemeService
 
         ApplySoftCard(_softCardBrush, t, active ? style : CardStyle.Solid, transparentWhenOff: false);
         ApplySoftCard(_listSoftCardBrush, t, style, transparentWhenOff: true);
+        if (_softCardStrokeBrush != null)
+            _softCardStrokeBrush.Color = ToColor(CardStroke(t, active, style));
+        if (_listSoftCardStrokeBrush != null)
+            _listSoftCardStrokeBrush.Color = ToColor(ListCardStroke(t, active, style));
     }
 
     private static void ApplySoftCard(AcrylicBrush brush, ThemeTokens t, CardStyle style, bool transparentWhenOff)
@@ -247,29 +266,20 @@ public static class ThemeService
         brush.FallbackColor = ToColor(t.GroupedCard);
     }
 
-    private static Hermes.Core.Settings.Rgba CardStroke(ThemeTokens t)
+    private static Hermes.Core.Settings.Rgba CardStroke(ThemeTokens t, bool active, CardStyle style)
     {
-        if (SystemHighContrast || State.DesktopLook) return t.Separator;
-        var appBg = new BackdropPrefs(FilePreferences.Shared).Load(BackdropPlace.App);
-        if (appBg.Source == null) return t.Separator;
-        var style = appBg.CardStyle.Effective(HermesHQ.Shell.GlassShell.SystemReduceTransparency);
+        if (!active) return t.Separator;
         return style switch
         {
             CardStyle.Off => t.Separator,
             CardStyle.Tinted => t.Tint.Alpha(Dark ? 0.14 : 0.10),
-            CardStyle.Glass => Dark ? new Hermes.Core.Settings.Rgba(255, 255, 255, 0.28) : new Hermes.Core.Settings.Rgba(255, 255, 255, 0.88),
+            CardStyle.Glass => Dark ? Hermes.Core.Settings.Rgba.White.Alpha(0.28) : Hermes.Core.Settings.Rgba.White.Alpha(0.88),
             _ => t.Separator,
         };
     }
 
-    private static Hermes.Core.Settings.Rgba ListCardStroke(ThemeTokens t)
-    {
-        if (SystemHighContrast || State.DesktopLook) return new Hermes.Core.Settings.Rgba(0, 0, 0, 0);
-        var appBg = new BackdropPrefs(FilePreferences.Shared).Load(BackdropPlace.App);
-        if (appBg.Source == null) return new Hermes.Core.Settings.Rgba(0, 0, 0, 0);
-        var style = appBg.CardStyle.Effective(HermesHQ.Shell.GlassShell.SystemReduceTransparency);
-        return style == CardStyle.Off ? new Hermes.Core.Settings.Rgba(0, 0, 0, 0) : CardStroke(t);
-    }
+    private static Hermes.Core.Settings.Rgba ListCardStroke(ThemeTokens t, bool active, CardStyle style) =>
+        !active || style == CardStyle.Off ? Hermes.Core.Settings.Rgba.Clear : CardStroke(t, active, style);
 
     private static readonly Dictionary<string, (SolidColorBrush Brush, Windows.UI.ViewManagement.UIElementType Element)> ContrastBrushes = [];
     // Made on first use, never in the type's initializer (ApplyStartupTheme runs in App's constructor).

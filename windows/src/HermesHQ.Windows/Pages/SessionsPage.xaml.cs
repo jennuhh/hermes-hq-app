@@ -124,17 +124,34 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
     /// [density] Theme › Density: the rows again at the new sizes.
     private void OnDensity() => Rebuild();
 
-    private static string SessionModeSignature() =>
-        $"{(ThemeService.State.Compact ? '1' : '0')}|{(WorkingRing.IsOn ? '1' : '0')}|{(ThemeService.Dark ? 'D' : 'L')}|{ThemeService.State.SkinId}|{(ThemeService.State.DesktopLook ? '1' : '0')}";
+    private static string SessionModeSignature(SessionStore store) =>
+        $"{(ThemeService.State.Compact ? '1' : '0')}|{(WorkingRing.IsOn ? '1' : '0')}|{(ThemeService.Dark ? 'D' : 'L')}|{ThemeService.State.SkinId}|{(ThemeService.State.DesktopLook ? '1' : '0')}|{ThemeService.State.ShapeRadius(Hermes.Core.Settings.ShapeRole.Card, 12):0.##}|{(store.Prefs.BotFaces ? '1' : '0')}|{(store.Prefs.RecentRows ? '1' : '0')}|{string.Join(",", store.Prefs.ShownDetail.OrderBy(d => d).Select(d => (int)d))}";
 
     private string SessionRowSignature(Row row, SessionStore store) => row switch
     {
-        HeaderRow h => $"H|{h.Group.Id}|{h.Group.Title}|{h.Group.Sessions.Count}|{(h.Group.Collapsed ? '1' : '0')}",
-        ProjectRow p => $"P|{p.Group.Id}|{p.Group.LatestTitle}|{p.Group.Sessions.Count}|{p.Group.Needs}|{p.Group.Ready}|{p.Group.Busy}|{p.Group.Branch}|{string.Join(",", p.Group.Profiles)}",
+        HeaderRow h => $"H|{h.Group.Id}|{h.Group.Title}|{h.Group.Sessions.Count}|{h.Group.Total}|{h.Group.Unread}|{(h.Group.Collapsed ? '1' : '0')}",
+        ProjectRow p => $"P|{p.Group.Id}|{p.Group.Title}|{p.Group.LatestTitle}|{p.Group.Sessions.Count}|{p.Group.Total}|{p.Group.Unread}|{ListTime.Format(p.Group.Newest)}|{p.Group.Needs}|{p.Group.Ready}|{p.Group.Busy}|{p.Group.Branch}|{string.Join(",", p.Group.Profiles)}",
         MoreRow m => $"M|{m.Group.Id}|{m.Group.More}|{(m.Group.Expanded ? '1' : '0')}",
-        ChatRow c => $"C|{c.Chat.Profile}/{c.Chat.Id}|{(c.Chat.Profile + "/" + c.Chat.Id == _openId ? 'S' : 'N')}|{c.Chat.Title}|{c.Chat.Status}|{c.Chat.Step}|{ListTime.Format(c.Chat.LastActive)}|{(c.Chat.Unread ? '1' : '0')}|{(c.Chat.Pinned ? '1' : '0')}|{(c.Chat.Archived ? '1' : '0')}|{(c.Recent ? '1' : '0')}|{(c.YesterdayGroup ? '1' : '0')}|{(WorkingRing.ShowsChatRing(c.Chat, WorkingRing.IsOn) ? '1' : '0')}|{store.BotNames.GetValueOrDefault(c.Chat.Profile)}",
+        ChatRow c => ChatRowSignature(c, store),
         _ => "",
     };
+
+    private string ChatRowSignature(ChatRow c, SessionStore store)
+    {
+        var s = c.Chat;
+        var detail = store.Prefs.ShownDetail;
+        var timeLabel = c.YesterdayGroup ? ListTime.FormatClock(s.LastActive) : ListTime.Format(s.LastActive);
+        var pending = s.Pending is { } pen ? $"{(pen.Failed ? 'F' : 'P')}:{pen.Prefix}:{pen.Text}" : "";
+        var prSig = "";
+        if (ResolvePR(s) is { } pr)
+        {
+            var showMark = pr.DrawsMark && !(pr.State == SessionPRState.Unknown && pr.UnknownReason == SessionPRUnknownReason.Unmatched);
+            var verdict = showMark ? PRVerdict.ForActiveRow(pr)?.DisplayText : null;
+            prSig = $"{(showMark ? '1' : '0')}|{(int)pr.State}|{pr.Number}|{pr.Label}|{pr.Summary}|{(CodingPipeline.IsReadyToMerge(s, pr) ? '1' : '0')}|{(CodingPipeline.HasFailingChecks(s, pr) ? '1' : '0')}|{pr.Checks?.Failed}|{verdict}";
+        }
+        var muted = _hub?.Bots.MuteOf(s.Profile, DateTimeOffset.UtcNow) != null;
+        return $"C|{s.Profile}/{s.Id}|{(s.Profile + "/" + s.Id == _openId ? 'S' : 'N')}|{s.Title}|{(int)s.Status}|{(s.IsRunning ? '1' : '0')}|{s.Step}|{timeLabel}|{(s.Unread ? '1' : '0')}|{(s.Pinned ? '1' : '0')}|{(s.Archived ? '1' : '0')}|{(c.Recent ? '1' : '0')}|{(c.YesterdayGroup ? '1' : '0')}|{(WorkingRing.ShowsChatRing(s, WorkingRing.IsOn) ? '1' : '0')}|{SessionRules.OwnerName(s.Profile, store.BotNames)}|{(muted ? '1' : '0')}|{pending}|{SessionRowWords.DetailText(s, detail)}|{SessionRowWords.Trailing(s, detail, timeLabel)}|{prSig}";
+    }
 
     private void Rebuild()
     {
@@ -196,7 +213,7 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
             CloseEmbeddedChat();
         }
 
-        var mode = SessionModeSignature();
+        var mode = SessionModeSignature(store);
         var nextSigs = sections.Select(sec => string.Join("\n", sec.Select(r => SessionRowSignature(r, store)))).ToList();
         var modeChanged = mode != _lastModeSignature;
         if (!modeChanged && nextSigs.Count == _lastSectionSignatures.Count && nextSigs.SequenceEqual(_lastSectionSignatures))
