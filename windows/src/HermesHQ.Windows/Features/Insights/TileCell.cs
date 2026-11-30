@@ -249,8 +249,8 @@ public sealed class TileCell : Grid
                 card.Children.Add(foot);
                 Children.Add(new Border
                 {
-                    Child = card, CornerRadius = new CornerRadius(Radius), Background = Kit.Brush("CardBackgroundFillColorDefaultBrush"),
-                    BorderBrush = Kit.Brush("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
+                    Child = card, CornerRadius = new CornerRadius(Radius), Background = Kit.Brush("HQSoftCardBrush"),
+                    BorderBrush = Kit.Brush("HQSoftCardStrokeBrush"), BorderThickness = new Thickness(1),
                 });
                 break;
             }

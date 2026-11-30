@@ -355,7 +355,7 @@ internal sealed class ListScreen : Screen
         var available = m.CatalogAvailable;
         var popular = available.Take(8).ToList();
         if (popular.Count == 0) return;
-        var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 168, ItemHeight = 88, Margin = new Thickness(8) };
+        var grid = new FlowWrapPanel { HorizontalSpacing = 8, VerticalSpacing = 8, Margin = new Thickness(8), HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var e in popular)
         {
             var face = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };

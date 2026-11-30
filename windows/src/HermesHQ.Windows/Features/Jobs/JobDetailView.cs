@@ -19,7 +19,7 @@ internal sealed class JobDetailView : Grid
     private readonly JobActions _actions;
     private readonly Action<CronJob, CronRun> _openRun;
     private readonly DispatcherQueue _ui = DispatcherQueue.GetForCurrentThread();
-    private readonly StackPanel _column = new() { MaxWidth = 720, Spacing = 4, Padding = new Thickness(24, 8, 24, 32) };
+    private readonly StackPanel _column = new() { Spacing = 4, Padding = new Thickness(24, 8, 24, 32), HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly DispatcherQueueTimer _timer;
     private CronJob? _last;
     private List<CronRun> _runs = [];
@@ -42,8 +42,18 @@ internal sealed class JobDetailView : Grid
         AutomationProperties.SetAutomationId(edit, "job.edit");
         edit.Click += (_, _) => { if (Job is { } j) _actions.Edit(j); };
         Children.Add(edit);
-        var scroll = new ScrollViewer { Content = _column, HorizontalScrollMode = ScrollMode.Disabled };
-        _column.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var scroll = new ScrollViewer
+        {
+            Content = _column,
+            HorizontalScrollMode = ScrollMode.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
+        scroll.SizeChanged += (_, _) =>
+        {
+            if (scroll.ViewportWidth > 0)
+                _column.Width = scroll.ViewportWidth;
+        };
         SetRow(scroll, 1);
         Children.Add(scroll);
         // Runs: again every 60 s while the page shows (8 s on a gateway without change events).

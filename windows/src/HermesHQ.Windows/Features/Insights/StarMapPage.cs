@@ -436,7 +436,7 @@ public sealed partial class StarMapPage : InsightsPage, HermesHQ.Shell.IKeyRefre
         var card = new Border
         {
             Child = words, Padding = new Thickness(16), CornerRadius = new CornerRadius(10),
-            Background = Kit.Brush("CardBackgroundFillColorDefaultBrush"), BorderBrush = Kit.Brush("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
+            Background = Kit.Brush("HQSoftCardBrush"), BorderBrush = Kit.Brush("HQSoftCardStrokeBrush"), BorderThickness = new Thickness(1),
         };
         var tagWords = StarMapRules.Tags(node);
         var tags = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };

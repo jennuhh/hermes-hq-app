@@ -135,7 +135,7 @@ internal sealed class DelimitedTableView : Grid
         var card = new Border
         {
             Child = sideways, Margin = new Thickness(16, 0, 16, 16), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
-            BorderBrush = Look.Brush("CardStrokeColorDefaultBrush"), Background = Look.Brush("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = Look.Brush("HQSoftCardStrokeBrush"), Background = Look.Brush("HQSoftCardBrush"),
         };
         Grid.SetRow(card, 1);
         Children.Add(card);

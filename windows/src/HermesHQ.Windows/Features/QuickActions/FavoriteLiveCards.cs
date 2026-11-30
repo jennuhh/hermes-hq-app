@@ -82,8 +82,8 @@ internal static class FavoriteLiveCards
             VerticalContentAlignment = VerticalAlignment.Stretch,
             Padding = new Thickness(14, 12, 14, 12),
             CornerRadius = new CornerRadius(14),
-            Background = PageKit.Brush("CardBackgroundFillColorDefaultBrush"),
-            BorderBrush = PageKit.Brush("CardStrokeColorDefaultBrush"),
+            Background = PageKit.Brush("HQSoftCardBrush"),
+            BorderBrush = PageKit.Brush("HQSoftCardStrokeBrush"),
             BorderThickness = new Thickness(1),
         };
         AutomationProperties.SetAutomationId(card, "quick-tile-" + tile.Id);
@@ -1095,8 +1095,8 @@ internal static class FavoriteLiveCards
             VerticalContentAlignment = VerticalAlignment.Stretch,
             Padding = new Thickness(6, 6, 6, 6),
             CornerRadius = new CornerRadius(12),
-            Background = PageKit.Brush("CardBackgroundFillColorDefaultBrush"),
-            BorderBrush = PageKit.Brush("CardStrokeColorDefaultBrush"),
+            Background = PageKit.Brush("HQSoftCardBrush"),
+            BorderBrush = PageKit.Brush("HQSoftCardStrokeBrush"),
             BorderThickness = new Thickness(1),
         };
         AutomationProperties.SetAutomationId(btn, "quick-tile-" + tile.Id);

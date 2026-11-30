@@ -167,6 +167,7 @@ public sealed class ListsHub
         try { await run(); }
         catch (OperationCanceledException) { }
         catch (GatewayException e) { AppLog.Note(area, $"read failed: {e.Code}"); }
+        catch (Exception e) { AppLog.Note(area, $"read failed: {e.GetType().Name}"); }
     }
 
     private async Task PollRosterAsync(CancellationToken ct)

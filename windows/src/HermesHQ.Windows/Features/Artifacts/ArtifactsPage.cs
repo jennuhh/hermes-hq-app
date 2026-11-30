@@ -400,14 +400,24 @@ public sealed partial class ArtifactsPage : Page, IKeyRefreshing
     };
 
     /// "Saturday 9": the heading, then its count in the heads' lighter ink (owner 2026-11-17, Mac calls Q5).
-    private static TextBlock Head(string name, int count)
+    private static FrameworkElement Head(string name, int count)
     {
-        var head = new TextBlock { FontSize = 14, Margin = new Thickness(0, 14, 0, 8) };
+        var head = new TextBlock { FontSize = 14 };
         head.Inlines.Add(new Run { Text = name, FontWeight = FontWeights.SemiBold, Foreground = Look.Brush("TextFillColorSecondaryBrush") });
         head.Inlines.Add(new Run { Text = $" {count}", Foreground = Look.Brush("TextFillColorTertiaryBrush") });
         AutomationProperties.SetHeadingLevel(head, AutomationHeadingLevel.Level2);
         AutomationProperties.SetName(head, $"{name}, {count}");
-        return head;
+        return new Border
+        {
+            Child = head,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Background = Look.Brush("HQListSoftCardBrush"),
+            BorderBrush = Look.Brush("HQListSoftCardStrokeBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 3, 10, 3),
+            Margin = new Thickness(0, 14, 0, 8),
+        };
     }
 
     private Grid ArtifactGrid(List<ArtifactRecord> records, bool images)
@@ -592,8 +602,8 @@ public sealed partial class ArtifactsPage : Page, IKeyRefreshing
         {
             Content = content, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Padding = new Thickness(10, 10, 48, 10), MinHeight = 64, CornerRadius = new CornerRadius(10),
-            Background = missing ? new SolidColorBrush(Microsoft.UI.Colors.Transparent) : Look.Brush("CardBackgroundFillColorDefaultBrush"),
-            BorderBrush = missing ? new SolidColorBrush(Microsoft.UI.Colors.Transparent) : Look.Brush("CardStrokeColorDefaultBrush"),
+            Background = missing ? new SolidColorBrush(Microsoft.UI.Colors.Transparent) : Look.Brush("HQSoftCardBrush"),
+            BorderBrush = missing ? new SolidColorBrush(Microsoft.UI.Colors.Transparent) : Look.Brush("HQSoftCardStrokeBrush"),
             BorderThickness = new Thickness(1),
         };
         if (marked)

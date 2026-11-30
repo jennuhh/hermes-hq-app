@@ -963,7 +963,7 @@ public sealed partial class QuickActionsPage : Page, IKeyRefreshing
             Content = face, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Padding = isShort ? new Thickness(14, 10, 14, 10) : new Thickness(16, 14, 16, 14), CornerRadius = new CornerRadius(14),
-            Background = PageKit.Brush("CardBackgroundFillColorDefaultBrush"), BorderBrush = PageKit.Brush("CardStrokeColorDefaultBrush"),
+            Background = PageKit.Brush("HQSoftCardBrush"), BorderBrush = PageKit.Brush("HQSoftCardStrokeBrush"),
             BorderThickness = new Thickness(1),
         };
         AutomationProperties.SetAutomationId(button, "quick-tile-" + tile.Id);

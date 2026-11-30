@@ -505,7 +505,7 @@ public sealed partial class CommandCenterPage : InsightsPage, IKeyRefreshing
         return new Border
         {
             Padding = new Thickness(14, 11, 14, 11), CornerRadius = new CornerRadius(12),
-            Background = Brush("CardBackgroundFillColorDefaultBrush"), BorderBrush = Brush("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
+            Background = Brush("HQSoftCardBrush"), BorderBrush = Brush("HQSoftCardStrokeBrush"), BorderThickness = new Thickness(1),
             Child = new StackPanel { Spacing = 8, Children = { head, content } },
         };
     }
@@ -522,7 +522,7 @@ public sealed partial class CommandCenterPage : InsightsPage, IKeyRefreshing
         var b = new Border
         {
             Padding = new Thickness(13, 10, 13, 10), CornerRadius = new CornerRadius(12), Child = panel,
-            Background = Brush("CardBackgroundFillColorDefaultBrush"), BorderBrush = Brush("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
+            Background = Brush("HQSoftCardBrush"), BorderBrush = Brush("HQSoftCardStrokeBrush"), BorderThickness = new Thickness(1),
         };
         AutomationProperties.SetName(b, $"{title}, {value}{(note != null ? ", " + note : "")}");
         return b;
