@@ -479,18 +479,24 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         }
         ideas.onNotice = { [weak self] text in self?.notices.show(text, seconds: 4) }
         store.onNotice = { [weak self] text in
-            guard let self else { return }
-            guard let sheet = self.presentedViewController else {
+            guard let target = Self.activeNoticeTarget(fallback: self) else { return }
+            guard let sheet = target.presentedViewController else {
                 #if targetEnvironment(macCatalyst)
+                // [mac-tasks-window] If this Tasks page is in its own window with a task open beside it, show task-scoped notices there.
+                if let tasksWin = target.tasksWindow,
+                   let model = TodoSheet.model(of: tasksWin.detailTop), model.taskID == target.store.noticeTask {
+                    model.show(text)
+                    return
+                }
                 // [mac] Mac polish #44: in two panes the task is open beside the list, not over it: its page says what
                 // went wrong with it. A notice about another task (its row's menu or circle) or the list stays here.
-                if let split = (self.tabBarController as? MainTabController)?.split, split.isDouble,
-                   let model = TodoSheet.model(of: split.detail.topViewController), model.taskID == self.store.noticeTask {
+                if let split = (target.tabBarController as? MainTabController)?.split, split.isDouble,
+                   let model = TodoSheet.model(of: split.detail.topViewController), model.taskID == target.store.noticeTask {
                     model.show(text)
                     return
                 }
                 #endif
-                self.notices.show(text, seconds: 4)
+                target.notices.show(text, seconds: 4)
                 return
             }
             // [goals] A task opened from a goal's page stands over that page: the top sheet says it.
@@ -514,6 +520,22 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             guard let self, self.view.window != nil, self.presentedViewController == nil else { return }
             self.notices.show("Couldn’t refresh. Showing what was saved.")
         }
+    }
+
+    #if targetEnvironment(macCatalyst)
+    /// The standalone Mac Tasks window hosting this page, if any.
+    var tasksWindow: MacTasksWindowController? {
+        navigationController?.parent as? MacTasksWindowController
+    }
+    #endif
+
+    private static func activeNoticeTarget(fallback: TasksViewController?) -> TasksViewController? {
+        let pages = live.allObjects.filter { $0.isViewLoaded }
+        #if targetEnvironment(macCatalyst)
+        if let key = pages.first(where: { $0.view.window?.hqIsAppKitKey == true }) { return key }
+        #endif
+        if let visible = pages.first(where: { $0.view.window != nil }) { return visible }
+        return fallback
     }
 
     isolated deinit {
@@ -2037,6 +2059,17 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         if let presented = presentedViewController { presented.dismiss(animated: false) }
         reveal(id)
         #if targetEnvironment(macCatalyst)
+        if let tasksWin = tasksWindow {
+            let page = TodoSheet.page(taskID: id, store: store, context: context, beside: false)
+            TodoSheet.model(of: page)?.onMarkedDone = { [weak self] task in self?.offerUndoDone(task) }
+            TodoSheet.model(of: page)?.onAssigned = { [weak self] words in self?.openTask(id, asking: words) }
+            TodoSheet.model(of: page)?.close = { [weak tasksWin] in tasksWin?.closeDetail(animated: true) }
+            if atReply { (page as? ChatViewController)?.opensAtReply(); TodoSheet.model(of: page)?.tuck(.alert) }
+            tasksWin.openDetail(page, animated: question == nil)
+            markOnShow(id, keepsSelection: true)
+            if let question, let task = store.task(id) { TodoSheet.model(of: page)?.openChat(task, question: question) }
+            return
+        }
         if (tabBarController as? MainTabController)?.split?.isDouble == true {
             let page = TodoSheet.page(taskID: id, store: store, context: context, beside: true)
             TodoSheet.model(of: page)?.onMarkedDone = { [weak self] task in self?.offerUndoDone(task) }
@@ -2819,6 +2852,13 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             AppLog.note("goals", "plan asked of the goal's lead")
         }
         #if targetEnvironment(macCatalyst)
+        if let tasksWin = tasksWindow {
+            let page = GoalPage.page(goalID: id, store: store, context: context, beside: false)
+            tasksWin.openDetail(page, animated: true)
+            let model = GoalPage.model(of: page)
+            if plan != nil { ask(model) } else if chat { model?.chat?.focusComposer() }
+            return
+        }
         if (tabBarController as? MainTabController)?.split?.isDouble == true {
             let page = GoalPage.page(goalID: id, store: store, context: context, beside: true)
             if isTable { MacDash.closes(page) }
@@ -2975,7 +3015,12 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
     /// Tasks list; any other page, or one pane, clears the mark.
     static func markOnShow(root: UIViewController?, keepsSelection: Bool) {
         let id = TodoSheet.model(of: root)?.taskID
-        for page in live.allObjects { page.markOnShow(id, keepsSelection: keepsSelection) }
+        for page in live.allObjects {
+            #if targetEnvironment(macCatalyst)
+            if page.tasksWindow != nil { continue }   // [mac-tasks-window] standalone window owns its own selection
+            #endif
+            page.markOnShow(id, keepsSelection: keepsSelection)
+        }
     }
 
     /// Marks the row of the task the right pane shows; nil clears it. Select's picking marks no row.

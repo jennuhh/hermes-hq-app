@@ -110,6 +110,10 @@ import UIKit
     static var chat: ChatViewController? {
         #if targetEnvironment(macCatalyst)
         if MacSettingsWindow.isKey || MacFileWindow.isKey { return nil }   // [mac] Mac polish #12: the chat is behind it
+        if MacTasksWindow.isKey {
+            guard let tasksWin = MacTasksWindow.controller, KeyCommands.presented(tasksWin) == nil else { return nil }
+            return tasksWin.chatOnShow
+        }
         #endif
         guard let root = KeyCommands.root, KeyCommands.presented(root) == nil else { return nil }
         return root.chatOnShow
@@ -117,7 +121,7 @@ import UIKit
 
     static var kanbanTask: KanbanTaskHostController? {
         #if targetEnvironment(macCatalyst)
-        if MacSettingsWindow.isKey || MacFileWindow.isKey { return nil }
+        if MacSettingsWindow.isKey || MacFileWindow.isKey || MacTasksWindow.isKey { return nil }
         #endif
         guard let root = KeyCommands.root else { return nil }
         return KeyCommands.kanbanTask(root)

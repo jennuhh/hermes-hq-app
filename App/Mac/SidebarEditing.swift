@@ -158,7 +158,13 @@ import UIKit
                           attributes: canMove(choice, by: -1) ? [] : .disabled) { _ in move(choice, by: -1) }
         let down = UIAction(title: "Move Down", image: UIImage(systemName: "arrow.down"),
                             attributes: canMove(choice, by: 1) ? [] : .disabled) { _ in move(choice, by: 1) }
-        var groups: [UIMenuElement] = [UIMenu(options: .displayInline, children: [up, down])]
+        var groups: [UIMenuElement] = []
+        if choice == .page("tasks") {
+            groups.append(UIMenu(options: .displayInline, children: [
+                UIAction(title: "Open in New Window", image: UIImage(systemName: "macwindow.badge.plus")) { _ in MacTasksWindow.open() },
+            ]))
+        }
+        groups.append(UIMenu(options: .displayInline, children: [up, down]))
         if TabOrder.canHide(choice, from: TabOrder.tabs) {
             groups.append(UIMenu(options: .displayInline, children: [
                 UIAction(title: "Remove from Sidebar", image: UIImage(systemName: "minus.circle")) { _ in remove(choice) },

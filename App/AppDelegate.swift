@@ -16,12 +16,14 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     #if targetEnvironment(macCatalyst)
-    /// [mac-layout] The Mac's Settings window has a scene of its own (`MacSettingsWindow`), and [mac-files] so has each
-    /// file window (`MacFileWindow`); every other is the app's.
+    /// [mac-layout] The Mac's Settings window has a scene of its own (`MacSettingsWindow`), [mac-files] so has each
+    /// file window (`MacFileWindow`), and [mac-tasks-window] so has the standalone Tasks window (`MacTasksWindow`);
+    /// every other is the app's.
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         MacSettingsWindow.configuration(for: connectingSceneSession, options: options)
             ?? MacFileWindow.configuration(for: connectingSceneSession, options: options)
+            ?? MacTasksWindow.configuration(for: connectingSceneSession, options: options)
             ?? UISceneConfiguration(name: "Default", sessionRole: connectingSceneSession.role)
     }
     #endif
@@ -45,6 +47,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         }
         MacSettingsWindow.forgetRestored(application)     // [mac-layout] Settings' own window isn't reopened at launch
         MacFileWindow.forgetRestored(application)         // [mac-files] nor are file windows
+        MacTasksWindow.forgetRestored(application)        // [mac-tasks-window] nor is the Tasks window
         #endif
         LaunchChatMemory.shared.launch()               // [restore] a chat on screen when the last run ended is not reopened
         // [notifications] Before launch finishes, or a tap (or Approve/Deny) that cold-launched the app is dropped.
@@ -569,6 +572,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
         }
         // [m9/ipad] iPad: the two-pane root around the tabs (App/Root/RootSplitController.swift); iPhone: the tabs.
         setRoot(AppRoot.make(root, window: window), animated: !(window?.rootViewController is LaunchViewController))
+        #if targetEnvironment(macCatalyst)
+        MacTasksWindow.accountChanged()               // [mac-tasks-window] refresh open Tasks window for the active gateway
+        #endif
         TalkWiring.rootShown(root)                     // [talk] the away pill floats over this root
         ChatViewController.prewarm()
         #if DEBUG
@@ -584,6 +590,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
         launch?.signInShown()                         // [offline] the launch and offline screens stand down
         #if targetEnvironment(macCatalyst)
         MacSettingsWindow.close()                     // [mac-ui-issues] signed out: Settings has no gateway to show
+        MacTasksWindow.close()                        // [mac-tasks-window] signed out: Tasks has no gateway to show
         #endif
         let driver = SignInServiceDriver(service: model.signIn)
         self.driver = driver

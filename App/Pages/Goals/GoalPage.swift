@@ -862,13 +862,20 @@ enum GoalMenu {
             Task {
                 if await store.deleteGoal(goalID) {
                     PagesHaptics.success()
-                    // Close the goal's page (and Edit Goal over it) once the goal is gone — whether modal or in the Mac split pane.
-                    let detailRoot = presenter?.navigationController?.viewControllers.first(where: { $0 is GoalPageHost }) ?? (presenter as? GoalPageHost)
+                    // Close the goal's page (and Edit Goal over it) once the goal is gone — whether modal, in the Mac split pane, or in the Tasks window.
+                    let detailRoot = presenter?.navigationController?.viewControllers.first(where: { $0 is GoalPageHost || GoalPage.model(of: $0) != nil })
+                        ?? (presenter.flatMap { ($0 is GoalPageHost || GoalPage.model(of: $0) != nil) ? $0 : nil })
                     if let page = detailRoot {
                         if let modalHost = page.navigationController?.presentingViewController ?? page.presentingViewController {
                             modalHost.dismiss(animated: true)
                         } else {
                             if page.presentedViewController != nil { page.dismiss(animated: false) }
+                            #if targetEnvironment(macCatalyst)
+                            if let tasksWin = page.navigationController?.parent as? MacTasksWindowController {
+                                tasksWin.closeDetail(animated: true)
+                                return
+                            }
+                            #endif
                             AppRoot.tabs(page.view.window)?.leave(page, animated: true)
                         }
                     } else if presenter?.presentedViewController != nil {

@@ -217,8 +217,11 @@ extension MoreViewController: KeySearchable {}
     static let toggleSidebar = #selector(AppDelegate.hqToggleSidebar(_:))
     static let toggleList = #selector(AppDelegate.hqToggleList(_:))
     static let toggleTasksSidebar = #selector(AppDelegate.hqToggleTasksSidebar(_:))
-    /// Tasks, while it is the place on show in the main window with nothing over it.
+    /// Tasks, while it is the place on show in the main window or in its own Mac window with nothing over it.
     static var tasksOnShow: TasksViewController? {
+        if let tasksWin = tasksInFront {
+            return presented(tasksWin) == nil ? tasksWin.tasksController : nil
+        }
         guard settingsInFront == nil, fileInFront == nil, let root, presented(root) == nil else { return nil }
         return listOnShow(root) as? TasksViewController
     }
@@ -516,6 +519,9 @@ extension MoreViewController: KeySearchable {}
     /// or save panel), ⌘, opens Settings, and the main window's own commands are off until it is in front.
     static var fileInFront: UIWindowScene? { MacFileWindow.keyScene }
 
+    /// [mac-tasks-window] The standalone Tasks window in front (`MacTasksWindow`).
+    static var tasksInFront: MacTasksWindowController? { MacTasksWindow.isKey ? MacTasksWindow.controller : nil }
+
     /// Escape's step in the Settings window: the ladder's for what the window can hold (a prompt, a sheet, a search);
     /// `.nothing` then goes back a page when there is one.
     static func settingsEscape(_ settings: UINavigationController) -> EscapeAction {
@@ -804,7 +810,11 @@ extension MoreViewController: KeySearchable {}
 
     /// [macpass] The plain arrow walks a chat list now (see `keyCommands`).
     static func arrowsWalk(forward: Bool) -> Bool {
-        guard let root, presented(root) == nil, !MacSettingsWindow.isKey, !MacFileWindow.isKey,
+        if let tasksWin = tasksInFront {
+            guard presented(tasksWin) == nil, tasksWin.view.window?.hqFirstResponder?.hqTypingInput == nil else { return false }
+            return !tasksWin.tasksController.walkOrder.isEmpty
+        }
+        guard let root, presented(root) == nil, !MacSettingsWindow.isKey, !MacFileWindow.isKey, !MacTasksWindow.isKey,
               root.view.window?.isKeyWindow == true, !typing(root) else { return false }
         return walkStops(root) || walkTarget(root, forward: forward) != nil
     }
@@ -849,7 +859,7 @@ extension AppDelegate {
         case KeyCommands.textNormal: command.attributes = MacWindow.canChangeTextSize(by: 0) ? [] : .disabled; return
         case KeyCommands.toggleSidebar:
             command.title = MacSidebar.isCollapsed ? "Show Sidebar" : "Hide Sidebar"
-            command.attributes = settings == nil && KeyCommands.fileInFront == nil && KeyCommands.root?.split?.isViewLoaded == true ? [] : .disabled
+            command.attributes = settings == nil && KeyCommands.fileInFront == nil && KeyCommands.tasksInFront == nil && KeyCommands.root?.split?.isViewLoaded == true ? [] : .disabled
             return
         case KeyCommands.toggleTasksSidebar:
             let tasks = KeyCommands.tasksOnShow
@@ -858,7 +868,12 @@ extension AppDelegate {
             return
         case KeyCommands.findNext, KeyCommands.findPrevious:
             // [mac] #15: on while the chat's Find bar has matches to step through.
-            let find = settings != nil || KeyCommands.fileInFront != nil ? nil : KeyCommands.root.flatMap { KeyCommands.presented($0) == nil ? $0.chatOnShow?.findController : nil }
+            let find: ChatFindController?
+            if let tasksWin = KeyCommands.tasksInFront {
+                find = KeyCommands.presented(tasksWin) == nil ? tasksWin.chatOnShow?.findController : nil
+            } else {
+                find = settings != nil || KeyCommands.fileInFront != nil ? nil : KeyCommands.root.flatMap { KeyCommands.presented($0) == nil ? $0.chatOnShow?.findController : nil }
+            }
             command.attributes = find?.canStep == true ? [] : .disabled
             return
         case KeyCommands.terminalNewTab:
@@ -873,7 +888,7 @@ extension AppDelegate {
                 command.attributes = terminal.canCycleTabs ? [] : .disabled
                 return
             }
-            let canWalk = settings == nil && KeyCommands.fileInFront == nil
+            let canWalk = settings == nil && KeyCommands.fileInFront == nil && KeyCommands.tasksInFront == nil
                 && KeyCommands.root.map { KeyCommands.presented($0) == nil && KeyCommands.canCycleWindowTabs($0) } == true
             command.attributes = canWalk ? [] : .disabled
             return
@@ -886,6 +901,7 @@ extension AppDelegate {
         if validateUndo(command) { return }   // [keys]
         if let settings, validateInSettings(command, settings) { return }
         if let file = KeyCommands.fileInFront, validateInFileWindow(command, file) { return }   // [mac-files]
+        if let tasksWin = KeyCommands.tasksInFront, validateInTasksWindow(command, tasksWin) { return }   // [mac-tasks-window]
         #endif
         if validateChat(command) { return }   // the Chat menu (ChatMenuBar)
         guard let root = KeyCommands.root else {
@@ -1143,7 +1159,7 @@ extension AppDelegate {
         if MacSettingsWindow.controller != nil {
             MacSettingsWindow.close()
         }
-        guard KeyCommands.settingsInFront != nil || KeyCommands.fileInFront != nil,
+        guard KeyCommands.settingsInFront != nil || KeyCommands.fileInFront != nil || KeyCommands.tasksInFront != nil,
               let window = KeyCommands.root?.view.window, let main = window.windowScene else { return }
         AppLog.note("keys", "main window to the front")
         // An activation request alone leaves an already-open window behind the one in front while the app is active
@@ -1252,6 +1268,96 @@ extension AppDelegate {
         }
         AppLog.note("keys", "escape (file window): close the window")
         MacFileWindow.close(scene)
+    }
+
+    /// [mac-tasks-window] Commands while the standalone Tasks window is in front (`KeyCommands.tasksInFront`).
+    private func validateInTasksWindow(_ command: UICommand, _ tasksWin: MacTasksWindowController) -> Bool {
+        guard Self.ownActions.contains(command.action) else { return false }
+        if Self.bringsMainForward.contains(command.action) { return false }
+        let top = KeyCommands.presented(tasksWin)
+        let covered = top != nil
+        var enabled = false
+        switch command.action {
+        case KeyCommands.closeChat:
+            enabled = !covered
+            command.title = tasksWin.hasDetail ? "Close" : "Close Window"
+        case KeyCommands.closeWindow:
+            if !tasksWin.hasDetail { command.attributes = .hidden; return true }
+            enabled = !covered
+            command.title = "Close Window"
+        case KeyCommands.settings:
+            enabled = true
+        case KeyCommands.find:
+            enabled = covered ? KeyCommands.sheetSearchPage(tasksWin) != nil
+                : (tasksWin.chatOnShow != nil || KeyCommands.canSearch(tasksWin.tasksController))
+        case KeyCommands.refresh:
+            enabled = (covered ? KeyCommands.sheetRefresh(tasksWin) : Self.refreshAction(tasksWin.tasksController)) != nil
+        case KeyCommands.send:
+            if covered {
+                let save = KeyCommands.saveCommand(in: top ?? tasksWin)
+                enabled = save != nil
+                command.title = save.map(KeyCommands.saveTitle) ?? "Send"
+            } else if let chat = tasksWin.chatOnShow {
+                enabled = chat.composer.primary == .send
+                command.title = "Send"
+            }
+        case KeyCommands.nextChat, KeyCommands.previousChat:
+            let forward = command.action == KeyCommands.nextChat
+            let tasks = tasksWin.tasksController
+            let hasTarget = ChatWalk.target(order: tasks.walkOrder, current: tasks.walkCurrent, forward: forward) != nil
+            if command.title.isEmpty {
+                enabled = !covered && !tasks.walkOrder.isEmpty
+            } else {
+                command.title = forward ? "Next Task" : "Previous Task"
+                enabled = !covered && hasTarget
+            }
+        case KeyCommands.escape:
+            if let top {
+                enabled = top is UIAlertController ? AlertCancel.typing(top) != nil : KeyCommands.canDismiss(top)
+                command.title = "Close"
+            } else if tasksWin.chatOnShow?.findController != nil {
+                enabled = true
+                command.title = "Close Find"
+            } else if tasksWin.tasksController.navigationItem.searchController?.isActive == true {
+                enabled = true
+                command.title = "Cancel Search"
+            } else if tasksWin.hasDetail {
+                enabled = true
+                command.title = "Close"
+            }
+        case KeyCommands.selectTab:
+            if let root = KeyCommands.root, KeyCommands.namePlace(command, root) == nil { command.attributes = .hidden; return true }
+        default:
+            break
+        }
+        command.attributes = enabled ? [] : .disabled
+        return true
+    }
+
+    /// [mac-tasks-window] Escape in the standalone Tasks window: sheet -> chat Find -> search -> open task detail.
+    private func escapeInTasksWindow(_ tasksWin: MacTasksWindowController) {
+        if let top = KeyCommands.presented(tasksWin) {
+            if let alert = AlertCancel.typing(top) { AlertCancel.close(alert); return }
+            if KeyCommands.canDismiss(top) {
+                AppLog.note("keys", "escape (tasks window): close \(type(of: top))")
+                KeyCommands.closePresented(top)
+            }
+            return
+        }
+        if let find = tasksWin.chatOnShow?.findController {
+            AppLog.note("keys", "escape (tasks window): close find")
+            find.close()
+            return
+        }
+        if let search = tasksWin.tasksController.navigationItem.searchController, search.isActive {
+            AppLog.note("keys", "escape (tasks window): cancel search")
+            KeyCommands.cancelSearch(search)
+            return
+        }
+        if tasksWin.hasDetail {
+            AppLog.note("keys", "escape (tasks window): close detail")
+            tasksWin.closeDetail(animated: true)
+        }
     }
 
     /// [mac] Mac polish #12: Escape in Settings (`KeyCommands.settingsEscape`).
@@ -1413,6 +1519,11 @@ extension AppDelegate {
         #if targetEnvironment(macCatalyst)
         if MacSettingsWindow.isKey { MacSettingsWindow.close(); return }   // [mac-layout] ⌘W in Settings closes it
         if let file = KeyCommands.fileInFront { MacFileWindow.close(file); return }   // [mac-files] and a file window
+        if let tasksWin = KeyCommands.tasksInFront {   // [mac-tasks-window] closes open task detail, then the Tasks window
+            guard KeyCommands.presented(tasksWin) == nil else { return }
+            if tasksWin.hasDetail { tasksWin.closeDetail(animated: true) } else { MacTasksWindow.close() }
+            return
+        }
         if KeyCommands.root == nil { hqCloseWindow(sender); return }   // [mac] Mac polish #21: the sign-in form's window
         #endif
         guard let root = uncovered else { return }
@@ -1470,6 +1581,22 @@ extension AppDelegate {
 
     @objc func hqFind(_ sender: Any?) {
         #if targetEnvironment(macCatalyst)
+        if let tasksWin = KeyCommands.tasksInFront {
+            if let page = KeyCommands.sheetSearchPage(tasksWin) {
+                AppLog.note("keys", "find (tasks window sheet)")
+                KeyCommands.openSearch(page)
+                return
+            }
+            guard KeyCommands.presented(tasksWin) == nil else { return }
+            if let chat = tasksWin.chatOnShow {
+                AppLog.note("keys", "find (tasks window chat)")
+                chat.showFind()
+            } else {
+                AppLog.note("keys", "find (tasks window)")
+                KeyCommands.openSearch(tasksWin.tasksController)
+            }
+            return
+        }
         if let settings = KeyCommands.settingsInFront {   // [mac] Mac polish #12
             AppLog.note("keys", "find (settings)")
             // A page with no search of its own (and no sheet over it): focus the sidebar's Search Settings field.
@@ -1509,8 +1636,20 @@ extension AppDelegate {
 
     #if targetEnvironment(macCatalyst)
     /// [mac] Stress test 2026-10-28 #15: ⌘G / ⇧⌘G, the Find bar's ↓ and ↑.
-    @objc func hqFindNext(_ sender: Any?) { uncovered?.chatOnShow?.findController?.step(forward: true) }
-    @objc func hqFindPrevious(_ sender: Any?) { uncovered?.chatOnShow?.findController?.step(forward: false) }
+    @objc func hqFindNext(_ sender: Any?) {
+        if let tasksWin = KeyCommands.tasksInFront {
+            if KeyCommands.presented(tasksWin) == nil { tasksWin.chatOnShow?.findController?.step(forward: true) }
+            return
+        }
+        uncovered?.chatOnShow?.findController?.step(forward: true)
+    }
+    @objc func hqFindPrevious(_ sender: Any?) {
+        if let tasksWin = KeyCommands.tasksInFront {
+            if KeyCommands.presented(tasksWin) == nil { tasksWin.chatOnShow?.findController?.step(forward: false) }
+            return
+        }
+        uncovered?.chatOnShow?.findController?.step(forward: false)
+    }
     #endif
 
     @objc func hqSearchSessions(_ sender: Any?) {
@@ -1685,6 +1824,16 @@ extension AppDelegate {
     }
 
     private func walk(forward: Bool) {
+        #if targetEnvironment(macCatalyst)
+        if let tasksWin = KeyCommands.tasksInFront {
+            guard KeyCommands.presented(tasksWin) == nil else { return }
+            let tasks = tasksWin.tasksController
+            guard let id = ChatWalk.target(order: tasks.walkOrder, current: tasks.walkCurrent, forward: forward) else { return }
+            AppLog.note("keys", forward ? "next task (tasks window)" : "previous task (tasks window)")
+            tasks.walkOpen(id)
+            return
+        }
+        #endif
         guard let root = uncovered, let target = KeyCommands.walkTarget(root, forward: forward) else {
             AppLog.note("keys", forward ? "next chat: at the end" : "previous chat: at the start")
             return
@@ -1745,6 +1894,13 @@ extension AppDelegate {
 
     @objc func hqRefresh(_ sender: Any?) {
         #if targetEnvironment(macCatalyst)
+        if let tasksWin = KeyCommands.tasksInFront {
+            let refresh = KeyCommands.presented(tasksWin) != nil ? KeyCommands.sheetRefresh(tasksWin)
+                : Self.refreshAction(tasksWin.tasksController)
+            AppLog.note("keys", "refresh (tasks window)")
+            refresh?()
+            return
+        }
         if let settings = KeyCommands.settingsInFront {   // [mac] Mac polish #12
             let refresh = KeyCommands.presented(settings) != nil ? KeyCommands.sheetRefresh(settings)
                 : settings.topViewController.flatMap(Self.refreshAction)
@@ -1765,6 +1921,16 @@ extension AppDelegate {
 
     @objc func hqSend(_ sender: Any?) {
         #if targetEnvironment(macCatalyst)
+        if let tasksWin = KeyCommands.tasksInFront {
+            if let top = KeyCommands.presented(tasksWin) {
+                if let save = KeyCommands.saveCommand(in: top), let action = save.command.action {
+                    UIApplication.shared.sendAction(action, to: save.owner, from: save.command, for: nil)
+                }
+            } else if let composer = tasksWin.chatOnShow?.composer, composer.primary == .send {
+                composer.hardwareSend()
+            }
+            return
+        }
         if let settings = KeyCommands.settingsInFront {   // [mac] Mac polish #12: the Settings page's own Save
             if let save = KeyCommands.saveCommand(in: KeyCommands.presented(settings) ?? settings), let action = save.command.action {
                 UIApplication.shared.sendAction(action, to: save.owner, from: save.command, for: nil)
@@ -1793,6 +1959,7 @@ extension AppDelegate {
         #if targetEnvironment(macCatalyst)
         if let settings = KeyCommands.settingsInFront { escapeInSettings(settings); return }   // [mac] Mac polish #12
         if let file = KeyCommands.fileInFront { escapeInFileWindow(file); return }   // [mac-files]
+        if let tasksWin = KeyCommands.tasksInFront { escapeInTasksWindow(tasksWin); return }   // [mac-tasks-window]
         #endif
         guard let root = KeyCommands.root else { return }
         if let task = KeyCommands.dictatingKanbanTask(root) {
@@ -1912,7 +2079,7 @@ extension KanbanBoardListController: ListPaneContent {}
         let controlTab = code == 48 && (mods == 1 << 18 || mods == ((1 << 18) | (1 << 17)))
         if controlTab, (event.value(forKey: "isARepeat") as? Bool) != true,
            !composing(), sheetWindow() == nil, appWindowIsKey(),
-           KeyCommands.settingsInFront == nil, KeyCommands.fileInFront == nil,
+           KeyCommands.settingsInFront == nil, KeyCommands.fileInFront == nil, KeyCommands.tasksInFront == nil,
            TerminalViewController.front == nil,
            let root = KeyCommands.root, KeyCommands.presented(root) == nil {
             let step = (mods & (1 << 17)) != 0 ? -1 : 1

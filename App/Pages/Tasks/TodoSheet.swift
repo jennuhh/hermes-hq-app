@@ -760,6 +760,12 @@ enum TodoSheet {
             if page.navigationController?.presentingViewController != nil {
                 page.dismiss(animated: true)
             } else {
+                #if targetEnvironment(macCatalyst)
+                if let tasksWin = page.navigationController?.parent as? MacTasksWindowController {
+                    tasksWin.closeDetail(animated: true)
+                    return
+                }
+                #endif
                 AppRoot.tabs(page.view.window)?.leave(page, animated: true)
             }
         }

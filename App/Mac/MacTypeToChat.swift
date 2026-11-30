@@ -136,7 +136,7 @@ import UIKit
     /// it and nothing in it holding the keyboard (a field, the question card), and its box there to type in.
     private static func chatTakingKeys(for event: NSObject) -> ChatViewController? {
         guard let root = KeyCommands.root, let window = root.view.window, window.hqIsAppKitKey,
-              KeyCommands.presented(root) == nil, !MacSettingsWindow.isKey, !MacFileWindow.isKey,
+              KeyCommands.presented(root) == nil, !MacSettingsWindow.isKey, !MacFileWindow.isKey, !MacTasksWindow.isKey,
               let chat = root.chatOnShow, chat.viewIfLoaded?.window === window else { return nil }
         // (Sending may be off, offline or while the chat loads: the box stays editable then, so a draft can be typed.)
         // The press is the main window's own (not a menu's being tracked, nor a panel's or a sheet's window).

@@ -71,7 +71,12 @@ enum TasksHub {
     static func noteEnabled(_ on: Bool, account: GatewayAccount) {
         guard isOff(account) == on else { return }
         UserDefaults.standard.set(!on, forKey: offKey(account.id))
-        if !on { TaskReminders.removeAll(account: TileWidgetIndex.key(account.id)) }
+        if !on {
+            TaskReminders.removeAll(account: TileWidgetIndex.key(account.id))
+            #if targetEnvironment(macCatalyst)
+            MacTasksWindow.close()
+            #endif
+        }
         AppLog.note("tasks", "tasks turned \(on ? "on" : "off")")
         PagesTabs.moreRowsChanged()
     }
@@ -136,6 +141,13 @@ enum TasksHub {
     /// The Tasks page on show: its tab when it has one, else More's row. Returns the page.
     @discardableResult
     static func showPage() -> TasksViewController? {
+        #if targetEnvironment(macCatalyst)
+        if let tasks = MacTasksWindow.tasksController {
+            MacTasksWindow.open()
+            if let presented = tasks.presentedViewController { presented.dismiss(animated: false) }
+            return tasks
+        }
+        #endif
         guard let root = MainTabController.current else { return nil }
         if let tab = root.placedTab(tagged: TabChoice.page("tasks").tag) {
             #if targetEnvironment(macCatalyst)

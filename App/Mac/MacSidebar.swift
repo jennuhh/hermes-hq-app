@@ -731,7 +731,7 @@ final class MacSidebar: UIView {
     func rebuild() {
         guard let tabs else { return }
         badgeWatch = []
-        rows.forEach { $0.removeFromSuperview() }
+        rows.forEach { $0.cancelPendingTap(); $0.removeFromSuperview() }
         foot.arrangedSubviews.forEach { $0.removeFromSuperview() }
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let folded = Self.isCollapsed
@@ -778,8 +778,9 @@ final class MacSidebar: UIView {
             let row = Row(item: item, shortcut: KeyCommands.shortcut(forTab: index, among: places.map { $0.tabBarItem.tag }), folded: Self.isCollapsed, named: named)
             row.controller = controller
             row.isTool = isTool(controller)   // [sidebar-tidy] quieter than the bots and places
-            row.addAction(UIAction { [weak self, weak row, weak controller] _ in
+            let activate: () -> Void = { [weak self, weak row, weak controller] in
                 guard let self, let tabs = self.tabs, let controller else { return }
+                self.cancelPendingRowTaps()
                 // [preview-tab] Clicking the already-active Sessions/Bots rail icon while at its root toggles the
                 // middle list column (so you can unfold the list on demand while In-App Browser is open, or tuck it away).
                 if tabs.selectedViewController === controller,
@@ -797,7 +798,26 @@ final class MacSidebar: UIView {
                 MacSelection.focus(on: .sidebar)   // [mac] Stress test 2026-10-28 #54
                 self.selectionChanged()
                 row?.playMotion()             // [tabmotion] after the select, in the colour it turns
-            }, for: .touchUpInside)
+            }
+            if TabChoice(tag: item.tag) == .page("tasks") {
+                // [mac-tasks-window] Double-clicking the Tasks icon opens Tasks in its own window without flashing the main window away from an active chat.
+                row.configureDoubleClick(
+                    onActivate: activate,
+                    shouldDeferSingleClick: { [weak self, weak controller] in
+                        guard let self, let tabs = self.tabs, let controller else { return false }
+                        return tabs.selectedViewController !== controller || tabs.split?.isShowingMacSettings == true
+                    },
+                    onDoubleClick: { [weak self] in
+                        self?.cancelPendingRowTaps()
+                        MacTasksWindow.open()
+                    }
+                )
+                if let tip = row.toolTip, !tip.isEmpty {
+                    row.toolTip = "\(tip) — Double-click for new window"
+                }
+            } else {
+                row.addAction(UIAction { _ in activate() }, for: .touchUpInside)
+            }
             // [mac-sidebar] Its own Control-click menu, and a row with a place in Settings › Tabs (not More) drags to a
             // new one.
             row.addInteraction(UIContextMenuInteraction(delegate: self))
@@ -1179,6 +1199,7 @@ final class MacSidebar: UIView {
         let head = MacRailHead(item: item, named: Self.railNamed, inRow: !Self.isCollapsed)
         head.addAction(UIAction { [weak self, weak head] _ in
             guard let self, let head else { return }
+            self.cancelPendingRowTaps()
             switch head.item {
             case .bot(let bot): self.openBotChat(bot.id)
             case .room(let room): self.openRoom(room.id)
@@ -1198,6 +1219,7 @@ final class MacSidebar: UIView {
         let row = MacSidebarChat(bot: bot, look: look)
         row.addAction(UIAction { [weak self, weak row] _ in
             guard let self, let row, let tabs = self.tabs else { return }
+            self.cancelPendingRowTaps()
             if let session = row.session {
                 self.showBots(marking: row.bot + "\u{1F}" + session.id)
                 tabs.botsViewController.openRailChat(session)
@@ -1808,8 +1830,13 @@ final class MacSidebar: UIView {
     private let settingsDot = UIView()
     private var settingsDotConstraints: [NSLayoutConstraint] = []
 
+    private func cancelPendingRowTaps() {
+        rows.forEach { $0.cancelPendingTap() }
+    }
+
     /// The selected tab changed (a click here, ⌘1…⌘5, a link that opened a chat).
     func selectionChanged() {
+        cancelPendingRowTaps()
         guard let tabs else { return }
         let shown = tabs.selectedViewController
         for row in rows { row.isMarked = row.controller != nil && row.controller === shown }
@@ -2163,9 +2190,16 @@ extension MacSidebar: UIContextMenuInteractionDelegate, UIDragInteractionDelegat
         // [mac-layout] A tool's menu: make it one of the places (it leaves Tools for Settings › Tabs' list).
         if let hit, let controller = rows[hit.index].controller, isTool(controller), let choice = hit.choice {
             return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
-                UIMenu(children: [UIAction(title: "Move to Places", image: UIImage(systemName: "arrow.up.to.line")) { _ in
+                var items: [UIMenuElement] = []
+                if choice == .page("tasks") {
+                    items.append(UIAction(title: "Open in New Window", image: UIImage(systemName: "macwindow.badge.plus")) { _ in
+                        MacTasksWindow.open()
+                    })
+                }
+                items.append(UIAction(title: "Move to Places", image: UIImage(systemName: "arrow.up.to.line")) { _ in
                     SidebarEditing.add(choice)
-                }])
+                })
+                return UIMenu(children: items)
             }
         }
         // [rail-more] Folded, a right click on the rail's empty space offers the gateways too (with more than one).
@@ -2507,6 +2541,10 @@ private final class Row: UIControl {
     #endif
     private var labelBeforeCount: NSLayoutConstraint?
     private var labelBeforeEdge: NSLayoutConstraint?
+    private var pendingSingleTap: DispatchWorkItem?
+    private var doubleClickActivate: (() -> Void)?
+    private var doubleClickAction: (() -> Void)?
+    private var deferSingleClick: (() -> Bool)?
 
     var badge: String? { didSet { showBadge() } }
     /// [mac-sidebar] The place this row shows (one of `MainTabController.placedTabs`).
@@ -2611,6 +2649,60 @@ private final class Row: UIControl {
     /// accessibility (VoiceOver, Full Keyboard Access, a test driver): the default press is a touch at the row's centre,
     /// which lands outside the list's visible part. It runs the row's own action, which then scrolls it into view.
     override func accessibilityActivate() -> Bool { sendActions(for: .touchUpInside); return true }
+
+    /// [mac-tasks-window] Wires single-click (deferred briefly when switching away from another place so a double-click
+    /// never flashes the main window) and double-click (opens in its own window).
+    func configureDoubleClick(
+        onActivate: @escaping () -> Void,
+        shouldDeferSingleClick: @escaping () -> Bool,
+        onDoubleClick: @escaping () -> Void
+    ) {
+        doubleClickActivate = onActivate
+        deferSingleClick = shouldDeferSingleClick
+        doubleClickAction = onDoubleClick
+        addTarget(self, action: #selector(rowTouchDown(_:forEvent:)), for: .touchDown)
+        addTarget(self, action: #selector(rowTouchUpInside(_:forEvent:)), for: .touchUpInside)
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(rowDoubleTapped(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        doubleTap.delaysTouchesBegan = false
+        addGestureRecognizer(doubleTap)
+    }
+
+    func cancelPendingTap() {
+        pendingSingleTap?.cancel()
+        pendingSingleTap = nil
+    }
+
+    @objc private func rowTouchDown(_ sender: Row, forEvent event: UIEvent?) {
+        if (event?.allTouches?.first?.tapCount ?? 1) >= 2 {
+            cancelPendingTap()
+        }
+    }
+
+    @objc private func rowTouchUpInside(_ sender: Row, forEvent event: UIEvent?) {
+        let tapCount = event?.allTouches?.first?.tapCount ?? 0
+        if tapCount >= 2 { return }
+        if tapCount == 0 || deferSingleClick?() != true {
+            cancelPendingTap()
+            doubleClickActivate?()
+            return
+        }
+        cancelPendingTap()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pendingSingleTap = nil
+            self.doubleClickActivate?()
+        }
+        pendingSingleTap = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: work)
+    }
+
+    @objc private func rowDoubleTapped(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended else { return }
+        cancelPendingTap()
+        playMotion()
+        doubleClickAction?()
+    }
 
     private static func image(_ item: UITabBarItem, folded: Bool) -> UIImage? { MacSidebar.rowIcon(item.image, folded: folded).image }
 

@@ -127,7 +127,7 @@ import ObjectiveC
     /// asked for one, so New Chat did nothing with Settings alone on screen).
     private static func bringForward() {
         if !UIApplication.shared.connectedScenes.contains(where: { $0.delegate is SceneDelegate }) {
-            let main = UIApplication.shared.openSessions.first { !MacSettingsWindow.isSettings($0) && !MacFileWindow.isFile($0) }
+            let main = UIApplication.shared.openSessions.first { !MacSettingsWindow.isSettings($0) && !MacFileWindow.isFile($0) && !MacTasksWindow.isTasks($0) }
             UIApplication.shared.requestSceneSessionActivation(main, userActivity: nil, options: nil)
         }
         if let mainWindow = MainTabController.current?.view.window {
