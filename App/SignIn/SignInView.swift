@@ -50,6 +50,9 @@ final class SignInModel {
     @ObservationIgnored private var lastNormalizedAddress = ""
     /// nil until the address has been asked about (only the field shows).
     private(set) var ways: SignInWays?
+    /// [autofill] The normalized origin URL of the asked gateway address, given to `LoginWebFields` on iOS/iPadOS so
+    /// password managers (Bitwarden, 1Password, Passwords) match saved logins for this gateway automatically.
+    private(set) var autofillOrigin: URL?
     /// [own-login] The browser button's words when this Hermes signs in with its own login provider (self-hosted
     /// OIDC), not Nous; nil for Nous.
     private(set) var ownLoginTitle: String?
@@ -196,7 +199,7 @@ final class SignInModel {
         if text.isEmpty {
             lastNormalizedAddress = ""
             clearAccess()
-            asked = ""; ways = nil; ownLoginTitle = nil; note = nil; checking = false; behindAccess = false; reachable = false
+            asked = ""; ways = nil; autofillOrigin = nil; ownLoginTitle = nil; note = nil; checking = false; behindAccess = false; reachable = false
             return
         }
         // [mac] A pasted setup link (hermes://connect?url=…, what the setup's QR code holds) becomes the address in it.
@@ -223,6 +226,7 @@ final class SignInModel {
         let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text != asked else { return }
         asked = text
+        autofillOrigin = LoginWebFields.gatewayAddress(text)
         guard SignInAddress.looksLikeAddress(text) else {
             ways = .both; ownLoginTitle = nil; note = nil; checking = false; behindAccess = false; reachable = false
             return
@@ -281,6 +285,23 @@ final class SignInModel {
         guard busy == nil else { return }
         NousSheetLogin.chooseAccount()
         signInWithNous()
+    }
+
+    /// [autofill] The origin URL for `LoginWebFields` when gateway-URL AutoFill is active; nil falls back to native fields.
+    func webFieldsOrigin(enabled: Bool = SignInView.gatewayWebFieldsEnabled) -> URL? {
+        enabled ? autofillOrigin : nil
+    }
+
+    /// [autofill] Applies username and password from `LoginWebFields`, and signs in at once when a password manager
+    /// filled the login in one tap + Face ID.
+    func applyWebFill(username: String, password: String, filled: Bool) {
+        self.username = username
+        self.password = password
+        guard filled, busy == nil,
+              !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !password.isEmpty else { return }
+        signInWithPassword()
     }
 
     func signInWithPassword() {
@@ -344,7 +365,29 @@ struct SignInView: View {
     @State private var nameText = ""
     /// Return in the address before its answer came: the answer moves on to the username (`addressSubmitted`).
     @State private var awaitingWays = false
+    /// [autofill] Bumped to move focus into `LoginWebFields` after Return in the address field.
+    @State private var webFocusToken = 0
+    @State private var webFocusPassword = false
     @AccessibilityFocusState private var spoken: SignInModel.Field?   // [a11y]
+
+    /// [autofill] On a real iPhone or iPad, password sign-in renders username and password inside a local
+    /// `LoginWebFields` page whose base URL is the gateway's own origin, so iOS shares that exact URL with Bitwarden,
+    /// 1Password and Passwords even for self-hosted hosts. Mac Catalyst keeps native fields (for Tab navigation), and
+    /// the Simulator keeps native fields by default so existing UI tests can type into `sign-in-username` and
+    /// `sign-in-password` (`-HQDebugSignInWebFields YES` turns them on in Simulator for visual checks).
+    static var gatewayWebFieldsEnabled: Bool {
+        #if targetEnvironment(macCatalyst)
+        false
+        #elseif targetEnvironment(simulator)
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: "HQDebugSignInWebFields")
+        #else
+        false
+        #endif
+        #else
+        !DeviceWord.isMac
+        #endif
+    }
     @AccessibilityFocusState private var errorSpoken: Bool
     @ScaledMetric(relativeTo: .body) private var fieldHeight: CGFloat = 50
     @Environment(FirstRunLayout.self) private var layout: FirstRunLayout?
@@ -460,7 +503,7 @@ struct SignInView: View {
         .onChange(of: model.ways) { _, ways in
             guard awaitingWays, ways != nil else { return }
             awaitingWays = false
-            if ways?.showsPassword == true, model.username.isEmpty { focus = .username }
+            if ways?.showsPassword == true, model.username.isEmpty { focusPasswordEntry() }
         }
         // [a11y] After a failure VoiceOver lands on the field at fault, or on the message when no field is.
         .onChange(of: model.error) { _, error in
@@ -663,37 +706,68 @@ struct SignInView: View {
         }
     }
 
-    private var passwordFields: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    @ViewBuilder private var passwordFields: some View {
+        if let webOrigin = model.webFieldsOrigin() {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Username").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
-                TextField("Username", text: $model.username)
-                    .textContentType(.username)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.next)
-                    .focused($focus, equals: .username)
-                    .onSubmit { focus = .password }
-                    .fieldStyle(height: fieldHeight, invalid: false)
-                    .accessibilityIdentifier("sign-in-username")
+                Text("Username & Password").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
+                SignInWebFieldsRepresentable(
+                    origin: webOrigin,
+                    username: model.username,
+                    password: model.password,
+                    rowHeight: fieldHeight,
+                    disabled: model.busy != nil,
+                    focusToken: webFocusToken,
+                    focusPassword: webFocusPassword,
+                    onChange: { username, password, filled in
+                        if filled { focus = nil }
+                        model.applyWebFill(username: username, password: password, filled: filled)
+                    },
+                    onGo: {
+                        focus = nil
+                        model.signInWithPassword()
+                    }
+                )
+                .frame(height: LoginWebFields.totalHeight(rowHeight: fieldHeight))
+                .background(RoundedRectangle(cornerRadius: HQShape.radius(12, .card), style: .continuous).fill(Color(uiColor: HQPalette.searchFill)))
+                .clipShape(RoundedRectangle(cornerRadius: HQShape.radius(12, .card), style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: HQShape.radius(12, .card), style: .continuous)
+                    .strokeBorder(Color.hqRed, lineWidth: model.passwordInvalid ? 1.5 : 0))
+                .hqFieldValidity(invalid: model.passwordInvalid, message: model.error)
+                .accessibilityFocused($spoken, equals: .password)
+                .opacity(model.busy != nil ? 0.5 : 1)
             }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Password").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
-                SecureField("Password", text: $model.password)
-                    .textContentType(.password)
-                    .submitLabel(.go)
-                    .focused($focus, equals: .password)
-                    .onSubmit { focus = nil; model.signInWithPassword() }
-                    .fieldStyle(height: fieldHeight, invalid: model.passwordInvalid)
-                    .hqFieldValidity(invalid: model.passwordInvalid, message: model.error)
-                    .accessibilityFocused($spoken, equals: .password)
-                    .accessibilityIdentifier("sign-in-password")
-                if errorAtField, model.passwordInvalid, !model.addressInvalid, let error = model.error, !error.isEmpty {
-                    errorLine(error).padding(.top, 4)
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Username").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
+                    TextField("Username", text: $model.username)
+                        .textContentType(.username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.next)
+                        .focused($focus, equals: .username)
+                        .onSubmit { focus = .password }
+                        .fieldStyle(height: fieldHeight, invalid: false)
+                        .accessibilityIdentifier("sign-in-username")
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Password").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
+                    SecureField("Password", text: $model.password)
+                        .textContentType(.password)
+                        .submitLabel(.go)
+                        .focused($focus, equals: .password)
+                        .onSubmit { focus = nil; model.signInWithPassword() }
+                        .fieldStyle(height: fieldHeight, invalid: model.passwordInvalid)
+                        .hqFieldValidity(invalid: model.passwordInvalid, message: model.error)
+                        .accessibilityFocused($spoken, equals: .password)
+                        .accessibilityIdentifier("sign-in-password")
+                    if errorAtField, model.passwordInvalid, !model.addressInvalid, let error = model.error, !error.isEmpty {
+                        errorLine(error).padding(.top, 4)
+                    }
                 }
             }
+            .disabled(model.busy != nil)
         }
-        .disabled(model.busy != nil)
     }
 
     /// [onboarding] The optional Name (§5.13; `W:src/main.ts:187`): under Password, or under the address for Nous only.
@@ -736,6 +810,16 @@ struct SignInView: View {
         return order.indices.contains(next) ? order[next] : order[back ? order.count - 1 : 0]
     }
 
+    private func focusPasswordEntry() {
+        if model.webFieldsOrigin() != nil {
+            focus = nil
+            webFocusPassword = !model.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            webFocusToken += 1
+        } else {
+            focus = model.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .username : .password
+        }
+    }
+
     /// Return in the address: a Nous-only gateway signs in; otherwise move on to the username (or ask now).
     /// Ways from an older address (still being re-asked) never start a sign-in.
     private func addressSubmitted() {
@@ -744,7 +828,69 @@ struct SignInView: View {
         case .nous where model.waysAreCurrent: focus = nil; model.signInWithNous()
         case .nous: focus = nil
         case nil: focus = nil; awaitingWays = true
-        case .password, .both: focus = .username
+        case .password, .both: focusPasswordEntry()
+        }
+    }
+}
+
+/// [autofill] Hosts `LoginWebFields` inside SwiftUI's `SignInView`, reloading the local origin URL only when the
+/// gateway address changes and syncing password clears and keyboard focus transitions.
+private struct SignInWebFieldsRepresentable: UIViewRepresentable {
+    let origin: URL
+    let username: String
+    let password: String
+    let rowHeight: CGFloat
+    let disabled: Bool
+    let focusToken: Int
+    let focusPassword: Bool
+    let onChange: (_ username: String, _ password: String, _ filled: Bool) -> Void
+    let onGo: () -> Void
+
+    final class Coordinator {
+        var lastKnownPassword = ""
+        var lastFocusToken = 0
+        var onChange: (_ username: String, _ password: String, _ filled: Bool) -> Void
+        var onGo: () -> Void
+
+        init(onChange: @escaping (_ username: String, _ password: String, _ filled: Bool) -> Void, onGo: @escaping () -> Void) {
+            self.onChange = onChange
+            self.onGo = onGo
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onChange: onChange, onGo: onGo)
+    }
+
+    func makeUIView(context: Context) -> LoginWebFields {
+        let view = LoginWebFields(address: origin, style: .gateway, rowHeight: rowHeight, initialUsername: username)
+        let coordinator = context.coordinator
+        coordinator.lastKnownPassword = password
+        coordinator.lastFocusToken = focusToken
+        view.onChange = { u, p, filled in
+            coordinator.lastKnownPassword = p
+            coordinator.onChange(u, p, filled)
+        }
+        view.onGo = { coordinator.onGo() }
+        view.isUserInteractionEnabled = !disabled
+        return view
+    }
+
+    func updateUIView(_ view: LoginWebFields, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.onChange = onChange
+        coordinator.onGo = onGo
+        view.reloadIfNeeded(address: origin, username: username, rowHeight: rowHeight)
+        if password.isEmpty && !coordinator.lastKnownPassword.isEmpty {
+            coordinator.lastKnownPassword = ""
+            view.clearPassword()
+        }
+        view.isUserInteractionEnabled = !disabled
+        if disabled {
+            view.endEditing(true)
+        } else if focusToken != coordinator.lastFocusToken {
+            coordinator.lastFocusToken = focusToken
+            view.focusField(password: focusPassword)
         }
     }
 }

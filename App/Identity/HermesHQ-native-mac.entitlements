@@ -32,5 +32,10 @@
 	<true/>
 	<key>com.apple.security.personal-information.calendars</key>
 	<true/>
+	<!-- [autofill] Share gethermeshq.com with password managers on native login fields. -->
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>webcredentials:gethermeshq.com</string>
+	</array>
 </dict>
 </plist>
