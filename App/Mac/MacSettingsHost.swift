@@ -232,13 +232,32 @@ enum MacSettingsSection: Hashable, Identifiable {
 /// recognize it so root titles lead cleanly and pushed sub-pages show `< Back  Subpage`).
 final class MacSettingsNavigationController: UINavigationController {
     private var tokens: [NSObjectProtocol] = []
+    private let solidSurface: UIColor
+
+    init(solidSurface: UIColor = HQPalette.groupedPage) {
+        self.solidSurface = solidSurface
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    init(rootViewController: UIViewController, solidSurface: UIColor) {
+        self.solidSurface = solidSurface
+        super.init(rootViewController: rootViewController)
+    }
+
+    required init?(coder aDecoder: NSCoder) {
+        self.solidSurface = HQPalette.groupedPage
+        super.init(coder: aDecoder)
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationBar.prefersLargeTitles = false
         delegate = PushedPageTitles.shared
-        view.isOpaque = false
-        view.backgroundColor = .clear
+        // Opt out of `MacGlassCanvasTrait` so Settings pages and the Settings nav column always paint their
+        // solid opaque surfaces instead of double-washing `paneGroupedPage` over translucent glass.
+        traitOverrides[MacGlassCanvasTrait.self] = false
+        view.isOpaque = true
+        view.backgroundColor = solidSurface
         applyBarAppearance()
         for name in [Theme.didChange, MacGlassShell.transparencyDidChange] {
             tokens.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -255,7 +274,7 @@ final class MacSettingsNavigationController: UINavigationController {
     }
 
     func applyBarAppearance() {
-        let glass = MacGlassShell.isTransparencyEnabled
+        view.backgroundColor = solidSurface
         let rest = UINavigationBarAppearance()
         rest.configureWithTransparentBackground()
         rest.backgroundColor = nil
@@ -263,12 +282,18 @@ final class MacSettingsNavigationController: UINavigationController {
         rest.titleTextAttributes = [.foregroundColor: HQPalette.label, .font: MacType.pageTitle]
 
         let scrolled = rest.copy()
-        scrolled.backgroundColor = glass ? MacGlassShell.canvasPageBarVeilColor : HQPalette.groupedPage
+        scrolled.backgroundColor = solidSurface
 
         navigationBar.scrollEdgeAppearance = rest
         navigationBar.compactScrollEdgeAppearance = rest
         navigationBar.standardAppearance = scrolled
         navigationBar.compactAppearance = scrolled
+        if let root = viewControllers.first {
+            root.navigationItem.scrollEdgeAppearance = rest
+            root.navigationItem.compactScrollEdgeAppearance = rest
+            root.navigationItem.standardAppearance = scrolled
+            root.navigationItem.compactAppearance = scrolled
+        }
     }
 }
 
@@ -361,7 +386,7 @@ final class MacSettingsSplitViewController: UIViewController {
 
     private func restyleDivider() {
         let dark = traitCollection.userInterfaceStyle == .dark
-        divider.backgroundColor = dark ? UIColor(white: 1, alpha: 0.07) : UIColor(white: 0, alpha: 0.06)
+        divider.backgroundColor = dark ? UIColor(white: 1, alpha: 0.10) : UIColor(white: 0, alpha: 0.08)
     }
 
     override func viewDidLayoutSubviews() {
@@ -447,12 +472,12 @@ final class MacSettingsController {
         closeItem.accessibilityIdentifier = "mac-settings.back"
         closeItem.accessibilityLabel = "Close Settings"
         host.navigationItem.rightBarButtonItem = closeItem
-        host.view.isOpaque = false
-        host.view.backgroundColor = .clear
+        host.view.isOpaque = true
+        host.view.backgroundColor = MacGlassShell.canvasBaseColor
         host.view.accessibilityIdentifier = "mac-settings.sidebar"
         self.sidebarController = host
 
-        let nav = MacSettingsNavigationController(rootViewController: host)
+        let nav = MacSettingsNavigationController(rootViewController: host, solidSurface: MacGlassShell.canvasBaseColor)
         self.sidebarNav = nav
         self.containerController = MacSettingsSplitViewController(sidebarNav: nav, paneStack: paneStack)
 
@@ -496,6 +521,7 @@ final class MacSettingsController {
         guard !didMountInitialPage else { return }
         didMountInitialPage = true
         MacWindow.pageBar(sidebarController)
+        sidebarNav.applyBarAppearance()
         let startSection = pendingInitialSection ?? initialAvailableSection()
         let override = pendingRootOverride
         pendingInitialSection = nil
@@ -867,10 +893,14 @@ private struct MacSettingsSidebarView: View {
     @FocusState private var searching: Bool
     @Environment(\.colorScheme) private var scheme
 
-    private static var selectionFill: Color { Color(uiColor: MacSelection.sidebarSelected) }
+    private static var selectionFill: Color { Color(uiColor: MacSelection.accent) }
     private static var selectionRadius: CGFloat { MacSelection.radius }
 
     private var isSearching: Bool { !model.query.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    private var headingInk: Color { Color.hqLabel.opacity(scheme == .dark ? 0.68 : 0.62) }
+    private var subtitleInk: Color { Color.hqLabel.opacity(scheme == .dark ? 0.72 : 0.66) }
+    private var rowMinHeight: CGFloat { max(MacSidebar.openRowHeight, (38 * MacSidebar.chrome).rounded()) }
 
     var body: some View {
         let _ = Theme.touch()
@@ -880,7 +910,7 @@ private struct MacSettingsSidebarView: View {
                 .padding(.top, 4)
                 .padding(.bottom, 10)
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     if isSearching {
                         searchResultsList
                     } else {
@@ -894,7 +924,7 @@ private struct MacSettingsSidebarView: View {
             }
             .scrollIndicators(.hidden)
         }
-        .background(Color.clear)
+        .background(Color(uiColor: MacGlassShell.canvasBaseColor).ignoresSafeArea())
     }
 
     // MARK: Capsule Search
@@ -903,10 +933,15 @@ private struct MacSettingsSidebarView: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(Font(MacSidebar.font(16, weight: .medium)))
-                .foregroundStyle(Color.hqLabel2)
-            TextField("Search Settings", text: $model.query)
+                .foregroundStyle(Color.hqLabel.opacity(scheme == .dark ? 0.76 : 0.66))
+            TextField(
+                "",
+                text: $model.query,
+                prompt: Text("Search Settings").foregroundStyle(Color.hqLabel.opacity(scheme == .dark ? 0.60 : 0.54))
+            )
                 .textFieldStyle(.plain)
                 .font(Font(MacSidebar.font(MacSidebar.scheme.search)))
+                .foregroundStyle(Color.hqLabel)
                 .frame(maxWidth: .infinity)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
@@ -930,7 +965,7 @@ private struct MacSettingsSidebarView: View {
                 Button { model.query = "" } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(Font(MacSidebar.font(16)))
-                        .foregroundStyle(Color.hqLabel2)
+                        .foregroundStyle(Color.hqLabel.opacity(scheme == .dark ? 0.72 : 0.62))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear Search")
@@ -938,8 +973,8 @@ private struct MacSettingsSidebarView: View {
         }
         .padding(.horizontal, 12)
         .frame(minHeight: (36 * MacSidebar.chrome).rounded())
-        .background(Color.hqLabel.opacity(scheme == .dark ? 0.12 : 0.08), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.hqLabel.opacity(scheme == .dark ? 0.18 : 0.18), lineWidth: 0.75))
+        .background(Color.hqLabel.opacity(scheme == .dark ? 0.10 : 0.065), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.hqLabel.opacity(scheme == .dark ? 0.18 : 0.14), lineWidth: 0.75))
     }
 
     // MARK: Gateway Row
@@ -955,13 +990,13 @@ private struct MacSettingsSidebarView: View {
                     .frame(width: MacSidebar.iconColumn)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.gatewayName.isEmpty ? "Gateway" : model.gatewayName)
-                        .font(Font(MacSidebar.font(MacSidebar.placeSize, weight: .medium)))
+                        .font(Font(MacSidebar.font(MacSidebar.placeSize, weight: .semibold)))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Text(model.statusLine)
-                        .font(Font(MacSidebar.font(MacSidebar.scheme.status)))
-                        .foregroundStyle(Color.hqLabel2)
+                        .font(Font(MacSidebar.font(15.5)))
+                        .foregroundStyle(subtitleInk)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -1000,7 +1035,7 @@ private struct MacSettingsSidebarView: View {
                     if addOnBusy { ProgressView().controlSize(.small) } else if addOn.badged { CountBadgeView(count: 1) }
                 }
                 .padding(.horizontal, MacSidebar.iconLeading)
-                .frame(minHeight: MacSidebar.openRowHeight)
+                .frame(minHeight: rowMinHeight)
                 .hqPointerFill(Self.selectionRadius)
                 .contentShape(Rectangle())
             }
@@ -1025,7 +1060,7 @@ private struct MacSettingsSidebarView: View {
                     if pluginBusy { ProgressView().controlSize(.small) } else { CountBadgeView(count: plugin.count) }
                 }
                 .padding(.horizontal, MacSidebar.iconLeading)
-                .frame(minHeight: MacSidebar.openRowHeight)
+                .frame(minHeight: rowMinHeight)
                 .hqPointerFill(Self.selectionRadius)
                 .contentShape(Rectangle())
             }
@@ -1078,13 +1113,13 @@ private struct MacSettingsSidebarView: View {
     }
 
     private func sectionGroup(_ group: MacSettingsGroup, items: [MacSettingsSection]) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(group.title)
-                .font(Font(MacSidebar.font(MacSidebar.scheme.heading, weight: .semibold)))
-                .foregroundStyle(Color.hqLabel2)
+                .font(Font(MacSidebar.font(15.5, weight: .semibold)))
+                .foregroundStyle(headingInk)
                 .padding(.horizontal, MacSidebar.iconLeading)
-                .padding(.top, 14)
-                .padding(.bottom, 4)
+                .padding(.top, 16)
+                .padding(.bottom, 5)
             ForEach(items) { item in
                 navRow(item)
             }
@@ -1100,7 +1135,7 @@ private struct MacSettingsSidebarView: View {
             HStack(spacing: 10) {
                 sidebarIcon(symbol: symbol, selected: on)
                 Text(title)
-                    .font(Font(MacSidebar.font(MacSidebar.placeSize, weight: on ? .medium : .regular)))
+                    .font(Font(MacSidebar.font(MacSidebar.placeSize, weight: on ? .semibold : .medium)))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
                     .minimumScaleFactor(0.88)
@@ -1108,22 +1143,22 @@ private struct MacSettingsSidebarView: View {
                 Spacer(minLength: 4)
                 if item == .proactivity {
                     Text("Beta")
-                        .font(Font(MacSidebar.font(MacSidebar.scheme.status, weight: .medium)))
-                        .foregroundStyle(Color.hqLabel2)
+                        .font(Font(MacSidebar.font(14.5, weight: .semibold)))
+                        .foregroundStyle(Color.hqLabel.opacity(scheme == .dark ? 0.78 : 0.70))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(Color.hqFill3, in: Capsule())
+                        .background(Color.hqLabel.opacity(scheme == .dark ? 0.14 : 0.09), in: Capsule())
                 } else if let capIssue {
                     Text(capIssue.text)
-                        .font(Font(MacSidebar.font(MacSidebar.scheme.status, weight: .medium)))
+                        .font(Font(MacSidebar.font(14.5, weight: .semibold)))
                         .foregroundStyle(Color.hqRed)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(Color.hqRed.opacity(0.14), in: Capsule())
+                        .background(Color.hqRed.opacity(0.16), in: Capsule())
                 }
             }
             .padding(.horizontal, MacSidebar.iconLeading)
-            .frame(minHeight: MacSidebar.openRowHeight)
+            .frame(minHeight: rowMinHeight)
             .background(on ? Self.selectionFill : Color.clear, in: RoundedRectangle(cornerRadius: Self.selectionRadius, style: .continuous))
             .hqPointerFill(Self.selectionRadius, on: !on)
             .contentShape(Rectangle())
@@ -1141,7 +1176,7 @@ private struct MacSettingsSidebarView: View {
         if Theme.isDesktop {
             Image(systemName: outline)
                 .font(Font(MacSidebar.font(MacSidebar.scheme.icon, weight: .regular)))
-                .foregroundStyle(selected ? Color.hqLabel : Color.hqLabel2)
+                .foregroundStyle(selected ? Color.hqLabel : Color.hqLabel.opacity(scheme == .dark ? 0.80 : 0.72))
                 .frame(width: MacSidebar.iconColumn, height: MacSidebar.iconColumn)
         } else {
             let side = (26 * MacSidebar.chrome).rounded()
