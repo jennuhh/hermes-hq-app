@@ -57,6 +57,8 @@ final class RootSplitController: UIViewController {
     /// the Settings detail stack, keeping the user's chats/tabs/inspector untouched underneath.
     private(set) var macSettings: MacSettingsController?
     private weak var settingsPreviousResponder: UIResponder?
+    private var settingsTransitionID = 0
+    private var settingsTransitioning = false
     var isShowingMacSettings: Bool { macSettings != nil }
     private var macThemeToken: NSObjectProtocol?
     private var macA11yToken: NSObjectProtocol?
@@ -138,29 +140,40 @@ final class RootSplitController: UIViewController {
         #if targetEnvironment(macCatalyst)
         view.backgroundColor = Self.debugWidth != nil || Self.debugHeight != nil ? .black : .clear
         view.isOpaque = false
+        macBackdrop.autoresizingMask = []
         view.addSubview(macBackdrop)
+        macCanvasShadow.autoresizingMask = []
         macCanvasShadow.backgroundColor = .clear
         macCanvasShadow.isOpaque = false
         macCanvasShadow.layer.shadowColor = UIColor.black.cgColor
         macCanvasShadow.layer.shadowOffset = CGSize(width: 0, height: 2)
         macCanvasShadow.layer.shadowRadius = 12
         view.addSubview(macCanvasShadow)
+        macCanvas.autoresizingMask = []
         macCanvas.clipsToBounds = true
         macCanvas.isOpaque = false
         macCanvas.layer.cornerRadius = MacGlassShell.canvasCornerRadius
         macCanvas.layer.cornerCurve = .continuous
         macCanvas.accessibilityIdentifier = "mac-canvas"
         macCanvasShadow.addSubview(macCanvas)
+        // [mac-settings-in-window] Clear UIKit's default flexibleWidth/Height on every pane inside `macCanvas` so
+        // resizing `macCanvas` (opening/closing Settings or collapsing the sidebar) never stretches or overlaps panes.
+        tabs.view.autoresizingMask = []
+        detail.view.autoresizingMask = []
         tabs.view.isOpaque = false
         detail.view.isOpaque = false
         detail.view.backgroundColor = .clear
         macCanvas.addSubview(tabs.view)
         macCanvas.addSubview(detail.view)
+        hairline.autoresizingMask = []
         hairline.backgroundColor = HQPalette.paneLine
         hairline.isUserInteractionEnabled = false
         macCanvas.addSubview(hairline)
+        macSidebar.autoresizingMask = []
         view.addSubview(macSidebar)
+        macWorkspaceBar.autoresizingMask = []
         view.addSubview(macWorkspaceBar)
+        grip.autoresizingMask = []
         grip.addGestureRecognizer(MacGripPan(target: self, action: #selector(dragged(_:))))
         let gripReset = UITapGestureRecognizer(target: self, action: #selector(resetPaneWidth))
         gripReset.numberOfTapsRequired = 2
@@ -179,6 +192,7 @@ final class RootSplitController: UIViewController {
         detail.didMove(toParent: self)
         #if targetEnvironment(macCatalyst)
         addChild(inspector)
+        inspector.view.autoresizingMask = []
         inspector.view.frame = .zero   // placed by placePanes; never the window's whole size, over the panes, before that
         inspector.view.isOpaque = false
         macCanvas.addSubview(inspector.view)
@@ -187,7 +201,11 @@ final class RootSplitController: UIViewController {
             (vc: RootSplitController, _) in vc.restyleMacCanvas()
         }
         macThemeToken = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.restyleMacCanvas() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.restyleMacCanvas()
+                if self.isShowingMacSettings { self.viewIfLoaded?.setNeedsLayout() }
+            }
         }
         macA11yToken = NotificationCenter.default.addObserver(forName: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.restyleMacCanvas() }
@@ -297,11 +315,17 @@ final class RootSplitController: UIViewController {
     }
 
     /// Separate shell geometry used exclusively while in-window Mac Settings is open, so opening Settings
-    /// never alters `macShellFrames` / `contentRect` or rearranges hidden chat panes underneath, and gently
-    /// narrows the Settings sidebar in small windows so the Settings form keeps comfortable width.
+    /// never alters `macShellFrames` / `contentRect` or rearranges hidden chat panes underneath, matches the
+    /// open sidebar width when already expanded (zero canvas jump), and gives collapsed-sidebar entry roomy
+    /// width for `‹ Settings` past the traffic lights + full iOS-parity section names.
     private func macSettingsFrames(_ rect: CGRect) -> (sidebar: CGRect, topBar: CGRect, canvas: CGRect) {
         let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        let stripWidth = min(MacSidebar.openWidth, max(196, (rect.width * 0.28).rounded()))
+        let preferred: CGFloat = MacSidebar.isCollapsed
+            ? max(MacSidebar.openWidth, (324 * MacSidebar.chrome).rounded())
+            : MacSidebar.openWidth
+        let maxShare: CGFloat = MacSidebar.isCollapsed ? 0.32 : 0.36
+        let minFloor: CGFloat = MacSidebar.isCollapsed ? 216 : 248
+        let stripWidth = min(preferred, max(minFloor, (rect.width * maxShare).rounded()))
         let (strip, rightArea) = rect.divided(atDistance: min(stripWidth, rect.width), from: rightToLeft ? .maxXEdge : .minXEdge)
         let inset = MacGlassShell.canvasInset
         let topH = MacGlassShell.topBarHeight
@@ -493,6 +517,7 @@ final class RootSplitController: UIViewController {
     private func placePanes() {
         guard isViewLoaded else { return }
         #if targetEnvironment(macCatalyst)
+        if settingsTransitioning { return }
         if let macSettings {
             let shell = macSettingsFrames(windowRect)
             let baseTop = view.safeAreaInsets.top - additionalSafeAreaInsets.top
@@ -552,19 +577,9 @@ final class RootSplitController: UIViewController {
         #else
         let wide = false
         #endif
-        if tabs.view.frame != tabsFrame { tabs.view.frame = tabsFrame }
-        if detail.view.frame != detailFrame { detail.view.frame = detailFrame }
-        hairline.frame = lineFrame
-        let double = layout.isDouble
-        if detail.view.isHidden != (!double || wide) { detail.view.isHidden = !double || wide }
-        let folded = layout == .double(sidebar: 0)
-        if hairline.isHidden != (!double || folded || wide) { hairline.isHidden = !double || folded || wide }
         #if targetEnvironment(macCatalyst)
-        if tabs.view.isHidden != folded { tabs.view.isHidden = folded }
-        #else
-        if tabs.view.isHidden != folded, !(folded && slidingList) { tabs.view.isHidden = folded }   // [ipad-polish] slides out first
-        #endif
-        #if targetEnvironment(macCatalyst)
+        // Frame the outer shell & `macCanvas` BEFORE placing child panes inside `macCanvas` so child bounds always
+        // resolve against the final canvas size.
         let shell = macShellFrames(windowRect)
         // [mac-glass] Give `macCanvas`'s children (tabs, detail, inspector) breathing room below the 15 pt top corner border
         // without cropping full-bleed scroll fades, keeping both panes' navigation bars and inspector header level.
@@ -579,6 +594,20 @@ final class RootSplitController: UIViewController {
         if macCanvas.frame != canvasBounds { macCanvas.frame = canvasBounds }
         macCanvasShadow.layer.shadowPath = UIBezierPath(roundedRect: canvasBounds, cornerRadius: MacGlassShell.canvasCornerRadius).cgPath
         if macSidebar.isHidden { macSidebar.isHidden = false }
+        #endif
+        if tabs.view.frame != tabsFrame { tabs.view.frame = tabsFrame }
+        if detail.view.frame != detailFrame { detail.view.frame = detailFrame }
+        hairline.frame = lineFrame
+        let double = layout.isDouble
+        if detail.view.isHidden != (!double || wide) { detail.view.isHidden = !double || wide }
+        let folded = layout == .double(sidebar: 0)
+        if hairline.isHidden != (!double || folded || wide) { hairline.isHidden = !double || folded || wide }
+        #if targetEnvironment(macCatalyst)
+        if tabs.view.isHidden != folded { tabs.view.isHidden = folded }
+        #else
+        if tabs.view.isHidden != folded, !(folded && slidingList) { tabs.view.isHidden = folded }   // [ipad-polish] slides out first
+        #endif
+        #if targetEnvironment(macCatalyst)
         let halfGrip = MacPaneDivider.grabWidth / 2
         grip.frame = CGRect(x: lineFrame.midX - halfGrip, y: lineFrame.minY, width: MacPaneDivider.grabWidth, height: lineFrame.height)
         grip.isHidden = !double || folded || wide
@@ -1219,23 +1248,82 @@ final class RootSplitController: UIViewController {
         // typed after ⌘, never go to a hidden chat composer underneath Settings.
         settingsPreviousResponder = view.hqFirstResponder
         view.endEditing(true)
-        if animated { fadePanes() }
+
+        settingsTransitionID += 1
+        let transitionID = settingsTransitionID
+
+        let shell = macSettingsFrames(windowRect)
+        let canvasBounds = CGRect(origin: .zero, size: shell.canvas.size)
+
+        // Ensure canvas top safe-area inset is already settled BEFORE mounting Settings so SwiftUI's List
+        // and UINavigationBar render at their exact final vertical position on frame 0 (zero jump/bounce).
+        let baseTop = view.safeAreaInsets.top - additionalSafeAreaInsets.top
+        let wantTop = max(0, shell.canvas.minY + MacGlassShell.canvasTopInset - baseTop)
+        if abs(additionalSafeAreaInsets.top - wantTop) > 0.5 { additionalSafeAreaInsets.top = wantTop }
+
         let controller = MacSettingsController(services: tabs.services, initialSection: section, rootOverride: rootOverride) { [weak self] in
             self?.closeMacSettings(animated: true)
         }
         macSettings = controller
+
+        // Pre-frame both Settings views to their exact final rects BEFORE adding them to the window so neither
+        // UIHostingController nor UINavigationController ever lays out at .zero or full-window width.
+        let sidebarView = controller.sidebarController.view!
+        let paneView = controller.paneStack.view!
+        sidebarView.autoresizingMask = []
+        paneView.autoresizingMask = []
+        sidebarView.frame = shell.sidebar
+        paneView.frame = canvasBounds
+
+        let doAnimate = animated && !HQMotion.reduced && view.window != nil
+        if doAnimate {
+            sidebarView.alpha = 0
+            paneView.alpha = 0
+        }
+
         addChild(controller.sidebarController)
-        view.insertSubview(controller.sidebarController.view, aboveSubview: macSidebar)
+        view.insertSubview(sidebarView, aboveSubview: macSidebar)
         controller.sidebarController.didMove(toParent: self)
 
         addChild(controller.paneStack)
-        macCanvas.addSubview(controller.paneStack.view)
+        macCanvas.insertSubview(paneView, belowSubview: inspector.view)
         controller.paneStack.didMove(toParent: self)
 
-        controller.start()
-        view.setNeedsLayout()
-        UIView.performWithoutAnimation { view.layoutIfNeeded() }
+        // Now that paneStack is live inside macCanvas at final bounds, mount the initial page and settle
+        // its navigation bar & SwiftUI layout synchronously in one non-animated pass.
+        UIView.performWithoutAnimation {
+            controller.mountInitialPage()
+            controller.start()
+            sidebarView.layoutIfNeeded()
+            paneView.layoutIfNeeded()
+        }
         if let then { then(controller.router) }
+
+        if doAnimate {
+            settingsTransitioning = true
+            let workspaceViews: [UIView] = [macSidebar, tabs.view, detail.view, hairline, grip, inspector.view]
+            HQMotion.animate(HQMotion.quick, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], changes: {
+                if self.macWorkspaceBar.frame != shell.topBar { self.macWorkspaceBar.frame = shell.topBar }
+                if self.macCanvasShadow.frame != shell.canvas { self.macCanvasShadow.frame = shell.canvas }
+                if self.macCanvas.frame != canvasBounds { self.macCanvas.frame = canvasBounds }
+                self.macCanvasShadow.layer.shadowPath = UIBezierPath(roundedRect: canvasBounds, cornerRadius: MacGlassShell.canvasCornerRadius).cgPath
+                for v in workspaceViews where !v.isHidden { v.alpha = 0 }
+                sidebarView.alpha = 1
+                paneView.alpha = 1
+            }, completion: { _ in
+                guard self.settingsTransitionID == transitionID else { return }
+                self.settingsTransitioning = false
+                for v in workspaceViews {
+                    v.isHidden = true
+                    v.alpha = 1
+                }
+                self.view.setNeedsLayout()
+            })
+        } else {
+            settingsTransitioning = false
+            view.setNeedsLayout()
+            UIView.performWithoutAnimation { view.layoutIfNeeded() }
+        }
         macWorkspaceBar.sync()
         AppLog.note("mac", "settings: opened in main window")
     }
@@ -1243,27 +1331,82 @@ final class RootSplitController: UIViewController {
     /// Exits in-window Settings and restores the user's normal sidebar, chats, and inspector untouched.
     func closeMacSettings(animated: Bool = true) {
         guard let controller = macSettings else { return }
-        if animated { fadePanes() }
+        settingsTransitionID += 1
+        let transitionID = settingsTransitionID
         view.endEditing(true)
         controller.stop()
         if let presented = controller.paneStack.presentedViewController {
             presented.dismiss(animated: false)
         }
-        controller.sidebarController.willMove(toParent: nil)
-        controller.sidebarController.view.removeFromSuperview()
-        controller.sidebarController.removeFromParent()
-
-        controller.paneStack.willMove(toParent: nil)
-        controller.paneStack.view.removeFromSuperview()
-        controller.paneStack.removeFromParent()
-
         macSettings = nil
-        view.setNeedsLayout()
-        UIView.performWithoutAnimation { view.layoutIfNeeded() }
-        if let previous = settingsPreviousResponder as? UIView, previous.window != nil, !previous.isHidden {
-            previous.becomeFirstResponder()
+
+        let sidebarView = controller.sidebarController.view!
+        let paneView = controller.paneStack.view!
+
+        func tearDownSettings() {
+            controller.sidebarController.willMove(toParent: nil)
+            sidebarView.removeFromSuperview()
+            controller.sidebarController.removeFromParent()
+
+            controller.paneStack.willMove(toParent: nil)
+            paneView.removeFromSuperview()
+            controller.paneStack.removeFromParent()
         }
-        settingsPreviousResponder = nil
+
+        let doAnimate = animated && !HQMotion.reduced && view.window != nil
+        if doAnimate {
+            // Lay out normal workspace panes at their exact frames invisibly first, then smoothly cross-fade back.
+            settingsTransitioning = false
+            let oldTopBar = macWorkspaceBar.frame
+            let oldCanvas = macCanvasShadow.frame
+            let oldCanvasBounds = macCanvas.frame
+            UIView.performWithoutAnimation {
+                placePanes()
+            }
+            let targetTopBar = macWorkspaceBar.frame
+            let targetCanvas = macCanvasShadow.frame
+            let targetCanvasBounds = macCanvas.frame
+            let workspaceViews: [UIView] = [macSidebar, tabs.view, detail.view, hairline, grip, inspector.view]
+            let revealed = workspaceViews.filter { !$0.isHidden }
+            for v in revealed { v.alpha = 0 }
+            macWorkspaceBar.frame = oldTopBar
+            macCanvasShadow.frame = oldCanvas
+            macCanvas.frame = oldCanvasBounds
+            macCanvasShadow.layer.shadowPath = UIBezierPath(roundedRect: oldCanvasBounds, cornerRadius: MacGlassShell.canvasCornerRadius).cgPath
+
+            settingsTransitioning = true
+            HQMotion.animate(HQMotion.quick, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], changes: {
+                self.macWorkspaceBar.frame = targetTopBar
+                self.macCanvasShadow.frame = targetCanvas
+                self.macCanvas.frame = targetCanvasBounds
+                self.macCanvasShadow.layer.shadowPath = UIBezierPath(roundedRect: targetCanvasBounds, cornerRadius: MacGlassShell.canvasCornerRadius).cgPath
+                sidebarView.alpha = 0
+                paneView.alpha = 0
+                for v in revealed { v.alpha = 1 }
+            }, completion: { _ in
+                tearDownSettings()
+                guard self.settingsTransitionID == transitionID else { return }
+                self.settingsTransitioning = false
+                for v in workspaceViews { v.alpha = 1 }
+                self.placePanes()
+                if let previous = self.settingsPreviousResponder as? UIView, previous.window != nil, !previous.isHidden {
+                    previous.becomeFirstResponder()
+                }
+                self.settingsPreviousResponder = nil
+                self.view.setNeedsLayout()
+            })
+        } else {
+            settingsTransitioning = false
+            tearDownSettings()
+            let workspaceViews: [UIView] = [macSidebar, tabs.view, detail.view, hairline, grip, inspector.view]
+            for v in workspaceViews { v.alpha = 1 }
+            view.setNeedsLayout()
+            UIView.performWithoutAnimation { view.layoutIfNeeded() }
+            if let previous = settingsPreviousResponder as? UIView, previous.window != nil, !previous.isHidden {
+                previous.becomeFirstResponder()
+            }
+            settingsPreviousResponder = nil
+        }
         macWorkspaceBar.sync()
         AppLog.note("mac", "settings: closed in main window")
     }

@@ -71,7 +71,7 @@ import UIKit
         then: ((SettingsRouter) -> Void)?
     ) -> Bool {
         guard let split = MainTabController.current?.split else { return false }
-        if let window = split.viewIfLoaded?.window {
+        if let window = split.viewIfLoaded?.window, !window.hqIsAppKitKey {
             if let app = (NSClassFromString("NSApplication") as? NSObject.Type)?.value(forKey: "sharedApplication") as? NSObject,
                app.value(forKey: "hidden") as? Bool == true {
                 app.perform(NSSelectorFromString("unhideWithoutActivation"))

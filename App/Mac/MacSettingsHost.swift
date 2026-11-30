@@ -319,6 +319,9 @@ final class MacSettingsController {
     private var timer: Timer?
     private var activeConfigSectionID: String?
     private weak var activeConfigStore: GatewayConfigStore?
+    private var pendingInitialSection: MacSettingsSection?
+    private var pendingRootOverride: ((SettingsRouter) -> UIViewController)?
+    private var didMountInitialPage = false
 
     init(
         services: any AppServices,
@@ -327,6 +330,8 @@ final class MacSettingsController {
         onClose: @escaping () -> Void
     ) {
         self.onClose = onClose
+        self.pendingInitialSection = initialSection
+        self.pendingRootOverride = rootOverride
         self.router = SettingsRouter(services: services, navigation: nil)
         self.model = SettingsRootModel(services: services)
         self.actions = SettingsFileActions(router: router)
@@ -386,15 +391,26 @@ final class MacSettingsController {
         closeHandler = { [weak self] in self?.onClose?() }
 
         refreshMoreRows()
-        let startSection = initialSection ?? initialAvailableSection()
-        if let rootOverride, isAvailable(startSection) {
-            select(startSection, customRoot: rootOverride(router))
+    }
+
+    /// Mounts the starting Settings page once `paneStack` is already inside `macCanvas` at its final bounds so
+    /// `MacPlaceTitle`, `MacWindow.pageBar`, safe-area insets, and SwiftUI's `List` settle cleanly on frame 0.
+    func mountInitialPage() {
+        guard !didMountInitialPage else { return }
+        didMountInitialPage = true
+        let startSection = pendingInitialSection ?? initialAvailableSection()
+        let override = pendingRootOverride
+        pendingInitialSection = nil
+        pendingRootOverride = nil
+        if let override, isAvailable(startSection) {
+            select(startSection, customRoot: override(router))
         } else {
             select(startSection)
         }
     }
 
     func start() {
+        mountInitialPage()
         model.refresh()
         model.start()
         refreshMoreRows()
@@ -753,7 +769,7 @@ private struct MacSettingsSidebarView: View {
     @FocusState private var searching: Bool
     @Environment(\.colorScheme) private var scheme
 
-    private static var selectionFill: Color { Color(uiColor: MacSelection.accent) }
+    private static var selectionFill: Color { Color(uiColor: MacSelection.sidebarSelected) }
     private static var selectionRadius: CGFloat { MacSelection.radius }
 
     private var isSearching: Bool { !model.query.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -764,7 +780,7 @@ private struct MacSettingsSidebarView: View {
             headerBar
             searchField
                 .padding(.horizontal, MacSidebar.inset)
-                .padding(.top, 2)
+                .padding(.top, 6)
                 .padding(.bottom, 10)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
@@ -784,113 +800,86 @@ private struct MacSettingsSidebarView: View {
         .background(Color.clear)
     }
 
-    // MARK: Top Header (aligned with traffic lights + MacWorkspaceBar)
+    // MARK: Top Header (aligned dynamically with macOS traffic lights + MacWorkspaceBar)
 
     private var headerBar: some View {
-        ZStack(alignment: .leading) {
-            MacWindowDragBackdrop()
-            HStack(spacing: 6) {
-                Button(action: onClose) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "chevron.left")
-                            .font(Font(MacSidebar.font(13, weight: .semibold)))
-                            .foregroundStyle(Color.hqLabel)
-                        Text("Settings")
-                            .font(Font(MacSidebar.font(17, weight: .semibold)))
-                            .foregroundStyle(Color.hqLabel)
-                    }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
-                    .hqPointerFill(8)
-                }
-                .buttonStyle(.plain)
-                .help("Back to Chat (⌘, or Esc)")
-                .accessibilityIdentifier("mac-settings.back")
-                Spacer(minLength: 0)
-            }
-            // Start cleanly to the right of macOS traffic lights (~84 app pts), centered on topBarHeight.
-            .padding(.leading, 84)
-            .padding(.trailing, MacSidebar.inset)
-        }
-        .frame(height: MacGlassShell.topBarHeight)
-        .ignoresSafeArea(.container, edges: .top)
+        MacSettingsHeaderBar(onClose: onClose)
+            .frame(height: MacGlassShell.topBarHeight)
+            .ignoresSafeArea(.container, edges: .top)
     }
 
     // MARK: Capsule Search
 
     private var searchField: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(Font(MacSidebar.font(13, weight: .medium)))
+                .font(Font(MacSidebar.font(16, weight: .medium)))
                 .foregroundStyle(Color.hqLabel2)
-            Text(verbatim: " ").font(Font(MacSidebar.font(14.5))).frame(maxWidth: .infinity).hidden().accessibilityHidden(true)
-                .overlay {
-                    TextField("Search Settings", text: $model.query)
-                        .textFieldStyle(.plain)
-                        .font(Font(MacSidebar.font(14.5)))
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .accessibilityIdentifier("settings.search")
-                        .focused($searching)
-                        .onChange(of: model.focusSearch) { _, _ in searching = true }
-                        .onSubmit {
-                            guard let first = model.searchResults.first else { return }
-                            searching = false
-                            onOpenResult(first.target)
-                        }
-                        .onKeyPress(.escape) {
-                            if !model.query.isEmpty {
-                                model.query = ""
-                                return .handled
-                            }
-                            searching = false
-                            return .handled
-                        }
+            TextField("Search Settings", text: $model.query)
+                .textFieldStyle(.plain)
+                .font(Font(MacSidebar.font(MacSidebar.scheme.search)))
+                .frame(maxWidth: .infinity)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .accessibilityIdentifier("settings.search")
+                .focused($searching)
+                .onChange(of: model.focusSearch) { _, _ in searching = true }
+                .onSubmit {
+                    guard let first = model.searchResults.first else { return }
+                    searching = false
+                    onOpenResult(first.target)
                 }
-            Button { model.query = "" } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .font(Font(MacSidebar.font(13)))
-                    .foregroundStyle(Color.hqLabel2)
+                .onKeyPress(.escape) {
+                    if !model.query.isEmpty {
+                        model.query = ""
+                        return .handled
+                    }
+                    searching = false
+                    return .handled
+                }
+            if !model.query.isEmpty {
+                Button { model.query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(Font(MacSidebar.font(16)))
+                        .foregroundStyle(Color.hqLabel2)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear Search")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Clear Search")
-            .opacity(model.query.isEmpty ? 0 : 1)
-            .disabled(model.query.isEmpty)
-            .accessibilityHidden(model.query.isEmpty)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Color.hqLabel.opacity(scheme == .dark ? 0.12 : 0.09), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.hqLabel.opacity(scheme == .dark ? 0.14 : 0.16), lineWidth: 0.5))
+        .padding(.horizontal, 12)
+        .frame(minHeight: (36 * MacSidebar.chrome).rounded())
+        .background(Color.hqLabel.opacity(scheme == .dark ? 0.12 : 0.08), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.hqLabel.opacity(scheme == .dark ? 0.18 : 0.18), lineWidth: 0.75))
     }
 
     // MARK: Gateway Row
 
     private var gatewayRow: some View {
         let on = state.selected == .gateway
+        let dotSide = (8 * MacSidebar.chrome).rounded()
         return Button { onSelect(.gateway) } label: {
-            HStack(spacing: 9) {
+            HStack(spacing: 10) {
                 Circle()
                     .fill(model.dotColor)
-                    .frame(width: 8, height: 8)
-                    .padding(.leading, 4)
-                VStack(alignment: .leading, spacing: 1) {
+                    .frame(width: dotSide, height: dotSide)
+                    .frame(width: MacSidebar.iconColumn)
+                VStack(alignment: .leading, spacing: 2) {
                     Text(model.gatewayName.isEmpty ? "Gateway" : model.gatewayName)
-                        .font(Font(MacSidebar.font(15, weight: .medium)))
+                        .font(Font(MacSidebar.font(MacSidebar.placeSize, weight: .medium)))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Text(model.statusLine)
-                        .font(Font(MacSidebar.font(12.5)))
+                        .font(Font(MacSidebar.font(MacSidebar.scheme.status)))
                         .foregroundStyle(Color.hqLabel2)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 7)
+            .padding(.horizontal, MacSidebar.iconLeading)
+            .padding(.vertical, 8)
             .background(on ? Self.selectionFill : Color.clear, in: RoundedRectangle(cornerRadius: Self.selectionRadius, style: .continuous))
             .hqPointerFill(Self.selectionRadius, on: !on)
             .contentShape(Rectangle())
@@ -911,17 +900,18 @@ private struct MacSettingsSidebarView: View {
             Button {
                 Task { @MainActor in _ = await PushSetupOffer.shared.check(model: app, fromSettings: true, from: router.presenter) }
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     sidebarIcon(symbol: "puzzlepiece.extension", selected: false)
                     Text(title)
-                        .font(Font(MacSidebar.font(14.5, weight: .medium)))
+                        .font(Font(MacSidebar.font(MacSidebar.placeSize, weight: .medium)))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.88)
                     Spacer(minLength: 4)
                     if addOnBusy { ProgressView().controlSize(.small) } else if addOn.badged { CountBadgeView(count: 1) }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
+                .padding(.horizontal, MacSidebar.iconLeading)
+                .frame(minHeight: MacSidebar.openRowHeight)
                 .hqPointerFill(Self.selectionRadius)
                 .contentShape(Rectangle())
             }
@@ -935,17 +925,18 @@ private struct MacSettingsSidebarView: View {
             Button {
                 PluginUpdateFlow.shared.run(model: app, from: router.presenter)
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     sidebarIcon(symbol: "puzzlepiece.extension", selected: false)
                     Text(title)
-                        .font(Font(MacSidebar.font(14.5, weight: .medium)))
+                        .font(Font(MacSidebar.font(MacSidebar.placeSize, weight: .medium)))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.88)
                     Spacer(minLength: 4)
                     if pluginBusy { ProgressView().controlSize(.small) } else { CountBadgeView(count: plugin.count) }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
+                .padding(.horizontal, MacSidebar.iconLeading)
+                .frame(minHeight: MacSidebar.openRowHeight)
                 .hqPointerFill(Self.selectionRadius)
                 .contentShape(Rectangle())
             }
@@ -1000,11 +991,11 @@ private struct MacSettingsSidebarView: View {
     private func sectionGroup(_ group: MacSettingsGroup, items: [MacSettingsSection]) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(group.title)
-                .font(Font(MacSidebar.font(12.5, weight: .semibold)))
+                .font(Font(MacSidebar.font(MacSidebar.scheme.heading, weight: .semibold)))
                 .foregroundStyle(Color.hqLabel2)
-                .padding(.horizontal, 8)
-                .padding(.top, 10)
-                .padding(.bottom, 3)
+                .padding(.horizontal, MacSidebar.iconLeading)
+                .padding(.top, 14)
+                .padding(.bottom, 4)
             ForEach(items) { item in
                 navRow(item)
             }
@@ -1017,32 +1008,33 @@ private struct MacSettingsSidebarView: View {
         let symbol = item.symbol(moreRows: state.moreRows)
         let capIssue = item == .capabilities ? CapabilitiesIssues.moreStatus() : nil
         return Button { onSelect(item) } label: {
-            HStack(spacing: 9) {
+            HStack(spacing: 10) {
                 sidebarIcon(symbol: symbol, selected: on)
                 Text(title)
-                    .font(Font(MacSidebar.font(15, weight: .regular)))
+                    .font(Font(MacSidebar.font(MacSidebar.placeSize, weight: on ? .medium : .regular)))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.88)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
                 if item == .proactivity {
                     Text("Beta")
-                        .font(Font(MacSidebar.font(11.5, weight: .medium)))
+                        .font(Font(MacSidebar.font(MacSidebar.scheme.status, weight: .medium)))
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
                         .background(Color.hqFill3, in: Capsule())
                 } else if let capIssue {
                     Text(capIssue.text)
-                        .font(Font(MacSidebar.font(11.5, weight: .medium)))
+                        .font(Font(MacSidebar.font(MacSidebar.scheme.status, weight: .medium)))
                         .foregroundStyle(Color.hqRed)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
                         .background(Color.hqRed.opacity(0.14), in: Capsule())
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.horizontal, MacSidebar.iconLeading)
+            .frame(minHeight: MacSidebar.openRowHeight)
             .background(on ? Self.selectionFill : Color.clear, in: RoundedRectangle(cornerRadius: Self.selectionRadius, style: .continuous))
             .hqPointerFill(Self.selectionRadius, on: !on)
             .contentShape(Rectangle())
@@ -1053,23 +1045,24 @@ private struct MacSettingsSidebarView: View {
     }
 
     /// Respects Hermes HQ's chosen look: monochrome outline symbols in Hermes Look (`Theme.isDesktop`),
-    /// colored rounded icon tiles in Native Look (`!Theme.isDesktop`) — identical to iOS.
+    /// colored rounded icon tiles in Native Look (`!Theme.isDesktop`) — identical to iOS, sized to match `MacSidebar`.
     @ViewBuilder
     private func sidebarIcon(symbol: String, selected: Bool) -> some View {
         let outline = SettingsRowLabel.outline(symbol, dark: scheme == .dark)
         if Theme.isDesktop {
             Image(systemName: outline)
-                .font(Font(MacSidebar.font(15, weight: .regular)))
+                .font(Font(MacSidebar.font(MacSidebar.scheme.icon, weight: .regular)))
                 .foregroundStyle(selected ? Color.hqLabel : Color.hqLabel2)
-                .frame(width: (22 * MacSidebar.chrome).rounded(), height: (22 * MacSidebar.chrome).rounded())
+                .frame(width: MacSidebar.iconColumn, height: MacSidebar.iconColumn)
         } else {
-            let side = (22 * MacSidebar.chrome).rounded()
+            let side = (26 * MacSidebar.chrome).rounded()
             let tile = SettingsRowLabel.tile(for: symbol)
             Image(systemName: tile.glyph)
-                .font(Font(MacSidebar.font(11.5, weight: .semibold)))
+                .font(Font(MacSidebar.font(14, weight: .semibold)))
                 .foregroundStyle(.white)
                 .frame(width: side, height: side)
                 .background(Color(uiColor: UIColor(rgb: tile.colour)), in: RoundedRectangle(cornerRadius: (side * 0.24).rounded(), style: .continuous))
+                .frame(width: MacSidebar.iconColumn)
         }
     }
 
@@ -1079,16 +1072,16 @@ private struct MacSettingsSidebarView: View {
     private var searchResultsList: some View {
         let results = model.searchResults
         if results.isEmpty {
-            VStack(spacing: 6) {
+            VStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                    .font(Font(MacSidebar.font(18)))
+                    .font(Font(MacSidebar.font(22)))
                     .foregroundStyle(Color.hqLabel2)
                 Text("No Matching Settings")
-                    .font(Font(MacSidebar.font(14, weight: .medium)))
+                    .font(Font(MacSidebar.font(MacSidebar.scheme.search, weight: .medium)))
                     .foregroundStyle(Color.hqLabel2)
             }
             .frame(maxWidth: .infinity)
-            .padding(.top, 28)
+            .padding(.top, 32)
             .accessibilityIdentifier("settings.search-empty")
         } else {
             ForEach(results) { result in
@@ -1096,21 +1089,21 @@ private struct MacSettingsSidebarView: View {
                     searching = false
                     onOpenResult(result.target)
                 } label: {
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: 2) {
                         if !result.context.isEmpty {
                             Text(result.context)
-                                .font(Font(MacSidebar.font(11.5, weight: .medium)))
+                                .font(Font(MacSidebar.font(MacSidebar.scheme.heading, weight: .medium)))
                                 .foregroundStyle(Color.hqLabel2)
                                 .lineLimit(1)
                         }
                         Text(result.label)
-                            .font(Font(MacSidebar.font(14.5, weight: .medium)))
+                            .font(Font(MacSidebar.font(MacSidebar.placeSize, weight: .regular)))
                             .foregroundStyle(Color.hqLabel)
                             .lineLimit(2)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, MacSidebar.iconLeading)
+                    .padding(.vertical, 8)
                     .hqPointerFill(Self.selectionRadius)
                     .contentShape(Rectangle())
                 }
@@ -1121,21 +1114,149 @@ private struct MacSettingsSidebarView: View {
     }
 }
 
-/// Transparent window-drag region for the top strip of the in-window Settings sidebar.
-private struct MacWindowDragBackdrop: UIViewRepresentable {
-    func makeUIView(context: Context) -> DragView { DragView() }
-    func updateUIView(_ uiView: DragView, context: Context) {}
+/// Native UIKit header bar for the in-window Settings sidebar: aligns `‹ Settings` dynamically to the exact
+/// traffic-light midpoint & trailing edge (`MacGlassShell.trafficLightsMetrics`), collapses the leading clearance
+/// automatically in full-screen, and supports window dragging across the empty chrome strip.
+private struct MacSettingsHeaderBar: UIViewRepresentable {
+    let onClose: () -> Void
 
-    final class DragView: UIView {
-        override init(frame: CGRect) {
-            super.init(frame: frame)
+    func makeUIView(context: Context) -> HeaderView { HeaderView(onClose: onClose) }
+    func updateUIView(_ uiView: HeaderView, context: Context) {
+        uiView.onClose = onClose
+        uiView.recolor()
+    }
+
+    @MainActor
+    final class HeaderView: UIView, UIGestureRecognizerDelegate {
+        var onClose: () -> Void
+        private let backButton = UIButton(type: .system)
+        private var attachToken: NSObjectProtocol?
+        private var themeToken: NSObjectProtocol?
+        private var trafficMaxX: CGFloat = 96
+        private var centerYOffset: CGFloat = 0
+        private var lastAlignedWindowBounds: CGRect = .zero
+        private var lastAlignedFullScreen: Bool?
+
+        init(onClose: @escaping () -> Void) {
+            self.onClose = onClose
+            super.init(frame: .zero)
             backgroundColor = .clear
             isOpaque = false
-            addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragged(_:))))
+
+            var config = UIButton.Configuration.plain()
+            config.imagePadding = 6
+            config.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 10)
+            backButton.configuration = config
+            backButton.titleLabel?.adjustsFontSizeToFitWidth = true
+            backButton.titleLabel?.minimumScaleFactor = 0.85
+            backButton.isPointerInteractionEnabled = true
+            backButton.accessibilityIdentifier = "mac-settings.back"
+            backButton.accessibilityLabel = "Settings"
+            backButton.toolTip = "Back to Chat (⌘, or Esc)"
+            MacTitleBarClick.markInteractive(backButton)
+            MacHover.button(backButton)
+            backButton.addAction(UIAction { [weak self] _ in self?.onClose() }, for: .touchUpInside)
+            addSubview(backButton)
+
+            let drag = UIPanGestureRecognizer(target: self, action: #selector(dragged(_:)))
+            drag.delegate = self
+            addGestureRecognizer(drag)
+
+            attachToken = NotificationCenter.default.addObserver(forName: MacGlassShell.didAttachWindow, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.lastAlignedWindowBounds = .zero
+                    self?.lastAlignedFullScreen = nil
+                    self?.alignToTrafficLights()
+                }
+            }
+            themeToken = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.recolor() }
+            }
+            registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: HeaderView, _) in
+                view.recolor()
+            }
+            recolor()
         }
+
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        isolated deinit {
+            if let attachToken { NotificationCenter.default.removeObserver(attachToken) }
+            if let themeToken { NotificationCenter.default.removeObserver(themeToken) }
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            lastAlignedWindowBounds = .zero
+            lastAlignedFullScreen = nil
+            alignToTrafficLights()
+        }
+
+        private func alignToTrafficLights() {
+            guard let window, bounds.height > 0 else { return }
+            let fullScreen = window.windowScene?.isFullScreen ?? false
+            if lastAlignedWindowBounds == window.bounds && lastAlignedFullScreen == fullScreen { return }
+            if fullScreen {
+                lastAlignedWindowBounds = window.bounds
+                lastAlignedFullScreen = true
+                trafficMaxX = 0
+                centerYOffset = 0
+                setNeedsLayout()
+                return
+            }
+            guard MacGlassShell.nsWindow(for: window) != nil else { return }
+            lastAlignedWindowBounds = window.bounds
+            lastAlignedFullScreen = false
+            let metrics = MacGlassShell.trafficLightsMetrics(in: window)
+            let localMid = convert(CGPoint(x: 0, y: metrics.midY), from: window).y
+            let targetY = localMid - MacGlassShell.topBarHeight / 2
+            let nextOffset = abs(targetY) < 12 ? targetY : 0
+            let nextMaxX = metrics.maxX
+            if abs(nextOffset - centerYOffset) > 0.25 || abs(nextMaxX - trafficMaxX) > 0.5 {
+                centerYOffset = nextOffset
+                trafficMaxX = nextMaxX
+                setNeedsLayout()
+            }
+        }
+
+        func recolor() {
+            var config = backButton.configuration ?? .plain()
+            let symbolConfig = UIImage.SymbolConfiguration(pointSize: (15 * MacSidebar.chrome).rounded(), weight: .semibold)
+            config.image = UIImage(systemName: "chevron.left", withConfiguration: symbolConfig)
+            config.baseForegroundColor = HQPalette.label
+            var title = AttributedString("Settings")
+            title.uiKit.font = MacSidebar.font(MacSidebar.placeSize, weight: .semibold)
+            title.uiKit.foregroundColor = HQPalette.label
+            config.attributedTitle = title
+            backButton.configuration = config
+            backButton.tintColor = HQPalette.label
+            setNeedsLayout()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if window != nil, bounds.height > 0 { alignToTrafficLights() }
+            let fullScreen = window?.windowScene?.isFullScreen ?? false
+            let leading: CGFloat = fullScreen ? MacSidebar.inset : max(trafficMaxX + 14, 108)
+            let availableWidth = max(40, bounds.width - leading - MacSidebar.inset)
+            let size = backButton.sizeThatFits(CGSize(width: availableWidth, height: bounds.height))
+            let width = min(size.width, availableWidth)
+            let height = min(size.height, bounds.height - 4)
+            let midY = max(height / 2, min(bounds.height - height / 2, bounds.height / 2 + centerYOffset))
+            backButton.frame = CGRect(x: leading, y: (midY - height / 2).rounded(), width: width, height: height)
+        }
+
         @objc private func dragged(_ pan: UIPanGestureRecognizer) {
             if pan.state == .began { MacGlassShell.beginWindowDrag(for: window) }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            var v = touch.view
+            while let current = v, current !== self {
+                if current is UIControl { return false }
+                v = current.superview
+            }
+            return true
         }
     }
 }

@@ -25,6 +25,14 @@ import UIKit
             try? await Task.sleep(for: .seconds(3))
             var log = ""
             for (index, stop) in stops.enumerated() {
+                if stop == "close" {
+                    MacSettingsWindow.close()
+                    try? await Task.sleep(for: .seconds(0.8))
+                    let base = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "\(name)-s\(String(format: "%02d", index + 1))-close")
+                    MacShots.shoot(window, to: base.appendingPathExtension("png"))
+                    log += "close: closed\n"
+                    continue
+                }
                 if let controller = MacSettingsWindow.controller {
                     let router = controller.router
                     controller.model.query = ""
