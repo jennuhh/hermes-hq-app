@@ -7,6 +7,7 @@
 // shortcut's Open URL step (or any other app) can use as is.
 
 import Foundation
+import os
 
 /// One project as the pickers know it.
 nonisolated struct ProjectShortcutRecord: Codable, Equatable, Sendable {
@@ -39,17 +40,30 @@ nonisolated enum ProjectShortcutCatalog {
         }
     }
 
+    private static let lastStoredStandard = OSAllocatedUnfairLock<[ProjectShortcutRecord]?>(initialState: nil)
+
     /// Writes only when the bytes differ. Returns whether it wrote.
     @discardableResult static func store(_ records: [ProjectShortcutRecord], _ defaults: UserDefaults = .standard) -> Bool {
+        let capped = Array(records.prefix(maxProjects))
+        if defaults === UserDefaults.standard, lastStoredStandard.withLock({ $0 == capped }) {
+            return false
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(Array(records.prefix(maxProjects))) else { return false }
-        if defaults.data(forKey: storeKey) == data { return false }
+        guard let data = try? encoder.encode(capped) else { return false }
+        if defaults.data(forKey: storeKey) == data {
+            if defaults === UserDefaults.standard { lastStoredStandard.withLock { $0 = capped } }
+            return false
+        }
         defaults.set(data, forKey: storeKey)
+        if defaults === UserDefaults.standard { lastStoredStandard.withLock { $0 = capped } }
         return true
     }
 
-    static func clear(_ defaults: UserDefaults = .standard) { defaults.removeObject(forKey: storeKey) }
+    static func clear(_ defaults: UserDefaults = .standard) {
+        if defaults === UserDefaults.standard { lastStoredStandard.withLock { $0 = nil } }
+        defaults.removeObject(forKey: storeKey)
+    }
 
     /// The stored project `wanted` names: its folder (a trailing "/" or not), else its name (any case).
     static func resolve(_ wanted: String, in records: [ProjectShortcutRecord]) -> ProjectShortcutRecord? {

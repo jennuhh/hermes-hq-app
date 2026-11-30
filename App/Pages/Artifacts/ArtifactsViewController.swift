@@ -2027,6 +2027,29 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     // MARK: Reload
 
     private var reloadPending = false
+    private var pendingItemReconfigures: Set<Item> = []
+    private var itemReconfigurePending = false
+
+    private func scheduleItemReconfigure(_ item: Item) {
+        pendingItemReconfigures.insert(item)
+        guard !itemReconfigurePending else { return }
+        itemReconfigurePending = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.itemReconfigurePending = false
+                let pending = self.pendingItemReconfigures
+                self.pendingItemReconfigures.removeAll(keepingCapacity: true)
+                guard !pending.isEmpty, self.dataSource != nil else { return }
+                var snapshot = self.dataSource.snapshot()
+                let present = pending.filter { snapshot.indexOfItem($0) != nil }
+                guard !present.isEmpty else { return }
+                snapshot.reconfigureItems(Array(present))
+                self.dataSource.apply(snapshot, animatingDifferences: false)
+                self.scheduleOppositeModePrewarm()
+            }
+        }
+    }
 
     private func setNeedsReload() {
         guard isViewLoaded, !reloadPending else { return }
@@ -2046,12 +2069,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             pins.notePage(id: id, head: head)
         }
         guard dataSource != nil else { return }
-        var snapshot = dataSource.snapshot()
-        let item = Item.pin(id)
-        guard snapshot.indexOfItem(item) != nil else { return }
-        snapshot.reconfigureItems([item])
-        dataSource.apply(snapshot, animatingDifferences: false)
-        scheduleOppositeModePrewarm()
+        scheduleItemReconfigure(.pin(id))
     }
 
     private func previewUpdated(_ id: String) {
@@ -2062,12 +2080,8 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         }
         // An icon-sized picture leaves the grid once it has loaded (`ArtifactThumbs.isTiny`).
         if previews.isTiny(record) { setNeedsReload(); return }
-        var snapshot = dataSource.snapshot()
-        let item = Item.image(id)
-        guard snapshot.indexOfItem(item) != nil else { return }
-        snapshot.reconfigureItems([item])
-        dataSource.apply(snapshot, animatingDifferences: false)
-        scheduleOppositeModePrewarm()
+        guard dataSource != nil else { return }
+        scheduleItemReconfigure(.image(id))
     }
 
     private func matches(_ record: ArtifactRecord) -> Bool {

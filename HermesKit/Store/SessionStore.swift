@@ -1962,11 +1962,13 @@ final class SessionStore {
         // The outcome is bound first and the answer built from it after (ChildTasks.swift: a value returned from
         // inside a `do` around `try await` can be lost in an optimized build).
         let client = self.client
-        let read: Result<[JSONValue], any Error> = await .of {
-            let data = try await client.rest("POST", "/api/plugins/hermes-hq-push/sessions/pr-status", query: [], body: body.encoded())
-            guard let results = try JSONValue.parse(data)["sessions"]?.array else { throw PRPayloadError.invalid }
-            return results
-        }
+        let read: Result<[JSONValue], any Error> = await Task.detached(priority: .utility) {
+            await Result.of {
+                let data = try await client.rest("POST", "/api/plugins/hermes-hq-push/sessions/pr-status", query: [], body: body.encoded())
+                guard let results = try JSONValue.parseFast(data)["sessions"]?.array else { throw PRPayloadError.invalid }
+                return results
+            }
+        }.value
         var answer = PRChunkAnswer(keys: keys, answers: nil, missing: false)
         switch read {
         case .failure(let error):

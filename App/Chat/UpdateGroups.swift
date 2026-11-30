@@ -547,8 +547,9 @@ nonisolated enum UpdateGroups {
     /// on each side counts too, looked through those that draw nothing: a run that ends there now may have reached into
     /// the range before this change (its line still counts the rows the range no longer draws).
     /// `pagedIn`: older messages were just added before the range (see `[exchange]` below).
-    static func widen(_ range: ClosedRange<Int>, input: ChatRowBuilder.Input, pagedIn: Bool = false) -> ClosedRange<Int> {
-        let rows = Rows(input)
+    static func widen(_ range: ClosedRange<Int>, input: ChatRowBuilder.Input, pagedIn: Bool = false,
+                      rows prebuilt: Rows? = nil) -> ClosedRange<Int> {
+        let rows = prebuilt ?? Rows(input)
         let range = rows.helpers.widen(range)
         let count = input.messages.count
         var a = range.lowerBound, b = range.upperBound, answers = range.upperBound

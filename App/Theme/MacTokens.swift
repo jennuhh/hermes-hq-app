@@ -27,11 +27,17 @@ import UIKit
     static var emptySymbol: UIImage.SymbolConfiguration {
         UIImage.SymbolConfiguration(pointSize: HQFont.scaled(34), weight: .regular)
     }
+    private static var cachedEmptySymbol: (scale: CGFloat, height: CGFloat)?
+
     /// [mac] Stress test 2026-10-28 round 9: one height for every empty state's symbol, the detail placeholder's
     /// (`sidebar.right` at `emptySymbol`). At one point size the symbols still drew 35 to 40 pt tall (Jobs' clock was 40
     /// beside the placeholder's 35), which pushed the Jobs title down beside the placeholder's in the iOS look.
     static var emptySymbolHeight: CGFloat {
-        ceil(UIImage(systemName: "sidebar.right", withConfiguration: emptySymbol)?.size.height ?? HQFont.scaled(34))
+        let s = HQFont.scale
+        if let cached = cachedEmptySymbol, cached.scale == s { return cached.height }
+        let h = ceil(UIImage(systemName: "sidebar.right", withConfiguration: emptySymbol)?.size.height ?? HQFont.scaled(34))
+        cachedEmptySymbol = (s, h)
+        return h
     }
 
     // SwiftUI twins.

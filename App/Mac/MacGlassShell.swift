@@ -1,5 +1,6 @@
 #if targetEnvironment(macCatalyst)
 import ObjectiveC
+import os
 import UIKit
 
 /// Unified frosted-glass outer window shell for the Mac app.
@@ -24,15 +25,22 @@ enum MacGlassShell {
     nonisolated static let transparencyKey = "hqn.macWindowTransparency"
     /// Posted on main whenever the user toggles Window Transparency in Settings › Appearance.
     nonisolated static let transparencyDidChange = Notification.Name("hq.macGlassShell.transparencyDidChange")
+    nonisolated private static let transparencyCache = OSAllocatedUnfairLock<Bool?>(initialState: nil)
 
     /// User preference for Mac window transparency (`true` unless explicitly turned off in Settings › Appearance).
     nonisolated static var userTransparencyEnabled: Bool {
-        let defaults = UserDefaults.standard
-        return defaults.object(forKey: transparencyKey) == nil || defaults.bool(forKey: transparencyKey)
+        transparencyCache.withLock { cached in
+            if let cached { return cached }
+            let defaults = UserDefaults.standard
+            let value = defaults.object(forKey: transparencyKey) == nil || defaults.bool(forKey: transparencyKey)
+            cached = value
+            return value
+        }
     }
 
     /// Updates the user's Window Transparency preference and refreshes every open Mac window immediately.
     static func setUserTransparencyEnabled(_ enabled: Bool) {
+        transparencyCache.withLock { $0 = enabled }
         UserDefaults.standard.set(enabled, forKey: transparencyKey)
         NotificationCenter.default.post(name: transparencyDidChange, object: nil)
         for scene in UIApplication.shared.connectedScenes {
@@ -48,6 +56,12 @@ enum MacGlassShell {
 
     private static var effectViewKey: UInt8 = 0
     private static var configuredKey: UInt8 = 0
+    private static var nsWindowCacheKey: UInt8 = 0
+
+    private final class WeakNSObjectBox {
+        weak var value: NSObject?
+        init(_ value: NSObject) { self.value = value }
+    }
 
     /// Applies behind-window vibrancy to the backing AppKit `NSWindow` of `window`, and synchronizes
     /// its appearance and transparency state. Safe to call repeatedly on trait/theme/setting changes.
@@ -344,13 +358,19 @@ enum MacGlassShell {
     }
 
     static func nsWindow(for window: UIWindow) -> NSObject? {
+        if let box = objc_getAssociatedObject(window, &nsWindowCacheKey) as? WeakNSObjectBox,
+           let cached = box.value {
+            return cached
+        }
         guard let appClass = NSClassFromString("NSApplication") as? NSObject.Type,
               let app = appClass.value(forKey: "sharedApplication") as? NSObject,
               let windows = app.value(forKey: "windows") as? [NSObject] else { return nil }
         let uiWindowsSel = NSSelectorFromString("uiWindows")
-        return windows.first {
+        guard let found = windows.first(where: {
             $0.responds(to: uiWindowsSel) && (($0.value(forKey: "uiWindows") as? [UIWindow])?.contains { $0 === window } ?? false)
-        }
+        }) else { return nil }
+        objc_setAssociatedObject(window, &nsWindowCacheKey, WeakNSObjectBox(found), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return found
     }
 
     private static func setBool(_ target: NSObject, selector: String, value: Bool) {

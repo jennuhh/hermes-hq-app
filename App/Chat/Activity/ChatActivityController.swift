@@ -1059,7 +1059,8 @@ import UIKit
         guard installed, let chat, let p = provider else { return }
         let a = p.activity
         rememberHelpers(a)
-        let coveredHelpers = HelperStatusRows.Plan(chat.input()).coveredLiveIDs
+        let hasHelpers = !a.subagents.isEmpty || !a.liveSubagents.isEmpty || !a.unreadHelperFailures.isEmpty || !unreadHelperFailures.isEmpty
+        let coveredHelpers: Set<String> = hasHelpers ? HelperStatusRows.Plan(chat.input()).coveredLiveIDs : []
         let now = Date().timeIntervalSince1970
         let idle = !chat.session.isRunning
         var goal = a.control.capability == .unsupported ? nil : a.goal

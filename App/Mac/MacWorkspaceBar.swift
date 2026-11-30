@@ -46,6 +46,8 @@ final class MacWorkspaceBar: UIView {
     /// Holds `scroll` and carries the edge fade: a mask on the scroll view itself would move with its content.
     private let scrollHost = UIView()
     private let scrollFade = CAGradientLayer()
+    private var lastScrollFadeState: (bounds: CGRect, left: Bool, right: Bool)?
+    private var lastActiveTabId: String?
     private let strip = UIStackView()
     private var tabViews: [WorkspaceTabButton] = []
     /// The row's tabs as drawn, left to right (the place's own tab first while it shows): what the keys walk.
@@ -112,7 +114,6 @@ final class MacWorkspaceBar: UIView {
         scrollHost.addSubview(scroll)
         scrollFade.startPoint = CGPoint(x: 0, y: 0.5)
         scrollFade.endPoint = CGPoint(x: 1, y: 0.5)
-        scrollHost.layer.mask = scrollFade
 
         strip.axis = .horizontal
         strip.alignment = .center
@@ -238,17 +239,27 @@ final class MacWorkspaceBar: UIView {
 
     /// Tabs that run past an edge fade out there instead of being cut mid-word by the + button.
     private func updateScrollFade() {
-        let width = scrollHost.bounds.width
+        let bounds = scrollHost.bounds
+        let width = bounds.width
         guard width > 0 else { return }
-        let fade = min(28, width / 3) / width
         let hiddenLeft = scroll.contentOffset.x > 0.5
         let hiddenRight = scroll.contentSize.width - scroll.contentOffset.x - width > 0.5
+        if let last = lastScrollFadeState, last.bounds == bounds, last.left == hiddenLeft, last.right == hiddenRight {
+            return
+        }
+        lastScrollFadeState = (bounds, hiddenLeft, hiddenRight)
+        guard hiddenLeft || hiddenRight else {
+            if scrollHost.layer.mask != nil { scrollHost.layer.mask = nil }
+            return
+        }
+        let fade = min(28, width / 3) / width
         let clear = UIColor.clear.cgColor, solid = UIColor.black.cgColor
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        scrollFade.frame = scrollHost.bounds
+        scrollFade.frame = bounds
         scrollFade.colors = [hiddenLeft ? clear : solid, solid, solid, hiddenRight ? clear : solid]
         scrollFade.locations = [0, NSNumber(value: Double(fade)), NSNumber(value: Double(1 - fade)), 1]
+        if scrollHost.layer.mask !== scrollFade { scrollHost.layer.mask = scrollFade }
         CATransaction.commit()
     }
 
@@ -295,10 +306,14 @@ final class MacWorkspaceBar: UIView {
         syncListToggle()
         seedDemoTabsIfNeeded()
         recordCurrentDestinationIfNeeded()
-        rebuildTabStrip()
-        scrollActiveTabIntoView()
+        let rebuilt = rebuildTabStrip()
+        let activeId = shownItems.first(where: \.isActive)?.id
+        if activeId != lastActiveTabId {
+            lastActiveTabId = activeId
+            scrollActiveTabIntoView()
+        }
         updateHistoryButtons()
-        recolor()
+        if rebuilt { recolor() }
     }
 
     private func loadPersistedTabsIfNeeded() {
@@ -426,15 +441,34 @@ final class MacWorkspaceBar: UIView {
         }
 
         // Refresh titles for already-open tabs when live session/bot names arrive or are renamed.
-        for record in tabList.tabs {
-            switch record.kind {
-            case .session:
-                if let s = tabs.services.sessions.first(where: { $0.id == record.id }) {
-                    if tabList.updateTitle(tabId: record.tabId, title: SessionRowView.title(s)) { changed = true }
+        let openTabs = tabList.tabs
+        if !openTabs.isEmpty {
+            let needSessionIds = Set(openTabs.compactMap { $0.kind == .session ? $0.id : nil })
+            let needBotIds = Set(openTabs.compactMap { $0.kind == .bot ? $0.id : nil })
+            var sessionsById: [String: SessionSummary] = [:]
+            if !needSessionIds.isEmpty {
+                sessionsById.reserveCapacity(needSessionIds.count)
+                for s in tabs.services.sessions where needSessionIds.contains(s.id) && sessionsById[s.id] == nil {
+                    sessionsById[s.id] = s
+                    if sessionsById.count == needSessionIds.count { break }
                 }
-            case .bot:
-                if let b = tabs.services.bots.first(where: { $0.id == record.id }) {
-                    if tabList.updateTitle(tabId: record.tabId, title: b.name) { changed = true }
+            }
+            var botsById: [String: Bot] = [:]
+            if !needBotIds.isEmpty {
+                botsById.reserveCapacity(needBotIds.count)
+                for b in tabs.services.bots where needBotIds.contains(b.id) && botsById[b.id] == nil {
+                    botsById[b.id] = b
+                    if botsById.count == needBotIds.count { break }
+                }
+            }
+            for record in openTabs {
+                switch record.kind {
+                case .session:
+                    if let s = sessionsById[record.id],
+                       tabList.updateTitle(tabId: record.tabId, title: SessionRowView.title(s)) { changed = true }
+                case .bot:
+                    if let b = botsById[record.id],
+                       tabList.updateTitle(tabId: record.tabId, title: b.name) { changed = true }
                 }
             }
         }
@@ -451,19 +485,41 @@ final class MacWorkspaceBar: UIView {
         historyIndex = history.count - 1
     }
 
-    private func rebuildTabStrip() {
-        guard let tabs else { return }
+    @discardableResult
+    private func rebuildTabStrip() -> Bool {
+        guard let tabs else { return false }
         if dragState != nil || settlingDrag {
             needsRebuildAfterDrag = true
-            return
+            return false
         }
         let inSettings = split?.isShowingMacSettings == true
         let current = inSettings ? nil : currentDestination()
 
         // Only open chats and sessions appear as tabs on the top bar; the sidebar owns switching sections.
+        let openTabs = tabList.tabs
+        let needSessionIds = Set(openTabs.compactMap { $0.kind == .session ? $0.id : nil })
+        let needBotIds = Set(openTabs.compactMap { $0.kind == .bot ? $0.id : nil })
+        var sessionsById: [String: SessionSummary] = [:]
+        if !needSessionIds.isEmpty {
+            sessionsById.reserveCapacity(needSessionIds.count)
+            for s in tabs.services.sessions where needSessionIds.contains(s.id) && sessionsById[s.id] == nil {
+                sessionsById[s.id] = s
+                if sessionsById.count == needSessionIds.count { break }
+            }
+        }
+        var botsById: [String: Bot] = [:]
+        if !needBotIds.isEmpty {
+            botsById.reserveCapacity(needBotIds.count)
+            for b in tabs.services.bots where needBotIds.contains(b.id) && botsById[b.id] == nil {
+                botsById[b.id] = b
+                if botsById.count == needBotIds.count { break }
+            }
+        }
         var displayItems: [TabItem] = []
+        displayItems.reserveCapacity(openTabs.count)
+        let botIcon: UIImage? = needBotIds.isEmpty ? nil : TabIcons.bot(pointSize: 13.5, line: 0.08)
 
-        for record in tabList.tabs {
+        for record in openTabs {
             let dest = destination(for: record)
             var title = record.title
             var working = false
@@ -472,20 +528,20 @@ final class MacWorkspaceBar: UIView {
             var customIcon: UIImage?
             switch record.kind {
             case .session:
-                if let s = tabs.services.sessions.first(where: { $0.id == record.id }) {
+                if let s = sessionsById[record.id] {
                     title = SessionRowView.title(s)
                     working = s.isRunning || s.status == .working
                     unread = s.unread
                 }
                 iconName = working ? nil : "bubble.left"
             case .bot:
-                if let b = tabs.services.bots.first(where: { $0.id == record.id }) {
+                if let b = botsById[record.id] {
                     title = b.name
                     working = b.isWorking
                     unread = b.unread
                 }
                 iconName = nil
-                customIcon = TabIcons.bot(pointSize: 13.5, line: 0.08)
+                customIcon = botIcon
             }
             displayItems.append(TabItem(
                 id: record.tabId,
@@ -500,11 +556,23 @@ final class MacWorkspaceBar: UIView {
             ))
         }
 
+        if displayItems == shownItems { return false }
+
+        // Fast path: same tab IDs in the same order — update changed buttons in place without tearing down the strip.
+        if displayItems.count == tabViews.count,
+           zip(displayItems, tabViews).allSatisfy({ $0.id == $1.item.id }) {
+            shownItems = displayItems
+            for (btn, item) in zip(tabViews, displayItems) where btn.item != item {
+                btn.update(item)
+            }
+            return false
+        }
+
         shownItems = displayItems
 
         // Rebuild arranged subviews cleanly.
         strip.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        tabViews.removeAll()
+        tabViews.removeAll(keepingCapacity: true)
 
         let count = displayItems.count
         for (idx, item) in displayItems.enumerated() {
@@ -519,6 +587,7 @@ final class MacWorkspaceBar: UIView {
             strip.addArrangedSubview(btn)
         }
         setNeedsLayout()
+        return true
     }
 
     private func scrollActiveTabIntoView() {
@@ -1219,12 +1288,14 @@ private final class BarIconButton: UIControl {
     override var isHighlighted: Bool { didSet { recolor() } }
 
     @objc private func hover(_ g: UIHoverGestureRecognizer) {
-        hovered = g.state == .began || g.state == .changed
-        recolor()
+        let next = g.state == .began || g.state == .changed
+        guard next != hovered else { return }
+        hovered = next
+        recolor(refreshSymbol: false)
     }
 
-    func recolor() {
-        applySymbol()
+    func recolor(refreshSymbol: Bool = true) {
+        if refreshSymbol { applySymbol() }
         let dark = traitCollection.userInterfaceStyle == .dark
         iconView.tintColor = (hovered || isSelectedState) ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.68 : 0.58)
         if isHighlighted {
@@ -1241,7 +1312,7 @@ private final class BarIconButton: UIControl {
 
 @MainActor
 private final class WorkspaceTabButton: UIControl {
-    let item: MacWorkspaceBar.TabItem
+    private(set) var item: MacWorkspaceBar.TabItem
     var onSelect: (() -> Void)?
     var onClose: (() -> Void)?
     var onMoveLeft: (() -> Void)?
@@ -1402,8 +1473,51 @@ private final class WorkspaceTabButton: UIControl {
         accessibilityCustomActions = actions.isEmpty ? nil : actions
     }
 
+    func update(_ next: MacWorkspaceBar.TabItem) {
+        let old = item
+        item = next
+        if old.title != next.title {
+            titleLabel.text = next.title
+            accessibilityLabel = next.title
+            if !isDragging { toolTip = next.title }
+            closeButton.accessibilityLabel = "Close \(next.title)"
+        }
+        if old.isActive != next.isActive {
+            accessibilityTraits = next.isActive ? [.button, .selected] : .button
+        }
+        let oldDot = old.isWorking || (old.isUnread && !old.isActive)
+        let newDot = next.isWorking || (next.isUnread && !next.isActive)
+        let leadingChanged = oldDot != newDot || old.isWorking != next.isWorking
+            || old.iconName != next.iconName || old.customIcon !== next.customIcon
+        if leadingChanged {
+            for view in stack.arrangedSubviews where view !== titleLabel {
+                stack.removeArrangedSubview(view)
+                view.removeFromSuperview()
+            }
+            if !next.isWorking { spinner.stopAnimating() }
+            var insertAt = 0
+            if newDot {
+                stack.insertArrangedSubview(dot, at: insertAt)
+                insertAt += 1
+            }
+            if next.isWorking {
+                spinner.startAnimating()
+                stack.insertArrangedSubview(spinner, at: insertAt)
+            } else if let custom = next.customIcon {
+                iconView.icon = custom
+                stack.insertArrangedSubview(iconView, at: insertAt)
+            } else if let name = next.iconName, let img = UIImage(systemName: name) {
+                iconView.icon = img
+                stack.insertArrangedSubview(iconView, at: insertAt)
+            }
+        }
+        recolor()
+    }
+
     @objc private func hover(_ g: UIHoverGestureRecognizer) {
-        hovered = g.state == .began || g.state == .changed
+        let next = g.state == .began || g.state == .changed
+        guard next != hovered else { return }
+        hovered = next
         recolor()
     }
 
@@ -1428,23 +1542,28 @@ private final class WorkspaceTabButton: UIControl {
             bg.layer.shadowOpacity = dark ? 0.26 : 0.12
             bg.layer.shadowRadius = 5
             bg.layer.shadowOffset = CGSize(width: 0, height: 1.5)
+            bg.layer.shadowPath = UIBezierPath(roundedRect: bg.bounds, cornerRadius: 9).cgPath
         } else if active {
             bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 1, alpha: 0.78)
             bg.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
             bg.layer.borderColor = (dark ? UIColor(white: 1, alpha: 0.11) : UIColor(white: 0, alpha: 0.05)).cgColor
             bg.layer.shadowOpacity = 0
+            bg.layer.shadowPath = nil
         } else if isHighlighted {
             bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.10) : UIColor(white: 0, alpha: 0.07)
             bg.layer.borderWidth = 0
             bg.layer.shadowOpacity = 0
+            bg.layer.shadowPath = nil
         } else if hovered {
             bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.07) : UIColor(white: 0, alpha: 0.045)
             bg.layer.borderWidth = 0
             bg.layer.shadowOpacity = 0
+            bg.layer.shadowPath = nil
         } else {
             bg.backgroundColor = .clear
             bg.layer.borderWidth = 0
             bg.layer.shadowOpacity = 0
+            bg.layer.shadowPath = nil
         }
     }
 }

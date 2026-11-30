@@ -49,13 +49,36 @@ nonisolated enum HeadRenderer {
 
     static func outlinePath(_ points: [CGPoint]) -> CGPath {
         let path = CGMutablePath()
-        guard let first = points.first else { return path }
-        path.move(to: first)
-        for segment in HeadGeometry.spline(points).segments {
-            path.addCurve(to: segment.to, control1: segment.c1, control2: segment.c2)
+        let count = points.count
+        guard count > 0 else { return path }
+        points.withUnsafeBufferPointer { pts in
+            guard let base = pts.baseAddress else { return }
+            path.move(to: base[0])
+            let sixth: CGFloat = 1.0 / 6.0
+            if count >= 3 {
+                for i in 0..<count {
+                    let p0 = base[i == 0 ? count - 1 : i - 1]
+                    let p1 = base[i]
+                    let p2 = base[i + 1 < count ? i + 1 : 0]
+                    let p3 = base[i + 2 < count ? i + 2 : i + 2 - count]
+                    let c1 = CGPoint(x: p1.x + (p2.x - p0.x) * sixth, y: p1.y + (p2.y - p0.y) * sixth)
+                    let c2 = CGPoint(x: p2.x - (p3.x - p1.x) * sixth, y: p2.y - (p3.y - p1.y) * sixth)
+                    path.addCurve(to: p2, control1: c1, control2: c2)
+                }
+            } else {
+                for i in 0..<count {
+                    let p0 = base[(i - 1 + count) % count]
+                    let p1 = base[i]
+                    let p2 = base[(i + 1) % count]
+                    let p3 = base[(i + 2) % count]
+                    let c1 = CGPoint(x: p1.x + (p2.x - p0.x) * sixth, y: p1.y + (p2.y - p0.y) * sixth)
+                    let c2 = CGPoint(x: p2.x - (p3.x - p1.x) * sixth, y: p2.y - (p3.y - p1.y) * sixth)
+                    path.addCurve(to: p2, control1: c1, control2: c2)
+                }
+            }
         }
         path.closeSubpath()
-        return path
+        return path.copy() ?? path
     }
 
     static func draw(_ mark: HeadMark, in ctx: CGContext) {

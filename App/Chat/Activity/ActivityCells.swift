@@ -488,7 +488,7 @@ final class ImageCardCell: ChatBaseCell {
                 load()
             }
         }
-        Shimmer.set(i.running || picture.image == nil, on: placeholder)
+        Shimmer.set(i.running || picture.image == nil, on: placeholder, contentToken: 1)
     }
 
     private func load() {

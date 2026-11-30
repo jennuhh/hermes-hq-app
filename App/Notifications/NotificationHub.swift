@@ -133,6 +133,7 @@ import UIKit
 
     func label(runtime: String?, entry: Entry) {
         for key in [runtime, entry.stored].compactMap({ $0 }) where NotificationRules.valid(key) {
+            if directory[key] == entry { continue }
             directoryOrder.removeAll { $0 == key }
             directory[key] = entry
             directoryOrder.append(key)

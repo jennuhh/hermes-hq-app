@@ -546,6 +546,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             _ = ChatRowBuilder.clock(Date())
         }
         idle(after: 0.6) {
+            #if !targetEnvironment(macCatalyst)
             let started = CACurrentMediaTime()
             defer {
                 #if DEBUG
@@ -572,6 +573,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                 probe.layoutIfNeeded()
                 DispatchQueue.main.async { probe.removeFromSuperview() }
             }
+            #endif
             idle(after: 0.05) {
                 let composer = ComposerView(frame: CGRect(x: 0, y: 0, width: 390, height: 40))
                 composer.text = "warm"
@@ -1450,6 +1452,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// (its top while it is away: where the notices, the activity pill and the arrow stand) is the box's top, so every
     /// gap above the box is measured from the line a person sees.
     private let transcriptFade = CAGradientLayer()   // [Mac AAA 2026-11-17] `fadeTranscriptAtBox`
+    private var lastTranscriptFade: (bounds: CGRect, foot: CGFloat?, gone: CGFloat?)?
 
     /// [Mac AAA 2026-11-17] How far the bar's title (the name, and "Working…" under it) reaches below the bar's foot:
     /// at a large UI Scale it outgrew the bar, and the status capsule, placed from the bar's foot, ran through its
@@ -1489,11 +1492,18 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private func fadeTranscriptAtBox() {
         let gone = macFadeTop(), foot = macBarFoot()
         guard gone != nil || foot != nil else {
+            lastTranscriptFade = nil
             if edgeHost.layer.mask != nil { edgeHost.layer.mask = nil }
             return
         }
-        let height = edgeHost.bounds.height
+        let bounds = edgeHost.bounds
+        let height = bounds.height
         guard height > 1 else { return }
+        if let last = lastTranscriptFade, last.bounds == bounds, last.foot == foot, last.gone == gone,
+           edgeHost.layer.mask === transcriptFade {
+            return
+        }
+        lastTranscriptFade = (bounds, foot, gone)
         let fade = transcriptFade
         CATransaction.begin()
         // [Mac AAA 2026-11-17] Inside a float's own animation (a banner, the queue card, a notice coming or going) the

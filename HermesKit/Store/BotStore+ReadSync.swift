@@ -241,15 +241,14 @@ extension BotStore {
             Task { [weak self] in
                 // The chat's own row. `last_read_at`: a number, null (never read anywhere), or missing altogether on
                 // a Hermes older than read state.
-                var answer: BotReadAnswer = .failed
-                if let data = try? await client.get(path, [URLQueryItem(name: "profile", value: name)]),
-                   let row = (try? JSONValue.parseFast(data))?.object {
+                let answer: BotReadAnswer = await Task.detached(priority: .utility) {
+                    guard let data = try? await client.get(path, [URLQueryItem(name: "profile", value: name)]),
+                          let row = (try? JSONValue.parseFast(data))?.object else { return .failed }
                     if let value = row["last_read_at"] {
-                        answer = .mark(RosterText.number(value).flatMap { $0 >= 0 ? $0 : nil } ?? -1)
-                    } else {
-                        answer = .unsupported
+                        return .mark(RosterText.number(value).flatMap { $0 >= 0 ? $0 : nil } ?? -1)
                     }
-                }
+                    return .unsupported
+                }.value
                 self?.readLearnt(name, answer)
             }
         }

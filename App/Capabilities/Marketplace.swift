@@ -7,6 +7,7 @@
 // Owner 2026-11-04: "make sure that we have it inside of our app the exact way that it needs to be for the best user
 // experience and based on how news research has it built".
 
+import ImageIO
 import SwiftUI
 import UIKit
 
@@ -1951,7 +1952,7 @@ struct MarketplaceCarousel: View {
             // [mac] Clipped to the column (no `scrollClipDisabled`) with a soft edge fade so peeking cards stay clear
             // of the outer pane's vertical scroll bar lane instead of bleeding underneath it.
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 14) {
+                LazyHStack(alignment: .top, spacing: 14) {
                     ForEach(entries) { entry in card(entry).frame(width: 340, height: 318).id(entry.id) }
                 }
                 .scrollTargetLayout()
@@ -2139,7 +2140,12 @@ struct MarketplaceBanner: View {
 }
 
 @MainActor enum MarketplaceImages {
-    private static let cache = NSCache<NSURL, UIImage>()
+    private static let cache: NSCache<NSURL, UIImage> = {
+        let c = NSCache<NSURL, UIImage>()
+        c.totalCostLimit = 64 * 1024 * 1024
+        c.countLimit = 120
+        return c
+    }()
 
     static func kept(_ url: URL) -> UIImage? { cache.object(forKey: url as NSURL) }
 
@@ -2149,13 +2155,29 @@ struct MarketplaceBanner: View {
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200, data.count < 8 * 1024 * 1024 else { return nil }
         let image = await Task.detached(priority: .utility) { () -> UIImage? in
+            let options: [CFString: Any] = [kCGImageSourceShouldCache: false]
+            if let source = CGImageSourceCreateWithData(data as CFData, options as CFDictionary) {
+                let thumbOptions: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceShouldCacheImmediately: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 1800,
+                ]
+                if let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) {
+                    return UIImage(cgImage: cg)
+                }
+            }
             guard let full = UIImage(data: data) else { return nil }
             let width: CGFloat = 900
             guard full.size.width > width else { return full.preparingForDisplay() }
             let size = CGSize(width: width, height: full.size.height * width / full.size.width)
             return full.preparingThumbnail(of: size)
         }.value
-        if let image, image.size.width >= 64 { cache.setObject(image, forKey: url as NSURL); return image }
+        if let image, image.size.width >= 64 {
+            let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+            cache.setObject(image, forKey: url as NSURL, cost: cost)
+            return image
+        }
         return nil
     }
 }

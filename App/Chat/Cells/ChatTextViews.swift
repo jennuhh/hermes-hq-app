@@ -555,15 +555,37 @@ final class BlockView: UIView, UIScrollViewDelegate {
 
     // MARK: Pieces
 
+    private var cachedDrawnPieces: [TextDrawView]?
+
     private func setPieces(_ new: [TextPiece], width: CGFloat?) {
-        let same = new.count == pieces.count && width == layoutWidth && zip(new, pieces).allSatisfy { $0.text === $1.text && $0.frame == $1.frame }
+        let old = pieces
+        let oldWidth = layoutWidth
+        let same = new.count == old.count && width == oldWidth && zip(new, old).allSatisfy { $0.text === $1.text && $0.frame == $1.frame }
         pieces = new
         layoutWidth = width
         if !same {
             findMarks = [:]
             selectionMarks = [:]   // [mac] the cell's selection draws again on the new pieces (`ChatTextSelector.refresh`)
-            for (_, view) in pieceViews { park(view) }
-            pieceViews.removeAll()
+            cachedDrawnPieces = nil
+            if width == oldWidth {
+                // Streaming deltas typically append to the last piece only: preserve unchanged earlier pieces'
+                // rasterized TextDrawViews so CoreText never re-draws already-finished paragraphs.
+                let shared = min(old.count, new.count)
+                for (i, view) in pieceViews {
+                    if i < shared,
+                       old[i].frame == new[i].frame,
+                       old[i].text === new[i].text || old[i].text.isEqual(to: new[i].text) {
+                        view.findHighlights = []
+                        view.selection = nil
+                        continue
+                    }
+                    park(view)
+                    pieceViews[i] = nil
+                }
+            } else {
+                for (_, view) in pieceViews { park(view) }
+                pieceViews.removeAll()
+            }
         }
         updateVisiblePieces()
     }
@@ -633,9 +655,11 @@ final class BlockView: UIView, UIScrollViewDelegate {
                 view.selection = selectionMarks[i]   // after `set`, which drops a selection
                 view.setNeedsDisplay()
                 pieceViews[i] = view
+                cachedDrawnPieces = nil
             } else if !wanted, let view = pieceViews[i] {
                 park(view)
                 pieceViews[i] = nil
+                cachedDrawnPieces = nil
             }
         }
     }
@@ -783,7 +807,10 @@ final class BlockView: UIView, UIScrollViewDelegate {
 
     /// [mac] The text pieces on screen in reading order, for selecting with the mouse.
     var drawnPieces: [TextDrawView] {
-        pieceViews.sorted { $0.key < $1.key }.map(\.value).filter { !$0.isHidden && $0.textKit != nil }
+        if let cached = cachedDrawnPieces { return cached }
+        let sorted = pieceViews.sorted { $0.key < $1.key }.map(\.value).filter { !$0.isHidden && $0.textKit != nil }
+        cachedDrawnPieces = sorted
+        return sorted
     }
 
     /// The text views' texts for prefetching layouts.

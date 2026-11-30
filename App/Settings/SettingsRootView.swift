@@ -296,24 +296,38 @@ final class SettingsRootModel {
     func refresh() {
         let rows = settings?.gateways.accounts ?? []
         if let current = rows.first(where: \.isCurrent) {
-            gatewayName = current.title
-            host = current.hostAndPort
+            if gatewayName != current.title { gatewayName = current.title }
+            if host != current.hostAndPort { host = current.hostAndPort }
         } else if let account = services.account {
-            gatewayName = GatewayNaming.title(url: account.baseURL, label: nil)
-            host = GatewayNaming.host(account.baseURL, port: true)
+            let nextName = GatewayNaming.title(url: account.baseURL, label: nil)
+            let nextHost = GatewayNaming.host(account.baseURL, port: true)
+            if gatewayName != nextName { gatewayName = nextName }
+            if host != nextHost { host = nextHost }
         }
-        connection = services.connection
-        rosterCount = settings?.rosterCount ?? services.bots.count
-        defaultBotName = services.bots.first { $0.id == "default" }?.name
-        version = settings?.gatewayVersion
-        toolCallsSummary = SettingsHooks.toolCallsSummary?()
-        tileModelSummary = services.account.map { TileModels.defaultValue(TileModelSettings(accountId: $0.id).defaultModel) }
-        soundName = CompletionSoundVariant.preset(CompletionCue.variant).name
-        attachmentLimit = AttachmentLimit.megabytes   // [settings] the page that changes it pops back here
-        appIconTitle = AppIcons.wornTitle          // [app-icons]
-        kanbanTabShown = TabOrderPage.kanbanChoice(services.account) != nil
-        autoPluginUpdateChecks = PluginUpdateReminder.isAutomatic(account: services.account?.id)
-        shortcutDefaultBot = ShortcutDefaultBot.profile() ?? ShortcutDefaultBot.ask
+        let nextConnection = services.connection
+        if connection != nextConnection { connection = nextConnection }
+        let nextRosterCount = settings?.rosterCount ?? services.bots.count
+        if rosterCount != nextRosterCount { rosterCount = nextRosterCount }
+        let nextDefaultBotName = services.bots.first { $0.id == "default" }?.name
+        if defaultBotName != nextDefaultBotName { defaultBotName = nextDefaultBotName }
+        let nextVersion = settings?.gatewayVersion
+        if version != nextVersion { version = nextVersion }
+        let nextToolCalls = SettingsHooks.toolCallsSummary?()
+        if toolCallsSummary != nextToolCalls { toolCallsSummary = nextToolCalls }
+        let nextTileModel = services.account.map { TileModels.defaultValue(TileModelSettings(accountId: $0.id).defaultModel) }
+        if tileModelSummary != nextTileModel { tileModelSummary = nextTileModel }
+        let nextSound = CompletionSoundVariant.preset(CompletionCue.variant).name
+        if soundName != nextSound { soundName = nextSound }
+        let nextLimit = AttachmentLimit.megabytes   // [settings] the page that changes it pops back here
+        if attachmentLimit != nextLimit { attachmentLimit = nextLimit }
+        let nextIcon = AppIcons.wornTitle          // [app-icons]
+        if appIconTitle != nextIcon { appIconTitle = nextIcon }
+        let nextKanban = TabOrderPage.kanbanChoice(services.account) != nil
+        if kanbanTabShown != nextKanban { kanbanTabShown = nextKanban }
+        let nextAutoUpdates = PluginUpdateReminder.isAutomatic(account: services.account?.id)
+        if autoPluginUpdateChecks != nextAutoUpdates { autoPluginUpdateChecks = nextAutoUpdates }
+        let nextShortcutBot = ShortcutDefaultBot.profile() ?? ShortcutDefaultBot.ask
+        if shortcutDefaultBot != nextShortcutBot { shortcutDefaultBot = nextShortcutBot }
     }
 
     func setAutoPluginUpdateChecks(_ on: Bool) {
@@ -619,8 +633,9 @@ final class SettingsRootController: UIHostingController<HQScaledRoot<SettingsRoo
         if let store = model.configStore { Task { await store.load() } }
         // The connection and roster have single owners (the lists); a settled second is plenty for this page.
         timer?.invalidate()
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.model.refresh() } }
-        RunLoop.main.add(timer, forMode: .common)
+        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.model.refresh() } }
+        timer.tolerance = 0.5
+        RunLoop.main.add(timer, forMode: .default)
         self.timer = timer
     }
 

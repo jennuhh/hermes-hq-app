@@ -55,7 +55,7 @@ extension TextLayout {
 
 final class ChatReactionsCell: ChatBaseCell {
     static let reuse = "reactions"
-    private var chipViews: [UIView] = []
+    private var chipViews: [(capsule: UIView, label: UILabel)] = []
     private let tap = UIControl()
     private var hasMine = false
 
@@ -65,7 +65,8 @@ final class ChatReactionsCell: ChatBaseCell {
         contentView.addSubview(tap)
         isAccessibilityElement = true
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitAccessibilityContrast.self]) { (cell: ChatReactionsCell, _) in
-            for view in cell.chipViews { view.layer.borderColor = Self.edge.resolvedColor(with: cell.traitCollection).cgColor }
+            let border = Self.edge.resolvedColor(with: cell.traitCollection).cgColor
+            for pair in cell.chipViews where !pair.capsule.isHidden { pair.capsule.layer.borderColor = border }
         }
     }
 
@@ -74,23 +75,35 @@ final class ChatReactionsCell: ChatBaseCell {
     override func configure(_ row: ChatRow, layout: RowLayout) {
         super.configure(row, layout: layout)
         guard case .reactions(let l) = layout.content else { return }
-        chipViews.forEach { $0.removeFromSuperview() }
-        chipViews = l.chips.map { chip in
-            let capsule = UIView(frame: chip.frame)
-            capsule.backgroundColor = chip.mine ? ChatPalette.meBubble : ChatPalette.botBubble
-            // Desktop Look: the bubbles are outlined boxes on the page, so the badge is one too (filled with the
-            // bubble colour it was a chip the page's own colour, invisible in dark).
-            capsule.layer.cornerRadius = Theme.isDesktop ? min(HQShape.desktopRadius(.capsule), chip.frame.height / 2) : chip.frame.height / 2
-            capsule.layer.borderWidth = HQShape.line(Theme.isDesktop ? 1 : 1.5)
-            capsule.layer.borderColor = Self.edge.resolvedColor(with: traitCollection).cgColor
+        let desktop = Theme.isDesktop
+        let borderWidth = HQShape.line(desktop ? 1 : 1.5)
+        let borderColor = Self.edge.resolvedColor(with: traitCollection).cgColor
+        while chipViews.count < l.chips.count {
+            let capsule = UIView()
             capsule.isUserInteractionEnabled = false
-            let label = UILabel(frame: capsule.bounds)
-            label.attributedText = chip.text
+            let label = UILabel()
             label.textAlignment = .center
             label.isAccessibilityElement = false
             capsule.addSubview(label)
             contentView.insertSubview(capsule, belowSubview: tap)
-            return capsule
+            chipViews.append((capsule, label))
+        }
+        for (i, pair) in chipViews.enumerated() {
+            guard i < l.chips.count else {
+                pair.capsule.isHidden = true
+                continue
+            }
+            let chip = l.chips[i]
+            pair.capsule.isHidden = false
+            pair.capsule.frame = chip.frame
+            pair.capsule.backgroundColor = chip.mine ? ChatPalette.meBubble : ChatPalette.botBubble
+            // Desktop Look: the bubbles are outlined boxes on the page, so the badge is one too (filled with the
+            // bubble colour it was a chip the page's own colour, invisible in dark).
+            pair.capsule.layer.cornerRadius = desktop ? min(HQShape.desktopRadius(.capsule), chip.frame.height / 2) : chip.frame.height / 2
+            pair.capsule.layer.borderWidth = borderWidth
+            pair.capsule.layer.borderColor = borderColor
+            pair.label.frame = pair.capsule.bounds
+            pair.label.attributedText = chip.text
         }
         hasMine = l.mineTap != nil
         tap.frame = l.mineTap ?? .zero

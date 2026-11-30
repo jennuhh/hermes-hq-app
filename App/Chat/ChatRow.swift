@@ -393,14 +393,14 @@ nonisolated enum ChatRowBuilder {
     /// Rows for `messages[range]`, oldest first (plus the waiting capsule when the range reaches the newest message).
     /// One message on each side is read as context (runs, tails, day separators, gaps), so a region can be rebuilt
     /// without touching the rows around it.
-    static func build(_ input: Input, range: Range<Int>) -> [ChatRow] {
+    static func build(_ input: Input, range: Range<Int>, rows prebuilt: UpdateGroups.Rows? = nil) -> [ChatRow] {
         let messages = input.messages
         let lower = max(0, min(range.lowerBound, messages.count))
         let upper = max(lower, min(range.upperBound, messages.count))
         // The context reaches back past messages that draw nothing (a silent reply to a delivery): the gap rules read
         // the row above, and a rebuild from the message after one must still see it.
         // [updates] Each message's own rows are made once per build: the runs, their lines and the rows below read them.
-        let made = UpdateGroups.Rows(input)
+        let made = prebuilt ?? UpdateGroups.Rows(input)
         var contextStart = max(0, lower - 1)
         for _ in 0..<120 where contextStart > 0 && contextStart < lower {
             guard made.at(contextStart).isEmpty else { break }

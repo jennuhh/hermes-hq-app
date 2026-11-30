@@ -3,6 +3,7 @@
 // the main thread with no app model. Names, ids and owners only, never a prompt or a result.
 
 import Foundation
+import os
 
 nonisolated struct JobShortcutRecord: Codable, Equatable, Sendable {
     /// `<owner>|<id>` (`CronJob.key`).
@@ -34,17 +35,30 @@ nonisolated enum JobShortcutCatalog {
         }
     }
 
+    private static let lastStoredStandard = OSAllocatedUnfairLock<[JobShortcutRecord]?>(initialState: nil)
+
     /// Writes only when the bytes differ. Returns whether it wrote.
     @discardableResult static func store(_ records: [JobShortcutRecord], _ defaults: UserDefaults = .standard) -> Bool {
+        let capped = Array(records.prefix(maxJobs))
+        if defaults === UserDefaults.standard, lastStoredStandard.withLock({ $0 == capped }) {
+            return false
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(Array(records.prefix(maxJobs))) else { return false }
-        if defaults.data(forKey: storeKey) == data { return false }
+        guard let data = try? encoder.encode(capped) else { return false }
+        if defaults.data(forKey: storeKey) == data {
+            if defaults === UserDefaults.standard { lastStoredStandard.withLock { $0 = capped } }
+            return false
+        }
         defaults.set(data, forKey: storeKey)
+        if defaults === UserDefaults.standard { lastStoredStandard.withLock { $0 = capped } }
         return true
     }
 
-    static func clear(_ defaults: UserDefaults = .standard) { defaults.removeObject(forKey: storeKey) }
+    static func clear(_ defaults: UserDefaults = .standard) {
+        if defaults === UserDefaults.standard { lastStoredStandard.withLock { $0 = nil } }
+        defaults.removeObject(forKey: storeKey)
+    }
 
     /// What a run's shortcut hands to its next step: the newest run's words (its preview, else its title), or a line
     /// saying where the result went when the run left none to read.

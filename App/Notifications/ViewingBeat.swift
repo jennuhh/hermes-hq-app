@@ -48,15 +48,22 @@ import CoreGraphics
     }
 
     private var watching = false
+    private var frontObservers: [NSObjectProtocol] = []
+
+    isolated deinit {
+        timer?.invalidate()
+        for observer in frontObservers { NotificationCenter.default.removeObserver(observer) }
+    }
+
     /// [mac] Another app coming to the front, or this one coming back, is not a scene change there.
     private func watchFront() {
         #if targetEnvironment(macCatalyst)
         guard !watching else { return }
         watching = true
         for name in ["NSApplicationDidResignActiveNotification", "NSApplicationDidBecomeActiveNotification"] {
-            NotificationCenter.default.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
+            frontObservers.append(NotificationCenter.default.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in self?.poke() }
-            }
+            })
         }
         #endif
     }

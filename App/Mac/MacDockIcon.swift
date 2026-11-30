@@ -38,8 +38,9 @@ import UIKit
         var image: AnyObject?
         if let stackImage = iconStackImage(named: choice.id, look: look, darkFallback: dark) {
             image = stackImage
-        } else if let picture = AppIcons.picture(choice, dark: dark, pixels: Int(body)), let png = dockArt(picture).pngData() {
-            image = nsImage(png)
+        } else if let picture = AppIcons.picture(choice, dark: dark, pixels: Int(body)),
+                  let cg = dockArt(picture).cgImage {
+            image = nsImage(cgImage: cg, size: CGSize(width: 512, height: 512))
         }
         app.setValue(image, forKey: "applicationIconImage")   // nil: the bundle's icon again
         AppLog.note("mac", "dock icon \(choice.id) \(dark ? "dark" : "light")\(image == nil ? " (no picture)" : "")")
@@ -191,8 +192,7 @@ import UIKit
               CFGetTypeID(cgObj) == CGImage.typeID
         else { return nil }
         let cgImage = cgObj as! CGImage
-        guard let png = UIImage(cgImage: cgImage).pngData() else { return nil }
-        return nsImage(png)
+        return nsImage(cgImage: cgImage, size: size)
     }
 
     /// The icon grid of a Mac app icon: an 824 pt rounded square in a 1024 canvas, with the Dock's soft shadow under it.
@@ -215,14 +215,14 @@ import UIKit
         }
     }
 
-    /// `[[NSImage alloc] initWithData:]`: init takes the alloc's reference and hands back its own.
-    private static func nsImage(_ data: Data) -> AnyObject? {
+    /// `[[NSImage alloc] initWithCGImage:size:]`: wraps the CGImage directly with zero PNG encode/decode overhead.
+    private static func nsImage(cgImage: CGImage, size: CGSize) -> AnyObject? {
         guard let imageClass = NSClassFromString("NSImage"),
               let allocated = (imageClass as AnyObject).perform(NSSelectorFromString("alloc"))?.takeUnretainedValue() else { return nil }
-        let initWithData = NSSelectorFromString("initWithData:")
-        typealias InitWithData = @convention(c) (AnyObject, Selector, NSData) -> Unmanaged<AnyObject>?
-        guard let method = class_getMethodImplementation(imageClass, initWithData) else { return nil }
-        return unsafeBitCast(method, to: InitWithData.self)(allocated, initWithData, data as NSData)?.takeRetainedValue()
+        let sel = NSSelectorFromString("initWithCGImage:size:")
+        typealias InitWithCGImage = @convention(c) (AnyObject, Selector, CGImage, CGSize) -> Unmanaged<AnyObject>?
+        guard let method = class_getMethodImplementation(imageClass, sel) else { return nil }
+        return unsafeBitCast(method, to: InitWithCGImage.self)(allocated, sel, cgImage, size)?.takeRetainedValue()
     }
 }
 #endif

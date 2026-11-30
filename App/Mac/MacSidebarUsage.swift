@@ -374,7 +374,9 @@ private final class UsagePlan: UIControl {
     override var isHighlighted: Bool { didSet { recolor() } }
 
     @objc private func hover(_ recognizer: UIHoverGestureRecognizer) {
-        hovered = recognizer.state == .began || recognizer.state == .changed
+        let next = recognizer.state == .began || recognizer.state == .changed
+        guard next != hovered else { return }
+        hovered = next
         recolor()
     }
 
@@ -505,7 +507,9 @@ private final class UsageRing: UIControl {
     override var isHighlighted: Bool { didSet { recolor() } }
 
     @objc private func hover(_ recognizer: UIHoverGestureRecognizer) {
-        hovered = recognizer.state == .began || recognizer.state == .changed
+        let next = recognizer.state == .began || recognizer.state == .changed
+        guard next != hovered else { return }
+        hovered = next
         recolor()
     }
 

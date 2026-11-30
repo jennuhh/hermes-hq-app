@@ -30,6 +30,7 @@ nonisolated struct GatewaySettingsAPI: Sendable {
 
     // MARK: REST plumbing
 
+    @concurrent
     private func json(_ method: String, _ path: String, query: [URLQueryItem] = [], body: JSONValue? = nil) async throws -> JSONValue {
         let data = try await client.rest(method, path, query: query, body: try body?.encoded())
         if data.isEmpty { return .object([:]) }

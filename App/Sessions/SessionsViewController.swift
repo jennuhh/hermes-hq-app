@@ -1515,14 +1515,32 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             .split(separator: " ").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
     }
 
+    /// True when the list is in a window and not hidden inside a folded Mac list column or behind Settings.
+    private var isVisiblyOnScreen: Bool {
+        guard isViewLoaded, view.window != nil else { return false }
+        var current: UIView? = view
+        while let v = current {
+            if v.isHidden { return false }
+            current = v.superview
+        }
+        return true
+    }
+
+    /// Called by `RootSplitController` when the list pane transitions from hidden back to visible.
+    func flushPendingReloadIfVisible() {
+        if needsReload, isVisiblyOnScreen {
+            reload(animated: false)
+        }
+    }
+
     /// Asks for a reload on the next turn of the run loop: a burst of changes (stream events, a roster refresh)
-    /// becomes one reload. Off screen (another tab, or a chat pushed over the list) the reload waits for
-    /// `viewWillAppear`. The tab controller calls this when the roster changes, since rows show their owner's name
-    /// and head.
+    /// becomes one reload. Off screen (another tab, a folded Mac pane, or a chat pushed over the list) the reload
+    /// waits until revealed. The tab controller calls this when the roster changes, since rows show their owner's
+    /// name and head.
     func setNeedsReload(animated: Bool = true) {
         otherAppsPage?.setNeedsReload()
         guard isViewLoaded else { return }
-        guard view.window != nil else { needsReload = true; return }
+        guard isVisiblyOnScreen else { needsReload = true; return }
         // [perf] Mid-slide the change folds into one reload at its end (as on Bots).
         if let coordinator = transitionCoordinator ?? navigationController?.transitionCoordinator {
             needsReload = true
@@ -1539,6 +1557,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             self.reloadPending = false
             // [project-unfold] A reload since (a header tap's, whose own store change asked for this one) has it all.
             guard self.reloads == asked else { return }
+            guard self.isVisiblyOnScreen else { self.needsReload = true; return }
             self.reload(animated: animated)
         }
     }

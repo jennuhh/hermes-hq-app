@@ -58,14 +58,17 @@ nonisolated enum RosterDisk {
 }
 
 /// One serial background queue for every store write; `flush()` waits for pending writes (tests, sign-out).
+/// Non-urgent writes to the same URL within 200 ms are coalesced into a single JSON encode + atomic write.
 nonisolated final class RosterDiskWriter: @unchecked Sendable {
     static let shared = RosterDiskWriter()
     private let queue = DispatchQueue(label: "hermeshq.roster-disk", qos: .utility)
+    private var pending: [URL: @Sendable () -> Void] = [:]
+    private var timers: [URL: DispatchWorkItem] = [:]
 
     /// `urgent` [groups]: the write (and what is queued before it) runs at the caller's pace instead of utility's, for
     /// something the app must not lose if it is closed a moment later (your send in a room). Still never on the caller.
     func write<T: Encodable & Sendable>(_ value: T, to url: URL, keepNewest: (kind: String, count: Int)?, urgent: Bool = false) {
-        queue.async(qos: urgent ? .userInitiated : .unspecified, flags: urgent ? [.enforceQoS] : []) {
+        let perform: @Sendable () -> Void = {
             do {
                 let data = try JSONEncoder().encode(value)
                 let directory = url.deletingLastPathComponent()
@@ -77,13 +80,44 @@ nonisolated final class RosterDiskWriter: @unchecked Sendable {
                 AppLog.swallowed("store", "write cache \(url.lastPathComponent)", error)
             }
         }
+        if urgent {
+            queue.async(qos: .userInitiated, flags: [.enforceQoS]) { [self] in
+                timers.removeValue(forKey: url)?.cancel()
+                pending.removeValue(forKey: url)
+                perform()
+            }
+            return
+        }
+        queue.async { [self] in
+            pending[url] = perform
+            timers[url]?.cancel()
+            let item = DispatchWorkItem { [weak self] in
+                guard let self, let job = self.pending.removeValue(forKey: url) else { return }
+                self.timers.removeValue(forKey: url)
+                job()
+            }
+            timers[url] = item
+            queue.asyncAfter(deadline: .now() + 0.2, execute: item)
+        }
     }
 
     func remove(_ url: URL) {
-        queue.async { try? FileManager.default.removeItem(at: url) }
+        queue.async { [self] in
+            timers.removeValue(forKey: url)?.cancel()
+            pending.removeValue(forKey: url)
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
-    func flush() { queue.sync {} }
+    func flush() {
+        queue.sync { [self] in
+            for item in timers.values { item.cancel() }
+            timers.removeAll()
+            let jobs = Array(pending.values)
+            pending.removeAll()
+            for job in jobs { job() }
+        }
+    }
 
     /// Keep the `keep` most recently written `<kind>-<account key>.json` files (the web keeps 3 roster caches). Files of
     /// any other kind, device state included, are never touched.

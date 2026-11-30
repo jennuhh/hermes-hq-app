@@ -86,6 +86,13 @@ import UIKit
         return config
     }
 
+    private static let darkTraits = UITraitCollection(userInterfaceStyle: .dark)
+    private static let darkSystemCardColor = UIColor.secondarySystemGroupedBackground.resolvedColor(with: darkTraits)
+    /// Cache of `ObjectIdentifier(color)` -> whether it is a system grouped card color, avoiding `NSStringFromClass`
+    /// and `color.description` string allocations on every single `layoutSubviews()`.
+    private static var systemColorCache: [ObjectIdentifier: Bool] = [:]
+    private static var systemCardColorCache: [ObjectIdentifier: Bool] = [:]
+
     /// The row would draw iOS's grouped card: in dark at the row's own level its colour is iOS's raised grouped one
     /// (UIKit names it `tableCellGroupedBackgroundColor`, not `secondarySystemGroupedBackground`), where the grouped card
     /// (#1C1C1E, raised #2C2C2E) and a plain list's row (#000000, raised #1C1C1E) differ; in light both are white. A row
@@ -93,17 +100,44 @@ import UIKit
     private static func isSystemCard(_ config: UIBackgroundConfiguration, cell: UIView) -> Bool {
         if objc_getAssociatedObject(cell, ownKey) != nil, config.backgroundColor.map(isSystem) ?? true { return true }
         // [mac] Catalyst's grouped card is its own grey (#323232), so it is known by name there.
-        if let color = config.backgroundColor, isSystem(color), cardNames.contains(where: color.description.contains) { return true }
-        let dark = cell.traitCollection.modifyingTraits { $0.userInterfaceStyle = .dark }
-        let drawn = config.resolvedBackgroundColor(for: cell.tintColor).resolvedColor(with: dark)
-        return drawn == UIColor.secondarySystemGroupedBackground.resolvedColor(with: dark)
+        if let color = config.backgroundColor {
+            let oid = ObjectIdentifier(color)
+            if let hit = systemCardColorCache[oid] {
+                if hit { return true }
+            } else {
+                let isCard = isSystem(color) && cardNames.contains(where: color.description.contains)
+                if systemCardColorCache.count > 128 { systemCardColorCache.removeAll(keepingCapacity: true) }
+                systemCardColorCache[oid] = isCard
+                if isCard { return true }
+            }
+            if color === UIColor.clear { return false }
+        }
+        let traits = cell.traitCollection.userInterfaceStyle == .dark ? cell.traitCollection : darkTraits
+        let drawn = config.resolvedBackgroundColor(for: cell.tintColor).resolvedColor(with: traits)
+        return drawn == darkSystemCardColor
     }
 
     private static let cardNames = ["name = tableCellGroupedBackgroundColor", "name = secondarySystemGroupedBackgroundColor"]
 
     /// One of iOS's own named colours (the card, its press grey), not one the app chose.
     private static func isSystem(_ color: UIColor) -> Bool {
-        NSStringFromClass(type(of: color)).contains("DynamicSystemColor")
+        let oid = ObjectIdentifier(color)
+        if let hit = systemColorCache[oid] { return hit }
+        let yes = NSStringFromClass(type(of: color)).contains("DynamicSystemColor")
+        if systemColorCache.count > 128 { systemColorCache.removeAll(keepingCapacity: true) }
+        systemColorCache[oid] = yes
+        return yes
+    }
+
+    private static var mainBundleClassCache: [ObjectIdentifier: Bool] = [:]
+
+    private static func isMainBundleClass(_ type: AnyClass) -> Bool {
+        let oid = ObjectIdentifier(type)
+        if let hit = mainBundleClassCache[oid] { return hit }
+        let yes = Bundle(for: type) == .main
+        if mainBundleClassCache.count > 256 { mainBundleClassCache.removeAll(keepingCapacity: true) }
+        mainBundleClassCache[oid] = yes
+        return yes
     }
 
     /// Whether `cell` draws no grouped card behind its content (SwiftUI `.listRowBackground(Color.clear)` or
@@ -121,7 +155,7 @@ import UIKit
             if let fill = background.backgroundColor, fill.resolvedColor(with: cell.traitCollection).cgColor.alpha > 0.01 { return false }
             return !viewDraws(custom)
         }
-        guard Bundle(for: type(of: cell)) != .main, !cell.hqDesktopCleared, !BackdropPlates.softRows(for: cell) else { return false }
+        guard !isMainBundleClass(type(of: cell)), !cell.hqDesktopCleared, !BackdropPlates.softRows(for: cell) else { return false }
         guard let fill = background.backgroundColor else { return false }
         return fill.resolvedColor(with: cell.traitCollection).cgColor.alpha <= 0.01
     }

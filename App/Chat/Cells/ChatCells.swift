@@ -226,12 +226,14 @@ class ChatBaseCell: UITableViewCell {
 final class BubbleShapeView: UIView {
     override class var layerClass: AnyClass { CAShapeLayer.self }
     var shapeLayer: CAShapeLayer { layer as! CAShapeLayer }
-    var fill: UIColor = ChatPalette.botBubble { didSet { updateFill() } }
+    var fill: UIColor = ChatPalette.botBubble { didSet { if fill !== oldValue && fill != oldValue { updateFill() } } }
     /// A reply's text bubble (not a tool card): the one High Contrast boxes in the Desktop Look.
     var isReply = false { didSet { if isReply != oldValue { updateFill() } } }
     /// The outline, from the row's layout. [glass-bubbles] Set here rather than on the layer: glass draws it without the
     /// tail.
     var key: BubbleShape.Key? { didSet { updatePath() } }   // every time: Bubble Corners may have changed the outline
+    private var lastPathKey: BubbleShape.Key?
+    private var lastPathGen: Int = -1
     /// [glass-bubbles] False for the send's flying stand-in: its reveal mask would cut the glass flat (it lands solid
     /// for the moment the real row takes over). [tinted-bubbles] The tint too: the stand-in is outside the chat's
     /// background.
@@ -301,7 +303,17 @@ final class BubbleShapeView: UIView {
     }
 
     private func updatePath() {
-        guard let key else { shapeLayer.path = nil; return }
+        guard let key else {
+            lastPathKey = nil
+            shapeLayer.path = nil
+            return
+        }
+        let gen = ThemeTable.generation
+        if key == lastPathKey && gen == lastPathGen && shapeLayer.path != nil && !drawsGlass && !drawsCard && !drawsTint {
+            return
+        }
+        lastPathKey = key
+        lastPathGen = gen
         shapeLayer.path = BubbleShape.path(key)
         if drawsGlass { shapeGlass(key) }
         if drawsCard { placeCard() }
@@ -1447,7 +1459,7 @@ extension ChatBubbleCell: UIPointerInteractionDelegate {
         let inside = recognizer.state == .began || recognizer.state == .changed
         let onLink = inside && hasLink(at: point, in: view)
         if onLink {
-            MacWindow.cursor("pointingHandCursor")
+            if !pointerOnLink { MacWindow.cursor("pointingHandCursor") }
         } else if pointerOnLink {
             MacWindow.cursor(inside && hasText(at: point, in: view) != nil ? "IBeamCursor" : "arrowCursor")
         }
@@ -1929,7 +1941,7 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         }
         CATransaction.commit()
         spinner.isHidden = !spins
-        Shimmer.set(on, on: titleLabel)
+        Shimmer.set(on, on: titleLabel, contentToken: titleLabel.text?.hashValue ?? 0)
         // Reduce Motion: the spinner is a still ⠿ and the title doesn't shimmer, so a live row (a thought's above all)
         // looked finished. A still accent dot before the chevron (or the meta) says it is still going; nothing moves.
         let still = on && HQMotion.reduced
@@ -2504,7 +2516,7 @@ final class ChatWaitingCell: ChatBaseCell {
             label.text = text
             let natural = ceil(label.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: label.frame.height)).width)
             label.frame.size.width = max(0, min(room - reserve, natural))
-            Shimmer.set(true, on: label)                      // the desktop's waiting hint shimmers (V:thread/status.tsx:55)
+            Shimmer.set(true, on: label, contentToken: text.hashValue)                      // the desktop's waiting hint shimmers (V:thread/status.tsx:55)
         }
         if timerLabel.text != time || force {
             timerLabel.text = time

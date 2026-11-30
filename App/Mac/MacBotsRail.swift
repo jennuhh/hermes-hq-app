@@ -146,7 +146,26 @@ enum MacBotsRail {
 /// [rail-tile] Owner 2026-11-03: not the row-wide box ("you just had a big square block"), not a ring ("I do not like the
 /// circle over the bots"): a soft rounded tile fitted to the head, as Slack marks where you are ("feels more purposeful").
 final class MacRailHead: UIControl {
+    /// Only the visual inputs rendered by `BotAvatar`/`GroupAvatar`: streaming preview/step/time updates skip rebuilding the SwiftUI host.
+    private enum AvatarLook: Equatable {
+        case bot(id: String, head: JSONValue?, working: Bool, unread: Bool, arc: Bool, status: BotList.RowStatus, badge: BotList.RowBadge?, size: CGFloat)
+        case room(id: String, image: String?, faces: [GroupRowModel.Face], running: Bool, unread: Bool, size: CGFloat)
+
+        init(_ item: MacBotsRail.Item, size: CGFloat) {
+            switch item {
+            case .bot(let bot):
+                self = .bot(id: bot.id, head: bot.head, working: bot.isWorking, unread: bot.unread,
+                            arc: BotList.showsArc(bot, ring: true), status: BotList.rowStatus(bot),
+                            badge: BotList.rowBadge(bot), size: size)
+            case .room(let room):
+                self = .room(id: room.id, image: room.image, faces: room.faces,
+                             running: room.running, unread: room.unread, size: size)
+            }
+        }
+    }
+
     private(set) var item: MacBotsRail.Item
+    private var avatarLook: AvatarLook
     /// The list block it is drawn from (`MacBotsRail.groups`): where a drag reorders it.
     var block: BotListSectionID = .unassigned
     private let face: UIView & UIContentView
@@ -172,7 +191,9 @@ final class MacRailHead: UIControl {
         self.item = item
         self.named = named && !inRow
         self.inRow = inRow
-        face = Self.configuration(item, size: inRow ? MacBotsRail.rowFace : MacBotsRail.face).makeContentView()
+        let avatarSize = inRow ? MacBotsRail.rowFace : MacBotsRail.face
+        self.avatarLook = AvatarLook(item, size: avatarSize)
+        face = Self.configuration(item, size: avatarSize).makeContentView()
         super.init(frame: .zero)
         accessibilityIdentifier = "mac-rail.head.\(item.key)"
         // [bot-colour] The row's chosen mark follows its bot's colour: a pick in Bot Info, or Chat Bubbles' Bot's Face.
@@ -282,13 +303,20 @@ final class MacRailHead: UIControl {
     /// [macpass-sidebar] Pressed through accessibility while scrolled out of view: its own action (`Row.accessibilityActivate`).
     override func accessibilityActivate() -> Bool { sendActions(for: .touchUpInside); return true }
 
-    /// The roster changed: the face is drawn again only when this head's row did.
-    func update(_ next: MacBotsRail.Item) {
-        guard next != item else { return }
+    /// The roster changed: the face is drawn again only when this head's avatar visuals changed.
+    @discardableResult
+    func update(_ next: MacBotsRail.Item) -> Bool {
+        guard next != item else { return false }
         item = next
-        face.configuration = Self.configuration(next, size: inRow ? MacBotsRail.rowFace : MacBotsRail.face)
+        let avatarSize = inRow ? MacBotsRail.rowFace : MacBotsRail.face
+        let nextLook = AvatarLook(next, size: avatarSize)
+        if nextLook != avatarLook {
+            avatarLook = nextLook
+            face.configuration = Self.configuration(next, size: avatarSize)
+        }
         describe()
         recolor()   // [mac-layout] unread turns the name bold
+        return true
     }
 
     /// A pinned tile's face (`tile`: the waking spinner and attention badge; `faceArc`: the working arc), with the
@@ -375,7 +403,9 @@ final class MacRailHead: UIControl {
     }
 
     @objc private func hover(_ recognizer: UIHoverGestureRecognizer) {
-        hovered = recognizer.state == .began || recognizer.state == .changed
+        let next = recognizer.state == .began || recognizer.state == .changed
+        guard next != hovered else { return }
+        hovered = next
         recolor()
         guard !inRow else { return }
         if recognizer.state == .began, !isHighlighted { MacRailPeek.shared.show(for: self) }
@@ -525,7 +555,9 @@ final class MacRailAdd: UIButton {
     }
 
     @objc private func hover(_ recognizer: UIHoverGestureRecognizer) {
-        pointerOver = recognizer.state == .began || recognizer.state == .changed
+        let next = recognizer.state == .began || recognizer.state == .changed
+        guard next != pointerOver else { return }
+        pointerOver = next
         fill()
     }
 
@@ -680,7 +712,9 @@ final class MacSidebarHeading: UIControl {
     }
 
     @objc private func hover(_ recognizer: UIHoverGestureRecognizer) {
-        hovered = recognizer.state == .began || recognizer.state == .changed
+        let next = recognizer.state == .began || recognizer.state == .changed
+        guard next != hovered else { return }
+        hovered = next
         tint()
     }
 
@@ -800,13 +834,15 @@ final class MacSidebarChat: UIControl {
     override func accessibilityActivate() -> Bool { sendActions(for: .touchUpInside); return true }
 
     /// The sessions or the roster changed: drawn again only when this row's look did.
-    func update(_ next: Look) {
-        guard next != look else { return }
+    @discardableResult
+    func update(_ next: Look) -> Bool {
+        guard next != look else { return false }
         look = next
         content.configuration = Self.configuration(next, highlight: highlight)
         height.constant = Self.height(next)
         describe()
         recolor()
+        return true
     }
 
     private static func height(_ look: Look) -> CGFloat { rowHeight + (look.last ? BotChatsMetrics.tail : 0) }
@@ -835,7 +871,9 @@ final class MacSidebarChat: UIControl {
     }
 
     @objc private func hover(_ recognizer: UIHoverGestureRecognizer) {
-        hovered = recognizer.state == .began || recognizer.state == .changed
+        let next = recognizer.state == .began || recognizer.state == .changed
+        guard next != hovered else { return }
+        hovered = next
         recolor()
     }
 

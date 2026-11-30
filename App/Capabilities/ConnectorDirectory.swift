@@ -466,7 +466,11 @@ struct CatalogBrowseView: View {
                 case .failed: definite = false
                 case .answered: continue
                 case .image(let data):
-                    guard let image = UIImage(data: data), image.size.width >= 16 else { continue }
+                    let decoded = await Task.detached(priority: .utility) { () -> UIImage? in
+                        guard let img = UIImage(data: data), img.size.width >= 16 else { return nil }
+                        return img.preparingForDisplay() ?? img
+                    }.value
+                    guard let image = decoded else { continue }
                     cache.setObject(image, forKey: key as NSString)
                     saveToDisk(image, key: key)
                     retryAfter[key] = nil

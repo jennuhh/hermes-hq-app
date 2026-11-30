@@ -10,6 +10,7 @@
 // same on all of them, a dot-matrix head's eyes a LED at a time (MatrixAct), a Shapes head's gliding, a Dots head's a
 // lamp at a time.
 
+import Accelerate
 import CoreGraphics
 import Foundation
 
@@ -1115,8 +1116,11 @@ nonisolated struct FaceSolid: Sendable {
     let middle: CGPoint, depth: Double
     /// How far its edge is from its middle facing ahead, at each of `bins` angles round it (from +x, clockwise on screen).
     private(set) var rest: [Double]
-    /// Its outline at a run of heights from back to front (about its middle), each smaller the nearer the front or back.
-    private let rings: [[Point3]]
+    /// L1-compact cushion geometry: base edge contour + per-ring radial scale and depth z (25 rings × 72 edge points).
+    private let edgeX: [Double]
+    private let edgeY: [Double]
+    private let ringScales: [Double]
+    private let ringZs: [Double]
     /// Its view's size: a point nearer you shows bigger, as the stage's perspective had it.
     private let side: Double
 
@@ -1139,19 +1143,29 @@ nonisolated struct FaceSolid: Sendable {
         self.middle = middle
         self.depth = depth
         self.side = max(side, 1)
+        self.edgeX = edge.map { Double($0.x) }
+        self.edgeY = edge.map { Double($0.y) }
         // 24 smooth rings (finer than 15) eliminate silhouette stepping/facets as the cushion turns slowly.
-        rings = (0...24).map { k in
-            let a = -Double.pi / 2 + Double.pi * Double(k) / 24, scale = pow(max(cos(a), 0), Self.fullness), z = depth * sin(a)
-            return edge.map { (x: $0.x * scale, y: $0.y * scale, z: z) }
+        var scales: [Double] = []
+        var zs: [Double] = []
+        scales.reserveCapacity(25)
+        zs.reserveCapacity(25)
+        var maxM = 0.0
+        for k in 0...24 {
+            let a = -Double.pi / 2 + Double.pi * Double(k) / 24
+            let sc = pow(max(cos(a), 0), Self.fullness)
+            let z = depth * sin(a)
+            scales.append(sc)
+            zs.append(z)
+            let m = sc / max(0.2, 1 - z / (self.side * 2.5))
+            if m > maxM { maxM = m }
         }
+        self.ringScales = scales
+        self.ringZs = zs
         rest = []
         // Facing straight ahead (turn = 0, tip = 0), every ring `k` projects to a scalar multiple `m_k` of `edge`, so
         // the exact silhouette equals the single ring with maximal `m_k` (49× faster on init, bit-identical).
-        let maxM = (0...24).map { k -> Double in
-            let a = -Double.pi / 2 + Double.pi * Double(k) / 24
-            let sc = pow(max(cos(a), 0), Self.fullness), z = depth * sin(a)
-            return sc / max(0.2, 1 - z / (self.side * 2.5))
-        }.max() ?? 1
+        if maxM <= 0 { maxM = 1 }
         let bins = Self.bins, step = 2 * Double.pi / Double(bins)
         let flat = edge.map { (x: $0.x * maxM, y: $0.y * maxM, a: atan2($0.y, $0.x)) }
         var restReach = [Double](repeating: 0, count: bins)
@@ -1197,30 +1211,102 @@ nonisolated struct FaceSolid: Sendable {
     /// reaches that way (its rings and the lines down its side between them).
     func reach(turn: Double, tip: Double) -> [Double] {
         if abs(turn) < 0.01, abs(tip) < 0.01, rest.count == Self.bins { return rest }
-        let c = Self.turning(turn, tip), bins = Self.bins, step = 2 * Double.pi / Double(bins)
-        let flat = rings.map { ring in ring.map { p -> (x: Double, y: Double, a: Double) in
-            let s = shown(Self.turned(p, c))
-            return (s.x, s.y, atan2(s.y, s.x))
-        } }
+        let c = Self.turning(turn, tip), bins = Self.bins, invStep = Double(bins) / (2 * Double.pi)
+        let ringCount = ringScales.count
+        let edgeCount = edgeX.count
+        guard ringCount > 0, edgeCount > 0 else { return [Double](repeating: 0, count: bins) }
+        let total = ringCount * edgeCount
+        let invDepthScale = 1.0 / (side * 2.5)
+        var fx = [Double](repeating: 0, count: total)
+        var fy = [Double](repeating: 0, count: total)
+        var fa = [Double](repeating: 0, count: total)
         var reach = [Double](repeating: 0, count: bins)
-        func mark(_ a: (x: Double, y: Double, a: Double), _ b: (x: Double, y: Double, a: Double)) {
-            var span = b.a - a.a
-            if span > Double.pi { span -= 2 * Double.pi } else if span < -Double.pi { span += 2 * Double.pi }
-            let from = span >= 0 ? a : b, to = span >= 0 ? b : a
-            let first = Int((from.a / step).rounded(.up)), last = Int(((from.a + abs(span)) / step).rounded(.down))
-            guard first <= last else { return }
-            let across = from.x * to.y - from.y * to.x, dx = to.x - from.x, dy = to.y - from.y
-            for n in first...last {
-                let bin = ((n % bins) + bins) % bins, ray = Self.rays[bin], facing = ray.x * dy - ray.y * dx
-                guard abs(facing) > 1e-9 else { continue }
-                let r = across / facing
-                if r > reach[bin] { reach[bin] = r }
-            }
-        }
-        for (k, ring) in flat.enumerated() {
-            for i in ring.indices {
-                mark(ring[i], ring[(i + 1) % ring.count])
-                if k + 1 < flat.count { mark(ring[i], flat[k + 1][i]) }
+
+        edgeX.withUnsafeBufferPointer { exBuf in
+            edgeY.withUnsafeBufferPointer { eyBuf in
+                ringScales.withUnsafeBufferPointer { scBuf in
+                    ringZs.withUnsafeBufferPointer { zBuf in
+                        fx.withUnsafeMutableBufferPointer { fxBuf in
+                            fy.withUnsafeMutableBufferPointer { fyBuf in
+                                fa.withUnsafeMutableBufferPointer { faBuf in
+                                    guard let exPtr = exBuf.baseAddress, let eyPtr = eyBuf.baseAddress,
+                                          let scPtr = scBuf.baseAddress, let zPtr = zBuf.baseAddress,
+                                          let fxPtr = fxBuf.baseAddress, let fyPtr = fyBuf.baseAddress,
+                                          let faPtr = faBuf.baseAddress else { return }
+                                    for k in 0..<ringCount {
+                                        let sc = scPtr[k], z = zPtr[k]
+                                        let base = k * edgeCount
+                                        let scTip = sc * c.tip, scNegTipS = -sc * c.tipS
+                                        let scTurn = sc * c.turn, scNegTurnS = -sc * c.turnS
+                                        let zTipS = z * c.tipS, zTip = z * c.tip
+                                        for i in 0..<edgeCount {
+                                            let ex = exPtr[i], ey = eyPtr[i]
+                                            let ry = ey * scTip + zTipS
+                                            let rz0 = ey * scNegTipS + zTip
+                                            let rx = ex * scTurn + rz0 * c.turnS
+                                            let rz = ex * scNegTurnS + rz0 * c.turn
+                                            let denom = 1.0 - rz * invDepthScale
+                                            let near = 1.0 / (denom > 0.2 ? denom : 0.2)
+                                            let idx = base + i
+                                            fxPtr[idx] = rx * near
+                                            fyPtr[idx] = ry * near
+                                        }
+                                    }
+                                    var count32 = Int32(total)
+                                    vvatan2(faPtr, fyPtr, fxPtr, &count32)
+
+                                    reach.withUnsafeMutableBufferPointer { reachBuf in
+                                        Self.rays.withUnsafeBufferPointer { rayBuf in
+                                            guard let reachPtr = reachBuf.baseAddress, let rayPtr = rayBuf.baseAddress else { return }
+                                            @inline(__always)
+                                            func mark(_ idxA: Int, _ idxB: Int) {
+                                                let ax = fxPtr[idxA], ay = fyPtr[idxA], aa = faPtr[idxA]
+                                                let bx = fxPtr[idxB], by = fyPtr[idxB], ba = faPtr[idxB]
+                                                var span = ba - aa
+                                                if span > Double.pi { span -= 2 * Double.pi } else if span < -Double.pi { span += 2 * Double.pi }
+                                                let fromX: Double, fromY: Double, fromA: Double, toX: Double, toY: Double
+                                                if span >= 0 {
+                                                    fromX = ax; fromY = ay; fromA = aa; toX = bx; toY = by
+                                                } else {
+                                                    fromX = bx; fromY = by; fromA = ba; toX = ax; toY = ay; span = -span
+                                                }
+                                                let first = Int((fromA * invStep).rounded(.up))
+                                                let last = Int(((fromA + span) * invStep).rounded(.down))
+                                                guard first <= last else { return }
+                                                let across = fromX * toY - fromY * toX
+                                                let dx = toX - fromX, dy = toY - fromY
+                                                for n in first...last {
+                                                    var bin = n % bins
+                                                    if bin < 0 { bin += bins }
+                                                    let ray = rayPtr[bin]
+                                                    let facing = ray.x * dy - ray.y * dx
+                                                    if facing > 1e-9 || facing < -1e-9 {
+                                                        let r = across / facing
+                                                        if r > reachPtr[bin] { reachPtr[bin] = r }
+                                                    }
+                                                }
+                                            }
+                                            for k in 0..<ringCount {
+                                                let base = k * edgeCount
+                                                let hasNext = k + 1 < ringCount
+                                                let nextBase = base + edgeCount
+                                                let nonDegenerate = scPtr[k] > 1e-9
+                                                for i in 0..<edgeCount {
+                                                    let idx = base + i
+                                                    if nonDegenerate {
+                                                        let nextI = i + 1 < edgeCount ? base + i + 1 : base
+                                                        mark(idx, nextI)
+                                                    }
+                                                    if hasNext { mark(idx, nextBase + i) }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         // A ray that met nothing (never, round its middle) takes its neighbours'.
@@ -1232,24 +1318,51 @@ nonisolated struct FaceSolid: Sendable {
     func reaches(_ poses: [(turn: Double, tip: Double)]) -> [[Double]] {
         let grid = 2.0
         var known: [Int: [Double]] = [:]
+        known.reserveCapacity(128)
         func at(_ i: Int, _ j: Int) -> [Double] {
             let key = (i + 1000) * 4000 + j + 1000
-            if let known = known[key] { return known }
-            let reach = reach(turn: Double(i) * grid, tip: Double(j) * grid)
-            known[key] = reach
-            return reach
+            if let hit = known[key] { return hit }
+            let r = reach(turn: Double(i) * grid, tip: Double(j) * grid)
+            known[key] = r
+            return r
         }
+        @inline(__always)
         func around(_ degrees: Double) -> Double {
             let d = (degrees + 180).truncatingRemainder(dividingBy: 360)
             return (d < 0 ? d + 360 : d) - 180
         }
-        return poses.map { pose in
-            let u = around(pose.turn) / grid, v = around(pose.tip) / grid, i = Int(floor(u)), j = Int(floor(v))
+        var out: [[Double]] = []
+        out.reserveCapacity(poses.count)
+        for pose in poses {
+            let u = around(pose.turn) / grid, v = around(pose.tip) / grid
+            let i = Int(floor(u)), j = Int(floor(v))
             let fu = u - Double(i), fv = v - Double(j)
+            let ofu = 1.0 - fu, ofv = 1.0 - fv
             let a = at(i, j), b = at(i + 1, j), c = at(i, j + 1), d = at(i + 1, j + 1)
-            return (0..<a.count).map { n in (a[n] * (1 - fu) + b[n] * fu) * (1 - fv) + (c[n] * (1 - fu) + d[n] * fu) * fv }
+            let count = a.count
+            var row = [Double](repeating: 0, count: count)
+            var w00 = ofu * ofv, w10 = fu * ofv, w01 = ofu * fv, w11 = fu * fv
+            let len = vDSP_Length(count)
+            row.withUnsafeMutableBufferPointer { dst in
+                guard let outPtr = dst.baseAddress else { return }
+                vDSP_vsmulD(a, 1, &w00, outPtr, 1, len)
+                vDSP_vsmaD(b, 1, &w10, outPtr, 1, outPtr, 1, len)
+                vDSP_vsmaD(c, 1, &w01, outPtr, 1, outPtr, 1, len)
+                vDSP_vsmaD(d, 1, &w11, outPtr, 1, outPtr, 1, len)
+            }
+            out.append(row)
         }
+        return out
     }
+
+    private static func makeKernel(_ sigma: Double) -> [Double] {
+        let half = Int((2.5 * sigma).rounded(.up))
+        let w = (-half...half).map { exp(-0.5 * pow(Double($0) / sigma, 2)) }
+        let total = w.reduce(0, +)
+        return w.map { $0 / total }
+    }
+    private static let roundKernel = makeKernel(2.0)
+    private static let alongKernel = makeKernel(2.6)
 
     /// `reaches`, one a sample of a routine (a loop's last the same moment as its first when `loop`), with the facets of
     /// its few rings taken out: how far each differs from the edge at rest, softened round the edge (about 8°) and over
@@ -1257,57 +1370,104 @@ nonisolated struct FaceSolid: Sendable {
     func smoothed(_ reaches: [[Double]], loop: Bool) -> [[Double]] {
         let n = reaches.count, bins = Self.bins
         guard n > 1, reaches.allSatisfy({ $0.count == bins }) else { return reaches }
-        func kernel(_ sigma: Double) -> [Double] {
-            let half = Int((2.5 * sigma).rounded(.up))
-            let w = (-half...half).map { exp(-0.5 * pow(Double($0) / sigma, 2)) }
-            let total = w.reduce(0, +)
-            return w.map { $0 / total }
-        }
-        let round = kernel(2.0), along = kernel(2.6), unique = loop ? n - 1 : n
-        let alongHalf = along.count / 2
-        let rounded = reaches.map { reach in
-            (0..<bins).map { b in
-                round.enumerated().reduce(0.0) { sum, tap in
-                    let i = (b + tap.offset - round.count / 2 + bins) % bins
-                    return sum + tap.element * (reach[i] - rest[i])
-                }
-            }
-        }
-        var out = (0..<n).map { i -> [Double] in
-            if loop {
-                return (0..<bins).map { b in
-                    rest[b] + along.enumerated().reduce(0.0) { sum, tap in
-                        let j = i + tap.offset - alongHalf
-                        return sum + tap.element * rounded[((j % unique) + unique) % unique][b]
+        let round = Self.roundKernel, along = Self.alongKernel
+        let roundCount = round.count, roundHalf = roundCount / 2
+        let alongCount = along.count, alongHalf = alongCount / 2
+        let unique = loop ? n - 1 : n
+        let vBins = vDSP_Length(bins)
+        let vRound = vDSP_Length(roundCount)
+
+        // Flat contiguous buffer (n * bins) + vDSP hardware SIMD convolution eliminates bounds checks and heap churn.
+        var rounded = [Double](repeating: 0, count: n * bins)
+        var padded = [Double](repeating: 0, count: bins + 2 * roundHalf)
+        var out = [[Double]](repeating: [], count: n)
+
+        rest.withUnsafeBufferPointer { restBuf in
+            round.withUnsafeBufferPointer { roundBuf in
+                along.withUnsafeBufferPointer { alongBuf in
+                    rounded.withUnsafeMutableBufferPointer { roundedBuf in
+                        padded.withUnsafeMutableBufferPointer { padBuf in
+                            guard let restPtr = restBuf.baseAddress, let roundPtr = roundBuf.baseAddress,
+                                  let alongPtr = alongBuf.baseAddress, let roundedPtr = roundedBuf.baseAddress,
+                                  let padPtr = padBuf.baseAddress else { return }
+                            let deltaPtr = padPtr + roundHalf
+                            for i in 0..<n {
+                                reaches[i].withUnsafeBufferPointer { reachBuf in
+                                    guard let reachPtr = reachBuf.baseAddress else { return }
+                                    // vDSP_vsubD(B, 1, A, 1, C, 1, N) computes C = A - B
+                                    vDSP_vsubD(restPtr, 1, reachPtr, 1, deltaPtr, 1, vBins)
+                                }
+                                // Circular wrap padding for roundKernel correlation (= symmetric Gaussian convolution)
+                                padPtr.update(from: deltaPtr + (bins - roundHalf), count: roundHalf)
+                                (deltaPtr + bins).update(from: deltaPtr, count: roundHalf)
+                                vDSP_convD(padPtr, 1, roundPtr, 1, roundedPtr + i * bins, 1, vBins, vRound)
+                            }
+
+                            if loop {
+                                for i in 0..<unique {
+                                    var row = [Double](repeating: 0, count: bins)
+                                    row.withUnsafeMutableBufferPointer { rowBuf in
+                                        guard let rowPtr = rowBuf.baseAddress else { return }
+                                        for t in 0..<alongCount {
+                                            var w = alongPtr[t]
+                                            var j = (i + t - alongHalf) % unique
+                                            if j < 0 { j += unique }
+                                            vDSP_vsmaD(roundedPtr + j * bins, 1, &w, rowPtr, 1, rowPtr, 1, vBins)
+                                        }
+                                        vDSP_vaddD(rowPtr, 1, restPtr, 1, rowPtr, 1, vBins)
+                                    }
+                                    out[i] = row
+                                }
+                                out[n - 1] = out[0]
+                            } else {
+                                for i in 0..<n {
+                                    let radius = min(alongHalf, i, n - 1 - i)
+                                    var row = [Double](repeating: 0, count: bins)
+                                    row.withUnsafeMutableBufferPointer { rowBuf in
+                                        guard let rowPtr = rowBuf.baseAddress else { return }
+                                        if radius == 0 {
+                                            vDSP_vaddD(roundedPtr + i * bins, 1, restPtr, 1, rowPtr, 1, vBins)
+                                        } else {
+                                            var norm = 0.0
+                                            for offset in -radius...radius { norm += alongPtr[alongHalf + offset] }
+                                            let invNorm = 1.0 / norm
+                                            for offset in -radius...radius {
+                                                var w = alongPtr[alongHalf + offset] * invNorm
+                                                vDSP_vsmaD(roundedPtr + (i + offset) * bins, 1, &w, rowPtr, 1, rowPtr, 1, vBins)
+                                            }
+                                            vDSP_vaddD(rowPtr, 1, restPtr, 1, rowPtr, 1, vBins)
+                                        }
+                                    }
+                                    out[i] = row
+                                }
+                            }
+                        }
                     }
                 }
             }
-            // Symmetric truncated radius at once-only endpoints guarantees bit-exact `rest` at t = 0 and t = period.
-            let radius = min(alongHalf, i, n - 1 - i)
-            if radius == 0 {
-                return (0..<bins).map { b in rest[b] + rounded[i][b] }
-            }
-            let slice = along[(alongHalf - radius)...(alongHalf + radius)]
-            let norm = slice.reduce(0, +)
-            return (0..<bins).map { b in
-                var sum = 0.0
-                for offset in -radius...radius {
-                    sum += along[alongHalf + offset] * rounded[i + offset][b]
-                }
-                return rest[b] + sum / norm
-            }
         }
-        if loop, let first = out.first { out[n - 1] = first }
         return out
     }
 
     /// The edge as points round it (this view's), `reach` out at each bin.
     func edge(_ reach: [Double]) -> [CGPoint] {
-        let step = 2 * Double.pi / Double(reach.count)
-        return reach.enumerated().map { b, r in
-            let a = Double(b) * step
-            return CGPoint(x: middle.x + r * cos(a), y: middle.y + r * sin(a))
+        let count = reach.count
+        var out: [CGPoint] = []
+        out.reserveCapacity(count)
+        if count == Self.bins {
+            let rays = Self.rays
+            for b in 0..<count {
+                let r = reach[b], ray = rays[b]
+                out.append(CGPoint(x: middle.x + r * ray.x, y: middle.y + r * ray.y))
+            }
+        } else {
+            let step = 2 * Double.pi / Double(count)
+            for b in 0..<count {
+                let r = reach[b], a = Double(b) * step
+                out.append(CGPoint(x: middle.x + r * cos(a), y: middle.y + r * sin(a)))
+            }
         }
+        return out
     }
 
     /// Linearly interpolated polar reach at `t` from a uniformly spaced `reaches` array over `0...period`.

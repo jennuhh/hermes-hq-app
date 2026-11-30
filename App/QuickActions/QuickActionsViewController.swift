@@ -501,7 +501,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
 
     /// Reconfigures only tiles whose visual state depends on `liveModel` (live cards, badgeable page tiles, avatars, running tiles).
     private func reconfigureLiveCells() {
-        guard isViewLoaded, !moving else { return }
+        guard isViewLoaded, view.window != nil, !moving else { return }
         var snapshot = dataSource.snapshot()
         let liveIDs = snapshot.itemIdentifiers.filter { id in
             guard let tile = list.tiles.first(where: { $0.id == id }) else { return false }

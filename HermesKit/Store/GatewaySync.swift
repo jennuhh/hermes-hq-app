@@ -67,9 +67,13 @@ extension GatewaySynced {
     /// What each document was when last written or adopted (only a value that differs is a change; a rebase's base).
     /// Kept on disk, so a change made before the app quit is still a change after the next launch.
     private var known: [String: JSONValue] = [:] {
-        didSet { saveKnown() }
+        didSet { saveKnownSoon() }
     }
     private let knownURL: URL?
+    private var knownDirty = false
+    private var knownSaveWork: DispatchWorkItem?
+    private static let knownDiskQueue = DispatchQueue(label: "hermeshq.gateway-sync-known", qos: .utility)
+    private var stateCache: [String: State] = [:]
     private var lastRaw: [String: JSONValue?] = [:]
     private var adopting: Set<String> = []
     private var debounce: Task<Void, Never>?
@@ -101,8 +105,12 @@ extension GatewaySynced {
         knownURL = knownDirectory.map { dir in
             Self.knownURL(accountId: accountId, directory: dir)
         }
+        Self.knownDiskQueue.sync {}
         if let knownURL, let data = try? Data(contentsOf: knownURL), let saved = try? JSONDecoder().decode([String: JSONValue].self, from: data) {
             known = saved
+            knownDirty = false
+            knownSaveWork?.cancel()
+            knownSaveWork = nil
         }
     }
 
@@ -120,6 +128,7 @@ extension GatewaySynced {
                        knownDirectory: URL? = GatewaySync.defaultDirectory) {
         for name in names { defaults.removeObject(forKey: stateKey(name, accountId: accountId)) }
         guard let knownDirectory else { return }
+        knownDiskQueue.sync {}
         let url = knownURL(accountId: accountId, directory: knownDirectory)
         guard let data = try? Data(contentsOf: url),
               var saved = try? JSONDecoder().decode([String: JSONValue].self, from: data) else { return }
@@ -131,16 +140,36 @@ extension GatewaySynced {
         }
     }
 
-    private func saveKnown() {
-        guard let knownURL, let data = try? JSONEncoder().encode(known) else { return }
-        try? FileManager.default.createDirectory(at: knownURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: knownURL, options: .atomic)
+    private func saveKnownSoon() {
+        guard knownURL != nil else { return }
+        knownDirty = true
+        knownSaveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.flushKnownAsync() }
+        }
+        knownSaveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+
+    private func flushKnownAsync() {
+        knownSaveWork?.cancel()
+        knownSaveWork = nil
+        guard knownDirty, let knownURL else { return }
+        knownDirty = false
+        let snapshot = known
+        Self.knownDiskQueue.async {
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            try? FileManager.default.createDirectory(at: knownURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: knownURL, options: .atomic)
+        }
     }
 
     func shutdown() {
         closed = true
         debounce?.cancel()
         debounce = nil
+        flushKnownAsync()
+        Self.knownDiskQueue.sync {}
     }
 
     // MARK: Documents
@@ -155,6 +184,7 @@ extension GatewaySynced {
             // device knew is about that copy. It starts as a new device does, so the gateway's copy comes in instead of
             // the empty one going out.
             known[name] = nil
+            stateCache[name] = nil
             defaults.removeObject(forKey: stateKey(name))
             AppLog.note("sync", "\(name): nothing kept on this device; taking the gateway's copy")
         }
@@ -382,16 +412,23 @@ extension GatewaySynced {
     nonisolated private static func stateKey(_ name: String, accountId: String) -> String { "hq.gatewaySync.\(name)|\(accountId)" }
 
     private func state(_ name: String) -> State {
-        defaults.data(forKey: stateKey(name)).flatMap { try? JSONDecoder().decode(State.self, from: $0) } ?? State()
+        if let cached = stateCache[name] { return cached }
+        let loaded = defaults.data(forKey: stateKey(name)).flatMap { try? JSONDecoder().decode(State.self, from: $0) } ?? State()
+        stateCache[name] = loaded
+        return loaded
     }
 
     private func save(_ state: State, _ name: String) {
+        stateCache[name] = state
         defaults.set(try? JSONEncoder().encode(state), forKey: stateKey(name))
     }
 
     #if DEBUG
     /// Tests: this device forgets it ever synced.
-    func forgetState() { for name in documents.keys { defaults.removeObject(forKey: stateKey(name)) } }
+    func forgetState() {
+        stateCache.removeAll()
+        for name in documents.keys { defaults.removeObject(forKey: stateKey(name)) }
+    }
     #endif
 }
 

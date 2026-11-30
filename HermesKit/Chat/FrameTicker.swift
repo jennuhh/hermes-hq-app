@@ -29,6 +29,8 @@ final class FrameTicker {
             let proxy = TickProxy()
             proxy.owner = self
             let l = CADisplayLink(target: proxy, selector: #selector(TickProxy.tick(_:)))
+            // Spec 04 §4.2: deltas flush >=33 ms apart; cap at 30 Hz so 120 Hz ProMotion Macs don't rebuild 4x/frame.
+            l.preferredFrameRateRange = CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)
             l.add(to: .main, forMode: .common)
             link = l
         }

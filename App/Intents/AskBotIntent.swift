@@ -9,23 +9,35 @@
 
 import AppIntents
 import Foundation
+import os
 import UniformTypeIdentifiers
 
 /// The bots Ask Bot can reach, with their Bot Chats: a `ShareRoster` kept in the app's own defaults (the native identity
 /// has no App Group), written whenever the Bots list changes. Names and routing ids only, never a message or a secret.
 nonisolated enum AskRoster {
     static let key = "hq.intents.askRoster"
+    private static let lastSavedStandard = OSAllocatedUnfairLock<ShareRoster?>(initialState: nil)
 
     static func read(_ defaults: UserDefaults = .standard) -> ShareRoster? {
         defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(ShareRoster.self, from: $0) }
     }
 
     static func save(_ roster: ShareRoster, _ defaults: UserDefaults = .standard) {
-        guard roster != read(defaults), let data = try? JSONEncoder().encode(roster) else { return }
+        if defaults === UserDefaults.standard {
+            if lastSavedStandard.withLock({ $0 == roster }) { return }
+        }
+        guard roster != read(defaults), let data = try? JSONEncoder().encode(roster) else {
+            if defaults === UserDefaults.standard { lastSavedStandard.withLock { $0 = roster } }
+            return
+        }
         defaults.set(data, forKey: key)
+        if defaults === UserDefaults.standard { lastSavedStandard.withLock { $0 = roster } }
     }
 
-    static func clear(_ defaults: UserDefaults = .standard) { defaults.removeObject(forKey: key) }
+    static func clear(_ defaults: UserDefaults = .standard) {
+        if defaults === UserDefaults.standard { lastSavedStandard.withLock { $0 = nil } }
+        defaults.removeObject(forKey: key)
+    }
 
     /// The roster for `bots`, signed in as `stored` (no pictures: nothing here draws a face).
     static func make(bots: [Bot], stored: StoredAccount, limit: Int) -> ShareRoster {

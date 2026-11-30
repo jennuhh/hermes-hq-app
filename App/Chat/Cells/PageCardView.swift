@@ -236,15 +236,31 @@ final class PageCardView: UIControl {
         openGlyph.frame = CGRect(x: w - Self.padH - open, y: h + (bounds.height - h - open) / 2, width: open, height: open)
     }
 
-    /// The picture's top-left pixel: the page's background.
+    private static let cornerColorCache = NSMapTable<UIImage, UIColor>(keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
+    private static let cornerColorNone = UIColor.clear
+
+    /// The picture's top-left pixel: the page's background. Crops a 1×1 rect instead of drawing the full-resolution image.
     private static func cornerColor(_ image: UIImage) -> UIColor? {
-        guard let cg = image.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        if let cached = cornerColorCache.object(forKey: image) {
+            return cached === cornerColorNone ? nil : cached
+        }
+        guard let cg = image.cgImage, cg.width > 0, cg.height > 0,
+              let pixelImage = cg.cropping(to: CGRect(x: 0, y: 0, width: 1, height: 1)),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else {
+            cornerColorCache.setObject(cornerColorNone, forKey: image)
+            return nil
+        }
         var px = [UInt8](repeating: 0, count: 4)
         guard let ctx = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.draw(cg, in: CGRect(x: 0, y: 1 - CGFloat(cg.height), width: CGFloat(cg.width), height: CGFloat(cg.height)))
-        guard px[3] > 200 else { return nil }
-        return UIColor(red: CGFloat(px[0]) / 255, green: CGFloat(px[1]) / 255, blue: CGFloat(px[2]) / 255, alpha: 1)
+        ctx.draw(pixelImage, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard px[3] > 200 else {
+            cornerColorCache.setObject(cornerColorNone, forKey: image)
+            return nil
+        }
+        let color = UIColor(red: CGFloat(px[0]) / 255, green: CGFloat(px[1]) / 255, blue: CGFloat(px[2]) / 255, alpha: 1)
+        cornerColorCache.setObject(color, forKey: image)
+        return color
     }
 
     /// [mac] The Mac's accessibility press does not send a plain control's touch-up: "Opens the page" opened nothing.

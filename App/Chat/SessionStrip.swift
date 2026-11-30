@@ -258,25 +258,45 @@ extension SessionStripRules {
     /// Chats that have been a pill this run, by bot (kept in memory only).
     private static var shownBefore: [String: Set<String>] = [:]
 
-    static func entries(app: AppModel, model: any ChatSessionModel) -> [SessionStripEntry] {
+    /// Single-pass combined `entries` + `count` (avoids filtering & sorting `sessions` twice per strip update).
+    static func entriesAndCount(app: AppModel, model: any ChatSessionModel) -> (entries: [SessionStripEntry], count: Int) {
         if !DeviceWord.isMac {
+            let chats = phoneChats(app: app, model: model)
             let key = (app.account?.id ?? "") + "\u{1F}" + (model.profile.isEmpty ? "default" : model.profile)
-            let result = SessionStripRules.phoneEntries(phoneChats(app: app, model: model), order: phoneOrder[key] ?? [])
+            let result = SessionStripRules.phoneEntries(chats, order: phoneOrder[key] ?? [])
             phoneOrder[key] = result.map(\.id)
-            return result
+            return (result, chats.count)
         }
         let live = model as? LiveChatSession
         let profile = model.profile.isEmpty ? "default" : model.profile
         let currentId = live?.storedSessionId ?? live?.resolvedStoredId
-        let entries = SessionStripRules.entries(bot: app.botStore?.bot(named: profile),
-                                                sessions: app.sessionsOutsideKeptProjects(keeping: currentId), profile: profile,
-                                                currentId: currentId, onBotChat: live?.isBotChat == true,
-                                                kept: shownBefore[profile] ?? [], recent: !DeviceWord.isMac)
-        shownBefore[profile, default: []].formUnion(entries.filter { !$0.isBotChat }.map(\.id))
-        guard DeviceWord.isMac else { return entries }
-        let settled = SessionStripRules.settled(entries, order: tabOrder[profile] ?? [])
+        let bot = app.botStore?.bot(named: profile)
+        let allChats = SessionStripRules.chats(bot: bot, sessions: app.sessionsOutsideKeptProjects(keeping: currentId), profile: profile)
+        let onBotChat = live?.isBotChat == true
+        let kept = shownBefore[profile] ?? []
+        var out: [SessionStripEntry] = []
+        if let bot {
+            out.append(SessionStripEntry(id: bot.canonicalSessionId ?? "", title: bot.name, isBotChat: true,
+                                         working: bot.isWorking, unread: bot.unread && !onBotChat, current: onBotChat))
+        }
+        for chat in allChats {
+            guard chat.id == currentId || kept.contains(chat.id) || chat.isRunning || chat.status == .working || chat.unread || chat.pinned else { continue }
+            let isCurrent = !onBotChat && chat.id == currentId
+            guard isCurrent || out.count < SessionStripRules.most else { continue }
+            let working = chat.isRunning || chat.status == .working
+            let said = (chat.preview ?? "").split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+            out.append(SessionStripEntry(id: chat.id, title: chat.title, isBotChat: false, working: working,
+                                         unread: chat.unread && !isCurrent, current: isCurrent,
+                                         detail: working ? (chat.step ?? "Working…") : said, pinned: chat.pinned))
+        }
+        shownBefore[profile, default: []].formUnion(out.filter { !$0.isBotChat }.map(\.id))
+        let settled = SessionStripRules.settled(out, order: tabOrder[profile] ?? [])
         tabOrder[profile] = settled.order
-        return settled.entries
+        return (settled.entries, allChats.count)
+    }
+
+    static func entries(app: AppModel, model: any ChatSessionModel) -> [SessionStripEntry] {
+        entriesAndCount(app: app, model: model).entries
     }
 
     /// [bot-tabs-ux] The Mac's tabs in the places they have, by bot (kept in memory only).
@@ -358,18 +378,40 @@ extension SessionStripRules {
     static let workingColor = ChatPalette.green
     static let unreadColor = ChatPalette.tint
 
+    private struct DotKey: Hashable {
+        var r: Int; var g: Int; var b: Int; var a: Int; var side: Int; var scale: Int
+    }
+    private static var dotCache: [DotKey: UIImage] = [:]
+    private static var robotCache: [Int: UIImage] = [:]
+
     static func dot(_ color: UIColor, side: CGFloat = 7) -> UIImage {
-        UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
-            color.setFill()
+        let resolved = color.resolvedColor(with: UITraitCollection.current)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        resolved.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let key = DotKey(r: Int((r * 255).rounded()), g: Int((g * 255).rounded()),
+                         b: Int((b * 255).rounded()), a: Int((a * 255).rounded()),
+                         side: Int((side * 10).rounded()),
+                         scale: Int((UITraitCollection.current.displayScale * 10).rounded()))
+        if let cached = dotCache[key] { return cached }
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
+            resolved.setFill()
             UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: side, height: side)).fill()
         }.withRenderingMode(.alwaysOriginal)
+        if dotCache.count >= 32 { dotCache.removeAll(keepingCapacity: true) }
+        dotCache[key] = image
+        return image
     }
 
     /// The tab bar's robot, at a pill's size.
     static func robot(side: CGFloat) -> UIImage {
-        UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
+        let key = Int((side * 10).rounded()) * 100 + Int((UITraitCollection.current.displayScale * 10).rounded())
+        if let cached = robotCache[key] { return cached }
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
             TabIcons.bot.draw(in: CGRect(x: 0, y: 0, width: side, height: side))
         }.withRenderingMode(.alwaysTemplate)
+        if robotCache.count >= 16 { robotCache.removeAll(keepingCapacity: true) }
+        robotCache[key] = image
+        return image
     }
 }
 
@@ -550,18 +592,28 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         }
     }
 
+    private var lastFadeKey: (bounds: CGRect, before: Bool, after: Bool)?
+
     private func placeFade() {
-        let width = scroller.bounds.width
+        let bounds = scroller.bounds
+        let width = bounds.width
         guard width > 0 else { return }
-        let reach: CGFloat = min(22, width * 0.25)
         let before = scroller.contentOffset.x > 1
         let after = scroller.contentOffset.x < scroller.contentSize.width - width - 1
+        if let last = lastFadeKey, last.bounds == bounds, last.before == before, last.after == after { return }
+        lastFadeKey = (bounds, before, after)
+        guard before || after else {
+            if scroller.layer.mask != nil { scroller.layer.mask = nil }
+            return
+        }
+        let reach: CGFloat = min(22, width * 0.25)
         let clear = UIColor.clear.cgColor, solid = UIColor.black.cgColor
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        fade.frame = scroller.bounds   // the mask moves with the scrolled content: kept over what shows
+        fade.frame = bounds   // the mask moves with the scrolled content: kept over what shows
         fade.colors = [before ? clear : solid, solid, solid, after ? clear : solid]
         fade.locations = [0, NSNumber(value: Double(reach / width)), NSNumber(value: Double(1 - reach / width)), 1]
+        if scroller.layer.mask !== fade { scroller.layer.mask = fade }
         CATransaction.commit()
     }
 
@@ -692,7 +744,6 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         scroller.delegate = self
         fade.startPoint = CGPoint(x: 0, y: 0.5)
         fade.endPoint = CGPoint(x: 1, y: 0.5)
-        scroller.layer.mask = fade
         host.addSubview(scroller)
         configureNewChat()
         newChat.isHidden = !tabs
@@ -894,8 +945,8 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
             macDesktopFrost.effectView.isHidden = solid
             macDesktopFrost.color = HQPalette.barSurface
             macDesktopFrost.tintAlpha = solid ? 1 : DesktopFrost.barTintAlpha
-            macIOSBand.isHidden = desktop
-            macIOSBand.effect = solid ? nil : UIBlurEffect(style: .systemUltraThinMaterial)
+            macIOSBand.isHidden = desktop || !topBandShown
+            macIOSBand.effect = (solid || !topBandShown) ? nil : UIBlurEffect(style: .systemUltraThinMaterial)
             macIOSVeil.backgroundColor = solid ? ChatPalette.page : ChatPalette.popupVeil
             macIOSBand.alpha = topBandShown ? 1 : 0
             rule.backgroundColor = Self.ruleColor
@@ -924,16 +975,28 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
             others = SessionStripPref.isOn ? demo.count() : 0
             onBotChat = raw.first(where: \.isBotChat)?.current == true
         } else if let app {
-            raw = SessionStripPref.isOn ? SessionStrip.entries(app: app, model: screen.session) : []
-            others = SessionStripPref.isOn ? SessionStrip.count(app: app, model: screen.session) : 0
+            if SessionStripPref.isOn {
+                let both = SessionStrip.entriesAndCount(app: app, model: screen.session)
+                raw = both.entries
+                others = both.count
+            } else {
+                raw = []
+                others = 0
+            }
             onBotChat = (screen.session as? LiveChatSession)?.isBotChat == true
         } else {
             return
         }
         #else
         guard let model = app else { return }   // not `app` itself: it stays optional below, as in the debug build
-        raw = SessionStripPref.isOn ? SessionStrip.entries(app: model, model: screen.session) : []
-        others = SessionStripPref.isOn ? SessionStrip.count(app: model, model: screen.session) : 0
+        if SessionStripPref.isOn {
+            let both = SessionStrip.entriesAndCount(app: model, model: screen.session)
+            raw = both.entries
+            others = both.count
+        } else {
+            raw = []
+            others = 0
+        }
         onBotChat = (screen.session as? LiveChatSession)?.isBotChat == true
         #endif
         let macParts = tabs ? SessionStripRules.macSplit(raw) : (bot: nil, sessions: raw)
@@ -976,18 +1039,42 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
             }
             fittedFor = -1
         }
-        let sessionsChanged = entries != shown
-        if sessionsChanged {
-            shown = entries
-            row.arrangedSubviews.forEach { $0.removeFromSuperview() }
-            tabCaps = []
-            fittedFor = -1
-            pillEntries = [:]
-            for (index, entry) in entries.enumerated() {
-                if index > 0 { row.addArrangedSubview(middot()) }
-                let pill = pill(entry, index: index)
-                pillEntries[ObjectIdentifier(pill)] = entry
-                row.addArrangedSubview(pill)
+        let onlyDetailChanged: Bool = {
+            guard entries.count == shown.count else { return false }
+            return zip(entries, shown).allSatisfy { a, b in
+                a.id == b.id && a.title == b.title && a.isBotChat == b.isBotChat && a.working == b.working
+                    && a.unread == b.unread && a.current == b.current && a.pinned == b.pinned
+            }
+        }()
+        let sessionsChanged: Bool
+        if onlyDetailChanged {
+            sessionsChanged = false
+            if entries != shown {
+                shown = entries
+                let buttons = row.arrangedSubviews.compactMap { $0 as? UIButton }
+                if buttons.count == entries.count {
+                    for (button, entry) in zip(buttons, entries) {
+                        pillEntries[ObjectIdentifier(button)] = entry
+                        let botTip = entry.isBotChat ? "\(entry.title) — Bot Chat" : entry.title
+                        let tip = entry.detail.isEmpty ? botTip : entry.title + "\n" + entry.detail
+                        if button.toolTip != tip { button.toolTip = tip }
+                    }
+                }
+            }
+        } else {
+            sessionsChanged = entries != shown
+            if sessionsChanged {
+                shown = entries
+                row.arrangedSubviews.forEach { $0.removeFromSuperview() }
+                tabCaps = []
+                fittedFor = -1
+                pillEntries = [:]
+                for (index, entry) in entries.enumerated() {
+                    if index > 0 { row.addArrangedSubview(middot()) }
+                    let pill = pill(entry, index: index)
+                    pillEntries[ObjectIdentifier(pill)] = entry
+                    row.addArrangedSubview(pill)
+                }
             }
         }
         guard botChanged || sessionsChanged else { return }

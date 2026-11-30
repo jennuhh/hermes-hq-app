@@ -767,6 +767,10 @@ final class AppModel: AppServices {
         LogUploader.shared.setSender(nil)
         statesTask?.cancel(); statesTask = nil
         eventsTask?.cancel(); eventsTask = nil
+        if let outsideChatsObserver {
+            NotificationCenter.default.removeObserver(outsideChatsObserver)
+            self.outsideChatsObserver = nil
+        }
         botStore?.onChange = nil
         sessionStore?.onChange = nil
         botStore?.stop()

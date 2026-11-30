@@ -104,6 +104,8 @@ final class TasksSceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var opening: CGRect?
     private var asks = 0
     private var keeps = false
+    private var frameSaveWork: DispatchWorkItem?
+    private var pendingFrame: CGRect?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         session.userInfo = (session.userInfo ?? [:]).merging([MacTasksWindow.userInfoKey: true]) { $1 }
@@ -170,10 +172,25 @@ final class TasksSceneDelegate: UIResponder, UIWindowSceneDelegate {
             return
         }
         guard keeps, !windowScene.isFullScreen, !frame.isEmpty else { return }
-        UserDefaults.standard.set(WindowFit.encode(frame), forKey: MacTasksWindow.frameKey)
+        pendingFrame = frame
+        frameSaveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let latest = self.pendingFrame else { return }
+                self.pendingFrame = nil
+                UserDefaults.standard.set(WindowFit.encode(latest), forKey: MacTasksWindow.frameKey)
+            }
+        }
+        frameSaveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {
+        if let latest = pendingFrame {
+            frameSaveWork?.cancel()
+            pendingFrame = nil
+            UserDefaults.standard.set(WindowFit.encode(latest), forKey: MacTasksWindow.frameKey)
+        }
         AppLog.note("mac", "tasks window: closed")
     }
 }

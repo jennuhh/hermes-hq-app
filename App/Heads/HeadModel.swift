@@ -43,12 +43,13 @@ nonisolated struct Head: Hashable, Sendable {
     static let robotFaces: Set<String> = ["visor", "pill", "dots", "surprised", "happy", "content", "wink", "sleepy",
                                           "bars", "side", "angry", "worried", "heart", "sparkle", "dizzy", "scanner"]
 
+    private static let themeNames: Set<String> = Set(Theme.allCases.map(\.rawValue))
+
     /// `parseHead` (`head.ts:117-160`): nil when `raw` is not an object or names no known theme/shape/face.
     /// Every unknown field value falls back exactly as the web does.
     static func parse(_ raw: JSONValue?) -> Head? {
         guard case .object(let value)? = raw else { return nil }
         func known(_ list: Set<String>, _ field: JSONValue?) -> Bool { field?.string.map(list.contains) ?? false }
-        let themeNames = Set(Theme.allCases.map(\.rawValue))
         guard known(themeNames, value["theme"]) || known(robotShapes, value["shape"]) || known(robotFaces, value["face"])
         else { return nil }
         func pick<T: RawRepresentable>(_ field: String, _ fallback: T) -> T where T.RawValue == String {

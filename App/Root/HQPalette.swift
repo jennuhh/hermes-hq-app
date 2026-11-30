@@ -563,8 +563,10 @@ private final class EdgeHostScrollView: UIScrollView {
         if page == nil { page = sequence(first: self as UIResponder, next: \.next).first { $0 is UIViewController } as? UIViewController }
         var covered = false
         if let page {
-            let reach = BackdropBarInk.coveredPast(rest: headerBottom + BackdropCards.gap, in: self, page: page)
-            covered = scrolledUnder > reach && BackdropCards.on(page)
+            if BackdropCards.on(page) {
+                let reach = BackdropBarInk.coveredPast(rest: headerBottom + BackdropCards.gap, in: self, page: page)
+                covered = scrolledUnder > reach
+            }
             BackdropBarInk.setCovered(covered, on: page)
         }
         #if !targetEnvironment(macCatalyst)

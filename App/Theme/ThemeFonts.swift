@@ -2,10 +2,52 @@
 // call returns exactly the system font it replaced. With it on: the desktop's sizes × the Dynamic Type ratio × UI Scale,
 // in the skin's typeface.
 
+import os
 import SwiftUI
 import UIKit
 
 nonisolated enum HQFont {
+    private struct PreferredKey: Hashable {
+        var generation: Int
+        var style: String
+        var category: String
+    }
+    private struct SizedKey: Hashable {
+        var generation: Int
+        var kind: UInt8   // 0=system, 1=mono, 2=monoDigit, 3=face, 4=monoFace, 5=monoDigitFace
+        var sizeQ: Int    // size * 100 rounded
+        var weightQ: Int  // weight.rawValue * 1000 rounded
+    }
+    private struct FontCacheStorage {
+        var generation: Int = -1
+        var preferred: [PreferredKey: UIFont] = [:]
+        var sized: [SizedKey: UIFont] = [:]
+    }
+    private static let fontCache = OSAllocatedUnfairLock(initialState: FontCacheStorage())
+
+    private static var canUseFontCache: Bool {
+        #if DEBUG
+        if ThemeTable.testSet != nil { return false }
+        #endif
+        return true
+    }
+
+    private static func cachedSized(kind: UInt8, size: CGFloat, weight: UIFont.Weight, build: () -> UIFont) -> UIFont {
+        guard canUseFontCache else { return build() }
+        let gen = ThemeTable.generation
+        let key = SizedKey(generation: gen, kind: kind, sizeQ: Int((size * 100).rounded()), weightQ: Int((weight.rawValue * 1000).rounded()))
+        if let hit = fontCache.withLock({ s -> UIFont? in
+            if s.generation != gen { s.generation = gen; s.preferred.removeAll(keepingCapacity: true); s.sized.removeAll(keepingCapacity: true); return nil }
+            return s.sized[key]
+        }) { return hit }
+        let font = build()
+        fontCache.withLock { s in
+            if s.generation != gen { s.generation = gen; s.preferred.removeAll(keepingCapacity: true); s.sized.removeAll(keepingCapacity: true) }
+            if s.sized.count > 256 { s.sized.removeAll(keepingCapacity: true) }
+            s.sized[key] = font
+        }
+        return font
+    }
     /// iOS's largest text setting over its default (AX5 body 53 pt / 17 pt): Dynamic Type × UI Scale never goes past it.
     static let ratioCap: CGFloat = 53.0 / 17.0
 
@@ -96,6 +138,27 @@ nonisolated enum HQFont {
 
     /// `UIFont.preferredFont(forTextStyle:compatibleWith:)` when the look is off.
     static func preferred(_ style: UIFont.TextStyle, compatibleWith traits: UITraitCollection? = nil) -> UIFont {
+        let useCache = canUseFontCache && (traits == nil || traits?.preferredContentSizeCategory != .unspecified)
+        let gen = useCache ? ThemeTable.generation : -1
+        let category = traits?.preferredContentSizeCategory.rawValue ?? ""
+        if useCache {
+            let key = PreferredKey(generation: gen, style: style.rawValue, category: category)
+            if let hit = fontCache.withLock({ s -> UIFont? in
+                if s.generation != gen { s.generation = gen; s.preferred.removeAll(keepingCapacity: true); s.sized.removeAll(keepingCapacity: true); return nil }
+                return s.preferred[key]
+            }) { return hit }
+            let built = buildPreferred(style, compatibleWith: traits)
+            fontCache.withLock { s in
+                if s.generation != gen { s.generation = gen; s.preferred.removeAll(keepingCapacity: true); s.sized.removeAll(keepingCapacity: true) }
+                if s.preferred.count > 128 { s.preferred.removeAll(keepingCapacity: true) }
+                s.preferred[key] = built
+            }
+            return built
+        }
+        return buildPreferred(style, compatibleWith: traits)
+    }
+
+    private static func buildPreferred(_ style: UIFont.TextStyle, compatibleWith traits: UITraitCollection?) -> UIFont {
         let state = ThemeTable.current.state
         guard state.desktopLook else {
             let font = UIFont.preferredFont(forTextStyle: legibleStyle(style), compatibleWith: traits)
@@ -120,55 +183,67 @@ nonisolated enum HQFont {
 
     /// `UIFont.systemFont(ofSize:weight:)` when the look is off; × UI Scale in the skin's typeface when it is on.
     static func system(ofSize size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
-        let state = ThemeTable.current.state
-        let size = MacTypeSteps.whole(size * CGFloat(state.scale))
-        guard state.desktopLook else {
-            if state.skin.usesMonospacedUI { return UIFont.monospacedSystemFont(ofSize: size, weight: weight) }
-            return UIFont.systemFont(ofSize: size, weight: weight)
+        cachedSized(kind: 0, size: size, weight: weight) {
+            let state = ThemeTable.current.state
+            let size = MacTypeSteps.whole(size * CGFloat(state.scale))
+            guard state.desktopLook else {
+                if state.skin.usesMonospacedUI { return UIFont.monospacedSystemFont(ofSize: size, weight: weight) }
+                return UIFont.systemFont(ofSize: size, weight: weight)
+            }
+            let capped = weight.rawValue > UIFont.Weight.semibold.rawValue ? UIFont.Weight.semibold : weight
+            return face(size: size, weight: capped, family: state.skin.sansFamily)
         }
-        let capped = weight.rawValue > UIFont.Weight.semibold.rawValue ? UIFont.Weight.semibold : weight
-        return face(size: size, weight: capped, family: state.skin.sansFamily)
     }
 
     /// Code stays the system monospace in every skin (§3.4 DECISION); it follows UI Scale.
     static func mono(ofSize size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
-        UIFont.monospacedSystemFont(ofSize: MacTypeSteps.whole(size * scale), weight: weight)
+        cachedSized(kind: 1, size: size, weight: weight) {
+            UIFont.monospacedSystemFont(ofSize: MacTypeSteps.whole(size * scale), weight: weight)
+        }
     }
 
     static func monoDigit(ofSize size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
-        let state = ThemeTable.current.state
-        let size = MacTypeSteps.whole(size * CGFloat(state.scale))
-        guard (state.desktopLook && state.skin.sansFamily != nil) || state.skin.usesMonospacedUI else {
-            return UIFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
+        cachedSized(kind: 2, size: size, weight: weight) {
+            let state = ThemeTable.current.state
+            let size = MacTypeSteps.whole(size * CGFloat(state.scale))
+            guard (state.desktopLook && state.skin.sansFamily != nil) || state.skin.usesMonospacedUI else {
+                return UIFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
+            }
+            return face(size: size, weight: weight, family: state.skin.sansFamily)
         }
-        return face(size: size, weight: weight, family: state.skin.sansFamily)
     }
 
     // Sizes read back from a font this file already made (`HQFont.preferred(...).pointSize` and anything derived
     // from it) carry Dynamic Type and UI Scale already: these three apply the skin's typeface and nothing else.
     // `system` / `mono` / `monoDigit` are for literal sizes only.
     static func face(ofSize size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
-        let state = ThemeTable.current.state
-        let size = MacTypeSteps.whole(size)
-        guard state.desktopLook else {
-            if state.skin.usesMonospacedUI { return UIFont.monospacedSystemFont(ofSize: size, weight: weight) }
-            return UIFont.systemFont(ofSize: size, weight: weight)
+        cachedSized(kind: 3, size: size, weight: weight) {
+            let state = ThemeTable.current.state
+            let size = MacTypeSteps.whole(size)
+            guard state.desktopLook else {
+                if state.skin.usesMonospacedUI { return UIFont.monospacedSystemFont(ofSize: size, weight: weight) }
+                return UIFont.systemFont(ofSize: size, weight: weight)
+            }
+            let capped = weight.rawValue > UIFont.Weight.semibold.rawValue ? UIFont.Weight.semibold : weight
+            return face(size: size, weight: capped, family: state.skin.sansFamily)
         }
-        let capped = weight.rawValue > UIFont.Weight.semibold.rawValue ? UIFont.Weight.semibold : weight
-        return face(size: size, weight: capped, family: state.skin.sansFamily)
     }
 
     static func monoFace(ofSize size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
-        UIFont.monospacedSystemFont(ofSize: MacTypeSteps.whole(size), weight: weight)
+        cachedSized(kind: 4, size: size, weight: weight) {
+            UIFont.monospacedSystemFont(ofSize: MacTypeSteps.whole(size), weight: weight)
+        }
     }
 
     static func monoDigitFace(ofSize size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
-        let state = ThemeTable.current.state
-        let size = MacTypeSteps.whole(size)
-        guard (state.desktopLook && state.skin.sansFamily != nil) || state.skin.usesMonospacedUI else {
-            return UIFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
+        cachedSized(kind: 5, size: size, weight: weight) {
+            let state = ThemeTable.current.state
+            let size = MacTypeSteps.whole(size)
+            guard (state.desktopLook && state.skin.sansFamily != nil) || state.skin.usesMonospacedUI else {
+                return UIFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
+            }
+            return face(size: size, weight: weight, family: state.skin.sansFamily)
         }
-        return face(size: size, weight: weight, family: state.skin.sansFamily)
     }
 
     /// A length that follows UI Scale (faces, icons, the roster's row height). Gutters, hairlines and radii do not.

@@ -71,7 +71,7 @@ final class PushedPageTitles: NSObject, UINavigationControllerDelegate {
         AppLog.note("screen", "show \(String(describing: type(of: viewController))) (depth \(navigationController.viewControllers.count))")
         FrameMeter.shared.navigation(navigationController, to: viewController, animated: animated, chat: viewController is ChatViewController)   // [diagnostics]
         // [desktoplook] The docked tab bar leaves under a page that hides the bottom bar (a chat), as the system bar does.
-        if DesktopTabBar.wanted != nil { MainTabController.current?.desktopTabBar.navigationWillShow(viewController, in: navigationController, animated: animated) }
+        if let wanted = DesktopTabBar.wanted, wanted != .sidebar { MainTabController.current?.desktopTabBar.navigationWillShow(viewController, in: navigationController, animated: animated) }
         HeldSwipeTabBar.willShow(viewController, in: navigationController)   // the tab bar waits for the finger to let go
         PoppedPageRelease.watch(navigationController, animated: animated)   // [perf] build 300
         #if targetEnvironment(macCatalyst)
@@ -99,7 +99,7 @@ final class PushedPageTitles: NSObject, UINavigationControllerDelegate {
         if animated { noteLaunchScreenSoon() } else { MainTabController.current?.noteLaunchScreen() }
         ListTrail.page(viewController)   // [diagnostics] Mac 479: a loop crash names a SwiftUI list by address only
         // [desktoplook] The docked tab bar matches the stack that landed (a slide that went astray can't leave it drawn).
-        if DesktopTabBar.wanted != nil { MainTabController.current?.desktopTabBar.navigationDidShow(in: navigationController) }
+        if let wanted = DesktopTabBar.wanted, wanted != .sidebar { MainTabController.current?.desktopTabBar.navigationDidShow(in: navigationController) }
         PointerEffects.install(in: viewController)   // [m9/ipad] rows and round buttons answer a trackpad's pointer
         #if targetEnvironment(macCatalyst)
         MacWindow.pageBar(viewController)            // [mac] rows don't show through the page's title

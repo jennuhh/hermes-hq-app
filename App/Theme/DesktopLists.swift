@@ -14,6 +14,9 @@ import UIKit
     private let stroke = CAShapeLayer()
     private var watches: [NSKeyValueObservation] = []
     private var scheduled = false
+    private var lastStrokeBoxes: [CGRect] = []
+    private var lastStrokeContentSize: CGSize = .zero
+    private var lastStrokeColor: CGColor?
     /// SwiftUI's cells: their rows are drawn by SwiftUI, only their background is ours to clear.
     private let foreign: Bool
     /// Which sections are boxed (a page mixing a chip strip with grouped rows boxes only the rows).
@@ -34,7 +37,7 @@ import UIKit
         list.layer.addSublayer(stroke)
         watches = [
             list.observe(\.contentSize, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.schedule() } },
-            list.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.update() } },
+            list.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.schedule() } },
             list.observe(\.bounds, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.schedule() } },
         ]
         update()
@@ -89,9 +92,11 @@ import UIKit
         }
         #endif
         let visible = list.bounds.insetBy(dx: 0, dy: -400)
-        let path = UIBezierPath()
+        var strokeBoxes: [CGRect] = []
         let layout = list.collectionViewLayout
-        for section in 0..<list.numberOfSections {
+        let sectionCount = list.numberOfSections
+        strokeBoxes.reserveCapacity(sectionCount)
+        for section in 0..<sectionCount {
             let count = list.numberOfItems(inSection: section)
             guard count > 0, boxes(section),
                   let first = layout.layoutAttributesForItem(at: IndexPath(item: 0, section: section)),
@@ -100,11 +105,24 @@ import UIKit
             guard box.intersects(visible), box.height > 1 else { continue }
             if Self.isBare(section: section, in: list, count: count) { continue }
             box = box.insetBy(dx: 0.5, dy: 0.5)
-            path.append(UIBezierPath(roundedRect: box, cornerRadius: DesktopRows.radius))
+            strokeBoxes.append(box)
         }
-        stroke.frame = CGRect(origin: .zero, size: list.contentSize)
-        stroke.path = path.cgPath
-        stroke.strokeColor = ChatPalette.strokeSecondary.resolvedColor(with: list.traitCollection).cgColor
+        let contentSize = list.contentSize
+        let color = ChatPalette.strokeSecondary.resolvedColor(with: list.traitCollection).cgColor
+        if strokeBoxes != lastStrokeBoxes || contentSize != lastStrokeContentSize {
+            lastStrokeBoxes = strokeBoxes
+            lastStrokeContentSize = contentSize
+            let path = UIBezierPath()
+            for box in strokeBoxes {
+                path.append(UIBezierPath(roundedRect: box, cornerRadius: DesktopRows.radius))
+            }
+            stroke.frame = CGRect(origin: .zero, size: contentSize)
+            stroke.path = path.cgPath
+        }
+        if lastStrokeColor != color {
+            lastStrokeColor = color
+            stroke.strokeColor = color
+        }
         #if DEBUG
         // [press-corners] UI tests (`-HQDebugDesktopPress YES`): each boxed section's first and last row drawn pressed,
         // so a screenshot shows the press box against the outline's corners.
@@ -371,6 +389,9 @@ struct DesktopBareRowMarker: UIViewRepresentable {
     private let stroke = CAShapeLayer()
     private var watches: [NSKeyValueObservation] = []
     private var scheduled = false
+    private var lastStrokeBoxes: [CGRect] = []
+    private var lastStrokeContentSize: CGSize = .zero
+    private var lastStrokeColor: CGColor?
     private static let key = malloc(1)!
     private static let cellKey = malloc(1)!
 
@@ -457,18 +478,33 @@ struct DesktopBareRowMarker: UIViewRepresentable {
             return
         }
         let visible = table.bounds.insetBy(dx: 0, dy: -400)
-        let path = UIBezierPath()
-        for section in 0..<table.numberOfSections {
+        var strokeBoxes: [CGRect] = []
+        let sectionCount = table.numberOfSections
+        strokeBoxes.reserveCapacity(sectionCount)
+        for section in 0..<sectionCount {
             let count = table.numberOfRows(inSection: section)
             guard count > 0, !bareSection(section) else { continue }
             let box = table.rectForRow(at: IndexPath(row: 0, section: section))
                 .union(table.rectForRow(at: IndexPath(row: count - 1, section: section)))
             guard box.intersects(visible), box.height > 1 else { continue }
-            path.append(UIBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerRadius: DesktopRows.radius))
+            strokeBoxes.append(box.insetBy(dx: 0.5, dy: 0.5))
         }
-        stroke.frame = CGRect(origin: .zero, size: table.contentSize)
-        stroke.path = path.cgPath
-        stroke.strokeColor = ChatPalette.strokeSecondary.resolvedColor(with: table.traitCollection).cgColor
+        let contentSize = table.contentSize
+        let color = ChatPalette.strokeSecondary.resolvedColor(with: table.traitCollection).cgColor
+        if strokeBoxes != lastStrokeBoxes || contentSize != lastStrokeContentSize {
+            lastStrokeBoxes = strokeBoxes
+            lastStrokeContentSize = contentSize
+            let path = UIBezierPath()
+            for box in strokeBoxes {
+                path.append(UIBezierPath(roundedRect: box, cornerRadius: DesktopRows.radius))
+            }
+            stroke.frame = CGRect(origin: .zero, size: contentSize)
+            stroke.path = path.cgPath
+        }
+        if lastStrokeColor != color {
+            lastStrokeColor = color
+            stroke.strokeColor = color
+        }
     }
 
     /// A row's card: none in the look (the inset box when pressed), its own background again with the look off.
@@ -484,8 +520,12 @@ struct DesktopBareRowMarker: UIViewRepresentable {
                     cell.backgroundConfiguration = own?.updated(for: state)
                 }
             }
+            cell.setNeedsUpdateConfiguration()
+            return
         }
-        if marked || desktop { cell.setNeedsUpdateConfiguration() }
+        if !desktop, marked {
+            cell.setNeedsUpdateConfiguration()
+        }
     }
 }
 

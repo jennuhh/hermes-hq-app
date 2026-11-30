@@ -49,9 +49,13 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         #else
         super.setViewControllers(viewControllers == nil ? nil : shown, animated: animated)
         #endif
-        if isViewLoaded { desktopTabBar.sync() }       // [desktoplook] the tabs changed (Kanban / Artifacts, a switch)
         #if targetEnvironment(macCatalyst)
-        if split?.isViewLoaded == true { split?.macSidebar.rebuild() }   // [mac]
+        if isViewLoaded {
+            if !isTabBarHidden { setTabBarHidden(true, animated: false) }
+            if split?.isViewLoaded == true { split?.macSidebar.rebuild() }   // [mac]
+        }
+        #else
+        if isViewLoaded { desktopTabBar.sync() }       // [desktoplook] the tabs changed (Kanban / Artifacts, a switch)
         #endif
     }
 
@@ -481,7 +485,9 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         PresenceHooks.askTabShown?(showsAskTab)   // [presence] UX study #135
         pages?.noteSelected(selectedViewController?.tabBarItem.tag)     // [m2/pages] tab restore + a deferred Kanban/Artifacts swap
         noteLaunchScreen()                   // [restore]
-        if isViewLoaded, DesktopTabBar.wanted != nil { desktopTabBar.selectionChanged() }   // [desktoplook] [mac]
+        #if !targetEnvironment(macCatalyst)
+        if isViewLoaded, DesktopTabBar.wanted != nil { desktopTabBar.selectionChanged() }   // [desktoplook]
+        #endif
         if split != nil { paneSelectionChanged() }   // [m9/ipad] the list now on show marks the open chat's row
         #if targetEnvironment(macCatalyst)
         if split?.isViewLoaded == true {   // [mac]
@@ -524,7 +530,11 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitAccessibilityContrast.self]) { (self: MainTabController, _) in
             self.applyTabBarAppearance()
         }
-        desktopTabBar.sync()                 // [desktoplook] shows only with the look on (or on the Mac); follows Theme.didChange itself
+        #if targetEnvironment(macCatalyst)
+        if !isTabBarHidden { setTabBarHidden(true, animated: false) }
+        #else
+        desktopTabBar.sync()                 // [desktoplook] shows only with the look on; follows Theme.didChange itself
+        #endif
         // Both lists listen from the start, so the tab badges are right before Sessions is first opened.
         botsViewController.loadViewIfNeeded()
         sessionsViewController.loadViewIfNeeded()
@@ -766,12 +776,27 @@ enum TabIcons {
     /// Each `barSymbol` → the outline the app's own bars draw.
     private static let outlines = NSMapTable<UIImage, UIImage>(keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
 
+    private struct GlyphCacheKey: Hashable {
+        var isBot: Bool
+        var pointSize: CGFloat
+        var line: CGFloat
+    }
+    private static var glyphCache: [GlyphCacheKey: UIImage] = [:]
+
     static func bot(pointSize: CGFloat, line: CGFloat = 0.085) -> UIImage {
-        Glyph(shape: .bot, pointSize: pointSize, line: line, solid: false).made()
+        let key = GlyphCacheKey(isBot: true, pointSize: pointSize, line: line)
+        if let cached = glyphCache[key] { return cached }
+        let made = Glyph(shape: .bot, pointSize: pointSize, line: line, solid: false).made()
+        glyphCache[key] = made
+        return made
     }
 
     static func kanban(pointSize: CGFloat, line: CGFloat = 0.085) -> UIImage {
-        Glyph(shape: .kanban, pointSize: pointSize, line: line, solid: false).made()
+        let key = GlyphCacheKey(isBot: false, pointSize: pointSize, line: line)
+        if let cached = glyphCache[key] { return cached }
+        let made = Glyph(shape: .kanban, pointSize: pointSize, line: line, solid: false).made()
+        glyphCache[key] = made
+        return made
     }
 
     /// The Jobs tab while jobs run (owner 2026-10-30: a spinner, not a dot): `calendar.badge.clock` with its clock cut
@@ -860,10 +885,14 @@ enum TabIcons {
         return spinner
     }
 
-    /// The running icon as one animated image (120 frames, one turn a second; one still frame with Reduce Motion).
+    /// The running icon as one animated image (120 frames, one turn a second; one still frame with Reduce Motion or on Mac, where `TabIconView` rotates its ring on the GPU).
     static func jobsRunning(pointSize: CGFloat, weight: UIImage.SymbolWeight = .regular, systemBar: Bool = false) -> UIImage {
         let spinner = jobsSpinner(pointSize: pointSize, weight: weight, systemBar: systemBar)
+        #if targetEnvironment(macCatalyst)
+        let count = 1
+        #else
         let count = HQMotion.reduced ? 1 : 120
+        #endif
         let frames = (0..<count).map { step in
             UIGraphicsImageRenderer(size: spinner.still.size).image { context in
                 spinner.still.draw(at: .zero)

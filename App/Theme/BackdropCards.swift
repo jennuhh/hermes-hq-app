@@ -452,6 +452,8 @@ class BackdropCardView: UICollectionReusableView {
     private var switchWatches: [NSObjectProtocol] = []
     /// Soft cards are drawn just now (the rows are clear on them).
     private(set) var active = false
+    /// Count of currently active `BackdropPlates` instances; lets `softRows(for:)` early-return in O(1) when off.
+    private static var activeCount = 0
     /// Supplementary kinds that are not a section's title or note (More's links under its last group).
     private let loose: Set<String>
     private static let key = malloc(1)!
@@ -475,7 +477,14 @@ class BackdropCardView: UICollectionReusableView {
             list.observe(\.contentSize, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.schedule() } },
             // Never measured in the middle of the list's own work (a table asked for its rows while its page was still
             // loading dequeued cells it had not registered yet): each change is drawn on the next turn of the run loop.
-            list.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.scrolled(); self?.restEdge(); self?.coverBar(); self?.schedule() } },
+            list.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    guard self.active || self.heldEdge || self.lifted != 0 || self.edgeHold.gaveUp
+                            || (Backdrop.app.cards && !Theme.isDesktop && self.shows()) else { return }
+                    self.scrolled(); self.restEdge(); self.coverBar(); self.schedule()
+                }
+            },
             list.observe(\.bounds, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.schedule() } },
         ]
         // SwiftUI shows a list's edge again on each of its updates: an edge held for rest stays held.
@@ -491,7 +500,10 @@ class BackdropCardView: UICollectionReusableView {
         }
     }
 
-    isolated deinit { switchWatches.forEach(NotificationCenter.default.removeObserver) }
+    isolated deinit {
+        if active { Self.activeCount = max(0, Self.activeCount - 1) }
+        switchWatches.forEach(NotificationCenter.default.removeObserver)
+    }
 
     /// Attaches (once) to a table or a SwiftUI list; again later only redraws.
     /// `ink`: [backdrop-ink] the mode whose colours read on the picture behind the list (its page's `pageInk`).
@@ -533,6 +545,7 @@ class BackdropCardView: UICollectionReusableView {
 
     /// Whether `row` (a list or table cell) stands on a soft card just now, so it draws no card of its own.
     static func softRows(for row: UIView) -> Bool {
+        guard activeCount > 0 else { return false }
         var view = row.superview
         for _ in 0..<3 {
             guard let current = view else { return false }
@@ -561,6 +574,7 @@ class BackdropCardView: UICollectionReusableView {
         let on = shows() && Backdrop.app.cards && !Theme.isDesktop
         if on != active {
             active = on
+            Self.activeCount = max(0, Self.activeCount + (on ? 1 : -1))
             // The rows take iOS's card back, or give it up.
             if let table = list as? UITableView {
                 table.visibleCells.forEach { $0.setNeedsUpdateConfiguration() }

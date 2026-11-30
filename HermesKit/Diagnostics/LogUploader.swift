@@ -105,6 +105,7 @@ nonisolated final class LogUploader: @unchecked Sendable {
         } else {
             queue.async { [self] in
                 files.lock(); defer { files.unlock() }
+                closeOpenOutbox()
                 let (busy, onItsWay) = lock.withLock { (inFlight, sending) }
                 // Every account's outbox (and every batch not on its way).
                 let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
@@ -212,18 +213,59 @@ nonisolated final class LogUploader: @unchecked Sendable {
         queue.async { [self] in append([line]) }
     }
 
+    /// Cached open FileHandle + byte size for `openOutboxURL` (accessed only under `files` lock).
+    private var openOutboxURL: URL?
+    private var openOutboxHandle: FileHandle?
+    private var openOutboxSize: Int = 0
+
+    /// Under `files`.
+    private func closeOpenOutbox() {
+        try? openOutboxHandle?.close()
+        openOutboxHandle = nil
+        openOutboxURL = nil
+        openOutboxSize = 0
+    }
+
     private func append(_ lines: [String]) {
         files.lock(); defer { files.unlock() }
         let outbox = lock.withLock { self.outbox }   // the owner only changes under `files`
-        let size = (try? outbox.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        if openOutboxURL != outbox {
+            closeOpenOutbox()
+        }
+        let size: Int
+        if openOutboxHandle != nil {
+            size = openOutboxSize
+        } else {
+            size = (try? outbox.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        }
         guard size < Self.maxOutboxBytes else { lock.withLock { lostLines = true }; return }
         let data = Data(lines.map { $0 + "\n" }.joined().utf8)
+        if let handle = openOutboxHandle {
+            do {
+                try handle.write(contentsOf: data)
+                openOutboxSize += data.count
+                return
+            } catch {
+                closeOpenOutbox()
+            }
+        }
         if let handle = try? FileHandle(forWritingTo: outbox) {
-            _ = try? handle.seekToEnd()
-            try? handle.write(contentsOf: data)
-            try? handle.close()
+            let end = (try? handle.seekToEnd()) ?? UInt64(size)
+            if (try? handle.write(contentsOf: data)) != nil {
+                openOutboxURL = outbox
+                openOutboxHandle = handle
+                openOutboxSize = Int(end) + data.count
+            } else {
+                try? handle.close()
+            }
         } else {
             try? data.write(to: outbox)
+            if let handle = try? FileHandle(forWritingTo: outbox) {
+                let end = (try? handle.seekToEnd()) ?? UInt64(data.count)
+                openOutboxURL = outbox
+                openOutboxHandle = handle
+                openOutboxSize = Int(end)
+            }
         }
     }
 
@@ -386,6 +428,7 @@ nonisolated final class LogUploader: @unchecked Sendable {
     private func use(owner next: String) {
         let owner = lock.withLock { self.owner }
         guard next != owner else { return }
+        closeOpenOutbox()
         let fm = FileManager.default
         if owner.isEmpty {
             // Lines from before outboxes were per account go with the first account named.
@@ -410,6 +453,7 @@ nonisolated final class LogUploader: @unchecked Sendable {
         let key = Self.ownerKey(account)
         queue.async { [self] in
             files.lock(); defer { files.unlock() }
+            if openOutboxURL == outbox(key) { closeOpenOutbox() }
             let onItsWay = lock.withLock { inFlight && key == owner }
             try? FileManager.default.removeItem(at: outbox(key))
             if !onItsWay { try? FileManager.default.removeItem(at: sending(key)) }
@@ -448,6 +492,7 @@ nonisolated final class LogUploader: @unchecked Sendable {
             lock.unlock()
             if !FileManager.default.fileExists(atPath: batch.path) {
                 guard FileManager.default.fileExists(atPath: outbox.path) else { files.unlock(); done?(); return }
+                closeOpenOutbox()
                 try? FileManager.default.moveItem(at: outbox, to: batch)
             }
             let lost = lock.withLock {

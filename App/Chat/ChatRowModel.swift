@@ -39,11 +39,12 @@ struct ChatRowModel {
         // first message, so a build of its later messages alone made no rows at all. The owner's phone, 2026-11-11: a
         // bot's chat ending in a long run of bot-to-bot updates went blank ("No messages yet") each time older
         // messages loaded, until the background fill reached the group's first message.
+        let sharedRows = UpdateGroups.Rows(input)
         if lo > 0, lo < messages.count {
             lo = min(lo, VoiceChatRecord.reach(from: lo, floor: 0, in: messages))
-            lo = min(lo, UpdateGroups.widen(lo...lo, input: input).lowerBound)
+            lo = min(lo, UpdateGroups.widen(lo...lo, input: input, rows: sharedRows).lowerBound)
         }
-        allRows = ChatRowBuilder.build(input, range: lo..<messages.count).reversed()
+        allRows = ChatRowBuilder.build(input, range: lo..<messages.count, rows: sharedRows).reversed()
         builtFrom = lo
         generation += 1
         measuredHidden = 0
@@ -80,8 +81,9 @@ struct ChatRowModel {
         // Never past the end: when the messages shrank without a reset, `builtFrom` (counted in the old array) can lie
         // beyond it (the screen resets the model then; this keeps a late caller from trapping on the range).
         var lo = min(messages.count, max(builtFrom, min(lo, messages.count)))
+        let sharedRows = UpdateGroups.Rows(input)
         if lo < messages.count {
-            let helperStart = HelperStatusRows.Plan(input).widen(lo...lo).lowerBound
+            let helperStart = sharedRows.helpers.widen(lo...lo).lowerBound
             if helperStart < builtFrom {
                 // A new batch can extend an older request into the built tail. Its single line belongs to the
                 // first batch, which must be built before suppressing the new batch and its shelf entry.
@@ -91,12 +93,12 @@ struct ChatRowModel {
             }
         }
         // [updates] From the start of an update group the region reaches into: its line counts what follows.
-        if lo < messages.count { lo = max(builtFrom, UpdateGroups.widen(lo...lo, input: input).lowerBound) }
+        if lo < messages.count { lo = max(builtFrom, UpdateGroups.widen(lo...lo, input: input, rows: sharedRows).lowerBound) }
         // [page-fold] Back to the first card of any page these messages hand over: it folds ("Updated below") once a
         // later message hands the page over again.
         if lo < messages.count {
             let reach = PageOrder.reach(from: lo, floor: builtFrom, in: messages)
-            if reach < lo { lo = max(builtFrom, UpdateGroups.widen(reach...reach, input: input).lowerBound) }
+            if reach < lo { lo = max(builtFrom, UpdateGroups.widen(reach...reach, input: input, rows: sharedRows).lowerBound) }
         }
         // [calm-chat] Back to earlier drafts, asks, settled clarifies, task cards, and live-voice turns folded by a Voice Chat card.
         if lo < messages.count {
@@ -105,16 +107,16 @@ struct ChatRowModel {
                             min(min(ClarifyLate.reach(from: lo, floor: builtFrom, in: messages),
                                     ActivityRows.tasksAddedReach(from: lo, floor: builtFrom, in: messages)),
                                 VoiceChatRecord.reach(from: lo, floor: builtFrom, in: messages)))
-            if reach < lo { lo = max(builtFrom, UpdateGroups.widen(reach...reach, input: input).lowerBound) }
+            if reach < lo { lo = max(builtFrom, UpdateGroups.widen(reach...reach, input: input, rows: sharedRows).lowerBound) }
         }
         // [chat-refine] A reply's time reads up to minuteReach later messages: rebuild that many earlier ones when
         // any of them changes, not just those in the newest minute. Missing timestamps and edits in an older minute
         // must agree with a full build too. The bounded eight-message reach keeps this cheap.
         if input.fewerTimes, lo < messages.count {
             let back = max(builtFrom, lo - ChatRowBuilder.minuteReach)
-            lo = max(builtFrom, UpdateGroups.widen(back...back, input: input).lowerBound)
+            lo = max(builtFrom, UpdateGroups.widen(back...back, input: input, rows: sharedRows).lowerBound)
         }
-        let fresh = ChatRowBuilder.build(input, range: lo..<messages.count)
+        let fresh = ChatRowBuilder.build(input, range: lo..<messages.count, rows: sharedRows)
         var ids = Set(messages[lo...].map(\.id))
         ids.insert("waiting")
         ids.insert(PromptRows.tailMessageId)   // [questions] the approval card / question note after the newest message
@@ -146,16 +148,17 @@ struct ChatRowModel {
         var lo = max(builtFrom, range.lowerBound), hi = min(messages.count - 1, range.upperBound)
         guard lo <= hi else { return }
         // [updates] The whole of any update group the range touches (opening a group's line redraws its members).
-        let wide = UpdateGroups.widen(lo...hi, input: input)
+        let sharedRows = UpdateGroups.Rows(input)
+        let wide = UpdateGroups.widen(lo...hi, input: input, rows: sharedRows)
         lo = max(builtFrom, wide.lowerBound)
         hi = min(messages.count - 1, wide.upperBound)
         if hi == messages.count - 1 { rebuildNewest(input, fromMessage: lo); return }
         // [chat-refine] An edit can change whether an earlier reply's time is redundant, just as an arriving reply can.
         if input.fewerTimes {
             let back = max(builtFrom, lo - ChatRowBuilder.minuteReach)
-            lo = max(builtFrom, UpdateGroups.widen(back...back, input: input).lowerBound)
+            lo = max(builtFrom, UpdateGroups.widen(back...back, input: input, rows: sharedRows).lowerBound)
         }
-        let fresh = Array(ChatRowBuilder.build(input, range: lo..<(hi + 1)).reversed())
+        let fresh = Array(ChatRowBuilder.build(input, range: lo..<(hi + 1), rows: sharedRows).reversed())
         let ids = Set(messages[lo...hi].map(\.id))
         guard let start = allRows.firstIndex(where: { ids.contains($0.messageId) }) else { return }
         var end = start
@@ -181,7 +184,8 @@ struct ChatRowModel {
         let messages = input.messages
         guard count > 0, !messages.isEmpty else { return }
         generation += 1
-        let helpers = HelperStatusRows.Plan(input)
+        let sharedRows = UpdateGroups.Rows(input)
+        let helpers = sharedRows.helpers
         if builtFrom > 0 {
             builtFrom += count
             // An older page can reveal the user request owning helper batches already drawn at the tail. Rebuild
@@ -190,7 +194,7 @@ struct ChatRowModel {
             if let anchor = affected.map(\.anchor).min() {
                 let shown = shownCount
                 builtFrom = anchor
-                allRows = ChatRowBuilder.build(input, range: anchor..<messages.count).reversed()
+                allRows = ChatRowBuilder.build(input, range: anchor..<messages.count, rows: sharedRows).reversed()
                 hiddenOlder = max(0, allRows.count - shown)
                 measuredHidden = 0
             } else if helpers.groups.contains(where: { $0.anchor >= builtFrom }) {
@@ -208,11 +212,10 @@ struct ChatRowModel {
         // but are drawn by the line's message, so rebuilt alone the later ones' rows would show twice.
         // The old first message drawing nothing (a bot's silent note), the first one that draws is the one whose gap
         // changes.
-        let rows = UpdateGroups.Rows(input)
         var first = boundary
-        while first < messages.count - 1, first - boundary < UpdateGroups.reach, rows.at(first).isEmpty { first += 1 }
-        let hi = min(messages.count - 1, max(first, UpdateGroups.widen(first...first, input: input, pagedIn: true).upperBound))
-        let fresh = ChatRowBuilder.build(input, range: boundary..<(hi + 1))
+        while first < messages.count - 1, first - boundary < UpdateGroups.reach, sharedRows.at(first).isEmpty { first += 1 }
+        let hi = min(messages.count - 1, max(first, UpdateGroups.widen(first...first, input: input, pagedIn: true, rows: sharedRows).upperBound))
+        let fresh = ChatRowBuilder.build(input, range: boundary..<(hi + 1), rows: sharedRows)
         var ids = Set(messages[boundary...hi].map(\.id))
         if hi == messages.count - 1 {
             ids.insert("waiting")

@@ -54,8 +54,7 @@ import UIKit
             let flags = (event.value(forKey: "modifierFlags") as? NSNumber)?.uintValue ?? 0
             let mainWin = KeyCommands.root?.view.window
             let pressed = event.value(forKey: "window") as? NSObject
-            let inMain = mainWin != nil && pressed?.responds(to: NSSelectorFromString("uiWindows")) == true
-                && (pressed?.value(forKey: "uiWindows") as? [UIWindow])?.contains(mainWin!) == true
+            let inMain = mainWin != nil && pressed != nil && pressed === MacGlassShell.nsWindow(for: mainWin!)
             if flags & (1 << 20) == 0, inMain {   // ⌘ shortcuts and other windows go on as they are
                 AppLog.note("keys", "typed while a search field takes the keyboard: held for it")
                 held = [event]
@@ -135,13 +134,15 @@ import UIKit
     /// The chat whose box takes the key: a chat on show in the main window, which has the keyboard, with nothing over
     /// it and nothing in it holding the keyboard (a field, the question card), and its box there to type in.
     private static func chatTakingKeys(for event: NSObject) -> ChatViewController? {
+        // O(1) fast path: when typing in any field (composer, search bar, prompt), exit before any AppKit KVC work.
+        if let first = ChatFirstResponder.current(), first.hqTypingInput != nil || first is QuestionDockView { return nil }
         guard let root = KeyCommands.root, let window = root.view.window, window.hqIsAppKitKey,
               KeyCommands.presented(root) == nil, !MacSettingsWindow.isKey, !MacFileWindow.isKey, !MacTasksWindow.isKey,
               let chat = root.chatOnShow, chat.viewIfLoaded?.window === window else { return nil }
         // (Sending may be off, offline or while the chat loads: the box stays editable then, so a draft can be typed.)
         // The press is the main window's own (not a menu's being tracked, nor a panel's or a sheet's window).
-        guard let pressed = event.value(forKey: "window") as? NSObject, pressed.responds(to: NSSelectorFromString("uiWindows")),
-              (pressed.value(forKey: "uiWindows") as? [UIWindow])?.contains(window) == true else { return nil }
+        guard let pressed = event.value(forKey: "window") as? NSObject,
+              pressed === MacGlassShell.nsWindow(for: window) else { return nil }
         if let first = window.hqFirstResponder, first.hqTypingInput != nil || first is QuestionDockView { return nil }
         if KeyCommands.questionCard(root) != nil { return nil }
         let box = chat.composer.textView

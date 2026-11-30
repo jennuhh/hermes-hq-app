@@ -1219,13 +1219,26 @@ extension SessionsHeaderModel {
     }
 
     /// A photo as a circle, as a face is drawn beside a name.
+    private static let circledCache = NSMapTable<UIImage, NSMutableDictionary>(keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
+
     static func circled(_ image: UIImage, side: CGFloat, scale: CGFloat) -> UIImage {
+        let sizeKey = "\(Int((side * 10).rounded()))x\(Int((scale * 10).rounded()))" as NSString
+        if let perImage = circledCache.object(forKey: image), let hit = perImage[sizeKey] as? UIImage {
+            return hit
+        }
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
-        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+        let rendered = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
             UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: side, height: side)).addClip()
             image.draw(in: CGRect(x: 0, y: 0, width: side, height: side))
         }
+        let perImage = circledCache.object(forKey: image) ?? {
+            let dict = NSMutableDictionary()
+            circledCache.setObject(dict, forKey: image)
+            return dict
+        }()
+        perImage[sizeKey] = rendered
+        return rendered
     }
 }
 

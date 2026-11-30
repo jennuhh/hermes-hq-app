@@ -1,3 +1,4 @@
+import os
 import SwiftMath
 import UIKit
 
@@ -66,16 +67,70 @@ nonisolated enum MathTypeset {
         return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private struct LineKey: Hashable, Sendable {
+        var latex: String
+        var size: CGFloat
+        var block: Bool
+    }
+    fileprivate final class LineBox: @unchecked Sendable {
+        let width: CGFloat
+        let ascent: CGFloat
+        let descent: CGFloat
+        private let lock = NSLock()
+        private let line: HQMathLine
+
+        init(_ line: HQMathLine) {
+            self.line = line
+            self.width = line.width
+            self.ascent = line.ascent
+            self.descent = line.descent
+        }
+
+        func draw(in context: CGContext, at origin: CGPoint, color: UIColor) {
+            lock.lock()
+            defer { lock.unlock() }
+            line.draw(in: context, at: origin, color: color)
+        }
+    }
+    private struct ImageKey: Hashable, Sendable {
+        var latex: String
+        var size: CGFloat
+        var block: Bool
+        var colorKey: String
+        var scale: CGFloat
+    }
+    private static let lineCache = OSAllocatedUnfairLock<[LineKey: LineBox]>(initialState: [:])
+    private static let imageCache = OSAllocatedUnfairLock<[ImageKey: UIImage]>(initialState: [:])
+
     /// What a formula measures set at `size`: nil when SwiftMath can't read it.
     static func measure(_ latex: String, size: CGFloat, block: Bool) -> (width: CGFloat, ascent: CGFloat, descent: CGFloat)? {
         guard let display = line(latex, size: size, block: block) else { return nil }
         return (display.width, display.ascent, display.descent)
     }
 
-    fileprivate static func line(_ latex: String, size: CGFloat, block: Bool) -> HQMathLine? {
+    fileprivate static func line(_ latex: String, size: CGFloat, block: Bool) -> LineBox? {
+        let key = LineKey(latex: latex, size: size, block: block)
+        if let cached = lineCache.withLock({ $0[key] }) { return cached }
         guard let line = HQMathLine(latex: latex, size: size, block: block),
               line.width > 0, line.width.isFinite, line.ascent.isFinite, line.descent.isFinite else { return nil }
-        return line
+        let box = LineBox(line)
+        lineCache.withLock { cache in
+            if cache.count >= 128 { cache.removeAll(keepingCapacity: true) }
+            cache[key] = box
+        }
+        return box
+    }
+
+    fileprivate static func cachedImage(latex: String, size: CGFloat, block: Bool, colorKey: String, scale: CGFloat) -> UIImage? {
+        imageCache.withLock { $0[ImageKey(latex: latex, size: size, block: block, colorKey: colorKey, scale: scale)] }
+    }
+
+    fileprivate static func storeImage(_ image: UIImage, latex: String, size: CGFloat, block: Bool, colorKey: String, scale: CGFloat) {
+        let key = ImageKey(latex: latex, size: size, block: block, colorKey: colorKey, scale: scale)
+        imageCache.withLock { cache in
+            if cache.count >= 128 { cache.removeAll(keepingCapacity: true) }
+            cache[key] = image
+        }
     }
 
     /// The formula as an attachment at the words' size: set smaller when it is taller than `maxHeight` or wider than
@@ -156,21 +211,35 @@ nonisolated final class MathAttachment: NSTextAttachment, @unchecked Sendable {
         ink.getRed(&r, green: &g, blue: &b, alpha: &a)
         let key = "\(Int(r * 255)).\(Int(g * 255)).\(Int(b * 255)).\(Int(a * 255))"
         lock.lock()
-        defer { lock.unlock() }
-        if let known = drawn[key] { return known }
+        if let known = drawn[key] {
+            lock.unlock()
+            return known
+        }
+        lock.unlock()
+        let scale = UITraitCollection.current.displayScale
+        if let shared = MathTypeset.cachedImage(latex: latex, size: size, block: block, colorKey: key, scale: scale) {
+            lock.lock()
+            if drawn.count > 4 { drawn.removeAll() }
+            drawn[key] = shared
+            lock.unlock()
+            return shared
+        }
         guard let display = MathTypeset.line(latex, size: size, block: block) else { return nil }
-        let size = bounds.size
+        let renderSize = bounds.size
         let floor = (descent + Self.pad).rounded(.up)
-        let image = UIGraphicsImageRenderer(size: size).image { context in
+        let image = UIGraphicsImageRenderer(size: renderSize).image { context in
             let cg = context.cgContext
             cg.saveGState()
-            cg.translateBy(x: 0, y: size.height)
+            cg.translateBy(x: 0, y: renderSize.height)
             cg.scaleBy(x: 1, y: -1)
             display.draw(in: cg, at: CGPoint(x: Self.pad, y: floor), color: ink)
             cg.restoreGState()
         }
+        MathTypeset.storeImage(image, latex: latex, size: size, block: block, colorKey: key, scale: scale)
+        lock.lock()
         if drawn.count > 4 { drawn.removeAll() }
         drawn[key] = image
+        lock.unlock()
         return image
     }
 }

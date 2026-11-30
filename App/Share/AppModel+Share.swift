@@ -68,7 +68,7 @@ extension AppModel {
         let gateway = signIn.store.accounts.count > 1 ? settingsHub.currentTitle : nil
         ShareRosterWriter.shared.schedule(bots: bots, account: account.id, gateway: gateway)
         // [ask-bot] The Ask Bot shortcut's bots and Bot Chats, in both identities (it runs in the app, not the extension).
-        if let stored = AccountVault.app.peek(), stored.hasSession, stored.gatewayAccount?.id == account.id {
+        if let stored = signIn.store.stored(account), stored.hasSession {
             AskRoster.save(AskRoster.make(bots: bots, stored: stored, limit: Int(AttachmentStaging.maxItemBytes)))
         }
     }

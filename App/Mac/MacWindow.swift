@@ -42,6 +42,8 @@ nonisolated(unsafe) private var pageBarWatchKey: UInt8 = 0
     private static var asks = 0
     private static var keeps = false
     private static var restoreGen = 0
+    private static var frameSaveWork: DispatchWorkItem?
+    private static var pendingFrame: CGRect?
     /// A tour sizes the window itself, and its sizes are nobody's choice.
     private static var touring: Bool { ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("-HQDebugMacShots") } }
 
@@ -88,7 +90,17 @@ nonisolated(unsafe) private var pageBarWatchKey: UInt8 = 0
             return
         }
         guard keeps, !scene.isFullScreen, !frame.isEmpty else { return }
-        UserDefaults.standard.set(WindowFit.encode(frame), forKey: frameKey)
+        pendingFrame = frame
+        frameSaveWork?.cancel()
+        let work = DispatchWorkItem {
+            MainActor.assumeIsolated {
+                guard let latest = pendingFrame else { return }
+                pendingFrame = nil
+                UserDefaults.standard.set(WindowFit.encode(latest), forKey: frameKey)
+            }
+        }
+        frameSaveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
 
     /// [macpass] 2026-11-14: the app's windows are never tabs, but AppKit's automatic tabbing put Show Tab Bar and
@@ -459,7 +471,9 @@ final class MacPaneDivider: UIView {
     }
 
     @objc private func hovered(_ g: UIHoverGestureRecognizer) {
-        hovering = g.state == .began || g.state == .changed
+        let next = g.state == .began || g.state == .changed
+        guard next != hovering else { return }
+        hovering = next
         MacWindow.cursor(hovering || dragging ? "resizeLeftRightCursor" : "arrowCursor")
     }
 }

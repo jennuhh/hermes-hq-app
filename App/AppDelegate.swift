@@ -37,7 +37,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         #endif
         CrashCapture.install()                         // Documents/Logs: the app log and crash records (DiagnosticLog.swift)
         #if targetEnvironment(macCatalyst)
-        MacUpdater.start()                                // [mac] the website's download updates itself (logged: after the log)
+        // [perf] Defer Sparkle framework dlopen + SPUUpdater setup past the first frame.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { MacUpdater.start() }
         MacTrail.install()                                // [mac] sleep and wake in the log
         MacSheetEdges.install()                           // [macpass-popups] every sheet's page 20 px in from its edges
         MacEmptyMeasure.install()                         // [Mac AAA 2026-11-17] every empty state wraps at one measure
@@ -110,6 +111,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     /// ends. What waits to be sent goes with the next launch.
     func applicationWillTerminate(_ application: UIApplication) {
         AppLog.note("app", "quit")
+        RosterDiskWriter.shared.flush()
         DiagnosticLog.shared.flush()
     }
 

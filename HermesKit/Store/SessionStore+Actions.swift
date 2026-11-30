@@ -307,11 +307,16 @@ extension SessionStore {
                      URLQueryItem(name: "min_messages", value: "0"), URLQueryItem(name: "archived", value: "only"),
                      URLQueryItem(name: "order", value: "recent"), URLQueryItem(name: "profile", value: "all")]
         do {
-            let data = try await client.rest("GET", Self.legacyPath, query: query, body: nil)
-            let json = try JSONValue.parse(data)
+            let client = self.client
+            let path = Self.legacyPath
+            let rows = try await Task.detached(priority: .utility) {
+                let data = try await client.rest("GET", path, query: query, body: nil)
+                let json = try JSONValue.parseFast(data)
+                return (json["sessions"]?.array ?? []).compactMap(SidebarSessionRow.init(json:))
+            }.value
             let earlier = Dictionary((archivedRows + recents + cron + messaging).map { (Self.writeKey(id: $0.id, profile: $0.profile), $0) },
                                      uniquingKeysWith: { first, _ in first })
-            archivedRows = (json["sessions"]?.array ?? []).compactMap(SidebarSessionRow.init(json:))
+            archivedRows = rows
             // [read-sync] Owner 2026-11-19: a chat read and then archived on another device reaches this one only here
             // (the list's pages leave archived chats out), so this read takes the gateway's read marks as a list page
             // does. Without it the chat's count stayed past what this device had seen: unread, and an unread archived

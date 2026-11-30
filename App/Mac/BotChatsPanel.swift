@@ -337,7 +337,9 @@ private final class BotChatCell: UITableViewCell {
 
     /// The row under the pointer lights a little, as the sidebar's rows do.
     @objc private func hovered(_ hover: UIHoverGestureRecognizer) {
-        pointerOver = hover.state == .began || hover.state == .changed
+        let next = hover.state == .began || hover.state == .changed
+        guard next != pointerOver else { return }
+        pointerOver = next
         updateFill()
     }
 }

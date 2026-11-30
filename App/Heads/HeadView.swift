@@ -74,8 +74,15 @@ final class HeadView: UIView {
 
     /// Cached 3D cushion geometry per (head, size) so mood switches start instantly.
     private static var solidCache: [String: FaceSolid] = [:]
-    /// Cached smoothed 3D silhouette reaches per `(solidKey, mood, seed, once)` so repeated/switched acts start on frame 0.
-    private static var reachesCache: [String: [[Double]]] = [:]
+    /// Cached smoothed 3D silhouette reaches & prebuilt CGPaths per `(solidKey, mood, seed, once)` so repeated/switched
+    /// acts start on frame 0 without constructing ~1,000 Bezier CGPaths on MainActor.
+    private nonisolated struct ReachBundle: @unchecked Sendable {
+        let reaches: [[Double]]
+        let paths: [CGPath]
+    }
+    private static var reachesCache: [String: ReachBundle] = [:]
+    private static var inFlightReaches: [String: Task<ReachBundle, Never>] = [:]
+    private static var inFlightPhysics: [MotionPhysicsKey: Task<MotionPhysics, Never>] = [:]
     /// Bounded LRU cache of precomputed spring samples & jelly wobble (computed off `@MainActor`).
     private static var physicsCache: [(key: MotionPhysicsKey, value: MotionPhysics)] = []
     private static var memoryWatch: NSObjectProtocol?
@@ -90,6 +97,26 @@ final class HeadView: UIView {
                 physicsCache.removeAll()
             }
         }
+    }
+
+    /// True only while attached to a window and not inside a hidden pane (e.g. Mac's folded `tabs.view.isHidden`).
+    private var isVisiblyOnScreen: Bool {
+        guard window != nil, !isHidden else { return false }
+        var cur = superview
+        while let v = cur {
+            if v.isHidden { return false }
+            cur = v.superview
+        }
+        return true
+    }
+
+    /// Wakes or quiets `HeadView`s inside `root` when a host pane flips `isHidden` (e.g. Mac folding/unfolding the list).
+    static func refreshVisibleMotion(in root: UIView) {
+        if let head = root as? HeadView {
+            head.updateMotion()
+            return
+        }
+        for child in root.subviews { refreshVisibleMotion(in: child) }
     }
 
     private static func cachedPhysics(_ key: MotionPhysicsKey) -> MotionPhysics? {
@@ -609,7 +636,7 @@ final class HeadView: UIView {
     /// till then so there is never a freeze frame between moods.
     private func syncAct(still: Bool) {
         let side = bounds.width
-        guard let mood = shownMood, window != nil, side > 0, !showsPhoto, !drawnKey.isEmpty else {
+        guard let mood = shownMood, isVisiblyOnScreen, side > 0, !showsPhoto, !drawnKey.isEmpty else {
             if !actKey.isEmpty { endAct() }
             return
         }
@@ -636,24 +663,41 @@ final class HeadView: UIView {
             return
         }
         let head = self.head, mark = self.mark, once = act.once
+        let sharedPhysTask: Task<MotionPhysics, Never>?
+        if cachedPhys == nil {
+            if let existing = Self.inFlightPhysics[physicsKey] {
+                sharedPhysTask = existing
+            } else {
+                let task = Task.detached(priority: .userInitiated) {
+                    Self.computePhysics(loop: loop, once: once, rate: 60, needWobble: true)
+                }
+                Self.inFlightPhysics[physicsKey] = task
+                sharedPhysTask = task
+            }
+        } else {
+            sharedPhysTask = nil
+        }
         Task { [weak self] in
             async let picturesTask: MatrixActPictures = cachedPictures != nil
                 ? cachedPictures!
                 : cache.actPictures(for: head, mood: mood, side: side, scale: scale, dark: dark, mark: mark)
-            async let physTask: MotionPhysics = cachedPhys != nil
-                ? cachedPhys!
-                : Task.detached(priority: .userInitiated) {
-                    Self.computePhysics(loop: loop, once: once, rate: 60, needWobble: true)
-                }.value
-            let (pictures, phys) = await (picturesTask, physTask)
-            if cachedPhys == nil { Self.storePhysics(physicsKey, phys) }
-            guard let self, self.actKey == key else { return }
+            let phys: MotionPhysics
+            if let cachedPhys {
+                phys = cachedPhys
+            } else {
+                phys = await sharedPhysTask!.value
+                Self.inFlightPhysics[physicsKey] = nil
+                Self.storePhysics(physicsKey, phys)
+            }
+            let pictures = await picturesTask
+            guard let self, self.actKey == key, self.isVisiblyOnScreen else { return }
             self.play(act, loop, pictures, physics: phys, begin: begin, scale: scale, wasActive: wasActive)
         }
     }
 
     /// [moods] When the act began (from when the bot began this, so its row and its chat's header move together and a
-    /// face shown later joins in) and the order its routines go in: the bot's and the step's own, else the head's.
+    /// face shown later joins in) and the order its routines go in: deterministic per bot so repeated mood switches
+    /// reuse cached spring/silhouette tables instead of recomputing from scratch on every tool transition.
     private func actClock() -> (begin: CFTimeInterval, seed: Int) {
         if posedMood != nil { return (posedSince, head.seed) }
         guard let profile = moodProfile, let since = BotMoods.shared.since(profile) else {
@@ -661,7 +705,7 @@ final class HeadView: UIView {
         }
         var seed = 5381
         for byte in profile.utf8 { seed = seed &* 33 &+ Int(byte) }
-        return (since, seed &+ Int((since * 10).rounded()))
+        return (since, seed)
     }
 
     /// The act stops and the face is as it rests again.
@@ -1658,7 +1702,7 @@ final class HeadView: UIView {
     /// Nothing moves under Reduce Motion.
     private func syncFace(still: Bool) {
         let side = bounds.width
-        guard let mood = shownMood, !still, window != nil, side > 0, !showsPhoto, !drawnKey.isEmpty else {
+        guard let mood = shownMood, !still, isVisiblyOnScreen, side > 0, !showsPhoto, !drawnKey.isEmpty else {
             if !actKey.isEmpty { clearAct() }
             return
         }
@@ -1713,19 +1757,39 @@ final class HeadView: UIView {
             return
         }
         let once = mood.once, pointsForSolid = softSpec?.points
+        let sharedPhysTask: Task<MotionPhysics, Never>?
+        if cachedPhys == nil {
+            if let existing = Self.inFlightPhysics[physicsKey] {
+                sharedPhysTask = existing
+            } else {
+                let task = Task.detached(priority: .userInitiated) {
+                    Self.computePhysics(loop: loop, once: once, rate: rate, needWobble: needWobble)
+                }
+                Self.inFlightPhysics[physicsKey] = task
+                sharedPhysTask = task
+            }
+        } else {
+            sharedPhysTask = nil
+        }
         Task { [weak self] in
-            let built: (phys: MotionPhysics, solid: FaceSolid?) = await Task.detached(priority: .userInitiated) {
-                let phys = cachedPhys ?? Self.computePhysics(loop: loop, once: once, rate: rate, needWobble: needWobble)
-                let solid: FaceSolid? = needSolidBuild ? pointsForSolid.map { FaceSolid(outline: $0, side: side) } : nil
-                return (phys, solid)
-            }.value
-            if cachedPhys == nil { Self.storePhysics(physicsKey, built.phys) }
-            if let sKey = softSpec?.key, let builtSolid = built.solid {
+            async let solidTask: FaceSolid? = needSolidBuild
+                ? Task.detached(priority: .userInitiated) { pointsForSolid.map { FaceSolid(outline: $0, side: side) } }.value
+                : nil
+            let phys: MotionPhysics
+            if let cachedPhys {
+                phys = cachedPhys
+            } else {
+                phys = await sharedPhysTask!.value
+                Self.inFlightPhysics[physicsKey] = nil
+                Self.storePhysics(physicsKey, phys)
+            }
+            let builtSolid = await solidTask
+            if let sKey = softSpec?.key, let builtSolid {
                 Self.ensureMemoryWatch()
                 if Self.solidCache.count >= Self.cacheLimit { Self.solidCache.removeAll() }
                 Self.solidCache[sKey] = builtSolid
             }
-            guard let self, self.actKey == key, self.window != nil else { return }
+            guard let self, self.actKey == key, self.isVisiblyOnScreen else { return }
             let now = CACurrentMediaTime()
             let bodyLayerTarget = self.usesGroundedMover ? self.mover : self.stage
             let prevBody = self.currentBody(at: self.localTime(now, on: bodyLayerTarget))
@@ -1741,8 +1805,8 @@ final class HeadView: UIView {
                 self.actKey = key
                 self.settleToken += 1
             }
-            self.playFace(mood: mood, seed: seed, loop: loop, physics: built.phys, soft: softSpec,
-                          prebuiltSolid: cachedSolid ?? built.solid, begin: begin, wallNow: now, once: once,
+            self.playFace(mood: mood, seed: seed, loop: loop, physics: phys, soft: softSpec,
+                          prebuiltSolid: cachedSolid ?? builtSolid, begin: begin, wallNow: now, once: once,
                           wasActive: activeNow, prevBody: prevBody, prevWobble: prevWobble,
                           prevReachTrack: prevReachTrack, prevLeftTrack: prevLeftTrack, prevRightTrack: prevRightTrack,
                           prevGaze: prevGaze, prevLids: prevLids)
@@ -2160,10 +2224,10 @@ final class HeadView: UIView {
         let act = actKey, period = loop.period
         let reachKey = "\(solidKey)|\(mood.rawValue)|\(seed)|\(once ? 1 : 0)"
 
-        func installReaches(_ reaches: [[Double]], at wallTime: CFTimeInterval, fromReach: [Double], bridgePath: Bool) {
-            let paths = reaches.map { HeadRenderer.outlinePath(solid.edge($0)) }
+        func installReaches(_ bundle: ReachBundle, at wallTime: CFTimeInterval, fromReach: [Double], bridgePath: Bool) {
+            let reaches = bundle.reaches
             let turning = CAKeyframeAnimation(keyPath: "path")   // motion-ok: still under Reduce Motion (syncFace)
-            turning.values = paths
+            turning.values = bundle.paths
             turning.keyTimes = poses.map { NSNumber(value: $0.at / period) }
             settle(turning, period: period, beginLocal: localBegin, once: once)
             jellyLayer.removeAnimation(forKey: "act.bridge.path")
@@ -2195,18 +2259,30 @@ final class HeadView: UIView {
             }
             tracks.reach = ActiveTracks.Reach(reaches: [fromSnapshot], period: period, once: once, beginLocal: localBegin,
                                               solid: solid, bridge: nil, settle: nil)
+            let sharedTask: Task<ReachBundle, Never>
+            if let existing = Self.inFlightReaches[reachKey] {
+                sharedTask = existing
+            } else {
+                let turnTips = poses.map { ($0.turn, $0.tip) }
+                let task = Task.detached(priority: .userInitiated) {
+                    let reaches = solid.smoothed(solid.reaches(turnTips), loop: !once)
+                    let paths = reaches.map { HeadRenderer.outlinePath(solid.edge($0)) }
+                    return ReachBundle(reaches: reaches, paths: paths)
+                }
+                Self.inFlightReaches[reachKey] = task
+                sharedTask = task
+            }
             Task { [weak self] in
-                let reaches = await Task.detached(priority: .userInitiated) {
-                    solid.smoothed(solid.reaches(poses.map { ($0.turn, $0.tip) }), loop: !once)
-                }.value
+                let bundle = await sharedTask.value
+                Self.inFlightReaches[reachKey] = nil
                 Self.ensureMemoryWatch()
                 if Self.reachesCache.count >= Self.cacheLimit { Self.reachesCache.removeAll() }
-                Self.reachesCache[reachKey] = reaches
-                guard let self, self.actKey == act, !self.jellyLayer.isHidden else { return }
+                Self.reachesCache[reachKey] = bundle
+                guard let self, self.actKey == act, !self.jellyLayer.isHidden, self.isVisiblyOnScreen else { return }
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 self.jellyLayer.path = still
-                installReaches(reaches, at: CACurrentMediaTime(), fromReach: fromSnapshot, bridgePath: true)
+                installReaches(bundle, at: CACurrentMediaTime(), fromReach: fromSnapshot, bridgePath: true)
                 CATransaction.commit()
             }
         }
@@ -2384,7 +2460,7 @@ final class HeadView: UIView {
             syncFace(still: still)
             return
         }
-        let shouldMove = busy && window != nil && !still && bounds.width > 0 && themedWorkMotion && !showsPhoto
+        let shouldMove = busy && isVisiblyOnScreen && !still && bounds.width > 0 && themedWorkMotion && !showsPhoto
         if shouldMove == moving, !shouldMove || mover.animation(forKey: "work") != nil { return }
         moving = shouldMove
         mover.removeAllAnimations()
@@ -2523,10 +2599,10 @@ struct HeadImage: View {
                     .frame(width: size, height: size)
                     .clipShape(RoundedRectangle(cornerRadius: size * BotFaces.cornerShare, style: .continuous))
                     .accessibilityIgnoresInvertColors()
-            } else if working || moods || size >= 32 {
+            } else if working || moods {
                 HeadViewRepresentable(head: head, working: working, phase: phase, follows: moods ? profile : nil)
             } else {
-                SmallHeadPicture(head: head, size: size)
+                SmallHeadPicture(head: head.plain, size: size)
             }
         }
         .frame(width: size, height: size)

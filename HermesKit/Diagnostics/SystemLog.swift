@@ -16,18 +16,18 @@ nonisolated final class SystemLog: @unchecked Sendable {
     static let perRead = 40
     static let maxMessage = 360
 
-    private let queue = DispatchQueue(label: "hq.system-log", qos: .utility)
+    private let queue = DispatchQueue(label: "hq.system-log", qos: .background)
     private var timer: DispatchSourceTimer?
     /// The read starts here: the process's start, then where the last read ended.
     private var since: Date = StartupTimings.shared.processStart
     private var reading = false
 
-    /// The window is on screen: read now and every `interval`.
+    /// The window is on screen: read after launch settles and then every `interval`.
     func start() {
         queue.async { [self] in
             guard timer == nil, LogUploader.isEnabled else { return }
             let timer = DispatchSource.makeTimerSource(queue: queue)
-            timer.schedule(deadline: .now() + 5, repeating: Self.interval, leeway: .seconds(30))
+            timer.schedule(deadline: .now() + 45, repeating: Self.interval, leeway: .seconds(30))
             timer.setEventHandler { [weak self] in self?.read() }
             self.timer = timer
             timer.resume()

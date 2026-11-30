@@ -198,23 +198,38 @@ import UIKit
             MainActor.assumeIsolated {
                 guard let cell else { return }
                 cell.hqCornerFitPending = false
-                // [mac-ui-issues] `iosLook`: the iOS look's own Mac card corners (`MacCardRounder`), only while that look is on.
-                guard Theme.isDesktop != iosLook, cell.window != nil else { return }
-                let now = CACurrentMediaTime()
-                var budget = cell.hqCornerFitBudget
-                if now - budget.since > 2 { budget = (now, 0) }
-                guard budget.count < 8 else {
-                    if budget.count == 8 { AppLog.note("mac", "card corners: the list keeps taking a row's corners back; left as the list has them") }
-                    budget.count += 1
-                    cell.hqCornerFitBudget = budget
-                    return
-                }
-                budget.count += 1
-                cell.hqCornerFitBudget = budget
-                let isBare = bare || (iosLook && (cell as? UICollectionViewListCell).map(SkinListCards.isBareRow) ?? false)
-                fitCardCorners(cell, bare: isBare, at: path, cardRadius: iosLook ? MacCardRounder.radius : DesktopRows.radius)
+                fitCardCornersNow(cell, bare: bare, at: path, iosLook: iosLook)
             }
         }
+    }
+
+    /// [perf] Applies card corners immediately when the caller is ALREADY running after layout in a coalesced async
+    /// turn (`MacCardRounder.fit()`), avoiding N separate `DispatchQueue.main.async` blocks per scroll frame.
+    static func fitCardCornersNow(_ cell: UICollectionViewCell, bare: Bool = false, at path: IndexPath? = nil, iosLook: Bool = false) {
+        guard Theme.isDesktop != iosLook, cell.window != nil else { return }
+        let cardRadius = iosLook ? MacCardRounder.radius : DesktopRows.radius
+        let isBare = bare || (iosLook && (cell as? UICollectionViewListCell).map(SkinListCards.isBareRow) ?? false)
+        let corners: CACornerMask
+        if isBare { corners = [] } else if let found = cardCornersIfKnown(of: cell, at: path) { corners = found } else { return }
+        func want(_ corner: CACornerMask) -> CGFloat { corners.contains(corner) ? cardRadius : 0 }
+        let pairs: [(UIRectCorner, CACornerMask)] = [(.topLeft, .layerMinXMinYCorner), (.topRight, .layerMaxXMinYCorner),
+                                                     (.bottomLeft, .layerMinXMaxYCorner), (.bottomRight, .layerMaxXMaxYCorner)]
+        // Only count against the retry budget when an actual write is needed.
+        guard pairs.contains(where: { abs(cell.effectiveRadius(corner: $0.0) - want($0.1)) > 0.01 }) else { return }
+        let now = CACurrentMediaTime()
+        var budget = cell.hqCornerFitBudget
+        if now - budget.since > 2 { budget = (now, 0) }
+        guard budget.count < 8 else {
+            if budget.count == 8 { AppLog.note("mac", "card corners: the list keeps taking a row's corners back; left as the list has them") }
+            budget.count += 1
+            cell.hqCornerFitBudget = budget
+            return
+        }
+        budget.count += 1
+        cell.hqCornerFitBudget = budget
+        func radius(_ corner: CACornerMask) -> UICornerRadius { .fixed(want(corner)) }
+        cell.cornerConfiguration = .corners(topLeftRadius: radius(.layerMinXMinYCorner), topRightRadius: radius(.layerMaxXMinYCorner),
+                                            bottomLeftRadius: radius(.layerMinXMaxYCorner), bottomRightRadius: radius(.layerMaxXMaxYCorner))
     }
 
     static func fitCardCorners(_ cell: UICollectionViewCell, bare: Bool = false, at path: IndexPath? = nil, cardRadius: CGFloat = DesktopRows.radius) {

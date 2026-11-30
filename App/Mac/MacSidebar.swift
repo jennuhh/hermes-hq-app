@@ -393,6 +393,18 @@ final class MacSidebar: UIView {
     /// [rail-names] The folded rail's edge: dragged, it widens to show the names or narrows to the faces alone.
     private let railGrip = UIView()
     private var railDragStart: CGFloat = 0
+    private var railGripHovered = false
+    private var botsChangedPending = false
+    private var lastSettingsDot: (shown: Bool, spoken: String?)?
+    private struct FadeKey: Equatable {
+        var bounds: CGRect
+        var top: CGFloat
+        var bottom: CGFloat
+        var gone: CGFloat
+        var active: Bool
+    }
+    private var lastBotsFadeKey: FadeKey?
+    private var lastFootFadeKey: FadeKey?
     /// Owner 2026-11-04 (the folded sidebar): the rows ran into the sidebar button, the last bot cut off on its edge. A
     /// gap above the button, and while more rows lie below, the list fades out into it instead of stopping on a hard line.
     private let fade = CAGradientLayer()
@@ -893,7 +905,7 @@ final class MacSidebar: UIView {
             nav.addArrangedSubview(row)
         }
         addTools(toolRows, folded: folded, into: nav)
-        if showsBots { botsChanged() }
+        if showsBots { botsChangedNow() }
         placeTopTools()
         showGateway()
         showUsage()
@@ -1003,10 +1015,22 @@ final class MacSidebar: UIView {
 
     // MARK: The bots' heads ([bots-rail])
 
-    /// The roster changed (or the sidebar folded, or a room changed): the heads follow the Bots list's blocks and order
-    /// (`BotsViewController.railSections`). A head that stays keeps its view (only a changed row is drawn again); the
-    /// stack is laid out again only when the order or groups changed.
+    /// The roster changed (or the sidebar folded, or a room changed): coalesced to one pass per run-loop turn.
     func botsChanged() {
+        guard showsBots else { return }
+        guard !botsChangedPending else { return }
+        botsChangedPending = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.botsChangedPending else { return }
+                self.botsChangedNow()
+            }
+        }
+    }
+
+    /// Runs the sidebar bots sync immediately (coalesces any pending async trigger).
+    private func botsChangedNow() {
+        botsChangedPending = false
         guard let tabs, showsBots else { return }
         let open = !Self.isCollapsed
         let bots = tabs.botsViewController
@@ -1024,6 +1048,7 @@ final class MacSidebar: UIView {
         var next: [String: MacRailHead] = [:]
         var arranged: [UIView] = []
         var signature: [String] = []
+        var anyItemChanged = false
         for (index, group) in groups.enumerated() {
             if open, group.title.isEmpty {
                 // Mac polish #130: Group By › None's one block (bots and group chats together) has no heading; under
@@ -1038,7 +1063,7 @@ final class MacSidebar: UIView {
                     heading.showFold(animated: true)
                 } else {
                     heading = MacSidebarHeading(title: group.title, key: key) { [weak self] in
-                        self?.botsSignature = ""; self?.botsChanged()
+                        self?.botsSignature = ""; self?.botsChangedNow()
                     }
                     if case .user(let id) = group.block {
                         // [mac] A section's heading has the list's section menu on its right click (Rename…, Move, Delete).
@@ -1060,8 +1085,9 @@ final class MacSidebar: UIView {
                 signature.append("|")
             }
             for (block, item) in group.items {
-                let head = heads[item.key] ?? makeHead(item)
-                head.update(item)
+                let existing = heads[item.key]
+                let head = existing ?? makeHead(item)
+                if existing == nil || head.update(item) { anyItemChanged = true }
                 head.block = block
                 next[item.key] = head
                 arranged.append(head)
@@ -1078,8 +1104,9 @@ final class MacSidebar: UIView {
                                                                               tint: bot.chatsTint, first: picked.shown.isEmpty, last: true, style: style)))
                 }
                 for (key, look) in looks {
-                    let row = chatRows[key] ?? makeChatRow(bot: bot.id, look: look)
-                    row.update(look)
+                    let existingRow = chatRows[key]
+                    let row = existingRow ?? makeChatRow(bot: bot.id, look: look)
+                    if existingRow == nil || row.update(look) { anyItemChanged = true }
                     nextChats[key] = row
                     arranged.append(row)
                     signature.append("c" + key)
@@ -1091,7 +1118,8 @@ final class MacSidebar: UIView {
         }
         if let railAdd { arranged.append(railAdd); signature.append("+") }
         let joined = signature.joined(separator: " ")
-        if joined != botsSignature {
+        let structureChanged = joined != botsSignature
+        if structureChanged {
             botsSignature = joined
             // [sidebar-feel] A group folded or opened, a chat listed under its bot, a bot added or moved: the rows that
             // stay glide to their new places, new ones fade in and the ones that go fade out. They all jumped.
@@ -1124,12 +1152,15 @@ final class MacSidebar: UIView {
             if glides { glideRows(arranged, from: from, leaving: leaving, boxes: boxes) }
         }
         headings = nextHeadings
-        for (key, head) in heads where next[key] == nil { head.removeFromSuperview() }
+        var removedAny = false
+        for (key, head) in heads where next[key] == nil { head.removeFromSuperview(); removedAny = true }
         heads = next
-        for (key, row) in chatRows where nextChats[key] == nil { row.removeFromSuperview() }
+        for (key, row) in chatRows where nextChats[key] == nil { row.removeFromSuperview(); removedAny = true }
         chatRows = nextChats
-        markHeads()
-        setNeedsLayout()   // `placeFade` measures the rows again (a heading left last)
+        if structureChanged || anyItemChanged || removedAny {
+            markHeads()
+            setNeedsLayout()   // `placeFade` measures the rows again (a heading left last)
+        }
     }
 
     /// [sidebar-feel] The bots' rows after a change: each row that stayed starts where it was drawn (`from`, its old
@@ -1713,6 +1744,8 @@ final class MacSidebar: UIView {
     /// The Mac's left-right arrows over the rail's edge, so it reads as something to drag.
     @objc private func railHovered(_ hover: UIHoverGestureRecognizer) {
         let over = hover.state == .began || hover.state == .changed
+        guard over != railGripHovered else { return }
+        railGripHovered = over
         MacWindow.cursor(over || Self.railDragWidth != nil || Self.openDragWidth != nil ? "resizeLeftRightCursor" : "arrowCursor")
     }
 
@@ -1819,13 +1852,18 @@ final class MacSidebar: UIView {
     /// [mac-ui-issues] The add-on reminder's red dot on the gear (it was the count on More's Settings row, which the
     /// Mac no longer lists). VoiceOver and the tooltip say what it is for.
     func showSettingsDot(_ shown: Bool, spoken: String?) {
-        if shown, settingsDot.superview == nil {
+        if let last = lastSettingsDot, last.shown == shown, last.spoken == spoken { return }
+        lastSettingsDot = (shown, spoken)
+        let added = shown && settingsDot.superview == nil
+        if added {
             settingsDot.backgroundColor = .systemRed
             settingsDot.isUserInteractionEnabled = false
             settingsDot.translatesAutoresizingMaskIntoConstraints = false
             settingsButton.addSubview(settingsDot)
         }
-        layoutSettingsDot()
+        if added || (shown && settingsDotConstraints.isEmpty) {
+            layoutSettingsDot()
+        }
         settingsDot.isHidden = !shown
         settingsButton.accessibilityValue = shown ? spoken : nil
         settingsButton.toolTip = shown ? (spoken.map { "Settings (⌘,): \($0)" } ?? "Settings (⌘,)") : "Settings (⌘,)"
@@ -1963,37 +2001,43 @@ final class MacSidebar: UIView {
         // Owner 2026-11-09 on Mac 915: the Tools list "can scroll left to right a little - not just up and down".
         // The sidebar's lists only ever move up and down: a sideways nudge from the trackpad is put straight back.
         for list in [scroll, footScroll] where list.contentOffset.x != 0 { list.contentOffset.x = 0 }
-        Self.fadeEdges(of: scroll, with: fade, heading: loneHeading() ?? railCutFace(), foot: peekFade(of: scroll),
-                       head: peekHeadFade(of: scroll))
-        Self.fadeEdges(of: footScroll, with: footFade, foot: peekFade(of: footScroll), head: peekHeadFade(of: footScroll))
+        let scrollRows = rowFrames(in: scroll)
+        let scrollFoot = peekFade(of: scroll, frames: scrollRows)
+        let scrollHead = peekHeadFade(of: scroll, frames: scrollRows)
+        let scrollHeading = loneHeading() ?? railCutFace(frames: scrollRows, footFade: scrollFoot)
+        Self.fadeEdges(of: scroll, with: fade, lastKey: &lastBotsFadeKey, heading: scrollHeading, foot: scrollFoot, head: scrollHead)
+        let footRows = rowFrames(in: footScroll)
+        Self.fadeEdges(of: footScroll, with: footFade, lastKey: &lastFootFadeKey,
+                       foot: peekFade(of: footScroll, frames: footRows),
+                       head: peekHeadFade(of: footScroll, frames: footRows))
     }
 
     /// [Mac AAA 2026-11-16] The folded rail: a face cut by the line under the faces is drawn not at all (a dim smudge
     /// of two thirds of a face was left under the fade), the face above it fading out as the list's "more below".
-    private func railCutFace() -> (start: CGFloat, end: CGFloat)? {
+    private func railCutFace(frames: [CGRect], footFade: CGFloat) -> (start: CGFloat, end: CGFloat)? {
         guard Self.isCollapsed, showsBots else { return nil }
         let top = scroll.contentOffset.y, height = scroll.bounds.height
         let below = scroll.contentSize.height + scroll.contentInset.bottom - (top + height)
-        guard below > 1, let cut = rowFrames(in: scroll).first(where: { $0.maxY - top > height + 0.5 && $0.minY - top < height - 0.5 }),
+        guard below > 1, let cut = frames.first(where: { $0.maxY - top > height + 0.5 && $0.minY - top < height - 0.5 }),
               height - (cut.minY - top) < SidebarRules.headPeek * cut.height else { return nil }
-        let start = height - peekFade(of: scroll)
+        let start = height - footFade
         return (start, max(start, cut.minY - top))
     }
 
     /// [Mac AAA 2026-11-16] sidebar S3: the list's top fade, tall enough that a sliver of a row cut by the top never
     /// reads as a whole row cut in half (`SidebarRules.peekHeadFade`).
-    private func peekHeadFade(of list: UIScrollView) -> CGFloat {
+    private func peekHeadFade(of list: UIScrollView, frames: [CGRect]) -> CGFloat {
         let top = list.contentOffset.y
-        let rows = rowFrames(in: list).map { SidebarRules.ListRow(top: $0.minY - top, bottom: $0.maxY - top, heading: false) }
+        let rows = frames.map { SidebarRules.ListRow(top: $0.minY - top, bottom: $0.maxY - top, heading: false) }
         return SidebarRules.peekHeadFade(rows: rows, height: list.bounds.height, above: top + list.contentInset.top,
                                          strict: list === footScroll)
     }
 
     /// [Mac AAA 2026-11-16] The list's foot fade, tall enough that a row always reads faded where more lies below
     /// (`SidebarRules.peekFade`).
-    private func peekFade(of list: UIScrollView) -> CGFloat {
+    private func peekFade(of list: UIScrollView, frames: [CGRect]) -> CGFloat {
         let top = list.contentOffset.y
-        let rows = rowFrames(in: list).map { SidebarRules.ListRow(top: $0.minY - top, bottom: $0.maxY - top, heading: false) }
+        let rows = frames.map { SidebarRules.ListRow(top: $0.minY - top, bottom: $0.maxY - top, heading: false) }
         // [Mac AAA 2026-11-16] The folded rail's faces: a face cut by the line under them read as half a face (two
         // thirds of Ivy's at the smallest window) and is let go into the fade as the foot list's top rows are.
         let strict = list === scroll && Self.isCollapsed
@@ -2016,24 +2060,33 @@ final class MacSidebar: UIView {
                                         below: scroll.contentSize.height - (scroll.contentOffset.y + scroll.bounds.height))
     }
 
-    private static func fadeEdges(of list: UIScrollView, with mask: CAGradientLayer, heading: (start: CGFloat, end: CGFloat)? = nil,
+    private static func fadeEdges(of list: UIScrollView, with mask: CAGradientLayer, lastKey: inout FadeKey?,
+                                  heading: (start: CGFloat, end: CGFloat)? = nil,
                                   foot: CGFloat? = nil, head: CGFloat? = nil) {
         let height = list.bounds.height
         guard height > 0 else { return }
         let fades = SidebarRules.fadeStops(above: list.contentOffset.y + list.contentInset.top,
                                            below: list.contentSize.height + list.contentInset.bottom - (list.contentOffset.y + height),
                                            height: height, footFade: foot, headFade: head)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        let key: FadeKey
         if let fades {
-            mask.frame = list.bounds   // the scroll view's bounds move as it scrolls; the mask moves with them
-            // A lone heading at the foot: clear from its foot down, faded across it (`loneHeading`).
             let bottom = heading.map { max(fades.top, $0.start / height) } ?? fades.bottom
             let gone = heading.map { min(1, max(bottom, $0.end / height)) } ?? 1
-            mask.colors = [fades.top > 0 ? UIColor.clear.cgColor : UIColor.black.cgColor, UIColor.black.cgColor,
-                           UIColor.black.cgColor, fades.bottom < 1 ? UIColor.clear.cgColor : UIColor.black.cgColor,
-                           fades.bottom < 1 ? UIColor.clear.cgColor : UIColor.black.cgColor]
-            mask.locations = [0, NSNumber(value: Double(fades.top)), NSNumber(value: Double(bottom)), NSNumber(value: Double(gone)), 1]
+            key = FadeKey(bounds: list.bounds, top: fades.top, bottom: bottom, gone: gone, active: true)
+        } else {
+            key = FadeKey(bounds: .zero, top: 0, bottom: 1, gone: 1, active: false)
+        }
+        if key == lastKey { return }
+        lastKey = key
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if key.active {
+            mask.frame = key.bounds   // the scroll view's bounds move as it scrolls; the mask moves with them
+            // A lone heading at the foot: clear from its foot down, faded across it (`loneHeading`).
+            mask.colors = [key.top > 0 ? UIColor.clear.cgColor : UIColor.black.cgColor, UIColor.black.cgColor,
+                           UIColor.black.cgColor, key.bottom < 1 ? UIColor.clear.cgColor : UIColor.black.cgColor,
+                           key.bottom < 1 ? UIColor.clear.cgColor : UIColor.black.cgColor]
+            mask.locations = [0, NSNumber(value: Double(key.top)), NSNumber(value: Double(key.bottom)), NSNumber(value: Double(key.gone)), 1]
             if list.layer.mask !== mask { list.layer.mask = mask }
         } else if list.layer.mask != nil {
             list.layer.mask = nil
@@ -2080,6 +2133,7 @@ final class MacSidebar: UIView {
 
     /// Once per turn of the run loop however many panes laid out.
     private func followNeighbourSoon() {
+        guard !Self.solid else { return }
         neighbourRetries = max(neighbourRetries, 8)
         guard !neighbourPending else { return }
         neighbourPending = true
@@ -2738,7 +2792,9 @@ private final class Row: UIControl {
     }
 
     @objc private func hover(_ recognizer: UIHoverGestureRecognizer) {
-        hovered = recognizer.state == .began || recognizer.state == .changed
+        let next = recognizer.state == .began || recognizer.state == .changed
+        guard next != hovered else { return }
+        hovered = next
         recolor()
     }
 

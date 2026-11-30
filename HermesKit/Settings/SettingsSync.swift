@@ -48,15 +48,23 @@ nonisolated enum SyncedSettingKeys {
     static let accountToken = "{account}"
 
     private static let credentialWords = #"token|secret|passw|api[_-]?key|bearer|cookie|credential|session[_-]?key|private[_-]?key"#
+    private static let credentialRegex: NSRegularExpression = {
+        try! NSRegularExpression(pattern: credentialWords, options: .caseInsensitive)
+    }()
+
+    private static func hasCredentialWord(_ text: String) -> Bool {
+        let range = NSRange(location: 0, length: (text as NSString).length)
+        return credentialRegex.firstMatch(in: text, options: [], range: range) != nil
+    }
 
     /// The key as the gateway knows it, or nil when it doesn't travel (in this document).
     static func synced(_ key: String, accountId: String, library: Bool) -> String? {
-        if key.range(of: credentialWords, options: [.regularExpression, .caseInsensitive]) != nil { return nil }
         if library { return self.library.contains(key) ? key : nil }
         if settings.contains(key) { return key }
         guard !accountId.isEmpty, accountPrefixes.contains(where: { key.hasPrefix($0) }), key.contains(accountId) else { return nil }
+        if hasCredentialWord(key) { return nil }
         let synced = key.replacingOccurrences(of: accountId, with: accountToken)
-        return synced.range(of: credentialWords, options: [.regularExpression, .caseInsensitive]) == nil ? synced : nil
+        return hasCredentialWord(synced) ? nil : synced
     }
 
     /// The key on this device for one from the gateway.
@@ -173,8 +181,28 @@ nonisolated enum SyncedDefaultsValue {
     /// The synced keys' values now, by their gateway key.
     private func current() -> [String: JSONValue] {
         var out: [String: JSONValue] = [:]
+        if library {
+            // Library only syncs 2 fixed keys — never snapshot the entire UserDefaults dictionaryRepresentation.
+            for key in SyncedSettingKeys.library {
+                guard let value = defaults.object(forKey: key),
+                      let encoded = SyncedDefaultsValue.encode(value) else { continue }
+                out[key] = encoded
+            }
+            return out
+        }
+        if accountId.isEmpty {
+            for key in SyncedSettingKeys.settings {
+                guard let value = defaults.object(forKey: key),
+                      let encoded = SyncedDefaultsValue.encode(value) else { continue }
+                out[key] = encoded
+            }
+            return out
+        }
         for (key, value) in defaults.dictionaryRepresentation() {
-            guard let synced = SyncedSettingKeys.synced(key, accountId: accountId, library: library),
+            // Fast first-character prefilter: every settings key and accountPrefix starts with "h", "p", "c", or "d".
+            guard let first = key.utf8.first,
+                  first == 104 || first == 112 || first == 99 || first == 100 else { continue }
+            guard let synced = SyncedSettingKeys.synced(key, accountId: accountId, library: false),
                   let encoded = SyncedDefaultsValue.encode(value) else { continue }
             out[synced] = encoded
         }

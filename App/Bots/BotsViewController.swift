@@ -801,14 +801,32 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
 
     // MARK: - Data
 
+    /// True when the list is in a window and not hidden inside a folded Mac list column or behind Settings.
+    private var isVisiblyOnScreen: Bool {
+        guard isViewLoaded, view.window != nil else { return false }
+        var current: UIView? = view
+        while let v = current {
+            if v.isHidden { return false }
+            current = v.superview
+        }
+        return true
+    }
+
+    /// Called by `RootSplitController` when the list pane transitions from hidden back to visible.
+    func flushPendingReloadIfVisible() {
+        if needsReload, isVisiblyOnScreen {
+            reload(animated: false)
+        }
+    }
+
     /// Asks for a reload on the next turn of the run loop, so a burst of roster changes (stream events flipping
-    /// `isWorking`, previews) becomes one reload. Off screen (another tab, or a chat pushed over the list) the reload
-    /// waits for `viewWillAppear`, so it never competes with a streaming chat.
+    /// `isWorking`, previews) becomes one reload. Off screen (another tab, a folded Mac pane, or a chat pushed over
+    /// the list) the reload waits until revealed, so it never competes with a streaming chat.
     func setNeedsReload(animated: Bool = true) {
         // [more-bots] What the tab's list is told (the roster, a room, the Sessions list's chats) More's copy is told too.
         if !inMore { for copy in Self.moreCopies.allObjects { copy.setNeedsReload(animated: animated) } }
         guard isViewLoaded else { return }
-        guard view.window != nil else { needsReload = true; return }
+        guard isVisiblyOnScreen else { needsReload = true; return }
         // [perf] Mid-slide (a pop, or a swipe back that can last seconds) the change folds into one reload at its end.
         if let coordinator = transitionCoordinator ?? navigationController?.transitionCoordinator {
             needsReload = true
@@ -820,6 +838,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.reloadPending = false
+            guard self.isVisiblyOnScreen else { self.needsReload = true; return }
             self.reload(animated: animated)
         }
     }
@@ -961,8 +980,11 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
                 }
             }
         }
+        let pinnedIndex = Dictionary(uniqueKeysWithValues: pinnedTileIDs.enumerated().map { ($1, $0) })
+        let sectionsByID = Dictionary(sections.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var next: [Item: Int] = [:]
-        for item in snapshot.itemIdentifiers { next[item] = signature(item) }
+        next.reserveCapacity(snapshot.numberOfItems)
+        for item in snapshot.itemIdentifiers { next[item] = signature(item, pinnedIndex: pinnedIndex, sectionsByID: sectionsByID) }
         let changed = snapshot.itemIdentifiers.filter { item in signatures[item].map { $0 != next[item] } ?? false }
         if !changed.isEmpty { snapshot.reconfigureItems(changed) }
         if query.isEmpty {
@@ -1199,7 +1221,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
         }
     }
 
-    private func signature(_ item: Item) -> Int {
+    private func signature(_ item: Item, pinnedIndex: [String: Int]? = nil, sectionsByID: [BotListSectionID: BotListSection]? = nil) -> Int {
         var hasher = Hasher()
         switch item {
         case .row(let id), .tile(let id):
@@ -1207,14 +1229,20 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
             hasher.combine(ListTime.string(botsByID[id]?.lastActive))
             hasher.combine(BotMuteCenter.shared.isMuted(id))
             hasher.combine(BotMuteCenter.shared.mute(of: id)?.until)   // a timed mute's end is in the VoiceOver label
-            hasher.combine(pinnedTileIDs.firstIndex(of: id))   // [a11y] its Move Earlier / Move Later follow its place
-            hasher.combine(pinnedTileIDs.count)
+            if let pinnedIndex {
+                hasher.combine(pinnedIndex[id])
+                hasher.combine(pinnedIndex.count)
+            } else {
+                let ids = pinnedTileIDs
+                hasher.combine(ids.firstIndex(of: id))   // [a11y] its Move Earlier / Move Later follow its place
+                hasher.combine(ids.count)
+            }
             if let bot = botsByID[id] { hasher.combine(organizer?.rowMoves(for: bot).map(\.delta)) }   // [manualorder] its Move Up / Down
         case .room(let id), .roomTile(let id):   // [groups]
             hasher.combine(roomsByID[id])
             hasher.combine(ListTime.string(roomsByID[id]?.time))
         case .header(let id):
-            let section = sections.first { $0.id == id }
+            let section = sectionsByID?[id] ?? sections.first { $0.id == id }
             hasher.combine(section?.title)
             hasher.combine(section?.bots.count)
             hasher.combine(section?.rooms.count)                                    // [groups]

@@ -1,3 +1,4 @@
+import os
 import UIKit
 
 /// The work trail's glyphs, ported from the web's 24-unit SVG paths (spec 06 §3.1), plus the composer/arrow glyphs.
@@ -56,7 +57,22 @@ nonisolated enum ChatGlyph: Sendable, Hashable {
 
 /// Minimal SVG path-data parser (M/L/H/V/C/S/Q/T/A/Z, absolute and relative) → CGPath.
 nonisolated enum SVGPath {
+    private struct PathBox: @unchecked Sendable { let path: CGPath }
+    private static let cache = OSAllocatedUnfairLock<[String: PathBox]>(initialState: [:])
+
     static func parse(_ d: String) -> CGPath {
+        if let cached = cache.withLock({ $0[d] }) { return cached.path }
+        let raw = parseUncached(d)
+        let immutable = raw.copy() ?? raw
+        let box = PathBox(path: immutable)
+        cache.withLock { map in
+            if map.count >= 256 { map.removeAll(keepingCapacity: true) }
+            map[d] = box
+        }
+        return immutable
+    }
+
+    private static func parseUncached(_ d: String) -> CGPath {
         let path = CGMutablePath()
         var tokens = Tokenizer(Array(d.utf8))
         var current = CGPoint.zero, start = CGPoint.zero, lastControl: CGPoint?

@@ -62,12 +62,17 @@ final class MacInspector: UIViewController {
     /// Whether the panel is currently showing the docked collaborative In-App Browser.
     var isShowingBrowser: Bool { browserView != nil && !Self.taskMode }
     /// The preferred width for whatever mode the panel is in now.
-    var activeChosenWidth: CGFloat { isShowingBrowser ? Self.browserChosenWidth : Self.chosenWidth }
+    var activeChosenWidth: CGFloat {
+        if let dragWidthOverride { return dragWidthOverride }
+        return isShowingBrowser ? Self.browserChosenWidth : Self.chosenWidth
+    }
     /// The edge was dragged: the split lays the panes out again, at once.
     var onWidthChange: (() -> Void)?
     private let grip = UIView()
     private var dragStart: CGFloat = 0
+    private var dragWidthOverride: CGFloat?
     private var dragging = false
+    private var gripHovered = false
 
     private static let shownKey = "HQMacInspectorShown"
     private static let tabKey = "HQMacInspectorTab"
@@ -498,13 +503,15 @@ final class MacInspector: UIViewController {
         case .changed:
             let moved = (pan as? MacGripPan)?.travel(in: view.superview).x ?? pan.translation(in: view.superview).x   // [rest-hands 2026-11-17]
             let wider = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? moved : -moved
-            if isShowingBrowser { Self.browserChosenWidth = dragStart + wider } else { Self.chosenWidth = dragStart + wider }
+            let cap = isShowingBrowser ? Self.browserWidest : Self.widest
+            dragWidthOverride = min(max(dragStart + wider, Self.narrowest), cap)
             MacWindow.cursor("resizeLeftRightCursor")
             onWidthChange?()
         default:
             let moved = (pan as? MacGripPan)?.travel(in: view.superview).x ?? pan.translation(in: view.superview).x
             let wider = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? moved : -moved
             let asked = dragStart + wider
+            dragWidthOverride = nil
             dragging = false
             MacWindow.cursor("arrowCursor")
             if pan.state == .ended, asked <= Self.narrowest - MacPaneDivider.collapseOvershoot {
@@ -531,6 +538,8 @@ final class MacInspector: UIViewController {
     /// The Mac's left-right arrows over the edge, so it reads as something to drag.
     @objc private func hovered(_ hover: UIHoverGestureRecognizer) {
         let over = hover.state == .began || hover.state == .changed
+        guard over != gripHovered else { return }
+        gripHovered = over
         MacWindow.cursor(over || dragging ? "resizeLeftRightCursor" : "arrowCursor")
     }
 

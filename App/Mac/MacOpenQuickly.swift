@@ -41,6 +41,8 @@ import UIKit
     /// [mac-audit G] Mac audit #15: a tenth, just under the panes' bars, so it reads as the window's palette and not a
     /// drop-down hung off a list row.
     private var topFromWindow: NSLayoutConstraint?
+    private var lastShadowBounds: CGRect = .zero
+    private var lastShadowRadius: CGFloat = -1
     private static func topRoom(_ height: CGFloat) -> CGFloat { max(72, (height * 0.1).rounded()) }
 
     override func viewDidLayoutSubviews() {
@@ -50,6 +52,18 @@ import UIKit
         if abs(view.bounds.height - lastHeight) > 0.5 {
             lastHeight = view.bounds.height
             sizeTable()
+        }
+        if panel.layer.shadowOpacity > 0 {
+            let bounds = panel.bounds
+            let radius = panel.layer.cornerRadius
+            if bounds != lastShadowBounds || radius != lastShadowRadius {
+                lastShadowBounds = bounds
+                lastShadowRadius = radius
+                panel.layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: radius).cgPath
+            }
+        } else if panel.layer.shadowPath != nil {
+            panel.layer.shadowPath = nil
+            lastShadowBounds = .zero
         }
     }
 

@@ -153,7 +153,9 @@ private final class HeaderIconButton: UIControl {
     override var isHighlighted: Bool { didSet { recolor() } }
 
     @objc private func hover(_ g: UIHoverGestureRecognizer) {
-        isPointerOver = g.state == .began || g.state == .changed
+        let next = g.state == .began || g.state == .changed
+        guard next != isPointerOver else { return }
+        isPointerOver = next
         recolor()
     }
 

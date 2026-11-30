@@ -413,16 +413,17 @@ extension MoreViewController: KeySearchable {}
 
     #if targetEnvironment(macCatalyst)
     /// [mac-audit K] View's Escape item, named for the step of the ladder a press takes now (`hqEscape`).
-    static func escapeTitle(_ root: MainTabController) -> String {
+    static func escapeTitle(_ root: MainTabController, action: EscapeAction? = nil, pageStep: EscapeRule.Outcome? = nil) -> String {
         if dictatingKanbanTask(root) != nil { return "Cancel Dictation" }
-        return switch EscapeAction.decide(escapeState(root)) {
+        let decided = action ?? EscapeAction.decide(escapeState(root))
+        return switch decided {
         case .dismissPresented, .closeModelPanel: "Close"
         case .closeFind: "Close Find"
         case .closeDrawer: "Close Suggestions"
         case .cancelRecording: "Cancel Recording"
         case .cancelSearch: "Cancel Search"
         case .resignField: "Leave Message Field"
-        case .nothing: escapePageStep(root) == .goBack ? "Go Back" : "Stop Reply"
+        case .nothing: (pageStep ?? escapePageStep(root)) == .goBack ? "Go Back" : "Stop Reply"
         // Mac polish #7: out of the card's "Something else…" field first, as its Escape does.
         case .skipQuestion: questionCard(root)?.isDictating == true ? "Cancel Dictation"   // [question-dictate]
             : questionCard(root)?.isTyping == true ? "Leave Answer Field" : "Skip Question"
@@ -606,8 +607,8 @@ extension MoreViewController: KeySearchable {}
     }
 
     /// What Escape does after the ladder: `.goBack` only when nothing else claimed the key and no question waits.
-    static func escapePageStep(_ root: MainTabController) -> EscapeRule.Outcome {
-        let state = escapeState(root)
+    static func escapePageStep(_ root: MainTabController, state precomputed: EscapeAction.State? = nil) -> EscapeRule.Outcome {
+        let state = precomputed ?? escapeState(root)
         guard EscapeAction.decide(state) == .nothing, !state.question else { return .nothing }
         let outcome = EscapeRule.outcome(EscapeRule.context(escapeFacts(root)))
         return outcome == .goBack ? .goBack : .nothing
@@ -1068,28 +1069,32 @@ extension AppDelegate {
         case KeyCommands.escape:
             if KeyCommands.dictatingKanbanTask(root) != nil {
                 enabled = true
-                break
+                #if targetEnvironment(macCatalyst)
+                command.title = "Cancel Dictation"
+                #endif
+                command.attributes = []
+                return
             }
             // An alert or a menu on top: the system's own Escape closes it, so this command must not take the key.
-            let action = EscapeAction.decide(KeyCommands.escapeState(root))
+            let escapeState = KeyCommands.escapeState(root)
+            let action = EscapeAction.decide(escapeState)
             enabled = action != .nothing && action != .system
             #if targetEnvironment(macCatalyst)
             // [mac] Audit 2026-11-02 #17: an alert being typed into misses the system's Escape: this one closes it.
             if action == .system, AlertCancel.typing(KeyCommands.presented(root)) != nil { enabled = true }
             #endif
-            if action == .nothing, KeyCommands.escapePageStep(root) == .goBack { enabled = true }   // [morepages] §9
+            let pageStep: EscapeRule.Outcome = action == .nothing ? KeyCommands.escapePageStep(root, state: escapeState) : .nothing
+            if pageStep == .goBack { enabled = true }   // [morepages] §9
             if action == .dismissPresented, !KeyCommands.canDismiss(KeyCommands.presented(root)) { enabled = false }
-        default:
-            return
-        }
-        #if targetEnvironment(macCatalyst)
-        if command.action == KeyCommands.escape {
-            command.title = KeyCommands.escapeTitle(root)   // [mac-audit K]
+            #if targetEnvironment(macCatalyst)
+            command.title = KeyCommands.escapeTitle(root, action: action, pageStep: pageStep)   // [mac-audit K]
             // [keys] 2026-11-14 (round 3): when Escape's step is going back, View showed "Back" (⌘[) and "Go Back" (⎋)
             // for the one action. The Escape item hides (its key still works) and Back is the one item.
             if enabled, command.title == "Go Back" { command.attributes = .hidden; return }
+            #endif
+        default:
+            return
         }
-        #endif
         command.attributes = enabled ? [] : .disabled
         #if DEBUG
         // A shortcut that did nothing leaves its reason in the log (which command, and whether a sheet covered it).

@@ -28,6 +28,7 @@ final class RootSplitController: UIViewController {
     static let listHiddenKey = "HQMacListHidden"
     static let boardPanelWidthKey = "HQMacKanbanPanelWidth"
     private let grip = UIView()
+    private var gripHovered = false
     private var dragStart: CGFloat = 0
     private var dragWidth: CGFloat?
     private var boardDragWidth: CGFloat?
@@ -51,6 +52,7 @@ final class RootSplitController: UIViewController {
     private(set) lazy var macWorkspaceBar = MacWorkspaceBar(split: self, tabs: tabs)
     /// [mac] Ambient drop-shadow host for the floating rounded content canvas card.
     private let macCanvasShadow = UIView()
+    private var lastCanvasShadowBounds: CGRect = .zero
     /// [mac] Rounded, clipped elevated card holding the list, detail, and inspector panes.
     let macCanvas = UIView()
     /// [mac-settings-in-window] In-window Settings mode: swaps the sidebar to the Settings nav and `macCanvas` to
@@ -327,7 +329,6 @@ final class RootSplitController: UIViewController {
         macCanvasShadow.layer.shadowOpacity = dark ? 0.30 : 0.075
         hairline.backgroundColor = dark ? UIColor(white: 1, alpha: 0.07) : UIColor(white: 0, alpha: 0.06)
         macBackdrop.refresh()
-        MacGlassShell.apply(to: viewIfLoaded?.window)
     }
     #endif
 
@@ -508,9 +509,18 @@ final class RootSplitController: UIViewController {
             if macCanvasShadow.frame != shell.canvas { macCanvasShadow.frame = shell.canvas }
             let canvasBounds = CGRect(origin: .zero, size: shell.canvas.size)
             if macCanvas.frame != canvasBounds { macCanvas.frame = canvasBounds }
-            macCanvasShadow.layer.shadowPath = UIBezierPath(roundedRect: canvasBounds, cornerRadius: MacGlassShell.canvasCornerRadius).cgPath
-            tabs.view.isHidden = true
-            detail.view.isHidden = true
+            if lastCanvasShadowBounds != canvasBounds {
+                lastCanvasShadowBounds = canvasBounds
+                macCanvasShadow.layer.shadowPath = UIBezierPath(roundedRect: canvasBounds, cornerRadius: MacGlassShell.canvasCornerRadius).cgPath
+            }
+            if !tabs.view.isHidden {
+                tabs.view.isHidden = true
+                HeadView.refreshVisibleMotion(in: tabs.view)
+            }
+            if !detail.view.isHidden {
+                detail.view.isHidden = true
+                HeadView.refreshVisibleMotion(in: detail.view)
+            }
             hairline.isHidden = true
             grip.isHidden = true
             inspector.view.isHidden = true
@@ -572,18 +582,31 @@ final class RootSplitController: UIViewController {
         if macCanvasShadow.frame != shell.canvas { macCanvasShadow.frame = shell.canvas }
         let canvasBounds = CGRect(origin: .zero, size: shell.canvas.size)
         if macCanvas.frame != canvasBounds { macCanvas.frame = canvasBounds }
-        macCanvasShadow.layer.shadowPath = UIBezierPath(roundedRect: canvasBounds, cornerRadius: MacGlassShell.canvasCornerRadius).cgPath
+        if lastCanvasShadowBounds != canvasBounds {
+            lastCanvasShadowBounds = canvasBounds
+            macCanvasShadow.layer.shadowPath = UIBezierPath(roundedRect: canvasBounds, cornerRadius: MacGlassShell.canvasCornerRadius).cgPath
+        }
         if macSidebar.isHidden { macSidebar.isHidden = false }
         #endif
         if tabs.view.frame != tabsFrame { tabs.view.frame = tabsFrame }
         if detail.view.frame != detailFrame { detail.view.frame = detailFrame }
         hairline.frame = lineFrame
         let double = layout.isDouble
-        if detail.view.isHidden != (!double || wide) { detail.view.isHidden = !double || wide }
+        if detail.view.isHidden != (!double || wide) {
+            detail.view.isHidden = !double || wide
+            HeadView.refreshVisibleMotion(in: detail.view)
+        }
         let folded = layout == .double(sidebar: 0)
         if hairline.isHidden != (!double || folded || wide) { hairline.isHidden = !double || folded || wide }
         #if targetEnvironment(macCatalyst)
-        if tabs.view.isHidden != folded { tabs.view.isHidden = folded }
+        if tabs.view.isHidden != folded {
+            tabs.view.isHidden = folded
+            HeadView.refreshVisibleMotion(in: tabs.view)
+            if !folded {
+                tabs.botsViewController.flushPendingReloadIfVisible()
+                tabs.sessionsViewController.flushPendingReloadIfVisible()
+            }
+        }
         #else
         if tabs.view.isHidden != folded, !(folded && slidingList) { tabs.view.isHidden = folded }   // [ipad-polish] slides out first
         #endif
@@ -693,6 +716,8 @@ final class RootSplitController: UIViewController {
     /// The Mac's left-right arrows over the line, so it reads as something to drag.
     @objc private func hovered(_ hover: UIHoverGestureRecognizer) {
         let over = hover.state == .began || hover.state == .changed
+        guard over != gripHovered else { return }
+        gripHovered = over
         MacWindow.cursor(over || dragWidth != nil || boardDragWidth != nil ? "resizeLeftRightCursor" : "arrowCursor")
     }
     #endif
@@ -1594,6 +1619,14 @@ final class RootSplitController: UIViewController {
 extension UIView {
     /// The first responder inside this view, if any.
     var hqFirstResponder: UIView? {
+        #if targetEnvironment(macCatalyst)
+        let hostWindow = (self as? UIWindow) ?? window
+        if let hostWindow, hostWindow.isKeyWindow {
+            guard let found = ChatFirstResponder.current() as? UIView,
+                  found === self || found.isDescendant(of: self) else { return nil }
+            return found
+        }
+        #endif
         if isFirstResponder { return self }
         for child in subviews { if let found = child.hqFirstResponder { return found } }
         return nil

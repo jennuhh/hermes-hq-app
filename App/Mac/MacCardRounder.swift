@@ -56,9 +56,12 @@ import UIKit
     private func fit() {
         guard !Theme.isDesktop, let list, list.window != nil else { return }
         for case let cell as UICollectionViewListCell in list.visibleCells {
-            // Bare rows (listRowBackground(Color.clear), e.g. Theme's SkinGrid, bare intros, strips) draw no card and
-            // must not be clipped to the Mac's 13 pt card corners.
-            MacSelection.fitCardCornersLater(cell, bare: SkinListCards.isBareRow(cell), at: list.indexPath(for: cell), iosLook: true)
+            guard let path = list.indexPath(for: cell), path.section < list.numberOfSections else { continue }
+            let count = list.numberOfItems(inSection: path.section)
+            let isEndRow = path.item == 0 || path.item == count - 1
+            // Middle rows always want 0 radius whether bare or not: skip deep `SkinListCards.isBareRow` walk.
+            let bare = isEndRow ? SkinListCards.isBareRow(cell) : true
+            MacSelection.fitCardCornersNow(cell, bare: bare, at: path, iosLook: true)
         }
     }
 }
@@ -108,8 +111,10 @@ import UIKit
         guard !Theme.isDesktop, let table, table.window != nil else { return }
         for cell in table.visibleCells {
             guard let path = table.indexPath(for: cell) else { continue }
-            let bare = SkinListCards.isBareTableRow(cell)
-            let top = !bare && path.row == 0, foot = !bare && path.row == table.numberOfRows(inSection: path.section) - 1
+            let count = table.numberOfRows(inSection: path.section)
+            let isTop = path.row == 0, isFoot = path.row == count - 1
+            let bare = (isTop || isFoot) ? SkinListCards.isBareTableRow(cell) : true
+            let top = !bare && isTop, foot = !bare && isFoot
             let wanted: [(UIRectCorner, CGFloat)] = [(.topLeft, top ? MacCardRounder.radius : 0), (.topRight, top ? MacCardRounder.radius : 0),
                                                      (.bottomLeft, foot ? MacCardRounder.radius : 0), (.bottomRight, foot ? MacCardRounder.radius : 0)]
             guard wanted.contains(where: { abs(cell.effectiveRadius(corner: $0.0) - $0.1) > 0.01 }) else { continue }

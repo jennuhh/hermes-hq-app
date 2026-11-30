@@ -292,6 +292,8 @@ private final class ButtonPointer: NSObject, UIPointerInteractionDelegate {
 
     private weak var list: UIScrollView?
     private weak var hovered: UIView?
+    private var lastRowBounds: CGRect = .zero
+    private var lastRowRadius: CGFloat = -1
     private let fill = PointerFillView()
     private var offset: NSKeyValueObservation?
     private var size: NSKeyValueObservation?
@@ -438,7 +440,9 @@ private final class ButtonPointer: NSObject, UIPointerInteractionDelegate {
         let row = cell.flatMap { ($0 as? UICollectionViewCell)?.isSelected == true || ($0 as? UITableViewCell)?.isSelected == true ? nil : $0 }
         let ownsRow = Self.own(row) != nil
         if row === hovered, let row, !ownsRow, fill.superview === row {
-            applyFillGeometry(for: row)
+            if row.bounds != lastRowBounds {
+                applyFillGeometry(for: row)
+            }
             return
         }
         guard row !== hovered || (ownsRow ? false : fill.superview !== row) else { return }
@@ -468,6 +472,7 @@ private final class ButtonPointer: NSObject, UIPointerInteractionDelegate {
     }
 
     private func applyFillGeometry(for row: UIView) {
+        lastRowBounds = row.bounds
         fill.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         // [Mac AAA 2026-11-16] A list row or card whose background defines insets or rounded corners (`MacSelection.listRow`,
         // Artifacts grid cards, Quick Actions tiles, Composer Drawer): hover matches that exact shape and insets.
@@ -612,7 +617,9 @@ private final class ButtonPointer: NSObject, UIPointerInteractionDelegate {
     var card: (frame: CGRect, radius: CGFloat)?
 
     @objc private func moved(_ recognizer: UIHoverGestureRecognizer) {
-        over = recognizer.state == .began || recognizer.state == .changed
+        let next = recognizer.state == .began || recognizer.state == .changed
+        guard next != over else { return }
+        over = next
         show()
     }
 
@@ -757,8 +764,10 @@ private struct MacPointerFill<Outline: Shape>: ViewModifier {
     /// [rest-hands 2026-11-17] P-2: the press deepens the fill on mouse-down, as UIKit's rows do (`MacHover`). Read from
     /// the app's mouse button (`MacMouseButton`), never from a gesture: a zero-distance drag on the row was tried with
     /// the real pointer and took the click and the drag from a Kanban card's list (the card neither opened nor moved).
+    /// [perf] Only the hovered view subscribes to mouse-button transitions (zero SwiftUI invalidations for every other
+    /// mounted `.hqPointerFill` view on screen during clicks).
     @State private var pressed = false
-    @ObservedObject private var mouse = MacMouseButton.shared
+    @State private var token = UUID()
 
     func body(content: Content) -> some View {
         content
@@ -768,18 +777,42 @@ private struct MacPointerFill<Outline: Shape>: ViewModifier {
             }
             .onHover { inside in
                 over = inside
-                if inside { MacMouseButton.shared.watch() } else { pressed = false }
+                if inside {
+                    pressed = MacMouseButton.shared.subscribe(id: token) { down in pressed = down }
+                } else {
+                    MacMouseButton.shared.unsubscribe(id: token)
+                    pressed = false
+                }
             }
-            .onChange(of: mouse.down) { _, down in pressed = down && over }
+            .onDisappear {
+                if over {
+                    MacMouseButton.shared.unsubscribe(id: token)
+                    over = false
+                    pressed = false
+                }
+            }
     }
 }
 
 /// [rest-hands 2026-11-17] Whether the mouse's main button is down in this app: an AppKit local monitor that only
 /// looks (every event goes on unchanged), installed the first time a SwiftUI row is under the pointer.
-@MainActor final class MacMouseButton: ObservableObject {
+/// [perf] Dispatches directly to the active hovered subscriber(s) (typically 0 or 1 view) instead of broadcasting
+/// `ObservableObject.objectWillChange` to every mounted `.hqPointerFill` view in the app on every click.
+@MainActor final class MacMouseButton {
     static let shared = MacMouseButton()
-    @Published private(set) var down = false
+    private(set) var down = false
     private var monitor: AnyObject?
+    private var listeners: [UUID: (Bool) -> Void] = [:]
+
+    func subscribe(id: UUID, onChange: @escaping (Bool) -> Void) -> Bool {
+        watch()
+        listeners[id] = onChange
+        return down
+    }
+
+    func unsubscribe(id: UUID) {
+        listeners.removeValue(forKey: id)
+    }
 
     func watch() {
         guard monitor == nil, let events = NSClassFromString("NSEvent"),
@@ -790,7 +823,15 @@ private struct MacPointerFill<Outline: Shape>: ViewModifier {
         let leftDown: UInt64 = 1 << 1, leftUp: UInt64 = 1 << 2
         monitor = add(events, NSSelectorFromString("addLocalMonitorForEventsMatchingMask:handler:"), leftDown | leftUp) { event in
             let type = (event.value(forKey: "type") as? NSNumber)?.intValue
-            MainActor.assumeIsolated { MacMouseButton.shared.down = type == 1 }
+            MainActor.assumeIsolated {
+                let next = type == 1
+                guard MacMouseButton.shared.down != next else { return }
+                MacMouseButton.shared.down = next
+                if !MacMouseButton.shared.listeners.isEmpty {
+                    let current = Array(MacMouseButton.shared.listeners.values)
+                    for notify in current { notify(next) }
+                }
+            }
             return event
         }
     }

@@ -95,14 +95,21 @@ struct WorkingBadge: View {
     var height: CGFloat
     @Environment(\.hqBadgeRing) private var ring
     var body: some View {
-        if HQMotion.reduced {
-            dots { _ in 1 }
-        } else {
-            TimelineView(.animation(minimumInterval: 1 / 30)) { context in
-                let now = context.date.timeIntervalSinceReferenceDate
-                dots { index in Self.wave(now - Double(index) * 0.2) }
+        let dot = max(2, (height * 0.15).rounded())
+        let gap = max(1, (height * 0.1).rounded())
+        Group {
+            if HQMotion.reduced {
+                HStack(spacing: gap) {
+                    ForEach(0..<3, id: \.self) { _ in Circle().fill(Color.hqOnTint).frame(width: dot, height: dot) }
+                }
+            } else {
+                WorkingBadgeDotsView(dot: dot, gap: gap)
             }
         }
+        .frame(width: height, height: height)
+        .background(Circle().fill(Color.hqTint))
+        .background(Circle().fill(ring ?? Color.hqPage).padding(-2))
+        .accessibilityHidden(true)
     }
 
     /// The chat's typing wave (`ChatWaitingCell.animate`): 30 % → 100 % over the first quarter, back by half, then rest.
@@ -112,16 +119,92 @@ struct WorkingBadge: View {
         let half = t < 0.25 ? t / 0.25 : 1 - (t - 0.25) / 0.25
         return 0.3 + 0.7 * (0.5 - cos(half * .pi) / 2)
     }
+}
 
-    private func dots(_ opacity: @escaping (Int) -> Double) -> some View {
-        let dot = max(2, (height * 0.15).rounded())
-        return HStack(spacing: max(1, (height * 0.1).rounded())) {
-            ForEach(0..<3, id: \.self) { index in Circle().fill(Color.hqOnTint).frame(width: dot, height: dot).opacity(opacity(index)) }
+/// [perf] GPU-driven `CAKeyframeAnimation` opacity wave for `WorkingBadge`'s 3 dots, replacing a 30 FPS SwiftUI
+/// `TimelineView` so active bots burn ~0% MainActor CPU across sidebar, rail, and list rows.
+private struct WorkingBadgeDotsView: UIViewRepresentable {
+    var dot: CGFloat
+    var gap: CGFloat
+
+    func makeUIView(context: Context) -> DotsLayerView { DotsLayerView(dot: dot, gap: gap) }
+    func updateUIView(_ view: DotsLayerView, context: Context) { view.update(dot: dot, gap: gap) }
+
+    final class DotsLayerView: UIView {
+        private var dot: CGFloat
+        private var gap: CGFloat
+        private let dotLayers = [CALayer(), CALayer(), CALayer()]
+
+        init(dot: CGFloat, gap: CGFloat) {
+            self.dot = dot
+            self.gap = gap
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+            for d in dotLayers {
+                d.opacity = 0.3
+                layer.addSublayer(d)
+            }
+            registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (v: DotsLayerView, _) in
+                v.applyColor()
+            }
+            applyColor()
         }
-        .frame(width: height, height: height)
-        .background(Circle().fill(Color.hqTint))
-        .background(Circle().fill(ring ?? Color.hqPage).padding(-2))
-        .accessibilityHidden(true)
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        func update(dot: CGFloat, gap: CGFloat) {
+            guard self.dot != dot || self.gap != gap else { return }
+            self.dot = dot
+            self.gap = gap
+            setNeedsLayout()
+        }
+
+        private func applyColor() {
+            let color = HQPalette.onTint.resolvedColor(with: traitCollection).cgColor
+            for d in dotLayers { d.backgroundColor = color }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let totalW = dot * 3 + gap * 2
+            let startX = (bounds.width - totalW) * 0.5
+            let y = (bounds.height - dot) * 0.5
+            let r = dot * 0.5
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for (i, d) in dotLayers.enumerated() {
+                d.frame = CGRect(x: startX + CGFloat(i) * (dot + gap), y: y, width: dot, height: dot)
+                d.cornerRadius = r
+            }
+            CATransaction.commit()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            syncAnimation()
+        }
+
+        private func syncAnimation() {
+            guard window != nil, !HQMotion.reduced else {
+                for d in dotLayers { d.removeAnimation(forKey: "wave") }
+                return
+            }
+            let now = CACurrentMediaTime()
+            let cycle = now.truncatingRemainder(dividingBy: 1.2)
+            let ease = CAMediaTimingFunction(name: .easeInEaseOut)
+            for (i, d) in dotLayers.enumerated() {
+                guard d.animation(forKey: "wave") == nil else { continue }
+                let anim = CAKeyframeAnimation(keyPath: "opacity")   // motion-ok: skipped when HQMotion.reduced
+                anim.values = [0.3, 1.0, 0.3, 0.3]
+                anim.keyTimes = [0.0, 0.25, 0.5, 1.0]
+                anim.timingFunctions = [ease, ease, CAMediaTimingFunction(name: .linear)]
+                anim.duration = 1.2
+                anim.repeatCount = .infinity
+                anim.beginTime = now - cycle + Double(i) * 0.2
+                d.add(anim, forKey: "wave")
+            }
+        }
     }
 }
 

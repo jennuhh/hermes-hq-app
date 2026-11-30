@@ -197,17 +197,25 @@ extension LiveChatSession {
     static func saveReadAhead(_ page: HistoryPage, _ folded: HydratedPage, cache: TranscriptCache, client: any GatewayClient,
                               account: String, profile: String, storedId: String, features: PerformanceFeatures?,
                               stillWanted: () -> Bool = { true }) async {
-        let entry = cache.loadEntry(account: account, profile: profile, storedId: storedId)
-        var result = OpenJoint.savedCopy(entry, with: page, folded: folded, final: false, accountId: account)
+        let (entry, initialResult) = await Task.detached(priority: .utility) {
+            let loaded = cache.loadEntry(account: account, profile: profile, storedId: storedId)
+            let joined = OpenJoint.savedCopy(loaded, with: page, folded: folded, final: false, accountId: account)
+            return (loaded, joined)
+        }.value
+        var result = initialResult
         if case .needsOlderRows? = result {
             let (extended, grew) = await readBack(page, client: client, stored: page.sessionId ?? storedId,
                                                   profile: profile.isEmpty ? nil : profile, features: features, reads: 1,
                                                   until: { _ in false })
             guard !Task.isCancelled else { return }
             let refolded = grew ? await foldOffMain(extended.rows, accountId: account) : folded
-            result = OpenJoint.savedCopy(entry, with: extended, folded: refolded, final: true, accountId: account)
+            result = await Task.detached(priority: .utility) {
+                OpenJoint.savedCopy(entry, with: extended, folded: refolded, final: true, accountId: account)
+            }.value
         }
         guard stillWanted(), case .save(let messages, let meta)? = result, !messages.isEmpty else { return }
-        cache.save(messages, meta: meta, account: account, profile: profile, storedId: storedId)
+        await Task.detached(priority: .utility) {
+            cache.save(messages, meta: meta, account: account, profile: profile, storedId: storedId)
+        }.value
     }
 }
