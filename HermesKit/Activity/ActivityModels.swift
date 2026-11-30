@@ -48,6 +48,8 @@ nonisolated struct SubagentProgress: Hashable, Sendable, Identifiable {
     var summary: String?
     /// The tool running now; cleared on a terminal status.
     var currentTool: String?
+    /// Optional Advanced Delegation route label (`model_map` option name or `profile_routes` profile name).
+    var routeLabel: String? = nil
 
     var isLive: Bool { status.isLive }
     /// A row the phone made from a `delegate_task` call (no gateway id behind it, §4.6).

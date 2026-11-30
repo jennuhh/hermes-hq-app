@@ -115,11 +115,13 @@ nonisolated enum HelperStatusRows {
                 guard message.role == .assistant else { continue }
                 for part in message.parts {
                     guard case .tool(let call) = part, call.name == "delegate_task", !call.id.isEmpty else { continue }
-                    var goals = ToolCards.delegateGoals(.object(ToolArgs.parse(call.argsText)))
+                    let parsedArgs = ToolArgs.parse(call.argsText)
+                    var goals = ToolCards.delegateGoals(.object(parsedArgs))
+                    let routeHints = ToolCards.delegateRouteHints(.object(parsedArgs))
                     if goals.isEmpty, case .delegate(let saved, _, _, _)? = call.card { goals = saved }
                     allGoals += goals.map { (message: index, goal: normalized($0)) }
                     guard let request else { continue }
-                    let base = ToolCards.rows(goals: goals, card: call.card, hasResult: call.card != nil, toolCallId: call.id)
+                    let base = ToolCards.rows(goals: goals, card: call.card, hasResult: call.card != nil, toolCallId: call.id, routeHints: routeHints)
                     // A malformed/empty call remains an ordinary step with its error/details.
                     guard !base.isEmpty else { continue }
                     if groupIndex == nil {
@@ -151,7 +153,8 @@ nonisolated enum HelperStatusRows {
                                                       model: row.model,
                                                       status: state, taskCount: base.count, taskIndex: task,
                                                       startedAt: start, updatedAt: start, durationSeconds: row.durationSeconds,
-                                                      summary: row.activity.isEmpty ? call.summary : row.activity.joined(separator: "\n"))
+                                                      summary: row.activity.isEmpty ? call.summary : row.activity.joined(separator: "\n"),
+                                                      routeLabel: row.routeLabel)
                         slots.append(Slot(group: g, helper: groups[g].helpers.count, message: index, callID: call.id,
                                           goal: normalized(row.goal), request: request, requestStart: messages[request].timestamp,
                                           requestEnd: end, hasEnd: nextBoundary[request] != nil))
@@ -188,7 +191,9 @@ nonisolated enum HelperStatusRows {
                 } else { nativeMatches[s, default: []].append(child) }
             }
             for (s, children) in nativeMatches where children.count == 1 {
-                let slot = slots[s], child = children[0]
+                let slot = slots[s]
+                var child = children[0]
+                if child.routeLabel == nil { child.routeLabel = groups[slot.group].helpers[slot.helper].routeLabel }
                 groups[slot.group].helpers[slot.helper] = child
                 coveredLiveIDs.insert(child.id)
             }

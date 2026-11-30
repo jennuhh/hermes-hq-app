@@ -76,6 +76,26 @@ final class ModelCatalogModel {
         guard !model.isEmpty else { return DeviceWord.isMac ? ConfigUnits.none : "Not Set" }   // [mac] Stress test 2026-10-28 #101
         return "\(modelName(provider, model)) · \(providerName(provider))"
     }
+
+    /// Capabilities reported by `/api/model/options` for `(provider, model)` in the raw gateway catalog.
+    func capabilities(provider slug: String, model: String) -> ModelCapabilities? {
+        guard !slug.isEmpty, !model.isEmpty else { return nil }
+        let row = raw.first { $0.slug == slug } ?? raw.first { $0.slug.lowercased() == slug.lowercased() }
+        return row?.capabilities[model]
+    }
+
+    /// Whether the gateway's Codex catalog explicitly lists Daybreak for `(provider, model)`:
+    /// `true` when listed, `false` when the provider's catalog loaded capabilities without Daybreak for this model,
+    /// `nil` when the catalog hasn't loaded or doesn't report capabilities (older gateway).
+    func offersDaybreak(provider slug: String, model: String) -> Bool? {
+        guard DelegationMode.isCodexProvider(slug), !model.isEmpty else { return false }
+        guard loaded else { return nil }
+        let row = raw.first { $0.slug == slug }
+            ?? raw.first { $0.slug.lowercased() == slug.lowercased() }
+            ?? raw.first { DelegationMode.isCodexProvider($0.slug) }
+        guard let row, !row.capabilities.isEmpty else { return nil }
+        return row.capabilities[model]?.daybreak == true
+    }
 }
 
 /// Picks a provider, then one of its models (`ModelSelect`): a provider without models offers a typed model name.

@@ -231,7 +231,7 @@ nonisolated enum SubagentRules {
         if eventType == "subagent.thinking", !text.isEmpty {
             out.append(SubagentStreamEntry(at: at, isError: false, kind: .thinking, text: text))
         }
-        let summarySource = [ActivityJSON.str(p["summary"]), rawText, timeoutSummary(p)].first { !$0.isEmpty } ?? ""
+        let summarySource = [ActivityJSON.str(p["summary"]), ActivityJSON.str(p["error"]), rawText, timeoutSummary(p)].first { !$0.isEmpty } ?? ""
         let summary = compact(summarySource)
         if status.isTerminal, !summary.isEmpty {
             out.append(SubagentStreamEntry(at: at, isError: status == .failed, kind: .summary, text: summary))
@@ -254,14 +254,26 @@ nonisolated enum SubagentRules {
         let filesRead = ActivityJSON.strings(p["files_read"])
         let filesWritten = ActivityJSON.strings(p["files_written"])
         func nonEmpty(_ s: String) -> String? { s.isEmpty ? nil : s }
-        let summary = nonEmpty(ActivityJSON.str(p["summary"])) ?? nonEmpty(timeoutSummary(p)) ?? prev?.summary
+        let routeObj = ActivityJSON.object(p["route"])
+        let routeLabel = nonEmpty(ActivityJSON.str(p["route_label"]))
+            ?? nonEmpty(ActivityJSON.str(routeObj["label"]))
+            ?? nonEmpty(ActivityJSON.str(p["option"]))
+            ?? nonEmpty(ActivityJSON.str(p["profile"]))
+            ?? prev?.routeLabel
+        let model = nonEmpty(ActivityJSON.str(p["model"]))
+            ?? nonEmpty(ActivityJSON.str(routeObj["model"]))
+            ?? prev?.model
+        let summary = nonEmpty(ActivityJSON.str(p["summary"]))
+            ?? nonEmpty(ActivityJSON.str(p["error"]))
+            ?? nonEmpty(timeoutSummary(p))
+            ?? prev?.summary
         return SubagentProgress(
             id: prev?.id ?? idOf(p),
             parentId: nonEmpty(ActivityJSON.str(p["parent_id"])) ?? prev?.parentId,
             goal: nonEmpty(ActivityJSON.str(p["goal"])) ?? nonEmpty(prev?.goal ?? "") ?? "Helper",
             sessionId: nonEmpty(ActivityJSON.str(p["child_session_id"])) ?? prev?.sessionId,
             delegationId: nonEmpty(ActivityJSON.str(p["delegation_id"])) ?? prev?.delegationId,
-            model: nonEmpty(ActivityJSON.str(p["model"])) ?? prev?.model,
+            model: model,
             status: status,
             taskCount: ActivityJSON.num(p["task_count"]).map { Int($0) } ?? prev?.taskCount ?? 1,
             taskIndex: ActivityJSON.num(p["task_index"]).map { Int($0) } ?? prev?.taskIndex ?? 0,
@@ -275,7 +287,8 @@ nonisolated enum SubagentRules {
             filesWritten: filesWritten.isEmpty ? (prev?.filesWritten ?? []) : filesWritten,
             stream: stream,
             summary: summary,
-            currentTool: status.isTerminal ? nil : (nonEmpty(tool) ?? prev?.currentTool))
+            currentTool: status.isTerminal ? nil : (nonEmpty(tool) ?? prev?.currentTool),
+            routeLabel: routeLabel)
     }
 
     // MARK: Delegate stand-ins (§4.6, `delegateTaskPayloads`)
@@ -302,29 +315,36 @@ nonisolated enum SubagentRules {
         let indices = Set(tasks.indices).union(results.keys).sorted()
         let taskCount = (indices.last ?? 0) + 1
         let resultStatus = ActivityJSON.str(result["status"]).lowercased()
-        let failed = payload["error"].isTruthy || ["timeout", "error", "failed", "failure"].contains(resultStatus)
+        let resultError = ActivityJSON.str(result["error"])
+        let failed = payload["error"].isTruthy || !resultError.isEmpty || ["timeout", "error", "failed", "failure"].contains(resultStatus)
         let toolId = [payload["tool_id"], payload["tool_call_id"], payload["id"]].map(ActivityJSON.str).first { !$0.isEmpty } ?? "delegate_task"
         let progress = [payload["preview"], payload["message"], payload["context"]].map(ActivityJSON.str).first { !$0.isEmpty } ?? ""
         let eventType = complete ? "subagent.complete" : (sourceEventType == "tool.start" ? "subagent.start" : "subagent.progress")
         return indices.map { index in
             let task = index < tasks.count ? tasks[index] : [:]
             let row = results[index] ?? [:]
+            let rowRoute = ActivityJSON.object(row["route"])
             let rowStatus = ActivityJSON.str(row["status"]).lowercased()
             let resolved: SubagentStatus
             if !complete { resolved = .running }
             else if failed || row["error"].isTruthy { resolved = .failed }
             else if rowStatus.isEmpty || rowStatus == "ok" { resolved = .completed }
             else { resolved = status(.string(rowStatus), terminalEvent: true) }
-            let summary = [row["summary"], result["summary"], payload["summary"], payload["message"]]
+            let summary = [row["summary"], row["error"], result["summary"], result["error"], payload["summary"], payload["message"]]
                 .map(ActivityJSON.str).first { !$0.isEmpty } ?? ""
             // Completion need not repeat args. An empty goal lets the roster retain the start event's title.
             let goal = [task["goal"], row["goal"], args["goal"], payload["context"]]
                 .map(ActivityJSON.str).first { !$0.isEmpty } ?? (complete ? "" : "Delegated task")
+            let routeLabel = [rowRoute["label"], task["option"], task["profile"], args["option"], args["profile"]]
+                .map(ActivityJSON.str).first { !$0.isEmpty } ?? ""
+            let model = [row["model"], rowRoute["model"]].map(ActivityJSON.str).first { !$0.isEmpty } ?? ""
             var out: [String: JSONValue] = [
                 "depth": 0, "goal": .string(goal), "status": .string(resolved.rawValue),
                 "subagent_id": .string("delegate-tool:\(toolId):\(index)"),
                 "task_count": .number(Double(taskCount)), "task_index": .number(Double(index)),
             ]
+            if !routeLabel.isEmpty { out["route_label"] = .string(routeLabel) }
+            if !model.isEmpty { out["model"] = .string(model) }
             if let d = ActivityJSON.num(row["duration_seconds"]) ?? ActivityJSON.num(payload["duration_s"]) {
                 out["duration_seconds"] = .number(d)
             }

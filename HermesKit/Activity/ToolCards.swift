@@ -4,11 +4,71 @@
 
 import Foundation
 
+/// Routing metadata emitted by Advanced Delegation (`entry["route"]`) on `delegate_task` results.
+nonisolated struct DelegateRouteInfo: Hashable, Sendable {
+    var backend: String? = nil
+    var label: String? = nil
+    var provider: String? = nil
+    var model: String? = nil
+    var reasoningEffort: String? = nil
+    var serviceTier: String? = nil
+    var fallbackActivated: Bool = false
+    var refused: Bool = false
+
+    init(backend: String? = nil, label: String? = nil, provider: String? = nil, model: String? = nil,
+         reasoningEffort: String? = nil, serviceTier: String? = nil, fallbackActivated: Bool = false,
+         refused: Bool = false) {
+        self.backend = backend
+        self.label = label
+        self.provider = provider
+        self.model = model
+        self.reasoningEffort = reasoningEffort
+        self.serviceTier = serviceTier
+        self.fallbackActivated = fallbackActivated
+        self.refused = refused
+    }
+
+    init?(_ value: JSONValue?) {
+        let o = ActivityJSON.object(value)
+        guard !o.isEmpty else { return nil }
+        func opt(_ key: String) -> String? {
+            let s = ToolCards.field(o, [key])
+            return s.isEmpty ? nil : s
+        }
+        let backend = opt("backend")
+        let label = opt("label")
+        let provider = opt("provider")
+        let model = opt("model")
+        let reasoning = opt("reasoning_effort")
+        let tier = opt("service_tier")
+        let fallback = o["fallback_activated"]?.bool == true
+        let refused = o["refused"]?.bool == true
+        guard backend != nil || label != nil || provider != nil || model != nil || fallback || refused else { return nil }
+        self.init(backend: backend, label: label, provider: provider, model: model,
+                  reasoningEffort: reasoning, serviceTier: tier, fallbackActivated: fallback, refused: refused)
+    }
+
+    var json: JSONValue {
+        var o: [String: JSONValue] = [:]
+        if let backend { o["backend"] = .string(backend) }
+        if let label { o["label"] = .string(label) }
+        if let provider { o["provider"] = .string(provider) }
+        if let model { o["model"] = .string(model) }
+        if let reasoningEffort { o["reasoning_effort"] = .string(reasoningEffort) }
+        if let serviceTier { o["service_tier"] = .string(serviceTier) }
+        if fallbackActivated { o["fallback_activated"] = .bool(true) }
+        if refused { o["refused"] = .bool(true) }
+        return .object(o)
+    }
+}
+
 nonisolated struct DelegateResult: Hashable, Sendable {
     var status: String
     var summary: String?
     var model: String?
     var durationSeconds: Double?
+    var error: String? = nil
+    var route: DelegateRouteInfo? = nil
 }
 
 /// What a finished card tool's result says, bounded (≤ 16 goals × 300 characters). Running calls have none.
@@ -151,10 +211,25 @@ nonisolated enum ToolCards {
             if case .array(let rows)? = record["results"] {
                 results = rows.prefix(maxGoals).map { row in
                     let r = ActivityJSON.object(row)
+                    let route = DelegateRouteInfo(r["route"])
                     let summary = field(r, ["summary"])
-                    let model = field(r, ["model"])
+                    let err = field(r, ["error"])
+                    let rawModel = field(r, ["model"])
+                    let model = rawModel.isEmpty ? route?.model : rawModel
                     return DelegateResult(status: field(r, ["status"]), summary: summary.isEmpty ? nil : clip(summary),
-                                          model: model.isEmpty ? nil : model, durationSeconds: number(r["duration_seconds"]))
+                                          model: model, durationSeconds: number(r["duration_seconds"]),
+                                          error: err.isEmpty ? nil : clip(err), route: route)
+                }
+            } else if field(record, ["status"]) != "dispatched" {
+                let topError = field(record, ["error"])
+                if !topError.isEmpty {
+                    let route = DelegateRouteInfo(record["route"])
+                    let count = max(1, goals.count)
+                    results = (0..<count).map { _ in
+                        DelegateResult(status: "error", summary: nil, model: route?.model,
+                                       durationSeconds: number(record["duration_seconds"]),
+                                       error: clip(topError), route: route)
+                    }
                 }
             }
             var dispatched: [String]?
@@ -277,6 +352,10 @@ nonisolated enum ToolCards {
         var status: RowStatus
         /// When the live child started (for the elapsed timer), seconds since 1970.
         var startedAt: Double?
+        /// Advanced Delegation route label (`model_map` option name or `profile_routes` profile name).
+        var routeLabel: String? = nil
+        var routeRefused: Bool = false
+        var fallbackActivated: Bool = false
     }
 
     /// The goals a call dispatched, in task order.
@@ -292,12 +371,28 @@ nonisolated enum ToolCards {
         return goal.isEmpty ? [] : [goal]
     }
 
+    /// Advanced Delegation route hints (`option` for model_map, `profile` for profile_routes) in task order.
+    static func delegateRouteHints(_ args: JSONValue?) -> [String?] {
+        let record = ActivityJSON.object(args)
+        func hint(_ obj: [String: JSONValue]) -> String? {
+            let raw = field(obj, ["option", "profile", "route"])
+            return raw.isEmpty ? nil : raw
+        }
+        if case .array(let tasks)? = record["tasks"], !tasks.isEmpty {
+            return tasks.map { hint(ActivityJSON.object($0)) }
+        }
+        let goal = field(record, ["goal"])
+        guard !goal.isEmpty else { return [] }
+        return [hint(record)]
+    }
+
     private static func settled(_ status: String) -> RowStatus {
         status.isEmpty || status == "ok" || status == "completed" ? .completed : .failed
     }
 
     /// The rows a call describes on its own (`delegateRowsFromCall`): running before a result, parked once dispatched.
-    static func rows(goals: [String], card: ToolCard?, hasResult: Bool, toolCallId: String) -> [DelegateRow] {
+    static func rows(goals: [String], card: ToolCard?, hasResult: Bool, toolCallId: String,
+                     routeHints: [String?] = []) -> [DelegateRow] {
         var finished: [DelegateResult] = []
         var dispatched: [String] = []
         if case .delegate(_, let results, let d, _)? = card {
@@ -308,10 +403,15 @@ nonisolated enum ToolCards {
         let idle: RowStatus = hasResult ? .dispatched : .running
         return titles.enumerated().map { index, goal in
             let entry = index < finished.count ? finished[index] : nil
-            let summary = entry?.summary ?? ""
+            let summary = entry?.summary ?? entry?.error ?? ""
+            let hint = index < routeHints.count ? routeHints[index] : nil
+            let routeLabel = entry?.route?.label ?? hint
+            let model = entry?.model ?? entry?.route?.model
             return DelegateRow(activity: summary.isEmpty ? [] : [summary], durationSeconds: entry?.durationSeconds, goal: goal,
-                               id: "\(toolCallId):\(index)", model: entry?.model,
-                               status: entry.map { settled($0.status) } ?? idle, startedAt: nil)
+                               id: "\(toolCallId):\(index)", model: model,
+                               status: entry.map { settled($0.status) } ?? idle, startedAt: nil,
+                               routeLabel: routeLabel, routeRefused: entry?.route?.refused == true,
+                               fallbackActivated: entry?.route?.fallbackActivated == true)
         }
     }
 
@@ -335,10 +435,18 @@ nonisolated enum ToolCards {
         let sameShape = rows.count == live.count
         return rows.enumerated().map { index, row in
             guard let matched = byGoal[index] ?? (sameShape ? claim { $0.taskIndex == index } : nil) else { return row }
-            return DelegateRow(activity: matched.stream.map(\.text).filter { !$0.isEmpty }, durationSeconds: matched.durationSeconds,
-                               goal: matched.goal.isEmpty ? row.goal : matched.goal, id: matched.id.isEmpty ? row.id : matched.id,
-                               model: matched.model, sessionId: matched.sessionId, status: RowStatus(matched.status),
-                               startedAt: matched.startedAt)
+            let liveActivity = matched.stream.map(\.text).filter { !$0.isEmpty }
+            return DelegateRow(activity: liveActivity.isEmpty ? row.activity : liveActivity,
+                               durationSeconds: matched.durationSeconds ?? row.durationSeconds,
+                               goal: matched.goal.isEmpty ? row.goal : matched.goal,
+                               id: matched.id.isEmpty ? row.id : matched.id,
+                               model: matched.model ?? row.model,
+                               sessionId: matched.sessionId,
+                               status: RowStatus(matched.status),
+                               startedAt: matched.startedAt,
+                               routeLabel: matched.routeLabel ?? row.routeLabel,
+                               routeRefused: row.routeRefused,
+                               fallbackActivated: row.fallbackActivated)
         }
     }
 
@@ -472,6 +580,8 @@ nonisolated extension ToolCard {
                     if let s = r.summary { e["summary"] = .string(s) }
                     if let m = r.model { e["model"] = .string(m) }
                     if let d = r.durationSeconds { e["duration_seconds"] = .number(d) }
+                    if let err = r.error { e["error"] = .string(err) }
+                    if let route = r.route { e["route"] = route.json }
                     return .object(e)
                 })
             }
@@ -504,7 +614,8 @@ nonisolated extension ToolCard {
             let results = json["results"]?.array.map { rows in
                 rows.map { r in
                     DelegateResult(status: r["status"]?.string ?? "", summary: r["summary"]?.string, model: r["model"]?.string,
-                                   durationSeconds: ActivityJSON.num(r["duration_seconds"]))
+                                   durationSeconds: ActivityJSON.num(r["duration_seconds"]),
+                                   error: r["error"]?.string, route: DelegateRouteInfo(r["route"]))
                 }
             }
             let dispatched = json["dispatched"].map { ActivityJSON.strings($0) }

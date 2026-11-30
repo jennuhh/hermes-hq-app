@@ -371,9 +371,11 @@ nonisolated enum ActivityRows {
         switch call.name {
         case "delegate_task":
             // Bounded per value at the source; a text cut short anyway still gives its goals (tolerant scan).
-            var goals = ToolCards.delegateGoals(.object(ToolArgs.parse(call.argsText)))
+            let parsedArgs = ToolArgs.parse(call.argsText)
+            var goals = ToolCards.delegateGoals(.object(parsedArgs))
+            let routeHints = ToolCards.delegateRouteHints(.object(parsedArgs))
             if case .delegate(let cardGoals, _, _, _)? = call.card, goals.isEmpty { goals = cardGoals }
-            let base = ToolCards.rows(goals: goals, card: call.card, hasResult: call.card != nil, toolCallId: call.id)
+            let base = ToolCards.rows(goals: goals, card: call.card, hasResult: call.card != nil, toolCallId: call.id, routeHints: routeHints)
             // The chat's live children belong to the running call or the latest turn's card; an earlier turn's card
             // (one task, done) would otherwise take a new single child by its index. Stand-ins match by id anywhere.
             let current = call.state == .running || inLatestTurn(m, input: input)
@@ -384,7 +386,7 @@ nonisolated enum ActivityRows {
             var h = Hasher()
             for r in rows {
                 h.combine(r.goal); h.combine(r.status); h.combine(r.activity.last); h.combine(r.model); h.combine(r.durationSeconds)
-                h.combine(r.startedAt)
+                h.combine(r.startedAt); h.combine(r.routeLabel); h.combine(r.routeRefused); h.combine(r.fallbackActivated)
             }
             return ChatRow(id: "\(m.id)|dg\(call.id)", messageId: m.id, scope: input.scope, fingerprint: h.finalize(),
                            kind: .activity(.delegate(DelegateCardRow(toolId: call.id, rows: rows))), gapAbove: 8, variant: 0)
@@ -1586,7 +1588,26 @@ nonisolated enum ActivityLayouts {
         for r in d.rows {
             let live = r.status.isLive
             var meta: [String] = []
-            if let model = r.model, !model.isEmpty { meta.append(model) }
+            if let label = r.routeLabel, !label.isEmpty {
+                if r.routeRefused {
+                    meta.append("\(label) · refused")
+                } else if r.fallbackActivated {
+                    meta.append("\(label) · fallback")
+                } else {
+                    meta.append(label)
+                }
+            } else if r.routeRefused {
+                meta.append("refused")
+            } else if r.fallbackActivated {
+                meta.append("fallback")
+            }
+            if let model = r.model, !model.isEmpty {
+                let display = ModelNames.displayModelName(model)
+                let shown = display.isEmpty ? model : display
+                if !meta.contains(where: { $0.caseInsensitiveCompare(shown) == .orderedSame }) {
+                    meta.append(shown)
+                }
+            }
             if !live, let seconds = r.durationSeconds { meta.append(ToolCards.formatDurationSeconds(seconds)) }
             let metaTK: TextKitLayout? = meta.isEmpty ? nil : TextKitLayout(NSAttributedString(string: meta.joined(separator: " · "), attributes: [
                 .font: font, .foregroundColor: ChatPalette.label2,

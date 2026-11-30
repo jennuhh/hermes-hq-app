@@ -147,7 +147,7 @@ nonisolated enum ConfigCopy {
         "approvals.mode": ["manual", "smart", "off"],
         "code_execution.mode": ["project", "strict"],
         "context.engine": ["compressor", "default", "custom"],
-        "delegation.reasoning_effort": [""] + Array(reasoningEfforts.dropFirst()),
+        "delegation.reasoning_effort": [""] + reasoningEfforts,
         "terminal.backend": ["local", "docker", "singularity", "modal", "daytona", "ssh"],
     ].merging(VoiceSettingsCatalog.enumOptions) { own, _ in own }   // [talk]
 
@@ -160,7 +160,7 @@ nonisolated enum ConfigCopy {
     static let optionLabels: [String: [String: String]] = [
         "agent.tool_use_enforcement": ["auto": "Auto (Recommended)", "true": "Every Model", "false": "Never"],
         "agent.reasoning_effort": ["none": "Off", "xhigh": "Extra High"],
-        "delegation.reasoning_effort": ["xhigh": "Extra High"],
+        "delegation.reasoning_effort": ["none": "Off", "xhigh": "Extra High"],
         "terminal.backend": ["ssh": "SSH"],
         "agent.service_tier": ["normal": "Off", "fast": "On"],   // Mac polish #133: as Main Model's Fast Mode switch reads
     ].merging(VoiceSettingsCatalog.optionLabels) { own, _ in own }   // [talk]

@@ -251,7 +251,8 @@ nonisolated enum SettingsSearch {
         "model.context": ["max context", "maximum context", "context length", "context size", "context limit", "token limit",
                           "tokens", "window", "num ctx"],
         "advanced.delegation": ["delegation", "advanced delegation", "model routes", "profile routes", "model_map",
-                                "profile_routes", "subagent routes", "routing", "backend"],
+                                "profile_routes", "subagent routes", "subagent model", "subagent provider", "routing",
+                                "backend", "presets", "daybreak", "speed tier", "fallback"],
     ]
 
     /// Config sections and pages, and every field the catalog (and the schema, when read) knows.

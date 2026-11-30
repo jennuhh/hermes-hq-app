@@ -746,7 +746,14 @@ final class SubagentDetailView: UIView {
                                     attributes: [.foregroundColor: ChatPalette.label, .font: ShelfText.footnoteBold]))
         let tokens = (child.inputTokens ?? 0) + (child.outputTokens ?? 0)
         let tools = child.toolCount ?? 0
-        let parts = [child.model ?? "",
+        let modelDisplay: String = {
+            guard let m = child.model, !m.isEmpty else { return "" }
+            let shown = ModelNames.displayModelName(m)
+            return shown.isEmpty ? m : shown
+        }()
+        let route = child.routeLabel ?? ""
+        let modelPart = (!route.isEmpty && route.caseInsensitiveCompare(modelDisplay) == .orderedSame) ? "" : modelDisplay
+        let parts = [route, modelPart,
                      tools > 0 ? (tools == 1 ? "1 tool" : "\(ActivityJSON.jsNumber(tools)) tools") : "",
                      tokens > 0 ? "\(SubagentRules.compactNumber(tokens)) tok" : ""].filter { !$0.isEmpty }
         if !parts.isEmpty {

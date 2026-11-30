@@ -148,6 +148,40 @@ nonisolated struct GatewaySettingsAPI: Sendable {
         return DelegationProfileRoutes(answer[DelegationMode.profileRoutes])
     }
 
+    // MARK: Advanced Delegation presets (`/api/plugins/advanced-delegation/presets`, `?profile=` scoped)
+
+    func delegationPresets() async throws -> DelegationPresetsState {
+        DelegationPresetsState(try await json("GET", "/api/plugins/advanced-delegation/presets", query: profileQuery))
+    }
+
+    @discardableResult
+    func saveDelegationPreset(_ name: String, overwrite: Bool = false) async throws -> DelegationPresetsState {
+        let answer = try await json("POST", "/api/plugins/advanced-delegation/presets", query: profileQuery,
+                                    body: ["action": "save", "name": .string(name), "overwrite": .bool(overwrite)])
+        return DelegationPresetsState(answer)
+    }
+
+    @discardableResult
+    func useDelegationPreset(_ name: String) async throws -> DelegationPresetsState {
+        let answer = try await json("POST", "/api/plugins/advanced-delegation/presets", query: profileQuery,
+                                    body: ["action": "use", "name": .string(name)])
+        return DelegationPresetsState(answer)
+    }
+
+    @discardableResult
+    func renameDelegationPreset(from name: String, to newName: String) async throws -> DelegationPresetsState {
+        let answer = try await json("POST", "/api/plugins/advanced-delegation/presets", query: profileQuery,
+                                    body: ["action": "rename", "name": .string(name), "new_name": .string(newName)])
+        return DelegationPresetsState(answer)
+    }
+
+    @discardableResult
+    func deleteDelegationPreset(_ name: String) async throws -> DelegationPresetsState {
+        let answer = try await json("POST", "/api/plugins/advanced-delegation/presets", query: profileQuery,
+                                    body: ["action": "delete", "name": .string(name)])
+        return DelegationPresetsState(answer)
+    }
+
     // MARK: Provider sign-ins
 
     func oauthProviders() async throws -> [OAuthProviderRow] {
@@ -250,6 +284,7 @@ nonisolated struct ModelProviderOption: Sendable, Hashable, Identifiable {
     var slug: String
     var name: String
     var models: [String]
+    var capabilities: [String: ModelCapabilities] = [:]
     var authenticated: Bool?
     var authType: String?
     var keyEnv: String?
@@ -259,15 +294,24 @@ nonisolated struct ModelProviderOption: Sendable, Hashable, Identifiable {
     var limit: ProviderLimit? = nil
     var id: String { slug }
 
-    init(slug: String, name: String, models: [String], authenticated: Bool? = nil, authType: String? = nil, keyEnv: String? = nil,
+    init(slug: String, name: String, models: [String], capabilities: [String: ModelCapabilities] = [:],
+         authenticated: Bool? = nil, authType: String? = nil, keyEnv: String? = nil,
          apiURL: String? = nil, isCurrent: Bool = false, usage: ProviderUsage? = nil, limit: ProviderLimit? = nil) {
-        self.slug = slug; self.name = name; self.models = models; self.authenticated = authenticated; self.authType = authType
+        self.slug = slug; self.name = name; self.models = models; self.capabilities = capabilities
+        self.authenticated = authenticated; self.authType = authType
         self.keyEnv = keyEnv; self.apiURL = apiURL; self.isCurrent = isCurrent; self.usage = usage; self.limit = limit
     }
 
     init?(_ value: JSONValue) {
         guard let slug = value["slug"]?.string else { return nil }
+        var caps: [String: ModelCapabilities] = [:]
+        for (id, entry) in value["capabilities"]?.object ?? [:] {
+            caps[id] = ModelCapabilities(fast: entry["fast"]?.bool, reasoning: entry["reasoning"]?.bool,
+                                         canDisableReasoning: entry["can_disable_reasoning"]?.bool,
+                                         daybreak: entry["daybreak"]?.bool)
+        }
         self.init(slug: slug, name: RosterText.trimmed(value["name"]) ?? slug, models: value["models"]?.array?.compactMap(\.string) ?? [],
+                  capabilities: caps,
                   authenticated: value["authenticated"]?.bool, authType: value["auth_type"]?.string,
                   keyEnv: RosterText.trimmed(value["key_env"]), apiURL: RosterText.trimmed(value["api_url"]),
                   isCurrent: value["is_current"]?.bool ?? false,

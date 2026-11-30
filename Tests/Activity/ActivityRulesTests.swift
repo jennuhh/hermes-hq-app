@@ -412,6 +412,88 @@ struct DelegateModelTests {
         // The cache form round-trips.
         #expect(ToolCard(json: image!.json) == image)
     }
+
+    @Test func routedDelegateCardsKeepRouteErrorsAndHints() {
+        let args: [String: JSONValue] = [
+            "tasks": [
+                ["goal": "Quick lookup", "option": "fast"],
+                ["goal": "Restricted task", "option": "unknown"],
+            ],
+        ]
+        let hints = ToolCards.delegateRouteHints(.object(args))
+        #expect(hints == ["fast", "unknown"])
+
+        let runningRows = ToolCards.rows(goals: ToolCards.delegateGoals(.object(args)), card: nil, hasResult: false,
+                                         toolCallId: "d-run", routeHints: hints)
+        #expect(runningRows.map(\.routeLabel) == ["fast", "unknown"])
+
+        let result: JSONValue = [
+            "results": [
+                [
+                    "status": "completed",
+                    "summary": "Found the answer.",
+                    "duration_seconds": 3.4,
+                    "route": [
+                        "backend": "model_map",
+                        "label": "fast",
+                        "provider": "openrouter",
+                        "model": "google/gemini-3-flash-preview",
+                        "fallback_activated": true,
+                    ],
+                ],
+                [
+                    "status": "error",
+                    "summary": .null,
+                    "error": "Unknown route 'unknown'. Available routes: fast, deep.",
+                    "route": [
+                        "backend": "model_map",
+                        "label": "unknown",
+                        "refused": true,
+                    ],
+                ],
+            ],
+        ]
+        let card = ToolCards.card(name: "delegate_task", args: args, result: result)
+        #expect(ToolCard(json: card!.json) == card, "cache form round-trips route metadata and errors")
+
+        let rows = ToolCards.rows(goals: ToolCards.delegateGoals(.object(args)), card: card, hasResult: true,
+                                  toolCallId: "d-1", routeHints: hints)
+        #expect(rows.count == 2)
+        #expect(rows[0].status == .completed)
+        #expect(rows[0].routeLabel == "fast")
+        #expect(rows[0].fallbackActivated)
+        #expect(rows[0].model == "google/gemini-3-flash-preview")
+        #expect(rows[1].status == .failed)
+        #expect(rows[1].routeLabel == "unknown")
+        #expect(rows[1].routeRefused)
+        #expect(rows[1].activity == ["Unknown route 'unknown'. Available routes: fast, deep."])
+
+        // Top-level fail-closed backend error without `results` surfaces on the delegate row.
+        let failClosed = ToolCards.card(
+            name: "delegate_task",
+            args: ["goal": "Audit config"],
+            result: ["error": "Delegation backend 'model_map' is configured but not available."]
+        )
+        let failClosedRows = ToolCards.rows(goals: ["Audit config"], card: failClosed, hasResult: true, toolCallId: "d-2")
+        #expect(failClosedRows.count == 1)
+        #expect(failClosedRows[0].status == .failed)
+        #expect(failClosedRows[0].activity == ["Delegation backend 'model_map' is configured but not available."])
+
+        // Delegate stand-in payloads also carry error text and route labels.
+        let standIns = SubagentRules.delegatePayloads(
+            ["name": "delegate_task", "id": "d-1", "args": .object(args), "result": result],
+            complete: true,
+            sourceEventType: "tool.complete"
+        )
+        #expect(standIns.count == 2)
+        let first = SubagentRules.toProgress(standIns[0], prev: nil, eventType: "subagent.complete", now: 100)
+        let second = SubagentRules.toProgress(standIns[1], prev: nil, eventType: "subagent.complete", now: 100)
+        #expect(first.routeLabel == "fast")
+        #expect(first.model == "google/gemini-3-flash-preview")
+        #expect(second.status == .failed)
+        #expect(second.routeLabel == "unknown")
+        #expect(second.summary == "Unknown route 'unknown'. Available routes: fast, deep.")
+    }
 }
 
 @Suite("Activity · diffs, waits, steps")

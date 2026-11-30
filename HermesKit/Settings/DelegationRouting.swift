@@ -13,10 +13,15 @@ nonisolated enum DelegationMode {
     static let pluginModes = [modelMap, profileRoutes]
     static let knownModes = [defaultMode, modelMap, profileRoutes]
 
-    /// `service_tier` values accepted by `web_routers/delegation.py` (empty = inherit).
+    static let advancedDelegationPluginName = "advanced-delegation"
+    static let advancedDelegationRepoSource = "NousResearch/hermes-official-plugins#advanced-delegation"
+
+    /// `service_tier` values accepted by `web_routers/delegation.py` (empty = inherit provider/subagent default).
     static let serviceTiers = ["normal", "fast", "ultrafast"]
-    /// `reasoning_effort` values accepted for a route (empty = inherit).
-    static let reasoningEfforts = ["", "none", "minimal", "low", "medium", "high", "xhigh"]
+    /// `reasoning_effort` values accepted for a route (`hermes_constants.VALID_REASONING_EFFORTS` plus `none` and empty = inherit).
+    static let reasoningEfforts = ["", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+    /// Optional wire protocol overrides for direct `base_url` endpoints (empty = auto-detect).
+    static let apiModes = ["", "chat_completions", "codex_responses", "anthropic_messages"]
 
     /// Subagent fields that do not apply when a pluggable backend (`model_map`, `profile_routes`, or third-party) is active.
     static let inactiveFields: Set<String> = ["delegation.model", "delegation.provider"]
@@ -47,19 +52,19 @@ nonisolated enum DelegationMode {
         }
         switch mode {
         case defaultMode:
-            return "Every subagent uses Subagent Model and Subagent Provider, else your main model."
+            return "Every subagent uses Subagent Model below, else your main model."
         case modelMap:
-            return "The agent picks a named model route for each subagent."
+            return "Name a few models. The agent picks one for each subagent."
         case profileRoutes:
-            return "The agent runs a subagent as one of your Hermes profiles."
+            return "Subagents run as one of your Hermes profiles, with its own model, skills, and keys."
         default:
-            return "A custom delegation backend."
+            return "From a plugin. Its settings live with that plugin."
         }
     }
 
     static func serviceTierLabel(_ tier: String) -> String {
         switch tier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "": return "Same as Main Model"
+        case "": return "Subagent Default"
         case "normal": return "Normal"
         case "fast": return "Fast"
         case "ultrafast": return "Ultrafast"
@@ -68,7 +73,19 @@ nonisolated enum DelegationMode {
     }
 
     static func reasoningEffortLabel(_ effort: String) -> String {
-        ConfigRenderer.optionLabel(key: "delegation.reasoning_effort", effort.trimmingCharacters(in: .whitespacesAndNewlines))
+        let trimmed = effort.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "Subagent Default" }
+        return ConfigRenderer.optionLabel(key: "delegation.reasoning_effort", trimmed)
+    }
+
+    static func apiModeLabel(_ mode: String) -> String {
+        switch mode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "": return "Automatic"
+        case "chat_completions": return "Chat Completions"
+        case "codex_responses": return "Codex Responses"
+        case "anthropic_messages": return "Anthropic Messages"
+        default: return ConfigText.pretty(mode)
+        }
     }
 
     static func isCodexProvider(_ provider: String) -> Bool {
@@ -179,6 +196,9 @@ nonisolated struct DelegationModelRoute: Sendable, Hashable, Identifiable {
     /// Display-only redacted preview from the gateway (or a newly entered key for custom endpoints).
     var apiKey: String = ""
     var fallbackProviders: [DelegationFallback] = []
+    /// When true and `fallbackProviders` is empty, serializes `"fallback_providers": []` to explicitly disable
+    /// inheriting `delegation.fallback_providers` (whereas false omits the key so inheritance stays active).
+    var disableFallbacks: Bool = false
     var daybreak: Bool = false
     /// Unrecognised YAML keys (e.g. `request_overrides`, custom plugin fields) preserved across edits.
     var extras: [String: JSONValue] = [:]
@@ -195,7 +215,7 @@ nonisolated struct DelegationModelRoute: Sendable, Hashable, Identifiable {
 
     init(name: String, description: String, provider: String = "", model: String, baseURL: String = "",
          apiMode: String = "", reasoningEffort: String = "", serviceTier: String = "", apiKey: String = "",
-         fallbackProviders: [DelegationFallback] = [], daybreak: Bool = false,
+         fallbackProviders: [DelegationFallback] = [], disableFallbacks: Bool = false, daybreak: Bool = false,
          extras: [String: JSONValue] = [:], originalName: String? = nil) {
         self.name = name
         self.description = description
@@ -207,6 +227,7 @@ nonisolated struct DelegationModelRoute: Sendable, Hashable, Identifiable {
         self.serviceTier = serviceTier
         self.apiKey = apiKey
         self.fallbackProviders = fallbackProviders
+        self.disableFallbacks = fallbackProviders.isEmpty ? disableFallbacks : false
         self.daybreak = daybreak
         self.extras = extras
         self.originalName = originalName
@@ -218,6 +239,9 @@ nonisolated struct DelegationModelRoute: Sendable, Hashable, Identifiable {
         for (key, value) in object where !Self.knownKeys.contains(key) {
             extras[key] = value
         }
+        let rawFallbacks = object["fallback_providers"]?.array
+        let parsedFallbacks = DelegationFallback.list(object["fallback_providers"])
+        let explicitlyDisabled = rawFallbacks != nil && parsedFallbacks.isEmpty
         self.init(
             name: name,
             description: RosterText.trimmed(object["description"]) ?? "",
@@ -228,7 +252,8 @@ nonisolated struct DelegationModelRoute: Sendable, Hashable, Identifiable {
             reasoningEffort: RosterText.trimmed(object["reasoning_effort"]) ?? "",
             serviceTier: RosterText.trimmed(object["service_tier"]) ?? "",
             apiKey: RosterText.trimmed(object["api_key"]) ?? "",
-            fallbackProviders: DelegationFallback.list(object["fallback_providers"]),
+            fallbackProviders: parsedFallbacks,
+            disableFallbacks: explicitlyDisabled,
             daybreak: object["daybreak"]?.bool == true,
             extras: extras
         )
@@ -245,7 +270,11 @@ nonisolated struct DelegationModelRoute: Sendable, Hashable, Identifiable {
         if !reasoningEffort.isEmpty { out["reasoning_effort"] = .string(reasoningEffort) }
         if !serviceTier.isEmpty { out["service_tier"] = .string(serviceTier) }
         if !apiKey.isEmpty { out["api_key"] = .string(apiKey) }
-        if !fallbackProviders.isEmpty { out["fallback_providers"] = .array(fallbackProviders.map(\.wireJSON)) }
+        if !fallbackProviders.isEmpty {
+            out["fallback_providers"] = .array(fallbackProviders.map(\.wireJSON))
+        } else if disableFallbacks {
+            out["fallback_providers"] = .array([])
+        }
         if daybreak { out["daybreak"] = .bool(true) }
         if includeOriginalName, let originalName, !originalName.isEmpty {
             out["original_name"] = .string(originalName)
@@ -276,6 +305,8 @@ nonisolated struct DelegationModelRoute: Sendable, Hashable, Identifiable {
         if !fallbackProviders.isEmpty {
             let n = fallbackProviders.count
             parts.append("+\(n) \(n == 1 ? "fallback" : "fallbacks")")
+        } else if disableFallbacks {
+            parts.append("No fallback")
         }
         return parts.joined(separator: " · ")
     }
@@ -433,6 +464,8 @@ nonisolated struct DelegationModelRouteDraft: Sendable, Hashable {
         case spaces
         case duplicate
         case daybreakRequiresCodex
+        case daybreakRequiresPlugin
+        case daybreakModelUnlisted
 
         func message(for field: Field) -> String {
             switch self {
@@ -450,6 +483,10 @@ nonisolated struct DelegationModelRouteDraft: Sendable, Hashable {
                 return "Another route already uses that name."
             case .daybreakRequiresCodex:
                 return "Daybreak requires the OpenAI Codex provider."
+            case .daybreakRequiresPlugin:
+                return "Your Advanced Delegation plugin doesn’t run Daybreak routes yet. Update it, or turn Daybreak off."
+            case .daybreakModelUnlisted:
+                return "This model isn’t listed for Daybreak on your account. Turn Daybreak off or pick another model."
             }
         }
     }
@@ -459,10 +496,12 @@ nonisolated struct DelegationModelRouteDraft: Sendable, Hashable {
     var provider = ""
     var model = ""
     var baseURL = ""
+    var apiMode = ""
     var reasoningEffort = ""
     var serviceTier = ""
     var apiKey = ""
     var fallbackProviders: [DelegationFallback] = []
+    var disableFallbacks = false
     var daybreak = false
 
     init() {}
@@ -473,14 +512,16 @@ nonisolated struct DelegationModelRouteDraft: Sendable, Hashable {
         provider = route.provider
         model = route.model
         baseURL = route.baseURL
+        apiMode = route.apiMode
         reasoningEffort = route.reasoningEffort
         serviceTier = route.serviceTier
         apiKey = route.apiKey
         fallbackProviders = route.fallbackProviders
+        disableFallbacks = route.disableFallbacks
         daybreak = route.daybreak
     }
 
-    func validate(taken: [String]) -> [Field: Problem] {
+    func validate(taken: [String], supportsDaybreak: Bool = true, modelOffersDaybreak: Bool? = nil) -> [Field: Problem] {
         var problems: [Field: Problem] = [:]
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedName.isEmpty {
@@ -501,8 +542,14 @@ nonisolated struct DelegationModelRouteDraft: Sendable, Hashable {
         if !hasProvider && !hasBaseURL {
             problems[.provider] = .required
         }
-        if daybreak && !DelegationMode.isCodexProvider(provider) {
-            problems[.daybreak] = .daybreakRequiresCodex
+        if daybreak {
+            if !supportsDaybreak {
+                problems[.daybreak] = .daybreakRequiresPlugin
+            } else if !DelegationMode.isCodexProvider(provider) {
+                problems[.daybreak] = .daybreakRequiresCodex
+            } else if modelOffersDaybreak == false {
+                problems[.daybreak] = .daybreakModelUnlisted
+            }
         }
         return problems
     }
@@ -514,15 +561,77 @@ nonisolated struct DelegationModelRouteDraft: Sendable, Hashable {
             provider: provider.trimmingCharacters(in: .whitespacesAndNewlines),
             model: model.trimmingCharacters(in: .whitespacesAndNewlines),
             baseURL: baseURL.trimmingCharacters(in: .whitespacesAndNewlines),
-            apiMode: previous?.apiMode ?? "",
+            apiMode: apiMode.trimmingCharacters(in: .whitespacesAndNewlines),
             reasoningEffort: reasoningEffort.trimmingCharacters(in: .whitespacesAndNewlines),
             serviceTier: serviceTier.trimmingCharacters(in: .whitespacesAndNewlines),
             apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines),
             fallbackProviders: fallbackProviders,
+            disableFallbacks: fallbackProviders.isEmpty ? disableFallbacks : false,
             daybreak: daybreak,
             extras: previous?.extras ?? [:],
             originalName: previous?.name
         )
+    }
+}
+
+/// Named model-route presets exposed by `advanced-delegation`'s plugin API (`/api/plugins/advanced-delegation/presets`).
+nonisolated struct DelegationPresetsState: Sendable, Equatable {
+    var names: [String] = []
+    /// Non-empty only while the live model_map routes still match the named snapshot.
+    var active: String? = nil
+
+    init(names: [String] = [], active: String? = nil) {
+        self.names = names
+        let trimmed = active?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.active = !trimmed.isEmpty && names.contains(trimmed) ? trimmed : nil
+    }
+
+    init(_ json: JSONValue) {
+        let names = (json["names"]?.array ?? []).compactMap(\.string)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let active = RosterText.trimmed(json["active"])
+        self.init(names: names, active: active)
+    }
+}
+
+/// Validation matching `advanced-delegation/store.py` (`_NAME_RE`).
+nonisolated enum DelegationPresetName {
+    private static let pattern = try! NSRegularExpression(pattern: #"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"#)
+
+    static func normalized(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func problem(_ raw: String) -> String? {
+        let name = normalized(raw)
+        guard !name.isEmpty else { return "Enter a preset name." }
+        let range = NSRange(name.startIndex..., in: name)
+        guard pattern.firstMatch(in: name, range: range) != nil else {
+            return "Use letters, digits, periods, underscores, or hyphens (start with a letter or digit, up to 64 characters)."
+        }
+        return nil
+    }
+}
+
+/// Where the official `advanced-delegation` plugin stands for the active profile.
+nonisolated enum AdvancedDelegationPluginState: Equatable, Sendable {
+    case loading
+    case missing
+    case disabled(key: String)
+    case notLoaded
+    case ready
+
+    static func resolve(plugins: [PluginInfo]?, routing: DelegationRoutingState) -> Self {
+        if !routing.needsAdvancedDelegationPlugin { return .ready }
+        guard let plugins else { return .loading }
+        let hit = plugins.first {
+            $0.name == DelegationMode.advancedDelegationPluginName
+                || $0.catalogName == DelegationMode.advancedDelegationPluginName
+                || $0.key == DelegationMode.advancedDelegationPluginName
+        }
+        guard let hit else { return .missing }
+        return hit.enabled ? .notLoaded : .disabled(key: hit.key ?? hit.name)
     }
 }
 
@@ -615,6 +724,16 @@ nonisolated struct DelegationRoutingState: Sendable, Equatable {
         configured != DelegationMode.defaultMode
     }
 
+    /// True when the saved backend cannot run on this profile (core fails closed, refusing all subagents).
+    var isBlocked: Bool { blockedReason != nil }
+
+    /// True when either official Advanced Delegation mode is unavailable or the saved official mode is blocked.
+    var needsAdvancedDelegationPlugin: Bool {
+        guard usesDedicatedAPI else { return false }
+        if DelegationMode.isPluginMode(configured), isBlocked { return true }
+        return DelegationMode.pluginModes.contains { !isAvailable($0) }
+    }
+
     var supportsDaybreak: Bool {
         backendInfo(DelegationMode.modelMap)?.routeKeys.contains("daybreak") == true
     }
@@ -666,5 +785,19 @@ nonisolated struct DelegationRoutingState: Sendable, Equatable {
 
     static func configPatchForProfileRoutes(_ routes: DelegationProfileRoutes) -> JSONValue {
         ["delegation": ["backends": [DelegationMode.profileRoutes: routes.wireJSON]]]
+    }
+
+    /// Patch for Default mode's `delegation.provider` + `delegation.model` (clearing stale direct-endpoint keys when leaving one).
+    static func configPatchForDefaultModel(provider: String, model: String, clearDirectEndpoint: Bool = false) -> JSONValue {
+        var delegation: [String: JSONValue] = [
+            "provider": .string(provider.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "model": .string(model.trimmingCharacters(in: .whitespacesAndNewlines)),
+        ]
+        if clearDirectEndpoint {
+            delegation["base_url"] = .string("")
+            delegation["api_key"] = .string("")
+            delegation["api_mode"] = .string("")
+        }
+        return ["delegation": .object(delegation)]
     }
 }

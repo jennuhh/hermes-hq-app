@@ -7,6 +7,7 @@ nonisolated struct ModelCapabilities: Hashable, Sendable {
     var fast: Bool?
     var reasoning: Bool?
     var canDisableReasoning: Bool?
+    var daybreak: Bool? = nil
 }
 
 nonisolated struct ModelProviderRow: Hashable, Sendable {
@@ -55,7 +56,8 @@ nonisolated struct ModelOptions: Hashable, Sendable {
             var caps: [String: ModelCapabilities] = [:]
             for (id, value) in row["capabilities"]?.object ?? [:] {
                 caps[id] = ModelCapabilities(fast: value["fast"]?.bool, reasoning: value["reasoning"]?.bool,
-                                             canDisableReasoning: value["can_disable_reasoning"]?.bool)
+                                             canDisableReasoning: value["can_disable_reasoning"]?.bool,
+                                             daybreak: value["daybreak"]?.bool)
             }
             var out = ModelProviderRow(slug: slug, name: row["name"]?.string ?? "",
                                        models: (row["models"]?.array ?? []).compactMap(\.string),

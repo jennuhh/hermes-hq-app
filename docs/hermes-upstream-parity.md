@@ -2,7 +2,7 @@
 
 Baseline: `v0.23.5`
 Upstream: `https://github.com/NousResearch/hermes-agent`
-Last Audited: `2026-11-28`
+Last Audited: `2026-11-29`
 
 This document tracks Hermes HQ (iOS, macOS / Mac Catalyst, and Windows) parity against `NousResearch/hermes-agent`. It is maintained together with `scripts/hermes-upstream-audit.py` and the daily T3 release-watcher task.
 
@@ -31,6 +31,7 @@ python3 scripts/hermes-upstream-audit.py --from v0.23.4 --to v0.23.5
 | Skills Hub updates, skill lock & `skills.changed` | `v0.23.2`–`v0.23.4` | `GET /api/skills/hub/updates`, `POST /api/skills/hub/update`, `PUT /api/skills/lock`, `skills.changed` | `HermesKit/Contracts+settings.swift`, `CapabilitiesStore.swift`, `App/Capabilities/CapabilitiesModel.swift`, `CapabilitiesViewController.swift`, `SkillPageController.swift` | `windows/src/Hermes.Core/Capabilities/CapabilityModels.cs`, `CapabilitiesApi.cs` |
 | Waiting on teammates | `v0.23.3` | `bot_delivery.list` | `HermesKit/Activity/TeammateWaits.swift`, `ActivityPill.swift`, `App/Chat/Activity/TeammateWaitsBody.swift`, `ChatActivityController.swift`, `ActivityShelfView.swift` | `windows/src/Hermes.Core/Activity/TeammateWaits.cs` (staged in `Hermes.Core`; WinUI shelf wiring pending) |
 | Hosted group chat controls & per-bot approval modes | `v0.23.2`–`v0.23.5` | `groups.approve`, `groups.continue`, `groups.context`, `groups.changed`, profile-scoped `config.get`/`config.set` `approvals.mode` | `HermesKit/Groups/GroupModels.swift`, `HostedRooms.swift`, `GroupStore.swift`, `Contracts+groups.swift`, `GroupRoomSession.swift`, `App/Groups/GroupRoomChrome.swift`, `GroupInfoSheet.swift` | `windows/src/Hermes.Core/Groups/HostedRoomsApi.cs` (staged in `Hermes.Core`; WinUI group-chrome wiring pending) |
+| Advanced Delegation routing, presets, plugin lifecycle, Daybreak gating & runtime route display | `v0.23.5` + `advanced-delegation` | `GET /api/delegation/routing`, `PUT /api/delegation/backend`, `PUT /api/delegation/backends/{model_map,profile_routes}`, `GET`/`POST /api/plugins/advanced-delegation/presets`, `capabilities.daybreak`, `delegate_task` `route` & `error` payloads | `HermesKit/Settings/DelegationRouting.swift`, `GatewaySettingsAPI.swift`, `ConfigCopy.swift`, `SettingsSearch.swift`, `HermesKit/Chat/ModelCatalog.swift`, `App/Settings/Config/ModelPages.swift`, `SubagentsPage.swift`, `HermesKit/Activity/{ToolCards,ActivityModels,SubagentRules}.swift`, `App/Chat/{Activity/ActivityRows,Activity/SubagentBodies,HelperStatusRows}.swift` | Pending (`windows/src/` has no Advanced Delegation settings or runtime route UI yet) |
 
 ## Intentionally Out of Scope (Desktop / Electron / Local-Only)
 

@@ -222,6 +222,139 @@ struct DelegationRoutingModelTests {
         #expect(hits.contains { $0.target == .page("advanced.delegation") })
         let profileHits = SettingsSearch.results("profile routes", in: entries)
         #expect(profileHits.contains { $0.target == .page("advanced.delegation") })
+        let presetHits = SettingsSearch.results("presets", in: entries)
+        #expect(presetHits.contains { $0.target == .page("advanced.delegation") })
+        let daybreakHits = SettingsSearch.results("daybreak", in: entries)
+        #expect(daybreakHits.contains { $0.target == .page("advanced.delegation") })
+    }
+
+    @Test func routeFallbackModesApiModeAndReasoningLabels() {
+        // Explicit empty fallback_providers array disables inherited fallbacks and round-trips as [].
+        let disabledJSON: JSONValue = [
+            "name": "strict",
+            "description": "Never fall back",
+            "base_url": "http://localhost:8080/v1",
+            "api_mode": "codex_responses",
+            "model": "qwen3-coder",
+            "fallback_providers": [],
+        ]
+        let strict = DelegationModelRoute(disabledJSON)!
+        #expect(strict.disableFallbacks)
+        #expect(strict.fallbackProviders.isEmpty)
+        #expect(strict.apiMode == "codex_responses")
+        #expect(strict.wireJSON()["fallback_providers"] == .array([]))
+        #expect(strict.wireJSON()["api_mode"] == "codex_responses")
+        #expect(strict.summaryLine(providerName: { $0 }, modelName: { _, m in m }).contains("No fallback"))
+
+        // Omitted fallback_providers stays inherited (not serialized as []).
+        let inherited = DelegationModelRoute(name: "auto", description: "Inherited", provider: "anthropic", model: "claude-sonnet-5")
+        #expect(!inherited.disableFallbacks)
+        #expect(inherited.wireJSON()["fallback_providers"] == nil)
+        #expect(!inherited.summaryLine(providerName: { $0 }, modelName: { _, m in m }).contains("No fallback"))
+
+        // Reasoning effort includes none, max, ultra; empty defaults read "Subagent Default".
+        #expect(DelegationMode.reasoningEfforts.contains("none"))
+        #expect(DelegationMode.reasoningEfforts.contains("max"))
+        #expect(DelegationMode.reasoningEfforts.contains("ultra"))
+        #expect(DelegationMode.reasoningEffortLabel("") == "Subagent Default")
+        #expect(DelegationMode.reasoningEffortLabel("none") == "Off")
+        #expect(DelegationMode.serviceTierLabel("") == "Subagent Default")
+        #expect(DelegationMode.apiModeLabel("") == "Automatic")
+        #expect(DelegationMode.apiModeLabel("anthropic_messages") == "Anthropic Messages")
+    }
+
+    @Test func daybreakValidationRespectsPluginSupportAndModelCatalog() {
+        var draft = DelegationModelRouteDraft()
+        draft.name = "codex-daybreak"
+        draft.description = "Trusted-access coding"
+        draft.provider = "openai-codex"
+        draft.model = "gpt-5.4"
+        draft.daybreak = true
+
+        #expect(draft.validate(taken: [], supportsDaybreak: false, modelOffersDaybreak: true)[.daybreak] == .daybreakRequiresPlugin)
+        #expect(draft.validate(taken: [], supportsDaybreak: true, modelOffersDaybreak: false)[.daybreak] == .daybreakModelUnlisted)
+        #expect(draft.validate(taken: [], supportsDaybreak: true, modelOffersDaybreak: true).isEmpty)
+        #expect(draft.validate(taken: [], supportsDaybreak: true, modelOffersDaybreak: nil).isEmpty)
+
+        // Capabilities decoding preserves `daybreak` on both ModelOptions and ModelProviderOption.
+        let optionsJSON: JSONValue = [
+            "providers": [
+                [
+                    "slug": "openai-codex",
+                    "name": "OpenAI Codex",
+                    "models": ["gpt-5.4", "gpt-5.3"],
+                    "capabilities": [
+                        "gpt-5.4": ["daybreak": true, "fast_mode": true],
+                        "gpt-5.3": ["daybreak": false],
+                    ],
+                ],
+            ],
+        ]
+        let parsedCatalog = ModelOptions(json: optionsJSON)
+        #expect(parsedCatalog.providers.first?.capabilities["gpt-5.4"]?.daybreak == true)
+        #expect(parsedCatalog.providers.first?.capabilities["gpt-5.3"]?.daybreak == false)
+        let providerOption = ModelProviderOption(optionsJSON["providers"]!.array![0])!
+        #expect(providerOption.capabilities["gpt-5.4"]?.daybreak == true)
+        #expect(providerOption.capabilities["gpt-5.3"]?.daybreak == false)
+    }
+
+    @Test func presetStateAndNameValidationAndPluginStateResolution() {
+        let presets = DelegationPresetsState(["names": ["work", "travel"], "active": "work"])
+        #expect(presets.names == ["work", "travel"])
+        #expect(presets.active == "work")
+
+        let staleActive = DelegationPresetsState(["names": ["work"], "active": "deleted"])
+        #expect(staleActive.active == nil)
+
+        #expect(DelegationPresetName.problem("fast_v1.2-prod") == nil)
+        #expect(DelegationPresetName.problem("") != nil)
+        #expect(DelegationPresetName.problem("-leading-dash") != nil)
+        #expect(DelegationPresetName.problem("has space") != nil)
+        #expect(DelegationPresetName.problem(String(repeating: "a", count: 65)) != nil)
+
+        let unavailableRouting = DelegationRoutingState(
+            configured: "default",
+            backends: [
+                DelegationBackendInfo(name: "default", label: "Default", available: true, builtin: true),
+                DelegationBackendInfo(name: "model_map", label: "Model routes", available: false, builtin: false),
+                DelegationBackendInfo(name: "profile_routes", label: "Profile routes", available: false, builtin: false),
+            ]
+        )
+        #expect(unavailableRouting.needsAdvancedDelegationPlugin)
+        #expect(AdvancedDelegationPluginState.resolve(plugins: nil, routing: unavailableRouting) == .loading)
+        #expect(AdvancedDelegationPluginState.resolve(plugins: [], routing: unavailableRouting) == .missing)
+
+        let disabledPlugin = PluginInfo(name: "advanced-delegation", key: "official/advanced-delegation",
+                                        version: "1.2.0", description: "", source: "catalog", enabled: false,
+                                        hasDesktopHalf: false, servers: [], updateAvailable: false, schema: [],
+                                        catalogName: "advanced-delegation")
+        #expect(AdvancedDelegationPluginState.resolve(plugins: [disabledPlugin], routing: unavailableRouting) == .disabled(key: "official/advanced-delegation"))
+
+        var enabledPlugin = disabledPlugin
+        enabledPlugin.enabled = true
+        #expect(AdvancedDelegationPluginState.resolve(plugins: [enabledPlugin], routing: unavailableRouting) == .notLoaded)
+
+        let readyRouting = DelegationRoutingState(
+            configured: "model_map",
+            backends: [
+                DelegationBackendInfo(name: "default", label: "Default", available: true, builtin: true),
+                DelegationBackendInfo(name: "model_map", label: "Model routes", available: true, builtin: false),
+                DelegationBackendInfo(name: "profile_routes", label: "Profile routes", available: true, builtin: false),
+            ]
+        )
+        #expect(!readyRouting.needsAdvancedDelegationPlugin)
+        #expect(AdvancedDelegationPluginState.resolve(plugins: [], routing: readyRouting) == .ready)
+
+        // Default model config patch clears stale direct endpoint keys only when requested.
+        let plainPatch = DelegationRoutingState.configPatchForDefaultModel(provider: "anthropic", model: "claude-sonnet-5")
+        #expect(plainPatch["delegation"]?["provider"] == "anthropic")
+        #expect(plainPatch["delegation"]?["model"] == "claude-sonnet-5")
+        #expect(plainPatch["delegation"]?["base_url"] == nil)
+
+        let clearedPatch = DelegationRoutingState.configPatchForDefaultModel(provider: "anthropic", model: "claude-sonnet-5", clearDirectEndpoint: true)
+        #expect(clearedPatch["delegation"]?["base_url"] == "")
+        #expect(clearedPatch["delegation"]?["api_key"] == "")
+        #expect(clearedPatch["delegation"]?["api_mode"] == "")
     }
 }
 
@@ -393,4 +526,295 @@ struct DelegationRoutingAPITests {
         #expect(put?.query == ["profile": "wren"])
         #expect(put?.body?["config"]?["delegation"]?["backends"]?["model_map"]?["options"]?.array?.count == 2)
     }
+
+    @Test func presetsLifecycleAndDefaultModelEndpointClearing() async {
+        let names = Mutex(["work"])
+        let active = Mutex<String?>("work")
+        let serverMap = Mutex(DelegationModelMap(
+            options: [DelegationModelRoute(name: "fast", description: "Quick", provider: "openrouter", model: "gemini-flash")],
+            defaultRoute: "fast"
+        ))
+        let serverConfig = Mutex<JSONValue>([
+            "delegation": [
+                "backend": "default",
+                "provider": "",
+                "model": "qwen3-coder",
+                "base_url": "http://localhost:8080/v1",
+                "api_key": "sk-•••9999",
+                "api_mode": "chat_completions",
+            ],
+        ])
+
+        let client = PagesFakeClient { request in
+            switch (request.method, request.path) {
+            case ("GET", "/api/config"):
+                return serverConfig.withLock { $0 }
+            case ("GET", "/api/config/schema"):
+                return ["fields": ["delegation.model": ["type": "string"], "delegation.provider": ["type": "string"]]]
+            case ("GET", "/api/config/defaults"):
+                return .object([:])
+            case ("PUT", "/api/config"):
+                if let patch = request.body?["config"] {
+                    serverConfig.withLock { $0 = ConfigPath.merge($0, patch) }
+                }
+                return ["ok": true]
+            case ("GET", "/api/delegation/routing"):
+                return [
+                    "configured": "model_map",
+                    "blocked_reason": .null,
+                    "backends": [
+                        ["name": "default", "label": "Default", "available": true, "builtin": true],
+                        ["name": "model_map", "label": "Model routes", "available": true, "builtin": false],
+                    ],
+                    "model_map": serverMap.withLock { $0.wireJSON(includeOriginalName: false) },
+                    "profile_routes": ["profiles": [], "default": .null],
+                    "profiles": ["default", "ivy"],
+                ]
+            case ("PUT", "/api/delegation/backends/model_map"):
+                let saved = DelegationModelMap(request.body)
+                serverMap.withLock { $0 = saved }
+                active.withLock { $0 = nil }
+                return ["ok": true, "model_map": saved.wireJSON(includeOriginalName: false)]
+            case ("GET", "/api/plugins/advanced-delegation/presets"):
+                return [
+                    "names": .array(names.withLock { $0.map(JSONValue.string) }),
+                    "active": active.withLock { $0.map(JSONValue.string) ?? .null },
+                ]
+            case ("POST", "/api/plugins/advanced-delegation/presets"):
+                let action = request.body?["action"]?.string ?? ""
+                let name = request.body?["name"]?.string ?? ""
+                switch action {
+                case "save":
+                    names.withLock { if !$0.contains(name) { $0.append(name) } }
+                    active.withLock { $0 = name }
+                case "use":
+                    active.withLock { $0 = name }
+                    serverMap.withLock {
+                        $0 = DelegationModelMap(
+                            options: [DelegationModelRoute(name: "deep", description: "Hard", provider: "anthropic", model: "claude-opus-5")],
+                            defaultRoute: "deep"
+                        )
+                    }
+                case "rename":
+                    let next = request.body?["new_name"]?.string ?? ""
+                    names.withLock { list in list = list.map { $0 == name ? next : $0 } }
+                    active.withLock { if $0 == name { $0 = next } }
+                case "delete":
+                    names.withLock { $0.removeAll { $0 == name } }
+                    active.withLock { if $0 == name { $0 = nil } }
+                default:
+                    break
+                }
+                return [
+                    "names": .array(names.withLock { $0.map(JSONValue.string) }),
+                    "active": active.withLock { $0.map(JSONValue.string) ?? .null },
+                ]
+            default:
+                return ["ok": true]
+            }
+        }
+
+        let store = GatewayConfigStore(api: GatewaySettingsAPI(client: client, profile: "ivy"))
+        await store.load()
+        let model = SubagentsRoutingModel(store: store, hostProfiles: ["default", "ivy"])
+        await model.load()
+        await model.loadPresets()
+        #expect(model.presetsSupported)
+        #expect(model.presets?.names == ["work"])
+        #expect(model.presets?.active == "work")
+
+        // Save, rename, use, and delete presets all scope with `?profile=ivy`.
+        #expect(await model.savePreset("travel"))
+        #expect(model.presets?.names == ["work", "travel"])
+        #expect(model.presets?.active == "travel")
+
+        #expect(await model.renamePreset(from: "travel", to: "mobile"))
+        #expect(model.presets?.names == ["work", "mobile"])
+        #expect(model.presets?.active == "mobile")
+
+        #expect(await model.usePreset("work"))
+        #expect(model.presets?.active == "work")
+        #expect(model.state?.modelMap.options.map(\.name) == ["deep"])
+
+        // Editing model_map refreshes presets so active clears once routes diverge.
+        let edited = model.state!.modelMap.withDefault(nil)
+        #expect(await model.saveModelMap(edited))
+        #expect(model.presets?.active == nil)
+
+        #expect(await model.deletePreset("mobile"))
+        #expect(model.presets?.names == ["work"])
+
+        let presetCalls = client.log.filter { $0.path == "/api/plugins/advanced-delegation/presets" }
+        #expect(presetCalls.count >= 6)
+        #expect(presetCalls.allSatisfy { $0.query == ["profile": "ivy"] })
+
+        // Picking a catalog model in Default mode clears stale direct-endpoint fields atomically.
+        #expect(await model.setDefaultSubagentModel(provider: "anthropic", model: "claude-sonnet-5"))
+        #expect(store.value("delegation.provider")?.string == "anthropic")
+        #expect(store.value("delegation.model")?.string == "claude-sonnet-5")
+        #expect(store.value("delegation.base_url")?.string == "")
+        #expect(store.value("delegation.api_key")?.string == "")
+        #expect(store.value("delegation.api_mode")?.string == "")
+    }
+
+    @Test func presetsHideGracefullyOn404AndCatalogOffersDaybreak() async {
+        let client = PagesFakeClient { request in
+            switch (request.method, request.path) {
+            case ("GET", "/api/delegation/routing"):
+                return [
+                    "configured": "model_map",
+                    "blocked_reason": .null,
+                    "backends": [
+                        ["name": "default", "label": "Default", "available": true, "builtin": true],
+                        ["name": "model_map", "label": "Model routes", "available": true, "builtin": false, "route_keys": ["daybreak"]],
+                    ],
+                    "model_map": ["options": [], "default": .null],
+                    "profile_routes": ["profiles": [], "default": .null],
+                    "profiles": ["default"],
+                ]
+            case ("GET", "/api/plugins/advanced-delegation/presets"):
+                throw httpError(404, "Not Found")
+            case ("GET", "/api/model/options"):
+                return [
+                    "providers": [
+                        [
+                            "slug": "openai-codex",
+                            "name": "OpenAI Codex",
+                            "models": ["gpt-5.4", "gpt-5.3"],
+                            "capabilities": [
+                                "gpt-5.4": ["daybreak": true],
+                                "gpt-5.3": ["daybreak": false],
+                            ],
+                        ],
+                    ],
+                ]
+            case ("GET", "/api/model/info"):
+                return ["provider": "openai-codex", "model": "gpt-5.4"]
+            default:
+                return ["ok": true]
+            }
+        }
+
+        let api = GatewaySettingsAPI(client: client)
+        let store = GatewayConfigStore(api: api)
+        let model = SubagentsRoutingModel(store: store)
+        await model.load()
+        await model.loadPresets()
+        #expect(!model.presetsSupported)
+        #expect(model.presets == nil)
+
+        let catalog = ModelCatalogModel(api: api)
+        #expect(catalog.offersDaybreak(provider: "openai-codex", model: "gpt-5.4") == nil)
+        await catalog.load()
+        #expect(catalog.offersDaybreak(provider: "openai-codex", model: "gpt-5.4") == true)
+        #expect(catalog.offersDaybreak(provider: "openai-codex", model: "gpt-5.3") == false)
+        #expect(catalog.offersDaybreak(provider: "anthropic", model: "claude-opus-5") == false)
+    }
+
+    @Test func pluginInstallFallsBackOnOldGatewayAndEnablesBackends() async {
+        let installed = Mutex(false)
+        let enabled = Mutex(false)
+        let rpcLog = Mutex<[(method: String, params: JSONValue)]>([])
+
+        let client = DelegationPluginFakeClient(
+            rest: { request in
+                switch (request.method, request.path) {
+                case ("GET", "/api/delegation/routing"):
+                    let active = installed.withLock { $0 } && enabled.withLock { $0 }
+                    return [
+                        "configured": "default",
+                        "blocked_reason": .null,
+                        "backends": [
+                            ["name": "default", "label": "Default", "available": true, "builtin": true],
+                            ["name": "model_map", "label": "Model routes", "available": .bool(active), "builtin": false],
+                            ["name": "profile_routes", "label": "Profile routes", "available": .bool(active), "builtin": false],
+                        ],
+                        "model_map": ["options": [], "default": .null],
+                        "profile_routes": ["profiles": [], "default": .null],
+                        "profiles": ["default"],
+                    ]
+                case ("GET", "/api/plugins/advanced-delegation/presets"):
+                    throw httpError(404, "Not Found")
+                default:
+                    return ["ok": true]
+                }
+            },
+            rpc: { method, params in
+                rpcLog.withLock { $0.append((method, params)) }
+                guard method == "plugins.manage" else { return .object([:]) }
+                switch params["action"]?.string {
+                case "list":
+                    if !installed.withLock({ $0 }) { return ["plugins": []] }
+                    return [
+                        "plugins": [[
+                            "name": "advanced-delegation",
+                            "key": "official/advanced-delegation",
+                            "catalog_name": "advanced-delegation",
+                            "enabled": .bool(enabled.withLock { $0 }),
+                        ]],
+                    ]
+                case "install":
+                    if params["catalog_name"] != nil {
+                        throw RPCError(code: 4019, message: "missing required parameter: identifier")
+                    }
+                    installed.withLock { $0 = true }
+                    enabled.withLock { $0 = params["enable"]?.bool ?? true }
+                    return ["ok": true, "name": "advanced-delegation"]
+                case "enable":
+                    enabled.withLock { $0 = true }
+                    return ["ok": true]
+                default:
+                    return ["ok": true]
+                }
+            }
+        )
+
+        let store = GatewayConfigStore(api: GatewaySettingsAPI(client: client, profile: "ivy"))
+        let capabilities = CapabilitiesStore(client: client)
+        let model = SubagentsRoutingModel(store: store, capabilities: capabilities)
+        await model.load()
+        await model.loadPluginState()
+        #expect(model.pluginState == .missing)
+
+        let ok = await model.installAdvancedDelegation()
+        #expect(ok)
+        #expect(model.pluginState == .ready)
+        #expect(model.state?.isAvailable("model_map") == true)
+        let installs = rpcLog.withLock { $0.filter { $0.params["action"] == "install" } }
+        #expect(installs.count == 2)
+        #expect(installs[0].params["catalog_name"] == "advanced-delegation")
+        #expect(installs[1].params["identifier"] == .string(DelegationMode.advancedDelegationRepoSource))
+        #expect(installs[1].params["profile"] == "ivy")
+    }
+}
+
+private nonisolated final class DelegationPluginFakeClient: GatewayClient, Sendable {
+    let account = GatewayAccount(id: "http://127.0.0.1:9736|delegation", baseURL: URL(string: "http://127.0.0.1:9736")!,
+                                 kind: .password, username: "test", label: "delegation fixture")
+    private let restHandler: @Sendable (PagesFakeClient.Request) async throws -> JSONValue
+    private let rpcHandler: @Sendable (String, JSONValue) async throws -> JSONValue
+
+    init(rest: @escaping @Sendable (PagesFakeClient.Request) async throws -> JSONValue,
+         rpc: @escaping @Sendable (String, JSONValue) async throws -> JSONValue) {
+        self.restHandler = rest
+        self.rpcHandler = rpc
+    }
+
+    func rest(_ method: String, _ path: String, query: [URLQueryItem], body: Data?) async throws -> Data {
+        var q: [String: String] = [:]
+        for item in query { q[item.name] = item.value ?? "" }
+        let req = PagesFakeClient.Request(method: method, path: path, query: q, body: body.flatMap { try? JSONValue.parse($0) })
+        return try await restHandler(req).encoded()
+    }
+
+    func call(_ method: String, _ params: JSONValue, timeout: Duration) async throws -> JSONValue {
+        try await rpcHandler(method, params)
+    }
+
+    func events() -> AsyncStream<GatewayEvent> { AsyncStream { _ in } }
+    func connectionStates() -> AsyncStream<ConnectionState> { AsyncStream { $0.yield(.ready) } }
+    var latestReady: JSONValue? { ["change_events": true] }
+    func appDidBecomeActive() {}
+    func appDidEnterBackground() {}
+    func shutdown() {}
 }
