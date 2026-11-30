@@ -154,11 +154,22 @@ final class GlyphSpinner: UILabel {
 /// The 1 s clock for elapsed timers (one for the whole app; subscribers are weak).
 final class ActivityClock {
     static let shared = ActivityClock()
-    private var handlers: [ObjectIdentifier: (weak: AnyObject?, run: () -> Void)] = [:]
+
+    private struct Entry {
+        weak var owner: AnyObject?
+        let run: () -> Void
+    }
+
+    private var handlers: [ObjectIdentifier: Entry] = [:]
     private var timer: Timer?
 
+    init() {}
+
+    var isRunning: Bool { timer != nil }
+    var subscriberCount: Int { handlers.count }
+
     func subscribe(_ owner: AnyObject, _ run: @escaping () -> Void) {
-        handlers[ObjectIdentifier(owner)] = (owner, run)
+        handlers[ObjectIdentifier(owner)] = Entry(owner: owner, run: run)
         if timer == nil {
             let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.fire() } }
             t.tolerance = 0.1
@@ -172,10 +183,18 @@ final class ActivityClock {
         if handlers.isEmpty { timer?.invalidate(); timer = nil }
     }
 
+    func fireForTesting() { fire() }
+
     private func fire() {
-        for (key, entry) in handlers {
-            if entry.weak == nil { handlers[key] = nil; continue }
+        for (key, entry) in Array(handlers) {
+            guard entry.owner != nil else {
+                if handlers[key]?.owner == nil { handlers[key] = nil }
+                continue
+            }
             entry.run()
+        }
+        for (key, entry) in handlers where entry.owner == nil {
+            handlers[key] = nil
         }
         if handlers.isEmpty { timer?.invalidate(); timer = nil }
     }

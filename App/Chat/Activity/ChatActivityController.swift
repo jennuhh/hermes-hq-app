@@ -7,7 +7,7 @@ import UIKit
 // and calls it at the places marked `[activity]`.
 
 @MainActor final class ChatActivityController: NSObject {
-    unowned let chat: ChatViewController
+    weak var chat: ChatViewController?
     let shelf = ActivityShelfView()
     private var shelfHeight: NSLayoutConstraint?
     /// The shelf's foot over what it sits on (`shelfGap`).
@@ -130,7 +130,7 @@ import UIKit
     var browserChip: (words: String, asking: Bool)? {
         didSet {
             if installed { updateShelf(animated: true) }
-            chat.onBrowserChipChanged?()
+            chat?.onBrowserChipChanged?()
         }
     }
     /// [browser] The chip was tapped (opens Watch Browser).
@@ -153,21 +153,31 @@ import UIKit
         super.init()
     }
 
-    isolated deinit {
-        if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
+    func uninstall() {
+        if let settingsObserver {
+            NotificationCenter.default.removeObserver(settingsObserver)
+            self.settingsObserver = nil
+        }
         ActivityClock.shared.unsubscribe(self)
         backgroundPoll?.cancel()        // [background]
+        backgroundPoll = nil
+        teammatesPollToken = nil
         teammatesPoll?.cancel()
+        teammatesPoll = nil
     }
 
-    var provider: ChatActivityProviding? { chat.session as? ChatActivityProviding }
+    isolated deinit {
+        uninstall()
+    }
+
+    var provider: ChatActivityProviding? { chat?.session as? ChatActivityProviding }
 
     // MARK: Install (viewDidLoad)
 
     /// `shelfBase`: the view the shelf sits on (integration: the voice memo notice, itself on the queue card; its top is
     /// the queue card's while collapsed). Nil = the queue card.
     func install(queueCard: UIView, jumpBottom: NSLayoutConstraint, statusAnchor: NSLayoutYAxisAnchor, shelfBase: UIView? = nil) {
-        guard !installed else { return }
+        guard !installed, let chat else { return }
         installed = true
         self.queueCard = queueCard
         self.jumpBottom = jumpBottom
@@ -254,7 +264,7 @@ import UIKit
         attached = on
         onAttachedChange?(on)       // [browser]
         reportVisibility(force: true)
-        if on { updateShelf(animated: false) }
+        if on { updateShelf(animated: false) } else { ActivityClock.shared.unsubscribe(self) }
         if on { pollBackground() } else { backgroundPoll?.cancel(); backgroundPoll = nil }   // [background]
         if on { pollTeammates() } else { teammatesPollToken = nil; teammatesPoll?.cancel(); teammatesPoll = nil }
         #if DEBUG
@@ -301,7 +311,7 @@ import UIKit
     /// responds `-32601` (older Hermes).
     private func pollTeammates() {
         guard attached, !teammatesUnsupported, teammatesPoll == nil,
-              let live = chat.session as? LiveChatSession, live.menus.isBotChat else { return }
+              let live = chat?.session as? LiveChatSession, live.menus.isBotChat else { return }
         let profile = live.profile.isEmpty ? "default" : live.profile
         let token = UUID()
         teammatesPollToken = token
@@ -310,12 +320,15 @@ import UIKit
             while !Task.isCancelled {
                 if !first { try? await Task.sleep(for: .seconds(Self.backgroundPollSeconds)) }
                 first = false
-                guard !Task.isCancelled, let live, let self, self.attached, self.teammatesPollToken == token else { break }
+                guard !Task.isCancelled, let live,
+                      let attached = self?.attached, attached,
+                      self?.teammatesPollToken == token else { break }
                 guard live.connection == .ready else { continue }
                 do {
-                    switch try await TeammateWaitsAPI.list(client: live.client, profile: profile) {
+                    let result = try await TeammateWaitsAPI.list(client: live.client, profile: profile)
+                    guard !Task.isCancelled, let self, self.teammatesPollToken == token else { break }
+                    switch result {
                     case .unsupported:
-                        guard self.teammatesPollToken == token else { return }
                         self.teammatesUnsupported = true
                         if !self.teammateWaits.isEmpty {
                             self.teammateWaits = []
@@ -325,7 +338,6 @@ import UIKit
                         self.teammatesPollToken = nil
                         return
                     case .rows(let rows):
-                        guard !Task.isCancelled, self.teammatesPollToken == token else { break }
                         if rows != self.teammateWaits {
                             self.teammateWaits = rows
                             self.updateShelf(animated: true)
@@ -347,7 +359,7 @@ import UIKit
     /// Reads the chat's running commands now, then every 5 s while one runs or the bot works; stops when neither (the
     /// next turn starts it again). Only while the chat shows. An older Hermes without `process.list` never asks again.
     private func pollBackground() {
-        guard attached, backgroundPoll == nil, let live = chat.session as? LiveChatSession, live.offersRunningCommands else { return }
+        guard attached, backgroundPoll == nil, let live = chat?.session as? LiveChatSession, live.offersRunningCommands else { return }
         backgroundPoll = Task { [weak self, weak live] in
             var first = true
             while !Task.isCancelled {
@@ -364,6 +376,7 @@ import UIKit
     }
 
     private func showBackground(_ fetched: [BackgroundProcess]) {
+        guard let chat else { return }
         // Each job is named by the bot's own words before the call that started it, read from this chat's transcript
         // (its newest 300 messages: a job started further back is named from its command).
         let messages = Array(chat.session.messages.suffix(300))
@@ -416,7 +429,7 @@ import UIKit
 
     /// Stop Task: `process.kill` for that one command; the turn and the others keep running.
     private func stopBackground(_ id: String) {
-        guard let live = chat.session as? LiveChatSession else { return }
+        guard let live = chat?.session as? LiveChatSession else { return }
         Haptics.play(.selection)
         backgroundStopping.insert(id)
         updateShelf(animated: true)
@@ -425,7 +438,7 @@ import UIKit
                 try await live.stopCommand(id)
             } catch {
                 self?.backgroundStopping.remove(id)
-                if let self { FailureAlert.present(title: "Couldn’t Stop the Task", reason: MenusError.text(error), from: self.chat) }
+                if let chat = self?.chat { FailureAlert.present(title: "Couldn’t Stop the Task", reason: MenusError.text(error), from: chat) }
             }
             if let list = await live.runningCommands() { self?.showBackground(list) }
             self?.updateShelf(animated: true)
@@ -440,6 +453,7 @@ import UIKit
     }
 
     private func activityChanged() {
+        guard let chat else { return }
         let previous = lastCardKey
         updateShelf(animated: true)
         // The delegate cards follow their children (the ticker, statuses, timers). [perf] Only when what the cards read
@@ -507,6 +521,7 @@ import UIKit
 
     /// A Tool Calls setting changed (the settings screen plays its own selection tap, once).
     private func settingsChanged() {
+        guard let chat else { return }
         invalidateCards()
         chat.activityRebuildAll()
         updateStatusTap()
@@ -520,6 +535,7 @@ import UIKit
         a.hideSteps = ToolCallSettings.hidesSteps
         a.fileChanges = ToolCallSettings.fileChanges
         a.revealed = revealed
+        guard let chat else { return a }
         a.profile = chat.session.profile
         if let p = provider {
             a.showReasoning = p.displayFlags.showReasoning
@@ -548,6 +564,7 @@ import UIKit
 
     /// A reply that turned from working to done while on screen folds its steps (§10.5).
     private func noteFolds() {
+        guard let chat else { return }
         let messages = chat.session.messages
         let running = chat.session.isRunning
         let anchor = provider?.hiddenTurnAnchor
@@ -567,13 +584,15 @@ import UIKit
     // MARK: The fold: fade in place, one removal, slide what moved
 
     private func stepCells(of messageId: String) -> [ChatBaseCell] {
-        chat.tableView.visibleCells.compactMap { $0 as? ChatBaseCell }.filter { cell in
+        guard let chat else { return [] }
+        return chat.tableView.visibleCells.compactMap { $0 as? ChatBaseCell }.filter { cell in
             guard cell.rowId.hasPrefix(messageId + "|"), let row = chat.activityRow(id: cell.rowId) else { return false }
             return row.isStepBlock
         }
     }
 
     private func fade(_ messageId: String) {
+        guard let chat else { return }
         let cells = stepCells(of: messageId)
         guard !cells.isEmpty, chat.view.window != nil, !HQMotion.reduced else { finishFold(messageId, slide: false); return }
         #if DEBUG
@@ -599,6 +618,7 @@ import UIKit
     /// Step 2: one update removes the faded steps (and brings the held action row). A stream glide or the send lift
     /// still moving the rows ends first — the slide never runs on top of them (`steps-fold.ts:69-71`).
     private func finishFold(_ messageId: String, slide: Bool, waited: Int = 0) {
+        guard let chat else { return }
         if slide, chat.activityMotionBusy, waited < 36 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
                 self?.finishFold(messageId, slide: slide, waited: waited + 1)
@@ -641,7 +661,7 @@ import UIKit
 
     /// Before an apply while a fold or a reveal waits: where the rows on screen are (for the slide).
     func willApply() {
-        guard slideWanted, foldPending != nil || revealPending != nil else { return }
+        guard slideWanted, foldPending != nil || revealPending != nil, let chat else { return }
         var frames: [String: CGFloat] = [:]
         for case let cell as ChatBaseCell in chat.tableView.visibleCells {
             frames[cell.rowId] = cell.convert(cell.bounds, to: chat.view).minY
@@ -659,6 +679,7 @@ import UIKit
             restore(entry.view)
             return true
         }
+        guard let chat else { return false }
         var slid = false
         if let id = foldPending, !chat.activityHasStepRows(of: id) {
             let frames = flipFrames
@@ -686,6 +707,7 @@ import UIKit
     /// Step 3: every visible row that moved starts where it was (a transform equal to old − new) and slides home. Rows
     /// that arrived at the newest end (the reply's action row) travel with the row above them.
     private func slide(from frames: [String: CGFloat], fold: Bool = false) -> Bool {
+        guard let chat else { return false }
         let table = chat.tableView
         table.layoutIfNeeded()
         let ordered = (table.indexPathsForVisibleRows ?? []).sorted { $0.row < $1.row }
@@ -720,6 +742,7 @@ import UIKit
     /// The reply menu's item for `messageId` (nil when it has no steps to show or hide). The menus stream appends it last
     /// (`StepsMenu.item(forMessage:in:)`).
     func stepsMenuItem(forMessage messageId: String) -> UIAction? {
+        guard let chat else { return nil }
         let messages = chat.session.messages
         guard let index = messages.lastIndex(where: { $0.id == messageId }), messages[index].role == .assistant else { return nil }
         let m = messages[index]
@@ -748,6 +771,7 @@ import UIKit
     }
 
     private func showSteps(_ id: String) {
+        guard let chat else { return }
         revealed.insert(id)
         revealPending = id
         // The rows above make room by sliding, like the fold (the reply keeps its place).
@@ -767,7 +791,7 @@ import UIKit
     private func updateStatusTap() {
         let on = ToolCallSettings.style == .header && (provider?.statusIsWorking ?? false)
         statusTap.isHidden = !on
-        statusTap.accessibilityLabel = "\(chat.session.statusText ?? "Working"). Show Steps"
+        statusTap.accessibilityLabel = "\(chat?.session.statusText ?? "Working"). Show Steps"
     }
 
     @objc private func statusTapped() {
@@ -777,6 +801,7 @@ import UIKit
 
     /// The tool calls of the turn that ends with `messageId` (nil: the latest turn), in order.
     private func turnSteps(endingAt messageId: String?) -> [StepsListViewController.Step] {
+        guard let chat else { return [] }
         let messages = chat.session.messages
         var end = messages.count - 1
         if let messageId, let i = messages.lastIndex(where: { $0.id == messageId }) { end = i }
@@ -795,6 +820,7 @@ import UIKit
     }
 
     func openStepsSheet(forMessage messageId: String?) {
+        guard let chat else { return }
         #if targetEnvironment(macCatalyst)
         // [mac-layout] The live turn's steps open in the inspector beside the chat when the window has one.
         if messageId == nil, let inspector = MacInspector.beside(chat) { inspector.show(.steps); return }
@@ -832,21 +858,21 @@ import UIKit
     /// A good path that wouldn't load turns its row into the link row (one size change); the link's tap tries again.
     func imageFailed(path: String, messageId: String, retry: Bool) {
         if retry { guard failedImages.remove(path) != nil else { return } } else { guard failedImages.insert(path).inserted else { return } }
-        chat.activityRebuild(messageIds: [messageId])
+        chat?.activityRebuild(messageIds: [messageId])
     }
 
     // MARK: The step sheet (§12)
 
     func stepDetail(messageId: String, call: ToolCall) -> StepDetailViewController {
-        let details = chat.session as? ChatToolDetails
+        let details = chat?.session as? ChatToolDetails
         let detail = details?.toolDetail(messageId: messageId, toolId: call.id)
         var source: StepOutputSource?
-        if let ref = detail?.payloadRef, let live = chat.session as? LiveChatSession {
+        if let ref = detail?.payloadRef, let live = chat?.session as? LiveChatSession {
             source = StepOutputSource(client: live.client, routeName: live.perfFeatures?.routeName ?? "hermes-hq-performance", ref: ref)
         }
         let page = StepDetailViewController(call: call, detail: detail, source: source)
         page.detailProvider = { [weak details] in details?.toolDetail(messageId: messageId, toolId: call.id) }
-        if detail?.screenshot != nil, let live = chat.session as? LiveChatSession {      // [screen] the step's screenshot
+        if detail?.screenshot != nil, let live = chat?.session as? LiveChatSession {      // [screen] the step's screenshot
             let made = detail?.screenshot?.capturedAt ?? live.messages.first { $0.id == messageId }?.timestamp?.timeIntervalSince1970
             page.screenshotContext = .init(client: live.client, profile: live.profile, sessionId: live.readSessionId, completedAt: made)
         }
@@ -856,6 +882,7 @@ import UIKit
 
     /// A step row or a bubble line: its sheet.
     func presentStep(messageId: String, call: ToolCall) {
+        guard let chat else { return }
         let page = stepDetail(messageId: messageId, call: call)
         chat.present(ChatSheet.wrap(page, title: StepDetailViewController.title(call)), animated: true)
     }
@@ -915,11 +942,11 @@ import UIKit
     }
 
     private func hideKey(_ goal: GoalSnapshot) -> String {
-        "\(chat.session.profile)|goal|\(goal.title)|\(goal.createdAt ?? 0)"
+        "\(chat?.session.profile ?? "")|goal|\(goal.title)|\(goal.createdAt ?? 0)"
     }
 
     private func hideKey(_ todos: [TodoItem]) -> String {
-        "\(chat.session.profile)|tasks|" + todos.map { "\($0.id):\($0.status.rawValue):\($0.content)" }.joined(separator: "\n")
+        "\(chat?.session.profile ?? "")|tasks|" + todos.map { "\($0.id):\($0.status.rawValue):\($0.content)" }.joined(separator: "\n")
     }
 
     /// Hide: a done goal or a finished Previous tasks list leaves the shelf for good (this run of the app).
@@ -931,7 +958,7 @@ import UIKit
     }
 
     func updateShelf(animated: Bool) {
-        guard installed, let p = provider else { return }
+        guard installed, let chat, let p = provider else { return }
         let a = p.activity
         rememberHelpers(a)
         let coveredHelpers = HelperStatusRows.Plan(chat.input()).coveredLiveIDs
@@ -1191,11 +1218,11 @@ import UIKit
             shelf.summary.entries.removeAll()
             shelf.expanded = false
         }
-        // Timers tick while the subagents, background, or teammates card is open.
+        // Timers tick while the chat is attached and the subagents, background, or teammates card is open.
         let subagentsOpen = openPieces.contains(.subagents) && present.contains(.subagents)
         let backgroundOpen = openPieces.contains(.background) && present.contains(.background)
         let teammatesOpen = openPieces.contains(.teammates) && present.contains(.teammates)
-        if subagentsOpen || backgroundOpen || teammatesOpen {
+        if attached && (subagentsOpen || backgroundOpen || teammatesOpen) {
             ActivityClock.shared.subscribe(self) { [weak self] in
                 guard let self else { return }
                 let now = Date().timeIntervalSince1970
@@ -1214,7 +1241,7 @@ import UIKit
     }
 
     private func layoutShelf(present: Set<ShelfPieceKind>, animated: Bool) {
-        let view = chat.view!
+        guard let chat, let view = chat.view else { return }
         shelf.setNeedsLayout()          // words may have changed (a chip's width)
         let motion = animated && view.window != nil && chat.shelfMayAnimate && !HQMotion.reduced
         for kind in ShelfPieceKind.allCases {
@@ -1259,7 +1286,7 @@ import UIKit
     }
 
     /// The shelf's width: the chat's, less the composer row's side inset on each side.
-    private var shelfWidth: CGFloat { max(0, chat.view.bounds.width - 2 * sideInset) }
+    private var shelfWidth: CGFloat { max(0, (chat?.view.bounds.width ?? 0) - 2 * sideInset) }
 
     /// The composer row's side inset changed (the keyboard came or went): the shelf follows it, in the same pass.
     func setSideInset(_ side: CGFloat) {
@@ -1277,7 +1304,7 @@ import UIKit
     /// The most the shelf may take: from what it sits on up to 6 pt under the status line, less a strip of transcript
     /// that stays in sight (opened cards give way to it first; folded chips never shrink).
     private func shelfRoom() -> CGFloat {
-        let view = chat.view!
+        guard let view = chat?.view else { return .greatestFiniteMagnitude }
         guard let base = shelfBase, base.frame.maxY > 0 else { return .greatestFiniteMagnitude }
         let limit = view.safeAreaInsets.top - 4 + ChatMetrics.statusLineHeight + 6 + Self.minTranscript
         return max(0, base.frame.minY + shelfFootConstant - limit)
@@ -1293,7 +1320,7 @@ import UIKit
     /// focused counts as the keyboard up, except on the Mac, which has no keyboard to come up: there the card kept
     /// folding to 40 % under the pointer the moment its Steer field was clicked (stress test 2026-10-31).
     private func maxCardHeight() -> CGFloat {
-        let view = chat.view!
+        guard let chat, let view = chat.view else { return 200 }
         let top = view.safeAreaInsets.top + ChatMetrics.statusLineHeight
         let visible = max(200, chat.composer.frame.minY - top)
         let keyboardUp = view.keyboardLayoutGuide.layoutFrame.height > view.safeAreaInsets.bottom + 20
@@ -1309,7 +1336,7 @@ import UIKit
     /// pass, so the card shrinks with the keyboard's own animation instead of ending under the bar and snapping later.
     func layoutChanged() {
         // UX study #230: folded chips follow the room too (they keep to one line, then scroll).
-        guard installed, !inLayoutChange else { return }
+        guard installed, !inLayoutChange, let chat else { return }
         placeShelfFoot()                 // [tasks-first] the composer moved under a task's view: the shelf follows
         guard shelf.hasActivity else { return }
         let cap = maxCardHeight(), room = shelfRoom()
@@ -1351,8 +1378,7 @@ import UIKit
     /// queue shows, the text is large, or the widest chip comes within 8 pt of it (§7.3). Its real width counts: the
     /// approval capsule reaches much further left than the arrow.
     private func updateJumpButton(shelfHeight: CGFloat) {
-        guard let jumpBottom else { return }
-        let view = chat.view!
+        guard let jumpBottom, let chat, let view = chat.view else { return }
         let queueShown = !(queueCard?.isHidden ?? true)
         // [Mac UI check 2026-11-13] V8: the Mac's arrow sits over the message box's right end now, as the iPhone's does.
         let jumpLeading = view.bounds.width - (DeviceWord.isMac ? ChatMetrics.composerSideDown : ChatMetrics.jumpTrailing) - jumpWidth
@@ -1376,7 +1402,7 @@ import UIKit
     /// floated about 50 pt over the visible box, across the page's last lines. While covered it stands on the cover's
     /// own box (`coverFootHeight` over the composer's foot) instead.
     private var shelfFootConstant: CGFloat {
-        guard chat.transcriptCovered, let base = shelfBase, base.superview != nil, chat.composer.frame.maxY > 0 else { return -shelfGap }
+        guard let chat, chat.transcriptCovered, let base = shelfBase, base.superview != nil, chat.composer.frame.maxY > 0 else { return -shelfGap }
         let baseTop = base.convert(base.bounds, to: chat.view).minY
         let floor = chat.composer.frame.maxY - chat.coverFootHeight
         return -shelfGap + max(0, floor - baseTop)
@@ -1393,7 +1419,7 @@ import UIKit
         let room = height > 0.5 ? (height + shelfGap).rounded(.up) : 0
         if abs(room - lastShelfRoom) > 0.5 {
             lastShelfRoom = room
-            chat.onShelfRoom?(room)
+            chat?.onShelfRoom?(room)
         }
     }
     /// What the shelf takes over its box now (0 with no chips).
@@ -1497,7 +1523,8 @@ import UIKit
 
     /// The request's one status line opens every batch, with the same controls and drafts as the shelf/inspector.
     func presentHelpers(requestID: String) {
-        guard let group = HelperStatusRows.Plan(chat.input()).group(requestID: requestID),
+        guard let chat,
+              let group = HelperStatusRows.Plan(chat.input()).group(requestID: requestID),
               chat.presentedViewController == nil else { return }
         Haptics.play(.selection)
         chat.view.endEditing(true)
@@ -1527,7 +1554,7 @@ import UIKit
     }
 
     private func refreshHelperStatusSheet() {
-        guard let page = helperStatusSheet, let requestID = helperRequestID,
+        guard let chat, let page = helperStatusSheet, let requestID = helperRequestID,
               let group = HelperStatusRows.Plan(chat.input()).group(requestID: requestID) else { return }
         if let selected = helperSheetSelected, !group.helpers.contains(where: { $0.id == selected }) {
             acknowledgeHelperFailure(selected)
@@ -1743,11 +1770,12 @@ import UIKit
     }
 
     private func showGoalDetails() {
-        guard let goal = provider?.activity.goal else { return }
+        guard let chat, let goal = provider?.activity.goal else { return }
         chat.present(ChatSheet.wrap(GoalDetailsViewController(goal: goal), title: "Goal Details"), animated: true)
     }
 
     private func addCriterion() {
+        guard let chat else { return }
         let alert = UIAlertController(title: "Add Criterion", message: nil, preferredStyle: .alert)
         alert.addTextField { field in
             field.placeholder = "Enter criterion text…"
@@ -1779,6 +1807,7 @@ import UIKit
     }
 
     private func confirm(title: String, message: String, action: String, _ run: @escaping () -> Void) {
+        guard let chat else { return }
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         alert.addAction(UIAlertAction(title: action, style: .destructive) { _ in run() })
@@ -1790,9 +1819,9 @@ import UIKit
         Task { [weak self] in
             do {
                 let dispatch = try await store.runControl(runtimeId: rid, action: action, args: args)
-                guard let self else { return }
+                guard let self, let chat = self.chat else { return }
                 if dispatch.type == "send", let message = dispatch.message, !message.isEmpty {
-                    let busy = self.chat.session.isRunning
+                    let busy = chat.session.isRunning
                     p.sendHidden(message, display: dispatch.display)
                     if busy {
                         HQAnnounce.say("Goal resumed. It continues after the current reply.")

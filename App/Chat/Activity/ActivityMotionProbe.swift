@@ -54,8 +54,7 @@ final class ActivityMotionProbe: NSObject {
     }
 
     func start() {
-        guard link == nil else { return }
-        let view = controller.chat.view!
+        guard link == nil, let view = controller.chat?.view else { return }
         if output.superview == nil { view.addSubview(output) }
         reset(mode: "still")
         phaseAudit.start()
@@ -95,7 +94,7 @@ final class ActivityMotionProbe: NSObject {
     func foldStarted(messageId: String) {
         if trace { print("[Motion] fold starts \(messageId)") }
         reset(mode: "fold")
-        let chat = controller.chat
+        guard let chat = controller.chat else { return }
         for case let cell as ChatBaseCell in chat.tableView.visibleCells {
             guard let row = chat.activityRow(id: cell.rowId), row.messageId == messageId, !row.isStepBlock else { continue }
             watch.insert(cell.rowId)
@@ -121,7 +120,7 @@ final class ActivityMotionProbe: NSObject {
     private var lastTick: CFTimeInterval = 0
 
     @objc private func tick() {
-        let chat = controller.chat
+        guard let chat = controller.chat else { stop(); return }
         let table = chat.tableView
         guard chat.view.window != nil else { return }
         let now = CACurrentMediaTime()

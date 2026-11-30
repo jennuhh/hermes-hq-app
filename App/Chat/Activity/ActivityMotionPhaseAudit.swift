@@ -210,8 +210,7 @@ final class ActivityMotionPhaseAudit {
     }
 
     private func visibleRows() -> [String: CGRect] {
-        let table = controller.chat.tableView
-        guard let window = table.window else { return [:] }
+        guard let table = controller.chat?.tableView, let window = table.window else { return [:] }
         var rows: [String: CGRect] = [:]
         for cell in table.visibleCells {
             guard let cell = cell as? ChatBaseCell, let rect = rectangle(cell),
@@ -222,7 +221,7 @@ final class ActivityMotionPhaseAudit {
     }
 
     private var inset: CGFloat {
-        let table = controller.chat.tableView
+        guard let table = controller.chat?.tableView else { return 0 }
         return ActivityMotionPhaseWindow.renderedInset(modelInset: table.contentInset.top,
             modelOffset: table.layer.bounds.minY,
             presentationOffset: table.layer.presentation()?.bounds.minY ?? table.layer.bounds.minY)
@@ -234,20 +233,23 @@ final class ActivityMotionPhaseAudit {
 
     /// Exclude navigation ancestors: the chat itself can be partly outside the window.
     private func visibility(_ view: UIView) -> ActivityShelfVisibilityCheck {
-        let chat = controller.chat.view!
+        guard let chatController = controller.chat, let chat = chatController.view else {
+            return ActivityShelfVisibilityCheck(expected: .null, actual: .null, chat: .zero,
+                                                viewportInChat: .null, attached: false, opacity: 0)
+        }
         let window = chat.window
         let chatLayer = chat.layer.presentation() ?? chat.layer
         let presented = view.layer.presentation()
         let actual = presented.map { $0.convert($0.bounds, to: chatLayer) } ?? .null
         let shelf = controller.shelf
-        let shelfWidth = max(0, chat.bounds.width - 2 * controller.chat.dockSideInset)
+        let shelfWidth = max(0, chat.bounds.width - 2 * chatController.dockSideInset)
         let shelfHeight = shelf.bounds.height > 0 ? shelf.bounds.height : 44
         let isHeader = view === shelf.summaryHeader
         let width = isHeader ? min(shelfWidth, shelf.summaryHeader.fittingWidth) : shelfWidth
         let size = CGSize(width: max(1, width), height: isHeader ? shelf.summaryHeader.height(width: shelfWidth) : shelfHeight)
         // The dock base and layout contract provide a footprint independent of shelf visibility,
         // attachment, or its own frame. The header is centered at the shelf's top.
-        let base = controller.chat.voice.notice.layer.convert(controller.chat.voice.notice.layer.bounds, to: chat.layer)
+        let base = chatController.voice.notice.layer.convert(chatController.voice.notice.layer.bounds, to: chat.layer)
         let expected = CGRect(x: chat.bounds.midX - size.width / 2,
                               y: base.minY - ActivityShelfView.gap - shelfHeight,
                               width: size.width, height: size.height)
@@ -271,7 +273,7 @@ final class ActivityMotionPhaseAudit {
     }
 
     private func sampleShelfPresentation() {
-        let chat = controller.chat.view!
+        guard let chat = controller.chat?.view else { return }
         let chatLayer = chat.layer.presentation() ?? chat.layer
         let shelf = controller.shelf
         let shouldSample = ActivityShelfPresentationCheck.needsSampling(model: shelf.layer,
@@ -300,7 +302,8 @@ final class ActivityMotionPhaseAudit {
         if openingStarted { opening.sample(rows: rows, inset: inset, shelfExtent: shelfExtent) }
         appeared = true
         post.reset(rows: rows)
-        log("phaseAudit didAppear rows=\(rows.count) chatX=\(rectangle(controller.chat.view)?.minX ?? -1) coordinator=\(controller.chat.transitionCoordinator != nil)")
+        let chatX = controller.chat?.view.flatMap(rectangle)?.minX ?? -1
+        log("phaseAudit didAppear rows=\(rows.count) chatX=\(chatX) coordinator=\(controller.chat?.transitionCoordinator != nil)")
     }
 
     func tick() {
@@ -314,7 +317,7 @@ final class ActivityMotionPhaseAudit {
             firstVisible = [
                 "firstVisibleLifecycle": appeared ? "afterAppearance" : "beforeAppearance",
                 "firstVisibleRows": rows.count,
-                "firstChatX": Double(rectangle(controller.chat.view)?.minX ?? -1),
+                "firstChatX": Double(controller.chat?.view.flatMap(rectangle)?.minX ?? -1),
                 "firstShelfHeight": Double(controller.shelf.layer.presentation()?.bounds.height ?? -1),
                 "firstShelfLabel": controller.shelf.summaryHeader.accessibilityLabel ?? "",
                 "firstSampledShelfWithinChat": shelfVisibility.withinChat ? 1 : 0,

@@ -137,7 +137,13 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private var titleWindowWidth: CGFloat = 0
     private let statusPill = ChatStatusPill()
     /// [activity] The shelf, tool-call styles, the fold, In Header and step sheets (App/Chat/Activity/).
-    lazy var activity = ChatActivityController(chat: self)
+    private var _activity: ChatActivityController?
+    var activity: ChatActivityController {
+        if let _activity { return _activity }
+        let controller = ChatActivityController(chat: self)
+        _activity = controller
+        return controller
+    }
     private let noticeToast = ChatNoticeToast()
     /// [mac] Stress test 2026-10-28 #79: the notice's top: under the status pill, or under the find bar while it shows.
     private var noticeToastTop: NSLayoutConstraint?
@@ -497,6 +503,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         trimTimer?.invalidate()
         reconnectWordsTimer?.invalidate()   // [connect-fast]
         promptsUI?.uninstall()   // [questions] its timers stop; a sheet it shows is tucked, kept by the account
+        _activity?.uninstall()   // [activity] drops its notification observer, clock subscription, and poll tasks
     }
 
     /// Pays the first-use costs (fonts, TextKit, the markdown parser, a text view, glass) ahead of the first chat
