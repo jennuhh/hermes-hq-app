@@ -100,9 +100,6 @@ final class RootSplitController: UIViewController {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(wentAway), name: UIScene.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(cameBack), name: UIScene.willEnterForegroundNotification, object: nil)
-        #if targetEnvironment(macCatalyst)
-        center.addObserver(self, selector: #selector(topStripChanged), name: ChatViewController.topStripLayoutChanged, object: nil)
-        #endif
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "HQDebugSnapshotResize") { replaySnapshotResizes() }
         // [ipad-polish] `-HQDebugNarrowAt <seconds>` / `-HQDebugWidenAt <seconds>`: the stand-in window goes to the phone
@@ -632,24 +629,18 @@ final class RootSplitController: UIViewController {
     }
 
     #if targetEnvironment(macCatalyst)
-    /// [mac-ui-issues] [bot-tabs-seamless] Aligns the inspector's header band and bottom rule to the chat's top bar
-    /// (extending through its `SessionStrip` when visible, so both panes end on one unbroken hairline), while keeping
-    /// the inspector's tabs level with the navigation bar's buttons.
+    /// [mac-ui-issues] Aligns the inspector's header band and bottom rule to the chat's navigation bar
+    /// (matching the column to the left of the chat rather than extending down through the chat's `SessionStrip`),
+    /// while keeping the inspector's tabs level with the navigation bar's buttons.
     private func syncInspectorHeader(inspectorFrame: CGRect? = nil) {
         guard isViewLoaded else { return }
         let frame = inspectorFrame ?? inspector.view.frame
         let bar = detail.navigationBar
         let barBottom = bar.isHidden || bar.window == nil ? 0 : max(0, bar.convert(bar.bounds, to: macCanvas).maxY - frame.minY)
-        let stripHeight = (detail.topViewController as? ChatViewController)?.visibleSessionStripHeight ?? 0
-        let pixel = HQShape.pixel(traitCollection.displayScale)
-        inspector.bandBottom = barBottom > 0 ? barBottom + (stripHeight > 0 ? max(0, stripHeight - pixel) : 0) : 0
+        inspector.bandBottom = barBottom
         // Keep inspector tabs optically centered with the navigation bar's top 44 pt button row inside `macCanvas`.
         let barFrame = bar.convert(bar.bounds, to: macCanvas)
         inspector.barMiddle = bar.isHidden || bar.window == nil ? 0 : max(0, barFrame.minY + min(barFrame.height, 44) / 2 - frame.minY)
-    }
-
-    @objc private func topStripChanged() {
-        syncInspectorHeader()
     }
 
     /// [mac] Where Watch Browser and Watch Screen go (`PaneViewer`): the right pane, or the list's place in one pane.

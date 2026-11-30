@@ -231,9 +231,10 @@ final class MacInspector: UIViewController {
     }
 
     private var content: UIViewController?
-    private let tabs = UISegmentedControl(items: Tab.allCases.map(\.title))
-    /// Mac polish #62: the Desktop Look's outlined strip in the segments' place (UISegmentedControl draws iOS 26's pill
-    /// whatever it is given), as Artifacts' filter and Bot Info's tabs are; `tabsRow` holds whichever the look shows.
+    private let tabs = NativeInspectorTabs(titles: Tab.allCases.map(\.title))
+    private let tabUnderline = UIView()
+    /// Mac polish #62: the Desktop Look's outlined strip in the segments' place, as Artifacts' filter and Bot Info's
+    /// tabs are; `tabsRow` holds whichever the look shows.
     private let tabsRow = UIStackView()
     private var strip: UIHostingController<InspectorTabStrip>?
     private let stripChoice = InspectorTabChoice()
@@ -306,15 +307,19 @@ final class MacInspector: UIViewController {
         view.accessibilityIdentifier = "mac.inspector"
         edge.backgroundColor = HQPalette.paneLine
         edge.isUserInteractionEnabled = false
-        tabs.selectedSegmentIndex = shownTab.rawValue
-        tabs.addAction(UIAction { [weak self] _ in
-            guard let self, let picked = Tab(rawValue: self.tabs.selectedSegmentIndex) else { return }
+        tabs.selectedIndex = shownTab.rawValue
+        tabs.onSelect = { [weak self] index in
+            guard let self, let picked = Tab(rawValue: index) else { return }
             self.show(picked)
-        }, for: .valueChanged)
+        }
         tabs.accessibilityIdentifier = "mac.inspector.tabs"
-        tabs.apportionsSegmentWidthsByContent = true
+        MacTitleBarClick.markInteractive(tabs)
         tabsRow.axis = .vertical
         tabsRow.addArrangedSubview(tabs)
+        tabUnderline.backgroundColor = HQPalette.tint
+        tabUnderline.layer.cornerRadius = 1.5
+        tabUnderline.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        tabUnderline.isUserInteractionEnabled = false
         taskTitle.font = HQFont.preferred(.subheadline).pagesWeight(.semibold)   // [Mac AAA 2026-11-16] the theme's face, not the system's
         taskTitle.textColor = HQPalette.label
         taskTitle.textAlignment = .center
@@ -413,6 +418,7 @@ final class MacInspector: UIViewController {
             sub.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(sub)
         }
+        view.addSubview(tabUnderline)
         let pixel = HQShape.pixel(traitCollection.displayScale)
         // The Desktop Look's segments otherwise drew 10 pt tall, their titles cut (sweep 2026-11-03). Just under
         // required: hidden in the stack while the strip shows, they give way.
@@ -457,14 +463,33 @@ final class MacInspector: UIViewController {
         fill()
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        placeTabUnderline(animated: false)
+    }
+
+    private func placeTabUnderline(animated: Bool) {
+        guard isViewLoaded else { return }
+        tabUnderline.isHidden = tabs.isHidden
+        guard !tabs.isHidden, let target = tabs.underlineFrame(in: view) else { return }
+        let height: CGFloat = 2
+        let frame = CGRect(x: target.minX, y: rule.frame.minY - height, width: target.width, height: height)
+        guard frame.width > 0, rule.frame.minY > 0 else { return }
+        if animated && tabUnderline.frame.width > 0 && !HQMotion.reduced {
+            UIView.animate(withDuration: HQMotion.quick, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+                self.tabUnderline.frame = frame
+            }
+        } else {
+            tabUnderline.frame = frame
+        }
+    }
+
     private lazy var holderTop = holder.topAnchor.constraint(equalTo: rule.bottomAnchor, constant: 8)
     private lazy var segmentsHeight = tabs.heightAnchor.constraint(equalToConstant: 32)
-    /// Keep inspector segment titles above the Mac text floor (`16.5 app pt → 12.7 screen pt`) and segments at `32 pt`.
+    /// Keep inspector tab titles above the Mac text floor (`16.5 app pt → 12.7 screen pt`) and row at `32 pt`.
     private func sizeTabs() {
         let chrome = min(ChatTitleView.macChrome, 1.15)
-        let font = HQFont.face(ofSize: max(HQFont.macSmallest, (16.5 * chrome).rounded()), weight: .regular)
-        tabs.setTitleTextAttributes([.font: font, .foregroundColor: HQPalette.label], for: .normal)
-        tabs.setTitleTextAttributes([.font: font, .foregroundColor: HQPalette.label], for: .selected)
+        tabs.applyStyle(fontSize: max(HQFont.macSmallest, (16.5 * chrome).rounded()))
         segmentsHeight.constant = (32 * max(1, chrome)).rounded()
     }
 
@@ -494,6 +519,8 @@ final class MacInspector: UIViewController {
         let thread = threadChat != nil && !Self.taskMode && !browser   // [threads]
         browserTitle.font = HQFont.preferred(.subheadline).pagesWeight(.semibold)
         tabs.isHidden = desktop || Self.taskMode || thread || browser
+        tabUnderline.backgroundColor = HQPalette.tint
+        tabUnderline.isHidden = tabs.isHidden
         threadRow.isHidden = !thread
         browserRow.isHidden = !browser
         taskTitle.isHidden = !Self.taskMode
@@ -502,6 +529,7 @@ final class MacInspector: UIViewController {
         band.backgroundColor = .clear
         bandFrost.color = MacGlassShell.canvasBaseColor
         strip?.view.isHidden = !desktop || Self.taskMode || thread || browser
+        placeTabUnderline(animated: false)
     }
 
     // MARK: Its width
@@ -642,7 +670,10 @@ final class MacInspector: UIViewController {
         let changed = tab != self.shownTab || content == nil || leavingBrowser
         self.shownTab = tab
         UserDefaults.standard.set(tab.rawValue, forKey: Self.tabKey)
-        if isViewLoaded, tabs.selectedSegmentIndex != tab.rawValue { tabs.selectedSegmentIndex = tab.rawValue }
+        if isViewLoaded {
+            if tabs.selectedIndex != tab.rawValue { tabs.selectedIndex = tab.rawValue }
+            placeTabUnderline(animated: true)
+        }
         if stripChoice.index != tab.rawValue { stripChoice.index = tab.rawValue }
         if !Self.isShown {
             Self.isShown = true
@@ -802,6 +833,104 @@ private final class InspectorRootView: UIView {
         let rightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
         return rightToLeft ? (point.x > bounds.width && point.x <= bounds.width + Self.gripOutside)
                            : (point.x < 0 && point.x >= -Self.gripOutside)
+    }
+}
+
+/// Borderless underline tab row for the Mac inspector in native mode: clean text labels directly on the header
+/// surface, with the active tab anchored to the panel's bottom hairline by a 2 pt accent bar.
+private final class NativeInspectorTabs: UIView {
+    private let stack = UIStackView()
+    private var buttons: [UIButton] = []
+    private var hoveredIndex: Int?
+    private var fontSize: CGFloat = 16.5
+
+    var onSelect: ((Int) -> Void)?
+    var selectedIndex: Int = 0 {
+        didSet {
+            guard selectedIndex != oldValue else { return }
+            refreshButtons()
+        }
+    }
+
+    init(titles: [String]) {
+        super.init(frame: .zero)
+        stack.axis = .horizontal
+        stack.distribution = .fillEqually
+        stack.alignment = .fill
+        stack.spacing = 0
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+        for (index, title) in titles.enumerated() {
+            let button = UIButton(type: .custom)
+            button.tag = index
+            button.setTitle(title, for: .normal)
+            button.titleLabel?.lineBreakMode = .byTruncatingTail
+            button.titleLabel?.adjustsFontSizeToFitWidth = true
+            button.titleLabel?.minimumScaleFactor = 0.85
+            button.contentHorizontalAlignment = .center
+            button.accessibilityLabel = title
+            button.addAction(UIAction { [weak self] _ in
+                guard let self else { return }
+                self.selectedIndex = index
+                self.onSelect?(index)
+            }, for: .touchUpInside)
+            let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
+            button.addGestureRecognizer(hover)
+            buttons.append(button)
+            stack.addArrangedSubview(button)
+        }
+        refreshButtons()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func applyStyle(fontSize: CGFloat) {
+        self.fontSize = fontSize
+        refreshButtons()
+    }
+
+    func underlineFrame(in target: UIView) -> CGRect? {
+        guard buttons.indices.contains(selectedIndex) else { return nil }
+        let button = buttons[selectedIndex]
+        guard button.bounds.width > 0 else { return nil }
+        let rect = button.convert(button.bounds, to: target)
+        let titleWidth = button.titleLabel?.intrinsicContentSize.width ?? rect.width
+        let width = min(max(0, rect.width - 10), max(titleWidth + 18, 40))
+        return CGRect(x: rect.midX - width / 2, y: 0, width: width, height: 2)
+    }
+
+    @objc private func hovered(_ gesture: UIHoverGestureRecognizer) {
+        guard let button = gesture.view as? UIButton else { return }
+        switch gesture.state {
+        case .began, .changed:
+            if hoveredIndex != button.tag {
+                hoveredIndex = button.tag
+                refreshButtons()
+            }
+        default:
+            if hoveredIndex == button.tag {
+                hoveredIndex = nil
+                refreshButtons()
+            }
+        }
+    }
+
+    private func refreshButtons() {
+        let activeFont = HQFont.face(ofSize: fontSize, weight: .semibold)
+        let inactiveFont = HQFont.face(ofSize: fontSize, weight: .medium)
+        for (index, button) in buttons.enumerated() {
+            let active = index == selectedIndex
+            let hovered = index == hoveredIndex
+            button.titleLabel?.font = active ? activeFont : inactiveFont
+            button.setTitleColor(active || hovered ? HQPalette.label : HQPalette.label2, for: .normal)
+            button.accessibilityTraits = active ? [.button, .selected] : [.button]
+        }
     }
 }
 

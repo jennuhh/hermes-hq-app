@@ -1826,7 +1826,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             widthHeldOffScreen = false
             view.setNeedsLayout()
         }
-        NotificationCenter.default.post(name: Self.topStripLayoutChanged, object: self)
         askForReadingSpot()   // [tab-memory]
         #endif
         if focusesOnAppear {
@@ -5731,10 +5730,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     static let backToBotChatID = "chat.back-to-bot"
 
     #if targetEnvironment(macCatalyst)
-    /// [bot-tabs-seamless] Posted when the Mac bot chat's top strip appears, disappears or resizes, so the split
-    /// aligns the right inspector's header band and bottom rule to it.
-    static let topStripLayoutChanged = Notification.Name("hq.chat.topStripLayoutChanged")
-
     /// Height of the visible `SessionStripController` under the navigation bar (0 when absent or hidden).
     var visibleSessionStripHeight: CGFloat {
         guard let strip = topAccessory as? SessionStripController, !strip.view.isHidden,
@@ -5767,7 +5762,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         }
         #if targetEnvironment(macCatalyst)
         updateTopBand()
-        NotificationCenter.default.post(name: Self.topStripLayoutChanged, object: self)
         #endif
     }
 
