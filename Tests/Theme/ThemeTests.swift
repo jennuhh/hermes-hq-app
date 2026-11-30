@@ -1263,11 +1263,19 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         square.bubbleCorners = 0
         ThemeTable.$testSet.withValue(ThemeResolver.resolve(.default)) { #expect(!BubbleShape.path(key).contains(corner)) }
         ThemeTable.$testSet.withValue(ThemeResolver.resolve(square)) { #expect(BubbleShape.path(key).contains(corner), "not the cached round one") }
-        // A corner too big for a short bubble stops at a pill; the tail's square corner stays square.
+        // A corner too big for a short bubble stops at a pill; all four corners stay equally round with no tail.
         let short = BubbleShape.Key(width: 200, height: 30, mine: true, joinsAbove: false, joinsBelow: false, tail: true)
         let pill = BubbleShape.path(short, radius: 24)
         #expect(pill.contains(CGPoint(x: 15, y: 15)) && !pill.contains(CGPoint(x: 2, y: 2)))
-        #expect(pill.contains(CGPoint(x: 199, y: 29)), "the tail's corner")
+        #expect(!pill.contains(CGPoint(x: 198, y: 2)), "top-trailing corner is rounded")
+        #expect(!pill.contains(CGPoint(x: 2, y: 28)), "bottom-leading corner is rounded")
+        #expect(!pill.contains(CGPoint(x: 198, y: 28)), "bottom-trailing corner is equally rounded (no square tail corner)")
+        #expect(!pill.contains(CGPoint(x: 201, y: 29)), "no trailing tail hangs outside")
+        let reply = BubbleShape.path(BubbleShape.Key(width: 200, height: 60, mine: false, joinsAbove: false, joinsBelow: false, tail: true), radius: 12)
+        for pt in [CGPoint(x: 1, y: 1), CGPoint(x: 199, y: 1), CGPoint(x: 1, y: 59), CGPoint(x: 199, y: 59)] {
+            #expect(!reply.contains(pt), "all four corners rounded equally at \(pt)")
+        }
+        #expect(!reply.contains(CGPoint(x: -1, y: 59)), "no leading tail hangs outside")
     }
 
     /// The time keeps the gap to the curve it has at 12 pt, whatever the corner (owner 2026-10-29, at 24: "the time is
@@ -1300,11 +1308,11 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
                         "\(r) pt, \(capH) pt tall")
             }
         }
-        // Your bubble's corner under the tail is square: the time stays put there. A joined one is as round as the rest.
+        // Every bubble's bottom-trailing corner is equally round (no tail): the time shifts clear on yours and replies alike.
         var state = ThemeState.default
         state.bubbleCorners = 24
         ThemeTable.$testSet.withValue(ThemeResolver.resolve(state)) {
-            #expect(ChatMetrics.timeShift(mine: true, joinsBelow: false, tail: true) == 0)
+            #expect(ChatMetrics.timeShift(mine: true, joinsBelow: false, tail: true) > 0, "all four corners are round, including yours")
             #expect(ChatMetrics.timeShift(mine: true, joinsBelow: true, tail: false) > 0)
             #expect(ChatMetrics.timeShift(mine: false, joinsBelow: true, tail: true) > 0, "a reply's trailing corner is always round")
         }
@@ -1355,16 +1363,18 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
             #expect(reply.topLeft == 12 && reply.bottomLeft == 12 && reply.topRight == 12 && reply.bottomRight == 12)
             let mine = GlassBubbles.corners(BubbleShape.Key(width: 200, height: 80, mine: true, joinsAbove: true, joinsBelow: true, tail: true))
             #expect(mine.topLeft == 12 && mine.bottomLeft == 12 && mine.topRight == 12 && mine.bottomRight == 12)
+            #expect(ChatMetrics.timeCorner(mine: true, joinsBelow: false, tail: true) == 12)
             #expect(ChatMetrics.timeCorner(mine: true, joinsBelow: true, tail: false) == 12)
             let pill = GlassBubbles.corners(BubbleShape.Key(width: 200, height: 16, mine: true, joinsAbove: false, joinsBelow: false, tail: false))
             #expect(pill.topLeft == 8, "no bigger than half the bubble")
         }
     }
 
-    /// The bubble view draws glass in the outline without its tail, and the solid fill with it when switched off.
+    /// The bubble view draws glass or the solid fill, both with all four corners equally rounded and no tail.
     @Test func theBubbleViewSwapsBetweenGlassAndItsFill() {
         let key = BubbleShape.Key(width: 200, height: 60, mine: false, joinsAbove: false, joinsBelow: false, tail: true)
-        let tailPoint = CGPoint(x: -1, y: 59)   // inside the tail, which hangs left of a reply
+        let tailPoint = CGPoint(x: -1, y: 59)   // where a reply's tail used to hang left
+        let bottomLeadingCorner = CGPoint(x: 1, y: 59)
         var on = ThemeState.default
         on.glassBubbles = true
         for (state, glass) in [(on, true), (ThemeState.default, false)] {
@@ -1375,7 +1385,8 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
                 view.updateFill()
                 let glassView = view.subviews.compactMap { $0 as? UIVisualEffectView }.first { !$0.isHidden }
                 #expect((glassView?.effect is UIGlassEffect) == glass, "glass \(glass)")
-                #expect(view.shapeLayer.path?.contains(tailPoint) == !glass, "the tail, glass \(glass)")
+                #expect(view.shapeLayer.path?.contains(tailPoint) == false, "no tail, glass \(glass)")
+                #expect(view.shapeLayer.path?.contains(bottomLeadingCorner) == false, "bottom-leading corner is rounded, glass \(glass)")
                 let fill = view.shapeLayer.fillColor.map(UIColor.init(cgColor:))
                 #expect((fill?.cgColor.alpha ?? 0) == (glass ? 0 : 1), "glass \(glass)")
             }

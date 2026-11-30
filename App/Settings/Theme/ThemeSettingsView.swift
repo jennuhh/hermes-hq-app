@@ -636,15 +636,15 @@ struct BubbleCornersPreview: View {
                 .background(Color.hqFill3, in: Capsule())
                 .frame(maxWidth: .infinity, alignment: .center)
             }
-            bubble("Your report is ready. It’s in Files, and I can send it to Ivy too.", time: "2:45 PM", mine: false, tail: true)
-            bubble("Thanks!", time: "2:46 PM", mine: true, tail: !ToolCallSettings.fewerTimestamps)
+            bubble("Your report is ready. It’s in Files, and I can send it to Ivy too.", time: "2:45 PM", mine: false)
+            bubble("Thanks!", time: "2:46 PM", mine: true)
         }
         .padding(.vertical, 4)
         .accessibilityHidden(true)
     }
 
     @ViewBuilder
-    private func bubble(_ text: String, time: String, mine: Bool, joinsAbove: Bool = false, joinsBelow: Bool = false, tail: Bool) -> some View {
+    private func bubble(_ text: String, time: String, mine: Bool, joinsAbove: Bool = false, joinsBelow: Bool = false) -> some View {
         if plainReply && !mine {
             VStack(alignment: .leading, spacing: 3) {
                 Text(text)
@@ -657,16 +657,15 @@ struct BubbleCornersPreview: View {
             .padding(.vertical, ChatMetrics.bubblePadV)
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            solidBubble(text, time: time, mine: mine, joinsAbove: joinsAbove, joinsBelow: joinsBelow, tail: tail)
+            solidBubble(text, time: time, mine: mine, joinsAbove: joinsAbove, joinsBelow: joinsBelow)
         }
     }
 
-    private func solidBubble(_ text: String, time: String, mine: Bool, joinsAbove: Bool, joinsBelow: Bool, tail: Bool) -> some View {
+    private func solidBubble(_ text: String, time: String, mine: Bool, joinsAbove: Bool, joinsBelow: Bool) -> some View {
         let glassy = style == .glass && GlassBubbles.offered && !reduceTransparency
         // [bubble-card] A reply on Soft Cards' surface, where a chat draws one.
         let cardy = style == .card && !mine && !Theme.isDesktop && ground != nil
-        // Glass takes rounded corners only: no tail, its corner as round as the rest. A card too.
-        let outline = BubbleOutline(radius: radius, mine: mine, joinsAbove: joinsAbove, joinsBelow: joinsBelow, tail: tail && !glassy && !cardy)
+        let outline = BubbleOutline(radius: radius, mine: mine, joinsAbove: joinsAbove, joinsBelow: joinsBelow, tail: false)
         let me = meColors
         let colour = mine ? me.fill : Color.hqBotBubble
         let ink = mine ? me.ink : Color.hqLabel
@@ -689,8 +688,6 @@ struct BubbleCornersPreview: View {
             .hqChatBubble(glassy ? glassColour : nil, solid: cardy || tint(mine: mine, uiBubble: uiBubble) != nil ? .clear : colour, in: outline)
             // As wide as the chat lets each side go (`TextLayout.maxBubbleWidth`): a reply the row, yours a short column.
             .frame(maxWidth: mine ? ChatMetrics.userMaxWidth : ChatMetrics.replyMaxWidth, alignment: mine ? .trailing : .leading)
-            // Room for the tail, which hangs outside the bubble.
-            .padding(mine ? .trailing : .leading, ChatMetrics.tailSize.width)
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
     }
 }

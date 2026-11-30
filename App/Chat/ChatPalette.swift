@@ -119,7 +119,6 @@ nonisolated enum ChatMetrics {
     static let bubblePadV: CGFloat = DeviceWord.isMac ? 9 : 7
     /// 12 pt padding + 1 pt border at the sides. [mac] 16: Grok Bot's 12 on the screen.
     static let bubblePadH: CGFloat = DeviceWord.isMac ? 16 : 13
-    static let tailSize = CGSize(width: 8, height: 17)
     /// [mac] 728 (560 on the screen, Grok Bot's bubbles) in its 1280 column (`ReadableColumn`).
     static let userMaxWidth: CGFloat = DeviceWord.isMac ? 728 : 320
     /// [mac] A reply stops at the old readable column's text width while the column itself is Grok Bot's 960 pt.
@@ -136,10 +135,10 @@ nonisolated enum ChatMetrics {
     static let timeTrailing: CGFloat = 10
     static let timeBottom: CGFloat = 5
     static let timeReserveGap: CGFloat = 12
-    /// The radius of a bubble's bottom-trailing corner, where its time sits (`BubbleShape`'s corners): yours is square
-    /// under the tail.
+    /// The radius of a bubble's bottom-trailing corner, where its time sits (`BubbleShape`'s corners): all four corners
+    /// match Theme › Bubble Corners equally (no tail).
     static func timeCorner(mine: Bool, joinsBelow: Bool, tail: Bool) -> CGFloat {
-        mine && tail ? 0 : bubbleRadius
+        bubbleRadius
     }
     /// How far a bubble's time moves in from that corner, left and up alike. A corner rounder than 12 pt (Theme ›
     /// Bubble Corners) curves in closer to the time, so the time moves in until its gap to the curve is the one it has

@@ -302,7 +302,7 @@ final class BubbleShapeView: UIView {
 
     private func updatePath() {
         guard let key else { shapeLayer.path = nil; return }
-        shapeLayer.path = BubbleShape.path(drawsGlass || drawsCard ? key.withoutTail : key)
+        shapeLayer.path = BubbleShape.path(key)
         if drawsGlass { shapeGlass(key) }
         if drawsCard { placeCard() }
         if drawsTint {

@@ -209,7 +209,7 @@ nonisolated enum SVGPath {
     }
 }
 
-/// Bubble outlines: one path per (size, corners, tail), cached (spec 06 §2.2).
+/// Bubble outlines: one path per (size, corners), cached (spec 06 §2.2).
 nonisolated enum BubbleShape {
     struct Key: Hashable {
         var width: CGFloat
@@ -219,7 +219,7 @@ nonisolated enum BubbleShape {
         var joinsBelow: Bool
         var tail: Bool
 
-        /// [glass-bubbles] The outline glass draws: no tail, its corner as round as the others.
+        /// The outline with `tail` cleared (bubbles no longer draw tails).
         var withoutTail: Key {
             var key = self
             key.tail = false
@@ -232,25 +232,27 @@ nonisolated enum BubbleShape {
     nonisolated(unsafe) private static var cachedRadius: CGFloat = -1
     private static let lock = NSLock()
 
-    /// The bubble rect starts at (tailRoom, 0) for a bot bubble (tail hangs to the left) and at (0, 0) for yours.
+    /// All four corners match Theme › Bubble Corners equally, with no chat bubble tail.
     static func path(_ key: Key) -> CGPath {
         // [desktoplook] The Desktop Look's box: no tail, never joined corners (not cached: the cache holds the standard
         // look's shapes). [desktop-corners] Its corners are the look's own Corners (the desktop's 4 pt unless another
         // was picked).
         if ThemeTable.current.state.desktopLook {
             let rect = CGRect(x: 0, y: 0, width: key.width, height: key.height).insetBy(dx: 0.5, dy: 0.5)
-            let radius = min(ChatMetrics.bubbleRadius, rect.height / 2, rect.width / 2)
+            let radius = max(0, min(ChatMetrics.bubbleRadius, rect.height / 2, rect.width / 2))
+            guard radius > 0 else { return CGPath(rect: rect, transform: nil) }
             return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
         }
         let r = ChatMetrics.bubbleRadius
+        let cacheKey = Key(width: key.width, height: key.height, mine: false, joinsAbove: false, joinsBelow: false, tail: false)
         lock.lock()
         if r != cachedRadius { cache.removeAll(); cachedRadius = r }
-        if let p = cache[key] { lock.unlock(); return p }
+        if let p = cache[cacheKey] { lock.unlock(); return p }
         lock.unlock()
-        let p = make(key, radius: r)
+        let p = make(cacheKey, radius: r)
         lock.lock()
         if cache.count > 2000 { cache.removeAll() }
-        if r == cachedRadius { cache[key] = p }
+        if r == cachedRadius { cache[cacheKey] = p }
         lock.unlock()
         return p
     }
@@ -260,32 +262,9 @@ nonisolated enum BubbleShape {
 
     private static func make(_ k: Key, radius r: CGFloat) -> CGPath {
         let rect = CGRect(x: 0, y: 0, width: k.width, height: k.height)
-        // Corners: top-leading, top-trailing, bottom-trailing, bottom-leading (in screen terms). Every corner is Theme ›
-        // Bubble Corners, joined to a neighbour or not (owner 2026-11-02: "Can I get them to all match?"); only the
-        // tail's corner is square, where the tail grows out of it.
-        var tl = r, tr = r, br = r, bl = r
-        if k.tail { if k.mine { br = 0 } else { bl = 0 } }
-        let maxR = min(rect.width, rect.height) / 2
-        tl = min(tl, maxR); tr = min(tr, maxR); br = min(br, maxR); bl = min(bl, maxR)
-        let p = CGMutablePath()
-        p.move(to: CGPoint(x: rect.minX + tl, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.maxX - tr, y: rect.minY))
-        if tr > 0 { p.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY), tangent2End: CGPoint(x: rect.maxX, y: rect.minY + tr), radius: tr) }
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - br))
-        if br > 0 { p.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.maxY), tangent2End: CGPoint(x: rect.maxX - br, y: rect.maxY), radius: br) }
-        p.addLine(to: CGPoint(x: rect.minX + bl, y: rect.maxY))
-        if bl > 0 { p.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.maxY), tangent2End: CGPoint(x: rect.minX, y: rect.maxY - bl), radius: bl) }
-        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY + tl))
-        if tl > 0 { p.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY), tangent2End: CGPoint(x: rect.minX + tl, y: rect.minY), radius: tl) }
-        p.closeSubpath()
-        guard k.tail else { return p }
-        // The 8×17 tail starts at the bubble's inner (1 pt border) edge and ends flush with its bottom
-        // (web: `left:100%; bottom:-1px` against the padding box).
-        let tail = SVGPath.parse(k.mine ? "M0 4H1C1 10.5 3 15.2 8 17H0Z" : "M8 4H7C7 10.5 5 15.2 0 17H8Z")
-        let size = ChatMetrics.tailSize
-        let originX = k.mine ? rect.maxX - 1 : rect.minX + 1 - size.width
-        var t = CGAffineTransform(translationX: originX, y: rect.maxY - size.height)
-        guard let moved = tail.copy(using: &t) else { return p }
-        return p.union(moved)
+        // All four corners match Theme › Bubble Corners equally, with no chat bubble tail.
+        let corner = max(0, min(r, min(rect.width, rect.height) / 2))
+        guard corner > 0 else { return CGPath(rect: rect, transform: nil) }
+        return CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
     }
 }
