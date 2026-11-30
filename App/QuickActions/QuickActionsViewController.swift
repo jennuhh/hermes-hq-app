@@ -918,7 +918,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
                 FavoriteSectionHeaderView(title: tile.name, collapsed: collapsed, itemCount: itemCount, editing: isEditing)
             }
             .margins(.all, 0)
-            cell.style(inSheet: inSheet, dashed: false, dimmed: false, bare: true)
+            cell.style(inSheet: inSheet, dashed: false, dimmed: false, bare: true, radius: HQShape.radius(8, .control))
             cell.accessibilityIdentifier = "quick-tile-\(tile.id)"
             cell.isAccessibilityElement = true
             cell.accessibilityLabel = "\(tile.name), section"
@@ -1159,10 +1159,10 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
         let shown = pin
         cell.contentConfiguration = UIHostingConfiguration {
             FavoriteTileFace(pin: shown, picture: picture, busy: busy, health: isEditing ? .none : health, live: live,
-                             failed: failed, working: isEditing ? nil : working, height: height, dimmed: missing)
+                             hover: cell.pinHover, failed: failed, working: isEditing ? nil : working, height: height, dimmed: missing)
         }
         .margins(.all, 0)
-        cell.style(inSheet: inSheet, dashed: false, dimmed: false, bare: true)
+        cell.style(inSheet: inSheet, dashed: false, dimmed: false, bare: true, ownsHover: true)
         return name
     }
 
@@ -1571,6 +1571,7 @@ final class QuickTileCell: UICollectionViewCell {
     var badgeLabel: String? { didSet { badge.accessibilityLabel = badgeLabel } }
     var onResize: (() -> Void)? { didSet { resize.isHidden = onResize == nil } }
     var onResizeDrag: ((CGPoint, UIGestureRecognizer.State) -> Void)?
+    let pinHover = PinHover()
     private let badge = UIButton(type: .system)
     private let resize = UIButton(type: .system)
     private let dash = CAShapeLayer()
@@ -1633,9 +1634,10 @@ final class QuickTileCell: UICollectionViewCell {
         onResizeDrag?(pan.translation(in: superview), pan.state)
     }
 
-    func style(inSheet: Bool, dashed: Bool, dimmed: Bool, bare: Bool = false) {
+    func style(inSheet: Bool, dashed: Bool, dimmed: Bool, bare: Bool = false,
+               radius: CGFloat = QuickTileCell.radius, ownsHover: Bool = false) {
         var background = UIBackgroundConfiguration.clear()
-        background.cornerRadius = Self.radius
+        background.cornerRadius = radius
         if !dashed, !bare {
             let card = inSheet ? HQPalette.sheetCard : HQPalette.card
             background.backgroundColor = dimmed ? card.withAlphaComponent(0.5) : card
@@ -1646,8 +1648,16 @@ final class QuickTileCell: UICollectionViewCell {
         }
         backgroundConfiguration = background
         contentView.clipsToBounds = !bare
-        contentView.layer.cornerRadius = bare ? 0 : Self.radius
+        contentView.layer.cornerRadius = bare ? 0 : radius
         contentView.layer.cornerCurve = .continuous
+        #if targetEnvironment(macCatalyst)
+        if ownsHover {
+            MacHover.ownsHover(self) { [weak self] on in self?.pinHover.set(on) }
+        } else {
+            pinHover.set(false)
+            MacHover.clearOwnsHover(self)
+        }
+        #endif
         dash.isHidden = !dashed
         dash.strokeColor = HQPalette.tint.resolvedColor(with: traitCollection).cgColor
         bringSubviewToFront(badge)

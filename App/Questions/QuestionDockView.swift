@@ -396,7 +396,23 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
             return a
         }
         explainButton.configuration = explain
-        PointerEffects.surface(explainButton)
+        PointerEffects.outline(explainButton) { [weak explainButton] in
+            guard let explainButton else { return nil }
+            let box = explainButton.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            if Theme.isDesktop {
+                if let lbl = explainButton.titleLabel, lbl.bounds.width > 0, lbl.bounds.height > 0 {
+                    let frame = lbl.convert(lbl.bounds, to: explainButton).insetBy(dx: -8, dy: -5)
+                    let minH: CGFloat = 26
+                    let h = max(frame.height, minH)
+                    let rect = CGRect(x: frame.minX, y: frame.midY - h / 2, width: frame.width, height: h)
+                    return PointerEffects.Outline(rect: rect, radius: HQShape.radius(6, .control))
+                }
+                return PointerEffects.Outline(rect: box, radius: HQShape.radius(6, .control))
+            }
+            return PointerEffects.Outline(rect: box, radius: box.height / 2, overlay: true)
+        }
+        PointerEffects.outlineDidLayout(explainButton)
     }
 
     /// Stages a plain-language request for context on the first question so `dockSend` locks and records it cleanly.
@@ -1115,9 +1131,14 @@ final class ChoiceRow: UIControl {
         }
         textStack.addArrangedSubview(label)
         let recommended = choice.map(ClarifyText.isRecommended) ?? false
-        layer.cornerRadius = 10          // the pressed fill is a soft block, not a bar across the card
+        layer.cornerRadius = HQShape.radius(10, .control)          // the pressed fill is a soft block, not a bar across the card
         layer.cornerCurve = .continuous
-        PointerEffects.surface(self)     // [mac] Feel list B: the same block under the pointer; its press is that fill, deeper
+        PointerEffects.outline(self) { [weak self] in
+            guard let self, self.embedded == nil else { return nil }
+            let box = self.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            return PointerEffects.Outline(rect: box, radius: HQShape.radius(10, .control), strong: false)
+        }
         var trailing = textStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2)
         if recommended {
             recommendedTag.translatesAutoresizingMaskIntoConstraints = false
@@ -1180,6 +1201,7 @@ final class ChoiceRow: UIControl {
                 view.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
             ])
         }
+        PointerEffects.outlineDidLayout(self)
     }
 }
 
@@ -1396,7 +1418,14 @@ final class DockTextField: UIView {
         micButton.isHidden = true
         micButton.translatesAutoresizingMaskIntoConstraints = false
         micButton.addAction(UIAction { [weak self] _ in self?.onDictate?() }, for: .primaryActionTriggered)
-        PointerEffects.surface(micButton)
+        PointerEffects.outline(micButton) { [weak micButton] in
+            guard let micButton else { return nil }
+            let box = micButton.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            let side = min(30, min(box.width, box.height))
+            let rect = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
+            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(side / 2, .control))
+        }
         addSubview(micButton)
         var constraints: [NSLayoutConstraint] = [
             textView.topAnchor.constraint(equalTo: topAnchor),

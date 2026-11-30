@@ -221,7 +221,7 @@ final class MacSidebarUsage: UIView {
     /// Draws `rows` for the open sidebar (bars) or the folded rail (rings). Nothing to draw: no height at all.
     func show(_ rows: [SidebarUsageRow], more: Int, folded: Bool) {
         let chrome = MacSidebar.chrome
-        let next = "\(folded)|\(chrome)|\(more)|" + rows.map { row in
+        let next = "\(folded)|\(chrome)|\(Theme.isDesktop)|\(more)|" + rows.map { row in
             "\(row.id)|\(row.title)|\(row.accountCount)|\(row.note ?? "")|"
                 + row.all.map { "\($0.title)\(Int($0.left * 1000))\($0.reset ?? "")" }.joined()
         }.joined(separator: "|")
@@ -381,6 +381,7 @@ private final class UsagePlan: UIControl {
     }
 
     private func recolor() {
+        layer.cornerRadius = MacSelection.radius
         backgroundColor = isHighlighted || hovered ? MacSidebar.rowHover : .clear
     }
 }
@@ -455,7 +456,8 @@ private final class UsageRing: UIControl {
         caption.translatesAutoresizingMaskIntoConstraints = false
         addSubview(caption)
 
-        let boxWidth = max(side + 18, (MacSidebar.compactRailWidth - 6).rounded())
+        let railInner = (MacSidebar.compactRailWidth - 2 * MacSidebar.contentInset).rounded()
+        let boxWidth = min(railInner, max(side + 18, railInner))
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: boxWidth),
             ringHost.topAnchor.constraint(equalTo: topAnchor, constant: 3),
@@ -514,6 +516,7 @@ private final class UsageRing: UIControl {
     }
 
     private func recolor() {
+        layer.cornerRadius = MacSelection.radius
         backgroundColor = isHighlighted || hovered ? MacSidebar.rowHover : .clear
     }
 }

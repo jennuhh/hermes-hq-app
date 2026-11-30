@@ -75,6 +75,7 @@ final class ChatPromptCell: ChatBaseCell {
     private let bodyBar = UIView()                           // [calm-chat] left accent bar / receipt stem for drafts
     private let draftDivider = UIView()                      // [calm-chat] subtle hairline above waiting draft buttons
     private let draftToggle = UIControl()                    // [calm-chat] tap target to expand/collapse folded drafts & settled clarifies
+    private var draftToggleOutline: PointerEffects.Outline?
     private var toggleRowId: String?                         // [calm-chat] rowId targeted by `draftToggle`
     private let draftBrandTile = AppBrandTileView()          // [asks] real app icon on Draft cards (sibling congruence)
     private var usesDecisionSurface = false                  // [asks] Ask & Draft cards share elevated decision surface
@@ -123,7 +124,7 @@ final class ChatPromptCell: ChatBaseCell {
             self.handler?.draftCardToggle(rowId: id)
         }, for: .touchUpInside)
         contentView.addSubview(draftToggle)
-        PointerEffects.surface(draftToggle)
+        PointerEffects.outline(draftToggle) { [weak self] in self?.draftToggleOutline }
         threadToggle.isHidden = true
         threadToggle.isAccessibilityElement = true
         threadToggle.accessibilityTraits = .button
@@ -290,7 +291,14 @@ final class ChatPromptCell: ChatBaseCell {
                     draftToggle.accessibilityIdentifier = "clarify.toggle"
                     draftToggle.accessibilityLabel = ft.label
                     draftToggle.accessibilityValue = ft.expanded ? "Expanded" : "Collapsed"
-                    draftToggle.layer.cornerRadius = 8
+                    if let pill = backingFrame {
+                        let rect = contentView.convert(pill, to: draftToggle)
+                        draftToggleOutline = PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule), strong: false)
+                    } else {
+                        let h = min(ft.frame.height, max(28, ceil(HQFont.preferred(.footnote).lineHeight) + 10))
+                        let rect = CGRect(x: 0, y: ((ft.frame.height - h) / 2).rounded(), width: ft.frame.width, height: h)
+                        draftToggleOutline = PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule), strong: false)
+                    }
                     PointerEffects.outlineDidLayout(draftToggle)
                     card.accessibilityIdentifier = "clarify.note"
                     contentView.accessibilityElements = l.cardFrame != nil
@@ -299,6 +307,7 @@ final class ChatPromptCell: ChatBaseCell {
                 } else {
                     toggleRowId = nil
                     draftToggle.isHidden = true
+                    draftToggleOutline = nil
                     card.accessibilityIdentifier = "clarify.note"
                     contentView.accessibilityElements = shoppingAccessibility(card: card)   // [shopping]
                         ?? travelAccessibility()                                           // [travel]
@@ -478,7 +487,11 @@ final class ChatPromptCell: ChatBaseCell {
         }
         contentView.addSubview(button)
         #if targetEnvironment(macCatalyst)
-        PointerEffects.button(button)   // [Mac AAA 2026-11-16] the transcript is left out of `PointerEffects`' sweep
+        if kind == .reject || kind == .dismiss {
+            PointerEffects.surface(button, pill: true)
+        } else {
+            PointerEffects.button(button)   // [Mac AAA 2026-11-16] the transcript is left out of `PointerEffects`' sweep
+        }
         #endif
         return button
     }
@@ -596,15 +609,34 @@ final class ChatPromptCell: ChatBaseCell {
             draftToggle.accessibilityIdentifier = "draft.toggle"
             draftToggle.accessibilityLabel = dl.toggleLabel
             draftToggle.accessibilityValue = dl.toggleExpanded ? "Expanded" : "Collapsed"
-            if hasCard && !dl.toggleExpanded {
-                PointerEffects.fit(draftToggle, card: card.frame, radius: ChatMetrics.insetCardRadius)
+            if hasCard {
+                let localCard = contentView.convert(card.frame, to: draftToggle)
+                if !dl.toggleExpanded {
+                    draftToggleOutline = PointerEffects.Outline(rect: localCard, radius: ChatMetrics.insetCardRadius, strong: false)
+                } else {
+                    let topCorners: CACornerMask = abs(toggle.minY - card.frame.minY) < 2
+                        ? [.layerMinXMinYCorner, .layerMaxXMinYCorner] : []
+                    let rect = CGRect(x: localCard.minX, y: 0, width: localCard.width, height: toggle.height)
+                    draftToggleOutline = PointerEffects.Outline(
+                        rect: rect,
+                        radius: topCorners.isEmpty ? 0 : ChatMetrics.insetCardRadius,
+                        corners: topCorners,
+                        strong: false
+                    )
+                }
+            } else if let pill = backingFrame {
+                let rect = contentView.convert(pill, to: draftToggle)
+                draftToggleOutline = PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule), strong: false)
             } else {
-                draftToggle.layer.cornerRadius = 8
-                PointerEffects.outlineDidLayout(draftToggle)
+                let h = min(toggle.height, max(28, ceil(HQFont.preferred(.footnote).lineHeight) + 10))
+                let rect = CGRect(x: 0, y: ((toggle.height - h) / 2).rounded(), width: toggle.width, height: h)
+                draftToggleOutline = PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule), strong: false)
             }
+            PointerEffects.outlineDidLayout(draftToggle)
         } else {
             toggleRowId = nil
             draftToggle.isHidden = true
+            draftToggleOutline = nil
         }
         var shown = Set<DraftButton>()
         var ordered: [UIButton] = []
@@ -639,7 +671,11 @@ final class ChatPromptCell: ChatBaseCell {
         }, for: .primaryActionTriggered)
         contentView.addSubview(button)
         #if targetEnvironment(macCatalyst)
-        PointerEffects.button(button)   // [Mac AAA 2026-11-16] as the approval's buttons
+        if kind == .skip {
+            PointerEffects.surface(button, pill: true)
+        } else {
+            PointerEffects.button(button)   // [Mac AAA 2026-11-16] as the approval's buttons
+        }
         #endif
         return button
     }

@@ -82,9 +82,9 @@ struct AppIconPage: View {
                     .fixedSize(horizontal: false, vertical: DeviceWord.isMac)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
+            .padding(6)
             .hqPointerFill(RoundedRectangle(cornerRadius: HQShape.radius(12, .card), style: .continuous))
-            .contentShape(Rectangle())
+            .contentShape(RoundedRectangle(cornerRadius: HQShape.radius(12, .card), style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)

@@ -1304,6 +1304,13 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
                 closeBtn.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
             ])
             Self.macTarget(closeBtn)
+            #if targetEnvironment(macCatalyst)
+            MacHover.drawsOwnHover(titleBtn)
+            #endif
+            PointerEffects.outline(pill) { [weak pill] in
+                guard let pill, !active else { return nil }
+                return PointerEffects.Outline(rect: pill.bounds, radius: pill.layer.cornerRadius, strong: false)
+            }
             tabStripStack.addArrangedSubview(pill)
         }
 

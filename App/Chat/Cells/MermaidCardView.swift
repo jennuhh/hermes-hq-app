@@ -63,7 +63,12 @@ final class MermaidCardView: UIView, UIContextMenuInteractionDelegate {
         #if targetEnvironment(macCatalyst)
         PointerEffects.button(copyButton)
         PointerEffects.button(expandButton)
-        PointerEffects.surface(tapControl)
+        PointerEffects.outline(tapControl) { [weak tapControl] in
+            guard let tapControl else { return nil }
+            let box = tapControl.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            return PointerEffects.Outline(rect: box, radius: HQShape.radius(8, .control), strong: false)
+        }
         copyButton.toolTip = "Copy Image"
         expandButton.toolTip = "Expand Diagram"
         #endif

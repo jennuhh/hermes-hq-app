@@ -96,6 +96,20 @@ final class ChatEarlierPill: UIView {
         button.tintColor = ChatPalette.tint
         button.accessibilityIdentifier = "chat.earlier.action"
         button.addTarget(self, action: #selector(tapped), for: .touchUpInside)
+        PointerEffects.outline(button) { [weak self] in
+            guard let self else { return nil }
+            if self.state == .idle {
+                let frame = self.button.convert(self.glass.contentView.bounds, from: self.glass.contentView)
+                guard frame.width > 0, frame.height > 0 else { return nil }
+                let radius = Theme.isDesktop ? HQShape.desktopRadius(.capsule) : frame.height / 2
+                return PointerEffects.Outline(rect: frame, radius: radius, plate: self.glass.contentView)
+            }
+            guard let title = self.button.titleLabel else { return nil }
+            let frame = title.convert(title.bounds, to: self.button).insetBy(dx: -8, dy: -5)
+            guard frame.width > 0, frame.height > 0 else { return nil }
+            let radius = min(HQShape.radius(8, .control), frame.height / 2)
+            return PointerEffects.Outline(rect: frame, radius: radius)
+        }
         spinner.hidesWhenStopped = true
         row.addArrangedSubview(spinner)
         row.addArrangedSubview(label)
@@ -194,6 +208,7 @@ final class ChatEarlierPill: UIView {
             glass.cornerConfiguration = Self.corners(next)
             backing.cornerConfiguration = glass.cornerConfiguration
         }
+        PointerEffects.outlineDidLayout(button)
         let shown = next != .hidden
         if shown { isHidden = false }
         let changes = { self.alpha = shown ? 1 : 0 }

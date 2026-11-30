@@ -56,12 +56,19 @@ extension TextLayout {
 final class ChatReactionsCell: ChatBaseCell {
     static let reuse = "reactions"
     private var chipViews: [(capsule: UIView, label: UILabel)] = []
+    private weak var mineCapsule: UIView?
     private let tap = UIControl()
     private var hasMine = false
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         tap.addTarget(self, action: #selector(tapped), for: .touchUpInside)
+        PointerEffects.outline(tap) { [weak self] in
+            guard let self, let capsule = self.mineCapsule, !capsule.isHidden, capsule.superview != nil else { return nil }
+            let frame = self.tap.convert(capsule.bounds, from: capsule)
+            guard frame.width > 0, frame.height > 0 else { return nil }
+            return PointerEffects.Outline(rect: frame, radius: capsule.layer.cornerRadius, plate: capsule)
+        }
         contentView.addSubview(tap)
         isAccessibilityElement = true
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitAccessibilityContrast.self]) { (cell: ChatReactionsCell, _) in
@@ -88,12 +95,14 @@ final class ChatReactionsCell: ChatBaseCell {
             contentView.insertSubview(capsule, belowSubview: tap)
             chipViews.append((capsule, label))
         }
+        mineCapsule = nil
         for (i, pair) in chipViews.enumerated() {
             guard i < l.chips.count else {
                 pair.capsule.isHidden = true
                 continue
             }
             let chip = l.chips[i]
+            if chip.mine, mineCapsule == nil { mineCapsule = pair.capsule }
             pair.capsule.isHidden = false
             pair.capsule.frame = chip.frame
             pair.capsule.backgroundColor = chip.mine ? ChatPalette.meBubble : ChatPalette.botBubble
@@ -108,6 +117,7 @@ final class ChatReactionsCell: ChatBaseCell {
         hasMine = l.mineTap != nil
         tap.frame = l.mineTap ?? .zero
         tap.isHidden = l.mineTap == nil
+        PointerEffects.outlineDidLayout(tap)
         accessibilityLabel = l.spoken
         accessibilityIdentifier = "chat.reactions"
         accessibilityTraits = .staticText

@@ -2295,6 +2295,13 @@ final class FactColumn: UIControl {
             addSubview(label)
         }
         isAccessibilityElement = true
+        PointerEffects.outline(self) { [weak self] in
+            guard let self, self.opens else { return nil }
+            let box = self.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            let radius = self.tile ? ModelCardSheet.tileRadius : HQShape.radius(8, .control)
+            return PointerEffects.Outline(rect: box, radius: radius, strong: false)
+        }
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitPreferredContentSizeCategory.self]) { (column: FactColumn, _) in column.relabel() }
         relabel()
     }

@@ -1299,8 +1299,8 @@ struct SubagentsView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(routing.readOnly || routing.presetBusy)
                     .hqMacRowHover()
+                    .disabled(routing.readOnly || routing.presetBusy)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("subagents.preset.\(name)")
                     .contextMenu {

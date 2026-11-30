@@ -304,6 +304,12 @@ final class ChatQueueCard: UIView {
         let body = QueueWordsButton(content: wordsRow)
         body.menu = menu
         body.showsMenuAsPrimaryAction = true
+        PointerEffects.outline(body) { [weak body] in
+            guard let body else { return nil }
+            let box = body.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            return PointerEffects.Outline(rect: box.insetBy(dx: -4, dy: -2), radius: HQShape.radius(6, .control), strong: false)
+        }
         body.accessibilityLabel = ([text.text ?? ""] + (captionText.map { [$0] } ?? [])).joined(separator: ", ")
         body.accessibilityHint = "Shows what you can do with this message"
         body.accessibilityIdentifier = "queue.words"

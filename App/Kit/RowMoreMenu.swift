@@ -49,6 +49,9 @@ import UIKit
             showsMenuAsPrimaryAction = true
             isAccessibilityElement = false
             accessibilityIdentifier = "row-more-anchor"
+            #if targetEnvironment(macCatalyst)
+            MacHover.drawsOwnHover(self)
+            #endif
         }
 
         @MainActor required dynamic init?(coder: NSCoder) { fatalError("init(coder:) is not used") }

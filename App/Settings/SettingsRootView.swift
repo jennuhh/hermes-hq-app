@@ -896,9 +896,9 @@ struct SettingsRootView: View {
                         }
                     }
                     .contentShape(Rectangle())
-                    .hqMacRowHover()   // [Mac AAA 2026-11-16]
                 }
                 .hqMacFormRowHeight()
+                .hqMacRowHover()   // [Mac AAA 2026-11-16]
                 .accessibilityAddTraits(.isButton)
                 .accessibilityIdentifier("settings.addon-update")
             } footer: {
@@ -928,9 +928,9 @@ struct SettingsRootView: View {
                         }
                     }
                     .contentShape(Rectangle())
-                    .hqMacRowHover()   // [Mac AAA 2026-11-16]
                 }
                 .hqMacFormRowHeight()
+                .hqMacRowHover()   // [Mac AAA 2026-11-16]
                 .accessibilityAddTraits(.isButton)
                 .accessibilityIdentifier("settings.plugin-update")
             } footer: {
@@ -1229,9 +1229,9 @@ struct SettingsRootView: View {
                             if busy { ProgressView().controlSize(.small) } else { SettingsChevron() }
                         }
                         .contentShape(Rectangle())
-                        .hqMacRowHover()
                     }
                     .hqMacFormRowHeight()
+                    .hqMacRowHover()
                     .accessibilityAddTraits(.isButton)
                     .accessibilityIdentifier("settings.check-plugin-updates")
                     .revealRow("row:check-plugin-updates", model.revealed)
@@ -1632,9 +1632,9 @@ struct NavRow: View {
                 }
             }
             .contentShape(Rectangle())
-            .hqMacRowHover()   // [Mac AAA 2026-11-16] a row that opens a page answers the pointer
         }
         .hqMacFormRowHeight()   // [mac] Stress test 2026-10-28 round 8: the form's one row height (53 on About, 58 with a symbol)
+        .hqMacRowHover()   // [Mac AAA 2026-11-16] a row that opens a page answers the pointer
         .accessibilityAddTraits(.isButton)
     }
 }

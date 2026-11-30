@@ -516,6 +516,7 @@ final class MacRailAdd: UIButton {
     /// above it (they sat 3 px right and 3 px left of those), with the rows' own hover and press (it had neither).
     private let plus = UIImageView()
     private let words = UILabel()
+    private let tile = UIView()
     private var pointerOver = false
 
     /// `titled`: the open sidebar's "+ New Bot" row, leading like the bot rows; else the rail's centred +.
@@ -531,8 +532,8 @@ final class MacRailAdd: UIButton {
         showsMenuAsPrimaryAction = true
         self.menu = UIMenu(children: [UIDeferredMenuElement.uncached { done in done(menu()) }])
         heightAnchor.constraint(equalToConstant: titled ? MacSidebar.openRowHeight : MacBotsRail.rowHeight).isActive = true   // [sidebar-size] New Bot keeps the places' height
+        MacHover.drawsOwnHover(self)
         if titled {
-            MacHover.drawsOwnHover(self)
             layer.cornerCurve = .continuous
             plus.contentMode = .center
             words.text = "New Bot"
@@ -549,9 +550,23 @@ final class MacRailAdd: UIButton {
                 words.centerYAnchor.constraint(equalTo: centerYAnchor),
                 words.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -MacSidebar.edgeInset),
             ])
-            addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover(_:))))
+        } else {
+            tile.isUserInteractionEnabled = false
+            tile.layer.cornerCurve = .continuous
+            addSubview(tile)
+            sendSubviewToBack(tile)
         }
+        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover(_:))))
         recolor()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard !titled else { return }
+        let side = min(bounds.height - 2, MacBotsRail.tileSide)
+        tile.frame = CGRect(x: ((bounds.width - side) / 2).rounded(), y: ((bounds.height - side) / 2).rounded(), width: side, height: side)
+        tile.layer.cornerRadius = MacBotsRail.tileRadius
+        sendSubviewToBack(tile)
     }
 
     @objc private func hover(_ recognizer: UIHoverGestureRecognizer) {
@@ -561,12 +576,18 @@ final class MacRailAdd: UIButton {
         fill()
     }
 
-    override var isHighlighted: Bool { didSet { if titled { fill() } } }
+    override var isHighlighted: Bool { didSet { fill() } }
 
     /// The rows' own marks: the sidebar's grey under a press (and while its menu is open), the faint fill under the pointer.
     private func fill() {
-        backgroundColor = isHighlighted ? MacSelection.grey : pointerOver ? MacSidebar.rowHover : .clear
-        layer.cornerRadius = MacSelection.radius
+        let color: UIColor = isHighlighted ? MacSelection.grey : pointerOver ? MacSidebar.rowHover : .clear
+        if titled {
+            backgroundColor = color
+            layer.cornerRadius = MacSelection.radius
+        } else {
+            tile.backgroundColor = color
+            tile.layer.cornerRadius = MacBotsRail.tileRadius
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -584,6 +605,7 @@ final class MacRailAdd: UIButton {
         config.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17 * MacSidebar.chrome, weight: .regular))
         config.baseForegroundColor = HQPalette.label2
         configuration = config
+        fill()
     }
 }
 

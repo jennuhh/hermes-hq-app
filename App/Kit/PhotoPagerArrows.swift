@@ -47,6 +47,12 @@ extension UIKeyCommand {
             config.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14)
             button.configuration = config
             button.sizeToFit()
+            PointerEffects.outline(button) { [weak button] in
+                guard let button else { return nil }
+                let box = button.bounds
+                guard box.width > 0, box.height > 0 else { return nil }
+                return PointerEffects.Outline(rect: box, radius: Theme.isDesktop ? MacPush.shapeRadius : box.height / 2, overlay: true)
+            }
         }
         #endif
         return close
@@ -65,7 +71,7 @@ extension UIKeyCommand {
             config.image = UIImage(systemName: forward ? "chevron.right" : "chevron.left",
                                    withConfiguration: UIImage.SymbolConfiguration(textStyle: .body, scale: .large))
             if !Theme.isDesktop { config.cornerStyle = .capsule }
-            config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12)
+            config.contentInsets = .zero
             let button = UIButton(configuration: config, primaryAction: UIAction { _ in onStep(forward) })
             button.accessibilityLabel = forward ? "Next Photo" : "Previous Photo"
             button.accessibilityIdentifier = "\(identifier).\(forward ? "next" : "previous")"
@@ -74,10 +80,18 @@ extension UIKeyCommand {
             view.addSubview(button)
             let guide = view.safeAreaLayoutGuide
             NSLayoutConstraint.activate([
+                button.widthAnchor.constraint(equalToConstant: 44),
+                button.heightAnchor.constraint(equalToConstant: 44),
                 button.centerYAnchor.constraint(equalTo: guide.centerYAnchor),
                 forward ? button.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -16)
                         : button.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16),
             ])
+            PointerEffects.outline(button) { [weak button] in
+                guard let button else { return nil }
+                let box = button.bounds
+                guard box.width > 0, box.height > 0 else { return nil }
+                return PointerEffects.Outline(rect: box, radius: Theme.isDesktop ? DesktopRows.radius : box.height / 2, overlay: true)
+            }
             buttons.append(button)
         }
     }

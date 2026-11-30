@@ -89,6 +89,14 @@ import UIKit
             ])
             button.tintColor = .label                       // as the plain bar items beside it draw (system-ink-ok: system bar glass)
             button.isPointerInteractionEnabled = true       // the hover a plain item gets on the iPad and the Mac
+            PointerEffects.outline(button) { [weak button] in
+                guard let button else { return nil }
+                let box = button.bounds
+                guard box.width > 0, box.height > 0 else { return nil }
+                let side = min(34, min(box.width, box.height))
+                let rect = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
+                return PointerEffects.Outline(rect: rect, radius: HQShape.radius(MacRadius.control, .control))
+            }
             button.accessibilityLabel = configuration.filterLabel
             button.accessibilityIdentifier = "\(page).filter"
             filterButton = button

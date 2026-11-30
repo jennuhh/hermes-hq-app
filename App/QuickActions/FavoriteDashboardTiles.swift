@@ -97,6 +97,7 @@ struct FavoriteTileFace: View {
     var busy: Bool
     var health: TileJobs.Health
     var live: WKWebView?
+    var hover: PinHover? = nil
     var failed: Bool
     var working: String?
     var height: CGFloat
@@ -104,7 +105,7 @@ struct FavoriteTileFace: View {
 
     var body: some View {
         PinTileView(pin: pin, picture: picture, fills: pin.kind == .image, busy: busy, showsName: ArtifactPins.showsNames,
-                    health: health, editing: false, live: live, failed: failed, working: working, unpin: nil)
+                    health: health, editing: false, live: live, hover: hover, failed: failed, working: working, unpin: nil)
             .frame(minHeight: height, idealHeight: height, maxHeight: .infinity)
             .opacity(dimmed ? 0.4 : 1)
     }

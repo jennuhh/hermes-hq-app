@@ -70,6 +70,13 @@ private final class PointerFillView: UIView {}
         #endif
     }
 
+    /// Clears a previous `fit` on a reused row whose new state is no longer clipped to that card.
+    static func clearFit(_ row: UIView) {
+        #if targetEnvironment(macCatalyst)
+        MacHover.clearFit(row)
+        #endif
+    }
+
     /// The opacity a pressed card or chip dims to. The Mac's press is the deeper fill (`surface`), so nothing dims there:
     /// a card that lit up under the pointer and then went dark under the click read as two different answers.
     static func dim(_ pressed: Bool, to alpha: CGFloat) -> CGFloat {
@@ -95,8 +102,14 @@ private final class PointerFillView: UIView {}
               !(control is UIRefreshControl) else { return }
         if let existing = control.interactions.first(where: { $0 is UIPointerInteraction }) as? UIPointerInteraction {
             // The control's deliberate choice outranks an earlier page scan. Never replace a system or custom delegate.
-            guard !discovered, existing.delegate === ButtonPointer.scouted else { return }
-            control.removeInteraction(existing)
+            if !discovered, existing.delegate === ButtonPointer.scouted {
+                control.removeInteraction(existing)
+                control.addInteraction(UIPointerInteraction(delegate: ButtonPointer.explicit))
+            }
+            #if targetEnvironment(macCatalyst)
+            MacHover.button(control, discovered: discovered)
+            #endif
+            return
         }
         control.addInteraction(UIPointerInteraction(delegate: discovered ? ButtonPointer.scouted : ButtonPointer.explicit))
         #if targetEnvironment(macCatalyst)
@@ -110,13 +123,15 @@ private final class PointerFillView: UIView {}
     /// 4 pt box: "this highlight isn't shaped properly … fix everywhere"): the pointer's fill (the Mac's) and highlight
     /// (the iPad's) take the shape the control DRAWS, never a guess from its bounds. `rect` is in the view's own space;
     /// `strong`: a button's fill (else a row's, fainter); `plate`: the view that draws the shape, which the Mac's fill
-    /// goes inside, over its colour (a filled button's colour would otherwise cover a fill put under it).
+    /// goes inside, over its colour (a filled button's colour would otherwise cover a fill put under it); `overlay`:
+    /// draw over the host's sublayers too (for `CAShapeLayer`-drawn discs where index 0 is hidden behind the fill).
     struct Outline: Equatable {
         var rect: CGRect
         var radius: CGFloat
         var corners: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         var strong = true
         weak var plate: UIView?
+        var overlay = false
     }
 
     private final class OutlineBox {
@@ -128,13 +143,19 @@ private final class PointerFillView: UIView {}
 
     /// A view whose drawn shape is not its own bounds nor a plate inside it (a 44 pt tap area over a 34 pt pill drawn
     /// beside it, a line over a frosted pill): its outline, asked each time the pointer comes. nil: no fill now.
-    static func outline(_ view: UIControl, _ make: @escaping @MainActor () -> Outline?) {
+    static func outline(_ view: UIView, _ make: @escaping @MainActor () -> Outline?) {
         objc_setAssociatedObject(view, &outlineKey, OutlineBox(make), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        if UIDevice.current.userInterfaceIdiom == .pad || DeviceWord.isMac { button(view) }
+        if let control = view as? UIControl {
+            if UIDevice.current.userInterfaceIdiom == .pad || DeviceWord.isMac { button(control) }
+        } else {
+            #if targetEnvironment(macCatalyst)
+            MacHover.surface(view, shape: .button)
+            #endif
+        }
     }
 
     /// The plate may change under a stationary pointer: expanding the shelf, changing looks, or reusing a transcript row.
-    static func outlineDidLayout(_ view: UIControl) {
+    static func outlineDidLayout(_ view: UIView) {
         guard let box = objc_getAssociatedObject(view, &outlineKey) as? OutlineBox else { return }
         let next = box.make()
         guard next != box.lastLayout else { return }
@@ -154,38 +175,94 @@ private final class PointerFillView: UIView {}
     }
 
     /// The shape `view` draws as a button: its own outline; else its own colour or border in its own corners; else the
-    /// plate it draws inside itself (a configured button's background: the colour is a subview, the corners the
-    /// button's own layer's); nil for a bare glyph or words.
+    /// plate it draws inside itself (a configured button's background, glass or stroke); nil for a bare glyph or words.
     static func drawnOutline(of view: UIView) -> Outline? {
         if hasOwnOutline(view) { return ownOutline(of: view) }
         let box = view.bounds
         guard box.width > 0, box.height > 0 else { return nil }
         func clamp(_ radius: CGFloat, _ rect: CGRect) -> CGFloat { min(radius, min(rect.width, rect.height) / 2) }
-        if draws(view) {
-            return Outline(rect: box, radius: clamp(view.layer.cornerRadius, box), corners: view.layer.maskedCorners, plate: view)
+        let buttonConfig = (view as? UIButton)?.configuration
+
+        func resolvedCorners(plate: UIView?, frame: CGRect) -> (radius: CGFloat, corners: CACornerMask) {
+            var radius: CGFloat = plate?.layer.cornerRadius ?? 0
+            var corners: CACornerMask = plate?.layer.maskedCorners
+                ?? [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+            var up = plate?.superview
+            while radius == 0, let here = up {
+                if here.layer.cornerRadius > 0 { radius = here.layer.cornerRadius; corners = here.layer.maskedCorners }
+                if here === view { break }
+                up = here.superview
+            }
+            if let config = buttonConfig {
+                switch config.cornerStyle {
+                case .capsule:
+                    radius = frame.height / 2
+                    corners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+                case .fixed:
+                    if config.background.cornerRadius > 0 || radius == 0 {
+                        radius = config.background.cornerRadius
+                    }
+                case .small:
+                    if radius == 0 { radius = config.background.cornerRadius > 0 ? config.background.cornerRadius : 6 }
+                case .medium:
+                    if radius == 0 { radius = config.background.cornerRadius > 0 ? config.background.cornerRadius : 8 }
+                case .large:
+                    if radius == 0 { radius = config.background.cornerRadius > 0 ? config.background.cornerRadius : 12 }
+                case .dynamic:
+                    if radius == 0 {
+                        if plate is UIVisualEffectView {
+                            radius = frame.height / 2
+                        } else if config.background.cornerRadius > 0 {
+                            radius = config.background.cornerRadius
+                        }
+                    }
+                @unknown default:
+                    break
+                }
+            }
+            return (clamp(radius, frame), corners)
         }
-        // A plate: a coloured or bordered view inside it covering most of it (not a dot, a badge or a glyph).
+
+        if draws(view) {
+            let resolved = resolvedCorners(plate: view, frame: box)
+            return Outline(rect: box, radius: resolved.radius, corners: resolved.corners, plate: view)
+        }
+        // A plate: a coloured, bordered, or glass view inside it covering most of it (not a dot, a badge or a glyph).
         func find(_ parent: UIView, depth: Int) -> UIView? {
             for child in parent.subviews where !child.isHidden && child.alpha > 0.01 && !(child is PointerFillView)
                 && !(child is UILabel) && !(child is UIImageView) && !(child is UIControl) {
                 let frame = child.convert(child.bounds, to: view)
-                if draws(child), frame.width >= box.width * 0.5, frame.height >= box.height * 0.5 { return child }
+                let covers = frame.width >= box.width * 0.5 && frame.height >= box.height * 0.5
+                if covers, draws(child) || (buttonConfig != nil && (child as? UIVisualEffectView)?.effect != nil) {
+                    return child
+                }
                 if depth > 0, let deeper = find(child, depth: depth - 1) { return deeper }
             }
             return nil
         }
-        guard let plate = find(view, depth: 2) else { return nil }
-        let frame = plate.convert(plate.bounds, to: view)
-        // The corners: the plate's own, else the nearest ancestor's that rounds it (a configured button rounds its own layer).
-        var radius = plate.layer.cornerRadius
-        var corners = plate.layer.maskedCorners
-        var up = plate.superview
-        while radius == 0, let here = up {
-            if here.layer.cornerRadius > 0 { radius = here.layer.cornerRadius; corners = here.layer.maskedCorners }
-            if here === view { break }
-            up = here.superview
+        if let plate = find(view, depth: 2) {
+            let frame = plate.convert(plate.bounds, to: view)
+            let resolved = resolvedCorners(plate: plate, frame: frame)
+            return Outline(rect: frame, radius: resolved.radius, corners: resolved.corners, plate: plate)
         }
-        return Outline(rect: frame, radius: clamp(radius, frame), corners: corners, plate: plate)
+        // Outlined configured button (Desktop Look `.hqGlass()`, secondary outlined actions) without an opaque backing layer.
+        if let config = buttonConfig, config.background.strokeWidth > 0,
+           let stroke = config.background.strokeColor,
+           stroke.resolvedColor(with: view.traitCollection).cgColor.alpha > 0.01 {
+            let inset = config.background.backgroundInsets
+            let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            let frame = box.inset(by: UIEdgeInsets(
+                top: inset.top,
+                left: rtl ? inset.trailing : inset.leading,
+                bottom: inset.bottom,
+                right: rtl ? inset.leading : inset.trailing
+            ))
+            if frame.width > 0, frame.height > 0 {
+                let resolved = resolvedCorners(plate: nil, frame: frame)
+                return Outline(rect: frame, radius: resolved.radius, corners: resolved.corners, plate: view)
+            }
+        }
+        return nil
     }
 
     /// Whether a view paints something of its own: a colour that shows, or a border.
@@ -193,6 +270,114 @@ private final class PointerFillView: UIView {}
         if view.layer.borderWidth > 0, let border = view.layer.borderColor, border.alpha > 0.01 { return true }
         guard let color = view.backgroundColor else { return false }
         return color.resolvedColor(with: view.traitCollection).cgColor.alpha > 0.01
+    }
+
+    /// No visible plate: for a bare `UIButton`, fit closely around its drawn glyph or text rather than its tap target;
+    /// otherwise fall back to `bareOutline(in:discovered:)`.
+    static func bareOutline(for view: UIView, in box: CGRect, discovered: Bool) -> Outline? {
+        if let button = view as? UIButton, let content = bareButtonOutline(for: button, in: box) {
+            return content
+        }
+        return bareOutline(in: box, discovered: discovered)
+    }
+
+    private static func bareButtonOutline(for button: UIButton, in box: CGRect) -> Outline? {
+        guard !box.isEmpty else { return nil }
+        func firstVisible<T: UIView>(_ type: T.Type, in parent: UIView, depth: Int, where predicate: (T) -> Bool) -> T? {
+            for child in parent.subviews where !child.isHidden && child.alpha > 0.01 && !(child is PointerFillView) {
+                if let match = child as? T, predicate(match) { return match }
+                if depth > 0, let deeper = firstVisible(type, in: child, depth: depth - 1, where: predicate) { return deeper }
+            }
+            return nil
+        }
+
+        var imageRect: CGRect?
+        let candidateImage = button.imageView.flatMap { !$0.isHidden && $0.alpha > 0.01 && ($0.image?.size.width ?? 0) > 0 && ($0.image?.size.height ?? 0) > 0 && !$0.bounds.isEmpty ? $0 : nil }
+            ?? firstVisible(UIImageView.self, in: button, depth: 2) { ($0.image?.size.width ?? 0) > 0 && ($0.image?.size.height ?? 0) > 0 && !$0.bounds.isEmpty }
+        if let iv = candidateImage, let img = iv.image {
+            let raw = iv.convert(iv.bounds, to: button)
+            if !raw.isEmpty, raw.width > 0.5, raw.height > 0.5 {
+                let alignW = max(1, img.size.width - img.alignmentRectInsets.left - img.alignmentRectInsets.right)
+                let alignH = max(1, img.size.height - img.alignmentRectInsets.top - img.alignmentRectInsets.bottom)
+                let w = min(raw.width, alignW)
+                let h = min(raw.height, alignH)
+                imageRect = CGRect(x: raw.midX - w / 2, y: raw.midY - h / 2, width: w, height: h)
+            }
+        }
+        var titleRect: CGRect?
+        let hasText: (UILabel) -> Bool = { !($0.text ?? "").isEmpty || ($0.attributedText?.length ?? 0) > 0 }
+        let candidateLabel = button.titleLabel.flatMap { !$0.isHidden && $0.alpha > 0.01 && hasText($0) && !$0.bounds.isEmpty ? $0 : nil }
+            ?? firstVisible(UILabel.self, in: button, depth: 2) { hasText($0) && !$0.bounds.isEmpty }
+        if let lbl = candidateLabel {
+            let raw = lbl.convert(lbl.bounds, to: button)
+            if !raw.isEmpty, raw.width > 0.5, raw.height > 0.5 {
+                let fit = lbl.sizeThatFits(CGSize(width: raw.width, height: raw.height))
+                let tw = min(raw.width, ceil(fit.width))
+                let th = min(raw.height, ceil(fit.height))
+                if tw > 0.5, th > 0.5 {
+                    let rtl = button.effectiveUserInterfaceLayoutDirection == .rightToLeft
+                    let x: CGFloat = switch button.effectiveContentHorizontalAlignment {
+                    case .right: raw.maxX - tw
+                    case .center: raw.midX - tw / 2
+                    case .left: raw.minX
+                    case .trailing: rtl ? raw.minX : raw.maxX - tw
+                    case .leading: rtl ? raw.maxX - tw : raw.minX
+                    case .fill:
+                        switch lbl.textAlignment {
+                        case .right: raw.maxX - tw
+                        case .center: raw.midX - tw / 2
+                        case .left: raw.minX
+                        default: rtl ? raw.maxX - tw : raw.minX
+                        }
+                    @unknown default: raw.midX - tw / 2
+                    }
+                    titleRect = CGRect(x: x, y: raw.midY - th / 2, width: tw, height: th)
+                }
+            }
+        }
+
+        if let text = titleRect {
+            let content = imageRect.map { text.union($0) } ?? text
+            var rect = content.insetBy(dx: -8, dy: -5)
+            let minH: CGFloat = 26
+            if rect.height < minH {
+                rect = CGRect(x: rect.minX, y: content.midY - minH / 2, width: rect.width, height: minH)
+            }
+            if box.height >= minH {
+                let top = max(box.minY, rect.minY)
+                let bottom = min(box.maxY, rect.maxY)
+                if bottom > top { rect = CGRect(x: rect.minX, y: top, width: rect.width, height: bottom - top) }
+            }
+            if button.clipsToBounds || box.width >= content.width + 16 {
+                let left = max(box.minX, rect.minX)
+                let right = min(box.maxX, rect.maxX)
+                if right > left { rect = CGRect(x: left, y: rect.minY, width: right - left, height: rect.height) }
+            }
+            if button.clipsToBounds { rect = rect.intersection(box) }
+            guard rect.width > 0.5, rect.height > 0.5 else { return nil }
+            let radius = min(HQShape.radius(8, .control), min(rect.width, rect.height) / 2)
+            return Outline(rect: rect, radius: radius)
+        }
+
+        if let img = imageRect {
+            let glyphSide = max(img.width, img.height)
+            // Keep full-bleed image/thumbnail buttons on their natural outline rather than shrinking to an icon disc.
+            if glyphSide >= 36, img.width >= box.width * 0.75, img.height >= box.height * 0.75 {
+                return nil
+            }
+            let pad: CGFloat = glyphSide <= 16 ? 8 : 6
+            let cap = max(32, ceil(glyphSide + 4))
+            var side = min(max(ceil(glyphSide + pad), 22), cap)
+            let minBox = min(box.width, box.height)
+            if minBox >= 22 { side = min(side, minBox) }
+            var rect = CGRect(x: img.midX - side / 2, y: img.midY - side / 2, width: side, height: side)
+            if button.clipsToBounds { rect = rect.intersection(box) }
+            guard rect.width > 0.5, rect.height > 0.5 else { return nil }
+            let radius = HQShape.radius(min(rect.width, rect.height) / 2, .control)
+            return Outline(rect: rect, radius: radius)
+        }
+
+        return nil
     }
 
     /// No visible plate: keep a small glyph's affordance inside its target. An unlaid-out control found by the scout
@@ -259,7 +444,7 @@ private final class ButtonPointer: NSObject, UIPointerInteractionDelegate {
         // [hover-shape] The highlight takes the shape the control draws; a control that has grown past a small button
         // since it was swept (a pill that was 0 × 0 then) and draws nothing gets none.
         let parameters = UIPreviewParameters()
-        let outline = PointerEffects.drawnOutline(of: view) ?? (PointerEffects.hasOwnOutline(view) ? nil : PointerEffects.bareOutline(in: view.bounds, discovered: discovered))
+        let outline = PointerEffects.drawnOutline(of: view) ?? (PointerEffects.hasOwnOutline(view) ? nil : PointerEffects.bareOutline(for: view, in: view.bounds, discovered: discovered))
         guard let outline else { return nil }
         parameters.visiblePath = PointerEffects.path(outline)
         return UIPointerStyle(effect: .highlight(UITargetedPreview(view: view, parameters: parameters)))
@@ -294,6 +479,7 @@ private final class ButtonPointer: NSObject, UIPointerInteractionDelegate {
     private weak var hovered: UIView?
     private var lastRowBounds: CGRect = .zero
     private var lastRowRadius: CGFloat = -1
+    private var lastRowInsets: NSDirectionalEdgeInsets = .zero
     private let fill = PointerFillView()
     private var offset: NSKeyValueObservation?
     private var size: NSKeyValueObservation?
@@ -330,6 +516,11 @@ private final class ButtonPointer: NSObject, UIPointerInteractionDelegate {
     /// square fill skips it and tells it instead, true as the pointer comes in and false as it leaves.
     static func ownsHover(_ cell: UIView, _ changed: @escaping @MainActor (Bool) -> Void) {
         objc_setAssociatedObject(cell, &ownKey, OwnHover(changed), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+
+    /// Clear `ownsHover` when a reused cell stops drawing its own hover (e.g. a session row moving out of a project card).
+    static func clearOwnsHover(_ cell: UIView) {
+        objc_setAssociatedObject(cell, &ownKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
     private static func own(_ view: UIView?) -> OwnHover? {
@@ -398,6 +589,10 @@ private final class ButtonPointer: NSObject, UIPointerInteractionDelegate {
         (objc_getAssociatedObject(row, &key) as? ButtonHover)?.card = (card, radius)
     }
 
+    static func clearFit(_ row: UIView) {
+        (objc_getAssociatedObject(row, &key) as? ButtonHover)?.card = nil
+    }
+
     private init(list: UIScrollView) {
         self.list = list
         super.init()
@@ -440,7 +635,10 @@ private final class ButtonPointer: NSObject, UIPointerInteractionDelegate {
         let row = cell.flatMap { ($0 as? UICollectionViewCell)?.isSelected == true || ($0 as? UITableViewCell)?.isSelected == true ? nil : $0 }
         let ownsRow = Self.own(row) != nil
         if row === hovered, let row, !ownsRow, fill.superview === row {
-            if row.bounds != lastRowBounds {
+            let background = (row as? UICollectionViewCell)?.backgroundConfiguration ?? (row as? UITableViewCell)?.backgroundConfiguration
+            let bgRadius = background?.cornerRadius ?? -1
+            let bgInsets = background?.backgroundInsets ?? .zero
+            if row.bounds != lastRowBounds || bgRadius != lastRowRadius || bgInsets != lastRowInsets {
                 applyFillGeometry(for: row)
             }
             return
@@ -477,6 +675,8 @@ private final class ButtonPointer: NSObject, UIPointerInteractionDelegate {
         // [Mac AAA 2026-11-16] A list row or card whose background defines insets or rounded corners (`MacSelection.listRow`,
         // Artifacts grid cards, Quick Actions tiles, Composer Drawer): hover matches that exact shape and insets.
         let background = (row as? UICollectionViewCell)?.backgroundConfiguration ?? (row as? UITableViewCell)?.backgroundConfiguration
+        lastRowRadius = background?.cornerRadius ?? -1
+        lastRowInsets = background?.backgroundInsets ?? .zero
         if let background, background.cornerRadius > 0 || background.backgroundInsets != .zero {
             let inset = background.backgroundInsets
             let rtl = row.effectiveUserInterfaceLayoutDirection == .rightToLeft
@@ -665,7 +865,8 @@ private final class ButtonPointer: NSObject, UIPointerInteractionDelegate {
         }
         if let drawn {
             small = drawn.strong
-            let target = drawn.plate ?? holder
+            let rawTarget = drawn.plate ?? holder
+            let target = (rawTarget as? UIVisualEffectView)?.contentView ?? rawTarget
             fill.frame = (own ? view : holder).convert(drawn.rect, to: target)
             fill.layer.cornerRadius = drawn.radius
             fill.layer.maskedCorners = drawn.corners
@@ -674,10 +875,11 @@ private final class ButtonPointer: NSObject, UIPointerInteractionDelegate {
             switch shape {
             case .button, .scouted:
                 let discovered: Bool = if case .scouted = shape { true } else { false }
-                guard let outline = PointerEffects.bareOutline(in: box, discovered: discovered) else { return hide() }
-                small = true
+                guard let outline = PointerEffects.bareOutline(for: holder, in: box, discovered: discovered) else { return hide() }
+                small = outline.strong
                 fill.frame = outline.rect
                 fill.layer.cornerRadius = outline.radius
+                fill.layer.maskedCorners = outline.corners
             case .own:
                 small = false
                 if let card {
@@ -710,13 +912,21 @@ private final class ButtonPointer: NSObject, UIPointerInteractionDelegate {
         }
         fill.backgroundColor = small ? (down ? MacHover.buttonPressFill : MacHover.buttonFill)
                                      : (down ? MacHover.rowPressFill : MacHover.rowFill)
-        if let above, above.superview === holder {
-            let subviews = holder.subviews
-            if fill.superview !== holder || subviews.firstIndex(of: fill) != subviews.firstIndex(of: above).map({ $0 + 1 }) {
-                holder.insertSubview(fill, aboveSubview: above)
+        if drawn?.overlay == true {
+            if fill.superview !== holder || holder.subviews.last !== fill {
+                holder.addSubview(fill)
             }
-        } else if fill.superview !== holder {
-            holder.insertSubview(fill, at: 0)
+            fill.layer.zPosition = 1000
+        } else {
+            fill.layer.zPosition = 0
+            if let above, above.superview === holder {
+                let subviews = holder.subviews
+                if fill.superview !== holder || subviews.firstIndex(of: fill) != subviews.firstIndex(of: above).map({ $0 + 1 }) {
+                    holder.insertSubview(fill, aboveSubview: above)
+                }
+            } else if fill.superview !== holder {
+                holder.insertSubview(fill, at: 0)
+            }
         }
         fill.layer.removeAllAnimations()
         fill.alpha = 1

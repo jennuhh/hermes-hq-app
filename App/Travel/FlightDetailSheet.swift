@@ -162,10 +162,14 @@ private struct FlightDetailView: View {
                         .font(Font.hq(.caption).weight(.semibold))
                         .foregroundStyle(Color.hqLabel2)
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
                 .contentShape(Rectangle())
-                .hqPointerFill(8)
+                .hqPointerFill(HQShape.radius(8, .control))
             }
             .buttonStyle(.plain)
+            .padding(.horizontal, -8)
+            .padding(.vertical, -6)
             .accessibilityIdentifier("travel.flight.rulesToggle")
 
             if rulesExpanded {

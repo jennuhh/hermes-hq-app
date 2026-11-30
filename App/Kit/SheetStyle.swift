@@ -473,7 +473,7 @@ final class MacCloseItem: UIBarButtonItem {
         var config = UIButton.Configuration.plain()
         config.title = word
         config.baseForegroundColor = HQPalette.label
-        config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
+        config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8)
         let font = Self.font(semibold: semibold)
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var copy = attributes
@@ -485,6 +485,12 @@ final class MacCloseItem: UIBarButtonItem {
         // draws its title at about a quarter opacity there whatever its foreground (measured: label 255,255,255@0.25).
         // Pinned to normal, so Done reads as a live button.
         button.tintAdjustmentMode = .normal
+        PointerEffects.outline(button) { [weak button] in
+            guard let button else { return nil }
+            let box = button.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            return PointerEffects.Outline(rect: box, radius: HQShape.radius(MacRadius.control, .control))
+        }
         button.configurationUpdateHandler = { button in
             button.configuration?.baseForegroundColor = button.isEnabled ? HQPalette.label : HQPalette.label3
         }

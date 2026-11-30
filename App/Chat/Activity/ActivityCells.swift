@@ -103,6 +103,12 @@ final class ToolBubbleCell: ChatBaseCell {
             addSubview(block)
             isAccessibilityElement = true
             accessibilityTraits = .button
+            PointerEffects.outline(self) { [weak self] in
+                guard let self else { return nil }
+                let box = self.bounds
+                guard box.width > 0, box.height > 0 else { return nil }
+                return PointerEffects.Outline(rect: box, radius: HQShape.radius(8, .control), strong: false)
+            }
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -628,15 +634,19 @@ final class ChangedFilesCell: ChatBaseCell {
         lineButton.isAccessibilityElement = true
         lineButton.accessibilityTraits = .button
         lineButton.accessibilityIdentifier = "chat.changed-files.line"
-        PointerEffects.surface(lineButton, capsule: true)
         // [hover-shape] Over a chat background the line draws a frosted pill as tall as its words, inside its taller
-        // row: the pointer's fill is that pill, not a capsule round the whole row.
+        // row: the pointer's fill is that pill, or without a background a snug pill hugging its words.
         PointerEffects.outline(lineButton) { [weak self] in
             guard let self else { return nil }
-            let box = lineButton.bounds
-            guard let pill = backingFrame else { return PointerEffects.Outline(rect: box, radius: box.height / 2) }
-            let rect = contentView.convert(pill, to: lineButton)
-            return PointerEffects.Outline(rect: rect, radius: rect.height / 2)
+            let box = self.lineButton.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            if let pill = self.backingFrame {
+                let rect = self.contentView.convert(pill, to: self.lineButton)
+                return PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule))
+            }
+            let h = min(box.height, max(26, ceil(self.lineLabel.bounds.height) + 8))
+            let rect = CGRect(x: 0, y: ((box.height - h) / 2).rounded(), width: box.width, height: h)
+            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule))
         }
         contentView.addSubview(lineButton)
         card.layer.cornerRadius = ChatMetrics.insetCardRadius
@@ -1279,7 +1289,19 @@ final class TasksAddedCell: ChatBaseCell {
         foldButton.addSubview(foldLabel)
         foldButton.addSubview(foldChevron)
         contentView.addSubview(foldButton)
-        PointerEffects.surface(foldButton, capsule: true)
+        PointerEffects.outline(foldButton) { [weak self] in
+            guard let self else { return nil }
+            let box = self.foldButton.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            if let pill = self.backingFrame {
+                let rect = self.contentView.convert(pill, to: self.foldButton)
+                return PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule))
+            }
+            let contentH = max(self.foldLabel.bounds.height, self.foldIcon.bounds.height)
+            let h = min(box.height, max(26, ceil(contentH) + 8))
+            let rect = CGRect(x: 0, y: ((box.height - h) / 2).rounded(), width: box.width, height: h)
+            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule))
+        }
         card.layer.cornerRadius = ChatMetrics.insetCardRadius
         card.layer.cornerCurve = .continuous
         card.isUserInteractionEnabled = false
@@ -1611,7 +1633,19 @@ final class TasksOfferCell: ChatBaseCell {
         foldButton.addSubview(foldLabel)
         foldButton.addSubview(foldChevron)
         contentView.addSubview(foldButton)
-        PointerEffects.surface(foldButton, capsule: true)
+        PointerEffects.outline(foldButton) { [weak self] in
+            guard let self else { return nil }
+            let box = self.foldButton.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            if let pill = self.backingFrame {
+                let rect = self.contentView.convert(pill, to: self.foldButton)
+                return PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule))
+            }
+            let contentH = max(self.foldLabel.bounds.height, self.foldIcon.bounds.height)
+            let h = min(box.height, max(26, ceil(contentH) + 8))
+            let rect = CGRect(x: 0, y: ((box.height - h) / 2).rounded(), width: box.width, height: h)
+            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule))
+        }
         card.layer.cornerRadius = ChatMetrics.insetCardRadius
         card.layer.cornerCurve = .continuous
         card.isUserInteractionEnabled = false
@@ -1934,7 +1968,19 @@ final class TaskCloseCell: ChatBaseCell {
         foldButton.addSubview(foldLabel)
         foldButton.addSubview(foldChevron)
         contentView.addSubview(foldButton)
-        PointerEffects.surface(foldButton, capsule: true)
+        PointerEffects.outline(foldButton) { [weak self] in
+            guard let self else { return nil }
+            let box = self.foldButton.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            if let pill = self.backingFrame {
+                let rect = self.contentView.convert(pill, to: self.foldButton)
+                return PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule))
+            }
+            let contentH = max(self.foldLabel.bounds.height, self.foldIcon.bounds.height)
+            let h = min(box.height, max(26, ceil(contentH) + 8))
+            let rect = CGRect(x: 0, y: ((box.height - h) / 2).rounded(), width: box.width, height: h)
+            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule))
+        }
         card.layer.cornerRadius = ChatMetrics.insetCardRadius
         card.layer.cornerCurve = .continuous
         card.isUserInteractionEnabled = false

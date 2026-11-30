@@ -486,14 +486,16 @@ private struct MacRowHover: ViewModifier {
     @State private var over = false
 
     func body(content: Content) -> some View {
-        // A Settings row has the list's `settingsRowInset` above and under it; More's form rows none (`rowPad` inside).
-        let vertical = settings ? MacForm.settingsRowInset - 2 : 2
+        // A Settings row has the list's `settingsRowInset` above and under it (so the hover fill reaches out into the
+        // inset, leaving 2 pt clear of the row's edge). A non-Settings `hqMacFormRowHeight` row strips vertical list
+        // insets and sets `minHeight: rowHeight`, so the fill insets 2 pt inside its full row bounds instead.
+        let verticalPad: CGFloat = settings ? -(MacForm.settingsRowInset - 2) : 2
         content
             .background {
                 RoundedRectangle(cornerRadius: MacSelection.radius, style: .continuous)
                     .fill(Color(uiColor: MacHover.rowFill))
                     .padding(.horizontal, -12)
-                    .padding(.vertical, -vertical)
+                    .padding(.vertical, verticalPad)
                     .opacity(over && enabled ? 1 : 0)
                     .allowsHitTesting(false)
             }

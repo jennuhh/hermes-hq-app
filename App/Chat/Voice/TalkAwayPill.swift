@@ -129,6 +129,17 @@ nonisolated enum TalkPillContent: Equatable, Sendable {
         open.isAccessibilityElement = true
         open.accessibilityTraits = .button
         open.addTarget(self, action: #selector(openTapped), for: .touchUpInside)
+        PointerEffects.outline(open) { [weak open] in
+            guard let open else { return nil }
+            let box = open.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            let radius = HQShape.radius(box.height / 2, .capsule)
+            let rtl = open.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            let corners: CACornerMask = rtl
+                ? [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+                : [.layerMinXMinYCorner, .layerMinXMaxYCorner]
+            return PointerEffects.Outline(rect: box, radius: radius, corners: corners, strong: false)
+        }
         NSLayoutConstraint.activate([
             words.leadingAnchor.constraint(equalTo: open.leadingAnchor, constant: 14),
             words.trailingAnchor.constraint(equalTo: open.trailingAnchor, constant: -4),

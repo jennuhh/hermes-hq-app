@@ -16,7 +16,7 @@ final class ComposerGlassButton: UIVisualEffectView {
     private let glyph = UIImageView()
     private let symbol: String
     /// [composer-expand] On a 36 pt glass disc like the +'s (the two-row bar's buttons), the glyph in label.
-    var showsDisc = false { didSet { if showsDisc != oldValue { disc.isHidden = !showsDisc; recolor() } } }
+    var showsDisc = false { didSet { if showsDisc != oldValue { disc.isHidden = !showsDisc; recolor(); PointerEffects.outlineDidLayout(self) } } }
     private let disc: ComposerGlassDisc = {
         let view = ComposerGlassDisc()
         view.isHidden = true
@@ -69,9 +69,22 @@ final class ComposerGlassButton: UIVisualEffectView {
         contentView.addSubview(glyph)
         #if targetEnvironment(macCatalyst)
         // [mac] Feel list B (2026-11-13): ☰ answers the pointer as the + beside it does (it is not a control, so the
-        // app's hover never found it): the same disc, deeper while it is down.
+        // app's hover never found it): fitted to the glyph/disc instead of the full 54 pt slot so it never crowds +.
         MacHover.surface(self, shape: .button, above: disc, host: contentView)
         #endif
+        PointerEffects.outline(self) { [weak self] in
+            guard let self else { return nil }
+            let box = self.contentView.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            if self.showsDisc {
+                let frame = self.convert(self.disc.frame, from: self.contentView)
+                return PointerEffects.Outline(rect: frame, radius: frame.height / 2, plate: self.contentView)
+            }
+            let side = min(30, min(box.width, box.height))
+            let rect = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
+            return PointerEffects.Outline(rect: self.convert(rect, from: self.contentView),
+                                          radius: HQShape.radius(side / 2, .control), plate: self.contentView)
+        }
         isAccessibilityElement = true
         accessibilityTraits = .button
         accessibilityLabel = label
@@ -101,6 +114,7 @@ final class ComposerGlassButton: UIVisualEffectView {
         pressedCircle.layer.cornerRadius = pressedCircle.bounds.width / 2
         disc.bounds = CGRect(origin: .zero, size: pressedCircle.frame.size)   // (the press scales it: no frame)
         disc.center = CGPoint(x: pressedCircle.frame.midX, y: pressedCircle.frame.midY)
+        PointerEffects.outlineDidLayout(self)
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {

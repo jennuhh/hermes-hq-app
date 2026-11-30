@@ -179,8 +179,9 @@ import UIKit
             let boxed = list.indexPath(for: cell).map { boxes($0.section) } ?? true
             let fillPane = boxed && !cell.hqBareRow
             let wanted: UIColor = pressed ? HQPalette.cellPressed : (fillPane ? HQPalette.card : .clear)
-            let targetRadius: CGFloat = pressed ? DesktopRows.radius : 0
-            let targetInsets: NSDirectionalEdgeInsets = pressed ? DesktopRows.pressInset : .zero
+            let insetPress = pressed && !(DeviceWord.isMac && fillPane)
+            let targetRadius: CGFloat = insetPress ? DesktopRows.radius : 0
+            let targetInsets: NSDirectionalEdgeInsets = insetPress ? DesktopRows.pressInset : .zero
             if background.backgroundColor !== wanted || background.cornerRadius != targetRadius || background.backgroundInsets != targetInsets {
                 background.backgroundColor = wanted
                 background.backgroundColorTransformer = nil
@@ -194,7 +195,6 @@ import UIKit
     }
 }
 
-#if !targetEnvironment(macCatalyst)
 /// [press-corners] Owner 2026-11-19 (Desktop Look on the iPhone, More › Settings pressed: "get all of this fixed"): a
 /// grouped list's rows keep iOS's ~26 pt card ends as their clip, and that clip cut the look's 4 pt press box into a
 /// lopsided blob (round on one side, nicked on the other). Every row of an outlined list gets the outline's corners
@@ -278,7 +278,6 @@ extension UIView {
         set { objc_setAssociatedObject(self, cornerFitBudgetKey, [newValue.since, Double(newValue.count)], .OBJC_ASSOCIATION_RETAIN) }
     }
 }
-#endif
 
 private let clearedKey = malloc(1)!
 private let bareKey = malloc(1)!
@@ -467,9 +466,7 @@ struct DesktopBareRowMarker: UIViewRepresentable {
             // A bare section's row keeps the clear background its page gave it (#9).
             if desktop, let path = table.indexPath(for: cell), bareSection(path.section) { continue }
             Self.bare(cell, desktop: desktop)
-            #if !targetEnvironment(macCatalyst)
             if desktop { DesktopCardCorners.fitLater(cell, bare: false) }   // [press-corners]
-            #endif
         }
         guard desktop else {
             stroke.removeFromSuperlayer()

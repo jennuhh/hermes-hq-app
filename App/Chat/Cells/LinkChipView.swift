@@ -43,7 +43,12 @@ final class LinkChipView: UIControl {
         accessibilityTraits = .link
         accessibilityIdentifier = "chat.link-chip"
         addTarget(self, action: #selector(tapped), for: .touchUpInside)
-        PointerEffects.surface(self)   // [mac] Feel list B: lit under the pointer, deeper while pressed
+        PointerEffects.outline(self) { [weak self] in
+            guard let self else { return nil }
+            let box = self.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            return PointerEffects.Outline(rect: box, radius: HQShape.radius(12, .card), strong: false)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }

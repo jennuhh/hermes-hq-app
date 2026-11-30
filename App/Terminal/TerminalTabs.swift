@@ -179,7 +179,14 @@ final class TerminalTabStrip: UIView {
             button.widthAnchor.constraint(lessThanOrEqualToConstant: HQFont.scaled(220).rounded()),
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: HQFont.scaled(front ? 88 : 56).rounded()),
         ])
-        guard front else { return button }
+        guard front else {
+            PointerEffects.outline(button) { [weak button] in
+                guard let button, button.bounds.width > 0, button.bounds.height > 0 else { return nil }
+                let r = Theme.isDesktop ? DesktopRows.radius : button.bounds.height / 2
+                return PointerEffects.Outline(rect: button.bounds, radius: r, strong: false)
+            }
+            return button
+        }
         let box = UIView()
         box.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(button)
@@ -192,6 +199,12 @@ final class TerminalTabStrip: UIView {
         close.accessibilityLabel = "Close Tab"
         close.accessibilityIdentifier = "terminal.tab.close"
         close.addAction(UIAction { [weak self] _ in self?.onClose?(index) }, for: .primaryActionTriggered)
+        PointerEffects.outline(close) { [weak close] in
+            guard let close, close.bounds.width > 0, close.bounds.height > 0 else { return nil }
+            let side = min(close.bounds.width, close.bounds.height, HQFont.scaled(22).rounded())
+            let rect = CGRect(x: (close.bounds.width - side) / 2, y: (close.bounds.height - side) / 2, width: side, height: side)
+            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(side / 2, .control))
+        }
         box.addSubview(close)
         let closeSide = DeviceWord.isMac ? HQFont.scaled(MacCanvas.accessoryTargetSize).rounded() : 44
         NSLayoutConstraint.activate([

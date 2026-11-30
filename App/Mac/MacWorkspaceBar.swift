@@ -69,9 +69,6 @@ final class MacWorkspaceBar: UIView {
     private var closingTabId: String?
 
     private var themeToken: NSObjectProtocol?
-    private var attachToken: NSObjectProtocol?
-    private var centerYOffset: CGFloat = 0
-    private var didAlignTrafficLights = false
 
     // Drag-to-reorder state
     private struct DragState {
@@ -164,12 +161,6 @@ final class MacWorkspaceBar: UIView {
         themeToken = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.recolor() }
         }
-        attachToken = NotificationCenter.default.addObserver(forName: MacGlassShell.didAttachWindow, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.didAlignTrafficLights = false
-                self?.alignToTrafficLights()
-            }
-        }
 
         updateHistoryButtons()
         recolor()
@@ -181,7 +172,6 @@ final class MacWorkspaceBar: UIView {
         autoScrollLink?.invalidate()
         autoScrollLink = nil
         if let themeToken { NotificationCenter.default.removeObserver(themeToken) }
-        if let attachToken { NotificationCenter.default.removeObserver(attachToken) }
     }
 
     override func willMove(toWindow newWindow: UIWindow?) {
@@ -191,17 +181,15 @@ final class MacWorkspaceBar: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        alignToTrafficLights()
         sync()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if !didAlignTrafficLights, window != nil, bounds.height > 0 { alignToTrafficLights() }
         let h = bounds.height
         let chrome = MacSidebar.chrome
-        let btnSize = min(h - 6, (MacCanvas.chromeButtonSize * chrome).rounded())
-        let midY = max(btnSize / 2, min(h - btnSize / 2, h / 2 + centerYOffset))
+        let btnSize = min(h - 8, (34 * chrome).rounded())
+        let midY = h / 2
 
         var x: CGFloat = MacSpacing.md
         // [rail-top-bar] Search leads the bar while the sidebar is its rail (the open sidebar's header holds it).
@@ -261,19 +249,6 @@ final class MacWorkspaceBar: UIView {
         scrollFade.locations = [0, NSNumber(value: Double(fade)), NSNumber(value: Double(1 - fade)), 1]
         if scrollHost.layer.mask !== scrollFade { scrollHost.layer.mask = scrollFade }
         CATransaction.commit()
-    }
-
-    private func alignToTrafficLights() {
-        guard let window, bounds.height > 0 else { return }
-        guard MacGlassShell.nsWindow(for: window) != nil else { return }
-        didAlignTrafficLights = true
-        let metrics = MacGlassShell.trafficLightsMetrics(in: window)
-        let localMid = convert(CGPoint(x: 0, y: metrics.midY), from: window).y
-        let target = localMid - bounds.height / 2
-        if abs(target) < 12, abs(target - centerYOffset) > 0.25 {
-            centerYOffset = target
-            setNeedsLayout()
-        }
     }
 
     // MARK: - Syncing State
@@ -1296,6 +1271,7 @@ private final class BarIconButton: UIControl {
 
     func recolor(refreshSymbol: Bool = true) {
         if refreshSymbol { applySymbol() }
+        pill.layer.cornerRadius = HQShape.radius(MacRadius.control, .control)
         let dark = traitCollection.userInterfaceStyle == .dark
         iconView.tintColor = (hovered || isSelectedState) ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.68 : 0.58)
         if isHighlighted {
@@ -1414,6 +1390,15 @@ private final class WorkspaceTabButton: UIControl {
         let maxW: CGFloat = ((item.closable ? 264 : 164) * chrome).rounded()
         let minW: CGFloat = (96 * chrome).rounded()
         let tabH: CGFloat = min(MacGlassShell.topBarHeight - 8, (34 * chrome).rounded())
+        let closeSide = min(MacCanvas.accessoryTargetSize, tabH)
+        PointerEffects.outline(closeButton) { [weak closeButton] in
+            guard let closeButton else { return nil }
+            let box = closeButton.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            let side = min(max(18, min(box.width, box.height) - 10), (22 * MacSidebar.chrome).rounded())
+            let rect = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
+            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(side / 2, .control))
+        }
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: tabH),
             widthAnchor.constraint(lessThanOrEqualToConstant: maxW),
@@ -1427,8 +1412,8 @@ private final class WorkspaceTabButton: UIControl {
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
             closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
             closeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: MacCanvas.accessoryTargetSize),
-            closeButton.heightAnchor.constraint(equalToConstant: MacCanvas.accessoryTargetSize),
+            closeButton.widthAnchor.constraint(equalToConstant: closeSide),
+            closeButton.heightAnchor.constraint(equalToConstant: closeSide),
         ])
 
         addAction(UIAction { [weak self] _ in self?.onSelect?() }, for: .touchUpInside)

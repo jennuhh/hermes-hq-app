@@ -1522,7 +1522,7 @@ struct KanbanTaskView: View {
                                 .frame(width: panel ? 28 : 34, height: panel ? 28 : 34)
                                 .contentShape(Circle())
                         }
-                        .hqPointerFill(Circle())
+                        .hqPointerFill(Circle(), on: dictateOn)
                         .disabled(!dictateOn)
                         .hqIconLabel("Dictate")
                         .accessibilityHint("Say your comment. The words go in this field.")

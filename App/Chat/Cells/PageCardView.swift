@@ -85,7 +85,7 @@ final class PageCardView: UIControl {
         accessibilityHint = "Opens the page"
         accessibilityIdentifier = "chat.page-card"
         addTarget(self, action: #selector(tapped), for: .touchUpInside)
-        PointerEffects.surface(self)   // [mac] Feel list B: lit under the pointer, deeper while pressed
+        PointerEffects.surface(self, above: skeleton)   // [mac] Feel list B: over preview & skeleton so full card lights up
         NotificationCenter.default.addObserver(self, selector: #selector(turnEnded(_:)), name: PageSnapshots.turnEnded, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(pinsChanged), name: ArtifactPins.didChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(headLearnt), name: PageSnapshots.headLearnt, object: nil)

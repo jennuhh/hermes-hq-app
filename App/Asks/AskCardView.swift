@@ -988,6 +988,7 @@ final class AskCardView: UIView {
     private let link = UIControl()
     private let linkGlyph = UIImageView()
     private let toggle = UIControl()
+    private var toggleOutline: PointerEffects.Outline?
     private let brandTile = AppBrandTileView()
     private let bar = UIView()
     private let paperView = UIView()
@@ -1024,7 +1025,7 @@ final class AskCardView: UIView {
         toggle.accessibilityIdentifier = "ask.toggle"
         toggle.addAction(UIAction { [weak self] _ in self?.onToggle?() }, for: .touchUpInside)
         addSubview(toggle)
-        PointerEffects.surface(toggle)
+        PointerEffects.outline(toggle) { [weak self] in self?.toggleOutline }
 
         otherRow.accessibilityIdentifier = "ask.other"
         otherRow.accessibilityLabel = AskCardLayout.otherTitle
@@ -1047,11 +1048,28 @@ final class AskCardView: UIView {
             control.accessibilityIdentifier = id
             control.accessibilityLabel = label
             addSubview(control)
-            PointerEffects.outline(control) { [weak control] in
-                guard let box = control?.bounds, box.width > 0, box.height > 0 else { return nil }
-                let h = min(box.height, 26)
-                let rect = CGRect(x: 0, y: ((box.height - h) / 2).rounded(), width: box.width, height: h)
-                return PointerEffects.Outline(rect: rect, radius: HQShape.radius(6, .control), strong: false)
+            if control === link {
+                PointerEffects.outline(control) { [weak self] in
+                    guard let self else { return nil }
+                    let box = self.link.bounds
+                    guard box.width > 0, box.height > 0 else { return nil }
+                    if !self.linkGlyph.isHidden, self.linkGlyph.bounds.width > 0 {
+                        let glyph = self.link.convert(self.linkGlyph.bounds, from: self.linkGlyph)
+                        let side = min(min(box.width, box.height), max(24, ceil(max(glyph.width, glyph.height)) + 10))
+                        let rect = CGRect(x: glyph.midX - side / 2, y: glyph.midY - side / 2, width: side, height: side)
+                        return PointerEffects.Outline(rect: rect, radius: HQShape.radius(side / 2, .control), strong: false)
+                    }
+                    let h = min(box.height, 28)
+                    let rect = CGRect(x: 0, y: ((box.height - h) / 2).rounded(), width: box.width, height: h)
+                    return PointerEffects.Outline(rect: rect, radius: HQShape.radius(6, .control), strong: false)
+                }
+            } else {
+                PointerEffects.outline(control) { [weak control] in
+                    guard let box = control?.bounds, box.width > 0, box.height > 0 else { return nil }
+                    let h = min(box.height, max(26, ceil(HQFont.preferred(.footnote).lineHeight) + 8))
+                    let rect = CGRect(x: 0, y: ((box.height - h) / 2).rounded(), width: box.width, height: h)
+                    return PointerEffects.Outline(rect: rect, radius: HQShape.radius(6, .control), strong: false)
+                }
             }
         }
         link.accessibilityTraits = .link
@@ -1146,15 +1164,32 @@ final class AskCardView: UIView {
             toggle.frame = tf
             toggle.accessibilityLabel = g.toggleLabel
             toggle.accessibilityValue = g.toggleExpanded ? "Expanded" : "Collapsed"
-            if let cardFrame, !g.toggleExpanded {
-                PointerEffects.fit(toggle, card: cardFrame, radius: ChatMetrics.insetCardRadius)
+            if let cardFrame {
+                let localCard = CGRect(x: cardFrame.minX - tf.minX, y: cardFrame.minY - tf.minY,
+                                       width: cardFrame.width, height: cardFrame.height)
+                if !g.toggleExpanded {
+                    toggleOutline = PointerEffects.Outline(rect: localCard, radius: ChatMetrics.insetCardRadius, strong: false)
+                } else {
+                    let topCorners: CACornerMask = abs(tf.minY - cardFrame.minY) < 2
+                        ? [.layerMinXMinYCorner, .layerMaxXMinYCorner] : []
+                    let rect = CGRect(x: localCard.minX, y: 0, width: localCard.width, height: tf.height)
+                    toggleOutline = PointerEffects.Outline(
+                        rect: rect,
+                        radius: topCorners.isEmpty ? 0 : ChatMetrics.insetCardRadius,
+                        corners: topCorners,
+                        strong: false
+                    )
+                }
             } else {
-                toggle.layer.cornerRadius = 8
-                PointerEffects.outlineDidLayout(toggle)
+                let h = min(tf.height, max(28, ceil(HQFont.preferred(.footnote).lineHeight) + 10))
+                let rect = CGRect(x: 0, y: ((tf.height - h) / 2).rounded(), width: tf.width, height: h)
+                toggleOutline = PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule), strong: false)
             }
+            PointerEffects.outlineDidLayout(toggle)
             ordered.append(toggle)
         } else {
             toggle.isHidden = true
+            toggleOutline = nil
         }
 
         // Link (trailing header `↗` or body link on expanded receipt)
@@ -1289,7 +1324,11 @@ final class AskCardView: UIView {
         button.accessibilityIdentifier = "ask.reply.\(kind)"
         button.addAction(UIAction { [weak self] _ in self?.onReply?(kind) }, for: .primaryActionTriggered)
         addSubview(button)
-        PointerEffects.button(button)
+        if kind == .send {
+            PointerEffects.button(button)
+        } else {
+            PointerEffects.surface(button, pill: true)
+        }
         replyButtons[kind] = button
         return button
     }

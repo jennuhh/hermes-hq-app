@@ -880,6 +880,16 @@ private final class RoomMentionRow: UIControl {
         accessibilityTraits = .button
         accessibilityLabel = "\(row.name), \(row.detail)"
         accessibilityIdentifier = "room.mention.\(row.tag)"
+        PointerEffects.outline(self) { [weak self] in
+            guard let self, !self.marked, self.bounds.width > 8, self.bounds.height > 2 else { return nil }
+            let radius: CGFloat
+            #if targetEnvironment(macCatalyst)
+            radius = MacSelection.radius
+            #else
+            radius = HQShape.radius(8, .control)
+            #endif
+            return PointerEffects.Outline(rect: self.bounds.insetBy(dx: 4, dy: 1), radius: radius, strong: false)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -896,6 +906,7 @@ private final class RoomMentionRow: UIControl {
         #endif
         backgroundColor = isHighlighted ? ChatPalette.fill3 : marked ? mark : .clear
         accessibilityTraits = marked ? [.button, .selected] : .button
+        PointerEffects.outlineDidLayout(self)
     }
 }
 

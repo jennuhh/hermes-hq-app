@@ -436,6 +436,18 @@ final class ComposerPlusButton: UIView {
         button.scalesLargeContentImage = true
         button.addInteraction(UILargeContentViewerInteraction())
         glass.contentView.addSubview(button)
+        PointerEffects.outline(button) { [weak self] in
+            guard let self else { return nil }
+            let box = self.button.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            if self.usesDisc {
+                let frame = self.button.convert(self.disc.frame, from: self.glass.contentView)
+                return PointerEffects.Outline(rect: frame, radius: frame.height / 2)
+            }
+            let side = min(30, min(box.width, box.height))
+            let rect = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
+            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(side / 2, .control))
+        }
         button.configurationUpdateHandler = { [weak self] button in
             guard let self else { return }
             if self.usesDisc {
@@ -464,6 +476,7 @@ final class ComposerPlusButton: UIView {
         let discSide: CGFloat = 36
         disc.bounds = CGRect(x: 0, y: 0, width: discSide, height: discSide)   // (the press scales it: no frame)
         disc.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        PointerEffects.outlineDidLayout(button)
     }
 
     /// A 48 pt hit box around the 44 pt slot.

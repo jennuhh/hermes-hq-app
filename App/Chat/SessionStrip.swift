@@ -1216,7 +1216,13 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
                 underline.heightAnchor.constraint(equalToConstant: 2),
             ])
         }
-        PointerEffects.surface(button, pill: true)
+        PointerEffects.outline(button) { [weak button] in
+            guard let button else { return nil }
+            let box = button.bounds
+            guard box.width > 2, box.height > 8 else { return nil }
+            let rect = box.inset(by: UIEdgeInsets(top: 4, left: 1, bottom: 4, right: 1))
+            return PointerEffects.Outline(rect: rect, radius: Theme.isDesktop ? 5 : 6)
+        }
         let botTip = entry.isBotChat ? "\(entry.title) — Bot Chat" : entry.title
         button.toolTip = entry.detail.isEmpty ? botTip : entry.title + "\n" + entry.detail
         if !entry.isBotChat { button.menu = tabMenu(entry) }

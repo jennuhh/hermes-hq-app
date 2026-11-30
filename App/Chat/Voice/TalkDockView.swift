@@ -239,6 +239,13 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
         button.showsLargeContentViewer = true
         button.addInteraction(UILargeContentViewerInteraction())
         button.addTarget(self, action: action, for: .touchUpInside)
+        PointerEffects.outline(button) { [weak button] in
+            guard let button else { return nil }
+            let box = button.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            let radius = Theme.isDesktop ? Self.desktopInnerRadius : min(box.width, box.height) / 2
+            return PointerEffects.Outline(rect: box, radius: radius)
+        }
     }
 
     // MARK: Looks

@@ -401,6 +401,14 @@ final class MemoBubbleView: UIView {
         playButton.isAccessibilityElement = true
         playButton.accessibilityTraits = .button
         playButton.accessibilityIdentifier = "memo.play"
+        PointerEffects.outline(playButton) { [weak playButton] in
+            guard let playButton else { return nil }
+            let box = playButton.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            let d = min(MemoBubbleLayout.disc, min(box.width, box.height))
+            let rect = CGRect(x: (box.width - d) / 2, y: (box.height - d) / 2, width: d, height: d)
+            return PointerEffects.Outline(rect: rect, radius: d / 2, overlay: true)
+        }
         addSubview(playButton)
 
         addSubview(wave)
@@ -427,6 +435,12 @@ final class MemoBubbleView: UIView {
         speedButton.isAccessibilityElement = true
         speedButton.accessibilityTraits = .button
         speedButton.accessibilityIdentifier = "memo.speed"
+        PointerEffects.outline(speedButton) { [weak self] in
+            guard let self else { return nil }
+            let frame = self.speedCapsule.frame
+            guard frame.width > 0, frame.height > 0 else { return nil }
+            return PointerEffects.Outline(rect: frame, radius: frame.height / 2, plate: self.speedCapsule)
+        }
         addSubview(speedButton)
 
         failLabel.textColor = ChatPalette.meText
@@ -516,6 +530,8 @@ final class MemoBubbleView: UIView {
         speedCapsule.frame = g.speedCapsule
         speedCapsule.layer.cornerRadius = g.speedCapsule.height / 2
         speedLabel.frame = speedCapsule.bounds
+        PointerEffects.outlineDidLayout(playButton)
+        PointerEffects.outlineDidLayout(speedButton)
         if let fail = g.failFrame, let retry = g.retryFrame {
             failLabel.isHidden = false
             retryButton.isHidden = false

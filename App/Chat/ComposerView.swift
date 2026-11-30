@@ -1522,6 +1522,12 @@ final class PrimaryButton: UIControl {
         isEnabled = false
         scalesLargeContentImage = true
         applyTalkExtras()
+        PointerEffects.outline(self) { [weak self] in
+            guard let self else { return nil }
+            let circle = self.drawn
+            guard circle.width > 0, circle.height > 0 else { return nil }
+            return PointerEffects.Outline(rect: circle, radius: circle.height / 2, overlay: true)
+        }
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitAccessibilityContrast.self]) { (view: PrimaryButton, _) in view.setNeedsLayout(); view.applyColors() }
     }
 
@@ -1694,6 +1700,7 @@ final class PrimaryButton: UIControl {
         }
         CATransaction.commit()
         applyColors()
+        PointerEffects.outlineDidLayout(self)
     }
 
     /// Paper's Talk circle is opaque rather than the iOS glass tint; other states and skins keep their own treatment.

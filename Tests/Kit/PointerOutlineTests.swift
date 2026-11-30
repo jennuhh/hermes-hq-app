@@ -186,4 +186,129 @@ import UIKit
         collection.allowsSelection = true
         #expect(RowPointer.cell(collection, at: CGPoint(x: 40, y: 20)) != nil)
     }
+
+    @Test func bareIconButtonsHugTheirGlyphInsteadOfTheirTapTarget() throws {
+        var plusCfg = UIButton.Configuration.plain()
+        plusCfg.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .regular))
+        plusCfg.contentInsets = .zero
+        let plus = laidOut(UIButton(configuration: plusCfg), CGSize(width: 54, height: 54))
+        let plusOutline = try #require(PointerEffects.bareOutline(for: plus, in: plus.bounds, discovered: true))
+        #expect(plusOutline.rect.width <= 32.5 && plusOutline.rect.height <= 32.5, "never a giant 54x54 circle: \(plusOutline.rect)")
+        #expect(abs(plusOutline.rect.width - plusOutline.rect.height) < 0.5)
+        #expect(abs(plusOutline.rect.midX - plus.bounds.midX) < 1.5 && abs(plusOutline.rect.midY - plus.bounds.midY) < 1.5)
+
+        var closeCfg = UIButton.Configuration.plain()
+        closeCfg.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold))
+        closeCfg.contentInsets = .zero
+        let close = laidOut(UIButton(configuration: closeCfg), CGSize(width: 44, height: 19))
+        let closeOutline = try #require(PointerEffects.bareOutline(for: close, in: close.bounds, discovered: true))
+        #expect(abs(closeOutline.rect.width - closeOutline.rect.height) < 0.5, "compact square/circle around xmark, not a 44x19 pill: \(closeOutline.rect)")
+        #expect(closeOutline.rect.width >= 22 && closeOutline.rect.width <= 26)
+    }
+
+    @Test func bareTextButtonsHugTheirWordsAcrossWidths() throws {
+        var shortCfg = UIButton.Configuration.plain()
+        shortCfg.title = "Save"
+        shortCfg.contentInsets = .zero
+        let short = laidOut(UIButton(configuration: shortCfg), CGSize(width: 64, height: 44))
+        let shortOutline = try #require(PointerEffects.bareOutline(for: short, in: short.bounds, discovered: true))
+        #expect(shortOutline.rect.height >= 26 && shortOutline.rect.height < 40, "hugs text height instead of 44x44 circle: \(shortOutline.rect)")
+        #expect(shortOutline.radius <= 8)
+
+        var tightCfg = UIButton.Configuration.plain()
+        tightCfg.title = "Save"
+        let tight = laidOut(UIButton(configuration: tightCfg), CGSize(width: 48, height: 44))
+        let tightOutline = try #require(PointerEffects.bareOutline(for: tight, in: tight.bounds, discovered: true))
+        #expect(tightOutline.rect.minY >= 0 && tightOutline.rect.maxY <= 44, "never overhangs button height: \(tightOutline.rect)")
+
+        var wideCfg = UIButton.Configuration.plain()
+        wideCfg.title = "Cancel Action"
+        let wide = laidOut(UIButton(configuration: wideCfg), CGSize(width: 140, height: 36))
+        let wideOutline = try #require(PointerEffects.bareOutline(for: wide, in: wide.bounds, discovered: true))
+        #expect(wideOutline.rect.width > 50 && wideOutline.rect.width <= 140, "wide bare text button still gets hover when scouted: \(wideOutline.rect)")
+
+        var leadingCfg = UIButton.Configuration.plain()
+        leadingCfg.title = "3 more"
+        leadingCfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12)
+        let leading = UIButton(configuration: leadingCfg)
+        leading.contentHorizontalAlignment = .leading
+        _ = laidOut(leading, CGSize(width: 300, height: 44))
+        let leadingOutline = try #require(PointerEffects.bareOutline(for: leading, in: leading.bounds, discovered: false))
+        #expect(leadingOutline.rect.width < 140, "leading-aligned text button hugs its words rather than spanning 300 pt: \(leadingOutline.rect)")
+        #expect(leadingOutline.rect.minX < 20)
+    }
+
+    @Test func outlinedConfiguredButtonHasDrawnOutlineMatchingStrokeAndInsets() throws {
+        var config = UIButton.Configuration.plain()
+        config.title = "Hide"
+        config.cornerStyle = .fixed
+        config.background.cornerRadius = 4
+        config.background.strokeColor = .separator
+        config.background.strokeWidth = 1
+        config.background.backgroundInsets = NSDirectionalEdgeInsets(top: 2, leading: 4, bottom: 2, trailing: 4)
+        let button = laidOut(UIButton(configuration: config), CGSize(width: 96, height: 34))
+        let outline = try #require(PointerEffects.drawnOutline(of: button))
+        #expect(outline.rect == CGRect(x: 4, y: 2, width: 88, height: 30))
+        #expect(outline.radius == 4)
+    }
+
+    @Test func composerControlsKeepCompactOutlinesInOneBox() throws {
+        let plus = laidOut(ComposerPlusButton(), CGSize(width: 54, height: 54))
+        let plusOutline = try #require(PointerEffects.drawnOutline(of: plus.button))
+        #expect(plusOutline.rect.width <= 36.5 && plusOutline.rect.height <= 36.5, "never fills full 54x54 slot: \(plusOutline.rect)")
+        if ComposerView.oneBox {
+            #expect(plusOutline.rect.width <= 30.5 && plusOutline.rect.height <= 30.5)
+        }
+
+        let cmds = laidOut(ComposerGlassButton(symbol: "line.3.horizontal", label: "Commands", identifier: "composer.commands"), CGSize(width: 54, height: 54))
+        let cmdsOutline = try #require(PointerEffects.drawnOutline(of: cmds))
+        #expect(cmdsOutline.rect.width <= 36.5 && cmdsOutline.rect.height <= 36.5)
+
+        let mic = laidOut(MemoMicControl(), CGSize(width: 54, height: 54))
+        let micOutline = try #require(PointerEffects.drawnOutline(of: mic))
+        #expect(micOutline.rect.width <= 36.5 && micOutline.rect.height <= 36.5)
+        mic.contentHidden = true
+        #expect(PointerEffects.drawnOutline(of: mic) == nil)
+    }
+
+    #if DEBUG && targetEnvironment(macCatalyst)
+    @Test func macHoverInstallsAlongsideExistingPointerInteractionClearsOwnsHoverAndRefreshesRowGeometry() throws {
+        // Control that already has a UIPointerInteraction still gets MacHover.
+        final class DummyDelegate: NSObject, UIPointerInteractionDelegate {}
+        let delegate = DummyDelegate()
+        let control = laidOut(UIControl(), CGSize(width: 40, height: 40))
+        control.addInteraction(UIPointerInteraction(delegate: delegate))
+        PointerEffects.button(control, discovered: false)
+        MacHover.debugHoverSurface(control)
+        #expect(control.subviews.contains { $0.backgroundColor == MacHover.buttonFill })
+
+        // ownsHover -> clearOwnsHover restores normal list hover fill on reused cells.
+        let collection = UICollectionView(frame: CGRect(x: 0, y: 0, width: 220, height: 100), collectionViewLayout: UICollectionViewFlowLayout())
+        let cell = UICollectionViewCell(frame: CGRect(x: 0, y: 0, width: 200, height: 44))
+        collection.addSubview(cell)
+        var ownHoverState = false
+        MacHover.ownsHover(cell) { ownHoverState = $0 }
+        MacHover.debugHover(collection, row: cell)
+        #expect(ownHoverState == true)
+        #expect(cell.subviews.first { $0.backgroundColor == MacHover.rowFill } == nil)
+        MacHover.debugHover(collection, row: nil)
+        #expect(ownHoverState == false)
+
+        MacHover.clearOwnsHover(cell)
+        var bg = UIBackgroundConfiguration.clear()
+        bg.cornerRadius = 8
+        bg.backgroundInsets = NSDirectionalEdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6)
+        cell.backgroundConfiguration = bg
+        MacHover.debugHover(collection, row: cell)
+        let fill = try #require(cell.subviews.first { $0.backgroundColor == MacHover.rowFill })
+        #expect(fill.frame == CGRect(x: 6, y: 2, width: 188, height: 40) && fill.layer.cornerRadius == 8)
+
+        // Live backgroundConfiguration change while hovered updates hover geometry in place.
+        bg.cornerRadius = 4
+        bg.backgroundInsets = .zero
+        cell.backgroundConfiguration = bg
+        MacHover.debugHover(collection, row: cell)
+        #expect(fill.frame == cell.bounds && fill.layer.cornerRadius == 4)
+    }
+    #endif
 }

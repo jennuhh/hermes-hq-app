@@ -373,7 +373,12 @@ final class MacThinkingSteps: UIControl {
         approvalButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in completion(self?.approvalItems() ?? []) }])
         approvalButton.accessibilityIdentifier = "model.panel.approvals"
         approvalButton.toolTip = "Approval Mode: \(ModelPanelView.approvalsReach(bot: actions.bot?.name))"
-        MacHover.button(approvalButton)
+        PointerEffects.outline(approvalButton) { [weak approvalButton] in
+            guard let approvalButton else { return nil }
+            let box = approvalButton.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            return PointerEffects.Outline(rect: box, radius: Theme.isDesktop ? DesktopRows.radius : 8)
+        }
         // Under the card: the facts, each opening its page (the card's: Context Window, Model Prices, Usage & Limits).
         var opens: [String: (name: String, open: () -> Void)] = [
             "Price": ("Model Prices", actions.openPrices),

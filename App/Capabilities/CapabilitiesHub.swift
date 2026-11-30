@@ -146,9 +146,9 @@ struct CapabilitiesHubView: View {
                     if busy { ProgressView().controlSize(.small) } else { SettingsChevron() }
                 }
                 .contentShape(Rectangle())
-                .hqMacRowHover()
             }
             .hqMacFormRowHeight()
+            .hqMacRowHover()
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("settings.check-plugin-updates")
             .revealRow("row:check-plugin-updates", revealed)

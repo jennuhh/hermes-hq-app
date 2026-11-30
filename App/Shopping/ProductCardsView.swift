@@ -431,7 +431,7 @@ final class ProductCardsView: UIView, UIScrollViewDelegate {
             self?.onToggle?()
         }, for: .primaryActionTriggered)
         #if targetEnvironment(macCatalyst)
-        PointerEffects.button(seeAll)
+        PointerEffects.surface(seeAll)
         #endif
         listCard.addSubview(seeAll)
         seeAllRule.isUserInteractionEnabled = false
@@ -621,6 +621,7 @@ final class ProductCardView: UIControl {
     override init(frame: CGRect) {
         super.init(frame: frame)
         layer.cornerCurve = .continuous
+        addSubview(photo)
         for label in [name, price, meta, rating, accessory] {
             label.numberOfLines = 1
             label.lineBreakMode = .byTruncatingTail
@@ -628,7 +629,6 @@ final class ProductCardView: UIControl {
             addSubview(label)
         }
         name.textColor = ChatPalette.label
-        addSubview(photo)
         badge.textAlignment = .center
         badge.clipsToBounds = true
         badge.isUserInteractionEnabled = false
@@ -642,7 +642,7 @@ final class ProductCardView: UIControl {
         }, for: .primaryActionTriggered)
         addSubview(button)
         #if targetEnvironment(macCatalyst)
-        PointerEffects.surface(self)
+        PointerEffects.surface(self, above: photo)
         PointerEffects.button(button)
         #endif
         isAccessibilityElement = true

@@ -39,6 +39,12 @@ final class ChatThreadCell: ChatBaseCell {
         press.addTarget(self, action: #selector(open), for: .touchUpInside)
         press.addTarget(self, action: #selector(pressDown), for: [.touchDown, .touchDragEnter])
         press.addTarget(self, action: #selector(pressUp), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
+        PointerEffects.outline(press) { [weak press] in
+            guard let press else { return nil }
+            let box = press.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            return PointerEffects.Outline(rect: box, radius: HQShape.radius(8, .control), strong: false)
+        }
         contentView.addSubview(press)
         isAccessibilityElement = true
         accessibilityTraits = .button

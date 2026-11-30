@@ -550,6 +550,17 @@ final class MoreLinksFooter: UICollectionReusableView {
                 card.topAnchor.constraint(equalTo: button.topAnchor), card.bottomAnchor.constraint(equalTo: button.bottomAnchor),
                 card.leadingAnchor.constraint(equalTo: button.leadingAnchor), card.trailingAnchor.constraint(equalTo: button.trailingAnchor),
             ])
+            PointerEffects.outline(button) { [weak button, weak card] in
+                guard let button, button.bounds.width > 0, button.bounds.height > 0 else { return nil }
+                let radius: CGFloat = if let card, !card.isHidden {
+                    HQShape.radius(button.bounds.height / 2, .capsule)
+                } else if Theme.isDesktop && DeviceWord.isMac {
+                    DesktopRows.radius
+                } else {
+                    button.bounds.height / 2
+                }
+                return PointerEffects.Outline(rect: button.bounds, radius: radius, strong: true)
+            }
         }
         for name in [Backdrop.didChange, Backdrop.pictureReady, Theme.didChange] {
             watches.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -623,6 +634,7 @@ final class MoreLinksFooter: UICollectionReusableView {
                 config.background.cornerRadius = DesktopRows.radius
             }
             button.configuration = config
+            PointerEffects.outlineDidLayout(button)
         }
     }
 }

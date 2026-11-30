@@ -271,6 +271,12 @@ final class TrayTileView: UIView {
         failedBadge.backgroundColor = .clear
         card.addSubview(failedBadge)
         tapControl.addTarget(self, action: #selector(tapped), for: .touchUpInside)
+        PointerEffects.outline(tapControl) { [weak self] in
+            guard let self else { return nil }
+            let box = self.tapControl.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            return PointerEffects.Outline(rect: box, radius: self.card.layer.cornerRadius, strong: false, overlay: true)
+        }
         addSubview(tapControl)
         let x = UIImage(systemName: "xmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
             .applying(UIImage.SymbolConfiguration(hierarchicalColor: ChatPalette.label2)))
@@ -279,6 +285,12 @@ final class TrayTileView: UIView {
         removeDisc.backgroundColor = ChatPalette.page
         removeDisc.isUserInteractionEnabled = false
         removeButton.insertSubview(removeDisc, at: 0)
+        PointerEffects.outline(removeButton) { [weak self] in
+            guard let self else { return nil }
+            let frame = self.removeDisc.frame
+            guard frame.width > 0, frame.height > 0 else { return nil }
+            return PointerEffects.Outline(rect: frame, radius: frame.height / 2, overlay: true)
+        }
         addSubview(removeButton)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: TrayTileView, _) in view.recolor() }
         // The two lines are placed from their fonts' heights: a live text-size change places them again.
@@ -446,6 +458,8 @@ final class TrayTileView: UIView {
         removeDisc.frame = CGRect(x: 11, y: 11, width: 22, height: 22)
         removeDisc.layer.cornerRadius = 11
         removeButton.sendSubviewToBack(removeDisc)
+        PointerEffects.outlineDidLayout(tapControl)
+        PointerEffects.outlineDidLayout(removeButton)
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {

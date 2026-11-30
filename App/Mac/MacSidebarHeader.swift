@@ -10,10 +10,6 @@ final class MacSidebarHeader: UIView {
     private let searchButton = HeaderIconButton(symbol: "magnifyingglass", label: "Search", tip: "Search or jump to… (⌘K)", id: "mac-sidebar.search")
     private let composeButton = HeaderIconButton(symbol: "square.and.pencil", label: "New Chat", tip: "New Chat (⌘N)", id: "mac-sidebar.compose")
 
-    private var attachToken: NSObjectProtocol?
-    private var centerYOffset: CGFloat = 0
-    private var didAlignTrafficLights = false
-
     override init(frame: CGRect) {
         super.init(frame: frame)
         accessibilityIdentifier = "mac-sidebar.tools"
@@ -34,12 +30,6 @@ final class MacSidebarHeader: UIView {
         drag.delegate = self
         addGestureRecognizer(drag)
 
-        attachToken = NotificationCenter.default.addObserver(forName: MacGlassShell.didAttachWindow, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.didAlignTrafficLights = false
-                self?.alignToTrafficLights()
-            }
-        }
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: MacSidebarHeader, _) in
             view.recolor()
         }
@@ -48,34 +38,11 @@ final class MacSidebarHeader: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    isolated deinit {
-        if let attachToken { NotificationCenter.default.removeObserver(attachToken) }
-    }
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        alignToTrafficLights()
-    }
-
-    private func alignToTrafficLights() {
-        guard let window, bounds.height > 0 else { return }
-        guard MacGlassShell.nsWindow(for: window) != nil else { return }
-        didAlignTrafficLights = true
-        let metrics = MacGlassShell.trafficLightsMetrics(in: window)
-        let localMid = convert(CGPoint(x: 0, y: metrics.midY), from: window).y
-        let target = localMid - MacGlassShell.topBarHeight / 2
-        if abs(target) < 12, abs(target - centerYOffset) > 0.25 {
-            centerYOffset = target
-            setNeedsLayout()
-        }
-    }
-
     override func layoutSubviews() {
         super.layoutSubviews()
-        if !didAlignTrafficLights, window != nil, bounds.height > 0 { alignToTrafficLights() }
         let topH = MacGlassShell.topBarHeight
-        let btnSize = min(topH - 6, (MacCanvas.chromeButtonSize * MacSidebar.chrome).rounded())
-        let midY = max(btnSize / 2, min(topH - btnSize / 2, topH / 2 + centerYOffset))
+        let btnSize = min(topH - 8, (34 * MacSidebar.chrome).rounded())
+        let midY = topH / 2
         let inset = MacSidebar.inset
 
         let composeX = bounds.width - inset - btnSize
@@ -160,6 +127,7 @@ private final class HeaderIconButton: UIControl {
     }
 
     func recolor() {
+        bg.layer.cornerRadius = HQShape.radius(MacRadius.control, .control)
         icon.image = UIImage(systemName: symbolName, withConfiguration: MacGlyph.bar(weight: .medium))
         let dark = traitCollection.userInterfaceStyle == .dark
         icon.tintColor = isPointerOver ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.68 : 0.60)

@@ -265,7 +265,11 @@ final class OrderCardButtons: UIView {
         button.addAction(UIAction { [weak self] _ in self?.onTap?(kind) }, for: .primaryActionTriggered)
         addSubview(button)
         #if targetEnvironment(macCatalyst)
-        PointerEffects.button(button)
+        if kind == .cancel {
+            PointerEffects.surface(button, capsule: true)
+        } else {
+            PointerEffects.button(button)
+        }
         #endif
         return button
     }

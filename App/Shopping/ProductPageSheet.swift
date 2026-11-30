@@ -329,6 +329,7 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
         box.backgroundColor = HQPalette.sheetCard
         box.layer.cornerRadius = HQShape.radius(14, .card)
         box.layer.cornerCurve = .continuous
+        box.clipsToBounds = true
         box.hqGlassEdge()
         let inner = UIStackView()
         inner.axis = .vertical
@@ -454,7 +455,7 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
         control.accessibilityTraits = .link
         control.accessibilityLabel = ([offer.store, offer.price.map { ShoppingCards.price($0, currency: currency) }].compactMap { $0 } + under).joined(separator: ", ")
         #if targetEnvironment(macCatalyst)
-        PointerEffects.surface(control, radius: 10)
+        PointerEffects.surface(control)
         #endif
         return control
     }

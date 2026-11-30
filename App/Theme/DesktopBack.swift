@@ -234,7 +234,7 @@ import UIKit
         config.image = UIImage(systemName: "chevron.backward")
         config.preferredSymbolConfigurationForImage = MacGlyph.bar(weight: .regular)
         config.imagePadding = 4
-        config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 2, bottom: 4, trailing: 4)
+        config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 8)
         config.titleLineBreakMode = .byTruncatingTail
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var copy = attributes
@@ -243,6 +243,12 @@ import UIKit
         }
         let button = UIButton(configuration: config)
         button.tintAdjustmentMode = .normal   // [mac] round 6: the dimmed mode it inherits drew "Settings" at a quarter opacity
+        PointerEffects.outline(button) { [weak button] in
+            guard let button else { return nil }
+            let box = button.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            return PointerEffects.Outline(rect: box, radius: HQShape.radius(MacRadius.control, .control))
+        }
         let action = UIAction(identifier: popActionID, handler: { [weak button] _ in
             guard let button else { return }
             button.sendAction(pop)

@@ -489,11 +489,19 @@ final class ChatTitleView: UIView {
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         glass.addGestureRecognizer(tap)
         addSubview(menuButton)   // over the glass: with a menu, the tap is the menu's
+        #if targetEnvironment(macCatalyst)
+        MacHover.drawsOwnHover(menuButton)
+        #endif
         isAccessibilityElement = true
         accessibilityTraits = .header
         accessibilityIdentifier = "chat.title"
         DesktopLayout.keepOwnLook(glass)          // [desktoplook2] the look draws this as the desktop's open tab
-        PointerEffects.surface(self, radius: 6)   // [mac] Feel list B: the title is a button; it lights under the pointer
+        PointerEffects.outline(self) { [weak self] in
+            guard let self else { return nil }
+            let box = self.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            return PointerEffects.Outline(rect: box, radius: HQShape.radius(6, .control), strong: false)
+        }
         layer.addSublayer(rule)
         updateFont()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ChatTitleView, _) in

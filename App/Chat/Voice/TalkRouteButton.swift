@@ -62,6 +62,21 @@ final class TalkRouteButton: UIView {
         picker.prioritizesVideoDevices = false
         picker.translatesAutoresizingMaskIntoConstraints = false
         addSubview(picker)
+        #if targetEnvironment(macCatalyst)
+        for case let inner as UIControl in picker.subviews { MacHover.drawsOwnHover(inner) }
+        PointerEffects.outline(self) { [weak self] in
+            guard let self else { return nil }
+            let box = self.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            if self.compact {
+                let side = min(30, max(24, min(box.width, box.height)))
+                let rect = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
+                return PointerEffects.Outline(rect: rect, radius: HQShape.radius(side / 2, .control))
+            }
+            let rect = box.insetBy(dx: -6, dy: -4)
+            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(8, .control))
+        }
+        #endif
         NSLayoutConstraint.activate([
             row.topAnchor.constraint(equalTo: topAnchor),
             row.bottomAnchor.constraint(equalTo: bottomAnchor),

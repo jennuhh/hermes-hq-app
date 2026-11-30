@@ -445,7 +445,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         updateButton.accessibilityIdentifier = "page.updatePill"
         updateButton.addAction(UIAction { [weak self] _ in self?.applyPendingUpdate() }, for: .primaryActionTriggered)
         #if targetEnvironment(macCatalyst)
-        PointerEffects.button(updateButton)
+        PointerEffects.surface(updateButton, capsule: true)
         #endif
         updatePill.contentView.addSubview(updateButton)
         view.addSubview(updatePill)

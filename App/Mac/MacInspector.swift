@@ -342,6 +342,15 @@ final class MacInspector: UIViewController {
         close.setContentHuggingPriority(.required, for: .horizontal)
         close.widthAnchor.constraint(greaterThanOrEqualToConstant: MacCanvas.accessoryTargetSize).isActive = true
         close.heightAnchor.constraint(greaterThanOrEqualToConstant: MacCanvas.accessoryTargetSize).isActive = true
+        let chromeOutline: (UIButton) -> Void = { button in
+            PointerEffects.outline(button) { [weak button] in
+                guard let button else { return nil }
+                let box = button.bounds
+                guard box.width > 0, box.height > 0 else { return nil }
+                return PointerEffects.Outline(rect: box, radius: HQShape.radius(MacRadius.control, .control))
+            }
+        }
+        chromeOutline(close)
         threadRow.axis = .horizontal
         threadRow.alignment = .center
         threadRow.spacing = MacSpacing.sm
@@ -376,6 +385,8 @@ final class MacInspector: UIViewController {
         closeBrowserBtn.setContentHuggingPriority(.required, for: .horizontal)
         closeBrowserBtn.widthAnchor.constraint(greaterThanOrEqualToConstant: MacCanvas.accessoryTargetSize).isActive = true
         closeBrowserBtn.heightAnchor.constraint(greaterThanOrEqualToConstant: MacCanvas.accessoryTargetSize).isActive = true
+        chromeOutline(popOut)
+        chromeOutline(closeBrowserBtn)
         browserRow.axis = .horizontal
         browserRow.alignment = .center
         browserRow.spacing = MacSpacing.xs

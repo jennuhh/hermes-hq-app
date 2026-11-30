@@ -1544,7 +1544,16 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         // row stays folded.
         rowButton.addInteraction(UIContextMenuInteraction(delegate: self))
         #if targetEnvironment(macCatalyst)
-        MacHover.drawsOwnHover(rowButton)
+        PointerEffects.outline(rowButton) { [weak self] in
+            guard let self, self.rowButton.isEnabled else { return nil }
+            if self.showsBacking { return nil }
+            let box = self.rowButton.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            let contentH = max(self.titleLabel.bounds.height, self.glyph.bounds.height)
+            let h = min(box.height, max(26, ceil(contentH) + 8))
+            let rect = CGRect(x: 0, y: ((box.height - h) / 2).rounded(), width: box.width, height: h)
+            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(8, .control), strong: false)
+        }
         rowButton.addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
         #endif
         styleChatCard(card)
@@ -1575,6 +1584,7 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
             row.accessibilityTraits = .button
             row.accessibilityIdentifier = id
             row.isHidden = true
+            PointerEffects.surface(row, radius: HQShape.radius(8, .control))
             card.addSubview(row)
         }
         showLessRule.backgroundColor = ChatPalette.separator
@@ -1681,6 +1691,7 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
             configureSteps(t, style: style)
         }
         rowButton.accessibilityCustomActions = t.expanded ? t.thoughtText.flatMap { linkActions($0.text) } : nil
+        PointerEffects.outlineDidLayout(rowButton)
     }
 
     /// [updates] The group's line: marks and words centred together in the row, the press area hugging them.
@@ -1865,6 +1876,7 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
             control.addTarget(self, action: #selector(openStep(_:)), for: .touchUpInside)
             control.isAccessibilityElement = true
             control.accessibilityTraits = .button
+            PointerEffects.surface(control, radius: HQShape.radius(8, .control))
             card.addSubview(control)
             stepViews.append((control, title, meta, sep, working))
         }
@@ -1975,7 +1987,7 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     }
 
     @objc private func pressDown() {
-        if showsBacking { pressBacking(true) } else { rowButton.backgroundColor = ChatPalette.fill4 }
+        if showsBacking { pressBacking(true) } else if !DeviceWord.isMac { rowButton.backgroundColor = ChatPalette.fill4 }
     }
     @objc private func pressUp() {
         if showsBacking { pressBacking(false) }
@@ -1985,18 +1997,13 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     /// [mac] Stress test 2026-10-31: a step, a group line or a delivery is a button, but nothing under the pointer said
     /// so (the transcript is left out of `PointerEffects`). The press's own shape takes the list rows' hover fill.
     private var hovering = false
-    private var restingFill: UIColor {
-        #if targetEnvironment(macCatalyst)
-        if hovering && !showsBacking { return MacHover.rowFill }
-        #endif
-        return .clear
-    }
+    private var restingFill: UIColor { .clear }
 
     #if targetEnvironment(macCatalyst)
     @objc private func hovered(_ recognizer: UIHoverGestureRecognizer) {
         hovering = (recognizer.state == .began || recognizer.state == .changed) && rowButton.isEnabled
         guard !rowButton.isTracking else { return }
-        if showsBacking { hoverBacking(hovering) } else { rowButton.backgroundColor = restingFill }
+        if showsBacking { hoverBacking(hovering) }
     }
 
     #endif
@@ -2269,7 +2276,9 @@ final class ChatErrorCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         #if targetEnvironment(macCatalyst)
         // [Mac AAA 2026-11-16] The card's Close, Details and Retry answer the pointer (the transcript is left out of
         // `PointerEffects`' sweep); the icon-only Close names itself.
-        [closeButton, detailsButton, retryButton].forEach { PointerEffects.button($0) }
+        PointerEffects.button(closeButton)
+        PointerEffects.surface(detailsButton, pill: true)
+        PointerEffects.button(retryButton)
         closeButton.toolTip = "Close"
         #endif
         card.addInteraction(UIContextMenuInteraction(delegate: self))

@@ -257,13 +257,16 @@ struct StarMapNodeSheet: View {
                     // [macpass-tools] Mac full pass 2026-11-14: a Mac sheet has no grabber to pull down, and this one
                     // had nothing to click away (only Escape closed it). It closes with the word Done, as the others.
                     if DeviceWord.isMac {
-                        Button("Done") { dismiss() }
-                            .font(Font.hq(.body).weight(.semibold))
-                            .buttonStyle(.plain)
-                            .foregroundStyle(Color.accentColor)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .hqPointerFill()
-                            .accessibilityIdentifier("sheet.close")
+                        Button { dismiss() } label: {
+                            Text("Done")
+                                .font(Font.hq(.body).weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .contentShape(Rectangle())
+                                .hqPointerFill(HQShape.radius(8, .control))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("sheet.close")
                     }
                 }
                 // [starmap-tags] Owner 2026-11-10 (design pick 21): the kind, category, state and pin are small tags

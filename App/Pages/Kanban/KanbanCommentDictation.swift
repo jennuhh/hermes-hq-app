@@ -351,7 +351,8 @@ struct KanbanDictationRowView: View {
     }
 
     private var doneButton: some View {
-        Button {
+        let shape = HQPill(desktop: Theme.isDesktop)
+        return Button {
             dictation.done()
         } label: {
             Text("Done")
@@ -359,9 +360,9 @@ struct KanbanDictationRowView: View {
                 .foregroundStyle(Color.hqTint)
                 .padding(.horizontal, panel ? 8 : 10)
                 .frame(minHeight: panel ? 28 : 36)
-                .contentShape(Rectangle())
+                .contentShape(shape)
         }
-        .hqPointerFill(Capsule())
+        .hqPointerFill(shape)
         .accessibilityIdentifier("dictation.done")
     }
 }

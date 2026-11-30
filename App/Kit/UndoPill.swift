@@ -196,6 +196,15 @@ final class UndoPill: UIView {
         config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 8, bottom: 10, trailing: 14)
         button.configuration = config
         button.accessibilityIdentifier = "undo-pill.undo"
+        PointerEffects.outline(button) { [weak button] in
+            guard let button else { return nil }
+            let box = button.bounds
+            guard box.width > 12, box.height > 12 else { return nil }
+            let rtl = button.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            let rect = box.inset(by: UIEdgeInsets(top: 6, left: rtl ? 8 : 2, bottom: 6, right: rtl ? 2 : 8))
+            guard rect.width > 0, rect.height > 0 else { return nil }
+            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule))
+        }
         // A long name wraps the words; "Undo" keeps its width.
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         button.setContentHuggingPriority(.required, for: .horizontal)

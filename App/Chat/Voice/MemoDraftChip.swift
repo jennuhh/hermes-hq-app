@@ -28,6 +28,14 @@ final class MemoDraftChip: UIView {
         playButton.tintColor = ChatPalette.tint
         playButton.addTarget(self, action: #selector(playTapped), for: .touchUpInside)
         playButton.accessibilityIdentifier = "memo.chip.play"
+        PointerEffects.outline(playButton) { [weak playButton] in
+            guard let playButton else { return nil }
+            let box = playButton.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            let side = min(32, min(box.width, box.height))
+            let rect = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
+            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(side / 2, .control))
+        }
         glass.contentView.addSubview(playButton)
         title.font = HQFont.preferred(.subheadline)
         title.adjustsFontForContentSizeCategory = true

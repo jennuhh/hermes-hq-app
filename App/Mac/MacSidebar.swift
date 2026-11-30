@@ -479,15 +479,23 @@ final class MacSidebar: UIView {
         addSubview(edge)
         toggle.translatesAutoresizingMaskIntoConstraints = false
         toggle.isPointerInteractionEnabled = true
-        // [sidebar-feel] The foot's three buttons showed nothing under the pointer: their own pointer interaction
-        // (which draws nothing on the Mac) kept the app's hover off them (`PointerEffects.button`).
-        MacHover.button(toggle)
+        // [sidebar-feel] Foot icon buttons match the sidebar chrome's rounded-square hover (never jumping circle ↔ square).
+        let footOutline: (UIButton) -> Void = { button in
+            PointerEffects.outline(button) { [weak button] in
+                guard let button else { return nil }
+                let box = button.bounds
+                guard box.width > 0, box.height > 0 else { return nil }
+                let radius = Self.isCollapsed ? MacBotsRail.tileRadius : HQShape.radius(MacRadius.control, .control)
+                return PointerEffects.Outline(rect: box, radius: radius)
+            }
+        }
+        footOutline(toggle)
         toggle.accessibilityIdentifier = "mac-sidebar.toggle"
         toggle.addAction(UIAction { [weak self] _ in self?.toggleCollapsed() }, for: .touchUpInside)
         addSubview(toggle)
         addButton.translatesAutoresizingMaskIntoConstraints = false
         addButton.isPointerInteractionEnabled = true
-        MacHover.button(addButton)
+        footOutline(addButton)
         addButton.accessibilityIdentifier = "mac-sidebar.add"
         addButton.accessibilityLabel = "Add to Sidebar"
         addButton.toolTip = "Add to Sidebar"
@@ -496,7 +504,7 @@ final class MacSidebar: UIView {
         addSubview(addButton)
         settingsButton.translatesAutoresizingMaskIntoConstraints = false
         settingsButton.isPointerInteractionEnabled = true
-        MacHover.button(settingsButton)
+        footOutline(settingsButton)
         settingsButton.accessibilityIdentifier = "mac-sidebar.settings"
         settingsButton.accessibilityLabel = "Settings"
         settingsButton.toolTip = "Settings (⌘,)"
@@ -533,7 +541,12 @@ final class MacSidebar: UIView {
             done(self?.tabs?.botsViewController.gatewaySwitcher?.menu([]).children ?? [])
         }])
         gatewayButton.isHidden = true
-        MacHover.surface(gatewayButton, shape: .rounded((7 * Self.chrome).rounded()))
+        PointerEffects.outline(gatewayButton) { [weak gatewayButton] in
+            guard let gatewayButton else { return nil }
+            let box = gatewayButton.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            return PointerEffects.Outline(rect: box, radius: HQShape.radius(MacRadius.control, .control), strong: false)
+        }
         addSubview(gatewayDot)
         addSubview(gatewayLine)
         addSubview(gatewayButton)
@@ -547,7 +560,7 @@ final class MacSidebar: UIView {
             gatewayDot.centerYAnchor.constraint(equalTo: toggle.centerYAnchor),
             gatewayLeading,
             gatewayLine.centerYAnchor.constraint(equalTo: toggle.centerYAnchor),
-            gatewayLine.trailingAnchor.constraint(lessThanOrEqualTo: settingsButton.leadingAnchor, constant: -6),
+            gatewayLine.trailingAnchor.constraint(lessThanOrEqualTo: settingsButton.leadingAnchor, constant: -10),
             // The switcher's click and hover: from just before the dot to just past the line, the foot's buttons' height.
             gatewayButton.leadingAnchor.constraint(equalTo: gatewayDot.leadingAnchor, constant: -6),
             gatewayButton.trailingAnchor.constraint(equalTo: gatewayLine.trailingAnchor, constant: 6),
@@ -1900,10 +1913,11 @@ final class MacSidebar: UIView {
     private func updateSettingsButtonHighlight(active: Bool) {
         let iconInk = HQPalette.label.withAlphaComponent(traitCollection.userInterfaceStyle == .dark ? 0.68 : 0.62)
         settingsButton.layer.cornerCurve = .continuous
-        settingsButton.layer.cornerRadius = Self.isCollapsed ? MacBotsRail.tileRadius : 8
+        settingsButton.layer.cornerRadius = Self.isCollapsed ? MacBotsRail.tileRadius : HQShape.radius(MacRadius.control, .control)
         settingsButton.backgroundColor = active ? (Self.isCollapsed ? MacBotsRail.tileFill : MacSelection.sidebarSelected) : .clear
         settingsButton.tintColor = active ? HQPalette.label : iconInk
         settingsButton.accessibilityTraits = active ? [.button, .selected] : .button
+        PointerEffects.outlineDidLayout(settingsButton)
     }
 
     /// [mac] Stress test 2026-10-28 #54: the open tab's mark is the accent while the sidebar has the focus.

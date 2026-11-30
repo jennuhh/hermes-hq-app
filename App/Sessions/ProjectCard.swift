@@ -157,6 +157,8 @@ final class ProjectCardSliceView: UIView {
     var fillColor: UIColor = ProjectCard.fill { didSet { setNeedsLayout() } }
     /// [mac] The Mac's selection over the card.
     var mark: UIColor? { didSet { setNeedsLayout() } }
+    /// [mac] Pointer hover clipped to the card slice when the row isn't selected/pressed.
+    var hovered = false { didSet { if hovered != oldValue { setNeedsLayout() } } }
     /// Draws the card's edges (the Desktop Look's); without them it stands clear of where they go.
     var edged = true { didSet { setNeedsLayout() } }
     var slice: ProjectCardSlice { didSet { if slice != oldValue { setNeedsLayout() } } }
@@ -166,6 +168,7 @@ final class ProjectCardSliceView: UIView {
     enum Line: Equatable { case none, node(x: CGFloat, y: CGFloat, clear: CGFloat) }
     var line: Line = .none { didSet { if line != oldValue { setNeedsLayout() } } }
     private let fillLayer = CAShapeLayer()
+    private let hoverLayer = CAShapeLayer()
     private let markLayer = CAShapeLayer()
     private let edgeLayer = CAShapeLayer()
     private let lineLayer = CAShapeLayer()
@@ -176,6 +179,7 @@ final class ProjectCardSliceView: UIView {
         isUserInteractionEnabled = false
         clipsToBounds = true
         layer.addSublayer(fillLayer)
+        layer.addSublayer(hoverLayer)
         layer.addSublayer(markLayer)
         layer.addSublayer(edgeLayer)
         layer.addSublayer(lineLayer)
@@ -194,11 +198,20 @@ final class ProjectCardSliceView: UIView {
         let edge = ProjectCard.edge
         let box = ProjectCard.box(for: slice, in: bounds).insetBy(dx: edge != nil && !edged ? ProjectCard.edgeWidth : 0, dy: 0)
         let radius = ProjectCard.radius
+        let rounded = UIBezierPath(roundedRect: box, cornerRadius: radius).cgPath
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        fillLayer.path = UIBezierPath(roundedRect: box, cornerRadius: radius).cgPath
+        fillLayer.path = rounded
         fillLayer.fillColor = fillColor.resolvedColor(with: traitCollection).cgColor
-        markLayer.path = mark == nil ? nil : UIBezierPath(roundedRect: box, cornerRadius: radius).cgPath
+        #if targetEnvironment(macCatalyst)
+        let showHover = hovered && mark == nil
+        hoverLayer.path = showHover ? rounded : nil
+        hoverLayer.fillColor = showHover ? MacHover.rowFill.resolvedColor(with: traitCollection).cgColor : nil
+        #else
+        hoverLayer.path = nil
+        hoverLayer.fillColor = nil
+        #endif
+        markLayer.path = mark == nil ? nil : rounded
         markLayer.fillColor = mark?.resolvedColor(with: traitCollection).cgColor
         if let edge, edged {
             edgeLayer.path = UIBezierPath(roundedRect: box.insetBy(dx: ProjectCard.edgeWidth / 2, dy: ProjectCard.edgeWidth / 2), cornerRadius: radius).cgPath
@@ -757,6 +770,8 @@ struct ProjectCardHeader: View {
             if !carded && over && (opensPage || folds) {
                 RoundedRectangle(cornerRadius: MacSelection.radius, style: .continuous)
                     .fill(Color(uiColor: MacHover.rowFill))
+                    .padding(.top, MacSelection.insets.top)
+                    .padding(.bottom, MacSelection.insets.bottom)
                     .padding(.leading, MacSelection.insets.leading)
                     .padding(.trailing, MacSelection.insets.trailing)
                     .allowsHitTesting(false)

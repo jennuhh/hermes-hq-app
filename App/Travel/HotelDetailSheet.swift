@@ -296,7 +296,7 @@ private struct HotelDetailView: View {
                 .foregroundStyle(Color.hqLabel)
                 .frame(width: 34, height: 34)
                 .hqGlassEffect(in: .circle)
-                .hqPointerFill(Circle())
+                .hqPointerFill(HQPill(desktop: Theme.isDesktop))
         }
         .buttonStyle(.plain)
         .hqIconLabel(label)

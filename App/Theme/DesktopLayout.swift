@@ -58,8 +58,10 @@ nonisolated enum DesktopRows {
         var background = UIBackgroundConfiguration.clear()
         if state.isHighlighted || state.isSelected {
             background.backgroundColor = HQPalette.cellPressed
-            background.backgroundInsets = DesktopRows.pressInset
-            background.cornerRadius = DesktopRows.radius
+            if !(DeviceWord.isMac && filled) {
+                background.backgroundInsets = DesktopRows.pressInset
+                background.cornerRadius = DesktopRows.radius
+            }
         } else if filled {
             background.backgroundColor = HQPalette.card
         }

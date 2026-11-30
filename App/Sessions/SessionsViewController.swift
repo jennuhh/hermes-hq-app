@@ -562,10 +562,22 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             // [project-cards] A chat's second row (in its project, while New for You has it too) is told apart.
             cell.accessibilityIdentifier = Self.isCopy(id) ? "session-row-also-\(session.id)" : "session-row-\(session.id)"
             cell.clipsToCard = card != nil
+            #if targetEnvironment(macCatalyst)
+            if card != nil {
+                MacHover.ownsHover(cell) { [weak cell] on in
+                    (cell?.backgroundConfiguration?.customView as? ProjectCardSliceView)?.hovered = on
+                }
+            } else {
+                MacHover.clearOwnsHover(cell)
+            }
+            #endif
             cell.configurationUpdateHandler = { cell, state in
                 if card != nil {
-                    cell.backgroundConfiguration = ProjectCard.background(
+                    let wasHovered = (cell.backgroundConfiguration?.customView as? ProjectCardSliceView)?.hovered == true
+                    let bg = ProjectCard.background(
                         .middle, state, edged: false, line: .node(x: ProjectCard.cellLineX, y: ProjectCard.nodeY, clear: SessionRowView.cardLineClear(faces: faces)))
+                    (bg.customView as? ProjectCardSliceView)?.hovered = wasHovered
+                    cell.backgroundConfiguration = bg
                     return
                 }
                 #if targetEnvironment(macCatalyst)
@@ -685,8 +697,23 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                 cell.contentConfiguration = UIHostingConfiguration { SessionShowMoreRow(more: more) }.margins(.all, 0)
             }
             cell.accessibilityIdentifier = "sessions.showMore"
+            #if targetEnvironment(macCatalyst)
+            if inCard {
+                MacHover.ownsHover(cell) { [weak cell] on in
+                    (cell?.backgroundConfiguration?.customView as? ProjectCardSliceView)?.hovered = on
+                }
+            } else {
+                MacHover.clearOwnsHover(cell)
+            }
+            #endif
             cell.configurationUpdateHandler = { cell, state in
-                if inCard { cell.backgroundConfiguration = ProjectCard.background(.middle, state); return }
+                if inCard {
+                    let wasHovered = (cell.backgroundConfiguration?.customView as? ProjectCardSliceView)?.hovered == true
+                    let bg = ProjectCard.background(.middle, state)
+                    (bg.customView as? ProjectCardSliceView)?.hovered = wasHovered
+                    cell.backgroundConfiguration = bg
+                    return
+                }
                 #if targetEnvironment(macCatalyst)
                 if DeviceWord.isMac {
                     var s = state
@@ -1818,7 +1845,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                 if slowClock.slow {
                     // UX study #206: the More pages' slow line and Try Again (MoreSkeleton).
                     empty.secondaryText = RosterStateCopy.slowPage
-                    var button = UIButton.Configuration.plain()
+                    var button = UIButton.Configuration.hqPush()
                     button.title = RosterStateCopy.tryAgain
                     empty.button = button
                     empty.buttonProperties.primaryAction = UIAction { [weak self] _ in

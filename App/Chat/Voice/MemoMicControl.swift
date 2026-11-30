@@ -27,6 +27,7 @@ final class MemoMicControl: UIControl {
                                                                             : UIImage.SymbolConfiguration(pointSize: 20, weight: .regular))
             disc.isHidden = !onDisc || contentHidden
             applyPressed()
+            PointerEffects.outlineDidLayout(self)
         }
     }
     private let disc: ComposerGlassDisc = {
@@ -43,6 +44,7 @@ final class MemoMicControl: UIControl {
             glyph.alpha = contentHidden ? 0 : 1
             disc.isHidden = !onDisc || contentHidden
             if contentHidden { pressedCircle.alpha = 0 } else { applyPressed() }
+            PointerEffects.outlineDidLayout(self)
         }
     }
 
@@ -66,6 +68,20 @@ final class MemoMicControl: UIControl {
                                              : "Hold to record, let go to send. Or tap to record hands-free."
         accessibilityIdentifier = "composer.mic"
         isExclusiveTouch = true
+        #if targetEnvironment(macCatalyst)
+        MacHover.surface(self, shape: .button, above: disc)
+        #endif
+        PointerEffects.outline(self) { [weak self] in
+            guard let self, !self.contentHidden else { return nil }
+            let box = self.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            if self.onDisc {
+                return PointerEffects.Outline(rect: self.disc.frame, radius: self.disc.frame.height / 2)
+            }
+            let side = min(30, min(box.width, box.height))
+            let rect = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
+            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(side / 2, .control))
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -77,6 +93,7 @@ final class MemoMicControl: UIControl {
         disc.bounds = CGRect(origin: .zero, size: pressedCircle.frame.size)   // (the press scales it: no frame)
         disc.center = CGPoint(x: pressedCircle.frame.midX, y: pressedCircle.frame.midY)
         glyph.frame = bounds
+        PointerEffects.outlineDidLayout(self)
     }
 
     private func applyPressed() {

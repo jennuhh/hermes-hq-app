@@ -67,6 +67,7 @@ struct ProjectSettingsPage: View {
             iconGuide
         }.hqMacSettingsRowInsets() }
         .settingsList()
+        .hqMacSettingsRows()
         .accessibilityIdentifier("sessions.projectSettings")
         .onAppear { tick += 1 }
         .task {
@@ -139,6 +140,7 @@ struct ProjectSettingsPage: View {
                         SettingsChevron()
                     }
                     .contentShape(Rectangle())
+                    .hqMacRowHover()
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
@@ -284,6 +286,7 @@ struct ProjectSettingsPage: View {
                     }
                     .padding(.vertical, 2)
                     .contentShape(Rectangle())
+                    .hqMacRowHover()
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
