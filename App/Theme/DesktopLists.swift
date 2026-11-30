@@ -160,7 +160,7 @@ import UIKit
             #endif
             let boxed = list.indexPath(for: cell).map { boxes($0.section) } ?? true
             let fillPane = boxed && !cell.hqBareRow
-            let wanted: UIColor = pressed ? HQPalette.cellPressed : (fillPane ? ChatPalette.editor : .clear)
+            let wanted: UIColor = pressed ? HQPalette.cellPressed : (fillPane ? HQPalette.card : .clear)
             let targetRadius: CGFloat = pressed ? DesktopRows.radius : 0
             let targetInsets: NSDirectionalEdgeInsets = pressed ? DesktopRows.pressInset : .zero
             if background.backgroundColor !== wanted || background.cornerRadius != targetRadius || background.backgroundInsets != targetInsets {

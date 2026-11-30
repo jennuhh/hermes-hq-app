@@ -136,7 +136,7 @@ import UIKit
         if Theme.isDesktop {
             fitCardCornersLater(cell)   // a configuration update runs inside the list's layout pass (Mac download 447 crash)
             var background = UIBackgroundConfiguration.clear()
-            background.backgroundColor = ChatPalette.editor
+            background.backgroundColor = HQPalette.card
             guard let fill else { return background }
             let mark = MarkView()
             mark.box.backgroundColor = fill

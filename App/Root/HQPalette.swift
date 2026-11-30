@@ -53,10 +53,10 @@ nonisolated enum HQPalette {
     static let tabSelected = ThemedColor.make(\.tabSelected)
     static let tabIdle = ThemedColor.make(\.tabIdle)
     /// Hermes / Desktop Look chrome surface shared by top navigation bars and the docked bottom bar:
-    /// lifted `elevated` in dark mode, distinct `sidebar` tone in light mode.
+    /// crisp bright card glass in light mode (over softly tinted grouped pages) and lifted `elevated` in dark mode.
     static let barSurface = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
-        return (dark ? ChatPalette.elevated : ChatPalette.sidebar).resolvedColor(with: traits)
+        return (dark ? ChatPalette.elevated : HQPalette.card).resolvedColor(with: traits)
     }
     static let separator = ThemedColor.make(\.separator)
     #if targetEnvironment(macCatalyst)

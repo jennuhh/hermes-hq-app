@@ -41,7 +41,7 @@ enum AppearancePage {
     static func make(model: SettingsRootModel, router: SettingsRouter, reveal: String? = nil) -> UIViewController {
         let page = SettingsPageController(title: title, AppearancePageView(model: model, router: router, reveal: reveal))
         page.view.accessibilityIdentifier = "settings.appearance-page"
-        page.view.backgroundColor = HQPalette.panePage
+        page.view.backgroundColor = HQPalette.paneGroupedPage
         return page
     }
 }
@@ -675,7 +675,7 @@ struct HermesCornersRow: View {
                     .foregroundStyle(Color.hqLabel)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(Color.clear, in: RoundedRectangle(cornerRadius: min(controlR, 13), style: .continuous))
+                    .background(Color(uiColor: HQPalette.card), in: RoundedRectangle(cornerRadius: min(controlR, 13), style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: min(controlR, 13), style: .continuous)
                         .strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
                 Text("Tag")
@@ -696,7 +696,7 @@ struct HermesCornersRow: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity)
-            .background(Color.hqPage, in: RoundedRectangle(cornerRadius: cardR, style: .continuous))
+            .background(Color(uiColor: HQPalette.groupedPage), in: RoundedRectangle(cornerRadius: cardR, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: cardR, style: .continuous)
                 .strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
             .accessibilityHidden(true)

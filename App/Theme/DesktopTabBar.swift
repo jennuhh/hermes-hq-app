@@ -418,8 +418,7 @@ final class DesktopTabBar: UIView {
             }
             setNeedsLayout()
         } else {
-            let dark = traitCollection.userInterfaceStyle == .dark
-            let surface = dark ? ChatPalette.elevated : ChatPalette.sidebar
+            let surface = HQPalette.barSurface
             let solid = HQAccessibility.reduceTransparency
             // Crisp Frosted Chrome: plain systemThinMaterial blur + 76 % skin-tinted veil + whisper top hairline.
             backgroundColor = .clear

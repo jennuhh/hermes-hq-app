@@ -521,22 +521,26 @@ nonisolated enum ThemeResolver {
         let neutralCard = dark ? RGBA(hex: 0x161618) : RGBA(hex: 0xFCFCFC)
         let page = chrome(seeds, dark: dark)
         let pageGround = page.over(.white)
+        let lightTintTarget = seeds.sidebarBorder ?? seeds.border
+        let darkLiftTarget = seeds.card.over(pageGround).labL > pageGround.labL ? seeds.card.mix(65, ink) : ink.mix(86, accent)
+        let sidebar = steppedDesktopSidebar(seeds: seeds, page: page, ink: ink, dark: dark, skinID: skinID, minDelta: 3.2)
         var editor = seeds.card.mix(dark ? 38 : 22, neutralCard)
         if !contrast, editor.over(pageGround).labDistance(to: pageGround) < 2.8
             || (dark && editor.over(pageGround).labL <= pageGround.labL) {
-            editor = steppedMenuSurface(candidate: editor, page: page, ink: ink, dark: dark, minDelta: 3.2)
+            editor = steppedMenuSurface(candidate: editor, page: page, ink: ink, dark: dark, minDelta: 3.2,
+                                        tintTarget: dark ? darkLiftTarget : lightTintTarget)
         }
         let rawElevated = seeds.popover.mix(dark ? 46 : 28, neutralCard)
-        let elevated = steppedMenuSurface(candidate: rawElevated, page: page, ink: ink, dark: dark, minDelta: 4.0)
-        let sidebar = steppedDesktopSidebar(seeds: seeds, page: page, ink: ink, dark: dark, skinID: skinID, minDelta: 3.2)
+        let elevated = steppedMenuSurface(candidate: rawElevated, page: page, ink: ink, dark: dark, minDelta: 4.0,
+                                          tintTarget: dark ? darkLiftTarget : lightTintTarget)
         let textPrimary = ink.alpha(0.94), textSecondary = ink.alpha(0.74), textTertiary = ink.alpha(0.54)
         let textQuaternary = ink.alpha(0.36)
         func tinted(_ accentShare: Double, _ inkShare: Double) -> RGBA { accent.mix(accentShare, ink.faded(inkShare)) }
         var strokePrimary = tinted(24, 10), strokeSecondary = tinted(16, 7), strokeTertiary = tinted(10, 5)
-        if !contrast, strokeSecondary.over(pageGround).contrast(with: pageGround) < 1.38 {
-            strokeSecondary = boostStroke(strokeSecondary, on: pageGround, targetContrast: 1.42)
-            if strokePrimary.over(pageGround).contrast(with: pageGround) < 1.55 {
-                strokePrimary = boostStroke(strokePrimary, on: pageGround, targetContrast: 1.60)
+        if !contrast, strokeSecondary.over(pageGround).contrast(with: pageGround) < 1.24 {
+            strokeSecondary = boostStroke(strokeSecondary, on: pageGround, targetContrast: 1.26)
+            if strokePrimary.over(pageGround).contrast(with: pageGround) < 1.38 {
+                strokePrimary = boostStroke(strokePrimary, on: pageGround, targetContrast: 1.40)
             }
         }
         let bgTertiary = tinted(8, 5), bgQuaternary = tinted(5, 4)
@@ -575,23 +579,33 @@ nonisolated enum ThemeResolver {
         let editorGround = editor.over(pageGround)
         let elevatedGround = elevated.over(pageGround)
         let sidebarGround = sidebar.over(pageGround)
+        // [sharp-hermes] Light grouped pages use the softly tinted `sidebar` canvas with crisp bright white/lifted
+        // panes (`groupedCard`), reversing the dull grey-on-white look. Dark grouped pages keep `page` with lifted
+        // skin-true `editor` panes.
+        let grouped = dark ? page : sidebar
+        let groupedGround = grouped.over(.white)
+        let groupedCard: RGBA = dark
+            ? editor
+            : (pageGround.labL > 96.5 ? .white : RGBA.white.mix(78, pageGround))
+        let groupedCardGround = groupedCard.over(groupedGround)
         let pressedGround = rowActive.over(pageGround)
         let anchor: RGBA = dark ? .white : .black
         primaryLabel = ThemeMath.readable(primaryLabel, text: anchor,
-                                          on: [pageGround, editorGround, pressedGround], ratio: 4.5)
+                                          on: [pageGround, groupedGround, groupedCardGround, editorGround, pressedGround], ratio: 4.5)
         let promptCard = liftedCard(page: page, ink: ink, label: primaryLabel, dark: dark, contrast: contrast)
         let promptGround = promptCard.over(pageGround)
-        // Legible colours (desktop-look.ts:64-128): check against page, cards/replies, prompt cards, and tab bars.
+        // Legible colours (desktop-look.ts:64-128): check against page, grouped, cards/replies, prompt cards, and tab bars.
         let accentText = ThemeMath.readable(ThemeMath.legible(source: accent, text: primaryLabel, page: page),
                                             text: primaryLabel,
-                                            on: [pageGround, editorGround, promptGround, elevatedGround, sidebarGround], ratio: 4.5)
+                                            on: [pageGround, groupedGround, groupedCardGround, editorGround, promptGround, elevatedGround, sidebarGround], ratio: 4.5)
         var label2 = ThemeMath.legible(source: label2Seed, text: primaryLabel, page: page)
         if contrast {
             label2 = label2.mixOklab(65, primaryLabel)
             label3 = textTertiary.mixOklab(70, primaryLabel)
             tabIdle = label2
         }
-        label2 = ThemeMath.readable(label2, text: primaryLabel, on: [pageGround, editorGround, promptGround, sidebarGround], ratio: 4.5)
+        label2 = ThemeMath.readable(label2, text: primaryLabel,
+                                    on: [pageGround, groupedGround, groupedCardGround, editorGround, promptGround, sidebarGround], ratio: 4.5)
         t.page = page
         t.label = primaryLabel; t.label2 = label2; t.label3 = label3
         t.tint = accentText; t.tintText = accentText
@@ -601,7 +615,7 @@ nonisolated enum ThemeResolver {
         t.desktopTableHead = desktopTableHead
         t.fill2OnPage = bgTertiary.over(page)
         t.cellPressed = pressedGround
-        t.groupedCard = editor; t.lifted = editor
+        t.groupedCard = groupedCard; t.lifted = editor
         t.searchFill = bgTertiary
         t.muted = textQuaternary.over(page)
         t.botBubble = editor
@@ -623,20 +637,20 @@ nonisolated enum ThemeResolver {
         t.meBubble = meBubble; t.meText = meInk; t.meTime = textTertiary
         t.codeFill = editor; t.codeFillOnBubble = editor
         t.codeText = ThemeMath.readable(ink.alpha(0.86).over(editor), text: anchor, on: [editorGround], ratio: 4.5)
-        t.grouped = page
+        t.grouped = grouped
         t.statusWorking = dark ? primaryLabel : accentText
         t.editor = editor; t.elevated = elevated; t.sidebar = sidebar
         t.strokePrimary = strokePrimary; t.strokeSecondary = strokeSecondary; t.strokeTertiary = strokeTertiary
         t.meBorder = meBorder; t.composerBorder = composerBorder
-        t.tabIdle = ThemeMath.readable(tabIdle, text: primaryLabel, on: [sidebarGround, elevatedGround], ratio: 3.0)
-        let barGround = dark ? elevatedGround : sidebarGround
+        t.tabIdle = ThemeMath.readable(tabIdle, text: primaryLabel, on: [sidebarGround, elevatedGround, groupedCardGround], ratio: 3.0)
+        let barGround = dark ? elevatedGround : groupedCardGround
         let tabSeed = skinID == "nous-alt" && dark ? seeds.ring : (dark ? accent.raisingL(to: 57) : accent)
         t.tabSelected = resolveTabSelected(accent: tabSeed, label: contrast ? anchor : primaryLabel,
-                                           idle: t.tabIdle, grounds: [barGround, pageGround], dark: dark)
+                                           idle: t.tabIdle, grounds: [barGround, sidebarGround, pageGround], dark: dark)
         t.composerGlyph = ThemeMath.readable(label3, text: primaryLabel, on: [editorGround], ratio: 3.0)
         t.caret = primaryLabel
         // Status colours keep iOS's own (a Failed job, an error), in the shade that reads on page, cards and bubbles.
-        let statusGrounds = [pageGround, editorGround, promptGround]
+        let statusGrounds = [pageGround, groupedGround, groupedCardGround, editorGround, promptGround]
         t.red = ThemeMath.readable(t.red, text: anchor, on: statusGrounds, ratio: 4.5)
         t.orange = ThemeMath.readable(t.orange, text: anchor, on: statusGrounds, ratio: 4.5)
         t.green = ThemeMath.readable(t.green, text: anchor, on: statusGrounds, ratio: 4.5)
@@ -674,16 +688,24 @@ nonisolated enum ThemeResolver {
         return lifted
     }
 
-    /// [theme-refine] Ensures floating menus, popovers, and elevated panels cleanly separate from `page`:
-    /// in dark mode, always lifts above `page` (never sinks darker); in light mode, lifts toward white on tinted
-    /// pages and steps subtly toward `ink` on near-white pages where white has no headroom.
-    static func steppedMenuSurface(candidate: RGBA, page: RGBA, ink: RGBA, dark: Bool, minDelta: Double) -> RGBA {
+    /// [theme-refine] Ensures floating menus, popovers, and elevated panels cleanly separate from `page` while
+    /// preserving each skin's hue (`tintTarget`) instead of desaturating toward flat charcoal grey.
+    static func steppedMenuSurface(candidate: RGBA, page: RGBA, ink: RGBA, dark: Bool, minDelta: Double, tintTarget: RGBA? = nil) -> RGBA {
         let ground = page.over(.white)
         let resolved = candidate.over(ground)
+        let stepTarget = (tintTarget ?? ink).over(ground)
         if dark {
             if resolved.labL > ground.labL && resolved.labDistance(to: ground) >= minDelta { return resolved }
+            let target = stepTarget.labL > ground.labL ? stepTarget : ink.over(ground)
             var keep = 94.0
-            var lifted = ground.mix(keep, ink)
+            var lifted = ground.mix(keep, target)
+            while keep > 64, lifted.labDistance(to: ground) < minDelta {
+                keep -= 1
+                lifted = ground.mix(keep, target)
+            }
+            if lifted.labDistance(to: ground) >= minDelta { return lifted }
+            keep = 94.0
+            lifted = ground.mix(keep, ink)
             while keep > 76, lifted.labDistance(to: ground) < minDelta {
                 keep -= 1
                 lifted = ground.mix(keep, ink)
@@ -695,6 +717,16 @@ nonisolated enum ThemeResolver {
             let light = RGBA.white.mix(88, ground)
             if light.labDistance(to: ground) >= minDelta { return light }
         }
+        // Step along the skin's own cool/warm border tint first so light surfaces keep their native hue.
+        if stepTarget.labDistance(to: ground) >= minDelta {
+            var keep = 90.0
+            var stepped = ground.mix(keep, stepTarget)
+            while keep > 40, stepped.labDistance(to: ground) < minDelta {
+                keep -= 3
+                stepped = ground.mix(keep, stepTarget)
+            }
+            if stepped.labDistance(to: ground) >= minDelta { return stepped }
+        }
         var keep = 96.0
         var stepped = ground.mix(keep, ink)
         while keep > 84, stepped.labDistance(to: ground) < minDelta {
@@ -704,8 +736,8 @@ nonisolated enum ThemeResolver {
         return stepped
     }
 
-    /// [theme-refine] Ensures the Desktop Look sidebar and light docked tab bar visibly separate from `page`
-    /// (including skins whose seed `sidebarBackground` equals `background`, such as Everforest and Rosé Pine).
+    /// [theme-refine] Ensures the Desktop Look sidebar and light grouped canvas visibly separate from `page`
+    /// while preserving each skin's native tint (never greying cool/warm skins toward neutral charcoal).
     static func steppedDesktopSidebar(seeds: SkinSeeds, page: RGBA, ink: RGBA, dark: Bool, skinID: String, minDelta: Double) -> RGBA {
         let ground = page.over(.white)
         let seedSidebar: RGBA
@@ -721,18 +753,29 @@ nonisolated enum ThemeResolver {
         if dark {
             return steppedGroupedDark(page: ground, ink: ink, minDelta: minDelta)
         }
+        // Preserve the skin's cool/warm sidebar hue by deepening `resolved` toward `sidebarBorder` / `border` first.
+        let borderTarget = (seeds.sidebarBorder ?? seeds.border).over(ground)
+        if borderTarget.labDistance(to: ground) >= minDelta {
+            var keep = 92.0
+            var stepped = resolved.mix(keep, borderTarget)
+            while keep > 40, stepped.labDistance(to: ground) < minDelta {
+                keep -= 3
+                stepped = resolved.mix(keep, borderTarget)
+            }
+            if stepped.labDistance(to: ground) >= minDelta { return stepped }
+        }
         var keep = 94.0
-        var stepped = ground.mix(keep, seeds.mutedForeground)
+        var stepped = resolved.mix(keep, seeds.mutedForeground)
         while keep > 76, stepped.labDistance(to: ground) < minDelta {
             keep -= 2
-            stepped = ground.mix(keep, seeds.mutedForeground)
+            stepped = resolved.mix(keep, seeds.mutedForeground)
         }
         if stepped.labDistance(to: ground) < minDelta {
             keep = 95.0
-            stepped = ground.mix(keep, ink)
+            stepped = resolved.mix(keep, ink)
             while keep > 84, stepped.labDistance(to: ground) < minDelta {
                 keep -= 1
-                stepped = ground.mix(keep, ink)
+                stepped = resolved.mix(keep, ink)
             }
         }
         return stepped

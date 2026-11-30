@@ -61,7 +61,7 @@ nonisolated enum DesktopRows {
             background.backgroundInsets = DesktopRows.pressInset
             background.cornerRadius = DesktopRows.radius
         } else if filled {
-            background.backgroundColor = ChatPalette.editor
+            background.backgroundColor = HQPalette.card
         }
         return background
     }

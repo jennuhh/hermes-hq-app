@@ -111,15 +111,15 @@ private func appearances(_ bar: UINavigationBar) -> [UINavigationBarAppearance?]
         }
     }
 
-    @Test func groupedPanesFillWithEditorAndTopBarMatchesBarSurface() {
+    @Test func groupedPanesFillWithCardAndTopBarMatchesBarSurface() {
         ThemeTable.$testSet.withValue(set(look: true)) {
             let filled = DesktopLayout.rowBackground(UICellConfigurationState(traitCollection: .current), filled: true)
             let plain = DesktopLayout.rowBackground(UICellConfigurationState(traitCollection: .current), filled: false)
-            #expect(filled.backgroundColor === ChatPalette.editor)
+            #expect(filled.backgroundColor === HQPalette.card)
             #expect(plain.backgroundColor == .clear)
             let light = UITraitCollection(userInterfaceStyle: .light)
             let dark = UITraitCollection(userInterfaceStyle: .dark)
-            #expect(HQPalette.barSurface.resolvedColor(with: light) == ChatPalette.sidebar.resolvedColor(with: light))
+            #expect(HQPalette.barSurface.resolvedColor(with: light) == HQPalette.card.resolvedColor(with: light))
             #expect(HQPalette.barSurface.resolvedColor(with: dark) == ChatPalette.elevated.resolvedColor(with: dark))
             let bar = ThemeChrome.solidBar(frosted: true)
             #expect(bar.shadowColor === ChatPalette.strokeSecondary)

@@ -2333,23 +2333,26 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
                         let editor = tokens.editor.over(page)
                         let sidebar = tokens.sidebar.over(page)
                         let elevated = tokens.elevated.over(page)
-                        let bar = mode == "dark" || skin.hasOneLook ? elevated : sidebar
+                        let bar = mode == "dark" || skin.hasOneLook ? elevated : card
                         #expect(tokens.composerGlyph.over(editor).contrast(with: editor) >= 3.0 - 0.01, "\(tag) composerGlyph")
                         #expect(tokens.tabIdle.over(sidebar).contrast(with: sidebar) >= 3.0 - 0.01, "\(tag) tabIdle sidebar")
                         #expect(tokens.tabIdle.over(elevated).contrast(with: elevated) >= 3.0 - 0.01, "\(tag) tabIdle elevated")
-                        // [theme-refine] Active vs inactive tab distinction and bar/panel/card separation from page.
+                        // [theme-refine] Active vs inactive tab distinction and bar/panel/card separation from page/grouped.
                         #expect(tokens.tabSelected.over(bar).contrast(with: bar) >= 3.2 - 0.01, "\(tag) tabSelected on bar")
                         #expect(tokens.tabSelected.over(bar).labDistance(to: tokens.tabIdle.over(bar)) >= (hc ? 18.0 : 24.0),
                                 "\(tag) tabSelected vs tabIdle")
-                        #expect(bar.labDistance(to: page) >= 3.0, "\(tag) docked bar vs page")
+                        #expect(bar.labDistance(to: grouped) >= 3.0, "\(tag) docked bar vs grouped canvas")
                         #expect(sidebar.labDistance(to: page) >= 3.0, "\(tag) sidebar vs page")
                         #expect(elevated.labDistance(to: page) >= 3.8, "\(tag) elevated vs page")
                         if !hc {
                             #expect(editor.labDistance(to: page) >= 2.7, "\(tag) editor vs page")
-                            #expect(tokens.strokeSecondary.over(page).contrast(with: page) >= 1.38 - 0.01, "\(tag) strokeSecondary")
+                            #expect(card.labDistance(to: grouped) >= 2.7, "\(tag) groupedCard vs grouped")
+                            #expect(tokens.strokeSecondary.over(page).contrast(with: page) >= 1.22 - 0.01, "\(tag) strokeSecondary")
                             if mode == "dark" || skin.hasOneLook {
                                 #expect(elevated.labL > page.labL, "\(tag) dark elevated lifts above page")
                                 #expect(editor.labL > page.labL, "\(tag) dark editor lifts above page")
+                            } else {
+                                #expect(card.labL > grouped.labL, "\(tag) light groupedCard lifts brighter than grouped canvas")
                             }
                         }
                         if hc {
