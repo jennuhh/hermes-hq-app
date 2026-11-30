@@ -6,6 +6,7 @@
 import Foundation
 import Synchronization
 import Testing
+import UIKit
 @testable import HermesHQNative
 
 /// Minimal fake GatewayClient + ServerRequestAnswering for parity tests.
@@ -258,6 +259,64 @@ struct Hermes0235ProtocolTests {
         #expect(!freshClaimed.isWorking)
         #expect(freshWorking.isWorking)
     }
+
+    @Test func teammateWaitsSummaryDistinguishesWaitingFailedCancelledAndWorking() {
+        let now: Double = 1_700_100_000
+        let waiting = BotDeliveryRow(deliveryId: "w1", target: "ivy", targetHandle: "ivy", state: .waitingOnYou,
+                                     since: now - 30, preview: "Need your approval", waitingOn: "approval")
+        let failed = BotDeliveryRow(deliveryId: "f1", target: "default", targetHandle: "default", state: .failed,
+                                    since: now - 60, preview: "Run check", reason: "unknown", error: "Provider error")
+        let failed2 = BotDeliveryRow(deliveryId: "f2", target: "wren", targetHandle: "wren", state: .failed,
+                                     since: now - 45, preview: "Deploy", reason: "unknown_outcome")
+        let cancelled = BotDeliveryRow(deliveryId: "c1", target: "juno", targetHandle: "juno", state: .failed,
+                                       since: now - 15, preview: "Stopped run", reason: "cancelled")
+        let working = BotDeliveryRow(deliveryId: "r1", target: "otto", targetHandle: "otto", state: .working,
+                                     since: now - 10, preview: "Building")
+        let queued = BotDeliveryRow(deliveryId: "q1", target: "herald", targetHandle: "herald", state: .queued,
+                                    since: now - 5, preview: "Queued")
+
+        #expect(waiting.isWaitingOnYou && waiting.needsAttention)
+        #expect(failed.isFailed && failed.needsAttention && !failed.isCancelled)
+        #expect(cancelled.isCancelled && !cancelled.isFailed && !cancelled.needsAttention)
+        #expect(cancelled.statusLine == "Cancelled")
+        #expect(BotDeliveryRow.fallbackDisplayName(for: "default") == "Hermes")
+        #expect(BotDeliveryRow.fallbackDisplayName(for: "research-buddy") == "Research Buddy")
+
+        // Failed deliveries never falsely claim "Teammate needs you".
+        let oneFailed = TeammateWaitsSummary([failed])
+        #expect(oneFailed.needsAttention)
+        #expect(!oneFailed.isWorking)
+        #expect(oneFailed.pillWords == "Teammate failed")
+        #expect(oneFailed.overviewValue == "1 failed")
+
+        let twoFailed = TeammateWaitsSummary([failed, failed2])
+        #expect(twoFailed.pillWords == "2 teammates failed")
+        #expect(twoFailed.overviewValue == "2 failed")
+
+        // Cancelled-only deliveries stay calm and honest.
+        let oneCancelled = TeammateWaitsSummary([cancelled])
+        #expect(!oneCancelled.needsAttention)
+        #expect(oneCancelled.pillWords == "Teammate cancelled")
+        #expect(oneCancelled.overviewValue == "1 cancelled")
+
+        // Waiting-on-you takes priority over failures when both exist.
+        let mixed = TeammateWaitsSummary([failed, waiting])
+        #expect(mixed.needsAttention)
+        #expect(mixed.pillWords == "Teammate needs you")
+        #expect(mixed.overviewValue == "1 needs you")
+
+        // Active work shows working count / spinner, queued shows waiting without spinner.
+        let active = TeammateWaitsSummary([working, queued])
+        #expect(!active.needsAttention)
+        #expect(active.isWorking)
+        #expect(active.pillWords == "2 teammates")
+        #expect(active.overviewValue == "1 working")
+
+        let waitingOnly = TeammateWaitsSummary([queued])
+        #expect(!waitingOnly.isWorking)
+        #expect(waitingOnly.pillWords == "1 teammate")
+        #expect(waitingOnly.overviewValue == "1 waiting")
+    }
 }
 
 @MainActor
@@ -294,6 +353,64 @@ struct Hermes0235MainActorTests {
         // dismissAll clears all visible rows at once.
         reloaded.dismissAll([nowWaiting, working], now: now)
         #expect(reloaded.visible([nowWaiting, working], now: now).isEmpty)
+    }
+
+    @Test func teammateWaitsBodyRoutesRowAndButtonTapsCleanly() {
+        let now: Double = 1_700_100_000
+        let row = BotDeliveryRow(deliveryId: "d-tap", target: "ivy", targetHandle: "ivy", state: .waitingOnYou,
+                                 since: now - 30, preview: "Need your OK to merge", waitingOn: "approval")
+        let body = TeammateWaitsBody(frame: CGRect(x: 0, y: 0, width: 340, height: 140))
+        var opened: [String] = []
+        var dismissed: [(String, BotDeliveryState)] = []
+        body.onOpen = { opened.append($0) }
+        body.onDismiss = { dismissed.append(($0, $1)) }
+        body.update([row], displayName: { _ in "Ivy" }, now: now)
+
+        let fit = body.systemLayoutSizeFitting(
+            CGSize(width: 340, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        )
+        body.frame = CGRect(origin: .zero, size: CGSize(width: 340, height: ceil(fit.height)))
+        body.layoutIfNeeded()
+
+        func find(id: String, in view: UIView) -> UIView? {
+            if view.accessibilityIdentifier == id { return view }
+            for sub in view.subviews {
+                if let found = find(id: id, in: sub) { return found }
+            }
+            return nil
+        }
+
+        guard let rowControl = find(id: "chat.teammates.row.d-tap", in: body) as? UIControl,
+              let openButton = find(id: "chat.teammates.open.d-tap", in: body) as? UIButton,
+              let dismissButton = find(id: "chat.teammates.dismiss.d-tap", in: body) as? UIButton else {
+            Issue.record("Expected teammate row and action buttons")
+            return
+        }
+
+        // Tapping the upper content area of the row (title/status/preview) must hit the row control, not a stack view.
+        let topPoint = CGPoint(x: rowControl.bounds.midX, y: 14)
+        #expect(rowControl.hitTest(topPoint, with: nil) === rowControl)
+        rowControl.sendActions(for: .touchUpInside)
+        #expect(opened == ["ivy"])
+
+        // Tapping trailing blank space beside Dismiss also routes to the row control.
+        let trailingPoint = CGPoint(x: rowControl.bounds.maxX - 16, y: openButton.convert(openButton.bounds, to: rowControl).midY)
+        #expect(rowControl.hitTest(trailingPoint, with: nil) === rowControl)
+
+        // Tapping Open and Dismiss buttons directly still hits each button.
+        let openCenter = openButton.convert(CGPoint(x: openButton.bounds.midX, y: openButton.bounds.midY), to: rowControl)
+        #expect(rowControl.hitTest(openCenter, with: nil)?.isDescendant(of: openButton) == true)
+        openButton.sendActions(for: .touchUpInside)
+        #expect(opened == ["ivy", "ivy"])
+
+        let dismissCenter = dismissButton.convert(CGPoint(x: dismissButton.bounds.midX, y: dismissButton.bounds.midY), to: rowControl)
+        #expect(rowControl.hitTest(dismissCenter, with: nil)?.isDescendant(of: dismissButton) == true)
+        dismissButton.sendActions(for: .touchUpInside)
+        #expect(dismissed.count == 1)
+        #expect(dismissed.first?.0 == "d-tap")
+        #expect(dismissed.first?.1 == .waitingOnYou)
     }
 
     @Test func profileCreateTimeoutIs300Seconds() {

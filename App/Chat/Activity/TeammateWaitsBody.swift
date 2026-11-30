@@ -85,6 +85,13 @@ final class TeammateWaitsBody: UIView, ShelfMeasuredBody {
     }
 }
 
+private final class PassThroughStackView: UIStackView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        return hit === self ? nil : hit
+    }
+}
+
 private final class TeammateWaitRow: ShelfRowControl {
     var onOpen: ((String) -> Void)?
     var onDismiss: ((String, BotDeliveryState) -> Void)?
@@ -97,6 +104,7 @@ private final class TeammateWaitRow: ShelfRowControl {
     private let preview = ShelfText.label(ShelfText.footnote, color: ChatPalette.label2, lines: 2)
     private let openButton = UIButton(type: .system)
     private let dismissButton = UIButton(type: .system)
+    private let col = PassThroughStackView()
     private let divider = UIView()
     private var dividerHeight: NSLayoutConstraint?
     private var target = ""
@@ -165,12 +173,14 @@ private final class TeammateWaitRow: ShelfRowControl {
         header.spacing = 8
         header.isUserInteractionEnabled = false
 
-        let buttons = UIStackView(arrangedSubviews: [openButton, dismissButton, UIView()])
+        let spacer = UIView()
+        spacer.isUserInteractionEnabled = false
+        let buttons = PassThroughStackView(arrangedSubviews: [openButton, dismissButton, spacer])
         buttons.axis = .horizontal
         buttons.spacing = 4
         buttons.alignment = .center
 
-        let col = UIStackView(arrangedSubviews: [header, status, preview, buttons])
+        for v: UIView in [header, status, preview, buttons] { col.addArrangedSubview(v) }
         col.axis = .vertical
         col.spacing = 2
         col.setCustomSpacing(6, after: preview)
@@ -251,17 +261,25 @@ private final class TeammateWaitRow: ShelfRowControl {
         case .failed:
             spinner.isHidden = true
             mark.isHidden = false
-            mark.image = SubagentLook.image("exclamationmark.triangle.fill", size: iconSize)
-            mark.tintColor = ChatPalette.red
-            status.textColor = ChatPalette.red
+            if row.isCancelled {
+                mark.image = SubagentLook.image("xmark.circle", size: iconSize)
+                mark.tintColor = ChatPalette.label2
+                status.textColor = ChatPalette.label2
+            } else {
+                mark.image = SubagentLook.image("exclamationmark.triangle.fill", size: iconSize)
+                mark.tintColor = ChatPalette.red
+                status.textColor = ChatPalette.red
+            }
         }
 
         let trimmedPreview = row.preview.trimmingCharacters(in: .whitespacesAndNewlines)
         preview.text = trimmedPreview
         preview.isHidden = trimmedPreview.isEmpty
+        col.setCustomSpacing(trimmedPreview.isEmpty ? 6 : 2, after: status)
         divider.isHidden = !showsDivider
 
         let name = title.text ?? row.target
+        accessibilityIdentifier = "chat.teammates.row.\(row.deliveryId)"
         openButton.accessibilityLabel = "Open \(name)"
         openButton.accessibilityIdentifier = "chat.teammates.open.\(row.deliveryId)"
         dismissButton.accessibilityLabel = "Dismiss \(name)"

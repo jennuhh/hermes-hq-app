@@ -286,6 +286,25 @@ public sealed class Hermes0235ParityTests
         var escalated = claimed with { State = BotDeliveryState.WaitingOnYou, WaitingOn = "approval" };
         Assert.Single(BotDeliveryRow.Visible([escalated], new Dictionary<string, BotDeliveryState> { ["d3"] = BotDeliveryState.Claimed }, now: freshNow));
 
+        // Truthful summary wording: failed/cancelled never claim "Teammate needs you".
+        var failedOnly = TeammateWaitsSummary.From([waitRes.Rows[1]]);
+        Assert.True(failedOnly.NeedsAttention);
+        Assert.Equal("Teammate failed", failedOnly.PillWords);
+        Assert.Equal("1 failed", failedOnly.OverviewValue);
+
+        var cancelled = new BotDeliveryRow("d4", "juno", "juno", BotDeliveryState.Failed, freshNow - 20, "Stopped", Reason: "cancelled");
+        Assert.True(cancelled.IsCancelled);
+        Assert.False(cancelled.NeedsAttention);
+        Assert.Equal("Cancelled", cancelled.StatusLine);
+        var cancelledSummary = TeammateWaitsSummary.From([cancelled]);
+        Assert.False(cancelledSummary.NeedsAttention);
+        Assert.Equal("Teammate cancelled", cancelledSummary.PillWords);
+        Assert.Equal("1 cancelled", cancelledSummary.OverviewValue);
+
+        var mixedSummary = TeammateWaitsSummary.From(waitRes.Rows);
+        Assert.Equal("Teammate needs you", mixedSummary.PillWords);
+        Assert.Equal("1 needs you", mixedSummary.OverviewValue);
+
         // Unsupported (-32601)
         var old = await TeammateWaitsApi.ListAsync((_, _, _, _) =>
             throw new GatewayException("rpc", "method not found", rpcCode: -32601), "otto");

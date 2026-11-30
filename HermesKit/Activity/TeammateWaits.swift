@@ -31,8 +31,12 @@ nonisolated struct BotDeliveryRow: Sendable, Equatable, Identifiable {
     static let staleAfterSeconds: Double = 24 * 3600
 
     var id: String { deliveryId }
+    var isWaitingOnYou: Bool { state == .waitingOnYou }
+    var isCancelled: Bool { state == .failed && reason == "cancelled" }
+    var isFailed: Bool { state == .failed && !isCancelled }
     var isUnknownOutcome: Bool { state == .failed && reason == "unknown_outcome" }
-    var needsAttention: Bool { state == .waitingOnYou || state == .failed }
+    /// Waiting on your answer/approval or a real failure (user-cancelled runs do not scream attention).
+    var needsAttention: Bool { isWaitingOnYou || isFailed }
     var isActive: Bool { state == .queued || state == .claimed || state == .working }
     /// Only `.working` has an active running turn on the teammate; `.queued` and `.claimed` should not spin the pill.
     var isWorking: Bool { state == .working }
@@ -99,8 +103,15 @@ nonisolated struct BotDeliveryRow: Sendable, Equatable, Identifiable {
                 ? "Waiting on you — answer question"
                 : "Waiting on you — approve or deny"
         case .failed:
+            if isCancelled { return "Cancelled" }
             return isUnknownOutcome ? "Outcome unknown" : "Failed: \(failureReasonText)"
         }
+    }
+
+    static func fallbackDisplayName(for target: String) -> String {
+        let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == "default" { return "Hermes" }
+        return RosterRules.titleCase(trimmed)
     }
 
     static let neverResentNotice = "Items here are never resent automatically. Outcome unknown means the teammate may already have acted — open its chat before asking again."
@@ -131,6 +142,65 @@ nonisolated struct BotDeliveryRow: Sendable, Equatable, Identifiable {
         let hours = minutes / 60
         if hours < 48 { return "\(hours)h" }
         return "\(hours / 24)d"
+    }
+}
+
+/// Truthful summary of visible teammate deliveries for the Activity shelf pill and overview row.
+/// Distinguishes `waiting_on_you` ("Teammate needs you"), real failures ("Teammate failed"),
+/// cancelled runs ("Teammate cancelled"), and active work so failed/cancelled deliveries never
+/// falsely claim a teammate is waiting on your answer.
+nonisolated struct TeammateWaitsSummary: Sendable, Equatable {
+    let total: Int
+    let waitingCount: Int
+    let failedCount: Int
+    let cancelledCount: Int
+    let workingCount: Int
+
+    init(_ rows: [BotDeliveryRow]) {
+        total = rows.count
+        waitingCount = rows.filter(\.isWaitingOnYou).count
+        failedCount = rows.filter(\.isFailed).count
+        cancelledCount = rows.filter(\.isCancelled).count
+        workingCount = rows.filter(\.isWorking).count
+    }
+
+    var needsAttention: Bool { waitingCount > 0 || failedCount > 0 }
+    var isWorking: Bool { workingCount > 0 }
+
+    var pillWords: String {
+        if waitingCount > 0 {
+            return waitingCount == 1 ? "Teammate needs you" : "\(waitingCount) teammates need you"
+        }
+        if failedCount > 0 {
+            return failedCount == 1 ? "Teammate failed" : "\(failedCount) teammates failed"
+        }
+        if cancelledCount == total && total > 0 {
+            return total == 1 ? "Teammate cancelled" : "\(total) teammates cancelled"
+        }
+        return "\(total) \(total == 1 ? "teammate" : "teammates")"
+    }
+
+    var overviewValue: String {
+        if waitingCount > 0 {
+            return waitingCount == 1 ? "1 needs you" : "\(waitingCount) need you"
+        }
+        if failedCount > 0 {
+            return "\(failedCount) failed"
+        }
+        if cancelledCount == total && total > 0 {
+            return "\(total) cancelled"
+        }
+        if workingCount > 0 {
+            return "\(workingCount) working"
+        }
+        return "\(total) waiting"
+    }
+
+    var accessibilityWords: String {
+        if waitingCount > 0 || failedCount > 0 || (cancelledCount == total && total > 0) {
+            return pillWords
+        }
+        return "Waiting on \(total) \(total == 1 ? "teammate" : "teammates")"
     }
 }
 

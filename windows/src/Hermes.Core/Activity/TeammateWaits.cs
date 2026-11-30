@@ -42,8 +42,12 @@ public sealed record BotDeliveryRow(
     /// Receipts untouched for 24 h are treated as stale/abandoned (matching the gateway's 24 h failure window).
     public const double StaleAfterSeconds = 24 * 3600;
 
+    public bool IsWaitingOnYou => State == BotDeliveryState.WaitingOnYou;
+    public bool IsCancelled => State == BotDeliveryState.Failed && Reason == "cancelled";
+    public bool IsFailed => State == BotDeliveryState.Failed && !IsCancelled;
     public bool IsUnknownOutcome => State == BotDeliveryState.Failed && Reason == "unknown_outcome";
-    public bool NeedsAttention => State is BotDeliveryState.WaitingOnYou or BotDeliveryState.Failed;
+    /// Waiting on your answer/approval or a real failure (cancelled runs do not scream attention).
+    public bool NeedsAttention => IsWaitingOnYou || IsFailed;
     public bool IsActive => State is BotDeliveryState.Queued or BotDeliveryState.Claimed or BotDeliveryState.Working;
     /// Only Working has an active running turn on the teammate; Queued/Claimed should not spin an activity indicator.
     public bool IsWorking => State == BotDeliveryState.Working;
@@ -69,7 +73,7 @@ public sealed record BotDeliveryRow(
         BotDeliveryState.WaitingOnYou => WaitingOn == "clarify"
             ? "Waiting on you — answer question"
             : "Waiting on you — approve or deny",
-        BotDeliveryState.Failed => IsUnknownOutcome ? "Outcome unknown" : $"Failed: {FailureReasonText}",
+        BotDeliveryState.Failed => IsCancelled ? "Cancelled" : IsUnknownOutcome ? "Outcome unknown" : $"Failed: {FailureReasonText}",
         _ => "",
     };
 
@@ -135,6 +139,46 @@ public sealed record BotDeliveryRow(
         var current = now ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         return [.. rows.Where(r => !r.IsStale(current) && (!dismissedByState.TryGetValue(r.DeliveryId, out var dismissedState) || dismissedState != r.State))];
     }
+}
+
+public sealed record TeammateWaitsSummary(
+    int Total,
+    int WaitingCount,
+    int FailedCount,
+    int CancelledCount,
+    int WorkingCount)
+{
+    public static TeammateWaitsSummary From(IEnumerable<BotDeliveryRow> rows)
+    {
+        var list = rows as IReadOnlyList<BotDeliveryRow> ?? rows.ToList();
+        return new TeammateWaitsSummary(
+            Total: list.Count,
+            WaitingCount: list.Count(r => r.IsWaitingOnYou),
+            FailedCount: list.Count(r => r.IsFailed),
+            CancelledCount: list.Count(r => r.IsCancelled),
+            WorkingCount: list.Count(r => r.IsWorking));
+    }
+
+    public bool NeedsAttention => WaitingCount > 0 || FailedCount > 0;
+    public bool IsWorking => WorkingCount > 0;
+
+    public string PillWords =>
+        WaitingCount > 0 ? (WaitingCount == 1 ? "Teammate needs you" : $"{WaitingCount} teammates need you")
+        : FailedCount > 0 ? (FailedCount == 1 ? "Teammate failed" : $"{FailedCount} teammates failed")
+        : CancelledCount == Total && Total > 0 ? (Total == 1 ? "Teammate cancelled" : $"{Total} teammates cancelled")
+        : $"{Total} {(Total == 1 ? "teammate" : "teammates")}";
+
+    public string OverviewValue =>
+        WaitingCount > 0 ? (WaitingCount == 1 ? "1 needs you" : $"{WaitingCount} need you")
+        : FailedCount > 0 ? $"{FailedCount} failed"
+        : CancelledCount == Total && Total > 0 ? $"{Total} cancelled"
+        : WorkingCount > 0 ? $"{WorkingCount} working"
+        : $"{Total} waiting";
+
+    public string AccessibilityWords =>
+        WaitingCount > 0 || FailedCount > 0 || (CancelledCount == Total && Total > 0)
+            ? PillWords
+            : $"Waiting on {Total} {(Total == 1 ? "teammate" : "teammates")}";
 }
 
 public sealed record TeammateWaitsResult(IReadOnlyList<BotDeliveryRow> Rows, bool Unsupported = false);

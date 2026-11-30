@@ -81,16 +81,17 @@ import UIKit
     static let backgroundPollSeconds: Double = 5
     /// [v0.23.3] Unsettled `message_agent` deliveries from this bot (`bot_delivery.list`, Bot Chat only).
     private(set) var teammateWaits: [BotDeliveryRow] = []
+    private var lastVisibleTeammates: [BotDeliveryRow] = []
     private var teammatesUnsupported = false
+    private var teammatesAwaitingReady = false
     private var teammatesPoll: Task<Void, Never>?
     private lazy var teammatesBody: TeammateWaitsBody = {
         let body = TeammateWaitsBody()
-        body.onOpen = { target in
-            if let root = MainTabController.current { KeyCommands.openBotChat(target, root: root) }
+        body.onOpen = { [weak self] target in
+            self?.openTeammate(target)
         }
         body.onDismiss = { [weak self] id, state in
-            TeammateWaitsStore.shared.dismiss(id, state: state)
-            self?.updateShelf(animated: true)
+            self?.dismissTeammate(id, state: state)
         }
         return body
     }()
@@ -204,11 +205,16 @@ import UIKit
                 self.openPieces.removeAll()
             } else {
                 self.shelf.expanded.toggle()
-                if self.shelf.expanded, let urgent = self.shelf.summary.singleAttentionKind {
-                    if urgent == .goal { self.openPieces = [.goal] }
-                    if urgent == .subagents {
-                        self.openPieces = [.subagents]
-                        self.selectedSubagent = self.unreadHelperFailures.values.sorted { $0.id < $1.id }.first?.id
+                if self.shelf.expanded {
+                    if let urgent = self.shelf.summary.singleAttentionKind {
+                        if urgent == .goal { self.openPieces = [.goal] }
+                        if urgent == .teammates { self.openPieces = [.teammates] }
+                        if urgent == .subagents {
+                            self.openPieces = [.subagents]
+                            self.selectedSubagent = self.unreadHelperFailures.values.sorted { $0.id < $1.id }.first?.id
+                        }
+                    } else if self.shelf.visiblePieces.map(\.kind) == [.teammates] {
+                        self.openPieces = [.teammates]
                     }
                 }
             }
@@ -266,7 +272,14 @@ import UIKit
         reportVisibility(force: true)
         if on { updateShelf(animated: false) } else { ActivityClock.shared.unsubscribe(self) }
         if on { pollBackground() } else { backgroundPoll?.cancel(); backgroundPoll = nil }   // [background]
-        if on { pollTeammates() } else { teammatesPollToken = nil; teammatesPoll?.cancel(); teammatesPoll = nil }
+        if on {
+            pollTeammates(immediate: true)
+        } else {
+            teammatesAwaitingReady = false
+            teammatesPollToken = nil
+            teammatesPoll?.cancel()
+            teammatesPoll = nil
+        }
         #if DEBUG
         if on { motionProbe?.start() } else { motionProbe?.stop() }
         #endif
@@ -300,18 +313,96 @@ import UIKit
         updateShelf(animated: true)
         refreshStepsSheet()
         pollBackground()            // [background] a turn that starts may start a command; one that ends may leave one
-        pollTeammates()
+        let readyNow = (chat?.session as? LiveChatSession)?.connection == .ready
+        pollTeammates(immediate: readyNow && teammatesAwaitingReady)
     }
 
     // MARK: Waiting on teammates [v0.23.3]
 
     private var teammatesPollToken: UUID?
 
+    private func dismissTeammate(_ id: String, state: BotDeliveryState) {
+        TeammateWaitsStore.shared.dismiss(id, state: state)
+        collapseShelfIfTeammatesCleared()
+        updateShelf(animated: true)
+    }
+
+    private func dismissAllTeammates(_ rows: [BotDeliveryRow]) {
+        TeammateWaitsStore.shared.dismissAll(rows)
+        collapseShelfIfTeammatesCleared()
+        updateShelf(animated: true)
+    }
+
+    private func collapseShelfIfTeammatesCleared() {
+        let remaining = TeammateWaitsStore.shared.visible(teammateWaits, now: Date().timeIntervalSince1970)
+        guard remaining.isEmpty else { return }
+        openPieces.remove(.teammates)
+        if shelf.visiblePieces.allSatisfy({ $0.kind == .teammates }) {
+            shelf.expanded = false
+        }
+    }
+
+    /// Jumps to a teammate's Bot Chat from the Waiting on teammates card without forcing the keyboard open over
+    /// a pending approval or clarify prompt, and without stacking duplicate chats on single-pane navigation.
+    private func openTeammate(_ target: String) {
+        let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        openPieces.removeAll()
+        shelf.expanded = false
+        updateShelf(animated: true)
+
+        guard let root = chat?.view.window.flatMap(AppRoot.tabs) ?? MainTabController.current else { return }
+        let bots = root.services.bots
+        let resolved = bots.first(where: { $0.id == trimmed })?.id
+            ?? bots.first(where: { $0.id.caseInsensitiveCompare(trimmed) == .orderedSame })?.id
+            ?? trimmed
+
+        if let live = chat?.session as? LiveChatSession, live.isBotChat,
+           (live.profile.isEmpty ? "default" : live.profile) == resolved {
+            return
+        }
+
+        if let botsTab = root.controller(for: .bots) {
+            if root.selectedViewController !== botsTab {
+                #if targetEnvironment(macCatalyst)
+                if let split = root.split {
+                    split.switchPlace(to: botsTab) { root.pick(botsTab) }
+                } else {
+                    root.pick(botsTab)
+                }
+                #else
+                root.pick(botsTab)
+                #endif
+            }
+        } else {
+            root.select(.bots)
+        }
+
+        if root.split?.isDouble != true,
+           let stack = root.listStack(.bots),
+           let existing = stack.viewControllers.reversed().first(where: {
+               guard let vc = $0 as? ChatViewController,
+                     let live = vc.session as? LiveChatSession, live.isBotChat else { return false }
+               return (live.profile.isEmpty ? "default" : live.profile) == resolved
+           }) {
+            stack.popToViewController(existing, animated: true)
+            return
+        }
+        root.botsViewController.open(resolved)
+    }
+
     /// Polls `bot_delivery.list` every 5 s while a Bot Chat is visible; stops permanently for this screen if the gateway
-    /// responds `-32601` (older Hermes).
-    private func pollTeammates() {
-        guard attached, !teammatesUnsupported, teammatesPoll == nil,
-              let live = chat?.session as? LiveChatSession, live.menus.isBotChat else { return }
+    /// responds `-32601` (older Hermes). When `immediate` is true (e.g. returning from a teammate's chat or finishing
+    /// reconnect), restarts a sleeping poll so changes clear right away instead of waiting up to 5 s.
+    private func pollTeammates(immediate: Bool = false) {
+        guard attached, !teammatesUnsupported,
+              let live = chat?.session as? LiveChatSession, live.isBotChat else { return }
+        if teammatesPoll != nil {
+            guard immediate else { return }
+            teammatesPollToken = nil
+            teammatesPoll?.cancel()
+            teammatesPoll = nil
+        }
         let profile = live.profile.isEmpty ? "default" : live.profile
         let token = UUID()
         teammatesPollToken = token
@@ -323,7 +414,11 @@ import UIKit
                 guard !Task.isCancelled, let live,
                       let attached = self?.attached, attached,
                       self?.teammatesPollToken == token else { break }
-                guard live.connection == .ready else { continue }
+                guard live.connection == .ready else {
+                    self?.teammatesAwaitingReady = true
+                    continue
+                }
+                self?.teammatesAwaitingReady = false
                 do {
                     let result = try await TeammateWaitsAPI.list(client: live.client, profile: profile)
                     guard !Task.isCancelled, let self, self.teammatesPollToken == token else { break }
@@ -332,14 +427,17 @@ import UIKit
                         self.teammatesUnsupported = true
                         if !self.teammateWaits.isEmpty {
                             self.teammateWaits = []
+                            self.lastVisibleTeammates = []
                             self.updateShelf(animated: true)
                         }
                         self.teammatesPoll = nil
                         self.teammatesPollToken = nil
                         return
                     case .rows(let rows):
-                        if rows != self.teammateWaits {
+                        let visible = TeammateWaitsStore.shared.visible(rows, now: Date().timeIntervalSince1970)
+                        if rows != self.teammateWaits || visible != self.lastVisibleTeammates {
                             self.teammateWaits = rows
+                            self.lastVisibleTeammates = visible
                             self.updateShelf(animated: true)
                         }
                     }
@@ -1011,6 +1109,8 @@ import UIKit
         let previousShown = idle && a.liveTodos == nil && !a.retainedTodos.isEmpty
             && !Self.hiddenPieces.contains(hideKey(a.retainedTodos))
         let visibleTeammates = TeammateWaitsStore.shared.visible(teammateWaits, now: now)
+        lastVisibleTeammates = visibleTeammates
+        let teammateSummary = TeammateWaitsSummary(visibleTeammates)
         var present: Set<ShelfPieceKind> = []
         if goal != nil { present.insert(.goal) }
         if a.liveTodos != nil { present.insert(.tasks) }
@@ -1095,12 +1195,9 @@ import UIKit
         }
         if !visibleTeammates.isEmpty {                          // [v0.23.3]
             let piece = pieceView(.teammates)
-            let attention = visibleTeammates.filter(\.needsAttention).count
-            let working = visibleTeammates.contains(where: \.isWorking)
-            let value = attention > 0 ? (attention == 1 ? "1 needs you" : "\(attention) need you") : "\(visibleTeammates.count) waiting"
-            piece.header.set(words: "Waiting on teammates", value: value,
-                             spoken: "Waiting on \(visibleTeammates.count) \(visibleTeammates.count == 1 ? "teammate" : "teammates")",
-                             spinner: working ? ChatPalette.label2 : nil)
+            piece.header.set(words: "Waiting on teammates", value: teammateSummary.overviewValue,
+                             spoken: teammateSummary.accessibilityWords,
+                             spinner: teammateSummary.isWorking ? ChatPalette.label2 : nil)
             piece.header.showsMore = true
             piece.header.more.accessibilityLabel = "Teammates Actions"
             let currentWaits = visibleTeammates
@@ -1108,13 +1205,14 @@ import UIKit
                 UIAction(title: currentWaits.count == 1 ? "Dismiss" : "Dismiss All",
                          image: UIImage(systemName: "eye.slash")) { [weak self] _ in
                     Haptics.play(.selection)
-                    TeammateWaitsStore.shared.dismissAll(currentWaits)
-                    self?.updateShelf(animated: true)
+                    self?.dismissAllTeammates(currentWaits)
                 },
             ])
             let bots = M2Wiring.model?.bots ?? []
             teammatesBody.update(visibleTeammates, displayName: { target in
-                bots.first(where: { $0.id == target })?.name ?? RosterRules.titleCase(target)
+                bots.first(where: { $0.id == target })?.name
+                    ?? bots.first(where: { $0.id.caseInsensitiveCompare(target) == .orderedSame })?.name
+                    ?? BotDeliveryRow.fallbackDisplayName(for: target)
             }, now: now)
         }
         if present.contains(.previousTasks) {
@@ -1162,13 +1260,10 @@ import UIKit
                 words = "\(backgroundTasks.count) background"
                 accessibilityWords = words
             case .teammates:
-                let attentionCount = visibleTeammates.filter(\.needsAttention).count
-                attention = attentionCount > 0
-                running = visibleTeammates.contains(where: \.isWorking)
-                words = attentionCount > 0
-                    ? (attentionCount == 1 ? "Teammate needs you" : "\(attentionCount) teammates need you")
-                    : "\(visibleTeammates.count) \(visibleTeammates.count == 1 ? "teammate" : "teammates")"
-                accessibilityWords = "Waiting on \(visibleTeammates.count) \(visibleTeammates.count == 1 ? "teammate" : "teammates")"
+                attention = teammateSummary.needsAttention
+                running = teammateSummary.isWorking
+                words = teammateSummary.pillWords
+                accessibilityWords = teammateSummary.accessibilityWords
             case .subagents:
                 words = live.isEmpty ? "Helpers finished" : "\(live.count) \(live.count == 1 ? "helper" : "helpers")"
                 historical = live.isEmpty
