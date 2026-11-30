@@ -966,7 +966,7 @@ nonisolated enum TextLayout {
     static func maxBubbleWidth(mine: Bool, width: CGFloat, style: ChatStyle) -> CGFloat {
         let column = width - 2 * ChatMetrics.sideInset
         if !mine {
-            if HQShape.plainReplies || style.isAccessibilitySize { return replyWidth(width) }
+            if HQShape.plainReplies || ThemeTable.desktopLook || style.isAccessibilitySize { return replyWidth(width) }
             return min(floor(column * ChatMetrics.replyMaxFraction), ChatMetrics.replyMaxWidth)
         }
         return style.isAccessibilitySize ? column * 0.9 : min(column * ChatMetrics.userMaxFraction, ChatMetrics.userMaxWidth)

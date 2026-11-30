@@ -124,8 +124,9 @@ nonisolated enum ChatMetrics {
     /// [mac] A reply stops at the old readable column's text width while the column itself is Grok Bot's 960 pt.
     static let replyMaxWidth: CGFloat = DeviceWord.isMac ? 728 : .greatestFiniteMagnitude
     static let userMaxFraction: CGFloat = 0.8
-    /// Bubbled replies stop at 88% of the column (~60 pt trailing margin / ~81% of screen width on iPhone), leaving
-    /// conversational breathing room on the opposite edge while plain replies and wide tables still use the full column.
+    /// Bubbled replies in the iOS look stop at 88% of the column (~60 pt trailing margin / ~81% of screen width on
+    /// iPhone), leaving conversational breathing room on the opposite edge while Hermes Look, plain replies, and wide
+    /// tables keep the full column.
     static let replyMaxFraction: CGFloat = 0.88
     static let runGap: CGFloat = 2
     static let turnGap: CGFloat = 6

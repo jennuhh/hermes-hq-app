@@ -783,8 +783,9 @@ final class MacSidebar: UIView {
                 self.cancelPendingRowTaps()
                 // [preview-tab] Clicking the already-active Sessions/Bots rail icon while at its root toggles the
                 // middle list column (so you can unfold the list on demand while In-App Browser is open, or tuck it away).
+                // Skip this toggle when Settings is currently covering `macCanvas` so clicking the place exits Settings.
                 if tabs.selectedViewController === controller,
-                   let split = tabs.split, split.canToggleList,
+                   let split = tabs.split, !split.isShowingMacSettings, split.canToggleList,
                    ((controller as? UINavigationController)?.viewControllers.count ?? 1) <= 1 {
                     split.toggleList()
                     MacSelection.focus(on: .sidebar)
@@ -1270,6 +1271,8 @@ final class MacSidebar: UIView {
         guard let tabs, let bots = tabs.controller(for: .bots) else { return }
         if tabs.selectedViewController !== bots {
             if let split = tabs.split { split.switchPlace(to: bots) { tabs.pick(bots) } } else { tabs.pick(bots) }
+        } else if let split = tabs.split, split.isShowingMacSettings {
+            split.closeMacSettings(animated: false)
         }
         MacSelection.focus(on: .sidebar)
         setOpenHead(key)
@@ -1301,7 +1304,7 @@ final class MacSidebar: UIView {
     }
 
     private func markHeads() {
-        let onBots = tabs?.shownTab == .bots
+        let onBots = tabs?.shownTab == .bots && tabs?.split?.isShowingMacSettings != true
         let chatMarked = onBots && openHead.flatMap { chatRows[$0] } != nil
         // [mac-session-tabs] When browsing a bot's session without a dedicated child row under it in the sidebar, keep
         // the parent bot highlighted so the workspace context stays clear across tab switches.
@@ -1834,13 +1837,15 @@ final class MacSidebar: UIView {
         rows.forEach { $0.cancelPendingTap() }
     }
 
-    /// The selected tab changed (a click here, ⌘1…⌘5, a link that opened a chat).
+    /// The selected tab changed (a click here, ⌘1…⌘5, a link that opened a chat, or opening/closing Settings).
     func selectionChanged() {
         cancelPendingRowTaps()
         guard let tabs else { return }
-        let shown = tabs.selectedViewController
+        let inSettings = tabs.split?.isShowingMacSettings == true
+        let shown = inSettings ? nil : tabs.selectedViewController
         for row in rows { row.isMarked = row.controller != nil && row.controller === shown }
         foldedTools?.isMarked = shown.map { isTool($0) } ?? false   // [mac-layout]
+        updateSettingsButtonHighlight(active: inSettings)
         // [bots-rail] a head is marked only while Bots is on show. [pinned-only] And the chat on show keeps its bot
         // listed only while Bots is: the bots again (which marks them).
         if Self.pinnedOnly, showsBots { botsChanged() } else { markHeads() }
@@ -1854,12 +1859,22 @@ final class MacSidebar: UIView {
         }
     }
 
+    private func updateSettingsButtonHighlight(active: Bool) {
+        let iconInk = HQPalette.label.withAlphaComponent(traitCollection.userInterfaceStyle == .dark ? 0.68 : 0.62)
+        settingsButton.layer.cornerCurve = .continuous
+        settingsButton.layer.cornerRadius = Self.isCollapsed ? MacBotsRail.tileRadius : 8
+        settingsButton.backgroundColor = active ? (Self.isCollapsed ? MacBotsRail.tileFill : MacSelection.sidebarSelected) : .clear
+        settingsButton.tintColor = active ? HQPalette.label : iconInk
+        settingsButton.accessibilityTraits = active ? [.button, .selected] : .button
+    }
+
     /// [mac] Stress test 2026-10-28 #54: the open tab's mark is the accent while the sidebar has the focus.
     func focusChanged() {
         rows.forEach { $0.recolor() }
         foldedTools?.recolor()
         heads.values.forEach { $0.recolor() }   // [bots-rail]
         chatRows.values.forEach { $0.recolor() }   // [chats-under]
+        updateSettingsButtonHighlight(active: tabs?.split?.isShowingMacSettings == true)
     }
 
     /// [Mac AAA 2026-11-16] The rows and buttons alone, in order: as a tab bar every view under the sidebar was a "tab",

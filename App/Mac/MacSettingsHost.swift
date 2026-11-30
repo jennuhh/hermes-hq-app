@@ -304,8 +304,94 @@ final class MacSettingsState {
     }
 }
 
-/// Coordinates in-window Mac Settings inside `RootSplitController`: owns the Settings sidebar view controller
-/// (mounted in the frosted leading strip) and the Settings `UINavigationController` (mounted in `macCanvas`).
+/// Two-pane in-canvas container for Mac Settings: mounts the grouped Settings nav on the leading side and
+/// the active Settings detail stack on the trailing side, separated by the same 1 px vertical hairline as
+/// Bots and Sessions inside `macCanvas`, leaving the far-left `MacSidebar` completely untouched.
+@MainActor
+final class MacSettingsSplitViewController: UIViewController {
+    let sidebarNav: MacSettingsNavigationController
+    let paneStack: MacSettingsNavigationController
+    private let divider = UIView()
+    private var themeToken: NSObjectProtocol?
+
+    init(sidebarNav: MacSettingsNavigationController, paneStack: MacSettingsNavigationController) {
+        self.sidebarNav = sidebarNav
+        self.paneStack = paneStack
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    isolated deinit {
+        if let themeToken { NotificationCenter.default.removeObserver(themeToken) }
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.accessibilityIdentifier = "mac-settings.split"
+
+        addChild(sidebarNav)
+        sidebarNav.view.autoresizingMask = []
+        view.addSubview(sidebarNav.view)
+        sidebarNav.didMove(toParent: self)
+
+        addChild(paneStack)
+        paneStack.view.autoresizingMask = []
+        view.addSubview(paneStack.view)
+        paneStack.didMove(toParent: self)
+
+        divider.autoresizingMask = []
+        divider.isUserInteractionEnabled = false
+        view.addSubview(divider)
+
+        themeToken = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.restyleDivider()
+                self?.viewIfLoaded?.setNeedsLayout()
+            }
+        }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitDisplayScale.self]) { (vc: MacSettingsSplitViewController, _) in
+            vc.restyleDivider()
+            vc.view.setNeedsLayout()
+        }
+        restyleDivider()
+    }
+
+    private func restyleDivider() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        divider.backgroundColor = dark ? UIColor(white: 1, alpha: 0.07) : UIColor(white: 0, alpha: 0.06)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let bounds = view.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let pixel = HQShape.pixel(traitCollection.displayScale)
+        let preferred = (312 * MacSidebar.chrome).rounded()
+        let maxShare: CGFloat = bounds.width < 600 ? 0.42 : 0.34
+        let minWidth: CGFloat = bounds.width < 520 ? 180 : 228
+        let sidebarWidth = min(preferred, max(minWidth, (bounds.width * maxShare).rounded()))
+        let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let (menuRect, rest) = bounds.divided(atDistance: min(sidebarWidth, bounds.width), from: rtl ? .maxXEdge : .minXEdge)
+        let dividerRect = CGRect(x: rtl ? menuRect.minX - pixel : menuRect.maxX, y: 0, width: pixel, height: bounds.height)
+        var detailRect = rest
+        if rtl {
+            detailRect.size.width = max(0, detailRect.size.width - pixel)
+        } else {
+            detailRect.origin.x += pixel
+            detailRect.size.width = max(0, detailRect.size.width - pixel)
+        }
+        if sidebarNav.view.frame != menuRect { sidebarNav.view.frame = menuRect }
+        if divider.frame != dividerRect { divider.frame = dividerRect }
+        if paneStack.view.frame != detailRect { paneStack.view.frame = detailRect }
+    }
+}
+
+/// Coordinates in-window Mac Settings inside `RootSplitController`: owns the two-pane `containerController`
+/// (grouped Settings nav + detail `UINavigationController`) mounted inside `macCanvas`, leaving the far-left
+/// `MacSidebar`, `MacWorkspaceBar`, and hidden chat panes underneath completely untouched.
 @MainActor
 final class MacSettingsController {
     let model: SettingsRootModel
@@ -313,7 +399,9 @@ final class MacSettingsController {
     let actions: SettingsFileActions
     let state = MacSettingsState()
     let paneStack = MacSettingsNavigationController()
+    let sidebarNav: MacSettingsNavigationController
     let sidebarController: UIViewController
+    let containerController: MacSettingsSplitViewController
     var onClose: (() -> Void)?
 
     private var timer: Timer?
@@ -347,17 +435,26 @@ final class MacSettingsController {
             state: state,
             router: router,
             onSelect: { selectHandler?($0) },
-            onOpenResult: { resultHandler?($0) },
-            onClose: { closeHandler?() }
+            onOpenResult: { resultHandler?($0) }
         )
         let host = UIHostingController(rootView: HQScaledRoot(sidebarView))
-        // Opt out of RootSplitController's canvas top safe-area inset so `‹ Settings` aligns dead-center on the
-        // traffic-light row (`y = 0...46`) level with the workspace tab bar, not pushed a row below it.
-        host.safeAreaRegions = []
+        host.title = "Settings"
+        host.navigationItem.largeTitleDisplayMode = .never
+        let closeItem = UIBarButtonItem(
+            image: UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)),
+            primaryAction: UIAction { _ in closeHandler?() }
+        )
+        closeItem.accessibilityIdentifier = "mac-settings.back"
+        closeItem.accessibilityLabel = "Close Settings"
+        host.navigationItem.rightBarButtonItem = closeItem
         host.view.isOpaque = false
         host.view.backgroundColor = .clear
         host.view.accessibilityIdentifier = "mac-settings.sidebar"
         self.sidebarController = host
+
+        let nav = MacSettingsNavigationController(rootViewController: host)
+        self.sidebarNav = nav
+        self.containerController = MacSettingsSplitViewController(sidebarNav: nav, paneStack: paneStack)
 
         router.navigation = paneStack
         router.jump = { [weak self] category in
@@ -393,11 +490,12 @@ final class MacSettingsController {
         refreshMoreRows()
     }
 
-    /// Mounts the starting Settings page once `paneStack` is already inside `macCanvas` at its final bounds so
-    /// `MacPlaceTitle`, `MacWindow.pageBar`, safe-area insets, and SwiftUI's `List` settle cleanly on frame 0.
+    /// Mounts the starting Settings page once `containerController` is already inside `macCanvas` at its final
+    /// bounds so `MacPlaceTitle`, `MacWindow.pageBar`, safe-area insets, and SwiftUI's `List` settle on frame 0.
     func mountInitialPage() {
         guard !didMountInitialPage else { return }
         didMountInitialPage = true
+        MacWindow.pageBar(sidebarController)
         let startSection = pendingInitialSection ?? initialAvailableSection()
         let override = pendingRootOverride
         pendingInitialSection = nil
@@ -754,17 +852,17 @@ final class MacSettingsController {
 
 // MARK: - Sidebar View
 
-/// Frosted in-window Settings sidebar (replaces `MacSidebar` while Settings is open).
+/// In-canvas Settings navigation menu (mounted as the leading column inside `macCanvas` beside the active
+/// Settings page, leaving the far-left `MacSidebar` completely untouched).
 /// Matches Hermes HQ's exact visual identity in both **Hermes Look** (monochrome outline symbols) and
-/// **Native Look** (colored rounded icon tiles matching iOS), with Synara's clean header, capsule search,
-/// in-sidebar live filtering, and 1-click grouped navigation.
+/// **Native Look** (colored rounded icon tiles matching iOS), with capsule search, in-menu live filtering,
+/// and 1-click grouped navigation.
 private struct MacSettingsSidebarView: View {
     @Bindable var model: SettingsRootModel
     @Bindable var state: MacSettingsState
     let router: SettingsRouter
     let onSelect: (MacSettingsSection) -> Void
     let onOpenResult: (SettingsSearchEntry.Target) -> Void
-    let onClose: () -> Void
 
     @FocusState private var searching: Bool
     @Environment(\.colorScheme) private var scheme
@@ -777,10 +875,9 @@ private struct MacSettingsSidebarView: View {
     var body: some View {
         let _ = Theme.touch()
         VStack(spacing: 0) {
-            headerBar
             searchField
                 .padding(.horizontal, MacSidebar.inset)
-                .padding(.top, 6)
+                .padding(.top, 4)
                 .padding(.bottom, 10)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
@@ -798,14 +895,6 @@ private struct MacSettingsSidebarView: View {
             .scrollIndicators(.hidden)
         }
         .background(Color.clear)
-    }
-
-    // MARK: Top Header (aligned dynamically with macOS traffic lights + MacWorkspaceBar)
-
-    private var headerBar: some View {
-        MacSettingsHeaderBar(onClose: onClose)
-            .frame(height: MacGlassShell.topBarHeight)
-            .ignoresSafeArea(.container, edges: .top)
     }
 
     // MARK: Capsule Search
@@ -1110,153 +1199,6 @@ private struct MacSettingsSidebarView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("settings.result.\(result.id)")
             }
-        }
-    }
-}
-
-/// Native UIKit header bar for the in-window Settings sidebar: aligns `‹ Settings` dynamically to the exact
-/// traffic-light midpoint & trailing edge (`MacGlassShell.trafficLightsMetrics`), collapses the leading clearance
-/// automatically in full-screen, and supports window dragging across the empty chrome strip.
-private struct MacSettingsHeaderBar: UIViewRepresentable {
-    let onClose: () -> Void
-
-    func makeUIView(context: Context) -> HeaderView { HeaderView(onClose: onClose) }
-    func updateUIView(_ uiView: HeaderView, context: Context) {
-        uiView.onClose = onClose
-        uiView.recolor()
-    }
-
-    @MainActor
-    final class HeaderView: UIView, UIGestureRecognizerDelegate {
-        var onClose: () -> Void
-        private let backButton = UIButton(type: .system)
-        private var attachToken: NSObjectProtocol?
-        private var themeToken: NSObjectProtocol?
-        private var trafficMaxX: CGFloat = 96
-        private var centerYOffset: CGFloat = 0
-        private var lastAlignedWindowBounds: CGRect = .zero
-        private var lastAlignedFullScreen: Bool?
-
-        init(onClose: @escaping () -> Void) {
-            self.onClose = onClose
-            super.init(frame: .zero)
-            backgroundColor = .clear
-            isOpaque = false
-
-            var config = UIButton.Configuration.plain()
-            config.imagePadding = 6
-            config.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 10)
-            backButton.configuration = config
-            backButton.titleLabel?.adjustsFontSizeToFitWidth = true
-            backButton.titleLabel?.minimumScaleFactor = 0.85
-            backButton.isPointerInteractionEnabled = true
-            backButton.accessibilityIdentifier = "mac-settings.back"
-            backButton.accessibilityLabel = "Settings"
-            backButton.toolTip = "Back to Chat (⌘, or Esc)"
-            MacTitleBarClick.markInteractive(backButton)
-            MacHover.button(backButton)
-            backButton.addAction(UIAction { [weak self] _ in self?.onClose() }, for: .touchUpInside)
-            addSubview(backButton)
-
-            let drag = UIPanGestureRecognizer(target: self, action: #selector(dragged(_:)))
-            drag.delegate = self
-            addGestureRecognizer(drag)
-
-            attachToken = NotificationCenter.default.addObserver(forName: MacGlassShell.didAttachWindow, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.lastAlignedWindowBounds = .zero
-                    self?.lastAlignedFullScreen = nil
-                    self?.alignToTrafficLights()
-                }
-            }
-            themeToken = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.recolor() }
-            }
-            registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: HeaderView, _) in
-                view.recolor()
-            }
-            recolor()
-        }
-
-        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-        isolated deinit {
-            if let attachToken { NotificationCenter.default.removeObserver(attachToken) }
-            if let themeToken { NotificationCenter.default.removeObserver(themeToken) }
-        }
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            lastAlignedWindowBounds = .zero
-            lastAlignedFullScreen = nil
-            alignToTrafficLights()
-        }
-
-        private func alignToTrafficLights() {
-            guard let window, bounds.height > 0 else { return }
-            let fullScreen = window.windowScene?.isFullScreen ?? false
-            if lastAlignedWindowBounds == window.bounds && lastAlignedFullScreen == fullScreen { return }
-            if fullScreen {
-                lastAlignedWindowBounds = window.bounds
-                lastAlignedFullScreen = true
-                trafficMaxX = 0
-                centerYOffset = 0
-                setNeedsLayout()
-                return
-            }
-            guard MacGlassShell.nsWindow(for: window) != nil else { return }
-            lastAlignedWindowBounds = window.bounds
-            lastAlignedFullScreen = false
-            let metrics = MacGlassShell.trafficLightsMetrics(in: window)
-            let localMid = convert(CGPoint(x: 0, y: metrics.midY), from: window).y
-            let targetY = localMid - MacGlassShell.topBarHeight / 2
-            let nextOffset = abs(targetY) < 12 ? targetY : 0
-            let nextMaxX = metrics.maxX
-            if abs(nextOffset - centerYOffset) > 0.25 || abs(nextMaxX - trafficMaxX) > 0.5 {
-                centerYOffset = nextOffset
-                trafficMaxX = nextMaxX
-                setNeedsLayout()
-            }
-        }
-
-        func recolor() {
-            var config = backButton.configuration ?? .plain()
-            let symbolConfig = UIImage.SymbolConfiguration(pointSize: (15 * MacSidebar.chrome).rounded(), weight: .semibold)
-            config.image = UIImage(systemName: "chevron.left", withConfiguration: symbolConfig)
-            config.baseForegroundColor = HQPalette.label
-            var title = AttributedString("Settings")
-            title.uiKit.font = MacSidebar.font(MacSidebar.placeSize, weight: .semibold)
-            title.uiKit.foregroundColor = HQPalette.label
-            config.attributedTitle = title
-            backButton.configuration = config
-            backButton.tintColor = HQPalette.label
-            setNeedsLayout()
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            if window != nil, bounds.height > 0 { alignToTrafficLights() }
-            let fullScreen = window?.windowScene?.isFullScreen ?? false
-            let leading: CGFloat = fullScreen ? MacSidebar.inset : max(trafficMaxX + 14, 108)
-            let availableWidth = max(40, bounds.width - leading - MacSidebar.inset)
-            let size = backButton.sizeThatFits(CGSize(width: availableWidth, height: bounds.height))
-            let width = min(size.width, availableWidth)
-            let height = min(size.height, bounds.height - 4)
-            let midY = max(height / 2, min(bounds.height - height / 2, bounds.height / 2 + centerYOffset))
-            backButton.frame = CGRect(x: leading, y: (midY - height / 2).rounded(), width: width, height: height)
-        }
-
-        @objc private func dragged(_ pan: UIPanGestureRecognizer) {
-            if pan.state == .began { MacGlassShell.beginWindowDrag(for: window) }
-        }
-
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            var v = touch.view
-            while let current = v, current !== self {
-                if current is UIControl { return false }
-                v = current.superview
-            }
-            return true
         }
     }
 }

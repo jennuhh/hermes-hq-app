@@ -2212,6 +2212,15 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
             #expect(TextLayout.maxBubbleWidth(mine: false, width: width, style: normal) == fullColumn,
                     "plain replies draw straight on the page and keep full column width")
         }
+
+        var hermesBoxed = ThemeState.default
+        hermesBoxed.desktopLook = true
+        hermesBoxed.highContrast = true
+        ThemeTable.$testSet.withValue(ThemeResolver.resolve(hermesBoxed)) {
+            #expect(!HQShape.plainReplies, "High Contrast boxes replies in Hermes Look")
+            #expect(TextLayout.maxBubbleWidth(mine: false, width: width, style: normal) == fullColumn,
+                    "Hermes Look boxed replies span the full column width")
+        }
     }
 }
 
