@@ -49,6 +49,18 @@ struct AboutView: View {
                 Text("Your personal agent, based on Hermes Agent by Nous Research (MIT).")
             } }
             Section {
+                NavRow(title: "What’s New") {
+                    WhatsNewCoordinator.shared.showWhatsNew(from: router.presenter)
+                }
+                .accessibilityIdentifier("about.whats-new")
+                .revealRow("about.whats-new", revealed)
+                if WhatsNewGate.supportsReviewScreen(isMac: DeviceWord.isMac) {
+                    NavRow(title: "Rate Hermes HQ") {
+                        WhatsNewCoordinator.shared.showReview(from: router.presenter)
+                    }
+                    .accessibilityIdentifier("about.rate")
+                    .revealRow("about.rate", revealed)
+                }
                 LinkRow(title: "Support", url: URL(string: "https://gethermeshq.com/support")!)
                 LinkRow(title: "Privacy Policy", url: URL(string: "https://gethermeshq.com/privacy")!)
                 NavRow(title: "Open-Source Licenses") {

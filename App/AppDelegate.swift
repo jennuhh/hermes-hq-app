@@ -168,6 +168,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
     private var onboarding: OnboardingFlow?
     /// [onboarding] "Update Hermes on Your Gateway" is the root: the sign-in is saved, the app not yet shown.
     private var updateShowing = false
+    /// [whats-new] True when the scene connected from a link, notification, quick action, or intent (don't cover it).
+    private var launchedFromExternalSource = false
     private var restoreGeneration = 0
     private var lastWindowSize: CGSize?   // [diagnostics] the window.resize trail mark
     #if DEBUG
@@ -218,10 +220,23 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-HQDemoLists") || arguments.contains("-HQDemoSignIn") {
-            window.rootViewController = arguments.contains("-HQDemoSignIn") ? ListsDemo.makeSignIn() : ListsDemo.makeRoot()
+            let demoRoot = arguments.contains("-HQDemoSignIn") ? ListsDemo.makeSignIn() : ListsDemo.makeRoot()
+            window.rootViewController = demoRoot
+            if let mode = UserDefaults.standard.string(forKey: "HQDebugAppearance") {
+                window.overrideUserInterfaceStyle = Theme.shared.style(for: mode == "dark" ? .dark : .light)
+            }
             window.makeKeyAndVisible()
             ThemeDebugHooks.openThemeOverDemo(window.rootViewController)   // [backdrop] Theme on a tab's stack
             ReplyPeek.demoIfAsked(window)   // [owner 2026-11-18] -HQDebugPeekDemo short|long: a reply peek over the lists
+            if UserDefaults.standard.bool(forKey: "HQDebugWhatsNew") || UserDefaults.standard.bool(forKey: "HQDebugReview") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    if UserDefaults.standard.bool(forKey: "HQDebugReview") {
+                        WhatsNewCoordinator.shared.showReview(from: demoRoot)
+                    } else {
+                        WhatsNewCoordinator.shared.showWhatsNewFlowForDebug(from: demoRoot)
+                    }
+                }
+            }
             #if targetEnvironment(macCatalyst)
             MacShots.startIfAsked(window)              // [mac] -HQDebugMacShots
             MacSettingsWindow.openIfAsked()            // [mac-layout] -HQDebugSettingsWindow
@@ -281,9 +296,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
         MacFileWindow.openIfAsked()                    // [mac-files] -HQDebugOpenFiles
         #endif
         // [restore] A cold launch reopens the last chat, unless a tapped alert or a link launched the app to open another.
-        MainTabController.launchRestorePending = connectionOptions.notificationResponse == nil
-            && connectionOptions.urlContexts.isEmpty && connectionOptions.shortcutItem == nil
-            && !IntentsLaunch.claims(connectionOptions)   // [intents] a shortcut, a quick action or a donated conversation
+        launchedFromExternalSource = connectionOptions.notificationResponse != nil
+            || !connectionOptions.urlContexts.isEmpty || connectionOptions.shortcutItem != nil
+            || IntentsLaunch.claims(connectionOptions)
+        MainTabController.launchRestorePending = !launchedFromExternalSource   // [intents] a shortcut, a quick action or a donated conversation
         restore()
         // [notifications] A hermes:// link that launched the app (a tapped alert arrives through NotificationHub).
         if let url = connectionOptions.urlContexts.first?.url { open(url) }
@@ -544,6 +560,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
     /// [offline] Called by the launch coordinator once the account is active and worth showing.
     func showApp(_ account: GatewayAccount) {
         guard let model else { return }
+        let wasReturningUser = OnboardingGate.signedInBefore
+        let externalLaunch = launchedFromExternalSource || pendingConnect != nil || pendingMarketplace != nil || pendingJobKey != nil
+        launchedFromExternalSource = false
         OnboardingGate.signedInBefore = true            // [onboarding] a later signed-out start opens on the form
         onboarding = nil; updateShowing = false
         model.activate(account)
@@ -582,6 +601,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
         ThemeDebugHooks.applyAfterLaunch(root)         // [desktoplook] -HQDebugOpenTheme
         DesktopLookTourHooks.applyAfterLaunch(root)    // [desktoplook2] -HQDebugTour (screenshot tour)
         #endif
+        WhatsNewCoordinator.shared.appShown(on: root, returningUser: wasReturningUser, externalLaunch: externalLaunch)
     }
 
     func showSignIn(prefill: SignInService.Prefill?) {

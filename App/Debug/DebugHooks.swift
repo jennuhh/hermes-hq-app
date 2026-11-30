@@ -64,6 +64,9 @@
 // - [onboarding] `-HQDebugGuideOut <folder>`  write what the guide's Copy put on the pasteboard (copy.txt), what Send…
 //                                 handed the share sheet (share.txt) and the last link asked to open (open.txt)
 // - [onboarding] `-HQDebugGuideFail copy,share,open`  the named guide actions report failure (their error lines)
+// - [whats-new] `-HQDebugWhatsNew YES`  show the What's New → Review flow on launch (ignoring seen release & cooldown)
+// - [whats-new] `-HQDebugReview YES`    show the Review ("Help us grow") screen directly on launch
+// - [whats-new] `-HQDebugResetWhatsNew YES`  clear seen What's New release and review cooldown state before launch
 
 #if DEBUG
 import PhotosUI
@@ -117,6 +120,7 @@ enum DebugHooks {
         Haptics.installProbeIfAsked()         // [settings] -HQDebugHapticsProbe
         if defaults.bool(forKey: "HQDebugResetPins") { ArtifactPins.debugReset(); ArtifactHidden.debugReset() }   // [pins] no pins, Cards, nothing removed
         if defaults.bool(forKey: "HQDebugResetProviderPrefs") { ProviderPrefsStore.debugReset() }   // [provider-manager]
+        if defaults.bool(forKey: "HQDebugResetWhatsNew") { WhatsNewGate.reset() }   // [whats-new]
         // `-HQDebugResetSwipePeek YES`: the Sessions and Bots swipe peeks play again (`-HQDebugNoSwipePeek YES` skips them).
         if defaults.bool(forKey: "HQDebugResetSwipePeek") {
             defaults.removeObject(forKey: SwipePeek.sessionsKey)
@@ -140,6 +144,7 @@ enum DebugHooks {
         PhoneKeyStore.app.removeAll()           // [phone-calls] every account's samplehost key
         PhoneHistoryStore.app.removeAll()       // [phone-calls] every account's call history
         OnboardingGate.signedInBefore = false   // [onboarding] a clean first run has never signed in
+        WhatsNewGate.reset()                    // [whats-new] a clean first run has no prior seen release or cooldown
         TranscriptCache.shared.purgeAll()
         try? FileManager.default.removeItem(at: AppModel.listsCacheDirectory)
         // [main-e2e] Kept page answers (Capabilities' warm-up, under 30 minutes old, stood in for its read in the next

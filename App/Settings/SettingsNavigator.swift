@@ -54,7 +54,7 @@ enum SettingsNavigator {
         case "vault", "providers", "keys", "billing": return .accounts
         case "sessions", "auxiliary-models", "browser-use-cloud", "phone-calls", "tile-model", "backup-reset": return .gateway
         case "capabilities", "skills", "connectors", "tools", "plugins", ComposioRow.id: return .tools
-        case "about", "diagnostics", "licenses", "about:perf-log", "about:detailed-log", "about:mark": return .about
+        case "about", "diagnostics", "licenses", "about:whats-new", "about:perf-log", "about:detailed-log", "about:mark": return .about
         default: return nil
         }
     }
@@ -166,7 +166,7 @@ enum SettingsNavigator {
         case "background:chats": router.push(BackgroundsSettings.make(opening: .chats))
         case "about": router.push(AboutController(services: services, router: router))
         // [macpass-settings2] About with the row a search result named scrolled to and marked.
-        case "about:perf-log", "about:detailed-log", "about:mark":
+        case "about:whats-new", "about:perf-log", "about:detailed-log", "about:mark":
             router.push(AboutController(services: services, router: router, reveal: "about." + id.dropFirst("about:".count)))
         // [macpass-settings2] Status & Maintenance (the Hermes version, Restart Gateway, Update Hermes), over the
         // Gateway page that links to it, so Back goes there.
