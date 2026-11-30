@@ -483,6 +483,24 @@ struct TranscriptViewFinishTests {
         #expect(table.contentWidth > table.frame.width, "wider still, the grid scrolls sideways in it")
     }
 
+    @Test func aWideTableOnPhoneLetsProseFillTheExpandedBubble() throws {
+        let cells = (1...6).map { "column \($0) with quite a long heading" }
+        let markdown = "Some words before the table, long enough to fill the expanded phone bubble cleanly to its padding edge.\n\n"
+            + "| " + cells.joined(separator: " | ") + " |\n|" + String(repeating: "---|", count: 6) + "\n| "
+            + cells.joined(separator: " | ") + " |"
+        var bubble = BubbleRow(mine: false, text: markdown, markdown: true, partIndex: 0, joinsAbove: false, joinsBelow: false, tail: false,
+                               time: nil, pending: false, streaming: false, speaker: "Ivy", expanded: true)
+        bubble.senderInset = false
+        let row = ChatRow(id: "wp|b0", messageId: "wp", scope: "", fingerprint: 1, kind: .bubble(bubble), gapAbove: 0, variant: 0)
+        let width: CGFloat = 402
+        guard case .bubble(let b) = TextLayout.make(row, width: width, style: style).content else { Issue.record("not a bubble"); return }
+        let padH = TextLayout.sidePad(mine: false)
+        let words = try #require(b.blocks.first { $0.block.isProse })
+        #expect(b.frame.width == TextLayout.tableReplyWidth(width))
+        #expect(words.layoutWidth == TextLayout.replyWidth(width) - 2 * padH)
+        #expect(words.frame.width > TextLayout.maxBubbleWidth(mine: false, width: width, style: style) - 2 * padH)
+    }
+
     @Test func theTableFooterSaysItsSizeAndOpensThePage() throws {
         let table = try #require(MarkdownRenderer.render("Plans:\n\n| Plan | Price |\n|---|---|\n| Starter | $5 |\n| Team | $20 |",
                                                          style: style).blocks.compactMap { block -> MarkdownTable? in

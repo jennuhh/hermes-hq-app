@@ -115,15 +115,18 @@ nonisolated enum ChatMetrics {
     /// 12 pt unless Theme › Bubble Corners says otherwise; joined corners are the same. [desktop-corners] The Desktop
     /// Look's own Corners there (4 pt, the desktop's, unless another was picked).
     static var bubbleRadius: CGFloat { CGFloat(ThemeTable.bubbleCorners) }
-    /// 6 pt padding + the 1 pt (transparent) border, top and bottom. [mac] 9: Grok Bot's 7 on the screen at 77 %.
-    static let bubblePadV: CGFloat = DeviceWord.isMac ? 9 : 7
-    /// 12 pt padding + 1 pt border at the sides. [mac] 16: Grok Bot's 12 on the screen.
-    static let bubblePadH: CGFloat = DeviceWord.isMac ? 16 : 13
+    /// 8 pt padding + the 1 pt (transparent) border, top and bottom. [mac] 11: ~8.5 on the screen at 77 %.
+    static let bubblePadV: CGFloat = DeviceWord.isMac ? 11 : 9
+    /// 14 pt padding + 1 pt border at the sides. [mac] 18: ~14 on the screen at 77 %.
+    static let bubblePadH: CGFloat = DeviceWord.isMac ? 18 : 15
     /// [mac] 728 (560 on the screen, Grok Bot's bubbles) in its 1280 column (`ReadableColumn`).
     static let userMaxWidth: CGFloat = DeviceWord.isMac ? 728 : 320
     /// [mac] A reply stops at the old readable column's text width while the column itself is Grok Bot's 960 pt.
     static let replyMaxWidth: CGFloat = DeviceWord.isMac ? 728 : .greatestFiniteMagnitude
     static let userMaxFraction: CGFloat = 0.8
+    /// Bubbled replies stop at 88% of the column (~60 pt trailing margin / ~81% of screen width on iPhone), leaving
+    /// conversational breathing room on the opposite edge while plain replies and wide tables still use the full column.
+    static let replyMaxFraction: CGFloat = 0.88
     static let runGap: CGFloat = 2
     static let turnGap: CGFloat = 6
     /// [calm-chat] Clear breathing room between speakers (including across cards and user replies) so turns separate
@@ -131,9 +134,9 @@ nonisolated enum ChatMetrics {
     static let speakerGap: CGFloat = DeviceWord.isMac ? 18 : 14
     static let runSeconds: TimeInterval = 300
     static let dayGapSeconds: TimeInterval = 1800
-    /// Time inside a bubble: 10 pt from the trailing edge, 5 pt from the bottom.
-    static let timeTrailing: CGFloat = 10
-    static let timeBottom: CGFloat = 5
+    /// Time inside a bubble: 12 pt from the trailing edge, 7 pt from the bottom.
+    static let timeTrailing: CGFloat = 12
+    static let timeBottom: CGFloat = 7
     static let timeReserveGap: CGFloat = 12
     /// The radius of a bubble's bottom-trailing corner, where its time sits (`BubbleShape`'s corners): all four corners
     /// match Theme › Bubble Corners equally (no tail).

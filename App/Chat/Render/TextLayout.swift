@@ -965,7 +965,10 @@ nonisolated enum TextLayout {
 
     static func maxBubbleWidth(mine: Bool, width: CGFloat, style: ChatStyle) -> CGFloat {
         let column = width - 2 * ChatMetrics.sideInset
-        if !mine { return replyWidth(width) }
+        if !mine {
+            if HQShape.plainReplies || style.isAccessibilitySize { return replyWidth(width) }
+            return min(floor(column * ChatMetrics.replyMaxFraction), ChatMetrics.replyMaxWidth)
+        }
         return style.isAccessibilitySize ? column * 0.9 : min(column * ChatMetrics.userMaxFraction, ChatMetrics.userMaxWidth)
     }
 
@@ -1084,7 +1087,7 @@ nonisolated enum TextLayout {
         if !b.mine, let photos = AttachmentBubbleLayout.photoOnlyReply(rendered, b, row: row, width: width, style: style) { return photos }
         var maxBubble = maxBubbleWidth(mine: b.mine, width: width, style: style)
         let padH = sidePad(mine: b.mine)
-        let maxText = maxBubble - 2 * padH
+        var maxText = maxBubble - 2 * padH
         // [wide-tables] A reply's table may be as wide as the column (`tableReplyWidth`); the words stay at `maxText`.
         let maxTable = b.mine ? maxText : max(maxText, tableReplyWidth(width) - 2 * padH)
         // [desktoplook] Your own message carries no time in the look: no room is kept for one (HQShape.showsTime).
@@ -1111,6 +1114,20 @@ nonisolated enum TextLayout {
         /// [mac-audit] The last text line's baseline (the time's line when it wraps under it), for a plain reply's time.
         var timeBaseline: CGFloat?
         let blocks = rendered.blocks.isEmpty ? [MarkdownBlock.text(NSAttributedString(string: " ", attributes: [.font: style.body]))] : rendered.blocks
+        // On narrow screens (where `maxBubbleWidth` leaves trailing room short of `replyWidth`), if a wide table
+        // already expands this bubble, let its prose fill up to `replyWidth` so words don't wrap short inside the
+        // wider bubble while Mac/iPad prose stays capped at `replyMaxWidth`.
+        var measuredTables: [Int: (pieces: [TextPiece], grid: TableGrid)] = [:]
+        if !b.mine && maxBubble < replyWidth(width) {
+            for (i, block) in blocks.enumerated() {
+                guard case .table(let table) = block else { continue }
+                let laid = tableGrid(table, style: style, keep: keep, minWidth: ChatMetrics.tableStripMinWidth)
+                measuredTables[i] = laid
+                let w = min(maxTable, laid.grid.size.width)
+                if w > maxText { maxBubble = max(maxBubble, w + 2 * padH) }
+            }
+            maxText = min(maxBubble, replyWidth(width)) - 2 * padH
+        }
         for (i, block) in blocks.enumerated() {
             if i > 0 { y += style.paragraphGap }
             let isLast = i == blocks.count - 1
@@ -1218,7 +1235,7 @@ nonisolated enum TextLayout {
                 // row count and Expand, which opens the Table page: docs/spec/3x-transcript.md §3.4, L309) never
                 // scrolls, so no control sits over the cells (owner 2026-10-29: the Expand glyph on the header row
                 // "meshed together with the text"). Every table has it, so it never comes and goes.
-                let laid = tableGrid(table, style: style, keep: keep, minWidth: ChatMetrics.tableStripMinWidth)
+                let laid = measuredTables[i] ?? tableGrid(table, style: style, keep: keep, minWidth: ChatMetrics.tableStripMinWidth)
                 let size = laid.grid.size
                 let footer = ChatMetrics.tableFooter(style)
                 let w = min(maxTable, size.width)
@@ -1289,7 +1306,7 @@ nonisolated enum TextLayout {
             if isLast && !endsInRows && (showMore || (reserve > 0 && !block.isProse)) {
                 // A code card, table or quote ends the text, or your message is clamped: the time (and Show More)
                 // take their own line under it.
-                extraTimeLine = style.timeLineHeight + 9 - ChatMetrics.bubblePadV + 1 + timeShift
+                extraTimeLine = style.timeLineHeight + ChatMetrics.timeBottom + 5 - ChatMetrics.bubblePadV + timeShift
                 contentWidth = max(contentWidth, reserve)
             }
         }
@@ -1317,7 +1334,7 @@ nonisolated enum TextLayout {
                 showMore = true
                 endsInText = false
                 timeBaseline = nil
-                extraTimeLine = style.timeLineHeight + 9 - ChatMetrics.bubblePadV + 1 + timeShift
+                extraTimeLine = style.timeLineHeight + ChatMetrics.timeBottom + 5 - ChatMetrics.bubblePadV + timeShift
                 contentWidth = max(contentWidth, reserve)
             }
         }

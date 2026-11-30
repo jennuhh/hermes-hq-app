@@ -1290,14 +1290,15 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
                 return path.contains(CGPoint(x: x + margin * cos(angle), y: y + margin * sin(angle)))
             }
         }
-        // A text time's bottom-trailing corner: 10 pt in and 5 up, 4.7 pt from a 12 pt curve.
-        #expect(!clear(BubbleShape.path(key, radius: 24), w - 10, h - 5, margin: 4.5), "unmoved, a 24 pt curve comes within a point")
+        // A text time's bottom-trailing corner: `timeTrailing` in and `timeBottom` up, 7 pt from a 12 pt curve.
+        #expect(!clear(BubbleShape.path(key, radius: 24), w - ChatMetrics.timeTrailing, h - ChatMetrics.timeBottom, margin: 6.5),
+                "unmoved, a 24 pt curve comes closer than the 12 pt gap")
         for r in 0...24 {
             let path = BubbleShape.path(key, radius: CGFloat(r))
             let shift = ChatMetrics.timeShift(corner: CGFloat(r))
             #expect(r > 12 || shift == 0, "\(r) pt: the standard corner and squarer ones keep the time where it was")
             #expect(shift <= 4, "\(r) pt: it moves in a little, not across the bubble")
-            #expect(clear(path, w - 10 - shift, h - 5 - shift, margin: 4.5), "\(r) pt")
+            #expect(clear(path, w - ChatMetrics.timeTrailing - shift, h - ChatMetrics.timeBottom - shift, margin: 6.5), "\(r) pt")
         }
         // A photo's time capsule, 6 pt in at 12: its round end (radius half its height) stays 5.5 pt or more inside.
         for capH: CGFloat in [20, 24, 32] {
@@ -2188,6 +2189,28 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
             shape.fill = ChatPalette.botBubble
             let layer = shape.layer as? CAShapeLayer
             #expect(layer?.lineWidth == 0 && (layer?.fillColor?.alpha ?? 1) == 0, "Reply Bubbles off draws no background or border")
+        }
+    }
+
+    @MainActor @Test func bubbledRepliesLeaveTrailingBreathingRoomWhilePlainRepliesFillTheColumn() {
+        let normal = ChatStyleCache.shared.style(for: .large)
+        let access = ChatStyleCache.shared.style(for: .accessibilityLarge)
+        let width: CGFloat = 402
+        let fullColumn = TextLayout.replyWidth(width)
+
+        ThemeTable.$testSet.withValue(ThemeResolver.resolve(.default)) {
+            let bubbled = TextLayout.maxBubbleWidth(mine: false, width: width, style: normal)
+            #expect(bubbled == floor(fullColumn * ChatMetrics.replyMaxFraction))
+            #expect(width - ChatMetrics.sideInset - bubbled >= 58, "leaves ~60 pt trailing breathing room on iPhone")
+            #expect(TextLayout.maxBubbleWidth(mine: false, width: width, style: access) == fullColumn,
+                    "accessibility text keeps full column width")
+        }
+
+        var plain = ThemeState.default
+        plain.plainReplies = true
+        ThemeTable.$testSet.withValue(ThemeResolver.resolve(plain)) {
+            #expect(TextLayout.maxBubbleWidth(mine: false, width: width, style: normal) == fullColumn,
+                    "plain replies draw straight on the page and keep full column width")
         }
     }
 }

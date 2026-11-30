@@ -766,7 +766,7 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
             if HQAccessibility.buttonShapes { showMoreLook[.underlineStyle] = NSUnderlineStyle.single.rawValue }
             showMoreLabel.attributedText = NSAttributedString(string: "Show More", attributes: showMoreLook)
             let lineH = style.timeLineHeight
-            showMoreLabel.frame = CGRect(x: 10, y: frame.height - 5 - lineH, width: max(0, frame.width - 20), height: lineH)
+            showMoreLabel.frame = CGRect(x: 10, y: frame.height - ChatMetrics.timeBottom - lineH, width: max(0, frame.width - 20), height: lineH)
             let wordsW = min(showMoreLabel.frame.width, ceil(showMoreLabel.attributedText?.size().width ?? 0))
             showMorePlate.frame = CGRect(x: 10 - 6, y: showMoreLabel.frame.minY - 2, width: wordsW + 12, height: lineH + 4)
             showMorePlate.layer.cornerRadius = showMorePlate.frame.height / 2
