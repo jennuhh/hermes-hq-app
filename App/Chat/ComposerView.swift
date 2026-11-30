@@ -24,6 +24,8 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     var onStop: (() -> Void)?
     /// Asked before the field takes focus (coast catch: a tap that stops a flick must not raise the keyboard).
     var shouldBeginEditing: (() -> Bool)?
+    /// Called once the field takes focus (before the keyboard rises).
+    var onBeginEditing: (() -> Void)?
     /// Called when the row's height changes (the field grew or shrank).
     var onHeightChange: (() -> Void)?
     /// [attachments] The field's text changed (typed or set): the chat's draft keeps it (docs/spec/1x-attachments.md §6.6).
@@ -1014,6 +1016,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         refitAtAccessibilitySizes()
         if expanded { refreshModelChip() }   // the catalog may have named the model better since
         refitForRows()
+        onBeginEditing?()
     }
 
     func textViewDidEndEditing(_ textView: UITextView) {

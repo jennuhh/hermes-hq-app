@@ -349,9 +349,24 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     // MARK: Scrolling state
 
     /// Pinned to the newest end: growth and new rows keep the end in view.
-    private var following = true { didSet { if following != oldValue { updateBottomEdge() } } }
+    private var following = true {
+        didSet {
+            if following { holdingAnchor = false }
+            if following != oldValue { updateBottomEdge() }
+        }
+    }
     /// The reply being read from its top (spec 06 §5.3): following stops when its top reaches the bar.
-    private var anchorMessageId: String?
+    private var anchorMessageId: String? {
+        didSet {
+            if anchorMessageId == nil { holdingAnchor = false }
+        }
+    }
+    /// True only while `holdReplyTopIfNeeded` has actively pinned `anchorMessageId`'s top at the bar and the reader
+    /// has neither scrolled away nor returned to the bottom.
+    private var holdingAnchor = false
+    /// True while `updateInsets` updates `contentInset` and `contentOffset` together, so a synchronous
+    /// `scrollViewDidScroll` fired by `contentInset` cannot read a half-updated state as a user scroll.
+    private var updatingInsets = false
     /// A send waits for its reply: the first non-user message after the user message sent at or after
     /// `awaitFromIndex` becomes the anchor (spec 06 §5.3), whatever the running state in between.
     private var awaitingReply = false
@@ -887,6 +902,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             self.session.stop()
         }
         composer.shouldBeginEditing = { [weak self] in self?.composerMayFocus() ?? true }
+        composer.onBeginEditing = { [weak self] in self?.composerDidBeginEditing() }
         composer.onHeightChange = { [weak self] in
             guard let self, self.view.window != nil else { return }
             // [a11y] The composer growing a line moves the transcript: at once under Reduce Motion.
@@ -1684,6 +1700,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             relayoutEverything(reason: "column width changed \(Int(was.rounded())) → \(Int(column.width.rounded()))"
                                + (view.window == nil ? ", off screen" : ""))
         }
+        // Apply any composer/keyboard inset change before `activity.layoutChanged()` adjusts the shelf cap:
+        // `activity.layoutChanged()` sets `shelfChanging = true` while re-entering layout, which must only hold rows
+        // still for the shelf's own change and never swallow a keyboard rise.
+        updateInsets()
         activity.layoutChanged()         // [activity] an opened card's cap follows the keyboard in this same pass
         updateInsets()
         updateBottomEdge()
@@ -2400,6 +2420,29 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         }
     }
 
+    /// Distance from the newest end within which opening the keyboard for the composer snaps cleanly to the bottom
+    /// (for example when only the 44 pt actions row or minor interactive-dismiss drift sits below the fold).
+    private static let composerKeyboardBottomSnap: CGFloat = 80
+
+    /// True when the keyboard belongs to the chat's bottom input (composer, verification-code banner, or question dock),
+    /// not to Find, an activity card's Steer field, or a lead editor.
+    private var composerOwnsKeyboard: Bool {
+        if composer.textView.isFirstResponder { return true }
+        if let banner = composer.editBanner, Self.firstResponder(in: banner) != nil { return true }
+        if let dock = promptDock, Self.firstResponder(in: dock) != nil { return true }
+        return false
+    }
+
+    /// Returns the transcript to following the newest end and clears any held reply anchor or unseen count.
+    private func resumeFollowing() {
+        if streamTarget != nil { stopStreamGlide() }
+        following = true
+        holdingAnchor = false
+        anchorMessageId = nil
+        unseen = 0
+        jumpButton.setCount(0)
+    }
+
     private func updateInsets() {
         let dockTop = transcriptBottom   // [questions] composer or dock, queue card, prompt chip; VOICE memo notice; [activity] shelf
         let bottom = max(0, view.bounds.maxY - dockTop) + ChatMetrics.composerContentGap
@@ -2417,14 +2460,21 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         if tableView.verticalScrollIndicatorInsets != bar { tableView.verticalScrollIndicatorInsets = bar }
         guard abs(old.top - bottom) > 0.25 || abs(topInset - top) > 0.25 else { return }
         #if DEBUG
-        activity.motionProbe?.note(String(format: "insets %.1f -> %.1f dockTop=%.1f composer=%.1f dock=%.1f queue=%@ anim=%.2f following=%d anchor=%d glide=%d stream=%d lift=%d",
+        activity.motionProbe?.note(String(format: "insets %.1f -> %.1f dockTop=%.1f composer=%.1f dock=%.1f queue=%@ anim=%.2f following=%d anchor=%d hold=%d glide=%d stream=%d lift=%d",
                                           old.top, bottom, dockTop, composer.frame.minY, promptDock?.frame.minY ?? -1,
                                           queueCard.isHidden ? "-" : String(format: "%.1f", queueCard.frame.minY),
                                           UIView.inheritedAnimationDuration, following ? 1 : 0, anchorMessageId != nil ? 1 : 0,
-                                          glideLink != nil ? 1 : 0, streamLink != nil ? 1 : 0, lift != nil ? 1 : 0))
+                                          holdingAnchor ? 1 : 0, glideLink != nil ? 1 : 0, streamLink != nil ? 1 : 0, lift != nil ? 1 : 0))
         #endif
         let offset = tableView.contentOffset.y
+        let oldDistanceFromBottom = offset + old.top
         topInset = top
+        let wasUpdatingInsets = updatingInsets
+        updatingInsets = true
+        defer {
+            updatingInsets = wasUpdatingInsets
+            updateJumpButton()
+        }
         tableView.contentInset = UIEdgeInsets(top: bottom, left: 0, bottom: top + glideHeadroom, right: 0)
         defer { landOnReplyIfAsked() }   // [notify] the bar changed height (a task rolled up): the reply's top again
         // [tasks] The keys came for a field in the lead (it shows), or the page holds the lead's top.
@@ -2432,11 +2482,31 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // The jump glide reads the live end every frame; during an interactive keyboard dismissal the finger owns
         // the offset (the content stays under it); a held reply stays where it is (spec 06 §4.3, §5.3).
         if glideLink != nil || tableView.isTracking || lift?.drivesOffset == true { return }
-        if anchorMessageId != nil && !following { return }
+        let bottomGrowing = bottom > old.top + 0.5
+        if bottomGrowing && composerOwnsKeyboard {
+            endLanding()
+            leadPinEnded = true
+            if !following, !holdingAnchor, !activity.shelfChanging, oldDistanceFromBottom <= Self.composerKeyboardBottomSnap {
+                resumeFollowing()
+            }
+        }
+        if holdingAnchor && !following {
+            // If shrinking the bottom inset (e.g. closing the keyboard) brought the held offset back to the newest
+            // end, the whole reply now fits on screen: resume following so a later keyboard open moves the chat up.
+            if (streamTarget ?? offset) <= -bottom + 2 {
+                tableView.contentOffset.y = -bottom
+                stopStreamGlide()
+                resumeFollowing()
+            }
+            return
+        }
         if activity.shelfChanging && !following { return }      // [activity] a chip came or went: rows on screen stay put
         if Self.traceScroll {
             print(String(format: "[Scroll] insets bottom %.1f -> %.1f top %.1f -> %.1f following=%d glide=%d", old.top, bottom, old.bottom, top,
                          following ? 1 : 0, streamLink != nil ? 1 : 0))
+        }
+        if tableView.isDecelerating && (following || bottomGrowing) {
+            UIView.performWithoutAnimation { tableView.setContentOffset(tableView.contentOffset, animated: false) }
         }
         if following {
             if streamLink != nil, streamTarget == nil, UIView.inheritedAnimationDuration == 0 {
@@ -2447,12 +2517,22 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                 ensureHeadroom(for: -bottom + streamRemaining)
                 tableView.contentOffset.y = -bottom + streamRemaining
             } else {
-                stopStreamGlide()
                 tableView.contentOffset.y = -bottom
+                stopStreamGlide()
             }
         } else {
-            // Keep what sits just above the composer where it is.
-            tableView.contentOffset.y = offset - (bottom - old.top)
+            // Keep what sits just above the composer where it is, clamped to valid scroll bounds.
+            let maxOffset = max(-bottom, tableView.contentSize.height + top - tableView.bounds.height)
+            let target = min(maxOffset, max(-bottom, offset - (bottom - old.top)))
+            if bottom < old.top - 0.5, target <= -bottom + 2 {
+                if tableView.isDecelerating {
+                    UIView.performWithoutAnimation { tableView.setContentOffset(tableView.contentOffset, animated: false) }
+                }
+                tableView.contentOffset.y = -bottom
+                resumeFollowing()
+            } else {
+                tableView.contentOffset.y = target
+            }
         }
     }
 
@@ -3575,12 +3655,14 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             guard let (index, top) = found else {
                 AppLog.trace("scroll", "restore \(logTag): held row gone, \(following ? "back to bottom" : "left where it was")")
                 if following && glideLink == nil { tableView.contentOffset.y = minOffset }
+                else if !following && isAtBottom { resumeFollowing() }
                 return 0
             }
             let rect = tableView.rectForRow(at: IndexPath(row: index, section: 0))
             let maxOffset = max(minOffset, tableView.contentSize.height + topInset - tableView.bounds.height)
             tableView.contentOffset.y = min(maxOffset, max(minOffset, rect.maxY - top))
             if following && !isAtBottom { following = false }
+            else if !following && isAtBottom { resumeFollowing() }
             AppLog.trace("scroll", "restore \(logTag): kept the reader's place at row \(index)")
             return 0
         }
@@ -3742,6 +3824,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let visibleTop = tableView.contentOffset.y + tableView.bounds.height - topInset
         if replyTop + 4 > visibleTop {
             following = false
+            holdingAnchor = true
             stopStreamGlide()
             let hold = replyTop + 4 - tableView.bounds.height + topInset
             if Self.traceScroll { print(String(format: "[Scroll] hold engages: from %.1f to %.1f", start ?? -1, hold)) }
@@ -4007,12 +4090,16 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             warmAhead(towardOlder: y > lastWarmOffset)
             lastWarmOffset = y
         }
-        if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating {
+        if !updatingInsets, scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating {
             if scrollView.isTracking { leadPinEnded = true; endLanding() }   // [tasks] your scroll wins
             let atBottom = isAtBottom
             if atBottom != following {
-                following = atBottom
-                if atBottom { anchorMessageId = nil; unseen = 0; jumpButton.setCount(0) }
+                if atBottom {
+                    resumeFollowing()
+                } else {
+                    following = false
+                    anchorMessageId = nil
+                }
             }
         }
         updateJumpButton()
@@ -4026,10 +4113,16 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         }
     }
 
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { scheduleTrim() }
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        if !following && isAtBottom { resumeFollowing() }
+        scheduleTrim()
+    }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate { scheduleTrim() }
+        if !decelerate {
+            if !following && isAtBottom { resumeFollowing() }
+            scheduleTrim()
+        }
     }
 
     /// Within six screens of the oldest loaded row (counting built rows not shown yet at their average height), with
@@ -4106,6 +4199,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         endLift()
         stopGlide()
         stopStreamGlide()
+        if !following { anchorMessageId = nil }
         trimTimer?.invalidate()
         trimTimer = nil
     }
@@ -4415,14 +4509,16 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     func scrollToBottom(animated: Bool) {
         leadPinEnded = true   // [tasks] a send or the jump: the newest end wins
-        following = true
+        endLanding()
         if animated && !isAtBottom {
             jumpToLatest()
         } else if glideLink == nil {
+            resumeFollowing()
             tableView.contentOffset.y = minOffset
-            anchorMessageId = nil
             updateJumpButton()
             scheduleTrim()
+        } else {
+            following = true
         }
     }
 
@@ -4549,6 +4645,19 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             #endif
         }
         return true
+    }
+
+    /// The composer field took focus: end any notification landing hold and clear stale state if already at the bottom
+    /// so the rising keyboard carries the newest message up cleanly.
+    private func composerDidBeginEditing() {
+        endLanding()
+        leadPinEnded = true
+        if tableView.isDecelerating {
+            tableView.setContentOffset(tableView.contentOffset, animated: false)
+        }
+        if !following && isAtBottom {
+            resumeFollowing()
+        }
     }
 
     /// For logs only: a quoted title or file name inside a UI string is not the app's own words.
@@ -5102,6 +5211,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     var jumpFrameForTests: CGRect { jumpButton.frame }
     var isAtBottomForTests: Bool { isAtBottom }
     var followingForTests: Bool { following }
+    var distanceFromBottomForTests: CGFloat { tableView.contentOffset.y - minOffset }
+    var holdingAnchorForTests: Bool { holdingAnchor }
+    var tableViewForTests: UITableView { tableView }
     var jumpNeighboursForTests: [String: CGRect] {
         var out: [String: CGRect] = [:]
         if let chip = promptChip, !chip.isHidden, chip.alpha > 0.01 { out["chip"] = chip.frame }
