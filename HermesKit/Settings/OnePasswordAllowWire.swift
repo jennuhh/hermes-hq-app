@@ -8,7 +8,7 @@
 //   GET    …/vault/onepassword                what the Passwords page shows
 //   POST   …/vault/onepassword/allow          start: {job, state: waiting}
 //   GET    …/vault/onepassword/allow/<job>    waiting → choose (the vaults) → making → done | failed
-//   POST   …/vault/onepassword/allow/<job>    {vaults: [id], create: Bool}
+//   POST   …/vault/onepassword/allow/<job>    {vaults: [id], create: Bool, move_private: Bool}
 //   DELETE …/vault/onepassword                take the key back out
 
 import Foundation
@@ -153,6 +153,48 @@ nonisolated enum OnePasswordAllowWire {
     static func moveLine(_ match: Match, to vault: String) -> String {
         let from = match.vault.isEmpty ? "its vault" : "your \(match.vault) vault"
         return "Moves “\(match.title)” out of \(from) into your \(vault) vault, where your bots can read it. Only this login. It stays yours, and you can move it back in 1Password."
+    }
+
+    // MARK: Every login in the main vault
+    // Owner 2026-11-29: "the agent can use every password in their main vault." 1Password lets no key read the
+    // Private vault (the other agent apps reach it through 1Password's partner programme), so on the person's tick
+    // its logins move into a vault of their own named Main, which the key reads. hermes-hq-push 0.9.94 says how many
+    // logins Private holds (`private` in the choose answer) and moves them on `move_private`; an older add-on says
+    // nothing and the row isn't shown.
+
+    /// The vault the Private vault's logins move to (the add-on makes it when there is none).
+    static let mainVault = "Main"
+
+    /// The Private vault in a job's answer: its name and how many logins it holds. Nil when it holds none.
+    static func privateVault(_ body: [String: Any]?) -> (name: String, logins: Int)? {
+        guard let found = body?["private"] as? [String: Any], let logins = (found["logins"] as? NSNumber)?.intValue, logins > 0 else { return nil }
+        let name = (found["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return (name.isEmpty ? "Private" : name, logins)
+    }
+
+    /// Logins that wouldn't move, in a finished job's answer.
+    static func unmoved(_ body: [String: Any]?) -> Int { (body?["unmoved"] as? NSNumber)?.intValue ?? 0 }
+
+    static func logins(_ count: Int) -> String { count == 1 ? "1 login" : "\(count) logins" }
+
+    /// The row's title: what the tick does, in its own words.
+    static func moveTitle(_ name: String) -> String { "Move \(name) Logins to \(mainVault)" }
+
+    /// Exactly what the tick does, said before anything moves.
+    static func moveWords(name: String, logins count: Int) -> String {
+        "1Password never lets a key read your \(name) vault. Turn this on and its \(logins(count)) move into a vault of your own named \(mainVault), which your bots can read, so they can fill every login you have. Nothing is deleted or shared with anyone, everything else stays in \(name), and you can move logins back in 1Password. Save new logins in \(mainVault) from then on."
+    }
+
+    /// The button: it says so when logins will move.
+    static func giveTitle(moving count: Int?) -> String {
+        guard let count else { return "Give Access" }
+        return "Move \(logins(count)) and Give Access"
+    }
+
+    static func movingLine(moved: Int, total: Int) -> String { "Moving logins to \(mainVault)… \(min(moved, total)) of \(total)" }
+
+    static func unmovedLine(_ count: Int, name: String) -> String {
+        count == 1 ? " 1 login wouldn’t move and is still in \(name)." : " \(count) logins wouldn’t move and are still in \(name)."
     }
 
     /// Why it didn't work, from a job or a refused call.

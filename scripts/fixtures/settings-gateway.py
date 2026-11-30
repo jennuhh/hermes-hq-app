@@ -249,6 +249,16 @@ OP_VAULTS = [{'id': 'fixturevaulthermes00000001', 'name': 'Hermes', 'items': 6},
              {'id': 'fixturevaultfamily00000003', 'name': 'Family', 'items': 18}]
 
 
+def seed_onepassword():
+    """1Password under Password Managers when started with --onepassword, also after /__settings/reset."""
+    if ONEPASSWORD is None:
+        return
+    OP.update(connected=False, vaults=[])
+    OP['jobs'].clear()
+    S['vault']['sources'].append({'name': 'onepassword', 'display_name': '1Password', 'enabled': True, 'needs_unlock': True,
+                                  'unlocked': False, 'installed': True})
+
+
 def onepassword_route(method, path, body):
     """The add-on's answers (onepassword_allow.py). Caller holds LOCK. None = not one of its routes."""
     if ONEPASSWORD is None or not (path == OP_ROUTE or path.startswith(OP_ROUTE + '/')):
@@ -295,21 +305,26 @@ def onepassword_route(method, path, body):
             return 409, {'ok': False, 'detail': 'That request isn’t waiting for a vault.', 'code': 'busy'}
         names = [v['name'] for v in OP_VAULTS if v['id'] in (body.get('vaults') or [])]
         if body.get('create'): names.append('Hermes')
+        if body.get('move_private'): names.append('Main')   # 0.9.94: the Private vault's logins go to Main first
         if not names:
             return 400, {'ok': False, 'detail': 'Pick a vault.', 'code': 'no-vault'}
-        job.update(state='making', looks=0, names=names)
-        return 200, {'job': job['job'], 'state': 'making'}
+        job.update(state='moving' if body.get('move_private') else 'making', looks=0, names=names, moved=0, total=212)
+        return 200, {'job': job['job'], 'state': job['state']}
     job['looks'] += 1
     if job['state'] == 'waiting' and ONEPASSWORD != 'hold' and job['looks'] >= 2:
         if ONEPASSWORD == 'deny':
             job.update(state='failed', detail='1Password wasn’t allowed. Try again, then click Allow in 1Password.', code='denied')
         else:
-            job.update(state='choose', vaults=OP_VAULTS, account='my.1password.example')
+            job.update(state='choose', vaults=OP_VAULTS, account='my.1password.example', private={'name': 'Private', 'logins': 212})
+    elif job['state'] == 'moving':
+        job.update(moved=min(212, job['looks'] * 71))
+        if job['moved'] >= 212: job.update(state='making', looks=0)
     elif job['state'] == 'making' and job['looks'] >= 1:
         job.update(state='done', saved=3, vaults=[{'id': n, 'name': n} for n in job['names']])
         OP.update(connected=True, vaults=job['names'])
         if source: source['unlocked'] = True
-    return 200, {k: job[k] for k in ('job', 'state', 'vaults', 'detail', 'code', 'saved', 'account', 'private') if k in job}
+    return 200, {k: job[k] for k in ('job', 'state', 'vaults', 'detail', 'code', 'saved', 'account', 'private', 'moved', 'total')
+                 if k in job and (k not in ('moved', 'total') or job['state'] == 'moving')}
 
 
 def runtime_id(stored):
@@ -1414,6 +1429,7 @@ def handler(gateway):
             with LOCK:
                 if path == '/__settings/reset':
                     S = seed()
+                    seed_onepassword()   # a reset keeps what the fixture was started with
                     return self.reply(200, {'ok': True})
                 if path == '/__settings/only':
                     keep = set(body.get('profiles') or [])
@@ -1519,9 +1535,7 @@ def main():
     if args.pooled_claude:
         seed_pooled_claude()
     ONEPASSWORD = args.onepassword
-    if ONEPASSWORD is not None:
-        S['vault']['sources'].append({'name': 'onepassword', 'display_name': '1Password', 'enabled': True, 'needs_unlock': True,
-                                      'unlocked': False, 'installed': True})
+    seed_onepassword()
     username, password = 'settings-fixture', secrets.token_urlsafe(24)
     if args.keep_credentials and pathlib.Path(args.credentials).exists():
         kept = json.loads(pathlib.Path(args.credentials).read_text())

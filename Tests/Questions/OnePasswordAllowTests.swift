@@ -201,7 +201,7 @@ struct OnePasswordAllowTests {
         #expect(Wire.status(["supported": true, "password": true]).password && !Wire.status(["supported": true]).password)
     }
 
-    @Test func privateIsLeftAloneAndChangingVaultsKeepsTheOnesInUse() async {
+    @Test func thePrivateVaultsLoginsMoveToMainOnlyOnATick() async {
         let addOn = AddOn()
         let route = Wire.route + "/allow"
         addOn.answers["POST \(route)"] = [(200, ["job": "m1", "state": "waiting"])]
@@ -212,14 +212,50 @@ struct OnePasswordAllowTests {
         model.pause = .milliseconds(1)
         model.start()
         await settle(model) { if case .choose = $0 { true } else { false } }
+        #expect(model.privateVault?.name == "Private" && model.privateVault?.logins == 212 && !model.movePrivate)   // never ticked for you
+        #expect(Wire.giveTitle(moving: nil) == "Give Access" && Wire.giveTitle(moving: 212) == "Move 212 logins and Give Access")
+        #expect(Wire.giveTitle(moving: 1) == "Move 1 login and Give Access" && Wire.moveTitle("Private") == "Move Private Logins to Main")
+        let words = Wire.moveWords(name: "Private", logins: 212)
+        #expect(words.contains("212 logins move into a vault of your own named Main") && words.contains("Nothing is deleted"))
+
         model.picked = []
-        #expect(!model.canGive)   // the Private vault is no choice: nothing in it is moved
-        model.picked = ["v-hermes"]
+        #expect(!model.canGive)
+        model.movePrivate = true
+        #expect(model.canGive)   // Private alone is enough
         addOn.answers["POST \(route)/m1"] = [(200, ["job": "m1", "state": "making"])]
-        addOn.answers["GET \(route)/m1"] = [(200, ["job": "m1", "state": "done", "saved": 3, "vaults": [["id": "v-hermes", "name": "Hermes"]]])]
+        addOn.answers["GET \(route)/m1"] = [(200, ["job": "m1", "state": "moving", "moved": 30, "unmoved": 1, "total": 212]),
+                                             (200, ["job": "m1", "state": "making"]),
+                                             (200, ["job": "m1", "state": "done", "saved": 3, "unmoved": 1,
+                                                    "vaults": [["id": "v-main", "name": "Main"]]])]
         model.give()
         await settle(model) { if case .done = $0 { true } else { false } }
-        #expect(addOn.calls.first { $0.method == "POST" && $0.path.hasSuffix("/m1") }?.body?["move_private"] == nil)
+        #expect(model.phase == .done(bots: 3, vaults: ["Main"]) && model.unmoved == 1)
+        #expect(addOn.calls.first { $0.method == "POST" && $0.path.hasSuffix("/m1") }?.body?["move_private"] as? Bool == true)
+        #expect(Wire.job(["job": "j", "state": "moving", "moved": 30, "unmoved": 1, "total": 212])?.job == .moving(moved: 31, total: 212))
+        #expect(Wire.movingLine(moved: 31, total: 212) == "Moving logins to Main… 31 of 212")
+        #expect(Wire.unmovedLine(1, name: "Private") == " 1 login wouldn’t move and is still in Private.")
+        #expect(Wire.privateVault(["private": ["name": "Private", "logins": 0]]) == nil)
+        #expect(Wire.privateVault(["job": "j", "state": "choose"]) == nil)   // an add-on before 0.9.94: no row
+        OnePasswordAllowModel.known = Wire.Status()
+    }
+
+    @Test func withoutTheTickNothingMovesAndChangingVaultsKeepsTheOnesInUse() async {
+        let addOn = AddOn()
+        let route = Wire.route + "/allow"
+        addOn.answers["POST \(route)"] = [(200, ["job": "m2", "state": "waiting"])]
+        addOn.answers["GET \(route)/m2"] = [(200, ["job": "m2", "state": "choose", "vaults": vaults,
+                                                     "private": ["name": "Private", "logins": 212]])]
+        let model = OnePasswordAllowModel()
+        model.call = addOn.call
+        model.pause = .milliseconds(1)
+        model.start()
+        await settle(model) { if case .choose = $0 { true } else { false } }
+        model.picked = ["v-hermes"]
+        addOn.answers["POST \(route)/m2"] = [(200, ["job": "m2", "state": "making"])]
+        addOn.answers["GET \(route)/m2"] = [(200, ["job": "m2", "state": "done", "saved": 3, "vaults": [["id": "v-hermes", "name": "Hermes"]]])]
+        model.give()
+        await settle(model) { if case .done = $0 { true } else { false } }
+        #expect(addOn.calls.first { $0.method == "POST" && $0.path.hasSuffix("/m2") }?.body?["move_private"] == nil)
         let both = [Wire.Vault(id: "h", name: "Hermes", items: 1), Wire.Vault(id: "w", name: "Work", items: 1)]
         #expect(Wire.firstPick(both, connected: ["Work"]) == ["w"] && Wire.firstPick(both, connected: []) == ["h"])
         OnePasswordAllowModel.known = Wire.Status()

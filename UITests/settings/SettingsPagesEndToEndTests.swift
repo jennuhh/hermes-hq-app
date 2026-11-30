@@ -335,6 +335,49 @@ extension SettingsEndToEndTests {
         XCTAssertTrue(app.descendants(matching: .any)["billing.card"].label.contains("4242"))
     }
 
+    // MARK: - G7b 1Password: the Private vault's logins move to Main on a switch
+
+    /// [1password-main] Needs the fixture started with `--onepassword ok` (HQN_SETTINGS_ONEPASSWORD=ok on
+    /// scripts/e2e-settings.sh); skipped without it.
+    @MainActor func testG7b_OnePasswordMovesPrivateLoginsToMainOnASwitch() throws {
+        let app = launchSignedIn()
+        openSettings(app)
+        let vault = app.buttons["settings.vault"]
+        scrollTo(vault, app)
+        vault.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["vault-item.Fixture Bank"].waitForExistence(timeout: 10))
+        // The row's container gives its buttons its own identifier, so the button is found by its words.
+        let allow = app.buttons["Allow in 1Password…"]
+        for _ in 0..<4 where !allow.exists { app.swipeUp(velocity: .slow) }
+        guard allow.waitForExistence(timeout: 3) else { dump(app, "onepassword-row"); shot(app, "onepassword-missing"); throw XCTSkip("the fixture has no 1Password (HQN_SETTINGS_ONEPASSWORD=ok)") }
+        scrollTo(allow, app)
+        allow.tap()
+        // Away from the computer: the 1Password password, once.
+        let password = app.secureTextFields["onepassword.password"]
+        if password.waitForExistence(timeout: 5) {
+            password.tap(); password.typeText("fixture-pass-0000")
+            app.buttons["onepassword.continue"].tap()
+        }
+        let move = app.switches["onepassword.vault.private"]
+        XCTAssertTrue(appears(move, app, "onepassword-choose", timeout: 15), "the Private vault's switch")
+        XCTAssertEqual(move.value as? String, "0", "never switched on for you")
+        shot(app, "onepassword-choose")
+        let give = app.buttons["onepassword.give"]
+        // A SwiftUI switch row takes the tap on the switch itself, at its trailing edge.
+        if move.switches.firstMatch.exists { move.switches.firstMatch.tap() } else { move.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap() }
+        XCTAssertTrue(waitUntil(timeout: 4) { (move.value as? String) == "1" }, "the switch turns on")
+        scrollTo(give, app)
+        XCTAssertTrue(give.label.contains("Move 212 logins"), "the button says what moves: \(give.label)")
+        shot(app, "onepassword-choose-moving")
+        give.tap()
+        // Back on Passwords: allowed, and the key reads Main.
+        let change = app.buttons["Change Vaults…"]
+        XCTAssertTrue(appears(change, app, "onepassword-done", timeout: 20), "allowed, back on Passwords")
+        let row = app.switches["vault-source.onepassword"]
+        XCTAssertTrue(waitUntil(timeout: 6) { row.label.contains("Main") }, "the row names Main: \(row.label)")
+        shot(app, "onepassword-allowed")
+    }
+
     // MARK: - G8 Search, Reset to Defaults, Export
 
     @MainActor func testG8_SearchLandsOnAFieldAndResetWritesDefaults() throws {

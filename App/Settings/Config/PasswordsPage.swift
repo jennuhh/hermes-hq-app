@@ -272,7 +272,7 @@ struct PasswordsPageView: View {
                             if onePassword.connected {
                                 if onePassword.ours {
                                     HStack(spacing: 16) {
-                                        // The vaults the key reads.
+                                        // The vaults the key reads, and the Private vault's logins (moved to Main on a tick).
                                         Button("Change Vaults…") { openAllow(source) }
                                             .accessibilityIdentifier("onepassword.change")
                                         Button("Disconnect…") { confirmDisconnect() }

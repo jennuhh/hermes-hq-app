@@ -24,7 +24,8 @@ done
 PIDS=()
 trap 'for p in $PIDS; do kill $p 2>/dev/null || true; done' EXIT INT TERM
 rm -f $FIX/settings-a.json $FIX/settings-b.json
-python3 scripts/fixtures/settings-gateway.py --port $PA --hermes-cookies --own-profile-configs --credentials $FIX/settings-a.json > $FIX/settings-a.log 2>&1 &
+# HQN_SETTINGS_ONEPASSWORD=ok|deny|hold: fixture A also has 1Password and the add-on's Allow in 1Password (testG7b).
+python3 scripts/fixtures/settings-gateway.py --port $PA --hermes-cookies --own-profile-configs ${HQN_SETTINGS_ONEPASSWORD:+--onepassword} ${HQN_SETTINGS_ONEPASSWORD:+$HQN_SETTINGS_ONEPASSWORD} --credentials $FIX/settings-a.json > $FIX/settings-a.log 2>&1 &
 PIDS+=($!)
 if [[ $CONFIG == C ]]; then
   python3 $REF/scripts/nous-fixture-gateway.py --port $PB --portal-port $PC --public-url http://127.0.0.1:$PB --access-ttl 30 \

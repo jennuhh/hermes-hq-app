@@ -32,6 +32,13 @@ import UIKit
     let byPassword: Bool
     var picked: Set<String> = []
     var makeNew = false
+    /// [1password-main] The Private vault, when it has logins and the add-on can move them: 1Password lets no key
+    /// read it, so on a tick they move to Main (OnePasswordAllowWire.swift, "Every login in the main vault").
+    private(set) var privateVault: (name: String, logins: Int)?
+    /// Never ticked for the person: moving their logins is theirs to choose.
+    var movePrivate = false
+    private(set) var unmoved = 0
+    private var moving: Bool { movePrivate && privateVault != nil }
 
     @ObservationIgnored var call: PushRegistrar.Call? = PushRegistrar.shared.call
     /// Between looks at the job.
@@ -64,7 +71,7 @@ import UIKit
         return answer.status == 200
     }
 
-    var canGive: Bool { !picked.isEmpty || makeNew }
+    var canGive: Bool { !picked.isEmpty || makeNew || moving }
 
     /// Ask 1Password (again, after a failure). `password`: sign in with it on Hermes's computer, once; it is sent
     /// and dropped, never kept here.
@@ -72,6 +79,9 @@ import UIKit
         run?.cancel()
         phase = .asking
         job = nil
+        privateVault = nil
+        movePrivate = false
+        unmoved = 0
         let body: [String: Any] = password.map { ["password": $0] } ?? [:]
         run = Task { [weak self] in
             guard let self, let call = self.call else { self?.phase = .failed("Hermes’s add-on didn’t answer.", code: "failed"); return }
@@ -85,6 +95,7 @@ import UIKit
                 return
             }
             self.job = first.id
+            self.privateVault = OnePasswordAllowWire.privateVault(started.body)
             self.show(first.job)
             await self.follow(until: { if case .waiting = $0 { false } else { true } })
         }
@@ -94,7 +105,8 @@ import UIKit
     func give() {
         guard canGive, let job, case .choose = phase else { return }
         run?.cancel()
-        let body: [String: Any] = ["vaults": Array(picked), "create": makeNew]   // never `move_private`: Private is left alone
+        var body: [String: Any] = ["vaults": Array(picked), "create": makeNew]
+        if moving { body["move_private"] = true }   // only on the person's tick; without it nothing in 1Password moves
         phase = .making
         run = Task { [weak self] in
             guard let self, let call = self.call else { return }
@@ -158,6 +170,8 @@ import UIKit
             }
             guard answer.status == 200, let now = OnePasswordAllowWire.job(answer.body) else { continue }
             looks += 1
+            if case .choose = now.job { privateVault = OnePasswordAllowWire.privateVault(answer.body) }
+            if case .done = now.job { unmoved = OnePasswordAllowWire.unmoved(answer.body) }
             if settled(now.job) { show(now.job); return }
             if case .moving = now.job { show(now.job) }   // how far it is
         }
@@ -169,7 +183,7 @@ import UIKit
         case .waiting: phase = .waiting
         case .choose(let vaults, _):
             picked = OnePasswordAllowWire.firstPick(vaults, connected: Self.known.ours ? Self.known.vaults : [])
-            makeNew = vaults.isEmpty
+            makeNew = vaults.isEmpty && privateVault == nil
             phase = .choose(vaults)
         case .making: phase = .making
         case .moving(let moved, let total): phase = .moving(moved, total)
@@ -205,7 +219,7 @@ struct OnePasswordAllowView: View {
             case .waiting: if model.byPassword { LoadingSection(text: "Signing in to 1Password…") } else { waiting }
             case .choose(let vaults): choose(vaults)
             case .making: LoadingSection(text: "Saving a key for your bots…")
-            case .moving: LoadingSection(text: "Saving a key for your bots…")
+            case .moving(let moved, let total): LoadingSection(text: OnePasswordAllowWire.movingLine(moved: moved, total: total))
             case .done(let bots, let vaults): finished(bots: bots, vaults: vaults)
             case .failed(let why, _): failed(why)
             }
@@ -284,6 +298,28 @@ struct OnePasswordAllowView: View {
     }
 
     @ViewBuilder private func choose(_ vaults: [OnePasswordAllowWire.Vault]) -> some View {
+        // [1password-main] Owner 2026-11-29: "the agent can use every password in their main vault." Its own
+        // section, first, with what the tick does under it before anything moves (owner 2026-11-16: "You need to do
+        // a better job explaining what is going to happen before you start moving passwords").
+        if let own = model.privateVault {
+            Section {
+                Toggle(isOn: Binding(get: { model.movePrivate }, set: { on in
+                    Haptics.play(.selection)
+                    model.movePrivate = on
+                })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(OnePasswordAllowWire.moveTitle(own.name)).foregroundStyle(Color.hqLabel)
+                        Text(OnePasswordAllowWire.logins(own.logins)).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+                    }
+                }
+                .hqMacFormRowHeight()
+                .accessibilityIdentifier("onepassword.vault.private")
+            } header: { HQSectionLabel {
+                Text("Every Login You Have")
+            } } footer: { HQSectionFooter {
+                Text(OnePasswordAllowWire.moveWords(name: own.name, logins: own.logins))
+            } }
+        }
         Section {
             ForEach(vaults) { vault in
                 let on = model.picked.contains(vault.id)
@@ -296,7 +332,7 @@ struct OnePasswordAllowView: View {
                 .accessibilityIdentifier("onepassword.vault.\(vault.name)")
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
-            if OnePasswordAllowWire.offersNewVault(vaults) {
+            if OnePasswordAllowWire.offersNewVault(vaults), !model.movePrivate || !vaults.isEmpty {
                 Button {
                     Haptics.play(.selection)
                     model.makeNew.toggle()
@@ -309,14 +345,16 @@ struct OnePasswordAllowView: View {
         } header: { HQSectionLabel {
             Text("Vaults Your Bots May Fill From")
         } } footer: { HQSectionFooter {
-            // Owner 2026-11-16, after a Private row that would have moved every login to a new vault: "I thought it
-            // was just going to let you move one password at a time when the agent needed one. I'd prefer that." So
-            // nothing here touches Private: a login that's only there is given one at a time, on the login sheet,
-            // from 1Password on the phone.
-            Text("Your bots get a key that only reads these vaults, and keep it: nobody is asked again. Nothing in 1Password is moved or changed. Your Private vault stays private: when a bot needs a login that’s only there, it asks, and you fill that one login from 1Password on your \(DeviceWord.name).")
+            // Owner 2026-11-16: "I thought it was just going to let you move one password at a time when the agent
+            // needed one." That stays the way of it while the switch above is off.
+            if model.movePrivate, let own = model.privateVault {
+                Text("Your bots get a key that only reads these vaults and \(OnePasswordAllowWire.mainVault), and keep it: nobody is asked again. \(own.name) itself is never shared.")
+            } else {
+                Text("Your bots get a key that only reads these vaults, and keep it: nobody is asked again. Nothing in 1Password is moved or changed. Your Private vault stays private: when a bot needs a login that’s only there, it asks, and you fill that one login from 1Password on your \(DeviceWord.name).")
+            }
         } }
         Section {
-            Button("Give Access") { model.give() }
+            Button(OnePasswordAllowWire.giveTitle(moving: model.movePrivate ? model.privateVault?.logins : nil)) { model.give() }
                 .font(Font.hq(.body).weight(.semibold))
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!model.canGive)
@@ -339,7 +377,8 @@ struct OnePasswordAllowView: View {
         Section {
             Label("1Password Is Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(Color.hqLabel)
         } footer: { HQSectionFooter {
-            Text(OnePasswordAllowWire.doneLine(bots: bots, vaults: vaults))
+            Text(OnePasswordAllowWire.doneLine(bots: bots, vaults: vaults)
+                 + (model.unmoved > 0 ? OnePasswordAllowWire.unmovedLine(model.unmoved, name: model.privateVault?.name ?? "Private") : ""))
         } }
     }
 
