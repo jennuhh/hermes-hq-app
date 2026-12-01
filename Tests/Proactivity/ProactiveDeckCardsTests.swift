@@ -659,9 +659,19 @@ struct ProactiveDeckCardsTests {
         view.layoutIfNeeded()
 
         let card = find("proactive.deck.card", in: view)
+        let badge = find("proactive.deck.badge", in: view)
         let hideBtn = find("proactive.deck.hide", in: view)
         let startBtn = find("proactive.deck.start", in: view)
         #expect(card != nil && !card!.frame.isEmpty)
+        #expect(badge != nil && !badge!.frame.isEmpty)
+        #expect(card?.clipsToBounds == false)
+        #expect(badge?.clipsToBounds == false)
+        if !Theme.isDesktop && !HQAccessibility.overrides.contrast {
+            #expect((card?.layer.shadowOpacity ?? 0) > 0)
+            #expect(card?.layer.shadowPath != nil)
+            #expect((badge?.layer.shadowOpacity ?? 0) > 0)
+            #expect(badge?.layer.shadowPath != nil)
+        }
         #expect(hideBtn != nil && startBtn != nil)
         #expect(hideBtn!.frame.intersects(startBtn!.frame) == false)
 

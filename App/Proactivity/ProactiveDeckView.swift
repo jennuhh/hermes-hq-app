@@ -131,7 +131,7 @@ nonisolated enum ProactiveDeckLayout {
             sourceFont: sourceFont,
             settledFrame: nil,
             settledFont: settledFont,
-            totalHeight: deckFrame.maxY + 8
+            totalHeight: deckFrame.maxY + 14
         )
     }
 
@@ -243,11 +243,19 @@ nonisolated enum ProactiveDeckLayout {
 
     private lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
 
+    /// Solid warm amber badge accent so proactive cards anchor the eye without altering their layout.
+    private static let badgeAmber = UIColor.chatDynamic(
+        light: UIColor(hex: 0xF59E0B),
+        dark: UIColor(hex: 0xFF9F0A),
+        highLight: UIColor(hex: 0xB45309),
+        highDark: UIColor(hex: 0xFFB340)
+    )
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         clipsToBounds = false
         setupViews()
-        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: ProactiveDeckView, _) in
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitAccessibilityContrast.self]) { (view: ProactiveDeckView, _) in
             view.applyColors()
         }
     }
@@ -281,11 +289,13 @@ nonisolated enum ProactiveDeckLayout {
         }
 
         frontCard.layer.cornerCurve = .continuous
-        frontCard.clipsToBounds = true
+        frontCard.clipsToBounds = false
         frontCard.accessibilityIdentifier = "proactive.deck.card"
         deckHost.addSubview(frontCard)
 
         iconBadge.layer.cornerCurve = .continuous
+        iconBadge.clipsToBounds = false
+        iconBadge.accessibilityIdentifier = "proactive.deck.badge"
         iconGlyph.contentMode = .scaleAspectFit
         iconBadge.addSubview(iconGlyph)
         frontCard.addSubview(iconBadge)
@@ -319,9 +329,11 @@ nonisolated enum ProactiveDeckLayout {
         PointerEffects.button(startButton)
         #endif
 
-        // Swipe overlay inside front card
+        // Swipe overlay inside front card (clipped independently so frontCard keeps its drop shadow)
         swipeOverlay.isUserInteractionEnabled = false
         swipeOverlay.alpha = 0
+        swipeOverlay.layer.cornerCurve = .continuous
+        swipeOverlay.clipsToBounds = true
         swipeIconCircle.layer.cornerCurve = .continuous
         swipeIconView.contentMode = .scaleAspectFit
         swipeIconCircle.addSubview(swipeIconView)
@@ -432,7 +444,7 @@ nonisolated enum ProactiveDeckLayout {
         let box = ProactiveDeckLayout.iconBox
         iconBadge.frame = CGRect(x: padH, y: padV, width: box, height: box)
         iconBadge.layer.cornerRadius = Theme.isDesktop ? 6 : 11
-        let symCfg = UIImage.SymbolConfiguration(pointSize: 18, weight: .medium)
+        let symCfg = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
         iconGlyph.image = UIImage(systemName: ProactiveDeckCards.glyph(for: top.icon), withConfiguration: symCfg)
         iconGlyph.frame = iconBadge.bounds.insetBy(dx: 8, dy: 8)
 
@@ -478,6 +490,7 @@ nonisolated enum ProactiveDeckLayout {
 
         // Swipe overlay layout
         swipeOverlay.frame = frontCard.bounds
+        swipeOverlay.layer.cornerRadius = cardRadius
         swipeIconCircle.frame = CGRect(x: 20, y: 20, width: 42, height: 42)
         swipeIconCircle.layer.cornerRadius = 21
         swipeIconView.frame = swipeIconCircle.bounds.insetBy(dx: 10, dy: 10)
@@ -524,9 +537,13 @@ nonisolated enum ProactiveDeckLayout {
 
     private func applyColors() {
         let hair = max(HQShape.pixel(traitCollection.displayScale), 1)
-        let edge = ChatPalette.promptEdge.resolvedColor(with: traitCollection)
-        let fallbackEdge = ChatPalette.separator.resolvedColor(with: traitCollection).withAlphaComponent(0.6)
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        let highContrast = traitCollection.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+        let edge = ChatPalette.decisionEdge.resolvedColor(with: traitCollection)
+        let fallbackEdge = ChatPalette.separator.resolvedColor(with: traitCollection).withAlphaComponent(0.35)
         let strokeColor = edge.cgColor.alpha > 0 ? edge.cgColor : fallbackEdge.cgColor
+        let cardRadius: CGFloat = Theme.isDesktop ? HQShape.radius(12, .card) : 22
+        let badgeRadius: CGFloat = Theme.isDesktop ? 6 : 11
 
         introPill.backgroundColor = ChatPalette.botBubble
         introLabel.textColor = ChatPalette.label
@@ -534,22 +551,46 @@ nonisolated enum ProactiveDeckLayout {
         settledPill.backgroundColor = ChatPalette.fill3
         settledLabel.textColor = ChatPalette.label2
 
-        frontCard.backgroundColor = ChatPalette.promptCard
+        frontCard.backgroundColor = ChatPalette.decisionCard
         frontCard.layer.borderColor = strokeColor
         frontCard.layer.borderWidth = hair
 
-        backCard1.backgroundColor = ChatPalette.promptCard
+        let showElevation = !deckHost.isHidden && !Theme.isDesktop && !highContrast
+        if showElevation, !frontCard.bounds.isEmpty {
+            frontCard.layer.shadowColor = (isDark ? UIColor.black : UIColor(hex: 0x1F2328)).cgColor
+            frontCard.layer.shadowOpacity = isDark ? 0.36 : 0.11
+            frontCard.layer.shadowRadius = 14
+            frontCard.layer.shadowOffset = CGSize(width: 0, height: 6)
+            frontCard.layer.shadowPath = UIBezierPath(roundedRect: frontCard.bounds, cornerRadius: cardRadius).cgPath
+        } else {
+            frontCard.layer.shadowOpacity = 0
+            frontCard.layer.shadowPath = nil
+        }
+
+        backCard1.backgroundColor = ChatPalette.decisionCard
         backCard1.layer.borderColor = strokeColor
         backCard1.layer.borderWidth = hair
         backCard1.alpha = 0.88
 
-        backCard2.backgroundColor = ChatPalette.promptCard
+        backCard2.backgroundColor = ChatPalette.decisionCard
         backCard2.layer.borderColor = strokeColor
         backCard2.layer.borderWidth = hair
         backCard2.alpha = 0.65
 
-        iconBadge.backgroundColor = ChatPalette.fill3
-        iconGlyph.tintColor = ChatPalette.label2
+        let amber = Self.badgeAmber.resolvedColor(with: traitCollection)
+        iconBadge.backgroundColor = amber
+        iconGlyph.tintColor = isDark ? ChatPalette.decisionCard : .white
+        if showElevation, !iconBadge.bounds.isEmpty {
+            iconBadge.layer.shadowColor = amber.cgColor
+            iconBadge.layer.shadowOpacity = isDark ? 0.34 : 0.42
+            iconBadge.layer.shadowRadius = 7
+            iconBadge.layer.shadowOffset = CGSize(width: 0, height: 3)
+            iconBadge.layer.shadowPath = UIBezierPath(roundedRect: iconBadge.bounds, cornerRadius: badgeRadius).cgPath
+        } else {
+            iconBadge.layer.shadowOpacity = 0
+            iconBadge.layer.shadowPath = nil
+        }
+
         countLabel.textColor = ChatPalette.label3
         titleLabel.textColor = ChatPalette.label
         pitchLabel.textColor = ChatPalette.label2
