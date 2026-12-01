@@ -242,6 +242,11 @@ enum MacGlassShell {
         traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.10) : UIColor(white: 1, alpha: 0.85)
     }
 
+    /// [mac-inside-glass] The Settings column's surface: none on the half-clear card, the card's base otherwise.
+    nonisolated static let settingsColumnColor = UIColor { @Sendable traits in
+        clearCanvas(traits) ? .clear : canvasBaseColor.resolvedColor(with: traits)
+    }
+
     /// Frosted header veil matching `canvasBaseColor` when scrolled content passes under the chat bar.
     nonisolated static let canvasBarVeilColor = UIColor { @Sendable traits in
         let solid = !isTransparencyEnabled

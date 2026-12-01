@@ -891,6 +891,10 @@ final class MacSidebar: UIView {
             // 2026-11-13] Fixed between the lists (`footEdge`), so the foot's rows scroll under it.
             let line = MacRailLine(wide: !folded)
             line.translatesAutoresizingMaskIntoConstraints = false
+            // [sidebar-foot-line] Owner 2026-12-01 ("the line over Sessions on the left bar is kinda odd when you are
+            // showing bots in the sidebar"): in the iOS look the sidebar is one sheet of glass and the bots already fade
+            // out at their foot, so the rule read as a stray mark. Its room stays; the Desktop Look keeps the line.
+            line.isHidden = !Theme.isDesktop
             footEdge.addSubview(line)
             NSLayoutConstraint.activate([
                 line.topAnchor.constraint(equalTo: footEdge.topAnchor),
@@ -2137,6 +2141,7 @@ final class MacSidebar: UIView {
         chatRows.values.forEach { $0.recolor() }   // [chats-under]
         railAdd?.recolor()
         (stack.arrangedSubviews + botsStack.arrangedSubviews + foot.arrangedSubviews + footEdge.subviews).compactMap { $0 as? MacRailLine }.forEach { $0.recolor() }
+        footEdge.subviews.forEach { $0.isHidden = !Theme.isDesktop }   // [sidebar-foot-line]
         botsStack.arrangedSubviews.compactMap { $0 as? MacSidebarHeading }.forEach { $0.recolor() }
         botsStack.arrangedSubviews.compactMap { $0 as? MacSidebarEmptyHint }.forEach { $0.recolor() }
         openHeader?.recolor()

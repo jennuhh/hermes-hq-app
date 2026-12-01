@@ -246,6 +246,12 @@ nonisolated enum ChatMetrics {
     /// [soft-chat-bar] How far under the chat's bar the rows are whole again in the Mac's iOS look: they thin out over
     /// this and are gone by the bar's foot (`ChatViewController.macBarFoot`).
     static let macBarFade: CGFloat = 24
+    /// [glass-chat-edges] On the Mac's half-clear card the replies are frosted cards, and a card fading out against
+    /// the bar or the box read as a slab behind them: the rows are gone this far under the bar's foot and this far
+    /// above the box's line, and are whole again `macCardBarFade` further under the bar.
+    static let macCardBarClear: CGFloat = 6
+    static let macCardBarFade: CGFloat = 40
+    static let macCardBoxClear: CGFloat = 12
     /// Space between the newest row and the composer's top. [mac-ui-issues] 16 on the Mac: its box rises 3 pt above the
     /// row, so at 8 the newest bubble sat 4 px above the box on the screen and read as stuck to it. [mac-top-glass] 32
     /// since 2026-11-15: the words fade out over this space as they scroll toward the box

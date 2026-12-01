@@ -255,9 +255,6 @@ final class MacSettingsNavigationController: UINavigationController {
         delegate = PushedPageTitles.shared
         // Opt out of `MacGlassCanvasTrait` so Settings pages and the Settings nav column always paint their
         // solid opaque surfaces instead of double-washing `paneGroupedPage` over translucent glass.
-        traitOverrides[MacGlassCanvasTrait.self] = false
-        view.isOpaque = true
-        view.backgroundColor = solidSurface
         applyBarAppearance()
         for name in [Theme.didChange, MacGlassShell.transparencyDidChange] {
             tokens.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -274,7 +271,13 @@ final class MacSettingsNavigationController: UINavigationController {
     }
 
     func applyBarAppearance() {
-        view.backgroundColor = solidSurface
+        // [mac-inside-glass] Owner 2026-12-01: Settings takes the chat's glass. On the half-clear card the column and
+        // the pages draw no surface of their own (the pages keep `paneGroupedPage`'s faint tint), so the desktop's
+        // colour comes through as in a chat; otherwise both stay solid, as before.
+        let glass = MacGlassShell.clearCanvas(traitCollection)
+        if glass { traitOverrides.remove(MacGlassCanvasTrait.self) } else { traitOverrides[MacGlassCanvasTrait.self] = false }
+        view.isOpaque = !glass
+        view.backgroundColor = glass ? .clear : solidSurface
         let rest = UINavigationBarAppearance()
         rest.configureWithTransparentBackground()
         rest.backgroundColor = nil
@@ -282,7 +285,7 @@ final class MacSettingsNavigationController: UINavigationController {
         rest.titleTextAttributes = [.foregroundColor: HQPalette.label, .font: MacType.pageTitle]
 
         let scrolled = rest.copy()
-        scrolled.backgroundColor = solidSurface
+        scrolled.backgroundColor = glass ? MacGlassShell.canvasPageBarVeilColor : solidSurface
 
         navigationBar.scrollEdgeAppearance = rest
         navigationBar.compactScrollEdgeAppearance = rest
@@ -472,8 +475,8 @@ final class MacSettingsController {
         closeItem.accessibilityIdentifier = "mac-settings.back"
         closeItem.accessibilityLabel = "Close Settings"
         host.navigationItem.rightBarButtonItem = closeItem
-        host.view.isOpaque = true
-        host.view.backgroundColor = MacGlassShell.canvasBaseColor
+        host.view.isOpaque = false
+        host.view.backgroundColor = MacGlassShell.settingsColumnColor
         host.view.accessibilityIdentifier = "mac-settings.sidebar"
         self.sidebarController = host
 
@@ -924,7 +927,7 @@ private struct MacSettingsSidebarView: View {
             }
             .scrollIndicators(.hidden)
         }
-        .background(Color(uiColor: MacGlassShell.canvasBaseColor).ignoresSafeArea())
+        .background(Color(uiColor: MacGlassShell.settingsColumnColor).ignoresSafeArea())
     }
 
     // MARK: Capsule Search
@@ -1004,7 +1007,7 @@ private struct MacSettingsSidebarView: View {
             }
             .padding(.horizontal, MacSidebar.iconLeading)
             .padding(.vertical, 8)
-            .background(on ? Self.selectionFill : Color.clear, in: RoundedRectangle(cornerRadius: Self.selectionRadius, style: .continuous))
+            .modifier(MacSettingsRowMark(on: on, fill: Self.selectionFill, radius: Self.selectionRadius))
             .hqPointerFill(Self.selectionRadius, on: !on)
             .contentShape(Rectangle())
         }
@@ -1159,7 +1162,7 @@ private struct MacSettingsSidebarView: View {
             }
             .padding(.horizontal, MacSidebar.iconLeading)
             .frame(minHeight: rowMinHeight)
-            .background(on ? Self.selectionFill : Color.clear, in: RoundedRectangle(cornerRadius: Self.selectionRadius, style: .continuous))
+            .modifier(MacSettingsRowMark(on: on, fill: Self.selectionFill, radius: Self.selectionRadius))
             .hqPointerFill(Self.selectionRadius, on: !on)
             .contentShape(Rectangle())
         }
@@ -1234,6 +1237,27 @@ private struct MacSettingsSidebarView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("settings.result.\(result.id)")
             }
+        }
+    }
+}
+/// [mac-inside-glass] A chosen Settings row: the accent fill, or on the glass card the sidebar's lit lens
+/// (`MacSelection.lens`), so Settings and the bots' list mark a row the same way.
+private struct MacSettingsRowMark: ViewModifier {
+    let on: Bool
+    let fill: Color
+    let radius: CGFloat
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        if on, MacSelection.lensApplies(UITraitCollection.current) {
+            let dark = scheme == .dark
+            content
+                .background(Color.white.opacity(dark ? 0.17 : 0.62), in: shape)
+                .overlay(shape.strokeBorder(Color.white.opacity(dark ? 0.16 : 0.9), lineWidth: HQShape.hairline))
+                .shadow(color: .black.opacity(dark ? 0.28 : 0.10), radius: 5, y: 1.5)
+        } else {
+            content.background(on ? fill : Color.clear, in: shape)
         }
     }
 }

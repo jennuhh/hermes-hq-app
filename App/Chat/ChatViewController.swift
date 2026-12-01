@@ -1451,7 +1451,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// (its top while it is away: where the notices, the activity pill and the arrow stand) is the box's top, so every
     /// gap above the box is measured from the line a person sees.
     private let transcriptFade = CAGradientLayer()   // [Mac AAA 2026-11-17] `fadeTranscriptAtBox`
-    private var lastTranscriptFade: (bounds: CGRect, foot: CGFloat?, gone: CGFloat?)?
+    private var lastTranscriptFade: (bounds: CGRect, foot: CGFloat?, gone: CGFloat?, cards: Bool)?
 
     /// [Mac AAA 2026-11-17] How far the bar's title (the name, and "Working…" under it) reaches below the bar's foot:
     /// at a large UI Scale it outgrew the bar, and the status capsule, placed from the bar's foot, ran through its
@@ -1498,11 +1498,23 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let bounds = edgeHost.bounds
         let height = bounds.height
         guard height > 1 else { return }
-        if let last = lastTranscriptFade, last.bounds == bounds, last.foot == foot, last.gone == gone,
+        // [glass-chat-edges] Owner 2026-12-01, of the half-clear card ("there is a weird background on the top and
+        // bottom of a chat"): a frosted reply card fading out right against the bar's foot and the box's line read
+        // as a grey slab behind each. There the cards are gone a clear gap before both, and thin out over a longer
+        // run under the bar, so what is left of a card is a card dissolving, not a backing.
+        #if targetEnvironment(macCatalyst)
+        let cards = traitCollection[MacGlassCanvasTrait.self] && MacGlassShell.clearCanvas(traitCollection)
+        #else
+        let cards = false
+        #endif
+        if let last = lastTranscriptFade, last.bounds == bounds, last.foot == foot, last.gone == gone, last.cards == cards,
            edgeHost.layer.mask === transcriptFade {
             return
         }
-        lastTranscriptFade = (bounds, foot, gone)
+        lastTranscriptFade = (bounds, foot, gone, cards)
+        let barClear: CGFloat = cards ? ChatMetrics.macCardBarClear : 0
+        let barFade: CGFloat = cards ? ChatMetrics.macCardBarFade : ChatMetrics.macBarFade
+        let boxClear: CGFloat = cards ? ChatMetrics.macCardBoxClear : 2
         let fade = transcriptFade
         CATransaction.begin()
         // [Mac AAA 2026-11-17] Inside a float's own animation (a banner, the queue card, a notice coming or going) the
@@ -1524,13 +1536,13 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         if let foot {
             // Gone by the bar's foot, whole again `macBarFade` under it.
             colors += [UIColor.clear.cgColor] + steps.map(eased)
-            locations += [0] + steps.map { place(foot + ChatMetrics.macBarFade * $0) }
+            locations += [0] + steps.map { place(foot + barClear + barFade * $0) }
         } else {
             colors.append(UIColor.black.cgColor)
             locations.append(0)
         }
         if let gone {
-            let start = max(gone - ChatMetrics.composerContentGap, (foot ?? 0) + (foot == nil ? 0 : ChatMetrics.macBarFade)), end = max(start, gone - 2)
+            let start = max(gone - ChatMetrics.composerContentGap, (foot ?? 0) + (foot == nil ? 0 : barClear + barFade)), end = max(start, gone - boxClear)
             colors += steps.map { eased(1 - $0) } + [UIColor.clear.cgColor]
             locations += steps.map { place(start + (end - start) * $0) } + [1]
         } else {
