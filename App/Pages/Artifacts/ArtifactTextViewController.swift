@@ -32,11 +32,17 @@ final class ArtifactTextViewController: UIViewController, UITextViewDelegate {
     private var hasModes: Bool { markdown || htmlPreview != nil }
     /// The page's own toolbar holds Preview | Source (the iPhone and iPad). On the Mac it sits in the bar beside Share,
     /// as a Mac window's segmented choice does, not a floating capsule at the window's foot (Mac pass round 3).
+    #if DEBUG
+    var modesUnderOverride: Bool?
+    #endif
     private var modesUnder: Bool {
+        #if DEBUG
+        if let modesUnderOverride { return modesUnderOverride }
+        #endif
         #if targetEnvironment(macCatalyst)
-        false
+        return false
         #else
-        hasModes
+        return hasModes
         #endif
     }
     /// [mac] Kept by itself: a chat's sheet (ChatSheet.wrap) puts Done first on the Mac's trailing side, so
@@ -204,12 +210,9 @@ final class ArtifactTextViewController: UIViewController, UITextViewDelegate {
     /// Preview | Source under the page: the system's control in the iOS look; in the Desktop Look the desktop's
     /// outlined strip (UISegmentedControl draws iOS 26's pill whatever it is given, and there showed neither half chosen).
     private func buildModes() {
-        if let old = modeHost {
-            old.willMove(toParent: nil)
-            old.removeFromParent()
-            modeHost = nil
-        }
+        let oldItem = modeItem
         let control: UIView
+        let nextHost: UIViewController?
         if Theme.isDesktop {
             let host = UIHostingController(rootView: ArtifactModeStrip(choice: mode) { [weak self] in self?.render() })
             host.view.backgroundColor = .clear
@@ -217,11 +220,13 @@ final class ArtifactTextViewController: UIViewController, UITextViewDelegate {
             #if targetEnvironment(macCatalyst)
             MacTitleBarClick.markInteractive(host.view)
             #endif
-            addChild(host)
-            host.didMove(toParent: self)
-            modeHost = host
+            // Never add `host` as a child of `self`: UIBarButtonItem mounts `host.view` inside UINavigationBar /
+            // UIToolbar (owned by UINavigationController), so parenting `host` under `self` throws
+            // UIViewControllerHierarchyInconsistency on layout. `modeHost` retains it while the bar item lives.
+            nextHost = host
             control = host.view
         } else {
+            nextHost = nil
             let segments = UISegmentedControl(items: ["Preview", "Source"])
             segments.selectedSegmentIndex = mode.index
             segments.addAction(UIAction { [weak self, weak segments] _ in
@@ -247,17 +252,18 @@ final class ArtifactTextViewController: UIViewController, UITextViewDelegate {
         if modesUnder {
             toolbarItems = [.flexibleSpace(), item, .flexibleSpace()]
         } else {
-            placeModesInBar(loaded && contentUnavailableConfiguration == nil)
+            placeModesInBar(loaded && contentUnavailableConfiguration == nil, replacing: oldItem)
         }
+        modeHost = nextHost
     }
 
     private var modeItem: UIBarButtonItem?
 
     /// [mac] Preview | Source beside Share in the bar; gone while the file couldn't be read (nothing to switch).
-    private func placeModesInBar(_ shown: Bool) {
+    private func placeModesInBar(_ shown: Bool, replacing oldItem: UIBarButtonItem? = nil) {
         guard let share = shareButton else { return }
         // Whatever else sits there stays (a chat's sheet has Done first): only the switch comes and goes, after Share.
-        var items = (navigationItem.rightBarButtonItems ?? [share]).filter { $0 !== modeItem }
+        var items = (navigationItem.rightBarButtonItems ?? [share]).filter { $0 !== modeItem && $0 !== oldItem }
         if shown, let modeItem {
             let at = items.firstIndex { $0 === share }.map { $0 + 1 } ?? items.count
             items.insert(modeItem, at: at)
