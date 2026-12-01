@@ -11,7 +11,7 @@ final class ChatRefineUITests: XCTestCase {
         app.launchEnvironment["HQN_SIGNIN_USERNAME"] = account.username
         app.launchEnvironment["HQN_SIGNIN_PASSWORD"] = account.password
         app.launchArguments = ["-HQDebugResetAccounts", "YES", "-HQDebugOpenBot", "default",
-                               "-hq.chat.toolCallStyle", "bottom", "-hq.chat.fewerTimestamps", "YES",
+                               "-hq.chat.toolCallStyle", "bottom",
                                "-dispatch.notifications.asked", "YES"]
         app.launch()
         // The drawn title is "3 steps" (covered in ChatRefineTests); VoiceOver retains the full description.

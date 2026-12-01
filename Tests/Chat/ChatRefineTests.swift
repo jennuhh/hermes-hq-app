@@ -12,12 +12,10 @@ import UIKit
         ToolCall(id: id, name: name, title: name, argsText: args, summary: nil, state: .done, durationSeconds: seconds)
     }
 
-    func input(_ messages: [ChatMessage], fewerTimes: Bool = true, style: ToolCallStyle = .bottom) -> ChatRowBuilder.Input {
+    func input(_ messages: [ChatMessage], style: ToolCallStyle = .bottom) -> ChatRowBuilder.Input {
         var a = ActivityRowsInput()
         a.style = style
-        var i = ChatRowBuilder.Input(messages: messages, isRunning: false, botName: "Hermes", expanded: [], scope: "t", activity: a)
-        i.fewerTimes = fewerTimes
-        return i
+        return ChatRowBuilder.Input(messages: messages, isRunning: false, botName: "Hermes", expanded: [], scope: "t", activity: a)
     }
 
     /// 12:00:00 two days ago, plus `seconds`.
@@ -39,97 +37,60 @@ import UIKit
 
     // MARK: 3 · tails
 
-    @Test func yourBubblesKeepTheirTailUnderFewerTimestamps() {
+    @Test func bubblesKeepTheirTailWithNoInlineTime() {
         let messages = [me("u1", 0), me("u2", 20), bot("a1", 65), me("u3", 600)]
-        for fewer in [true, false] {
-            let all = bubbles(ChatRowBuilder.build(input(messages, fewerTimes: fewer)))
-            let tails = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0.bubble.tail) })
-            // A run's last bubble has the tail, yours and the bot's alike; the first of your two doesn't.
-            #expect(tails == ["u1": false, "u2": true, "a1": true, "u3": true], "fewer \(fewer): \(tails)")
-            // Fewer Timestamps still draws no time in yours.
-            #expect(all.filter { $0.bubble.mine && $0.bubble.tail }.allSatisfy { ($0.bubble.time == nil) == fewer })
+        let all = bubbles(ChatRowBuilder.build(input(messages)))
+        let tails = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0.bubble.tail) })
+        // A run's last bubble has the tail, yours and the bot's alike; the first of your two doesn't.
+        #expect(tails == ["u1": false, "u2": true, "a1": true, "u3": true], "\(tails)")
+        // No bubble draws an inline time; VoiceOver still gets spokenTime on run ends.
+        #expect(all.allSatisfy { $0.bubble.time == nil })
+        let spoken = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0.bubble.spokenTime != nil) })
+        #expect(spoken == ["u1": false, "u2": true, "a1": true, "u3": true])
+    }
+
+    // MARK: 7 · centered date and time headers
+
+    @Test func centeredHeadersShowDateOnDayChangeAndClockOnSameDayGap() throws {
+        let style = ChatStyle.make(category: .large)
+        // First message (2 days ago at 12:00), reply 1 min later (no header), message 45 min later (same-day clock),
+        // message next day (date + clock).
+        let messages = [me("u1", 0), bot("a1", 60), me("u2", 45 * 60), bot("a2", 46 * 60), me("u3", 24 * 3600)]
+        var inp = input(messages)
+        inp.now = Date()
+        let rows = ChatRowBuilder.build(inp)
+        let headers: [(id: String, text: String)] = rows.compactMap { row in
+            guard case .day = row.kind, case .line(let line) = TextLayout.make(row, width: 402, style: style).content else { return nil }
+            return (row.messageId, line.text.text.string)
+        }
+        #expect(headers.map(\.id) == ["u1", "u2", "u3"])
+        #expect(headers[0].text == ChatRowBuilder.dayLabel(at(0), now: inp.now))
+        #expect(headers[1].text == ChatRowBuilder.clock(at(45 * 60)), "same-day 30-min gap shows time only")
+        #expect(headers[2].text == ChatRowBuilder.dayLabel(at(24 * 3600), now: inp.now))
+        // No bubble draws an inline time in its layout either.
+        for row in rows where row.isBubble {
+            guard case .bubble(let b) = TextLayout.make(row, width: 402, style: style).content else { continue }
+            #expect(b.timeText == nil)
         }
     }
 
-    // MARK: 7 · one time per minute
-
-    @Test func aMinuteOfRepliesDrawsItsTimeOnce() {
-        // 12:01:05 and 12:01:40 are one minute; 12:03 is its own.
-        let messages = [me("u1", 0), bot("a1", 65), me("u2", 80), bot("a2", 100), me("u3", 170), bot("a3", 185)]
-        func replies(_ fewer: Bool) -> [(String, Date?, Date?)] {
-            bubbles(ChatRowBuilder.build(input(messages, fewerTimes: fewer))).filter { !$0.bubble.mine }.map { ($0.id, $0.bubble.time, $0.bubble.spokenTime) }
-        }
-        let fewer = replies(true)
-        #expect(fewer.map(\.0) == ["a1", "a2", "a3"])
-        #expect(fewer.map(\.1) == [nil, at(100), at(185)], "the minute's last reply carries its time")
-        #expect(fewer.map(\.2) == [at(65), nil, nil], "VoiceOver still reads the one not drawn")
-        // Every reply keeps its tail.
-        #expect(bubbles(ChatRowBuilder.build(input(messages))).filter { !$0.bubble.mine }.allSatisfy { $0.bubble.tail })
-        // With Fewer Timestamps off, every time is drawn.
-        #expect(replies(false).map(\.1) == [at(65), at(100), at(185)])
-    }
-
-    @Test func aReplyThatDrewNothingOrFailedHidesNoTime() {
-        var failed = bot("a2", 100)
-        failed.error = "overloaded"
-        #expect(!ChatRowBuilder.laterReplyInTheSameMinute([bot("a1", 65), me("u", 80), failed], after: 0))
-        #expect(!ChatRowBuilder.laterReplyInTheSameMinute([bot("a1", 65), me("u", 80), bot("a2", 100, [.text("  ")])], after: 0))
-        #expect(!ChatRowBuilder.laterReplyInTheSameMinute([bot("a1", 65), me("u", 80)], after: 0))
-        #expect(!ChatRowBuilder.laterReplyInTheSameMinute([bot("a1", 65), bot("a2", 125)], after: 0), "the next minute")
-        #expect(ChatRowBuilder.laterReplyInTheSameMinute([bot("a1", 65), me("u", 80), bot("a2", 100)], after: 0))
-    }
-
-    /// A reply arriving in the newest minute takes the time off the one before it: the rows the screen holds after the
-    /// partial rebuild are the rows a full build makes.
-    @Test func aNewReplyInTheMinuteRebuildsTheOneBeforeIt() {
-        let before = [me("u1", 0), bot("a1", 65), me("u2", 80)]
+    @Test func pagingInOlderSameDayMessagesUpdatesHeaderToClockOnly() throws {
+        let style = ChatStyle.make(category: .large)
+        let initial = [me("u2", 45 * 60), bot("a2", 46 * 60)]
         var model = ChatRowModel()
-        model.rebuildAll(input(before), syncMessages: 160, oldestShown: nil)
-        #expect(bubbles(Array(model.allRows)).first { $0.id == "a1" }?.bubble.time == at(65))
-        let after = before + [bot("a2", 100)]
-        model.rebuildNewest(input(after), touching: ["a2"])
-        let held = bubbles(Array(model.allRows.reversed()))
-        let full = bubbles(ChatRowBuilder.build(input(after)))
-        #expect(held.map(\.id) == full.map(\.id))
-        #expect(held.map(\.bubble.time) == full.map(\.bubble.time))
-        #expect(held.first { $0.id == "a1" }?.bubble.time == nil)
-        let heldRows = held.map(\.row), fullRows = full.map(\.row)
-        for i in heldRows.indices where i < fullRows.count {
-            #expect(ChatRowDiff.same(heldRows[i], fullRows[i]), "row \(i) is the row a full build makes")
+        model.rebuildAll(input(initial), syncMessages: 160, oldestShown: nil)
+        let beforeDay = try #require(model.allRows.first { $0.id == "u2|day" })
+        if case .line(let line) = TextLayout.make(beforeDay, width: 402, style: style).content {
+            #expect(line.text.text.string == ChatRowBuilder.dayLabel(at(45 * 60), now: Date()))
         }
-    }
-
-    @Test func aMissingTimestampDoesNotBreakMinuteRebuilds() {
-        var untimed = me("u2", 80)
-        untimed.timestamp = nil
-        var anotherUntimed = me("u3", 90)
-        anotherUntimed.timestamp = nil
-        let before = [me("u1", 0), bot("a1", 65), untimed, anotherUntimed]
-        var model = ChatRowModel()
-        model.rebuildAll(input(before), syncMessages: 160, oldestShown: nil)
-        let after = before + [bot("a2", 100)]
-        model.rebuildNewest(input(after), touching: ["a2"])
-        let held = bubbles(Array(model.allRows.reversed()))
-        let full = bubbles(ChatRowBuilder.build(input(after)))
-        #expect(held.map(\.bubble.time) == full.map(\.bubble.time))
-    }
-
-    @Test func editingAnOlderReplyUpdatesThePrecedingMinuteTimes() {
-        var failed = bot("a2", 100)
-        failed.error = "overloaded"
-        let before = [me("u1", 0), bot("a1", 65), me("u2", 80), failed, me("u3", 170), bot("a3", 185)]
-        for newest in [true, false] {
-            var model = ChatRowModel()
-            model.rebuildAll(input(before), syncMessages: 160, oldestShown: nil)
-            var after = before
-            after[3] = bot("a2", 100)
-            if newest { model.rebuildNewest(input(after), touching: ["a2"]) }
-            else { model.rebuildMessages(input(after), 3...3) }
-            let held = bubbles(Array(model.allRows.reversed()))
-            let full = bubbles(ChatRowBuilder.build(input(after)))
-            #expect(held.map(\.id) == full.map(\.id))
-            #expect(held.map(\.bubble.time) == full.map(\.bubble.time), "newest \(newest)")
+        // Older messages from the same day arrive at the front.
+        let paged = [me("u1", 0), bot("a1", 60)] + initial
+        model.rebuildOldest(input(paged), added: 2)
+        let afterDay = try #require(model.allRows.first { $0.id == "u2|day" })
+        if case .line(let line) = TextLayout.make(afterDay, width: 402, style: style).content {
+            #expect(line.text.text.string == ChatRowBuilder.clock(at(45 * 60)))
         }
+        #expect(beforeDay.fingerprint != afterDay.fingerprint)
     }
 
     @Test func shortenedWorkLineKeepsFullAccessibilityWords() throws {

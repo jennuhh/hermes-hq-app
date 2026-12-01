@@ -10,10 +10,11 @@ nonisolated struct ChatRow: @unchecked Sendable {
         case modelFallback(ModelFallbackRow)
         case toolRun(ToolRunRow)
         case thought(ThoughtRow)
-        /// A day separator at this message time; `now` decides "Today" / "Yesterday" (the label is made at layout
-        /// time, off the main thread, and its day number is part of the row's fingerprint). [idle] `until`: the last day
-        /// of an update group under it that spans days ("Oct 26 – Nov 6").
-        case day(Date, now: Date, until: Date? = nil)
+        /// A centered date/time separator at this message time; `now` decides "Today" / "Yesterday" (the label is made
+        /// at layout time, off the main thread, and its day number is part of the row's fingerprint). [idle] `until`:
+        /// the last day of an update group under it that spans days ("Oct 26 – Nov 6"). `sameDay`: true when the
+        /// previous timed message fell on the same local day, so the header shows only the time ("11:09 AM").
+        case day(Date, now: Date, until: Date? = nil, sameDay: Bool = false)
         case notice(String)
         /// A finished subagent or background process: one line ("Subagent Task Completed: <goal>") that opens on its
         /// result, as the desktop's BackgroundResult (system-message.tsx).
@@ -69,9 +70,9 @@ nonisolated struct BubbleRow {
     var joinsAbove: Bool
     var joinsBelow: Bool
     var tail: Bool
-    /// The run's time (formatted "9:14 AM" at layout time), only on the bubble that ends a run.
+    /// Unused for drawing (all dates and times live in centered `.day` headers); always nil from `ChatRowBuilder`.
     var time: Date?
-    /// [a11y] Fewer Timestamps leaves your run's last bubble without a drawn time; VoiceOver still reads this one.
+    /// [a11y] Bubbles draw no inline time; VoiceOver still reads this one on a run's last bubble.
     var spokenTime: Date? = nil
     var pending: Bool
     var streaming: Bool
@@ -341,8 +342,6 @@ nonisolated enum ChatRowBuilder {
         var media: ChatMediaSnapshot = .empty
         /// [activity] Tool Call Style, After Reply › Hide, reasoning flags and timing, live subagents (ActivityRows.swift).
         var activity = ActivityRowsInput()
-        /// Fewer Timestamps: day lines only at a date change, times only under the bot's replies.
-        var fewerTimes = false
         /// [groups] Set for a room: typing rows, "Not Delivered".
         var room: RoomRowsInput? = nil
         /// The chat's own bot as a sender, for the face before its name when other senders have spoken.
@@ -436,19 +435,21 @@ nonisolated enum ChatRowBuilder {
         for index in contextStart..<contextEnd {
             let m = messages[index]
             let before = rows.count
-            // A message that draws nothing draws no day line, and the next one is measured from the one before it.
+            // A message that draws nothing draws no day/time line, and the next one is measured from the one before it.
             if let t = m.timestamp, !made.at(index).isEmpty {
-                // [idle] A run over days names them even where its first day is the last message's (Fewer Timestamps).
+                // [idle] A run over days names them even where its first day is the last message's.
                 let until = runDays[index]
-                if needsDayBreak(previous: lastTimed, current: t, datesOnly: input.fewerTimes) || until != nil,
+                if needsDayBreak(previous: lastTimed, current: t) || until != nil,
                    !insideRun.contains(index) {
+                    let sameDay = lastTimed.map { LocalDay.number($0) == LocalDay.number(t) } ?? false
                     var h = Hasher()
                     h.combine(t.timeIntervalSince1970)
                     h.combine(today)
                     h.combine(until)
+                    h.combine(sameDay)
                     rows.append(ChatRow(id: "\(m.id)|day", messageId: m.id, scope: input.scope, fingerprint: h.finalize(),
-                                        kind: .day(t, now: input.now, until: until), gapAbove: rows.isEmpty ? 0 : ChatMetrics.turnGap,
-                                        variant: 0))
+                                        kind: .day(t, now: input.now, until: until, sameDay: sameDay),
+                                        gapAbove: rows.isEmpty ? 0 : ChatMetrics.turnGap, variant: 0))
                 }
                 lastTimed = t
             }
@@ -509,7 +510,7 @@ nonisolated enum ChatRowBuilder {
         let unanchoredThreads = upper == messages.count ? ThreadRows.unanchoredRows(input: input) : []
         if upper == lower && !(upper == messages.count && (input.isRunning || !typing.isEmpty || !unanchoredThreads.isEmpty)) { return [] }
         applyRunsAndGaps(&rows, messages: messages, from: contextStart, ownName: input.speakerName,
-                         ownFace: input.ownFace, fewerTimes: input.fewerTimes)
+                         ownFace: input.ownFace)
         // [updates] No action row under the newest reply any more (owner, 2026-10-27): Copy is in its hold menu and the
         // time is on its Worked line.
         // [threads] Unanchored threads (started in an empty chat) stand at the foot so they never vanish.
@@ -1379,7 +1380,7 @@ nonisolated enum ChatRowBuilder {
     }
 
     private static func applyRunsAndGaps(_ rows: inout [ChatRow], messages: [ChatMessage], from contextStart: Int, ownName: String = "",
-                                         ownFace: ChatSender? = nil, fewerTimes: Bool = false) {
+                                         ownFace: ChatSender? = nil) {
         guard !rows.isEmpty else { return }
         // Message index by id, for the messages in play.
         var position: [String: Int] = [:]
@@ -1411,15 +1412,12 @@ nonisolated enum ChatRowBuilder {
             // [threads] A thread hung under this message ends the run: what follows it stands apart.
             let cutBelow = r + 1 < rows.count && ThreadRows.isThread(rows[r + 1])
             let isRunEnd = !nextJoins || cutBelow
-            // Fewer Timestamps: your bubbles carry no time; the reply under them does.
             let endsRun = isRunEnd && lastBubbleRow[message.id] == r
-            // [chat-refine] The tail is the run's end, whoever drew a time: Fewer Timestamps took your bubbles' tails
-            // away with their times, so the bot's had one and yours had none. And a reply's time is drawn once per
-            // minute, on the last reply of that minute (`laterReplyInTheSameMinute`).
             bubble.tail = endsRun
-            let quiet = fewerTimes && (bubble.mine || laterReplyInTheSameMinute(messages, after: mi))
-            bubble.time = endsRun && !quiet ? message.timestamp : nil
-            bubble.spokenTime = endsRun && quiet ? message.timestamp : nil
+            // All dates and times live in centered `.day` headers; bubbles carry no drawn time, while VoiceOver still
+            // speaks the run's time via `spokenTime`.
+            bubble.time = nil
+            bubble.spokenTime = endsRun ? message.timestamp : nil
             if let firstSender, !bubble.mine {
                 bubble.senderInset = true
                 bubble.showsSenderName = bubble.sender != nil && !bubble.joinsAbove
@@ -1522,27 +1520,6 @@ nonisolated enum ChatRowBuilder {
         return false
     }
 
-    /// [chat-refine] How far a reply's time looks ahead for a later reply in its minute, and so how far back a rebuild
-    /// of the newest rows reaches for the replies whose time that hides (`ChatRowModel.rebuildNewest`).
-    static let minuteReach = 8
-
-    /// [chat-refine] Fewer Timestamps: whether a later reply (the bot's own words, within `minuteReach` messages) falls
-    /// in the same clock minute as `messages[index]`, so this one's time would only say that one's again. Read from the
-    /// messages alone, so a rebuilt region and a full build agree.
-    static func laterReplyInTheSameMinute(_ messages: [ChatMessage], after index: Int) -> Bool {
-        guard let time = messages[index].timestamp, messages[index].role == .assistant, messages[index].sender == nil else { return false }
-        var j = index + 1
-        while j < messages.count, j <= index + minuteReach {
-            let next = messages[j]
-            j += 1
-            guard let t = next.timestamp else { continue }
-            guard Calendar.current.isDate(t, equalTo: time, toGranularity: .minute) else { return false }
-            guard next.role == .assistant, next.sender == nil, next.error == nil, !next.interrupted else { continue }
-            if next.parts.contains(where: { if case .text(let words) = $0 { return !ChatText.trimmed(words).isEmpty } else { return false } }) { return true }
-        }
-        return false
-    }
-
     // MARK: Time and day labels (run.ts)
 
     private static let clockFormatter: DateFormatter = {
@@ -1567,17 +1544,16 @@ nonisolated enum ChatRowBuilder {
     /// "9:14 AM" in the device's locale and hour cycle.
     static func clock(_ date: Date) -> String { clockFormatter.string(from: date) }
 
-    /// A day separator goes at the first timed message, a local date change, or after a gap of 30 minutes (only the
-    /// date change with `datesOnly`, Fewer Timestamps).
-    static func needsDayBreak(previous: Date?, current: Date, datesOnly: Bool = false) -> Bool {
+    /// A centered date/time separator goes at the first timed message, a local date change, or after a gap of 30 minutes.
+    static func needsDayBreak(previous: Date?, current: Date) -> Bool {
         guard let previous else { return true }
-        if datesOnly { return LocalDay.number(previous) != LocalDay.number(current) }
         return current.timeIntervalSince(previous) >= ChatMetrics.dayGapSeconds || LocalDay.number(previous) != LocalDay.number(current)
     }
 
-    /// The separator's words: "Today 9:14 AM", "Yesterday 9:14 AM", "Sep 26 9:14 AM" (year added when not this year).
-    static func dayLabel(_ current: Date, now: Date) -> String {
-        "\(dayName(current, now: now)) \(clock(current))"
+    /// The centered separator's words: "Today 9:14 AM", "Yesterday 9:14 AM", "Sep 26 9:14 AM" (year added when not this
+    /// year) on a date change or the first message; "11:09 AM" on a subsequent time gap within the same day.
+    static func dayLabel(_ current: Date, now: Date, sameDay: Bool = false) -> String {
+        sameDay ? clock(current) : "\(dayName(current, now: now)) \(clock(current))"
     }
 
     /// "Today", "Yesterday", "Sep 26" (year added when not this year).
@@ -1596,7 +1572,9 @@ nonisolated enum ChatRowBuilder {
 
     /// Kept for callers that want the old combined test-and-label.
     static func dayLabel(previous: Date?, current: Date, now: Date) -> String? {
-        needsDayBreak(previous: previous, current: current) ? dayLabel(current, now: now) : nil
+        guard needsDayBreak(previous: previous, current: current) else { return nil }
+        let sameDay = previous.map { LocalDay.number($0) == LocalDay.number(current) } ?? false
+        return dayLabel(current, now: now, sameDay: sameDay)
     }
 }
 

@@ -257,7 +257,6 @@ nonisolated enum SettingsWords {
 /// the rows they describe; a row the paragraph said nothing about has none (its name says what it does). Settings
 /// search finds a row by these words on both devices (`SettingsSearch.appRows`); the iPhone keeps its paragraph.
 nonisolated enum ChatRowNotes {
-    static let fewerTimestamps = "Shows a day line only when the date changes, and a time only under the bot’s replies."
     static let showFileChanges = "The “files changed” card under a reply that edited files: Folded is one line that opens on it, Open shows it whole; with it off, ⋯ › Changes still lists them."
     static let newChatAsksProject = "Off, New Chat with a bot picked on Sessions starts in no project at once, with no sheet."
     static func sendWhileBusy(mac: Bool = DeviceWord.isMac) -> String {

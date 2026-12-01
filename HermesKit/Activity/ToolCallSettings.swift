@@ -1,8 +1,7 @@
 // Tool Call Style and Tool Calls After Reply (docs/spec/1x-activity.md §10.1): device-local, in UserDefaults
 // (`hq.chat.toolCallStyle` absent = At the Bottom, `hq.chat.toolCallsAfterReply` absent = keep). Launch arguments such as
 // `-hq.chat.toolCallStyle bubbles` work for tests (the argument domain). Changes post `ToolCallSettings.didChange`.
-// Fewer Timestamps (`hq.chat.fewerTimestamps`, absent = on) lives here too: it changes the same rows and posts the
-// same notification. All of it is drawing only: what Hermes sends and stores is untouched.
+// All of it is drawing only: what Hermes sends and stores is untouched.
 
 import Foundation
 
@@ -62,7 +61,6 @@ nonisolated enum FileChangesLook: String, CaseIterable, Identifiable, Hashable, 
 nonisolated enum ToolCallSettings {
     static let styleKey = "hq.chat.toolCallStyle"
     static let afterReplyKey = "hq.chat.toolCallsAfterReply"
-    static let fewerTimestampsKey = "hq.chat.fewerTimestamps"
     /// The old on/off switch (only "off" was ever stored): still read, so a card someone turned off stays off.
     static let fileChangesKey = "hq.chat.showFileChanges"
     static let fileChangesLookKey = "hq.chat.fileChanges"
@@ -83,18 +81,6 @@ nonisolated enum ToolCallSettings {
         set {
             if newValue == .keep { UserDefaults.standard.removeObject(forKey: afterReplyKey) }
             else { UserDefaults.standard.set(newValue.rawValue, forKey: afterReplyKey) }
-            NotificationCenter.default.post(name: didChange, object: nil)
-        }
-    }
-
-    /// Fewer Timestamps: a day line only when the date changes (not after every 30-minute gap), and a time only under
-    /// the bot's replies, not under yours.
-    static var fewerTimestamps: Bool {
-        // On by default since 2026-10-19 (owner): only "off" is stored.
-        get { UserDefaults.standard.object(forKey: fewerTimestampsKey) as? Bool ?? true }
-        set {
-            if newValue { UserDefaults.standard.removeObject(forKey: fewerTimestampsKey) }
-            else { UserDefaults.standard.set(false, forKey: fewerTimestampsKey) }
             NotificationCenter.default.post(name: didChange, object: nil)
         }
     }

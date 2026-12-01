@@ -113,15 +113,14 @@ struct UpdateGroupsTests {
         #expect(lines(rows).map(\.0) == ["c1|grp"])
         #expect(lines(rows).first?.1.group?.count == 4)
         let line = try #require(rows.first { $0.id == "c1|day" })
-        guard case .day(let first, _, let until) = line.kind else { Issue.record("expected a day line"); return }
+        guard case .day(let first, _, let until, _) = line.kind else { Issue.record("expected a day line"); return }
         #expect(first == t0 + day && until == t0 + 4 * day)
 
-        // Fewer Timestamps: the run starts on the reply's day, and its line still names its days.
-        var fewer = input(messages)
-        fewer.fewerTimes = true
+        // When the run starts on the reply's day, its line still names its days.
+        var sameStart = input(messages)
         messages[1].timestamp = t0 + day - 60
-        fewer.messages = messages
-        #expect(ChatRowBuilder.build(fewer).contains { if case .day(_, _, let until?) = $0.kind { return $0.id == "c1|day" && until == t0 + 4 * day } else { return false } })
+        sameStart.messages = messages
+        #expect(ChatRowBuilder.build(sameStart).contains { if case .day(_, _, let until?, _) = $0.kind { return $0.id == "c1|day" && until == t0 + 4 * day } else { return false } })
 
         // Opened, each member says its day.
         let days = try #require(opened(input(messages), line: "c1|grp")).members.compactMap(\.day)

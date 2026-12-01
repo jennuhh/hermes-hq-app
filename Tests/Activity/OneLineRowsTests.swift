@@ -1,5 +1,5 @@
-// Tool Call Style › One Line, a reply's words as one bubble, and Fewer Timestamps: how a busy bot thread is drawn
-// quieter. Drawing only: the messages are the ones Hermes sent.
+// Tool Call Style › One Line and a reply's words as one bubble: how a busy bot thread is drawn quieter. Drawing only:
+// the messages are the ones Hermes sent.
 
 import Foundation
 import Testing
@@ -11,13 +11,11 @@ struct OneLineRowsTests {
         ToolCall(id: id, name: name, title: name, argsText: args, summary: nil, state: state, durationSeconds: seconds)
     }
 
-    func input(_ messages: [ChatMessage], running: Bool = false, fewerTimes: Bool = false,
+    func input(_ messages: [ChatMessage], running: Bool = false,
                _ configure: (inout ActivityRowsInput) -> Void = { _ in }) -> ChatRowBuilder.Input {
         var a = ActivityRowsInput()
         configure(&a)
-        var i = ChatRowBuilder.Input(messages: messages, isRunning: running, botName: "Hermes", expanded: [], scope: "t", activity: a)
-        i.fewerTimes = fewerTimes
-        return i
+        return ChatRowBuilder.Input(messages: messages, isRunning: running, botName: "Hermes", expanded: [], scope: "t", activity: a)
     }
 
     func reply(_ parts: [ChatPart], streaming: Bool = false) -> [ChatMessage] {
@@ -166,14 +164,15 @@ struct OneLineRowsTests {
         }
         // While it is still writing, each note is its own message, stacked tight under the line (kwojt 2026-11-14).
         #expect(bubbles(ChatRowBuilder.build(input(reply(parts, streaming: true), running: true) { $0.style = .line })) == notes)
-        let rows = ChatRowBuilder.build(input(reply(parts, streaming: true), running: true, fewerTimes: true) { $0.style = .line })
+        let rows = ChatRowBuilder.build(input(reply(parts, streaming: true), running: true) { $0.style = .line })
         let drawn = rows.compactMap { row -> (ChatRow, BubbleRow)? in
             if case .bubble(let b) = row.kind, !b.mine { return (row, b) } else { return nil }
         }
         #expect(drawn.map(\.1.joinsAbove) == [false, true, true])
         #expect(drawn.map(\.1.joinsBelow) == [true, true, false])
         #expect(drawn.map(\.1.tail) == [false, false, true])
-        #expect(drawn.map { $0.1.time != nil } == [false, false, true])
+        #expect(drawn.allSatisfy { $0.1.time == nil })
+        #expect(drawn.map { $0.1.spokenTime != nil } == [false, false, true])
         #expect(drawn.dropFirst().allSatisfy { $0.0.gapAbove == ChatMetrics.runGap })
         // The steps line stays one, above the first note.
         #expect(rows.filter { $0.id == "a|line" }.count == 1)
@@ -182,7 +181,7 @@ struct OneLineRowsTests {
         #expect(line(rows)?.0.tools.map(\.id) == ["t1", "t2", "t3"])
     }
 
-    @Test func fewerTimestampsDrawsADayLineOnlyAtADateChange() {
+    @Test func centeredTimestampsMarkDateChangesAndThirtyMinuteGapsWithNoBubbleTimes() {
         let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date().addingTimeInterval(-86_400 * 2))!
         func at(_ minutes: Double) -> Date { noon.addingTimeInterval(minutes * 60) }
         let messages = [
@@ -192,26 +191,18 @@ struct OneLineRowsTests {
             ChatMessage(id: "a2", role: .assistant, parts: [.text("ok")], timestamp: at(46), rowId: 4),
             ChatMessage(id: "u3", role: .user, parts: [.text("next day")], timestamp: at(24 * 60), rowId: 5),
         ]
-        func days(_ rows: [ChatRow]) -> Int { rows.filter { if case .day = $0.kind { return true } else { return false } }.count }
-        #expect(days(ChatRowBuilder.build(input(messages))) == 3)
-        let fewer = ChatRowBuilder.build(input(messages, fewerTimes: true))
-        #expect(days(fewer) == 2)
-        // Times only under the bot's replies.
-        let times = fewer.compactMap { row -> (Bool, Bool)? in
-            if case .bubble(let b) = row.kind { return (b.mine, b.time != nil) } else { return nil }
+        let built = ChatRowBuilder.build(input(messages))
+        let days = built.compactMap { row -> (String, Bool)? in
+            if case .day(_, _, _, let sameDay) = row.kind { return (row.messageId, sameDay) } else { return nil }
         }
-        #expect(times.filter { $0.0 }.allSatisfy { !$0.1 })
-        #expect(times.filter { !$0.0 }.allSatisfy { $0.1 })
-        // VoiceOver still reads your messages' times: each of yours carries its time to be spoken, no reply does.
-        let spoken = fewer.compactMap { row -> (Bool, Date?)? in
-            if case .bubble(let b) = row.kind { return (b.mine, b.spokenTime) } else { return nil }
+        #expect(days.map(\.0) == ["u1", "u2", "u3"])
+        #expect(days.map(\.1) == [false, true, false])
+        // No chat bubble draws an inline time; VoiceOver still reads each run's time via spokenTime.
+        let drawn = built.compactMap { row -> BubbleRow? in
+            if case .bubble(let b) = row.kind { return b } else { return nil }
         }
-        #expect(spoken.filter { $0.0 }.map(\.1) == [at(0), at(45), at(24 * 60)])
-        #expect(spoken.filter { !$0.0 }.allSatisfy { $0.1 == nil })
-        let all = ChatRowBuilder.build(input(messages)).compactMap { row -> Date?? in
-            if case .bubble(let b) = row.kind { return .some(b.spokenTime) } else { return nil }
-        }
-        #expect(all.allSatisfy { $0 == nil }, "with every time drawn, none is kept apart")
+        #expect(drawn.allSatisfy { $0.time == nil })
+        #expect(drawn.map(\.spokenTime) == [at(0), at(1), at(45), at(46), at(24 * 60)])
     }
 
     @Test func aLongRunCountsItsStepsApartFromTheTitle() {
@@ -257,22 +248,18 @@ struct OneLineRowsTests {
         #expect(line(ChatRowBuilder.build(input(reply(steps, streaming: true), running: true) { $0.style = .line })) != nil)
     }
 
-    @Test func oneLineAndFewerTimestampsAreTheDefaults() {
+    @Test func atTheBottomIsTheDefaultStyle() {
         let d = UserDefaults.standard
-        let keys = [ToolCallSettings.styleKey, ToolCallSettings.fewerTimestampsKey]
-        let saved = keys.map { d.object(forKey: $0) }
-        defer { for (k, v) in zip(keys, saved) { if let v { d.set(v, forKey: k) } else { d.removeObject(forKey: k) } } }
-        keys.forEach(d.removeObject(forKey:))
+        let saved = d.object(forKey: ToolCallSettings.styleKey)
+        defer { if let saved { d.set(saved, forKey: ToolCallSettings.styleKey) } else { d.removeObject(forKey: ToolCallSettings.styleKey) } }
+        d.removeObject(forKey: ToolCallSettings.styleKey)
         #expect(ToolCallSettings.style == .bottom)          // At the Bottom since 2026-10-28
-        #expect(ToolCallSettings.fewerTimestamps)
-        // Rows and "off" are remembered once chosen.
+        // Rows and One Line are remembered once chosen.
         ToolCallSettings.style = .rows
-        ToolCallSettings.fewerTimestamps = false
-        #expect(ToolCallSettings.style == .rows && !ToolCallSettings.fewerTimestamps)
+        #expect(ToolCallSettings.style == .rows)
         ToolCallSettings.style = .line
-        #expect(ToolCallSettings.style == .line)            // One Line is remembered once chosen
+        #expect(ToolCallSettings.style == .line)
         ToolCallSettings.style = .bottom
-        ToolCallSettings.fewerTimestamps = true
-        #expect(d.object(forKey: ToolCallSettings.styleKey) == nil && d.object(forKey: ToolCallSettings.fewerTimestampsKey) == nil)
+        #expect(d.object(forKey: ToolCallSettings.styleKey) == nil)
     }
 }

@@ -81,9 +81,8 @@ nonisolated enum HQShape {
     }
     #endif
 
-    /// The time under a message: replies only in the Desktop Look (phone-ui-desktop.css: your own box has none). The
-    /// layout asks, so no room is kept for a time that is not drawn.
-    static func showsTime(mine: Bool) -> Bool { !(mine && ThemeTable.current.state.desktopLook) }
+    /// Bubbles carry no inline time; all dates and times sit in centered chat headers.
+    static func showsTime(mine: Bool) -> Bool { false }
 
     /// A reply in the Desktop Look has no bubble: its text sits on the page margin, with no padding kept for a bubble
     /// that is not drawn and no face column beside it (owner, 2026-10-14: the reply looked indented). High Contrast

@@ -638,16 +638,14 @@ struct PhotoGridTests {
         #expect(MediaTileView.imageFrame(card: true, image: nil, in: tile) == tile)
     }
 
-    @Test func photosAloneAreTheBubbleWithTheTimeInTheCorner() throws {
+    @Test func photosAloneAreTheBubbleWithNoInlineTime() throws {
         let box = try #require(bubble("", (0..<3).map { photo("p\($0).png", 1600, 1200, index: $0) }))
         #expect(box.mediaOnly)
         let group = try #require(box.mediaGroups.first)
         #expect(box.mediaGroups.count == 1 && group.tiles.count == 3)
         #expect(group.frame == CGRect(origin: .zero, size: box.frame.size).insetBy(dx: 0, dy: 4), "the grid is the bubble, with a little air")
         #expect(group.tileRadius == AttachmentBubbleLayout.gridRadius(inFill: false), "each tile its own rounded card")
-        let capsule = try #require(box.timeCapsule)
-        let last = try #require(group.tiles.last?.frame)
-        #expect(last.offsetBy(dx: group.frame.minX, dy: group.frame.minY).contains(capsule), "the time sits on the last tile: \(capsule) \(last)")
+        #expect(box.timeCapsule == nil && box.timeText == nil, "no time capsule or inline time on photo bubbles")
     }
 
     @Test func aCaptionComesUnderTheGridInsideTheFill() throws {

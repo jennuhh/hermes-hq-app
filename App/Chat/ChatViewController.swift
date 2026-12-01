@@ -668,7 +668,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         input.asks = AskAnswering.shared.rowsInput(messages, queued: askQueuedTexts, scope: scope)                      // [asks]
         input.proactiveDecks = ProactiveDeckStore.shared.rowsInput(messages, queued: proactiveDeckQueuedTexts, scope: proactiveDeckScope)   // [proactive-deck]
         input.clarifyLate = ClarifyLate.answers(messages, queued: clarifyLateQueuedTexts)                                // [questions]
-        input.fewerTimes = ToolCallSettings.fewerTimestamps
         input.externalWorking = externalWorking && !ownerWaiting                                // [external-turn]
         if let source = session as? ChatBackgroundResultSource {
             for m in messages where m.role == .system {

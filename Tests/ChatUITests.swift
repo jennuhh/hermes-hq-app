@@ -236,7 +236,7 @@ struct TextLayoutTests {
         guard case .bubble(let b) = TextLayout.make(mine, width: 402, style: style).content else { Issue.record("not a bubble"); return }
         #expect(b.frame.width <= 320)
         #expect(abs(b.frame.maxX - (402 - 16)) < 0.01)              // trailing, 16 pt in
-        #expect(b.timeText != nil)
+        #expect(b.timeText == nil)
     }
 
     @Test func cellDrawsExactlyTheMeasuredLayout() {
@@ -276,7 +276,7 @@ struct ChatRowBuilderTests {
         ChatRowBuilder.build(.init(messages: messages, isRunning: running, botName: "Hermes", expanded: []))
     }
 
-    @Test func runsShareCornersAndOnlyTheLastHasTailAndTime() {
+    @Test func runsShareCornersAndOnlyTheLastHasTailAndSpokenTime() {
         let rows = build([
             msg("u1", .user, [.text("one")], at: 0),
             msg("u2", .user, [.text("two")], at: 60),
@@ -286,9 +286,9 @@ struct ChatRowBuilderTests {
             if case .bubble(let b) = row.kind { return (row.messageId, b) } else { return nil }
         }
         #expect(bubbles.count == 3)
-        #expect(bubbles[0].1.joinsBelow && !bubbles[0].1.tail && bubbles[0].1.time == nil)
-        #expect(bubbles[1].1.joinsAbove && bubbles[1].1.tail && bubbles[1].1.time != nil)
-        #expect(bubbles[2].1.tail && !bubbles[2].1.joinsAbove)
+        #expect(bubbles[0].1.joinsBelow && !bubbles[0].1.tail && bubbles[0].1.time == nil && bubbles[0].1.spokenTime == nil)
+        #expect(bubbles[1].1.joinsAbove && bubbles[1].1.tail && bubbles[1].1.time == nil && bubbles[1].1.spokenTime != nil)
+        #expect(bubbles[2].1.tail && !bubbles[2].1.joinsAbove && bubbles[2].1.time == nil && bubbles[2].1.spokenTime != nil)
         // 2 pt inside a run; a change of speaker has its own gap (10 pt on the phone).
         #expect(rows.first(where: { $0.messageId == "u2" })?.gapAbove == 2)
         #expect(rows.first(where: { $0.messageId == "a1" })?.gapAbove == ChatMetrics.speakerGap)
@@ -300,8 +300,11 @@ struct ChatRowBuilderTests {
             msg("u2", .user, [.text("two")], at: 100),
             msg("u3", .user, [.text("three")], at: 4000),
         ])
-        let days = rows.filter { if case .day = $0.kind { return true } else { return false } }.map(\.messageId)
-        #expect(days == ["u1", "u3"])
+        let days = rows.compactMap { row -> (String, Bool)? in
+            if case .day(_, _, _, let sameDay) = row.kind { return (row.messageId, sameDay) } else { return nil }
+        }
+        #expect(days.map(\.0) == ["u1", "u3"])
+        #expect(days.map(\.1) == [false, true], "first header includes date; same-day 30-min break shows time only")
     }
 
     @Test func consecutiveToolCallsFoldIntoOneRow() {

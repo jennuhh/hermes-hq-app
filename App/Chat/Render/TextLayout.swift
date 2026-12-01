@@ -773,8 +773,9 @@ nonisolated enum TextLayout {
                 layout.content = .tool(t)
             }
             return layout
-        case .day(let date, let now, let until):
-            let text = until.map { ChatRowBuilder.dayRange(date, $0, now: now) } ?? ChatRowBuilder.dayLabel(date, now: now)
+        case .day(let date, let now, let until, let sameDay):
+            let text = until.map { ChatRowBuilder.dayRange(date, $0, now: now) }
+                ?? ChatRowBuilder.dayLabel(date, now: now, sameDay: sameDay)
             let tk = TextKitLayout(line(text, font: style.day, color: ChatPalette.lineInk, align: .center), width: width - 16)
             let h = 12 + tk.size.height + 12
             return RowLayout(height: ceil(max(0, gap) + h),

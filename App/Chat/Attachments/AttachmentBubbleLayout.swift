@@ -10,7 +10,7 @@ nonisolated enum AttachmentBubbleLayout {
     static let captionGap: CGFloat = 6
 
     private static func timeAttr(_ time: Date?, mine: Bool, capsule: Bool, style: ChatStyle) -> (String?, CGSize) {
-        guard let time, capsule || HQShape.showsTime(mine: mine) else { return (nil, .zero) }   // [desktoplook]
+        guard let time, HQShape.showsTime(mine: mine) else { return (nil, .zero) }
         let text = ChatRowBuilder.clock(time)
         let w = ceil((text as NSString).size(withAttributes: [.font: style.time]).width)
         return (text, CGSize(width: w, height: style.timeLineHeight))

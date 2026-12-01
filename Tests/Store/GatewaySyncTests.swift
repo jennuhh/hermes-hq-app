@@ -316,17 +316,17 @@ struct GatewaySyncTests {
         phone.defaults.set("rosePine", forKey: "hqn.theme.skin")
         phone.settings.defaultsChanged()
         mac.clock += 20
-        mac.defaults.set(true, forKey: "hq.chat.fewerTimestamps")
+        mac.defaults.set(true, forKey: "hqn.inAppTips")
         mac.settings.defaultsChanged()
         await phone.round(); await mac.round(); await phone.round()
         #expect(mac.defaults.string(forKey: "hqn.theme.skin") == "rosePine")
-        #expect(phone.defaults.object(forKey: "hq.chat.fewerTimestamps") as? Bool == true, "a Bool stays a Bool")
+        #expect(phone.defaults.object(forKey: "hqn.inAppTips") as? Bool == true, "a Bool stays a Bool")
         // A newer change on the Mac wins; turning it back off (removed) travels too.
         mac.clock += 100
-        mac.defaults.removeObject(forKey: "hq.chat.fewerTimestamps")
+        mac.defaults.removeObject(forKey: "hqn.inAppTips")
         mac.settings.defaultsChanged()
         await mac.round(); await phone.round()
-        #expect(phone.defaults.object(forKey: "hq.chat.fewerTimestamps") == nil)
+        #expect(phone.defaults.object(forKey: "hqn.inAppTips") == nil)
     }
 
     @Test func savedPromptsTravelAndDeviceThingsDont() async {

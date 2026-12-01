@@ -111,7 +111,6 @@ private func swiftSources(_ folders: [String]) -> [(file: String, lines: [String
     /// names its row (the list scrolls to it) rather than the section.
     @Test func rootSwitchesAndNotificationSwitchesAreSearchable() {
         func find(_ words: String) -> [SettingsSearchEntry] { SettingsSearch.results(words, in: SettingsSearch.appRows) }
-        #expect(find("timestamps").first?.target == .root("row:fewer-timestamps"))
         #expect(find("kanban").first?.target == .root(SettingsSearch.kanbanTabTarget))
         #expect(find("previews").map(\.label).contains("Show Previews"))
         #expect(find("banners").map(\.label).contains("Bot Activity Banners"))
@@ -409,7 +408,6 @@ private func swiftSources(_ folders: [String]) -> [(file: String, lines: [String
         func find(_ words: String) -> [String] { SettingsSearch.results(words, in: SettingsSearch.appRows).map(\.id) }
         #expect(find("reply finishes").contains("app:send-while-busy"))
         #expect(find("ready to type").contains("app:new-chat-mode"))
-        #expect(find("time only under").contains("app:fewer-timestamps"))
         #expect(find("no sheet").contains("app:new-chat-asks-project"))
         #expect(find("react to yours").contains("app:message-reactions"))
     }

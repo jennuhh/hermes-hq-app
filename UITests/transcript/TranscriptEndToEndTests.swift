@@ -35,7 +35,7 @@ final class TranscriptEndToEndTests: XCTestCase {
         // so one run in the Desktop Look doesn't carry over into every test after it.
         let skin = args.contains("-HQDebugDesktopLook") || args.contains("-hqn.theme.desktopLook") ? [] : ["-HQDebugDesktopLook", "NO"]
         app.launchArguments = ["-hq.voice.tip.talk", "YES", "-HQDebugOpenBot", "default", "-dispatch.notifications.asked", "YES"]
-            + look + skin + ["-hq.chat.fewerTimestamps", "NO"] + args
+            + look + skin + args
         app.launch()
         let table = app.tables["chat.table"]
         // `covered`: the launch hook puts a sheet over the chat at once (the Safari view), so the chat is not looked for.

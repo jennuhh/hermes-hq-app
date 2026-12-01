@@ -103,7 +103,6 @@ nonisolated enum ThreadRows {
         var inner = ChatRowBuilder.Input(messages: shown.messages, isRunning: thread.running, botName: input.botName, expanded: [])
         inner.now = input.now
         inner.scope = thread.scope
-        inner.fewerTimes = input.fewerTimes
         var rows = ChatRowBuilder.build(inner).filter { row in
             switch row.kind {
             case .bubble, .waiting: return true

@@ -48,12 +48,12 @@ private func look(_ scale: Int = 100, skin: String = "midnight") -> ThemeSet {
             #expect(HQFont.face(ofSize: 13, weight: .medium) == UIFont.systemFont(ofSize: 13, weight: .medium))
             #expect(HQFont.monoFace(ofSize: 12) == UIFont.monospacedSystemFont(ofSize: 12, weight: .regular))
             #expect(HQFont.monoDigitFace(ofSize: 12, weight: .semibold) == UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold))
-            #expect(HQShape.showsTime(mine: true) && HQShape.showsTime(mine: false))
+            #expect(!HQShape.showsTime(mine: true) && !HQShape.showsTime(mine: false))
         }
     }
 
-    /// In the look your own message has no time, and no room is kept for one.
-    @Test func anOwnMessageKeepsNoRoomForATime() throws {
+    /// Neither your messages nor replies carry inline times or reserve room for one in any look.
+    @Test func bubblesKeepNoRoomForATime() throws {
         let message = ChatMessage(id: "m1", role: .user, parts: [.text("Hello there")], timestamp: Date(timeIntervalSince1970: 1_760_000_000), rowId: 1)
         let reply = ChatMessage(id: "m2", role: .assistant, parts: [.text("Hi")], timestamp: Date(timeIntervalSince1970: 1_760_000_900), rowId: 2)
         let input = ChatRowBuilder.Input(messages: [message, reply], isRunning: false, botName: "Ivy", expanded: [], scope: "test|ivy|look")
@@ -69,18 +69,16 @@ private func look(_ scale: Int = 100, skin: String = "midnight") -> ThemeSet {
                 return (mine, reply, style)
             }
         }
-        let on = try bubbles(look())
-        #expect(on.mine.timeText == nil, "no time on your own message in the look")
-        #expect(on.reply.timeText != nil, "replies keep theirs")
-        let words = try #require(on.mine.blocks.first?.frame)
-        #expect(abs(on.mine.frame.height - (words.height + 2 * ChatMetrics.bubblePadV)) <= 1, "one line of text plus the padding, no extra row")
-        #expect(abs(on.mine.frame.width - (words.width + 2 * ChatMetrics.bubblePadH)) <= 1, "no gap kept for a time on the right")
-        let off = try bubbles(ThemeResolver.resolve(.default))
-        #expect(off.mine.timeText != nil, "the standard look is untouched")
-        let text = ceil(("Hello there" as NSString).size(withAttributes: [.font: off.style.body]).width)
-        #expect(off.mine.frame.width > text + 2 * ChatMetrics.bubblePadH + 10, "the standard bubble keeps the time's room")
-        let lookText = ceil(("Hello there" as NSString).size(withAttributes: [.font: on.style.body]).width)
-        #expect(abs(on.mine.frame.width - (lookText + 2 * ChatMetrics.bubblePadH)) <= 2, "the look's box is as wide as its words")
+        for set in [look(), ThemeResolver.resolve(.default)] {
+            let res = try bubbles(set)
+            #expect(res.mine.timeText == nil, "no time on your own message")
+            #expect(res.reply.timeText == nil, "no time on replies")
+            let words = try #require(res.mine.blocks.first?.frame)
+            #expect(abs(res.mine.frame.height - (words.height + 2 * ChatMetrics.bubblePadV)) <= 1, "one line of text plus padding, no extra row")
+            #expect(abs(res.mine.frame.width - (words.width + 2 * ChatMetrics.bubblePadH)) <= 1, "no gap kept for a time on the right")
+            let text = ceil(("Hello there" as NSString).size(withAttributes: [.font: res.style.body]).width)
+            #expect(abs(res.mine.frame.width - (text + 2 * ChatMetrics.bubblePadH)) <= 2, "the bubble is as wide as its words")
+        }
     }
 
     /// The standard app never set a window tint: a fresh theme leaves it inherited.

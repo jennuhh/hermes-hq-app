@@ -68,7 +68,6 @@ final class SettingsRootModel {
     /// The search field's text (the list shows results while it isn't empty).
     var query = ""
     var inAppTips = InAppTips.isOn
-    var fewerTimestamps = ToolCallSettings.fewerTimestamps
     var fileChanges = ToolCallSettings.fileChanges
     var newChatAsksProject = NewChatProjectChoice.isOn
     var waitForModels = ModelPrefs.waitForModels

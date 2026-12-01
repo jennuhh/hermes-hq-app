@@ -50,7 +50,6 @@ import Testing
         #expect(SettingsRootModel.category(ofRow: SoundsHapticsRows.sound) == .general)
         #expect(SettingsRootModel.category(ofRow: ChatSettingsRows.resumeLastChat) == .general)
         #expect(SettingsRootModel.category(ofRow: ChatSettingsRows.tips) == .general)
-        #expect(SettingsRootModel.category(ofRow: ChatSettingsRows.fewerTimestamps) == .chat)
         #expect(SettingsRootModel.category(ofRow: ChatSettingsRows.showFileChanges) == .chat)
         #expect(SettingsRootModel.category(ofRow: ChatSettingsRows.sendWhileBusy) == .chat)
         #expect(SettingsRootModel.category(ofRow: "row:tasks") == .gateway)
@@ -114,7 +113,7 @@ import Testing
         #expect(MacSettingsSection.section(forRootID: "diagnostics") == .about)
         // Row IDs land on their owning section
         #expect(MacSettingsSection.section(forRowID: AppearanceRows.thinkingBar) == .appearance)
-        #expect(MacSettingsSection.section(forRowID: ChatSettingsRows.fewerTimestamps) == .chat)
+        #expect(MacSettingsSection.section(forRowID: ChatSettingsRows.showFileChanges) == .chat)
         #expect(MacSettingsSection.section(forRowID: "row:share-menu") == .chat)
         #expect(MacSettingsSection.section(forRowID: SoundsHapticsRows.completionSound) == .sounds)
         #expect(MacSettingsSection.section(forRowID: "row:plugin-update-checks") == .capabilities)

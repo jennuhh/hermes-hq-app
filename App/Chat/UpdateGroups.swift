@@ -467,7 +467,7 @@ nonisolated enum UpdateGroups {
         var scan = b - 1
         while scan >= 0, scan >= b - 64 {
             if let ta = messages[scan].timestamp, !rows.at(scan).isEmpty {
-                return ChatRowBuilder.needsDayBreak(previous: ta, current: tb, datesOnly: input.fewerTimes)
+                return ChatRowBuilder.needsDayBreak(previous: ta, current: tb)
             }
             scan -= 1
         }

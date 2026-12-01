@@ -138,8 +138,7 @@ final class ActivityEndToEndTests: XCTestCase {
         // These tests were written for Rows and every timestamp; One Line and Fewer Timestamps became the defaults later.
         // `pinsStyle: false` for a test that switches the style: a launch argument outranks the switch's stored value.
         let look = !pinsStyle || args.contains("-hq.chat.toolCallStyle") ? [] : ["-hq.chat.toolCallStyle", "rows"]
-        app.launchArguments = (accounts ? ["-HQDebugResetAccounts", "YES"] : []) + ["-hq.voice.tip.talk", "YES"] + look
-            + ["-hq.chat.fewerTimestamps", "NO"] + args
+        app.launchArguments = (accounts ? ["-HQDebugResetAccounts", "YES"] : []) + ["-hq.voice.tip.talk", "YES"] + look + args
         app.launch()
         let row = app.cells[Self.botRow]
         let chat = app.tables["chat.table"]

@@ -1,5 +1,5 @@
 // Settings › Chat, grouped by what each control changes (matching AppearancePage):
-//   Conversation Display  Tool Calls, File Changes, Fewer Timestamps, Message Reactions, Greeting on Empty Chats
+//   Conversation Display  Tool Calls, File Changes, Message Reactions, Greeting on Empty Chats
 //   Toolbar & Navigation  Files Button in Chats, Other Chats at the Top, Open Links In
 //   Sending & New Chats   Send While Replying, New Chat Asks for a Project, (offline Largest Attachment), (Mac ⌘N)
 //   Startup & Models      (iOS: Reopen Last Chat on Launch, In-App Tips), Favorites Wait for Models, Clear Favorites
@@ -11,7 +11,6 @@ import UIKit
 
 /// Root-style row IDs rendered inside Chat (`row:<id>`).
 enum ChatSettingsRows {
-    static let fewerTimestamps = "row:fewer-timestamps"
     static let showFileChanges = "row:show-file-changes"
     static let newChatAsksProject = "row:new-chat-asks-project"
     static let waitForModels = "row:wait-for-models"
@@ -31,7 +30,7 @@ enum ChatSettingsRows {
 
     static func contains(_ row: String) -> Bool {
         switch row {
-        case fewerTimestamps, showFileChanges, newChatAsksProject, waitForModels, attachmentLimit,
+        case showFileChanges, newChatAsksProject, waitForModels, attachmentLimit,
              sendWhileBusy, openLinksIn, newChatMode, newChatKey, newChatProject, shortcutDefaultBot,
              resumeLastChat, tips, introSplash, fileBrowser, sessionStrip, messageReactions:
             true
@@ -145,14 +144,6 @@ struct ChatSections: View {
                 }
                 .revealRow(ChatSettingsRows.showFileChanges, revealed)
             }
-            Toggle(isOn: Binding(get: { model.fewerTimestamps }, set: { on in
-                model.fewerTimestamps = on
-                ToolCallSettings.fewerTimestamps = on
-            })) {
-                SettingsRowLabel(title: "Fewer Timestamps", systemImage: "clock", subtitle: notes ? ChatRowNotes.fewerTimestamps : nil)
-            }
-            .accessibilityIdentifier("settings.fewer-timestamps")
-            .revealRow(ChatSettingsRows.fewerTimestamps, revealed)
             Toggle(isOn: Binding(get: { model.messageReactions }, set: { on in
                 model.messageReactions = on
                 MessageReactionsPref.isOn = on

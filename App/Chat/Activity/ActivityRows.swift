@@ -763,13 +763,15 @@ nonisolated enum ActivityRows {
                 b.joinsAbove = joinsAbove
                 b.joinsBelow = joinsBelow
                 b.tail = tail
-                b.time = tail ? message.timestamp : nil
+                b.time = nil
+                b.spokenTime = tail ? message.timestamp : nil
                 rows[r].kind = .bubble(b)
                 rows[r].gapAbove = joinsAbove ? ChatMetrics.runGap : ChatMetrics.turnGap
                 var hasher = Hasher()
                 hasher.combine(b.joinsAbove); hasher.combine(b.joinsBelow); hasher.combine(b.tail)
                 hasher.combine(b.time); hasher.combine(b.pending); hasher.combine(b.expanded)
                 hasher.combine(b.openCode)
+                if let spoken = b.spokenTime { hasher.combine(spoken) }
                 hasher.combine(b.memoTitle)
                 hasher.combine(b.streaming)
                 rows[r].variant = hasher.finalize()
@@ -777,7 +779,7 @@ nonisolated enum ActivityRows {
                 t.joinsAbove = joinsAbove
                 t.joinsBelow = joinsBelow
                 t.tail = tail
-                t.time = tail ? message.timestamp : nil
+                t.time = nil
                 rows[r].kind = .activity(.toolBubble(t))
                 rows[r].gapAbove = joinsAbove ? ChatMetrics.runGap : ChatMetrics.turnGap
                 var hasher = Hasher()
@@ -1547,7 +1549,7 @@ nonisolated enum ActivityLayouts {
         var timeText: String?
         var timeFrame = CGRect.zero
         var timeShift: CGFloat = 0
-        if let time = t.time {
+        if HQShape.showsTime(mine: false), let time = t.time {
             let text = ChatRowBuilder.clock(time)
             let size = (text as NSString).size(withAttributes: [.font: style.time])
             timeText = text
