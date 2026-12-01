@@ -881,6 +881,14 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     // desktop's.
 
     private let desktopBox = UIView()
+    /// [mac-inside-glass] The Mac's message box takes the replies' frost while the window's card is the half-clear one.
+    private var macFrostBox: Bool {
+        #if targetEnvironment(macCatalyst)
+        return Self.macPlainBox && traitCollection[MacGlassCanvasTrait.self] && MacGlassShell.clearCanvas(traitCollection)
+        #else
+        return false
+        #endif
+    }
     /// [Mac AAA 2026-11-17] The box's right end (its circle): where a panel for the model's name hangs while the name has
     /// stepped aside in a narrow pane.
     var macTrailingAnchor: UIView { primaryButton }
@@ -966,6 +974,11 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             desktopBox.layer.cornerRadius = Theme.isDesktop ? min(ChatMetrics.bubbleRadius, box.height / 2) : Self.macBoxRadius
             desktopBox.layer.cornerCurve = .continuous
             desktopBox.layer.borderWidth = HQShape.hairline
+            // [mac-inside-glass] On the half-clear card the box is the replies' frosted card (one material in the chat),
+            // with its own even line. Not Liquid Glass: the owner turned that down on this box (2026-11-11, above).
+            #if targetEnvironment(macCatalyst)
+            if macFrostBox { desktopBox.backgroundColor = MacGlassShell.replyFrostColor }
+            #endif
             // The desktop's surface keeps its quiet line (styles.css:1997, stroke-secondary); typing steps it up to the
             // bar's own outline, never the accent (a blue ring read as a web form field, owner 2026-10-15).
             // [mac-message-box] The iOS look's box: one even line all round, a step stronger while typing.

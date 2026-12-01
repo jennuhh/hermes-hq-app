@@ -49,7 +49,14 @@ import UIKit
     }
 
     /// The pane whose mark is the accent: the one the last click landed in, while the window is in front.
-    static func emphasized(_ pane: Pane) -> Bool { windowActive && focus == pane }
+    static func emphasized(_ pane: Pane) -> Bool {
+        #if DEBUG
+        // [mac-inside-glass] Pictures with `-HQDebugGlassDesk` are taken of a window in the background: the sidebar's
+        // mark is drawn as in the front window.
+        if pane == .sidebar, UserDefaults.standard.string(forKey: "HQDebugGlassDesk") != nil { return true }
+        #endif
+        return windowActive && focus == pane
+    }
 
     /// The fill for a row: nil at rest.
     static func fill(selected: Bool, pressed: Bool, in pane: Pane) -> UIColor? {
@@ -64,7 +71,32 @@ import UIKit
     /// Calm translucent neutral pill selection for rows sitting on the frosted glass sidebar shell.
     nonisolated static let sidebarSelected = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
+        // [mac-inside-glass] A lit lens on the glass frame, the open tab's twin (`lens`).
+        if lensApplies(traits) { return dark ? UIColor(white: 1, alpha: 0.17) : UIColor(white: 1, alpha: 0.62) }
         return dark ? UIColor(white: 1, alpha: 0.13) : UIColor(white: 0, alpha: 0.075)
+    }
+    /// [mac-inside-glass] The sidebar's open row is a lens (lit fill, hairline, soft shadow) while the frame is glass
+    /// in the iOS look; the Hermes Look and a solid window keep the flat mark.
+    nonisolated static func lensApplies(_ traits: UITraitCollection) -> Bool {
+        #if targetEnvironment(macCatalyst)
+        guard MacGlassShell.isTransparencyEnabled else { return false }
+        return !ThemeTable.set(generation: traits[ThemeGenerationTrait.self]).state.desktopLook
+        #else
+        return false
+        #endif
+    }
+    /// The lens's edge and shadow on a sidebar row's backing, or none (`on`: the row is the open one, the window in front).
+    @MainActor static func lens(_ view: UIView, on: Bool) {
+        let traits = view.traitCollection
+        let show = on && emphasized(.sidebar) && lensApplies(traits)
+        let dark = traits.userInterfaceStyle == .dark
+        view.layer.borderWidth = show ? HQShape.pixel(traits.displayScale) : 0
+        view.layer.borderColor = show ? (dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 1, alpha: 0.9)).cgColor : nil
+        view.layer.shadowColor = UIColor.black.cgColor
+        view.layer.shadowOpacity = show ? (dark ? 0.28 : 0.10) : 0
+        view.layer.shadowRadius = 5
+        view.layer.shadowOffset = CGSize(width: 0, height: 1.5)
+        view.layer.shadowPath = show && !view.bounds.isEmpty ? UIBezierPath(roundedRect: view.bounds, cornerRadius: view.layer.cornerRadius).cgPath : nil
     }
     nonisolated static let sidebarUnfocused = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark

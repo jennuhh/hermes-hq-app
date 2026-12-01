@@ -2832,6 +2832,7 @@ private final class Row: UIControl {
             backgroundColor = MacSelection.fill(selected: isMarked, pressed: isHighlighted, in: .sidebar) ?? (hovered ? MacSidebar.rowHover : .clear)   // [Mac AAA 2026-11-16] one hover fill (four copies of it before)
         }
         layer.cornerRadius = MacSelection.radius
+        MacSelection.lens(self, on: isMarked && !tiled)   // [mac-inside-glass]
         accessibilityTraits = isMarked ? [.button, .selected] : .button
     }
 

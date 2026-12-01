@@ -261,9 +261,13 @@ final class BubbleShapeView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitAccessibilityContrast.self]) { (view: BubbleShapeView, _) in
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitAccessibilityContrast.self, MacGlassCanvasTrait.self]) { (view: BubbleShapeView, _) in
             view.updateFill()
         }
+        #if targetEnvironment(macCatalyst)
+        // [mac-inside-glass] Window Transparency switched: the frosted reply card comes or goes.
+        NotificationCenter.default.addObserver(self, selector: #selector(accessibilityChanged), name: MacGlassShell.transparencyDidChange, object: nil)
+        #endif
         // [glass-bubbles] Reduce Transparency turns the glass back into the solid fill.
         NotificationCenter.default.addObserver(self, selector: #selector(accessibilityChanged), name: HQAccessibility.didChange, object: nil)
         // [tinted-bubbles] A Chat Background picked, removed or dimmed, or its picture made: the tint follows.
@@ -573,6 +577,15 @@ final class BubbleShapeView: UIView {
             }
             return
         }
+        #if targetEnvironment(macCatalyst)
+        // [mac-inside-glass] On the Mac's half-clear card a reply is a frosted card with a lit edge.
+        if fill == ChatPalette.botBubble, traitCollection[MacGlassCanvasTrait.self], MacGlassShell.clearCanvas(traitCollection) {
+            shapeLayer.fillColor = MacGlassShell.replyFrostColor.resolvedColor(with: traitCollection).cgColor
+            shapeLayer.lineWidth = HQShape.hairline
+            shapeLayer.strokeColor = MacGlassShell.replyFrostEdge.resolvedColor(with: traitCollection).cgColor
+            return
+        }
+        #endif
         shapeLayer.fillColor = fill.resolvedColor(with: traitCollection).cgColor
         if traitCollection.accessibilityContrast == .high || HQAccessibility.overrides.contrast {
             // Increase Contrast: bubbles gain an edge (spec 06 §1.2).

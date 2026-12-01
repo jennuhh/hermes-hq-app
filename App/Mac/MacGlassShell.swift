@@ -207,6 +207,11 @@ enum MacGlassShell {
             return set.tokens(dark: dark, increaseContrast: high).page.uiColor
         }
         let base = canvasBaseColor.resolvedColor(with: traits)
+        if clearCanvas(traits) {
+            // [mac-inside-glass] Owner 2026-12-01 ("I think I like A. Let's try it."): the card half clear, the
+            // desktop's colour through it, each reply on a frosted card of its own (`replyFrostColor`).
+            return base.withAlphaComponent(dark ? 0.50 : 0.56)
+        }
         if set.groupedPageIsSystem {
             // "Just a touch" (owner, 2026-11-27): at 0.64 / 0.72 the white card read cream beside the frame
             // and a busy desktop tinted the whole chat. Dark stops at 0.76: lower, a bright desktop lifts the canvas
@@ -214,6 +219,27 @@ enum MacGlassShell {
             return base.withAlphaComponent(dark ? 0.76 : 0.84)
         }
         return base.withAlphaComponent(dark ? 0.78 : 0.84)
+    }
+
+    /// [mac-inside-glass] Whether the card is the half-clear one: Window Transparency on, the plain look (no skin, not
+    /// the Hermes Look, whose replies are words straight on the page) and replies in bubbles (with Reply Bubbles off
+    /// the words would stand on the desktop's colour with nothing behind them).
+    nonisolated static func clearCanvas(_ traits: UITraitCollection) -> Bool {
+        guard isTransparencyEnabled else { return false }
+        if traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast { return false }
+        let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
+        return set.groupedPageIsSystem && !set.state.desktopLook && !set.state.appliedPlainReplies
+    }
+
+    /// [mac-inside-glass] A reply's frosted card on the half-clear canvas: the canvas's own tone, most of the way
+    /// solid, so the words read on any desktop (the window's material has already blurred what is behind).
+    nonisolated static let replyFrostColor = UIColor { @Sendable traits in
+        let dark = traits.userInterfaceStyle == .dark
+        return dark ? UIColor(red: 0.135, green: 0.142, blue: 0.165, alpha: 0.70) : UIColor(white: 1, alpha: 0.76)
+    }
+    /// Its lit edge.
+    nonisolated static let replyFrostEdge = UIColor { @Sendable traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.10) : UIColor(white: 1, alpha: 0.85)
     }
 
     /// Frosted header veil matching `canvasBaseColor` when scrolled content passes under the chat bar.
@@ -243,7 +269,11 @@ enum MacGlassShell {
 
     /// Crisp glass seam separating the floating canvas card from the translucent outer shell.
     nonisolated static let canvasBorderColor = UIColor { @Sendable traits in
-        traits.userInterfaceStyle == .dark
+        // [mac-inside-glass] The half-clear card's lit rim, as a pane of glass has.
+        if clearCanvas(traits) {
+            return traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 1, alpha: 0.80)
+        }
+        return traits.userInterfaceStyle == .dark
             ? UIColor(white: 1, alpha: 0.115)
             : UIColor(white: 0, alpha: 0.08)
     }
@@ -256,6 +286,42 @@ enum MacGlassShell {
                        blue: min(max(b + delta, 0), 1),
                        alpha: a)
     }
+
+    #if DEBUG
+    /// [mac-inside-glass] The stand-in desktop of `-HQDebugGlassDesk` (see `MacShellBackdrop.refresh`): drawn soft and
+    /// pulled toward light or dark, roughly as the window's material leaves a desktop, with the frame's veil over it.
+    static func debugDesk(_ name: String, dark: Bool, veil: UIColor) -> UIImage {
+        let size = CGSize(width: 1600, height: 1000)
+        func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> UIColor { UIColor(red: r / 255, green: g / 255, blue: b / 255, alpha: 1) }
+        let (base, blobs, count, radius): (UIColor, [UIColor], Int, ClosedRange<CGFloat>) = switch name {
+        case "vivid": (rgb(27, 20, 64), [rgb(122, 60, 255), rgb(10, 166, 201), rgb(31, 174, 90), rgb(224, 161, 26)], 9, 420...700)
+        case "busy": (rgb(40, 60, 90), [rgb(250, 90, 60), rgb(255, 220, 80), rgb(60, 160, 250), rgb(250, 250, 250), rgb(20, 20, 30), rgb(80, 200, 120)], 70, 90...220)
+        case "white": (.white, [], 0, 1...2)
+        case "yellow": (rgb(245, 205, 40), [], 0, 1...2)
+        default: (rgb(233, 228, 245), [rgb(255, 179, 209), rgb(154, 208, 255), rgb(255, 210, 138), rgb(182, 240, 196)], 9, 420...700)
+        }
+        var seed: UInt64 = 0x9E3779B97F4A7C15
+        func next() -> CGFloat { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return CGFloat(seed >> 33) / CGFloat(1 << 31) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            base.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            let cg = context.cgContext
+            for index in 0..<count {
+                let colour = blobs[index % blobs.count]
+                let centre = CGPoint(x: next() * size.width, y: next() * size.height)
+                let reach = radius.lowerBound + next() * (radius.upperBound - radius.lowerBound)
+                guard let gradient = CGGradient(colorsSpace: nil, colors: [colour.cgColor, colour.withAlphaComponent(0).cgColor] as CFArray, locations: [0, 1]) else { continue }
+                cg.drawRadialGradient(gradient, startCenter: centre, startRadius: 0, endCenter: centre, endRadius: reach, options: [])
+            }
+            (dark ? rgb(28, 29, 33).withAlphaComponent(0.50) : rgb(236, 236, 238).withAlphaComponent(0.55)).setFill()
+            context.fill(CGRect(origin: .zero, size: size), blendMode: .normal)
+            veil.setFill()
+            context.fill(CGRect(origin: .zero, size: size), blendMode: .normal)
+        }
+    }
+    #endif
 
     // MARK: - AppKit Bridge
 
@@ -443,9 +509,40 @@ final class MacShellBackdrop: UIView {
         refresh()
     }
 
+    #if DEBUG
+    private var debugDeskView: UIImageView?
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        debugDeskView?.frame = bounds
+    }
+    #endif
+
     func refresh() {
         let solid = !MacGlassShell.isTransparencyEnabled
         backgroundColor = solid ? MacGlassShell.fallbackShellColor : MacGlassShell.glassVeilColor
+        #if DEBUG
+        // [mac-inside-glass] `-HQDebugGlassDesk pastel|vivid|busy|white|yellow`: a stand-in desktop under the frame's
+        // veil, for pictures of the see-through window (a capture of one window leaves the real desktop out, and the
+        // app's sandbox reads no picture file).
+        if !solid, let name = UserDefaults.standard.string(forKey: "HQDebugGlassDesk") {
+            let dark = traitCollection.userInterfaceStyle == .dark
+            let veil = MacGlassShell.glassVeilColor.resolvedColor(with: traitCollection)
+            let desk = debugDeskView ?? {
+                let view = UIImageView()
+                view.contentMode = .scaleAspectFill
+                view.clipsToBounds = true
+                addSubview(view)
+                debugDeskView = view
+                return view
+            }()
+            let picture = MacGlassShell.debugDesk(name, dark: dark, veil: veil)
+            desk.image = picture
+            desk.frame = bounds
+            desk.isHidden = false
+        } else {
+            debugDeskView?.isHidden = true
+        }
+        #endif
         MacGlassShell.apply(to: window)
     }
 }

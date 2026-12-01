@@ -481,6 +481,7 @@ final class MacRailHead: UIControl {
             // The places' own mark (`MacSelection`): one kind of selection down the whole sidebar.
             backgroundColor = MacSelection.fill(selected: isMarked, pressed: isHighlighted, in: .sidebar) ?? (hovered ? MacSidebar.rowHover : .clear)
             layer.cornerRadius = MacSelection.radius
+            MacSelection.lens(self, on: isMarked)   // [mac-inside-glass]
             name.font = MacSidebar.font(MacBotsRail.nameSize, weight: unread ? .semibold : isMarked ? MacSidebar.scheme.markedWeight : .regular)
             status.font = MacSidebar.font(MacSidebar.tidy ? MacSidebar.scheme.status : 13)
             // Mac polish #52: the accent word on the open row's accent mark read at about 3:1; there it takes the label's.
@@ -906,6 +907,7 @@ final class MacSidebarChat: UIControl {
         // The places' own mark (`MacSelection`), as the bot rows take it.
         backing.backgroundColor = MacSelection.fill(selected: isMarked, pressed: isHighlighted, in: .sidebar) ?? (hovered ? MacSidebar.rowHover : .clear)
         backing.layer.cornerRadius = MacSelection.radius
+        MacSelection.lens(backing, on: isMarked)   // [mac-inside-glass]
         let active = isMarked || isHighlighted || hovered
         if highlight.emphasized != active { highlight.emphasized = active }
     }
