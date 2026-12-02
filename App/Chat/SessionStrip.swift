@@ -19,10 +19,16 @@ import UIKit
 // nothing is re-sorted under the pointer), a tab's tip gives its whole title and last line, and a right-click offers
 // Mark as Read, Pin, Archive and Remove from Tabs.
 // [mac-session-tabs] A tester & owner 2026-11-27: on the Mac the strip stays consistent across every chat with a bot
-// (Bot Chat and its sessions, excluding tasks and group rooms): a pinned Bot Chat tab on the left separated by a
-// vertical rule from the scrolling session tabs, with the active tab highlighted (soft accent fill + bottom accent
-// underline) and no redundant `<` Back chevron in the nav bar. It has no keys of its own: ⇧⌘[ / ⇧⌘] and ⌃Tab /
-// ⌃⇧Tab walk the window's tabs at its very top (`MacWorkspaceBar.cycleTabs`; owner 2026-11-27).
+// (Bot Chat and its sessions, excluding tasks and group rooms): a pinned Bot Chat chip on the left separated by a
+// vertical rule from the scrolling session chips, with no redundant `<` Back chevron in the nav bar. It has no keys of
+// its own: ⇧⌘[ / ⇧⌘] and ⌃Tab / ⌃⇧Tab walk the window's tabs at its very top (`MacWorkspaceBar.cycleTabs`; owner
+// 2026-11-27).
+// [session-strip-chips] Owner 2026-12-01 (picking "A · Soft Quiet Chips" for the Mac strip; iPhone and iPad keep the
+// plain-text middot-separated strip): every Mac chat item is drawn as a slim, low-contrast chip (6 pt rounded rect,
+// respecting Desktop Look's corner radius) with a faint 1 px hairline border, a uniform fixed-width leading mark slot
+// (working green dot, unread accent dot, pin, or chat bubble; the pinned Bot Chat keeps its robot glyph with a corner
+// status dot while live), and clamped centered widths — no middots between Mac titles, a single soft-tint + border
+// active cue (no bottom underline), and borderless `All N ›` / `+` controls kept outside the chips.
 
 /// Settings › Chat › Other Chats at the Top (opt-in).
 enum SessionStripPref {
@@ -55,6 +61,95 @@ nonisolated struct SessionStripEntry: Equatable, Sendable {
     /// The Mac's tip: what was last said (or the step at work).
     var detail: String = ""
     var pinned: Bool = false
+}
+
+/// Uniform leading mark drawn in every chip's fixed-width leading slot so chat titles align evenly across states.
+nonisolated enum SessionStripLeadingMark: Equatable, Sendable {
+    enum Status: Equatable, Sendable {
+        case working, unread
+    }
+
+    case bot(status: Status?)
+    case working
+    case unread
+    case pinned
+    case chat
+
+    static func mark(for entry: SessionStripEntry) -> Self {
+        if entry.isBotChat {
+            let status: Status? = entry.working ? .working : (entry.unread ? .unread : nil)
+            return .bot(status: status)
+        }
+        if entry.working { return .working }
+        if entry.unread { return .unread }
+        if entry.pinned { return .pinned }
+        return .chat
+    }
+}
+
+/// Soft Quiet Chip palette and sizing tokens for the Mac strip (`[session-strip-chips]`).
+nonisolated enum SessionStripChipLook {
+    /// Vertical inset of the visible chip plate inside the button's full hit target (`32 pt` button → `26 pt` chip).
+    static let verticalInset: CGFloat = 3
+    /// Balanced Mac extra-chat width clamps so 1-word names stay centered and long titles never sprawl across the bar.
+    static let macMinWidth: CGFloat = 64
+    static let macNarrowestTab: CGFloat = 116
+    static let macWidestTab: CGFloat = 200
+
+    static let quietFill = UIColor { @Sendable traits in
+        let dark = traits.userInterfaceStyle == .dark
+        let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+        let alpha: CGFloat = high ? (dark ? 0.12 : 0.085) : (dark ? 0.07 : 0.055)
+        return ChatPalette.label.resolvedColor(with: traits).withAlphaComponent(alpha)
+    }
+
+    static let liveFill = UIColor { @Sendable traits in
+        let dark = traits.userInterfaceStyle == .dark
+        let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+        let alpha: CGFloat = high ? (dark ? 0.16 : 0.12) : (dark ? 0.105 : 0.08)
+        return ChatPalette.label.resolvedColor(with: traits).withAlphaComponent(alpha)
+    }
+
+    static let activeFill = UIColor { @Sendable traits in
+        let dark = traits.userInterfaceStyle == .dark
+        let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+        let alpha: CGFloat = high ? (dark ? 0.26 : 0.20) : (dark ? 0.17 : 0.13)
+        return ChatPalette.tint.resolvedColor(with: traits).withAlphaComponent(alpha)
+    }
+
+    static let quietStroke = UIColor { @Sendable traits in
+        let dark = traits.userInterfaceStyle == .dark
+        let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+        let alpha: CGFloat = high ? (dark ? 0.28 : 0.24) : (dark ? 0.11 : 0.09)
+        return ChatPalette.label.resolvedColor(with: traits).withAlphaComponent(alpha)
+    }
+
+    static let liveStroke = UIColor { @Sendable traits in
+        let dark = traits.userInterfaceStyle == .dark
+        let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+        let alpha: CGFloat = high ? (dark ? 0.34 : 0.30) : (dark ? 0.15 : 0.12)
+        return ChatPalette.label.resolvedColor(with: traits).withAlphaComponent(alpha)
+    }
+
+    static let activeStroke = UIColor { @Sendable traits in
+        let dark = traits.userInterfaceStyle == .dark
+        let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+        let alpha: CGFloat = high ? 0.65 : (dark ? 0.44 : 0.38)
+        return ChatPalette.tint.resolvedColor(with: traits).withAlphaComponent(alpha)
+    }
+
+    static func fill(current: Bool, live: Bool) -> UIColor {
+        current ? activeFill : (live ? liveFill : quietFill)
+    }
+
+    static func stroke(current: Bool, live: Bool) -> UIColor {
+        current ? activeStroke : (live ? liveStroke : quietStroke)
+    }
+
+    static func strokeWidth(for traits: UITraitCollection) -> CGFloat {
+        let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+        return high ? HQShape.line(1) : HQShape.pixel(traits.displayScale)
+    }
 }
 
 nonisolated enum SessionStripRules {
@@ -166,6 +261,25 @@ nonisolated enum SessionStripRules {
     /// a child session so the pinned Bot Chat tab stays one click away.
     static func macDrawsStrip(bot: SessionStripEntry?, sessions: [SessionStripEntry], otherCount: Int, onBotChat: Bool) -> Bool {
         otherCount > 0 || !sessions.isEmpty || (!onBotChat && bot != nil)
+    }
+
+    /// Computes the shared maximum width cap for Mac extra-chat chips so every title fits when room allows and the
+    /// longest titles give way evenly down to `narrowest` before the row scrolls.
+    static func macTabCap(wants: [CGFloat], room: CGFloat, widest: CGFloat, narrowest: CGFloat) -> CGFloat {
+        guard !wants.isEmpty else { return widest }
+        let clamped = wants.map { min(widest, $0) }
+        guard clamped.reduce(0, +) > room else { return widest }
+        var left = room
+        var count = CGFloat(clamped.count)
+        for want in clamped.sorted() {
+            if want * count <= left {
+                left -= want
+                count -= 1
+            } else {
+                return max(narrowest, floor(left / count))
+            }
+        }
+        return narrowest
     }
 }
 
@@ -381,15 +495,27 @@ extension SessionStripRules {
     private struct DotKey: Hashable {
         var r: Int; var g: Int; var b: Int; var a: Int; var side: Int; var scale: Int
     }
+    private struct ChipMarkKey: Hashable {
+        var kind: Int
+        var slot: Int
+        var scale: Int
+        var r1: Int; var g1: Int; var b1: Int; var a1: Int
+        var r2: Int; var g2: Int; var b2: Int; var a2: Int
+    }
     private static var dotCache: [DotKey: UIImage] = [:]
     private static var robotCache: [Int: UIImage] = [:]
+    private static var chipMarkCache: [ChipMarkKey: UIImage] = [:]
+
+    private static func rgbaKey(_ color: UIColor) -> (Int, Int, Int, Int) {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        color.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return (Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()), Int((a * 255).rounded()))
+    }
 
     static func dot(_ color: UIColor, side: CGFloat = 7) -> UIImage {
         let resolved = color.resolvedColor(with: UITraitCollection.current)
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        resolved.getRed(&r, green: &g, blue: &b, alpha: &a)
-        let key = DotKey(r: Int((r * 255).rounded()), g: Int((g * 255).rounded()),
-                         b: Int((b * 255).rounded()), a: Int((a * 255).rounded()),
+        let (r, g, b, a) = rgbaKey(resolved)
+        let key = DotKey(r: r, g: g, b: b, a: a,
                          side: Int((side * 10).rounded()),
                          scale: Int((UITraitCollection.current.displayScale * 10).rounded()))
         if let cached = dotCache[key] { return cached }
@@ -412,6 +538,95 @@ extension SessionStripRules {
         if robotCache.count >= 16 { robotCache.removeAll(keepingCapacity: true) }
         robotCache[key] = image
         return image
+    }
+
+    /// Fixed-width leading mark for every chip so titles start at the same x-offset regardless of state.
+    static func chipMark(for entry: SessionStripEntry, slotSide: CGFloat, iconInk: UIColor, traits: UITraitCollection) -> UIImage {
+        let mark = SessionStripLeadingMark.mark(for: entry)
+        let scale = max(1, traits.displayScale)
+        let slot10 = Int((slotSide * 10).rounded())
+        let scale10 = Int((scale * 10).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        let canvas = CGSize(width: slotSide, height: slotSide)
+
+        func drawSymbol(_ name: String, pointSize: CGFloat, weight: UIImage.SymbolWeight, kind: Int) -> UIImage {
+            let key = ChipMarkKey(kind: kind, slot: slot10, scale: scale10, r1: 0, g1: 0, b1: 0, a1: 0, r2: 0, g2: 0, b2: 0, a2: 0)
+            if let cached = chipMarkCache[key] { return cached }
+            let cfg = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
+            let symbol = UIImage(systemName: name, withConfiguration: cfg)
+            let image = UIGraphicsImageRenderer(size: canvas, format: format).image { _ in
+                guard let symbol, symbol.size.width > 0, symbol.size.height > 0 else { return }
+                let fit = min(slotSide / symbol.size.width, slotSide / symbol.size.height)
+                let drawSize = CGSize(width: symbol.size.width * fit, height: symbol.size.height * fit)
+                let origin = CGPoint(x: (slotSide - drawSize.width) / 2, y: (slotSide - drawSize.height) / 2)
+                symbol.draw(in: CGRect(origin: origin, size: drawSize))
+            }.withRenderingMode(.alwaysTemplate)
+            if chipMarkCache.count >= 64 { chipMarkCache.removeAll(keepingCapacity: true) }
+            chipMarkCache[key] = image
+            return image
+        }
+
+        switch mark {
+        case .working, .unread:
+            let color = (mark == .working ? workingColor : unreadColor).resolvedColor(with: traits)
+            let (r, g, b, a) = rgbaKey(color)
+            let key = ChipMarkKey(kind: mark == .working ? 1 : 2, slot: slot10, scale: scale10,
+                                  r1: r, g1: g, b1: b, a1: a, r2: 0, g2: 0, b2: 0, a2: 0)
+            if let cached = chipMarkCache[key] { return cached }
+            let dotSide = max(6, (slotSide * 0.5).rounded())
+            let origin = (slotSide - dotSide) / 2
+            let image = UIGraphicsImageRenderer(size: canvas, format: format).image { _ in
+                color.setFill()
+                UIBezierPath(ovalIn: CGRect(x: origin, y: origin, width: dotSide, height: dotSide)).fill()
+            }.withRenderingMode(.alwaysOriginal)
+            if chipMarkCache.count >= 64 { chipMarkCache.removeAll(keepingCapacity: true) }
+            chipMarkCache[key] = image
+            return image
+
+        case .pinned:
+            return drawSymbol("pin.fill", pointSize: (slotSide * 0.78).rounded(), weight: .semibold, kind: 3)
+
+        case .chat:
+            return drawSymbol("bubble.left", pointSize: (slotSide * 0.82).rounded(), weight: .medium, kind: 4)
+
+        case .bot(let status):
+            guard let status else {
+                let key = ChipMarkKey(kind: 5, slot: slot10, scale: scale10, r1: 0, g1: 0, b1: 0, a1: 0, r2: 0, g2: 0, b2: 0, a2: 0)
+                if let cached = chipMarkCache[key] { return cached }
+                let image = UIGraphicsImageRenderer(size: canvas, format: format).image { _ in
+                    TabIcons.bot.draw(in: CGRect(origin: .zero, size: canvas))
+                }.withRenderingMode(.alwaysTemplate)
+                if chipMarkCache.count >= 64 { chipMarkCache.removeAll(keepingCapacity: true) }
+                chipMarkCache[key] = image
+                return image
+            }
+            let robotColor = iconInk.resolvedColor(with: traits)
+            let badgeColor = (status == .working ? workingColor : unreadColor).resolvedColor(with: traits)
+            let (r1, g1, b1, a1) = rgbaKey(robotColor)
+            let (r2, g2, b2, a2) = rgbaKey(badgeColor)
+            let key = ChipMarkKey(kind: status == .working ? 6 : 7, slot: slot10, scale: scale10,
+                                  r1: r1, g1: g1, b1: b1, a1: a1, r2: r2, g2: g2, b2: b2, a2: a2)
+            if let cached = chipMarkCache[key] { return cached }
+            let tintedBot = TabIcons.bot.withTintColor(robotColor, renderingMode: .alwaysOriginal)
+            let badgeD = max(4.5, (slotSide * 0.42).rounded())
+            let badgeRect = CGRect(x: slotSide - badgeD, y: 0, width: badgeD, height: badgeD)
+            let cutout = badgeRect.insetBy(dx: -1.2, dy: -1.2)
+            let botInset: CGFloat = 0.5
+            let image = UIGraphicsImageRenderer(size: canvas, format: format).image { ctx in
+                tintedBot.draw(in: CGRect(x: 0, y: botInset, width: slotSide - botInset, height: slotSide - botInset))
+                ctx.cgContext.saveGState()
+                ctx.cgContext.setBlendMode(.clear)
+                UIBezierPath(ovalIn: cutout).fill()
+                ctx.cgContext.restoreGState()
+                badgeColor.setFill()
+                UIBezierPath(ovalIn: badgeRect).fill()
+            }.withRenderingMode(.alwaysOriginal)
+            if chipMarkCache.count >= 64 { chipMarkCache.removeAll(keepingCapacity: true) }
+            chipMarkCache[key] = image
+            return image
+        }
     }
 }
 
@@ -463,7 +678,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     private var allCount = -1
     private var phoneShowsAll = false
     private lazy var scrollerToLeading = scroller.leadingAnchor.constraint(equalTo: view.leadingAnchor)
-    private lazy var scrollerToPinned = scroller.leadingAnchor.constraint(equalTo: leftRule.trailingAnchor, constant: 2)
+    private lazy var scrollerToPinned = scroller.leadingAnchor.constraint(equalTo: leftRule.trailingAnchor, constant: 4)
     private lazy var scrollerToNew = scroller.trailingAnchor.constraint(equalTo: newChat.leadingAnchor, constant: -6)
     private lazy var scrollerToAll = tabs
         ? scroller.trailingAnchor.constraint(equalTo: allChats.leadingAnchor, constant: -6)
@@ -490,9 +705,13 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
 
     private func fileDropTarget(at point: CGPoint) -> SessionFileDrop.Target? {
         guard let screen, let app else { return nil }
+        let insetV = SessionStripChipLook.verticalInset
+        let macRadius = HQShape.radius(6, .control)
         if tabs, let botButton = pinnedBotButton, let entry = shownBot, !pinnedSlot.isHidden,
            botButton.convert(botButton.bounds, to: view).contains(point) {
-            return SessionFileDrop.Target(key: "bot", view: botButton, cornerRadius: 6,
+            return SessionFileDrop.Target(key: "bot", view: botButton,
+                                          rect: botButton.bounds.insetBy(dx: 0, dy: insetV),
+                                          cornerRadius: macRadius,
                                           chat: SessionStrip.dropChat(entry, screen: screen),
                                           open: { [weak screen, weak app] in
                                               guard let screen, let app else { return }
@@ -501,7 +720,17 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         }
         for pill in row.arrangedSubviews where !pill.isHidden {
             guard let entry = pillEntries[ObjectIdentifier(pill)], pill.convert(pill.bounds, to: view).contains(point) else { continue }
-            return SessionFileDrop.Target(key: entry.isBotChat ? "bot" : entry.id, view: pill, cornerRadius: tabs ? 6 : pill.bounds.height / 2,
+            if tabs {
+                return SessionFileDrop.Target(key: entry.isBotChat ? "bot" : entry.id, view: pill,
+                                              rect: pill.bounds.insetBy(dx: 0, dy: insetV),
+                                              cornerRadius: macRadius,
+                                              chat: SessionStrip.dropChat(entry, screen: screen),
+                                              open: { [weak screen, weak app] in
+                                                  guard let screen, let app else { return }
+                                                  SessionStrip.open(entry, from: screen, app: app)
+                                              })
+            }
+            return SessionFileDrop.Target(key: entry.isBotChat ? "bot" : entry.id, view: pill, cornerRadius: pill.bounds.height / 2,
                                           chat: SessionStrip.dropChat(entry, screen: screen),
                                           open: { [weak screen, weak app] in
                                               guard let screen, let app else { return }
@@ -653,11 +882,8 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         }
     }
 
-    /// [bot-tabs-ux] The chats' tabs share the row: each shows its whole title while they all fit, and when they don't
-    /// the longest give way first, evenly, down to `narrowestTab` (then the row scrolls). A fixed cap cut titles in a
-    /// half-empty row.
-    private static let widestTab: CGFloat = 300
-    private static let narrowestTab: CGFloat = 136
+    /// [bot-tabs-ux] [session-strip-chips] The Mac's extra-chat chips share the row evenly between `macMinWidth` and
+    /// `macWidestTab`, giving way smoothly down to `macNarrowestTab` before the strip scrolls.
     private var tabCaps: [(tab: UIButton, cap: NSLayoutConstraint)] = []
     private var fittedFor: CGFloat = -1
 
@@ -665,19 +891,13 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         guard tabs else { return }
         guard !tabCaps.isEmpty, scroller.bounds.width > 0, scroller.bounds.width != fittedFor else { return }
         fittedFor = scroller.bounds.width
-        let wants = tabCaps.map { min(Self.widestTab, ceil($0.tab.intrinsicContentSize.width)) }
-        let others = row.arrangedSubviews.filter { view in !tabCaps.contains { $0.tab === view } }
-            .reduce(CGFloat(0)) { $0 + $1.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width }
-        let room = scroller.bounds.width - 16 - others - row.spacing * CGFloat(max(0, row.arrangedSubviews.count - 1))
-        // The largest cap at which the tabs fit (a tab narrower than the cap takes only what it needs).
-        var cap = Self.widestTab
-        if wants.reduce(0, +) > room {
-            var left = room, count = CGFloat(wants.count)
-            cap = Self.narrowestTab
-            for want in wants.sorted() {
-                if want * count <= left { left -= want; count -= 1 } else { cap = max(Self.narrowestTab, floor(left / count)); break }
-            }
-        }
+        let chrome = max(1, ChatTitleView.macChrome)
+        let widest = (SessionStripChipLook.macWidestTab * chrome).rounded()
+        let narrowest = (SessionStripChipLook.macNarrowestTab * chrome).rounded()
+        let minWidth = (SessionStripChipLook.macMinWidth * chrome).rounded()
+        let wants = tabCaps.map { min(widest, max(minWidth, ceil($0.tab.intrinsicContentSize.width))) }
+        let room = scroller.bounds.width - 12 - row.spacing * CGFloat(max(0, row.arrangedSubviews.count - 1))
+        let cap = SessionStripRules.macTabCap(wants: wants, room: room, widest: widest, narrowest: narrowest)
         for item in tabCaps where item.cap.constant != cap { item.cap.constant = cap }
     }
     /// [compact-strip] Owner 2026-11-21 ("Entire little strip for the sessions is still too tall … taking up way too much
@@ -790,7 +1010,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         allChats.addAction(UIAction { [weak self] _ in self?.showAll() }, for: .primaryActionTriggered)
         host.addSubview(allChats)
         row.axis = .horizontal
-        row.spacing = 2
+        row.spacing = tabs ? 6 : 2
         row.alignment = .center
         row.translatesAutoresizingMaskIntoConstraints = false
         scroller.addSubview(row)
@@ -825,7 +1045,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
                 pinnedSlot.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
                 pinnedSlot.topAnchor.constraint(equalTo: view.topAnchor),
                 pinnedSlot.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-                leftRule.leadingAnchor.constraint(equalTo: pinnedSlot.trailingAnchor, constant: 4),
+                leftRule.leadingAnchor.constraint(equalTo: pinnedSlot.trailingAnchor, constant: 8),
                 leftRule.centerYAnchor.constraint(equalTo: view.centerYAnchor),
                 leftRule.widthAnchor.constraint(equalToConstant: pixel),
                 leftRule.heightAnchor.constraint(equalToConstant: 12),
@@ -872,7 +1092,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
             })
         }
         watches.append(center.addObserver(forName: HQAccessibility.didChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.applyLook() }
+            MainActor.assumeIsolated { self?.rebuildChipsForAppearanceChange() }
         })
         watches.append(center.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -890,6 +1110,9 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
                 self.reload(animated: false)
             }
         })
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitAccessibilityContrast.self]) { (strip: SessionStripController, _) in
+            strip.rebuildChipsForAppearanceChange()
+        }
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (strip: SessionStripController, _) in
             strip.configureNewChat()
             strip.allChatsHeight?.constant = strip.pillHeight
@@ -902,6 +1125,14 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
             strip.allCount = -1
             strip.reload(animated: false)
         }
+        reload(animated: false)
+    }
+
+    private func rebuildChipsForAppearanceChange() {
+        applyLook()
+        guard tabs else { return }
+        shownBot = nil
+        shown = []
         reload(animated: false)
     }
 
@@ -1070,7 +1301,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
                 fittedFor = -1
                 pillEntries = [:]
                 for (index, entry) in entries.enumerated() {
-                    if index > 0 { row.addArrangedSubview(middot()) }
+                    if !tabs && index > 0 { row.addArrangedSubview(middot()) }
                     let pill = pill(entry, index: index)
                     pillEntries[ObjectIdentifier(pill)] = entry
                     row.addArrangedSubview(pill)
@@ -1161,67 +1392,56 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         placeFade()
     }
 
-    /// [bot-tabs-seamless] [mac-session-tabs] The Mac's persistent tab item: borderless at rest on the top bar's own
-    /// ground, a 6 pt dot before a chat at work or with a reply not read (or the bot glyph on the pinned Bot Chat tab),
-    /// a soft hover fill under the pointer, and a subtle accent surface + bottom tint underline on the active tab.
+    /// [session-strip-chips] [mac-session-tabs] The Mac's Soft Quiet Chip: uniform low-contrast surface with a 1 px
+    /// hairline border, a fixed-width leading slot (robot with optional corner status dot for Bot Chat; working dot,
+    /// unread dot, pin, or chat bubble for extra chats), clamped centered width, and a single soft-tint + border active
+    /// state (no bottom underline).
     private func tab(_ entry: SessionStripEntry) -> UIButton {
-        let inset: CGFloat = 8
         let live = entry.working || entry.unread
+        let chrome = max(1, ChatTitleView.macChrome)
+        let insetV = SessionStripChipLook.verticalInset
+        let chipRadius = HQShape.radius(6, .control)
         var config = UIButton.Configuration.plain()
-        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset)
+        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10)
         config.imagePadding = 6
         config.titleLineBreakMode = .byTruncatingTail
         let weight: UIFont.Weight = entry.current ? .semibold : (live ? .medium : .regular)
         let face = macFont(weight: weight)
         config.attributedTitle = AttributedString(entry.title, attributes: AttributeContainer([.font: face]))
-        if entry.working {
-            config.image = SessionStrip.dot(SessionStrip.workingColor, side: 6)
-        } else if entry.unread {
-            config.image = SessionStrip.dot(SessionStrip.unreadColor, side: 6)
-        } else if entry.isBotChat {
-            config.image = SessionStrip.robot(side: 12)
-        }
+        let iconInk: UIColor = entry.current ? ChatPalette.tintText : ChatPalette.label2
+        let slotSide = (12 * chrome).rounded()
+        config.image = SessionStrip.chipMark(for: entry, slotSide: slotSide, iconInk: iconInk, traits: traitCollection)
+        config.imageColorTransformer = UIConfigurationColorTransformer { _ in iconInk }
         config.baseForegroundColor = (entry.current || live) ? ChatPalette.label : ChatPalette.label2
-        if entry.current {
-            config.background.backgroundColor = ChatPalette.tint.withAlphaComponent(0.12)
-            config.background.cornerRadius = Theme.isDesktop ? 5 : 6
-            config.background.backgroundInsets = NSDirectionalEdgeInsets(top: 4, leading: 1, bottom: 4, trailing: 1)
-        }
+        config.cornerStyle = .fixed
+        config.background.cornerRadius = chipRadius
+        config.background.backgroundColor = SessionStripChipLook.fill(current: entry.current, live: live)
+        config.background.strokeColor = SessionStripChipLook.stroke(current: entry.current, live: live)
+        config.background.strokeWidth = SessionStripChipLook.strokeWidth(for: traitCollection)
+        config.background.backgroundInsets = NSDirectionalEdgeInsets(top: insetV, leading: 0, bottom: insetV, trailing: 0)
         let button = UIButton(configuration: config)
+        button.contentHorizontalAlignment = .center
         button.isPointerInteractionEnabled = true
         button.heightAnchor.constraint(equalToConstant: stripHeight).isActive = true
         if entry.isBotChat {
             button.setContentHuggingPriority(.required, for: .horizontal)
             button.setContentCompressionResistancePriority(.required, for: .horizontal)
-            button.widthAnchor.constraint(lessThanOrEqualToConstant: 180).isActive = true
+            button.widthAnchor.constraint(lessThanOrEqualToConstant: (180 * chrome).rounded()).isActive = true
         } else {
-            // Its width is shared out with the other tabs once the row is laid out (`fitTabs`).
-            let cap = button.widthAnchor.constraint(lessThanOrEqualToConstant: Self.widestTab)
+            // Its width is shared out with the other chips once the row is laid out (`fitTabs`).
+            let minWidth = (SessionStripChipLook.macMinWidth * chrome).rounded()
+            let widest = (SessionStripChipLook.macWidestTab * chrome).rounded()
+            button.widthAnchor.constraint(greaterThanOrEqualToConstant: minWidth).isActive = true
+            let cap = button.widthAnchor.constraint(lessThanOrEqualToConstant: widest)
             cap.isActive = true
             tabCaps.append((button, cap))
-        }
-        if entry.current {
-            let underline = UIView()
-            underline.backgroundColor = ChatPalette.tint
-            underline.layer.cornerRadius = 1
-            underline.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-            underline.isUserInteractionEnabled = false
-            underline.accessibilityElementsHidden = true
-            underline.translatesAutoresizingMaskIntoConstraints = false
-            button.addSubview(underline)
-            NSLayoutConstraint.activate([
-                underline.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: inset),
-                underline.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -inset),
-                underline.bottomAnchor.constraint(equalTo: button.bottomAnchor),
-                underline.heightAnchor.constraint(equalToConstant: 2),
-            ])
         }
         PointerEffects.outline(button) { [weak button] in
             guard let button else { return nil }
             let box = button.bounds
-            guard box.width > 2, box.height > 8 else { return nil }
-            let rect = box.inset(by: UIEdgeInsets(top: 4, left: 1, bottom: 4, right: 1))
-            return PointerEffects.Outline(rect: rect, radius: Theme.isDesktop ? 5 : 6)
+            guard box.width > 2, box.height > insetV * 2 else { return nil }
+            let rect = box.inset(by: UIEdgeInsets(top: insetV, left: 0, bottom: insetV, right: 0))
+            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(6, .control))
         }
         let botTip = entry.isBotChat ? "\(entry.title) — Bot Chat" : entry.title
         button.toolTip = entry.detail.isEmpty ? botTip : entry.title + "\n" + entry.detail
@@ -1229,11 +1449,11 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         return button
     }
 
-    /// Subtle middot separating plain-text chat titles so multi-word names stay distinct without boxes.
+    /// Subtle middot separating plain-text chat titles on iOS/iPad so multi-word names stay distinct without boxes.
     private func middot() -> UILabel {
         let dot = UILabel()
         dot.text = "·"
-        dot.font = tabs ? macFont(weight: .semibold) : phoneFont(weight: .semibold)
+        dot.font = phoneFont(weight: .semibold)
         dot.textColor = ChatPalette.label3
         dot.isUserInteractionEnabled = false
         dot.isAccessibilityElement = false
@@ -1289,7 +1509,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         let button = tabs ? tab(entry) : phoneTab(entry)
         button.accessibilityIdentifier = tabs ? (entry.isBotChat ? "chat.strip.bot" : "chat.strip.pill.\(index)") : "strip.session.\(entry.id)"
         button.accessibilityLabel = [entry.title, entry.isBotChat ? "Bot Chat" : nil, entry.working ? "Working" : nil,
-                                     entry.unread ? "New reply" : nil].compactMap { $0 }.joined(separator: ", ")
+                                     entry.unread ? "New reply" : nil, tabs && entry.pinned ? "Pinned" : nil].compactMap { $0 }.joined(separator: ", ")
         if entry.current { button.accessibilityTraits.insert(.selected) }
         button.addAction(UIAction { [weak self] _ in
             guard let self, let screen = self.screen else { return }

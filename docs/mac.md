@@ -293,10 +293,12 @@ Activity place / "I'd like to see it all built". Mac only; the iPhone and iPad k
   are opt-in and appear only on the bot’s own chat) that shares the top bar's exact surface (Desktop Look's 94 % page
   frost `DesktopFrostView`; in the iOS look both are clear and the rows fade out under them, `macBarFoot`), with `RootSplitController` extending
   `MacInspector.bandBottom` to meet the strip's bottom `paneLine` rule on one unbroken horizon). The bot's own chat
-  stays pinned on the left (robot glyph + bot name, separated by a subtle vertical tick) while the bot's live session
-  tabs (working, unread, pinned, on screen, and the ones shown before this run) scroll beside it separated by subtle
-  middots. The active tab gets a soft accent surface and bottom tint underline; inactive tabs light under the pointer
-  (`PointerEffects.surface(..., pill: true)`), with a green or blue dot before active/unread chats and no redundant `<`
+  stays pinned on the left (robot glyph + bot name, with a subtle vertical tick) while the bot's live session
+  tabs (working, unread, pinned, on screen, and the ones shown before this run) scroll beside it as uniform rounded
+  chips (`SessionStripChipLook`: quiet neutral fill + hairline border at rest, soft accent tint fill + border when
+  active, and a fixed square leading icon slot for every chip — corner status dot on the pinned bot chip, green/blue
+  dot for working/unread, pin glyph for pinned, chat glyph for idle — with no middots or bottom underline). Inactive
+  chips lift under the pointer (`PointerEffects.outline` hugging the chip rect), with no redundant `<`
   chevron in the nav bar while the strip is on (⌘[ still returns to Bot Chat). The strip has no keys of its own:
   Window › Show Previous Tab (`⇧⌘[`) and Show Next Tab (`⇧⌘]`), and `⌃⇧Tab` / `⌃Tab` as in Safari, walk the
   window's own tabs, the row at its very top (`MacWorkspaceBar.cycleTabs`, wrapping round; owner 2026-11-27: keys

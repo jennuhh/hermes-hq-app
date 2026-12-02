@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import HermesHQNative
 
 // [session-strip] Which of a bot's chats the strip under a chat's bar shows, in what order, and what each pill says.
@@ -250,5 +251,76 @@ struct SessionStripTests {
         let filled = SessionStripRules.phoneEntries(many, order: [], now: now)
         #expect(filled.count == SessionStripRules.most)
         #expect(filled.first?.id == "pinned")
+    }
+
+    // [session-strip-chips] Soft Quiet Chips: uniform leading marks, balanced caps, and contrast-safe chip palette.
+
+    @Test("Every chip gets a deterministic leading mark; Bot Chat keeps its robot while live and extra chats show working, unread, pin, or bubble")
+    func leadingMarks() {
+        func make(bot: Bool = false, working: Bool = false, unread: Bool = false, pinned: Bool = false, current: Bool = false) -> SessionStripEntry {
+            SessionStripEntry(id: "x", title: "Test", isBotChat: bot, working: working, unread: unread, current: current, pinned: pinned)
+        }
+        #expect(SessionStripLeadingMark.mark(for: make(bot: true)) == .bot(status: nil))
+        #expect(SessionStripLeadingMark.mark(for: make(bot: true, working: true, unread: true)) == .bot(status: .working))
+        #expect(SessionStripLeadingMark.mark(for: make(bot: true, unread: true)) == .bot(status: .unread))
+        #expect(SessionStripLeadingMark.mark(for: make(working: true, unread: true, pinned: true)) == .working)
+        #expect(SessionStripLeadingMark.mark(for: make(unread: true, pinned: true)) == .unread)
+        #expect(SessionStripLeadingMark.mark(for: make(pinned: true)) == .pinned)
+        #expect(SessionStripLeadingMark.mark(for: make(current: true)) == .chat)
+        #expect(SessionStripLeadingMark.mark(for: make()) == .chat)
+    }
+
+    @Test("Mac chip width cap keeps full titles when room allows, trims longest titles evenly, and floors at narrowest")
+    func macTabCap() {
+        #expect(SessionStripRules.macTabCap(wants: [], room: 400, widest: 200, narrowest: 116) == 200)
+        #expect(SessionStripRules.macTabCap(wants: [80, 120, 140], room: 400, widest: 200, narrowest: 116) == 200)
+        // One short (80) + two long (200 each) in 360 pt room: short keeps 80, two long split 280 -> 140 each.
+        #expect(SessionStripRules.macTabCap(wants: [80, 260, 220], room: 360, widest: 200, narrowest: 116) == 140)
+        // Very narrow room floors cleanly at narrowest (always >= macMinWidth).
+        #expect(SessionStripRules.macTabCap(wants: [180, 180, 180], room: 200, widest: 200, narrowest: 116) == 116)
+        #expect(SessionStripChipLook.macNarrowestTab >= SessionStripChipLook.macMinWidth)
+    }
+
+    @MainActor @Test("Every rendered chip leading mark occupies the exact fixed slot size with the right rendering mode")
+    func renderedChipMarkGeometry() {
+        let traits = UITraitCollection { $0.userInterfaceStyle = .dark; $0.displayScale = 2 }
+        let slot: CGFloat = 12
+        let cases: [(SessionStripEntry, UIImage.RenderingMode)] = [
+            (SessionStripEntry(id: "b0", title: "Otto", isBotChat: true, working: false, unread: false, current: false), .alwaysTemplate),
+            (SessionStripEntry(id: "b1", title: "Otto", isBotChat: true, working: true, unread: false, current: false), .alwaysOriginal),
+            (SessionStripEntry(id: "b2", title: "Otto", isBotChat: true, working: false, unread: true, current: false), .alwaysOriginal),
+            (SessionStripEntry(id: "w", title: "Deploy", isBotChat: false, working: true, unread: false, current: false), .alwaysOriginal),
+            (SessionStripEntry(id: "u", title: "Auth", isBotChat: false, working: false, unread: true, current: false), .alwaysOriginal),
+            (SessionStripEntry(id: "p", title: "Launch", isBotChat: false, working: false, unread: false, current: false, pinned: true), .alwaysTemplate),
+            (SessionStripEntry(id: "q", title: "Hi", isBotChat: false, working: false, unread: false, current: false), .alwaysTemplate),
+        ]
+        for (entry, expectedMode) in cases {
+            let image = SessionStrip.chipMark(for: entry, slotSide: slot, iconInk: ChatPalette.label2, traits: traits)
+            #expect(image.size == CGSize(width: slot, height: slot), "\(entry.id): \(image.size)")
+            #expect(image.renderingMode == expectedMode, "\(entry.id)")
+        }
+    }
+
+    @Test("Chip fill and border alphas progress cleanly from quiet to live to active and increase under High Contrast")
+    func chipLookPalette() {
+        func alpha(_ color: UIColor, style: UIUserInterfaceStyle, contrast: UIAccessibilityContrast) -> CGFloat {
+            let traits = UITraitCollection { $0.userInterfaceStyle = style; $0.accessibilityContrast = contrast }
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            color.resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a)
+            return a
+        }
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let qf = alpha(SessionStripChipLook.fill(current: false, live: false), style: style, contrast: .normal)
+            let lf = alpha(SessionStripChipLook.fill(current: false, live: true), style: style, contrast: .normal)
+            let af = alpha(SessionStripChipLook.fill(current: true, live: false), style: style, contrast: .normal)
+            let qs = alpha(SessionStripChipLook.stroke(current: false, live: false), style: style, contrast: .normal)
+            let ls = alpha(SessionStripChipLook.stroke(current: false, live: true), style: style, contrast: .normal)
+            let `as` = alpha(SessionStripChipLook.stroke(current: true, live: false), style: style, contrast: .normal)
+            #expect(qf > 0 && qf < lf && lf < af)
+            #expect(qs > 0 && qs < ls && ls < `as`)
+            let hcQs = alpha(SessionStripChipLook.stroke(current: false, live: false), style: style, contrast: .high)
+            let hcAs = alpha(SessionStripChipLook.stroke(current: true, live: false), style: style, contrast: .high)
+            #expect(hcQs > qs && hcAs > `as`)
+        }
     }
 }
