@@ -50,6 +50,18 @@ public static class NotificationsFeature
     private static HermesClient? _client;
     private static ChatSession? _focused;
     private static volatile bool _front = true, _active = true;
+    private static readonly DesktopPresence Presence = new(
+        () => _client,
+        () => _front && _active,
+        CurrentViewingChat);
+
+    private static ViewingChat? CurrentViewingChat()
+    {
+        lock (Chats)
+            return _focused is { StoredId.Length: > 0, Profile.Length: > 0 } c
+                ? new ViewingChat(c.StoredId, c.Profile)
+                : null;
+    }
     private static bool _registered;
     /// Register ran past the app-only check: the app raises its own alerts (room replies included).
     private static bool _on;
@@ -127,11 +139,13 @@ public static class NotificationsFeature
             if (AppShutdown.Stopping) return;
             _front = e.WindowActivationState != WindowActivationState.Deactivated;
             _active = !Minimized(w);
+            Presence.Poke();
         };
         w.AppWindow.Changed += (_, _) =>
         {
             if (AppShutdown.Stopping) return;
             _active = !Minimized(w);
+            Presence.Poke();
         };
     }
 
@@ -140,6 +154,7 @@ public static class NotificationsFeature
     /// silent catch in the window's Closed handler; a throw now reaches the quit's log with its type and HRESULT.
     internal static string UnregisterForQuit()
     {
+        Presence.StopForQuit();
         _waitForShell?.Stop();
         _waitForShell = null;
         _coldWatch?.Stop();
@@ -182,6 +197,7 @@ public static class NotificationsFeature
             session.RuntimeBound -= Bound;
             lock (Chats) if (_focused != session) return; else _focused = null;
             Alerts.Focus(null, null);
+            Presence.Poke();
         };
     }
 
@@ -189,6 +205,7 @@ public static class NotificationsFeature
     private static void Focus(ChatSession session)
     {
         Alerts.Focus(session.RuntimeId, session.StoredId);
+        Presence.Poke();
         if (!_registered || !NotificationRules.Valid(session.StoredId)) return;
         _ = Withdraw(LocalToast.Key(session.StoredId));
     }
@@ -231,9 +248,12 @@ public static class NotificationsFeature
             if (_registered) _ = ClearAll();
         }
         _client = client;
+        Presence.Reset();
         Opener.Ready(null);
         Answers.Ready(null);
         if (client == null) return;
+        WatchWindow();
+        Presence.Poke();
         DeliverColdReply(client);
         client.Rpc.Event += OnEvent;
         client.Questions.Arrived += OnArrived;
@@ -633,6 +653,48 @@ public static class NotificationsFeature
         };
         stack.Children.Add(status);
         stack.Children.Add(addon);
+
+        // Phone alerts while active on this PC (Current Chat / All Chats / Off).
+        var currentMode = DesktopPresencePrefs.Load(FilePreferences.Shared);
+        var modeCaption = new Microsoft.UI.Xaml.Controls.TextBlock
+        {
+            Text = DesktopPresencePrefs.Caption(currentMode),
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush"),
+            FontSize = 12,
+        };
+        var modeRow = new Microsoft.UI.Xaml.Controls.StackPanel { Orientation = Microsoft.UI.Xaml.Controls.Orientation.Horizontal, Spacing = 6 };
+        var modeButtons = new List<(DesktopPresenceMode Mode, Microsoft.UI.Xaml.Controls.Primitives.ToggleButton Btn)>();
+        foreach (var m in new[] { DesktopPresenceMode.CurrentChat, DesktopPresenceMode.AllChats, DesktopPresenceMode.Off })
+        {
+            var captured = m;
+            var btn = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
+            {
+                Content = DesktopPresencePrefs.Title(captured),
+                IsChecked = captured == currentMode,
+                Padding = new Thickness(10, 4, 10, 4),
+            };
+            btn.Click += (_, _) =>
+            {
+                DesktopPresencePrefs.Save(FilePreferences.Shared, captured);
+                modeCaption.Text = DesktopPresencePrefs.Caption(captured);
+                foreach (var (other, b) in modeButtons) b.IsChecked = other == captured;
+                Presence.Poke();
+            };
+            modeButtons.Add((captured, btn));
+            modeRow.Children.Add(btn);
+        }
+        var presenceHeader = new Microsoft.UI.Xaml.Controls.TextBlock
+        {
+            Text = "Mute Phone Reply Alerts While Active on PC",
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            FontSize = 13,
+            Margin = new Thickness(0, 4, 0, 0),
+        };
+        stack.Children.Add(presenceHeader);
+        stack.Children.Add(modeRow);
+        stack.Children.Add(modeCaption);
+
         stack.Children.Add(testBtn);
         if (_client is { } client)
         {
