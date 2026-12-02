@@ -812,9 +812,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         edgeHost.contentInsetAdjustmentBehavior = .never
         edgeHost.showsVerticalScrollIndicator = false
         edgeHost.scrollsToTop = false
-        // The host follows the keyboard (so its bottom edge effect sits behind the composer); the table inside it
-        // keeps the view's full size and shows through behind the keyboard.
-        edgeHost.clipsToBounds = false
+        // On Mac, history scrolls behind the input to the pane edge. On mobile the edge effect follows the keyboard.
+        edgeHost.clipsToBounds = DeviceWord.isMac
         // [chat-soft-edge] Owner 2026-11-05: chats keep the soft fade whatever Theme › Themes › Top Edge says. The bar
         // here is three glass pills over the transcript; a frosted band behind them took an eighth of the screen from
         // the conversation (as Messages, WhatsApp and Telegram, which fade instead). Tabs still follow the setting.
@@ -908,7 +907,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         view.addSubview(composer)
         attachments = ChatAttachmentsController.make(for: self)                                  // [attachments]
         sendHasAttachments = { [weak self] in self?.attachments?.hasAttachments == true }       // MENUS × [attachments]
-        // On iPhone and iPad the composer owns the system scroll edge. The Mac clips the transcript at the box.
+        // On iPhone and iPad the composer owns the system scroll edge.
         if !DeviceWord.isMac {
             let composerEdge = UIScrollEdgeElementContainerInteraction()
             composerEdge.scrollView = edgeHost
@@ -1034,12 +1033,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         NSLayoutConstraint.activate([columnGuide.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor), columnFill,
                                      columnGuide.widthAnchor.constraint(lessThanOrEqualToConstant: ReadableColumn.maxWidth),
                                      columnGuide.topAnchor.constraint(equalTo: view.topAnchor)])
-        edgeHostBottom = edgeHost.bottomAnchor.constraint(equalTo: guide.topAnchor)
         NSLayoutConstraint.activate([
             edgeHost.topAnchor.constraint(equalTo: view.topAnchor),
             edgeHost.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             edgeHost.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            edgeHostBottom,
+            edgeHost.bottomAnchor.constraint(equalTo: DeviceWord.isMac ? view.bottomAnchor : guide.topAnchor),
             composer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             composer.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             composer.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor, constant: -ChatMetrics.composerBottomDown),
@@ -1433,8 +1431,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         activity.setSideInset(side)
     }
 
-    private var edgeHostBottom: NSLayoutConstraint!
-
     private let transcriptClip: CALayer = {
         let layer = CALayer()
         layer.backgroundColor = UIColor.black.cgColor
@@ -1471,14 +1467,14 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// Clip only the scrolling rows. The header, composer and floating controls keep their own backgrounds.
     private func updateMacTranscriptClip() {
         let headerBottom = macBarFoot()
-        let composerTop = macTranscriptBottom()
-        guard headerBottom != nil || composerTop != nil else {
+        let overlayTop = macTranscriptOverlayBoundary()
+        guard headerBottom != nil || overlayTop != nil else {
             edgeHost.layer.mask = nil
             return
         }
         let bounds = edgeHost.bounds
         let top = max(bounds.minY, headerBottom ?? bounds.minY)
-        let bottom = min(bounds.maxY, composerTop ?? bounds.maxY)
+        let bottom = min(bounds.maxY, overlayTop ?? bounds.maxY)
         let frame = CGRect(x: bounds.minX, y: top, width: bounds.width, height: max(0, bottom - top))
         let installed = edgeHost.layer.mask === transcriptClip
         guard !installed || transcriptClip.frame != frame else { return }
@@ -1504,8 +1500,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         return view.convert(CGPoint(x: 0, y: foot), to: edgeHost).y
     }
 
-    /// Lowest visible transcript point, with room for the chat backdrop to show above the composer or its dock.
-    private func macTranscriptBottom() -> CGFloat? {
+    /// Only auxiliary panels need clearance. With the text field alone, messages can scroll to the pane edge.
+    private func macTranscriptOverlayBoundary() -> CGFloat? {
         var top: CGFloat?
         func lower(_ y: CGFloat) { top = min(top ?? y, y) }
         let clear = ChatMetrics.macFloatGap
@@ -1515,10 +1511,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         }
         if let dock = promptDock {
             lift(dock)
-        } else if let line = composer.macTranscriptBoundary, composer.window != nil, !composer.isHidden, composer.alpha > 0.01 {
+        } else if let line = composer.macAccessoryTop, composer.window != nil, !composer.isHidden, composer.alpha > 0.01 {
             lower(composer.convert(CGPoint(x: 0, y: line), to: view).y - clear)
         }
-        guard top != nil else { return nil }
         [queueCard, composerNotices, voice.notice].forEach(lift)
         // [Mac AAA 2026-11-17] And the "/" and @ list: the words showed in its 8 pt gap above the box, and through its veil
         // the owner's green message tinted the list green.
@@ -1557,17 +1552,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     }
     #endif
 
-    private func clipUnderMacBox() {
-        guard DeviceWord.isMac else { return }
-        var lift: CGFloat = 0
-        if let box = composer.macBoxFrame, composer.window != nil, !composer.isHidden, composer.alpha > 0.01 {
-            let bottom = composer.convert(box, to: view).maxY
-            lift = max(0, view.bounds.maxY - bottom + 7)
-        }
-        if !edgeHost.clipsToBounds { edgeHost.clipsToBounds = true }
-        if abs(edgeHostBottom.constant + lift) > 0.25 { edgeHostBottom.constant = -lift }
-    }
-
     #if targetEnvironment(macCatalyst)
     /// [Mac AAA 2026-11-16] A chat at the window's edge (in the right pane beside an open task) inherits the window's
     /// 10 pt side safe area on that side only, so its message box and rows sat 12 pt from one edge and 22 from the
@@ -1589,7 +1573,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         super.viewDidLayoutSubviews()
         composer.followPosition()
         followDockSide()
-        clipUnderMacBox()
         if DeviceWord.isMac {
             followTitleOverhang()   // [Mac AAA 2026-11-17]
             updateMacTranscriptClip()
@@ -2357,7 +2340,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         updateTopBand()
         #endif
         let under = tableView.contentOffset.y - minOffset - ChatMetrics.composerContentGap > 0.5
-        // The Mac clips rows at the composer and keeps the system blur off.
+        // The Mac field floats over the rows and supplies its own surface.
         let hide = (following && glideLink == nil) || !under || DeviceWord.isMac
         guard edgeHost.bottomEdgeEffect.isHidden != hide else { return }
         if Self.traceScroll { print("[Scroll] bottom edge \(hide ? "hidden" : "shown")") }
@@ -5137,8 +5120,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         return room < view.safeAreaInsets.top + ChatMetrics.statusLineHeight + 8
     }
 
-    /// Where the transcript ends: above the composer (or dock), the queue card and a showing prompt chip; 52 pt
-    /// higher while the voice pill floats over this chat. [talk]
+    /// Bottom of the unobstructed reading area, used for resting insets and scroll targets.
     private var transcriptBottom: CGFloat { voice.talkPillTop(base: bottomStackTop) }
 
     /// The top of everything that sits at the bottom of the screen.

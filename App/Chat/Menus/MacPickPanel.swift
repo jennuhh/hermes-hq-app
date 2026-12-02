@@ -333,7 +333,7 @@ import UIKit
         super.viewDidDisappear(animated)
         guard isBeingDismissed || presentingViewController == nil else { return }   // not for a sheet over it (Show Details)
         if Self.shown === self { Self.shown = nil }
-        clearOf?.superview?.setNeedsLayout()   // Restore the clip at the composer.
+        clearOf?.superview?.setNeedsLayout()   // Restore the transcript area when this panel closes.
         onGone?()
         onGone = nil
         driver = nil   // the driver and its panel hold each other until the panel goes

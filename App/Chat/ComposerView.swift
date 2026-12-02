@@ -523,6 +523,10 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         super.init(frame: frame)
         backgroundColor = .clear
         desktopBox.isUserInteractionEnabled = false      // [desktoplook2] the one-box composer's box
+        #if targetEnvironment(macCatalyst)
+        desktopBox.clipsToBounds = true
+        DesktopLayout.keepOwnLook(desktopBox)
+        #endif
         desktopBox.isHidden = true
         addSubview(desktopBox)
         addSubview(glassContainer)
@@ -881,7 +885,11 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     // editor surface, square-cornered; the field draws nothing of its own. Send keeps its round accent button, as the
     // desktop's.
 
+    #if targetEnvironment(macCatalyst)
+    private let desktopBox = UIVisualEffectView()
+    #else
     private let desktopBox = UIView()
+    #endif
     /// [mac-inside-glass] The Mac's message box takes the replies' frost while the window's card is the half-clear one.
     private var macFrostBox: Bool {
         #if targetEnvironment(macCatalyst)
@@ -905,14 +913,15 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// faint line all round, rounder corners and no shadow. This is that recipe in the look's own colours
     /// (`MacMessageBox`). The Desktop Look keeps its own box.
     static var macPlainBox: Bool { DeviceWord.isMac && !Theme.isDesktop }
-    /// Top of the box, attachment tray or reply banner, measured in composer coordinates.
-    var macTranscriptBoundary: CGFloat? {
-        guard DeviceWord.isMac, let box = macBoxFrame else { return nil }
-        var top = box.minY
+    /// Top of an attachment tray or reply banner above the field, measured in composer coordinates.
+    var macAccessoryTop: CGFloat? {
+        var top: CGFloat?
         if let tray = topAccessory as? AttachmentTrayView, topAccessoryHeight > 0, !tray.isHidden, !tray.isEmpty {
-            top = min(top, tray.frame.minY + tray.panelFrame.minY)
+            top = tray.frame.minY + tray.panelFrame.minY
         }
-        if let banner = editBanner, !banner.isHidden, banner.frame.height > 1 { top = min(top, banner.frame.minY) }
+        if let banner = editBanner, !banner.isHidden, banner.frame.height > 1 {
+            top = min(top ?? banner.frame.minY, banner.frame.minY)
+        }
         return top
     }
     /// [mac] The iOS look's one box: rounded, not the Desktop Look's square corners.
@@ -954,18 +963,25 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             let box = CGRect(x: side - boxOutset, y: rowTop - 3 + trim, width: bounds.width - 2 * side + 2 * boxOutset, height: fieldHeight + 6 - trim)
             desktopBox.frame = box
             let plainBox = Self.macPlainBox
-            desktopBox.backgroundColor = plainBox ? MacMessageBox.fill : ChatPalette.editor
+            let fill = plainBox ? MacMessageBox.fill : ChatPalette.editor
+            #if targetEnvironment(macCatalyst)
+            // Soften scrolling text only inside the rounded input, so it stays distinct from the draft.
+            if macFrostBox {
+                if desktopBox.effect == nil { desktopBox.effect = UIBlurEffect(style: .systemThinMaterial) }
+                desktopBox.contentView.backgroundColor = MacGlassShell.replyFrostColor
+            } else {
+                if desktopBox.effect != nil { desktopBox.effect = nil }
+                desktopBox.contentView.backgroundColor = fill
+            }
+            #else
+            desktopBox.backgroundColor = fill
+            #endif
             // [mac] The iOS look's box rounder, as a Mac text field in Messages is. [desktop-corners] The Desktop Look's
             // takes the look's Corners, as your messages' boxes (the desktop's 4 pt unless another was picked), up to a
             // capsule at one line.
             desktopBox.layer.cornerRadius = Theme.isDesktop ? min(ChatMetrics.bubbleRadius, box.height / 2) : Self.macBoxRadius
             desktopBox.layer.cornerCurve = .continuous
             desktopBox.layer.borderWidth = HQShape.hairline
-            // [mac-inside-glass] On the half-clear card the box is the replies' frosted card (one material in the chat),
-            // with its own even line. Not Liquid Glass: the owner turned that down on this box (2026-11-11, above).
-            #if targetEnvironment(macCatalyst)
-            if macFrostBox { desktopBox.backgroundColor = MacGlassShell.replyFrostColor }
-            #endif
             // The desktop's surface keeps its quiet line (styles.css:1997, stroke-secondary); typing steps it up to the
             // bar's own outline, never the accent (a blue ring read as a web form field, owner 2026-10-15).
             // [mac-message-box] The iOS look's box: one even line all round, a step stronger while typing.
