@@ -282,11 +282,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// transcript the bar's height, cut off on a straight line at the bar's foot. Over a Chat Background too.
     private let barBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
     private var barBackingWatch: NSKeyValueObservation?
-    /// Owner 2026-11-07 (yes to the polish pass's call): while a notice shows under the bar (the voice banner, "Switching
-    /// to …"), the page colour reaches down behind it and fades out 16 pt below, so no half-covered line of the
-    /// transcript shows beside it. Only while the transcript reaches under it (over a chat background too, as the bar's).
+    /// Keeps an active notice or status legible when the transcript scrolls underneath it.
     private let noticeBacking = UIView()
-    private let noticeBackingFade = CAGradientLayer()
     #endif
 
     // MARK: Rows
@@ -857,8 +854,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         noticeBacking.isUserInteractionEnabled = false
         noticeBacking.alpha = 0
         noticeBacking.accessibilityIdentifier = "chat.noticeBacking"
-        noticeBackingFade.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
-        noticeBacking.layer.mask = noticeBackingFade
         view.insertSubview(noticeBacking, aboveSubview: barBlur)   // under the status line and the notice, added later
         noticeToast.onShowingChange = { [weak self] in
             self?.view.setNeedsLayout()
@@ -871,6 +866,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         topEdgeElement.isUserInteractionEnabled = false
         topEdgeElement.backgroundColor = .clear
         view.addSubview(topEdgeElement)
+        edgeStandIn.isHidden = DeviceWord.isMac
         edgeStandIn.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(edgeStandIn)
         if !DeviceWord.isMac {   // [Mac AAA 2026-11-17] the Mac's top reads nothing from the rows (above)
@@ -912,12 +908,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         view.addSubview(composer)
         attachments = ChatAttachmentsController.make(for: self)                                  // [attachments]
         sendHasAttachments = { [weak self] in self?.attachments?.hasAttachments == true }       // MENUS × [attachments]
-        // The composer row is the bottom edge's element: the system fades the transcript under it (`updateBottomEdge`).
-        // [Mac AAA 2026-11-17] Not on the Mac. The owner (light look, a dark message colour): with his own dark message
-        // under the box, the whole foot of the chat, box included, turned dark navy. The system's edge reads what is
-        // under its element and turns the element light or dark to match, and the element was the whole composer: the
-        // box, its words and the page-coloured wash down to the window's foot then drew in dark. The Mac fades the words
-        // by fading the transcript itself (`fadeTranscriptAtBox`), so nothing at the box reads the rows.
+        // On iPhone and iPad the composer owns the system scroll edge. The Mac clips the transcript at the box.
         if !DeviceWord.isMac {
             let composerEdge = UIScrollEdgeElementContainerInteraction()
             composerEdge.scrollView = edgeHost
@@ -1444,14 +1435,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     private var edgeHostBottom: NSLayoutConstraint!
 
-    /// [mac-ui-issues] The Mac draws no soft edge at the transcript's foot, so the rows showed again in the strip
-    /// between the message box and the window's bottom edge (words under the box, in both looks). The rows now end
-    /// inside the box's lower rim: behind the box they still show (through its glass in the iOS look), under it nothing.
-    /// [Mac AAA 2026-11-17] How far the Mac's message box rises over the composer's own top. The queue card's foot
-    /// (its top while it is away: where the notices, the activity pill and the arrow stand) is the box's top, so every
-    /// gap above the box is measured from the line a person sees.
-    private let transcriptFade = CAGradientLayer()   // [Mac AAA 2026-11-17] `fadeTranscriptAtBox`
-    private var lastTranscriptFade: (bounds: CGRect, foot: CGFloat?, gone: CGFloat?, cards: Bool)?
+    private let transcriptClip: CALayer = {
+        let layer = CALayer()
+        layer.backgroundColor = UIColor.black.cgColor
+        return layer
+    }()
 
     /// [Mac AAA 2026-11-17] How far the bar's title (the name, and "Working…" under it) reaches below the bar's foot:
     /// at a large UI Scale it outgrew the bar, and the status capsule, placed from the bar's foot, ran through its
@@ -1480,84 +1468,35 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         jumpButton.desktop && !jumpButton.approvalMode ? (ChatMetrics.jumpSize - JumpButton.desktopDiameter) / 2 : 0
     }
 
-    /// [Mac AAA 2026-11-17] The Mac's transcript thins out over the last 32 pt above the message box and is gone by its
-    /// top (`ComposerView.macFadeLine`): a mask on the transcript, so the page or the Chat Background's picture behind
-    /// it is all that shows round the box. Nothing is laid over the rows, so nothing there can take their colour (the
-    /// owner's dark band), and whatever floats above the box (the activity pill, its card, the arrow, banners) is drawn
-    /// whole over it.
-    /// [soft-chat-bar] Owner 2026-11-28 ("this top bar in the chat looks a little out of place"): in the Mac's iOS look
-    /// the rows thin out under the bar the same way (`macBarFoot`), so the bar is the page itself, as the list pane's
-    /// header beside it is, with no band or line of its own.
-    private func fadeTranscriptAtBox() {
-        let gone = macFadeTop(), foot = macBarFoot()
-        guard gone != nil || foot != nil else {
-            lastTranscriptFade = nil
-            if edgeHost.layer.mask != nil { edgeHost.layer.mask = nil }
+    /// Clip only the scrolling rows. The header, composer and floating controls keep their own backgrounds.
+    private func updateMacTranscriptClip() {
+        let headerBottom = macBarFoot()
+        let composerTop = macTranscriptBottom()
+        guard headerBottom != nil || composerTop != nil else {
+            edgeHost.layer.mask = nil
             return
         }
         let bounds = edgeHost.bounds
-        let height = bounds.height
-        guard height > 1 else { return }
-        // [glass-chat-edges] Owner 2026-12-01, of the half-clear card ("there is a weird background on the top and
-        // bottom of a chat"): a frosted reply card fading out right against the bar's foot and the box's line read
-        // as a grey slab behind each. There the cards are gone a clear gap before both, and thin out over a longer
-        // run under the bar, so what is left of a card is a card dissolving, not a backing.
-        #if targetEnvironment(macCatalyst)
-        let cards = traitCollection[MacGlassCanvasTrait.self] && MacGlassShell.clearCanvas(traitCollection)
-        #else
-        let cards = false
-        #endif
-        if let last = lastTranscriptFade, last.bounds == bounds, last.foot == foot, last.gone == gone, last.cards == cards,
-           edgeHost.layer.mask === transcriptFade {
-            return
-        }
-        lastTranscriptFade = (bounds, foot, gone, cards)
-        let barClear: CGFloat = cards ? ChatMetrics.macCardBarClear : 0
-        let barFade: CGFloat = cards ? ChatMetrics.macCardBarFade : ChatMetrics.macBarFade
-        let boxClear: CGFloat = cards ? ChatMetrics.macCardBoxClear : 2
-        let fade = transcriptFade
+        let top = max(bounds.minY, headerBottom ?? bounds.minY)
+        let bottom = min(bounds.maxY, composerTop ?? bounds.maxY)
+        let frame = CGRect(x: bounds.minX, y: top, width: bounds.width, height: max(0, bottom - top))
+        let installed = edgeHost.layer.mask === transcriptClip
+        guard !installed || transcriptClip.frame != frame else { return }
+
         CATransaction.begin()
-        // [Mac AAA 2026-11-17] Inside a float's own animation (a banner, the queue card, a notice coming or going) the
-        // fade moves with it, in the same time; otherwise at once.
-        let step = UIView.inheritedAnimationDuration
-        if step > 0 && edgeHost.layer.mask === fade {
-            CATransaction.setAnimationDuration(step)
+        let duration = UIView.inheritedAnimationDuration
+        if installed && duration > 0 {
+            CATransaction.setAnimationDuration(duration)
             CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
         } else {
             CATransaction.setDisableActions(true)
         }
-        fade.frame = edgeHost.bounds
-        // An eased ramp (smoothstep), not a straight one: a straight fade reads as a band with edges. Gone 2 pt before
-        // the box's line, so no trace of a word touches it.
-        let steps: [CGFloat] = [0, 0.2, 0.4, 0.6, 0.8, 1]
-        func eased(_ t: CGFloat) -> CGColor { UIColor.black.withAlphaComponent(t * t * (3 - 2 * t)).cgColor }
-        func place(_ y: CGFloat) -> NSNumber { NSNumber(value: Double(max(0, min(1, y / height)))) }
-        var colors: [CGColor] = [], locations: [NSNumber] = []
-        if let foot {
-            // Gone by the bar's foot, whole again `macBarFade` under it.
-            colors += [UIColor.clear.cgColor] + steps.map(eased)
-            locations += [0] + steps.map { place(foot + barClear + barFade * $0) }
-        } else {
-            colors.append(UIColor.black.cgColor)
-            locations.append(0)
-        }
-        if let gone {
-            let start = max(gone - ChatMetrics.composerContentGap, (foot ?? 0) + (foot == nil ? 0 : barClear + barFade)), end = max(start, gone - boxClear)
-            colors += steps.map { eased(1 - $0) } + [UIColor.clear.cgColor]
-            locations += steps.map { place(start + (end - start) * $0) } + [1]
-        } else {
-            colors.append(UIColor.black.cgColor)
-            locations.append(1)
-        }
-        fade.colors = colors
-        fade.locations = locations
+        transcriptClip.frame = frame
+        if !installed { edgeHost.layer.mask = transcriptClip }
         CATransaction.commit()
-        if edgeHost.layer.mask !== fade { edgeHost.layer.mask = fade }
     }
 
-    /// [soft-chat-bar] Where the rows are gone by at the top (edge host coordinates): the foot of the bar, of the
-    /// other-chats strip under it, and of a title that outgrew the bar. Nil off the Mac and in the Desktop Look, whose
-    /// bar is a frosted band with a straight foot (`barBlur`).
+    /// The clear header includes any session tabs and the title's overhang. Desktop Look draws its own frosted bar.
     private func macBarFoot() -> CGFloat? {
         guard DeviceWord.isMac, !Theme.isDesktop else { return nil }
         let foot = view.safeAreaLayoutGuide.layoutFrame.minY + macTitleOverhang
@@ -1565,16 +1504,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         return view.convert(CGPoint(x: 0, y: foot), to: edgeHost).y
     }
 
-    /// [Mac AAA 2026-11-17] Where the transcript is gone by (edge host coordinates): the top of the topmost full-width
-    /// thing over the box (the reply / edit banner and the tray inside the composer, the queue card, the notices over
-    /// the box, the memo notice, and the activity pill or its card: owner's choice) or the box's own top; a question
-    /// or voice dock's top when it stands in the box's place. The arrow leaves it where it is. Nil: no fade.
-    private func macFadeTop() -> CGFloat? {
+    /// Lowest visible transcript point, with room for the chat backdrop to show above the composer or its dock.
+    private func macTranscriptBottom() -> CGFloat? {
         var top: CGFloat?
         func lower(_ y: CGFloat) { top = min(top ?? y, y) }
-        // [Mac AAA 2026-11-17] Gone a little above a glass float, not at its edge: the glass bends what lies just past its
-        // rim into it, and the last of a green message fading out at the "/" list's or the question dock's top edge
-        // showed as a green glow inside their top 20 pt. The box (a plain surface) keeps its 2 pt.
         let clear = ChatMetrics.macFloatGap
         func lift(_ float: UIView) {
             guard !float.isHidden, float.alpha > 0.01, float.frame.height > 1, float.superview === view else { return }
@@ -1582,10 +1515,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         }
         if let dock = promptDock {
             lift(dock)
-        } else if let line = composer.macFadeLine, composer.window != nil, !composer.isHidden, composer.alpha > 0.01 {
-            // A banner or the tray (glass) above the box stands clear of the fade too; the box's own line does not.
-            let atBox = composer.macBoxFrame.map { abs($0.minY - line) < 0.5 } ?? true
-            lower(composer.convert(CGPoint(x: 0, y: line), to: view).y - (atBox ? 0 : clear))
+        } else if let line = composer.macTranscriptBoundary, composer.window != nil, !composer.isHidden, composer.alpha > 0.01 {
+            lower(composer.convert(CGPoint(x: 0, y: line), to: view).y - clear)
         }
         guard top != nil else { return nil }
         [queueCard, composerNotices, voice.notice].forEach(lift)
@@ -1660,8 +1591,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         followDockSide()
         clipUnderMacBox()
         if DeviceWord.isMac {
-            fadeTranscriptAtBox()   // [Mac AAA 2026-11-17]
             followTitleOverhang()   // [Mac AAA 2026-11-17]
+            updateMacTranscriptClip()
             let base = (queueCollapsed.isActive ? 0 : -8) - macBoxRise
             if abs(queueGap.constant - base) > 0.25 { queueGap.constant = base }
         }
@@ -2343,7 +2274,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // after the host's first size change (nothing scrolls it, so nothing brings it back). The chat takes the list
         // pane's own bar instead (the look's frost, no hairline, `ListBarAppearance`), and that edge stays off.
         edgeHost.topEdgeEffect.isHidden = true   // [Mac AAA 2026-11-17] in both looks (see `viewDidLoad`'s still view)
-        view.setNeedsLayout()   // [soft-chat-bar] the rows' fade under the bar is the iOS look's alone
+        view.setNeedsLayout()   // The transcript clip follows the header appearance.
         updateBarBacking()
         if desktop { clear = ThemeChrome.solidBar(frosted: true) }
         // [mac] Stress test 2026-10-28 #57 (round 2): in the iOS look the chat pane's bar drew a hairline under it and
@@ -2398,7 +2329,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// [soft-chat-bar] The iOS look's chat bar on the Mac is clear: no frost, no line. Until 2026-11-28 it took a light
     /// frost ending in the panes' line whenever a message ran under it ([Mac AAA 2026-11-16]), which is nearly always,
     /// so the chat's header read as a grey slab beside the list pane's plain one (the owner: "looks a little out of
-    /// place"). The rows fade out under it instead (`fadeTranscriptAtBox`, `macBarFoot`), and the other-chats strip
+    /// place"). The rows are clipped at its foot (`macBarFoot`), and the other-chats strip
     /// under it stays clear down to its own bottom rule. False: not set yet.
     private var topBandCleared = false
     private static let barClear: UINavigationBarAppearance = {
@@ -2426,8 +2357,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         updateTopBand()
         #endif
         let under = tableView.contentOffset.y - minOffset - ChatMetrics.composerContentGap > 0.5
-        // [Mac AAA 2026-11-17] Never on the Mac: it fades the transcript itself (`fadeTranscriptAtBox`); the system's
-        // soft edge is a blur of the rows, so it took their colour at the box.
+        // The Mac clips rows at the composer and keeps the system blur off.
         let hide = (following && glideLink == nil) || !under || DeviceWord.isMac
         guard edgeHost.bottomEdgeEffect.isHidden != hide else { return }
         if Self.traceScroll { print("[Scroll] bottom edge \(hide ? "hidden" : "shown")") }
@@ -4059,7 +3989,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // The table is flipped: the end of its content is the transcript's top on screen.
         let contentTop = tableView.convert(CGPoint(x: 0, y: tableView.contentSize.height), to: view).y
         let under = barBottom - contentTop
-        // [soft-chat-bar] The Desktop Look's alone: the iOS look's bar is clear and the rows fade out under it.
+        // [soft-chat-bar] The Desktop Look's alone: the iOS look's bar is clear and the rows stop at its foot.
         let alpha = Theme.isDesktop ? min(max(under / 10, 0), 1) : 0
         // Straight across at the bar's foot, no fade (the hard edge).
         let blurFrame = CGRect(x: 0, y: 0, width: view.bounds.width, height: barBottom)
@@ -4081,17 +4011,14 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             lowest = max(lowest, under.frame.maxY)
         }
         let showing = lowest > 0
-        let solid = (showing ? lowest : noticeToast.frame.maxY) + ChatMetrics.macFloatGap
-        let noticeBottom = solid
-        let noticeFrame = CGRect(x: 0, y: 0, width: view.bounds.width, height: solid + ChatMetrics.macTopFade)
-        if noticeBacking.frame != noticeFrame, solid > ChatMetrics.macFloatGap {
+        let noticeBottom = (showing ? lowest : noticeToast.frame.maxY) + ChatMetrics.macFloatGap
+        let noticeFrame = CGRect(x: 0, y: 0, width: view.bounds.width, height: noticeBottom)
+        if noticeBacking.frame != noticeFrame, noticeBottom > ChatMetrics.macFloatGap {
             // With the stack's own motion when it moves inside an animation (a notice or the Find bar coming or going).
             let step = UIView.inheritedAnimationDuration
             CATransaction.begin()
             if step > 0 { CATransaction.setAnimationDuration(step) } else { CATransaction.setDisableActions(true) }
             noticeBacking.frame = noticeFrame
-            noticeBackingFade.frame = noticeBacking.bounds
-            noticeBackingFade.locations = [0, NSNumber(value: Double(solid / noticeFrame.height)), 1]
             CATransaction.commit()
         }
         noticeBacking.backgroundColor = ChatPalette.page

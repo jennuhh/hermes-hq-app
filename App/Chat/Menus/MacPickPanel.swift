@@ -128,9 +128,7 @@ import UIKit
 
     private static weak var shown: MacPickPanel?
     static var isShown: Bool { shown != nil }
-    /// [Mac AAA 2026-11-17] The panel on show that hangs over `composer`'s box, its frame in the window: the chat fades
-    /// its words out by the panel's foot, so none show in the gap between the panel and the box (the Models and
-    /// Commands panels left a ghost line of the owner's green message there).
+    /// Window frame of the panel above the composer. The transcript clips at its foot while it is open.
     static func over(_ composer: UIView) -> CGRect? {
         guard let shown, shown.clearOf === composer, shown.presentingViewController != nil, !shown.closing,
               shown.isViewLoaded, shown.panel.frame.height > 1, shown.panel.frame.maxY <= composer.convert(composer.bounds, to: shown.view).minY + 1
@@ -328,14 +326,14 @@ import UIKit
         super.viewDidAppear(animated)
         if fieldBox.isHidden { becomeFirstResponder() } else { field.becomeFirstResponder() }
         if !fadedIn { fadedIn = true; hqPanelAppeared() }   // [mac-feel]
-        clearOf?.superview?.setNeedsLayout()   // [Mac AAA 2026-11-17] the chat's fade ends at the panel's foot (`over`)
+        clearOf?.superview?.setNeedsLayout()   // Move the transcript clip to the panel.
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         guard isBeingDismissed || presentingViewController == nil else { return }   // not for a sheet over it (Show Details)
         if Self.shown === self { Self.shown = nil }
-        clearOf?.superview?.setNeedsLayout()   // [Mac AAA 2026-11-17] the fade back at the box
+        clearOf?.superview?.setNeedsLayout()   // Restore the clip at the composer.
         onGone?()
         onGone = nil
         driver = nil   // the driver and its panel hold each other until the panel goes

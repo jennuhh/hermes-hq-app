@@ -904,27 +904,13 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// faint line all round, rounder corners and no shadow. This is that recipe in the look's own colours
     /// (`MacMessageBox`). The Desktop Look keeps its own box.
     static var macPlainBox: Bool { DeviceWord.isMac && !Theme.isDesktop }
-    /// [mac-message-box] Nothing of the chat beside or under the box: it scrolls behind the composer, and round a box
-    /// that is no longer see-through its bubbles showed in the 12 pt beside it and the strip under it.
-    /// [mac-top-glass] Owner 2026-11-15: "nothing at the bottom of the chats. the chat text just needs to disappear in
-    /// to the text input area", as in Claude's and ChatGPT's apps: the words thin out over the last 32 pt
-    /// (`ChatMetrics.composerContentGap`, where the newest message rests, so nothing is dimmed at rest) and are gone as
-    /// they reach the box. [Mac AAA 2026-11-17] The chat fades its own transcript out there (`ChatViewController.
-    /// fadeTranscriptAtBox`), with this line: a mask, so whatever is behind the rows (the page, or the Chat Background's
-    /// picture) is all that shows round the box. It was a page-coloured wash drawn by the composer, which (1) lay over
-    /// what the chat floats above the box from below the composer (the activity pill and its card, the tray's pictures)
-    /// and dissolved their lower part, and (2) with the system's edge over the rows turned dark navy, box and all, when
-    /// the owner's dark message passed under it in the light look.
-    /// The line (composer coordinates) the transcript is gone by: the box's top, or the top of what the composer holds
-    /// over it (the tray's strip when pictures wait in it, the reply / edit banner). Nil without the Mac's box.
-    var macFadeLine: CGFloat? {
+    /// Top of the box, attachment tray or reply banner, measured in composer coordinates.
+    var macTranscriptBoundary: CGFloat? {
         guard DeviceWord.isMac, let box = macBoxFrame else { return nil }
         var top = box.minY
         if let tray = topAccessory as? AttachmentTrayView, topAccessoryHeight > 0, !tray.isHidden, !tray.isEmpty {
             top = min(top, tray.frame.minY + tray.panelFrame.minY)
         }
-        // [Mac AAA 2026-11-17] And by the reply / edit banner's top: faded to the box, the last of the words showed as a
-        // ghost line in the gap between the banner and the box.
         if let banner = editBanner, !banner.isHidden, banner.frame.height > 1 { top = min(top, banner.frame.minY) }
         return top
     }
