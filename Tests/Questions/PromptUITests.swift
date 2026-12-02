@@ -183,7 +183,8 @@ struct PromptUITests {
         // The chat's bot is named, never "the agent" or "Hermes"; a secret's variable is a detail, not the title.
         let secret = PromptSheetCopy.make(ValuePrompt(id: "", kind: .secret, params: ["env_var": "OPENWEATHER_API_KEY"]), botName: "Ivy")
         #expect(secret.title == "Ivy Needs a Key" && secret.text == "Ivy needs a key to continue." && secret.key == "OPENWEATHER_API_KEY")
-        #expect(PromptSheetCopy.make(ValuePrompt(id: "", kind: .sudo, params: ["command": "ls"]), botName: "Ivy").text.contains("sent to Ivy"))
+        let sudoText = PromptSheetCopy.make(ValuePrompt(id: "", kind: .sudo, params: ["command": "ls"]), botName: "Ivy").text
+        #expect(sudoText.contains("never shown to the model") && sudoText.contains("reaches Ivy"))
         #expect(PromptSheetCopy.make(ValuePrompt(id: "", kind: .vaultCode, params: [:])).text.hasSuffix("the bot never sees it."))
     }
 

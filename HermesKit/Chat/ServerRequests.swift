@@ -53,6 +53,13 @@ import Synchronization
         /// A gateway-hosted Hermes's shared question (`clarify.request` event, id = its `prompt_id`; `srqOpen` false):
         /// answered with `clarify.respond`, never `clarify.lock` or a response frame.
         var prompt: SharedPrompt?
+
+        /// [v0.23.6] Non-nil when a clarify request belongs to a mid-turn plugin `slash.exec` (`owner`), not the active turn.
+        var clarifyOwner: String? {
+            guard kind == .clarify else { return nil }
+            let raw = params["owner"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return raw.isEmpty ? nil : raw
+        }
     }
 
     /// [authority] A session authority asks one question per `clarify.request` event, keyed by `prompt_id` and bound
@@ -298,11 +305,19 @@ import Synchronization
             case .approval:
                 out.approvals.append(approvalPrompt(entry))
             case .clarify:
-                guard out.clarify == nil else { continue }
                 let questions = ClarifyText.normalize(entry.params["questions"])
-                out.clarify = ClarifyPrompt(id: entry.id, questions: questions,
-                                            lockedAnswers: ClarifyText.lockedAnswers(entry.params["answers"]),
-                                            sending: entry.state == .answering)
+                let prompt = ClarifyPrompt(id: entry.id, questions: questions,
+                                           lockedAnswers: ClarifyText.lockedAnswers(entry.params["answers"]),
+                                           sending: entry.state == .answering,
+                                           owner: entry.clarifyOwner)
+                out.clarifies.append(prompt)
+                // [v0.23.6] Keep turn clarifies and mid-turn plugin clarifies separate: show an active plugin
+                // clarify in front so it can be answered without clobbering the active turn's clarify underneath.
+                if prompt.isPluginOwned {
+                    out.clarify = prompt
+                } else if out.clarify == nil {
+                    out.clarify = prompt
+                }
             default:
                 // An answer on its way keeps its sheet (with its text) until it is sent; a failure reopens it (§2.3).
                 out.values.append(ValuePrompt(id: entry.id, kind: entry.kind, params: entry.params,
@@ -348,7 +363,8 @@ import Synchronization
                 let questions = ClarifyText.normalize(entry.params["questions"])
                 let prompt = ClarifyPrompt(id: entry.id, questions: questions,
                                            lockedAnswers: ClarifyText.lockedAnswers(entry.params["answers"]),
-                                           sending: entry.state == .answering)
+                                           sending: entry.state == .answering,
+                                           owner: entry.clarifyOwner)
                 return OpenPromptSummary(
                     id: entry.id,
                     sessionId: entry.sessionId,
@@ -509,8 +525,12 @@ import Synchronization
             sendError(id, code: -32601, message: "no handler for server request: \(method)")
             return
         }
-        if !entries.contains(where: { $0.id == id }), links(for: session).contains(where: { $0.turnInterrupted }) {
+        let clarifyOwner: String? = kind == .clarify
+            ? (params["owner"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            : nil
+        if !entries.contains(where: { $0.id == id }), clarifyOwner == nil, links(for: session).contains(where: { $0.turnInterrupted }) {
             // The user already stopped this turn: refuse rather than park a card for a dead turn (§2.3).
+            // [v0.23.6] Plugin clarifies (`owner != nil`) belong to their slash command, not the stopped turn.
             AppLog.trace("chat", "server request \(kind.rawValue) \(AppLog.tag(id)) for \(AppLog.tag(session)): turn was stopped, refused")
             if kind == .clarify { sendResult(id, .object([:])) } else { sendError(id, code: -32603, message: "session interrupted") }
             return
@@ -558,7 +578,7 @@ import Synchronization
                 stackSize[session, default: 0] += 1
                 bumpApprovals(session)
             }
-            if kind == .clarify {
+            if kind == .clarify && clarifyOwner == nil {
                 undelivered.remove(session)
                 clarifyWatch.removeValue(forKey: session)?.cancel()
                 sent[session] = nil
@@ -847,16 +867,16 @@ import Synchronization
 
     /// A clarify tool started: if no question reaches us within 4 s, probe; still none → "didn't reach the app".
     private func watchClarify(_ session: String, toolId: String?) {
-        guard !entries.contains(where: { $0.sessionId == session && $0.kind == .clarify }) else { return }
+        guard !entries.contains(where: { $0.sessionId == session && $0.kind == .clarify && $0.clarifyOwner == nil }) else { return }
         clarifyWatch[session]?.cancel()
         let wait = timing.undeliveredAfter
         clarifyWatch[session] = Task { [weak self] in
             try? await Task.sleep(for: wait)
             guard let self, !Task.isCancelled else { return }
-            guard !self.entries.contains(where: { $0.sessionId == session && $0.kind == .clarify }) else { return }
+            guard !self.entries.contains(where: { $0.sessionId == session && $0.kind == .clarify && $0.clarifyOwner == nil }) else { return }
             await self.probe(session)
             guard !Task.isCancelled, self.clarifyWatch[session] != nil,
-                  !self.entries.contains(where: { $0.sessionId == session && $0.kind == .clarify }) else { return }
+                  !self.entries.contains(where: { $0.sessionId == session && $0.kind == .clarify && $0.clarifyOwner == nil }) else { return }
             self.clarifyWatch[session] = nil
             self.undelivered.insert(session)
             self.changed(session)
@@ -1237,7 +1257,10 @@ import Synchronization
         if !recentlyAnswered.contains(where: { $0.id == entry.id }) { noteAnswered(entry.id) }
         entries.removeAll { $0.id == entry.id }
         drafts[entry.id] = nil
-        sent[entry.sessionId] = SentClarify(requestId: entry.id, rows: rows)
+        // [v0.23.6] Plugin command clarifies (`owner != nil`) must not clobber the active turn's clarify sent-note.
+        if entry.clarifyOwner == nil {
+            sent[entry.sessionId] = SentClarify(requestId: entry.id, rows: rows)
+        }
         changed(entry.sessionId)
     }
 
@@ -1267,7 +1290,16 @@ import Synchronization
             try await respondOnce(requestId, ["value": .string(value)], offline: Self.offline, failed: Self.valueFailed(entry.kind))
             AppLog.trace("chat", "\(entry.kind.rawValue) \(AppLog.tag(requestId)) answered (\(value.isEmpty ? "declined" : "value sent"))")
         } catch {
-            AppLog.note("chat", "\(entry.kind.rawValue) \(AppLog.tag(requestId)) answer not sent (\((error as? PromptAnswerError)?.offline == true ? "offline" : "failed"))")
+            let isOffline = (error as? PromptAnswerError)?.offline == true
+            // [v0.23.6] Non-empty sudo/secret/vault answers stay open with an offline error when send fails over a dropped socket;
+            // Cancel/Decline (`value.isEmpty`) still dismisses locally while offline so the user isn't trapped behind a dead card.
+            if value.isEmpty && isOffline {
+                AppLog.note("chat", "\(entry.kind.rawValue) \(AppLog.tag(requestId)) declined offline: dismissed locally")
+                entries.removeAll { $0.id == requestId }
+                changed(entry.sessionId)
+                return
+            }
+            AppLog.note("chat", "\(entry.kind.rawValue) \(AppLog.tag(requestId)) answer not sent (\(isOffline ? "offline" : "failed"))")
             if let j = entries.firstIndex(where: { $0.id == requestId }) {
                 entries[j].state = .open
                 changed(entry.sessionId)

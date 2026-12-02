@@ -101,6 +101,13 @@ internal static class ModelsDialog
             foreach (var section in sections)
             {
                 list.Children.Add(Ui.Header(section.Title));
+                var providerRow = options.Row(section.Provider);
+                if (PlanUsageMultiplier.BasisLine(providerRow, section.Models.Select(m => m.Id)) is { } basisLine)
+                {
+                    var basisText = Ui.Text(basisLine, 11, secondary: true, wrap: false);
+                    basisText.Margin = new Thickness(4, 0, 4, 4);
+                    list.Children.Add(basisText);
+                }
                 foreach (var m in section.Models) list.Children.Add(Row(m, current, favorites.Contains(m.Key)));
             }
             if (redrawStrip) DrawStrip();
@@ -109,9 +116,12 @@ internal static class ModelsDialog
         UIElement Row(ModelChoice m, ModelChoice current, bool starred)
         {
             var words = ModelSheetModel.Row(m, current, starred);
+            var providerRow = c.Options?.Row(m.Provider);
+            var chip = PlanUsageMultiplier.Chip(providerRow, m.Id);
             var grid = new Grid { ColumnSpacing = 8 };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             if (words.Current) grid.Children.Add(Ui.Glyph("\uE73E", 12));
             var name = Ui.Text(words.Title, 14, bold: words.Current, wrap: false);
@@ -119,15 +129,38 @@ internal static class ModelsDialog
             ToolTipService.SetToolTip(name, words.Tip);
             Grid.SetColumn(name, 1);
             grid.Children.Add(name);
+            if (chip != null)
+            {
+                var chipBrush = chip switch
+                {
+                    UsageMultiplierChip.Free => Ui.Res<Brush>("SystemFillColorSuccessBrush"),
+                    UsageMultiplierChip.Multiplier mult when PlanUsageMultiplier.Tone(mult.Value) == UsageMultiplierTone.High => Ui.Res<Brush>("SystemFillColorCriticalBrush"),
+                    UsageMultiplierChip.Multiplier mult when PlanUsageMultiplier.Tone(mult.Value) == UsageMultiplierTone.Mid => Ui.Res<Brush>("SystemFillColorCautionBrush"),
+                    _ => Ui.Res<Brush>("TextFillColorSecondaryBrush"),
+                };
+                var badge = new Border
+                {
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(5, 1, 5, 2),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Background = Ui.Res<Brush>("SubtleFillColorSecondaryBrush"),
+                    Child = new TextBlock { Text = chip.Label, FontSize = 11, Foreground = chipBrush },
+                };
+                if (PlanUsageMultiplier.Tooltip(chip, PlanUsageMultiplier.ProviderBasis(providerRow)?.Name) is { } chipTip)
+                    ToolTipService.SetToolTip(badge, chipTip);
+                Grid.SetColumn(badge, 2);
+                grid.Children.Add(badge);
+            }
             var star = Ui.Quiet(Ui.Glyph(words.Starred ? "\uE735" : "\uE734", 13), words.StarName, (_, _) =>
             {
                 c.Prefs.ToggleFavorite(m.Provider, m.Id);
                 Draw();
             });
-            Grid.SetColumn(star, 2);
+            Grid.SetColumn(star, 3);
             grid.Children.Add(star);
             var button = Ui.Row(grid, (_, _) => Pick(m));
-            AutomationProperties.SetName(button, words.AccessibleName);
+            var a11yName = chip != null ? $"{words.AccessibleName}, {chip.Label}" : words.AccessibleName;
+            AutomationProperties.SetName(button, a11yName);
             button.IsEnabled = !c.Offline;
             return button;
         }

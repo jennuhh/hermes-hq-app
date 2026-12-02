@@ -641,6 +641,16 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // [external-turn] Another Hermes process's turn draws as one of ours: the waiting capsule, live steps, no
         // action row under a reply that isn't finished (docs/spec/03-chat-history.md §4.8).
         let externalWorking = (session as? ChatExternalWork)?.externalWorking == true
+        // [v0.23.6] Running Cron Inbox runs stay view-only while active, then unlock in place once finished.
+        if let live = session as? LiveChatSession, live.sessionSource == CronInboxAPI.sessionSource {
+            let stillActive = session.isRunning || externalWorking
+            if live.openedAsRunningInbox && !stillActive && !messages.isEmpty {
+                live.openedAsRunningInbox = false
+            }
+            composer.viewOnlyReason = CronInboxAPI.viewOnlyReason(source: live.sessionSource, isRunning: live.openedAsRunningInbox || stillActive)
+        } else if composer.viewOnlyReason != nil {
+            composer.viewOnlyReason = nil
+        }
         var input = ChatRowBuilder.Input(messages: messages, isRunning: (session.isRunning || externalWorking) && !ownerWaiting,
                                          botName: botName, expanded: expanded,
                                          now: Date(), scope: scope, modelName: details?.modelName,
@@ -4498,6 +4508,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     private func send(_ text: String) {
+        if composer.viewOnlyReason != nil { return }
         // [groups] A room refuses slash commands and a send with no member to take it (the words go back to the field).
         if let roomChrome, roomChrome.refuses(text) { return }
         // MENUS: Edit's resend (the message is sent again as typed, truncating the chat before it).

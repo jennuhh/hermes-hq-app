@@ -7,7 +7,8 @@ namespace Hermes.Core.Composer;
 /// `Display`: what the bubble shows (a skill's invocation); `Text`: what prompt.submit carries. `Hidden`: a goal
 /// continuation (no bubble). `AttachmentCount`/`AttachedLabel`: what the attachments feature put beside the words.
 public sealed record QueuedMessage(string Id, string Text, string? Display = null, bool Hidden = false,
-    int AttachmentCount = 0, string? AttachedLabel = null, object? Payload = null);
+    int AttachmentCount = 0, string? AttachedLabel = null, object? Payload = null,
+    bool Automation = false, string? ClientLabel = null);
 
 /// What a steer into the running reply came to (HermesKit ReplySteerOutcome).
 public enum SteerOutcome { Redirected, NextTurn, Failed }

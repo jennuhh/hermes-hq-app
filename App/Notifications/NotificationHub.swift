@@ -209,6 +209,25 @@ import UIKit
         Task { _ = await self.post(kind: kind, session: session, id: key, text: shown, entry: entry, epoch: current) }
     }
 
+    /// [v0.23.6] Active claim ownership per notification key (`notification.show` / `notification.clear`).
+    private(set) var claimStore = NotificationClaimStore()
+
+    /// [settings] [v0.23.6] Track claim ownership on `notification.show` and post credit alerts when backgrounded.
+    func observeNotificationShow(key: String, sessionId: String? = nil, id: String? = nil, text: String,
+                                 detail: String? = nil, level: String? = nil) {
+        let marker = "credits:\(key):\(id ?? String(text.hashValue))"
+        _ = claimStore.show(key: key, sessionId: sessionId, id: id, text: text, detail: detail, level: level, deliveredId: marker)
+        observeCredits(key: key, id: id, text: text)
+    }
+
+    /// [v0.23.6] Withdraw session or account claims on `notification.clear`; dismiss delivered alerts only when no owner remains.
+    func observeNotificationClear(key: String, sessionId: String? = nil, scope: NotificationClearScope?) {
+        let outcome = claimStore.clear(key: key, sessionId: sessionId, scope: scope)
+        if case .cleared(let ids) = outcome, !ids.isEmpty {
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: Array(ids))
+        }
+    }
+
     /// [settings] Credits paused or restored (`notification.show` with key `credits.depleted` / `credits.restored`): an alert
     /// while the app is not in front (in front, the person is looking; docs/spec/3x-settings.md §15c).
     func observeCredits(key: String, id: String?, text: String) {

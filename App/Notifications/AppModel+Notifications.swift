@@ -342,7 +342,18 @@ extension AppModel {
         switch event.type {
         case "notification.show":
             guard let key = event.payload["key"]?.nonEmptyString, let text = event.payload["text"]?.nonEmptyString else { return }
-            NotificationHub.shared.observeCredits(key: key, id: event.payload["id"]?.nonEmptyString, text: text)
+            NotificationHub.shared.observeNotificationShow(
+                key: key,
+                sessionId: event.sessionId,
+                id: event.payload["id"]?.nonEmptyString,
+                text: text,
+                detail: event.payload["detail"]?.nonEmptyString,
+                level: event.payload["level"]?.nonEmptyString
+            )
+        case "notification.clear":
+            guard let key = event.payload["key"]?.nonEmptyString else { return }
+            let scope = NotificationClearScope.parse(event.payload["scope"]?.string)
+            NotificationHub.shared.observeNotificationClear(key: key, sessionId: event.sessionId, scope: scope)
         case "terminal.close":
             guard let process = event.payload["process_id"]?.nonEmptyString, !event.sessionId.isEmpty else { return }
             backgroundProcessClosed(process, event: event)

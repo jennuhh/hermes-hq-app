@@ -63,19 +63,201 @@ nonisolated struct PlanUsage: Hashable, Sendable {
         var leftFraction: Double
         var resetsAt: Date?
     }
+    var kind: String? = nil
     var plan: String?
     var gauges: [Gauge]
     var pausedReason: String?
+    var creditsPay: Bool? = nil
+    var featuredModelIds: [String] = []
+    var subscriptionModelIds: [String] = []
+
+    init(kind: String? = nil, plan: String? = nil, gauges: [Gauge] = [], pausedReason: String? = nil,
+         creditsPay: Bool? = nil, featuredModelIds: [String] = [], subscriptionModelIds: [String] = []) {
+        self.kind = kind
+        self.plan = plan
+        self.gauges = gauges
+        self.pausedReason = pausedReason
+        self.creditsPay = creditsPay
+        self.featuredModelIds = featuredModelIds
+        self.subscriptionModelIds = subscriptionModelIds
+    }
 
     init?(json: JSONValue?) {
         guard let json, json.object != nil else { return nil }
+        kind = json["kind"]?.string
         plan = json["plan"]?.string
         pausedReason = json["paused_reason"]?.string
+        creditsPay = json["credits_pay"]?.bool
+        featuredModelIds = (json["featured_model_ids"]?.array ?? []).compactMap(\.string)
+        subscriptionModelIds = (json["subscription_model_ids"]?.array ?? []).compactMap(\.string)
         gauges = (json["gauges"]?.array ?? []).compactMap { g in
             guard let label = g["label"]?.string, let left = g["left_fraction"]?.double, left.isFinite else { return nil }
             let reset = g["resets_at_ms"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) }
             return Gauge(label: label, title: g["title"]?.string ?? "", leftFraction: left, resetsAt: reset)
         }
+    }
+}
+
+// MARK: - [v0.23.6] Prompt Cache Countdown (`apps/shared/src/usage-tick.ts`)
+
+nonisolated enum PromptCacheClock {
+    /// True before `warmUntil`, false at or after it (0 included: cold), nil when unknown.
+    static func isLive(warmUntil: Double?, now: Date = Date()) -> Bool? {
+        guard let warmUntil, warmUntil.isFinite else { return nil }
+        return now.timeIntervalSince1970 < warmUntil
+    }
+
+    /// Whole minutes (`4m`, `1h 5m`, `2h`) or `<1m` in the final minute.
+    static func timeLeft(warmUntil: Double, now: Date = Date()) -> String {
+        let remaining = Int(floor(warmUntil - now.timeIntervalSince1970))
+        if remaining < 60 { return "<1m" }
+        let minutes = (remaining / 60) % 60
+        let hours = remaining / 3600
+        if hours > 0 { return minutes > 0 ? "\(hours)h \(minutes)m" : "\(hours)h" }
+        return "\(minutes)m"
+    }
+
+    /// Next instant when `timeLeft` changes (or flips to cold at the deadline).
+    static func nextChangeDate(warmUntil: Double, now: Date = Date()) -> Date {
+        let remaining = max(0, warmUntil - now.timeIntervalSince1970)
+        let nextEpoch = warmUntil - 60 * floor(remaining / 60)
+        return Date(timeIntervalSince1970: nextEpoch)
+    }
+
+    /// Widest label `timeLeft` can show from `now` until deadline.
+    static func widestTimeLeft(warmUntil: Double, now: Date = Date()) -> String {
+        let hours = Int(floor(max(0, warmUntil - now.timeIntervalSince1970) / 3600))
+        return hours > 0 ? "\(hours)h 59m" : "<1m"
+    }
+
+    /// Status-bar label: `"Cache live · 4m"`, `"Cache live · <1m"`, `"Cache cold"`, or `nil` when unknown.
+    static func label(warmUntil: Double?, now: Date = Date()) -> String? {
+        guard let live = isLive(warmUntil: warmUntil, now: now), let warmUntil else { return nil }
+        return live ? "Cache live · \(timeLeft(warmUntil: warmUntil, now: now))" : "Cache cold"
+    }
+
+    /// Row value for Session Info / Usage & Limits: `"Live · 4m"` or `"Cold"`.
+    static func shortValue(warmUntil: Double?, now: Date = Date()) -> String? {
+        guard let live = isLive(warmUntil: warmUntil, now: now), let warmUntil else { return nil }
+        return live ? "Live · \(timeLeft(warmUntil: warmUntil, now: now))" : "Cold"
+    }
+
+    /// Local clock time when a live prompt cache expires (`2:32 PM` / `14:32`).
+    static func untilLabel(warmUntil: Double, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
+        let f = DateFormatter()
+        f.locale = locale
+        f.timeZone = timeZone
+        f.dateStyle = .none
+        f.timeStyle = .short
+        return f.string(from: Date(timeIntervalSince1970: warmUntil)).replacingOccurrences(of: "\u{202F}", with: " ")
+    }
+}
+
+// MARK: - [v0.23.6] Window-Plan Model Multipliers (`apps/shared/src/plan-usage.ts`)
+
+nonisolated enum UsageMultiplierChip: Hashable, Sendable {
+    case free
+    case multiplier(Double)
+
+    var label: String {
+        switch self {
+        case .free: "Free"
+        case .multiplier(let value): PlanUsageMultiplier.format(value)
+        }
+    }
+}
+
+nonisolated enum UsageMultiplierTone: Hashable, Sendable {
+    case low
+    case mid
+    case high
+}
+
+nonisolated struct UsageBasis: Hashable, Sendable {
+    var id: String
+    var name: String
+}
+
+nonisolated enum PlanUsageMultiplier {
+    static let maxMultiplier: Double = 100_000
+    static let midToneFrom: Double = 15
+    static let highToneFrom: Double = 50
+
+    static func isWindowPlan(_ row: ModelProviderRow?) -> Bool {
+        row?.plan?.kind == "usage_window"
+    }
+
+    static func isPlanFree(_ row: ModelProviderRow?, model: String) -> Bool {
+        guard let row, isWindowPlan(row) else { return false }
+        return model.hasSuffix(":free") || row.usageFreeModels.contains(model)
+    }
+
+    static func chip(_ row: ModelProviderRow?, model: String) -> UsageMultiplierChip? {
+        guard let row, isWindowPlan(row) else { return nil }
+        if row.plan?.subscriptionModelIds.contains(model) == true { return nil }
+        if isPlanFree(row, model: model) { return .free }
+        guard let value = row.usageMultipliers[model], value.isFinite, value > 0, value <= maxMultiplier else {
+            return nil
+        }
+        return .multiplier(value)
+    }
+
+    static func format(_ value: Double) -> String {
+        if value < 0.1 { return "<0.1×" }
+        let roundedInt = value.rounded()
+        if abs(value - roundedInt) < 1e-9 {
+            return "\(Int(roundedInt))×"
+        }
+        let oneDecimal = (value * 10).rounded() / 10
+        let whole = oneDecimal.rounded()
+        if abs(oneDecimal - whole) < 1e-9 {
+            return "\(Int(whole))×"
+        }
+        return String(format: "%.1f×", locale: Locale(identifier: "en_US_POSIX"), oneDecimal)
+    }
+
+    static func tone(_ value: Double) -> UsageMultiplierTone {
+        if value >= highToneFrom { return .high }
+        if value >= midToneFrom { return .mid }
+        return .low
+    }
+
+    static func providerBasis(_ row: ModelProviderRow?) -> UsageBasis? {
+        guard let row, isWindowPlan(row), let id = row.usageBasis, !id.isEmpty else { return nil }
+        let name = (row.usageBasisName?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? id
+        return UsageBasis(id: id, name: name)
+    }
+
+    static func basis(_ row: ModelProviderRow?, models: [String]) -> UsageBasis? {
+        guard let basis = providerBasis(row) else { return nil }
+        let hasMultiplier = models.contains {
+            if case .multiplier = chip(row, model: $0) { return true }
+            return false
+        }
+        return hasMultiplier ? basis : nil
+    }
+
+    static func basisLine(_ row: ModelProviderRow?, models: [String]) -> String? {
+        basis(row, models: models).map { "1× = \($0.name) price" }
+    }
+
+    static func tooltip(chip: UsageMultiplierChip, basisName: String?) -> String? {
+        guard case .multiplier(let value) = chip, let basisName, !basisName.isEmpty else { return nil }
+        if value < 0.1 {
+            return "Uses less of your plan's usage per request than \(basisName)."
+        }
+        let mult = format(value).replacingOccurrences(of: "×", with: "")
+        return "Uses about \(mult)× as much of your plan's usage per request as \(basisName)."
+    }
+
+    static func splitRecommended(_ row: ModelProviderRow?, models: [String]) -> (recommended: [String], other: [String])? {
+        guard let row, isWindowPlan(row) else { return nil }
+        let listed = Set(models)
+        var seen: Set<String> = []
+        let recommended = (row.plan?.featuredModelIds ?? []).filter { listed.contains($0) && seen.insert($0).inserted }
+        guard !recommended.isEmpty else { return nil }
+        let head = Set(recommended)
+        return (recommended, models.filter { !head.contains($0) })
     }
 }
 
@@ -360,10 +542,10 @@ nonisolated enum UsageLimitsModel {
 
     // MARK: This chat
 
-    /// The chat's own numbers (`session.usage`): Context, Tokens, Cache, Speed and Cost, as Session Info shows them.
-    static func chatRows(_ usage: SessionUsage?, price: String? = nil) -> [SessionInfoRow] {
+    /// The chat's own numbers (`session.usage`): Context, Tokens, Cache, Prompt Cache, Speed and Cost, as Session Info shows them.
+    static func chatRows(_ usage: SessionUsage?, price: String? = nil, now: Date = Date()) -> [SessionInfoRow] {
         guard let usage else { return [] }
-        return SessionInfoRows.usageRows(usage, price: price)
+        return SessionInfoRows.usageRows(usage, price: price, now: now)
     }
 
     /// Nous credits as the gateway words them (`session.usage` `credits_lines`), blank and decoration-only lines out.

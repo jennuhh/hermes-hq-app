@@ -35,10 +35,12 @@ public sealed record DeliveryRow(string Id, string Title, string? Note, bool Sel
 public static class JobDelivery
 {
     public const string Fallback = "local";
+    public const string Inbox = "inbox";
     public const string LocalLabel = "Run History Only";
+    public const string InboxLabel = "Inbox";
     public const string NeedsHomeChannel = "Set a home channel first";
     /// The words the job page and the editor share.
-    public static readonly IReadOnlyDictionary<string, string> Labels = new Dictionary<string, string> { ["local"] = LocalLabel };
+    public static readonly IReadOnlyDictionary<string, string> Labels = new Dictionary<string, string> { ["local"] = LocalLabel, ["inbox"] = InboxLabel };
 
     /// The chosen targets, in order, without repeats; nothing chosen means local.
     public static List<string> Parse(string value)
@@ -104,6 +106,7 @@ public static class JobDelivery
     public static string Title(DeliveryTarget target, IReadOnlyDictionary<string, string> botNames)
     {
         if (target.Id == "local") return LocalLabel;
+        if (target.Id == Inbox) return InboxLabel;
         if (target.Id.StartsWith("bot-chat:"))
         {
             var profile = target.Id["bot-chat:".Length..];
@@ -132,7 +135,7 @@ public static class JobDelivery
         var rows = shown.Select(t =>
         {
             var isChecked = selected.Contains(t.Id);
-            var needsHome = t.Id != "local" && !t.HomeTargetSet;
+            var needsHome = t.Id != "local" && t.Id != Inbox && !t.HomeTargetSet;
             return new DeliveryRow(t.Id, Title(t, botNames), needsHome ? NeedsHomeChannel : null, !needsHome || isChecked, isChecked);
         }).ToList();
         var known = listed.Select(t => t.Id).ToHashSet();

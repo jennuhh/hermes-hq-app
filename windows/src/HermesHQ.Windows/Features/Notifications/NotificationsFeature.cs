@@ -42,6 +42,8 @@ public static class NotificationsFeature
     internal static readonly RoomAlerts Rooms = new(Alerts, () => _active);
     private static readonly NotificationOpener Opener = new();
     private static readonly LocalAnswerQueue Answers = new();
+    /// [v0.23.6] Active claim ownership per key (`notification.show` / `notification.clear`).
+    private static readonly NotificationClaimStore Claims = new();
     /// Chats this run opened, by runtime id (the Mac's runningChats + its directory): who their alerts are from.
     private static readonly Dictionary<string, ChatSession> Chats = [];
     private static readonly Queue<string> ChatOrder = new();
@@ -254,9 +256,38 @@ public static class NotificationsFeature
         catch (Exception x) { AppLog.Note("notify", $"clear failed: {x.GetType().Name}"); }
     }
 
-    /// A turn of a chat this run opened ended (AppModel.gatewayEvent → notificationsTurnEnded).
+    /// A turn of a chat this run opened ended, or the gateway emitted `notification.show` / `notification.clear`.
     private static void OnEvent(RpcEvent e)
     {
+        if (e.Type == "notification.show")
+        {
+            var key = e.Payload.Str("key")?.Trim();
+            var text = e.Payload.Str("text")?.Trim();
+            if (!string.IsNullOrEmpty(key) && !string.IsNullOrEmpty(text))
+            {
+                var id = e.Payload.Str("id")?.Trim();
+                var tag = $"notif:{key}";
+                Claims.Show(key, e.SessionId, id, text, e.Payload.Str("detail")?.Trim(), e.Payload.Str("level")?.Trim(), tag);
+            }
+            return;
+        }
+        if (e.Type == "notification.clear")
+        {
+            var key = e.Payload.Str("key")?.Trim();
+            if (!string.IsNullOrEmpty(key))
+            {
+                var scope = NotificationClearScopes.Parse(e.Payload.Str("scope"));
+                var outcome = Claims.Clear(key, e.SessionId, scope);
+                if (outcome.Cleared && _registered)
+                {
+                    foreach (var tag in outcome.DeliveredIds)
+                    {
+                        try { _ = AppNotificationManager.Default.RemoveByTagAsync(tag); } catch (Exception) { }
+                    }
+                }
+            }
+            return;
+        }
         if (TurnEnd.From(e) is not { } end) return;
         ChatSession? chat;
         lock (Chats)

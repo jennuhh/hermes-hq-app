@@ -452,6 +452,7 @@ nonisolated enum JobWords {
                 .filter { !$0.isEmpty }.joined(separator: " · ")
         }
         if value == "local" { return labels["local"] ?? "Keep in Hermes (no message)" }
+        if value == "inbox" { return labels["inbox"] ?? "Inbox" }
         let pieces = value.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
         let platform = pieces[0], chat = pieces.count > 1 ? pieces[1] : "", thread = pieces.count > 2 ? pieces[2] : ""
         if chat.isEmpty { return platformName(platform, labels: labels) }

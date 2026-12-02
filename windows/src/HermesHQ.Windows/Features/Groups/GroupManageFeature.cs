@@ -163,9 +163,14 @@ public static class GroupManageFeature
         foreach (var seat in seats) root.Children.Add(MemberRow(hub, room, seat));
         if (floor) root.Children.Add(Named(Footer(GroupInfoWords.Floor), "group-info.floor"));
 
-        // Group Chat: Name & Photo, Mark as Read / Unread.
+        // Group Chat: Name & Photo, Shared Context (hosted), Mark as Read / Unread.
         root.Children.Add(Header(GroupInfoWords.GroupChat));
         root.Children.Add(Button(GroupInfoWords.NameAndPhoto, "group-info.name-photo", online, () => then(() => NamePhotoAsync(hub, key))));
+        if (room.Hosted is { } hosted)
+        {
+            root.Children.Add(Button("Shared Context…", "group-info.hosted-context", online, () => then(() => EditHostedContextAsync(hub, hosted))));
+            root.Children.Add(Button("Member Approval Modes…", "group-info.hosted-approvals", online, () => then(() => EditHostedApprovalModesAsync(hub, seats))));
+        }
         var unread = hub.Groups.IsUnread(key);
         root.Children.Add(Button(GroupInfoWords.Unread(unread), "group-info.unread", true, () => hub.Groups.SetUnread(key, !unread)));
 
@@ -205,6 +210,66 @@ public static class GroupManageFeature
     }
 
     private static XamlRoot XamlRootOf() => Pages.ShellPage.Current?.XamlRoot ?? throw new InvalidOperationException("the shell isn't showing");
+
+    /// [v0.23.2+] Edit shared purpose & notes for a hosted group chat (`groups.context`).
+    private static async Task EditHostedContextAsync(ListsHub hub, HostedRoomRef hosted)
+    {
+        var api = new HostedRoomsApi(hub.Client.Rpc);
+        var purposeBox = new TextBox { Header = "Shared Purpose (up to 500 characters)", PlaceholderText = "What this room is for…", MaxLength = HostedRoomContext.MaxPurposeChars };
+        var notesBox = new TextBox { Header = "Shared Notes (up to 4 KB)", PlaceholderText = "Standing facts and guidelines for every bot in this room…", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 100 };
+        var status = new TextBlock { FontSize = 12, Foreground = Secondary, TextWrapping = TextWrapping.Wrap };
+        var body = new StackPanel { Spacing = 10, MinWidth = 420 };
+        body.Children.Add(purposeBox);
+        body.Children.Add(notesBox);
+        body.Children.Add(status);
+
+        var dialog = new ContentDialog
+        {
+            Title = "Shared Context",
+            Content = body,
+            PrimaryButtonText = "Save",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        notesBox.TextChanged += (_, _) =>
+        {
+            var bytes = HostedRoomContext.NotesUtf8Count(notesBox.Text);
+            var over = bytes > HostedRoomContext.MaxNotesBytes;
+            status.Text = over ? $"Notes exceed {HostedRoomContext.MaxNotesBytes} bytes ({bytes} bytes)." : $"{bytes} / {HostedRoomContext.MaxNotesBytes} bytes";
+            dialog.IsPrimaryButtonEnabled = !over;
+        };
+
+        if (await SafeDialog.ShowAsync(XamlRootOf(), dialog) != ContentDialogResult.Primary) return;
+        try
+        {
+            await api.SetContextAsync(hosted.Owner, hosted.RoomId, purposeBox.Text, notesBox.Text);
+        }
+        catch (Exception x)
+        {
+            AppLog.Note("groups", $"hosted context update failed: {x.Message}");
+        }
+    }
+
+    /// [v0.23.5+] Configure per-member approval modes (`config.get`/`config.set approvals.mode` scoped to each member's profile).
+    private static async Task EditHostedApprovalModesAsync(ListsHub hub, IReadOnlyList<GroupSeat> seats)
+    {
+        var api = new HostedRoomsApi(hub.Client.Rpc);
+        var body = new StackPanel { Spacing = 10, MinWidth = 380 };
+        foreach (var seat in seats)
+        {
+            var profile = seat.Name;
+            var current = "manual";
+            try { current = await api.GetApprovalModeAsync(profile); } catch (Exception) { }
+            var combo = new ComboBox { Header = seat.Display, ItemsSource = new[] { "manual", "smart", "off" }, SelectedItem = current, MinWidth = 180 };
+            combo.SelectionChanged += (_, _) =>
+            {
+                if (combo.SelectedItem is string mode) _ = api.SetApprovalModeAsync(profile, mode);
+            };
+            body.Children.Add(combo);
+        }
+        var dialog = new ContentDialog { Title = "Member Approval Modes", Content = body, CloseButtonText = "Done" };
+        await SafeDialog.ShowAsync(XamlRootOf(), dialog);
+    }
 
     private static T Named<T>(T e, string id) where T : FrameworkElement { AutomationProperties.SetAutomationId(e, id); return e; }
     private static TextBlock Header(string text) => new() { Text = text, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 0) };

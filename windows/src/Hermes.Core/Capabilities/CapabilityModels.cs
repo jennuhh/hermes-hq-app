@@ -149,16 +149,22 @@ public abstract record ToolRulesOutcome
 
 // ---------------------------------------------------------------- Tools (§4)
 
-public sealed record Toolset(string Name, string Label, string Description, bool Enabled, bool Configured, IReadOnlyList<string> Tools)
+public sealed record Toolset(string Name, string Label, string Description, bool Enabled, bool Configured, IReadOnlyList<string> Tools,
+    IReadOnlyList<string>? DefaultPlatforms = null)
 {
     /// `isDesktopToolsetVisible`: toolsets the desktop never lists.
     public static readonly IReadOnlySet<string> Hidden = new HashSet<string> { "discord", "discord_admin", "yuanbao", "context_engine", "moa" };
 
     public static Toolset? Read(JsonNode? row)
     {
-        if (row.Text("name") is not { } name) return null;
+        var name = row.Text("name") ?? row.Text("key");
+        if (name is null) return null;
+        IReadOnlyList<string>? defaultPlatforms = row.Arr("default_platforms") is { } dp
+            ? [.. dp.Select(J.AsString).OfType<string>()]
+            : null;
         return new(name, StripLabel(row.Text("label") ?? name), row.Str("description") ?? "", row.Bool("enabled") ?? false,
-            row.Bool("configured") ?? true, [.. (row.Arr("tools") ?? []).Select(t => t is JsonValue jv && jv.TryGetValue(out string? s) ? s : null).OfType<string>()]);
+            row.Bool("configured") ?? true, [.. (row.Arr("tools") ?? []).Select(t => t is JsonValue jv && jv.TryGetValue(out string? s) ? s : null).OfType<string>()],
+            defaultPlatforms);
     }
 
     /// `stripToolsetLabel`: leading emoji and spaces removed; if that leaves nothing the label stays as sent.

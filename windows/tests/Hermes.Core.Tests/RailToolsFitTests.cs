@@ -106,7 +106,7 @@ public class RailToolsFitTests
                      "return (split.detail, pane, (split.detail.topViewController as? ChatViewController)?.composer)" })
             Assert.Contains(s, pill);
         var header = File.ReadAllText(Path.Combine(root, "App", "Mac", "MacSidebarHeader.swift"));
-        Assert.Contains("UIImage.SymbolConfiguration(pointSize: 13.5, weight: .medium)", header);
+        Assert.Contains("MacGlyph.bar(weight: .medium)", header);
         Assert.Contains("id: \"mac-sidebar.search\"", header);
         Assert.Contains("id: \"mac-sidebar.compose\"", header);
         var sidebar = File.ReadAllText(Path.Combine(root, "App", "Mac", "MacSidebar.swift"));

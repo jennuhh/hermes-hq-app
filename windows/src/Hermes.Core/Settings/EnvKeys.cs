@@ -107,7 +107,7 @@ public static class EnvKeys
 
     public static readonly IReadOnlyDictionary<string, string> ToolKeyLabels = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["BRV_API_KEY"] = "ByteRover", ["VOICE_TOOLS_OPENAI_KEY"] = "OpenAI for Voice",
+        ["VOICE_TOOLS_OPENAI_KEY"] = "OpenAI for Voice",
         ["HERMES_LANGFUSE_PUBLIC_KEY"] = "Langfuse Public Key", ["HERMES_LANGFUSE_SECRET_KEY"] = "Langfuse Secret Key",
         ["HERMES_SIMPLEX_TEXT_BATCH_DELAY"] = "SimpleX: Message Batch Delay", ["TOOL_GATEWAY_SCHEME"] = "Tool Gateway Protocol",
         ["TOOL_GATEWAY_USER_TOKEN"] = "Tool Gateway User Token", ["AGENT_BROWSER_ENGINE"] = "Browser Engine",
@@ -121,7 +121,7 @@ public static class EnvKeys
 
     private static readonly Dictionary<string, string> BrandWords = new(StringComparer.Ordinal)
     {
-        ["openviking"] = "OpenViking", ["retaindb"] = "RetainDB", ["searxng"] = "SearXNG", ["langfuse"] = "Langfuse",
+        ["openviking"] = "OpenViking", ["searxng"] = "SearXNG", ["langfuse"] = "Langfuse",
         ["simplex"] = "SimpleX", ["url"] = "URL", ["api"] = "API", ["id"] = "ID",
         ["openrouter"] = "OpenRouter", ["openai"] = "OpenAI", ["xai"] = "xAI", ["deepseek"] = "DeepSeek",
         ["dashscope"] = "DashScope", ["minimax"] = "MiniMax", ["hf"] = "Hugging Face", ["huggingface"] = "Hugging Face",
@@ -129,7 +129,7 @@ public static class EnvKeys
         ["github"] = "GitHub", ["cn"] = "China", ["fal"] = "FAL", ["llm"] = "LLM", ["tts"] = "TTS", ["stt"] = "STT",
     };
 
-    private static readonly HashSet<string> BrandedMarkers = ["openviking", "retaindb", "searxng", "langfuse", "simplex"];
+    private static readonly HashSet<string> BrandedMarkers = ["openviking", "searxng", "langfuse", "simplex"];
 
     public static string? KeyLabel(string key)
     {

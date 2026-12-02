@@ -467,9 +467,12 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
         guard let header else { return }
         let provider = sections[section].provider
         let foldable = sections.filter { !$0.provider.isEmpty }.map(\.provider)
+        let row = context.options?.row(matching: provider)
+        let basisLine = PlanUsageMultiplier.basisLine(row, models: sections[section].models.map(\.id))
         header.configure(sections[section].title, provider: provider, count: sections[section].models.count,
                          folded: folded.contains(provider), afterFold: section > 0 && isFolded(section - 1),
-                         canFoldAll: foldable.contains { !folded.contains($0) }, canOpenAll: foldable.contains { folded.contains($0) })
+                         canFoldAll: foldable.contains { !folded.contains($0) }, canOpenAll: foldable.contains { folded.contains($0) },
+                         basisLine: basisLine)
         header.onToggle = { [weak self] in self?.toggleFold(provider) }
         header.onAll = { [weak self] fold in self?.setAllFolded(fold) }
     }
@@ -524,8 +527,9 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
         let model = section.models[indexPath.row]
         let current = context.current()
         let cell = tableView.dequeueReusableCell(withIdentifier: ModelRowCell.reuse, for: indexPath) as! ModelRowCell
+        let chip = PlanUsageMultiplier.chip(context.options?.row(matching: model.provider), model: model.id)
         cell.configure(model, subtitle: section.provider.isEmpty ? (model.providerName ?? model.provider) : nil,
-                       fact: fact(for: model), rowWidth: rowWidth,
+                       fact: fact(for: model), usageChip: chip, rowWidth: rowWidth,
                        selected: model.id == current.id && model.provider == current.provider,
                        favorite: context.prefs.isFavorite(model), offline: context.offline)
         cell.onStar = { [weak self, weak cell] in
@@ -590,7 +594,8 @@ final class ModelProviderHeader: UITableViewHeaderFooterView, UIContextMenuInter
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     /// `afterFold`: the heading above is folded too, so this one sits close under it.
-    func configure(_ title: String, provider: String, count: Int, folded: Bool, afterFold: Bool, canFoldAll: Bool, canOpenAll: Bool) {
+    func configure(_ title: String, provider: String, count: Int, folded: Bool, afterFold: Bool, canFoldAll: Bool, canOpenAll: Bool,
+                   basisLine: String? = nil) {
         self.canFoldAll = canFoldAll
         self.canOpenAll = canOpenAll
         // MenusSectionHeader's type and grey, drawn as attributed words for the count and caret.
@@ -600,6 +605,8 @@ final class ModelProviderHeader: UITableViewHeaderFooterView, UIContextMenuInter
         let words = NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.label2])
         if folded {
             words.append(NSAttributedString(string: "  \(count)", attributes: [.font: font, .foregroundColor: ChatPalette.label3]))
+        } else if let basisLine, !basisLine.isEmpty {
+            words.append(NSAttributedString(string: "  ·  \(basisLine)", attributes: [.font: font, .foregroundColor: ChatPalette.label3]))
         }
         let caret = UIImage(systemName: folded ? "chevron.forward" : "chevron.down",
                             withConfiguration: UIImage.SymbolConfiguration(font: HQFont.system(ofSize: font.pointSize * 0.7, weight: .semibold)))
@@ -718,10 +725,22 @@ final class ModelRowCell: UITableViewCell {
     static let rowChrome: CGFloat = 108
 
     func configure(_ model: ModelChoice, subtitle provider: String?, fact found: (text: String, spoken: String)? = nil,
-                   rowWidth: CGFloat = 0, selected: Bool, favorite: Bool, offline: Bool) {
+                   usageChip: UsageMultiplierChip? = nil, rowWidth: CGFloat = 0, selected: Bool, favorite: Bool, offline: Bool) {
         title.font = selected ? HQFont.preferred(.headline) : HQFont.preferred(.body)
         title.text = model.name
         fact.text = found?.text
+        fact.textColor = {
+            switch usageChip {
+            case .free: return .systemGreen
+            case .multiplier(let value):
+                switch PlanUsageMultiplier.tone(value) {
+                case .high: return .systemRed
+                case .mid: return .systemOrange
+                case .low: return ChatPalette.label2
+                }
+            case nil: return ChatPalette.label2
+            }
+        }()
         // The fact stands beside the name only when both fit on one line; otherwise (a long name, the larger text
         // sizes) it joins the line under the name, so a name never wraps to make room for its price.
         let beside = found != nil && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory

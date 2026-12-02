@@ -29,6 +29,7 @@ public sealed partial class ChatPage : Page
     private string? _statusOverride; // a feature's words over "Replying…" (Waiting for your approval)
     private string? _dismissedCodeMessageId; // verification-code banner dismissed/sent for this assistant message id
     private ChatProjectBadge? _projectBadge;
+    private bool _wasViewOnly;
 
     private readonly Features.Composer.DirectComposerFit _composerFit;
 
@@ -543,7 +544,7 @@ public sealed partial class ChatPage : Page
 
     private void Send()
     {
-        if (_vm == null) return;
+        if (_vm == null || CurrentViewOnlyReason() != null) return;
         if (!CanSend())
         {
             if (Composer.Text.Trim().Length == 0 && _context?.SendHandler is { } emptyHandler)
@@ -593,9 +594,39 @@ public sealed partial class ChatPage : Page
         ScrollToEnd();
     }
 
+    private string? CurrentViewOnlyReason()
+    {
+        var running = (_vm?.Busy == true) || _openedAsRunningInbox;
+        return Hermes.Core.Jobs.CronInboxApi.ViewOnlyReason(_sessionSource, running);
+    }
+
     private void UpdateComposer()
     {
         var busy = _vm?.Busy == true;
+        if (_openedAsRunningInbox && !busy && _context?.OpenPhase == ChatOpenPhase.Open)
+            _openedAsRunningInbox = false;
+        var viewOnly = CurrentViewOnlyReason();
+        Composer.IsReadOnly = viewOnly != null;
+        Composer.IsEnabled = viewOnly == null;
+        if (viewOnly != null)
+        {
+            _wasViewOnly = true;
+            Composer.PlaceholderText = viewOnly;
+            SendGlyph.Glyph = "\uE74A";
+            ToolTipService.SetToolTip(SendButton, viewOnly);
+            AutomationProperties.SetName(SendButton, "Send");
+            SendButton.IsEnabled = false;
+            StatusText.Text = _statusOverride ?? "Running scheduled job…";
+            StatusText.Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush");
+            UpdateSubtitleSeparator();
+            UpdateVerificationCodeBanner();
+            return;
+        }
+        if (_wasViewOnly)
+        {
+            _wasViewOnly = false;
+            _composerFit.SetTitle(ChatTitle ?? "");
+        }
         var hasDraft = Composer.Text.Trim().Length > 0 || _context?.HasDraftContent.Any(has => has()) == true;
         // [composer] While a reply runs, typed words or attachments go into it (Send); an empty box offers Stop.
         var stop = busy && (_context?.SendHandler == null || !hasDraft);

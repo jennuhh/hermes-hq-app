@@ -508,6 +508,7 @@ public static partial class JobWords
                 .Where(x => x.Length > 0));
         }
         if (value == "local") return labels != null && labels.TryGetValue("local", out var l) ? l : "Keep in Hermes (no message)";
+        if (value == "inbox") return labels != null && labels.TryGetValue("inbox", out var ib) ? ib : "Inbox";
         var pieces = value.Split(':');
         string p = pieces[0], chat = pieces.Length > 1 ? pieces[1] : "", thread = pieces.Length > 2 ? pieces[2] : "";
         if (chat.Length == 0) return PlatformName(p, labels);

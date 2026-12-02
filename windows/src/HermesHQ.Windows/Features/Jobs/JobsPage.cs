@@ -34,14 +34,16 @@ public sealed partial class JobsPage : Page
     private readonly Grid _unopened = DetailPlaceholder.Make("No Job Open", "Choose a job from the list.");
     private readonly TextBox _search = new() { PlaceholderText = "Search Jobs", Visibility = Visibility.Collapsed, Margin = new Thickness(12, 0, 12, 8) };
     private readonly DropDownButton _scope = new() { Visibility = Visibility.Collapsed };
-    private readonly Button _add, _magnifier;
+    private readonly Button _inbox, _add, _magnifier;
     private readonly ColumnDefinition _listCol;
     private readonly Border _hud = new() { Visibility = Visibility.Collapsed };
     private readonly TextBlock _hudText = new() { FontSize = 13, FontWeight = FontWeights.SemiBold };
     private readonly DispatcherQueueTimer _clock, _hudTimer;
     private JobsStore? _store;
+    private CronInboxStore? _inboxStore;
     private JobActions? _actions;
     private JobDetailView? _detail;
+    private CronInboxView? _inboxView;
     private JobRunReader? _runReader;
     private JobsStore? _runReaderStore;
     private string? _selected;
@@ -72,6 +74,10 @@ public sealed partial class JobsPage : Page
         var tools = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 2 };
         AutomationProperties.SetAutomationId(_scope, "jobs.scope");
         tools.Children.Add(_scope);
+        _inbox = JobsUi.Quiet(JobsUi.Glyph("\uE715", Hermes.Core.Shell.DesktopLook.BarGlyph), "Inbox", (_, _) => OpenInbox());
+        _inbox.Visibility = Visibility.Collapsed;
+        AutomationProperties.SetAutomationId(_inbox, "jobs.inbox");
+        tools.Children.Add(_inbox);
         _add = JobsUi.Quiet(JobsUi.Glyph("", Hermes.Core.Shell.DesktopLook.BarGlyph), "New Job", (_, _) => _actions?.NewJob());
         AutomationProperties.SetAutomationId(_add, "jobs.new");
         tools.Children.Add(_add);
@@ -156,6 +162,12 @@ public sealed partial class JobsPage : Page
         var account = AppState.Client?.AccountId ?? "";
         _store.SetScope(EffectiveScope(JobsServices.Scope(account)));
         _store.NoteAppear();
+        if (AppState.Client is { } activeClient)
+        {
+            _inboxStore = new CronInboxStore(activeClient.Rpc);
+            _inboxStore.Changed += OnInboxChanged;
+            _ = _inboxStore.RefreshAsync(CurrentInboxProfile());
+        }
         _clock.Start();
         if (AppState.Client is { Bots: null } client) _ = LoadBotsAsync(client);
         if (e.Parameter is PlaceArgs { Argument: string key }) Select(key);
@@ -166,11 +178,45 @@ public sealed partial class JobsPage : Page
     {
         _clock.Stop();
         _runReader?.Leave();
+        if (_inboxStore != null)
+        {
+            _inboxStore.Changed -= OnInboxChanged;
+            _inboxStore = null;
+        }
         if (_store == null) return;
         _store.Changed -= OnStoreChanged;
         _store.RefreshFailed -= OnRefreshFailed;
         _store.JobRemoved -= OnJobRemoved;
         _store.NoteDisappear();
+    }
+
+    private void OnInboxChanged()
+    {
+        if (AppShutdown.Stopping) return;
+        _ui.TryEnqueue(() =>
+        {
+            if (AppShutdown.Stopping || !IsLoaded) return;
+            UpdateInboxButton();
+        });
+    }
+
+    private string? CurrentInboxProfile()
+    {
+        var scope = _store?.Scope ?? "all";
+        return scope == "all" ? null : scope;
+    }
+
+    private void UpdateInboxButton()
+    {
+        if (_inboxStore is not { Supported: true } inbox)
+        {
+            _inbox.Visibility = Visibility.Collapsed;
+            return;
+        }
+        _inbox.Visibility = Visibility.Visible;
+        var label = inbox.UnreadCount > 0 ? $"Inbox ({inbox.UnreadCount} unread)" : "Inbox";
+        ToolTipService.SetToolTip(_inbox, label);
+        AutomationProperties.SetName(_inbox, label);
     }
 
     private async Task LoadBotsAsync(Hermes.Core.HermesClient client)
@@ -223,6 +269,7 @@ public sealed partial class JobsPage : Page
     {
         if (_store is not { } store || _actions == null) return;
         DrawScope(store);
+        UpdateInboxButton();
         _add.IsEnabled = !store.ReadOnlyGateway;
         var now = DateTimeOffset.Now;
         var words = _search.Text.Trim().ToLowerInvariant();
@@ -274,7 +321,7 @@ public sealed partial class JobsPage : Page
             _list.Children.Add(SoftSectionCard(bpGroup));
         }
         UpdateState(store, visible.Count, words, blueprints.Count > 0);
-        _unopened.Visibility = _detail == null && (visible.Count > 0 || blueprints.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
+        _unopened.Visibility = _detail == null && _inboxView == null && (visible.Count > 0 || blueprints.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
         if (_selected != null && _detail == null && store.Job(_selected) != null) Select(_selected);
     }
 
@@ -306,6 +353,7 @@ public sealed partial class JobsPage : Page
                 JobsServices.SetScope(AppState.Client?.AccountId ?? "", scope);
                 Select(null);
                 store.SetScope(scope);
+                if (_inboxStore != null) _ = _inboxStore.RefreshAsync(CurrentInboxProfile());
                 Reload();
             };
             menu.Items.Add(item);
@@ -506,12 +554,35 @@ public sealed partial class JobsPage : Page
         _runReader?.Leave();
         _pane.Children.Clear();
         _detail = null;
+        _inboxView = null;
         if (key != null && _store is { } store && _actions != null && store.Job(key) != null)
         {
             _detail = new JobDetailView(store, _actions, key, OpenRun);
             _pane.Children.Add(_detail);
         }
         Reload();
+    }
+
+    private void OpenInbox()
+    {
+        if (_inboxStore is not { } inbox) return;
+        _selected = null;
+        _runReader?.Leave();
+        _pane.Children.Clear();
+        _detail = null;
+        _inboxView = new CronInboxView(inbox, CurrentInboxProfile, OpenInboxItem);
+        _pane.Children.Add(_inboxView);
+        Reload();
+    }
+
+    private void OpenInboxItem(CronInboxItem item)
+    {
+        var frame = new Frame();
+        frame.Navigate(
+            typeof(ChatPage),
+            new ChatPage.Args(item.Profile, item.SessionId, item.JobName, Source: CronInboxApi.SessionSource, InitiallyRunning: item.Running),
+            new SuppressNavigationTransitionInfo());
+        ShowPushed("Inbox", frame);
     }
 
     /// A run opens its chat in the pane (Back returns to the job), or its saved output in the app's own read-only
@@ -561,12 +632,14 @@ public sealed partial class JobsPage : Page
         AutomationProperties.SetName(back, "Back to " + backTitle);
         AutomationProperties.SetAutomationId(back, "job.run.back");
         var detail = _detail;
+        var inboxView = _inboxView;
         back.Click += (_, _) =>
         {
             // Back ends the run document's reading: a late answer is dropped, never shown on the job.
             _runReader?.Leave();
             _pane.Children.Clear();
             if (detail != null) { _pane.Children.Add(detail); detail.StoreChanged(); }
+            else if (inboxView != null) { _pane.Children.Add(inboxView); inboxView.Render(); }
         };
         var bar = new Grid { ColumnSpacing = 8 };
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });

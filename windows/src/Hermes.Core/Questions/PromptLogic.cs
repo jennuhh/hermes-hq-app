@@ -195,7 +195,7 @@ public sealed record PromptSheetCopy(string Title, string Text, string? Command,
             {
                 var command = NonEmpty("command");
                 return new PromptSheetCopy("Administrator Password",
-                    $"Your password is sent to {bot} to run this, and kept for this session.", command,
+                    $"Your password is never shown to the model — it is used only by {HostPhrase} for this session, though the command’s output still reaches {bot}.", command,
                     command == null ? $"{botStart} didn’t say which command. Choose Don’t Send if you can’t check it in the conversation." : null,
                     null, [new PromptField(PromptFieldKind.Secure, "sudo password")], "Send", "Don’t Send", "Password requested");
             }

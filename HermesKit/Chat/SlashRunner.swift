@@ -144,6 +144,11 @@ extension LiveChatSession: ChatSlashRunning {
         }
         let shown: String? = recordInput ? "/\(name)" : nil
         let catalog = latestCommandsCatalog
+        // [v0.23.6] Retired commands answer the backend's redirect notice and run nothing.
+        if let retiredNotice = SlashCatalog.retiredNotice("/\(name)", catalog: catalog) {
+            appendSlashRow(command: shown, output: retiredNotice)
+            return
+        }
         if SlashCatalog.nativeUnsupported.contains(name) {
             appendSlashRow(command: shown, output: "/\(name) isn't available in \(AppIdentity.current.displayName) yet.")
             return
@@ -227,8 +232,9 @@ extension LiveChatSession: ChatSlashRunning {
         var execError: (any Error)?
         do {
             let line = String(command.drop(while: { $0 == "/" }))
+            let askOwner = "slash:\(UUID().uuidString.lowercased())"
             let result = try await sessionCall("slash.exec", timeout: .seconds(60), runtime: .resumeFirst) { _ in
-                ["command": .string(line)]
+                ["command": .string(line), "ask_owner": .string(askOwner)]
             }
             if let directive = SlashResults.directive(result) {
                 await handleDirective(directive, name: name, arg: arg, out)

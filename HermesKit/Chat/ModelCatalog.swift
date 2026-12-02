@@ -22,10 +22,17 @@ nonisolated struct ModelProviderRow: Hashable, Sendable {
     var pricing: [String: ModelPrice] = [:]
     /// Nous before its prices are cached (`pricing_pending`): asked again, they come.
     var pricingPending = false
+    /// [v0.23.6] Nous before its entitlement cache is warm (`free_tier_pending`).
+    var freeTierPending = false
     /// ⋯ › Usage & Limits: subscription windows (`ProviderUsage`), a usage-window plan (`PlanUsage`), a rate limit.
     var usage: ProviderUsage? = nil
     var plan: PlanUsage? = nil
     var limit: ProviderLimit? = nil
+    /// [v0.23.6] Window-plan cost multipliers against a base model (`usage_basis`, `usage_basis_name`, `usage_free_models`, `usage_multipliers`).
+    var usageBasis: String? = nil
+    var usageBasisName: String? = nil
+    var usageFreeModels: [String] = []
+    var usageMultipliers: [String: Double] = [:]
     /// [provider-manager] The owner's own name for this provider and its models (`ProviderPrefs`, set by
     /// `ModelOptions.applying`): the menus show them; the ids stay as they are.
     var customName: String? = nil
@@ -67,9 +74,18 @@ nonisolated struct ModelOptions: Hashable, Sendable {
                 if let price = ModelPrice(json: value) { out.pricing[id] = price }
             }
             out.pricingPending = row["pricing_pending"]?.bool ?? false
+            out.freeTierPending = row["free_tier_pending"]?.bool ?? false
             out.usage = ProviderUsage(json: row["usage"])
             out.plan = PlanUsage(json: row["plan_usage"])
             out.limit = ProviderLimit(json: row["limit"])
+            out.usageBasis = row["usage_basis"]?.string
+            out.usageBasisName = row["usage_basis_name"]?.string
+            out.usageFreeModels = (row["usage_free_models"]?.array ?? []).compactMap(\.string)
+            var multipliers: [String: Double] = [:]
+            for (id, value) in row["usage_multipliers"]?.object ?? [:] {
+                if let num = value.double, num.isFinite, num > 0 { multipliers[id] = num }
+            }
+            out.usageMultipliers = multipliers
             return out
         }
     }
@@ -98,6 +114,34 @@ nonisolated struct ModelOptions: Hashable, Sendable {
         let own = row?.customName ?? prefs?.providerName(slug)
         return ModelChoice(id: id, name: display.isEmpty ? "Model" : display, provider: slug,
                            providerName: own ?? ModelNames.plainProviderName(source))
+    }
+
+    /// [v0.23.6] Mirror of upstream `keepWarmNousRow` (`apps/desktop/src/lib/query-client.ts`):
+    /// keep warm Nous multipliers/free models/pricing when a follow-up catalog read lands with pending flags.
+    static func keepingWarmNous(warm: ModelProviderRow?, next: ModelOptions) -> (options: ModelOptions, warm: ModelProviderRow?) {
+        let isPending: (ModelProviderRow) -> Bool = { $0.slug == "nous" && ($0.pricingPending || $0.freeTierPending) }
+        if let freshWarm = next.providers.first(where: { $0.slug == "nous" && !$0.usageMultipliers.isEmpty && !isPending($0) }) {
+            return (next, freshWarm)
+        }
+        guard let warm, next.providers.contains(where: isPending) else {
+            return (next, warm)
+        }
+        var merged = next
+        merged.providers = next.providers.map { row in
+            guard isPending(row) else { return row }
+            var kept = row
+            kept.usageMultipliers = warm.usageMultipliers
+            kept.usageBasis = warm.usageBasis
+            kept.usageBasisName = warm.usageBasisName
+            kept.usageFreeModels = warm.usageFreeModels
+            kept.pricing = warm.pricing
+            if var plan = row.plan, let subIds = warm.plan?.subscriptionModelIds, !subIds.isEmpty {
+                plan.subscriptionModelIds = subIds
+                kept.plan = plan
+            }
+            return kept
+        }
+        return (merged, warm)
     }
 
     /// Every catalog model, in catalog order.
@@ -182,6 +226,8 @@ nonisolated enum ModelSheetModel {
     }
 
     private var entries: [Key: Entry] = [:]
+    /// [v0.23.6] Last warm Nous row per key so consecutive pending refreshes never blink off multiplier chips.
+    private var warmNous: [Key: ModelProviderRow] = [:]
     /// Keys whose one ⋯ warm-up already ran in this app run (spec 1x §3.1 ⚑ DECISION).
     private var warmed: Set<Key> = []
     static let freshFor: Duration = .seconds(30)
@@ -234,7 +280,11 @@ nonisolated enum ModelSheetModel {
     }
 
     func store(_ options: ModelOptions, for key: Key) {
-        entries[key] = Entry(options: options, at: .now)
+        let priorWarm = warmNous[key]
+            ?? entries[key]?.options.providers.first(where: { $0.slug == "nous" && !$0.usageMultipliers.isEmpty && !$0.pricingPending && !$0.freeTierPending })
+        let resolved = ModelOptions.keepingWarmNous(warm: priorWarm, next: options)
+        if let warm = resolved.warm { warmNous[key] = warm }
+        entries[key] = Entry(options: resolved.options, at: .now)
         applied[key] = nil
         NotificationCenter.default.post(name: Self.didStore, object: self,
                                         userInfo: ["account": key.account, "profile": key.profile, "scope": key.scope])
@@ -294,6 +344,7 @@ nonisolated enum ModelSheetModel {
 
     func forget(account: String) {
         entries = entries.filter { $0.key.account != account }
+        warmNous = warmNous.filter { $0.key.account != account }
         applied = applied.filter { $0.key.account != account }
         failedKeys = failedKeys.filter { $0.account != account }
         warmed = warmed.filter { $0.account != account }
@@ -302,6 +353,6 @@ nonisolated enum ModelSheetModel {
     }
 
     #if DEBUG
-    func reset() { entries = [:]; applied = [:]; failedKeys = []; warmed = []; profileEfforts = [:]; profileEffortReads = [:] }
+    func reset() { entries = [:]; warmNous = [:]; applied = [:]; failedKeys = []; warmed = []; profileEfforts = [:]; profileEffortReads = [:] }
     #endif
 }

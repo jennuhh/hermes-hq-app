@@ -63,6 +63,16 @@ struct ProviderAccountsSection: View {
                 }
             }
 
+            if !model.readOnly, let account = row.account, account.isPKCE {
+                Button {
+                    openPKCESignIn(account)
+                } label: {
+                    Label(account.effectiveSignInLabel, systemImage: "safari")
+                }
+                .hqRowPadding(4)
+                .accessibilityIdentifier("provider-accounts.pkce-signin")
+            }
+
             if !model.readOnly, canAddOAuth || canAddKey {
                 Button(action: openAddAccount) {
                     if DeviceWord.isMac {
@@ -73,6 +83,10 @@ struct ProviderAccountsSection: View {
                 }
                 .hqRowPadding(4)
                 .accessibilityIdentifier("provider-accounts.add")
+            }
+
+            if let account = row.account {
+                oauthCardMetadataRows(account)
             }
 
             if pooled, let configStore {
@@ -121,9 +135,22 @@ struct ProviderAccountsSection: View {
                 .frame(width: 8, height: 8)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(account.detail ?? "Signed In")
-                    .foregroundStyle(Color.hqLabel)
-                Text("Connected on \(HostWord.phrase)")
+                HStack(spacing: 6) {
+                    Text(account.detail ?? "Signed In")
+                        .foregroundStyle(Color.hqLabel)
+                    if account.inherited {
+                        Text("Inherited")
+                            .font(Font.hq(.caption2).weight(.semibold))
+                            .foregroundStyle(Color.hqLabel2)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(Color.hqTint.opacity(0.12)))
+                            .accessibilityIdentifier("provider-page.account.inherited")
+                    }
+                }
+                Text(account.inherited
+                     ? "Inherited from the default profile on \(HostWord.phrase)"
+                     : (account.subtitle ?? "Connected on \(HostWord.phrase)"))
                     .font(Font.hq(.footnote))
                     .foregroundStyle(Color.hqLabel2)
             }
@@ -131,6 +158,93 @@ struct ProviderAccountsSection: View {
         }
         .hqRowPadding(4)
         .accessibilityIdentifier("provider-page.account")
+    }
+
+    @ViewBuilder
+    private func oauthCardMetadataRows(_ account: OAuthProviderRow) -> some View {
+        if let notice = account.planNotice {
+            Text(notice)
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel2)
+                .hqRowPadding(4)
+                .accessibilityIdentifier("provider-accounts.plan-notice")
+        }
+        if account.isSavedModelCompletion {
+            Text("OAuth sign-in for \(account.name) has been discontinued. Your saved model configuration remains available via API key.")
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel2)
+                .hqRowPadding(4)
+                .accessibilityIdentifier("provider-accounts.saved-model-notice")
+        }
+        if !account.canSignOut, account.connected, let hint = account.disconnectHint {
+            Text(hint)
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel2)
+                .hqRowPadding(4)
+                .accessibilityIdentifier("provider-accounts.disconnect-hint")
+        }
+        if let urlStr = account.connectionsURL, let url = URL(string: urlStr) {
+            Button {
+                UIApplication.shared.open(url)
+            } label: {
+                Label(account.connectionsLabel ?? "Manage Connections", systemImage: "arrow.up.right.square")
+            }
+            .hqRowPadding(4)
+            .accessibilityIdentifier("provider-accounts.connections-url")
+        }
+        ForEach(account.links) { link in
+            if let url = URL(string: link.url) {
+                Button {
+                    UIApplication.shared.open(url)
+                } label: {
+                    Label(link.label, systemImage: "link")
+                }
+                .hqRowPadding(4)
+            }
+        }
+        if !model.readOnly, account.connected, account.canSignOut, account.splitSignOut {
+            Button {
+                confirmSplitDisconnect(account, mode: "sign_out",
+                                       title: "\(account.effectiveSignOutLabel)?",
+                                       message: account.signOutConfirm ?? "Sign out on \(HostWord.phrase) without revoking the provider grant.",
+                                       action: account.effectiveSignOutLabel)
+            } label: {
+                Text(account.effectiveSignOutLabel)
+                    .foregroundStyle(Color.hqLabel)
+            }
+            .hqRowPadding(4)
+            .accessibilityIdentifier("provider-accounts.split-sign-out")
+
+            Button(role: .destructive) {
+                confirmSplitDisconnect(account, mode: "disconnect",
+                                       title: "\(account.effectiveDisconnectLabel)?",
+                                       message: account.disconnectConfirm ?? "Sign out and revoke the OAuth grant for \(account.name).",
+                                       action: account.effectiveDisconnectLabel)
+            } label: {
+                Text(account.effectiveDisconnectLabel)
+            }
+            .hqRowPadding(4)
+            .accessibilityIdentifier("provider-accounts.split-disconnect")
+        }
+    }
+
+    private func confirmSplitDisconnect(_ account: OAuthProviderRow, mode: String, title: String, message: String, action: String) {
+        TextPrompt.confirm(title: title, message: message, action: action, from: router.presenter) {
+            Task { _ = await model.disconnectOAuthAccount(account, mode: mode) }
+        }
+    }
+
+    private func openPKCESignIn(_ account: OAuthProviderRow) {
+        guard let api = model.api ?? router.gatewaySettings?.settingsAPI,
+              let host = FailureAlert.topmost(router.presenter) else { return }
+        Haptics.play(.selection)
+        let sheet = OAuthPKCESignInSheet.make(account: account, api: api) {
+            Task {
+                await model.loadAccounts()
+                await model.refreshPoolsAndCatalog()
+            }
+        }
+        host.present(sheet, animated: true)
     }
 
     @ViewBuilder
@@ -568,6 +682,191 @@ private struct AddProviderAccountView: View {
             } else {
                 Haptics.play(.success)
                 onDone()
+            }
+        }
+    }
+}
+
+// MARK: - [v0.23.6] In-App OAuth PKCE Sign-In Sheet (`/start`, `/poll`, `/submit`)
+
+@MainActor
+enum OAuthPKCESignInSheet {
+    static func make(account: OAuthProviderRow, api: GatewaySettingsAPI, onSignedIn: @escaping () -> Void) -> UINavigationController {
+        var dismissAndRun: ((@escaping () -> Void) -> Void)?
+        let view = OAuthPKCESignInView(account: account, api: api) {
+            dismissAndRun? { onSignedIn() }
+        }
+        let host = SettingsPageController(title: "\(account.effectiveSignInLabel) — \(account.name)", view)
+        let nav = UINavigationController(rootViewController: host)
+        let close = UIBarButtonItem.hqClose(action: UIAction { [weak nav] _ in nav?.dismiss(animated: true) })
+        close.accessibilityIdentifier = "pkce-signin.close"
+        host.navigationItem.hqPlaceClose(close)
+        host.navigationItem.largeTitleDisplayMode = .never
+        SheetStyle.apply(nav, from: nil)
+        dismissAndRun = { [weak nav] next in
+            if let nav, nav.presentingViewController != nil {
+                nav.dismiss(animated: true, completion: next)
+            } else {
+                next()
+            }
+        }
+        return nav
+    }
+}
+
+private struct OAuthPKCESignInView: View {
+    let account: OAuthProviderRow
+    let api: GatewaySettingsAPI
+    let onDone: () -> Void
+
+    @State private var session: OAuthStartSession?
+    @State private var code = ""
+    @State private var starting = false
+    @State private var submitting = false
+    @State private var failure: String?
+    @State private var completed = false
+
+    var body: some View {
+        List {
+            if let failure {
+                Section {
+                    Text(failure)
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color(uiColor: .systemRed))
+                        .accessibilityIdentifier("pkce-signin.error")
+                }
+            }
+
+            if starting {
+                Section {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("Starting sign-in…")
+                            .foregroundStyle(Color.hqLabel2)
+                    }
+                    .hqRowPadding(4)
+                }
+            } else if let session {
+                Section {
+                    if let authURL = session.authURL, let url = URL(string: authURL) {
+                        Button {
+                            UIApplication.shared.open(url)
+                        } label: {
+                            Label("Open Sign-In Page in Browser", systemImage: "safari")
+                                .fontWeight(.semibold)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                        }
+                        .hqProminentButtonStyle()
+                        .accessibilityIdentifier("pkce-signin.open-browser")
+                    }
+                    if let userCode = session.userCode, !userCode.isEmpty {
+                        HStack {
+                            Text("Verification Code")
+                                .foregroundStyle(Color.hqLabel2)
+                            Spacer()
+                            Text(userCode)
+                                .font(Font.hq(.body).monospaced())
+                                .foregroundStyle(Color.hqLabel)
+                        }
+                        .hqRowPadding(4)
+                    }
+                } header: {
+                    HQSectionLabel { Text("Step 1 · Authorize in Browser") }
+                }
+
+                Section {
+                    TextField("Paste callback URL or code", text: $code)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(Font.hq(.body).monospaced())
+                        .accessibilityIdentifier("pkce-signin.code")
+                    Button {
+                        submitCode(session)
+                    } label: {
+                        HStack(spacing: 8) {
+                            if submitting { ProgressView().controlSize(.small) }
+                            Text(submitting ? "Completing Sign-In…" : "Complete Sign-In")
+                                .fontWeight(.semibold)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                    }
+                    .hqProminentButtonStyle()
+                    .disabled(submitting || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("pkce-signin.submit")
+                } header: {
+                    HQSectionLabel { Text("Step 2 · Finish Sign-In") }
+                } footer: {
+                    HQSectionFooter {
+                        Text("If the browser redirects back to \(HostWord.phrase) automatically, this sheet finishes on its own. Otherwise paste the callback URL or authorization code above.")
+                    }
+                }
+            }
+        }
+        .settingsList()
+        .task {
+            await startAndPoll()
+        }
+        .onDisappear {
+            if !completed, let sid = session?.sessionId {
+                Task { await api.cancelOAuthLogin(sessionId: sid) }
+            }
+        }
+    }
+
+    private func startAndPoll() async {
+        starting = true
+        failure = nil
+        do {
+            let started = try await api.startOAuthLogin(account.id)
+            session = started
+            starting = false
+            if let authURL = started.authURL, let url = URL(string: authURL) {
+                _ = await UIApplication.shared.open(url)
+            }
+            while !Task.isCancelled && !completed {
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled && !completed else { break }
+                if let poll = try? await api.pollOAuthLogin(account.id, sessionId: started.sessionId) {
+                    if poll.isApproved {
+                        completed = true
+                        Haptics.play(.success)
+                        onDone()
+                        return
+                    }
+                    if !poll.isPending {
+                        failure = poll.message ?? poll.error ?? "Sign-in did not complete (\(poll.status))."
+                        return
+                    }
+                }
+            }
+        } catch {
+            starting = false
+            failure = SettingsErrorText.save(error)
+        }
+    }
+
+    private func submitCode(_ session: OAuthStartSession) {
+        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !submitting else { return }
+        submitting = true
+        failure = nil
+        Task {
+            defer { submitting = false }
+            do {
+                let res = try await api.submitOAuthCode(account.id, sessionId: session.sessionId, code: trimmed)
+                if res.isApproved {
+                    completed = true
+                    Haptics.play(.success)
+                    onDone()
+                } else {
+                    failure = res.message ?? res.error ?? "Sign-in was not accepted (\(res.status))."
+                    Haptics.play(.error)
+                }
+            } catch {
+                failure = SettingsErrorText.save(error)
+                Haptics.play(.error)
             }
         }
     }

@@ -153,6 +153,108 @@ async def install_catalog(): pass
             self.assertTrue(report.new_rest_routes[0]["swift"])
             self.assertEqual([m["name"] for m in report.missing_rpc_methods], ["bot_delivery.list"])
 
+    def test_baseline_parsing_and_missing_baseline_fails_nonzero(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "parity.md"
+            p.write_text("# Ledger\n\nBaseline: `v0.23.5`\n", encoding="utf-8")
+            self.assertEqual(AUDIT.read_last_audited_tag(p), "v0.23.5")
+
+            p.write_text("# Ledger\n\nLast audited upstream tag: `v0.23.4`\n", encoding="utf-8")
+            self.assertEqual(AUDIT.read_last_audited_tag(p), "v0.23.4")
+
+            p.write_text("# Ledger\n\nNo version recorded here.\n", encoding="utf-8")
+            self.assertIsNone(AUDIT.read_last_audited_tag(p))
+
+            # Missing baseline must fail non-zero instead of silently falling back to latest (false UP_TO_DATE).
+            upstream = Path(tmp) / "upstream"
+            hq = Path(tmp) / "hq"
+            upstream.mkdir()
+            (hq / "docs").mkdir(parents=True)
+            (hq / "docs" / "hermes-upstream-parity.md").write_text("# Ledger\nNo baseline\n", encoding="utf-8")
+            _git(upstream, "init")
+            _git(upstream, "config", "user.email", "test@example.com")
+            _git(upstream, "config", "user.name", "Test User")
+            (upstream / "README.md").write_text("hi\n", encoding="utf-8")
+            _git(upstream, "add", ".")
+            _git(upstream, "commit", "-m", "init")
+            _git(upstream, "tag", "v0.23.6")
+
+            env_proc = subprocess.run(
+                [sys.executable, str(SCRIPT_PATH), "--repo", str(upstream), "--check-latest"],
+                env={"HQ_REPO": str(hq), "PATH": subprocess.os.environ.get("PATH", "")},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(env_proc.returncode, 1)
+            self.assertIn("Could not read baseline tag", env_proc.stderr)
+
+    def test_extracts_canonical_methods_server_requests_notifications_and_schema_diffs(self) -> None:
+        spec_before = json.dumps({
+            "methods": [{"name": "session.list", "summary": "List"}],
+            "x-canonical-methods": [{"name": "session.stats", "summary": "Stats"}],
+            "x-server-requests": [{"name": "clarify", "summary": "Ask user"}],
+            "x-notifications": [{"name": "notification.show", "summary": "Show"}],
+            "components": {
+                "schemas": {
+                    "Usage": {"type": "object", "properties": {"cache_hit_pct": {"type": "integer"}}},
+                    "PlanUsage": {"type": "object", "properties": {"top_tier_model_ids": {"type": "array"}}},
+                }
+            },
+        })
+        spec_after = json.dumps({
+            "methods": [{"name": "session.list", "summary": "List"}],
+            "x-canonical-methods": [
+                {"name": "session.stats", "summary": "Stats"},
+                {"name": "inbox.list", "summary": "List inbox"},
+                {"name": "inbox.read", "summary": "Mark read"},
+            ],
+            "x-server-requests": [
+                {"name": "clarify", "summary": "Ask user"},
+                {"name": "vault.secret", "summary": "Prompt secret"},
+            ],
+            "x-notifications": [
+                {"name": "notification.show", "summary": "Show"},
+                {"name": "notification.clear", "summary": "Clear"},
+            ],
+            "components": {
+                "schemas": {
+                    "Usage": {
+                        "type": "object",
+                        "properties": {
+                            "cache_hit_pct": {"type": "integer"},
+                            "cache_warm_until": {"type": "number"},
+                        },
+                    },
+                    "PlanUsage": {"type": "object", "properties": {}},
+                    "InboxItem": {"type": "object", "properties": {"session_id": {"type": "string"}}},
+                }
+            },
+        })
+
+        self.assertEqual(
+            sorted(AUDIT.extract_openrpc_methods(spec_after).keys()),
+            ["inbox.list", "inbox.read", "session.list", "session.stats"],
+        )
+        self.assertEqual(
+            sorted(AUDIT.extract_openrpc_server_requests(spec_after).keys()),
+            ["clarify", "vault.secret"],
+        )
+        self.assertEqual(
+            sorted(AUDIT.extract_openrpc_notifications(spec_after).keys()),
+            ["notification.clear", "notification.show"],
+        )
+
+        changes = {
+            c["name"]: c
+            for c in AUDIT.diff_openrpc_schemas(
+                AUDIT.extract_openrpc_schemas(spec_before),
+                AUDIT.extract_openrpc_schemas(spec_after),
+            )
+        }
+        self.assertEqual(changes["InboxItem"]["kind"], "added")
+        self.assertEqual(changes["Usage"]["added_props"], ["cache_warm_until"])
+        self.assertEqual(changes["PlanUsage"]["removed_props"], ["top_tier_model_ids"])
+
 
 if __name__ == "__main__":
     unittest.main()

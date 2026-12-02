@@ -50,12 +50,15 @@ nonisolated struct DeliveryRow: Hashable, Sendable, Identifiable {
 
 nonisolated enum JobDelivery {
     static let fallback = "local"
+    static let inbox = "inbox"
     /// `local`: every run is kept in the job's Run History anyway, so the words say it goes nowhere else
     /// (2026-10-31, was "Saved in Run History"; the owner: the page and the editor should match).
     static let localLabel = "Run History Only"
+    /// `inbox`: Hermes v0.23.6 Cron Inbox (`deliver=inbox`), filed under the profile's Inbox with unread tracking.
+    static let inboxLabel = "Inbox"
     static let needsHomeChannel = "Set a home channel first"
     /// The words the job page and the editor share (D-J8).
-    static let labels = ["local": localLabel]
+    static let labels = ["local": localLabel, "inbox": inboxLabel]
 
     /// The chosen targets, in order, without repeats; nothing chosen means local.
     static func parse(_ value: String) -> [String] {
@@ -118,6 +121,7 @@ nonisolated enum JobDelivery {
     /// The name of one listed target.
     static func title(_ target: DeliveryTarget, botNames: [String: String]) -> String {
         if target.id == "local" { return localLabel }
+        if target.id == inbox { return inboxLabel }
         if target.id.hasPrefix("bot-chat:") {
             let profile = String(target.id.dropFirst("bot-chat:".count))
             if let name = botNames[profile], !name.isEmpty { return "Bot Chat (\(name))" }
@@ -144,7 +148,7 @@ nonisolated enum JobDelivery {
         }
         var rows = shown.map { target -> DeliveryRow in
             let checked = selected.contains(target.id)
-            let needsHome = target.id != "local" && !target.homeTargetSet
+            let needsHome = target.id != "local" && target.id != inbox && !target.homeTargetSet
             // A platform already saved on the job stays uncheckable even without a home channel (the web's row is live).
             return DeliveryRow(id: target.id, title: title(target, botNames: botNames), note: needsHome ? needsHomeChannel : nil,
                                selectable: !needsHome || checked, checked: checked)

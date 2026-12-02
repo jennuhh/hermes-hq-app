@@ -199,11 +199,17 @@ extension LiveChatSession {
             activityStatusUpdate(p)       // [activity] the fallback-model notice line (§8.3)
             noteModelFallback(p)          // [sessions-m9] Session Info › Answered by (3x-sessions §10.3)
         case "message.complete":
-            if let usage = SessionUsage.decode(p["usage"]) { menus.usage = usage }     // [sessions-m9]
+            if let usage = SessionUsage.decodePayload(p) {
+                menus.usage = SessionUsage.merge(previous: menus.usage, next: usage)
+            }     // [sessions-m9] [v0.23.6]
             flushDeltas(); onComplete(p)
         case "session.usage":
-            // [sessions-m9] A mid-turn tick: Session Info's Context, Tokens and Cost follow it.
-            if let usage = SessionUsage.decode(p["usage"]) { menus.usage = usage }
+            // [sessions-m9] [v0.23.6] A mid-turn or keep-alive tick: Session Info's Context, Tokens, Prompt Cache and Cost follow it.
+            if let usage = SessionUsage.decodePayload(p) {
+                menus.usage = SessionUsage.merge(previous: menus.usage, next: usage)
+                changes.markState()
+                scheduleFlush()
+            }
         case "session.info":
             onSessionInfo(p)
         case "error":

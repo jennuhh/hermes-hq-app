@@ -132,6 +132,9 @@ nonisolated struct QueuedMessage: Identifiable, Hashable, Sendable, Codable {
     /// [threads] Queued while the link was away: if the chat is held by another run when the link returns, it may go on
     /// in a thread instead of waiting behind that run.
     var queuedOffline: Bool? = nil
+    /// [v0.23.6] `CanonicalPendingAdmission.automation` and `CanonicalPendingAdmission.client`.
+    var automation: Bool = false
+    var clientLabel: String? = nil
 }
 
 final class LiveChatSession: ChatSessionModel {
@@ -232,6 +235,10 @@ final class LiveChatSession: ChatSessionModel {
 
     /// The bot's display name for the screen's words ("Message Ivy"); the title until the app model sets it.
     var botName: String
+    /// Origin source from `SessionSummary.source` (e.g. `"cron_inbox"` for v0.23.6 Cron Inbox runs).
+    var sessionSource: String?
+    /// True if opened from an active Cron Inbox item (`running == true`); unlocks once the session is no longer running.
+    var openedAsRunningInbox: Bool = false
     /// The model answering ("Waiting for <model>"), from the roster; nil when unknown.
     var modelName: String?
     /// The screen began (true) or stopped (false) observing this chat.
@@ -1227,6 +1234,9 @@ final class LiveChatSession: ChatSessionModel {
         if let resolved = result["session_key"]?.nonEmptyString ?? result["resumed"]?.nonEmptyString { resolvedStoredId = resolved }
         promptRuntimeBound(rid)  // [questions]
         applyModelInfo(result["info"])          // MENUS (spec 1x §2.1 rule 1)
+        if let usage = SessionUsage.decodePayload(result) {
+            menus.usage = SessionUsage.merge(previous: menus.usage, next: usage)
+        }
         activityBound(result)        // [activity] bind the runtime id in the ActivityStore, apply `todo_state`
         mirrorReactionsSwitch()      // Message Reactions: the bot learns the switch once it has been used
     }

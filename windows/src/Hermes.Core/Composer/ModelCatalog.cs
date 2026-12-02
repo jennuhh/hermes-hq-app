@@ -25,10 +25,17 @@ public sealed record ModelProviderRow
     /// ⋯ › Model Prices: the gateway's $/Mtok per model.
     public IReadOnlyDictionary<string, ModelPrice> Pricing { get; init; } = new Dictionary<string, ModelPrice>();
     public bool PricingPending { get; init; }
+    /// [v0.23.6] Nous entitlement cache still warming (`free_tier_pending`).
+    public bool FreeTierPending { get; init; }
     /// ⋯ › Usage & Limits: subscription windows, a usage-window plan, a rate limit.
     public ProviderUsage? Usage { get; init; }
     public PlanUsage? Plan { get; init; }
     public ProviderLimit? Limit { get; init; }
+    /// [v0.23.6] Window-plan cost multipliers against a base model (`usage_basis`, `usage_basis_name`, `usage_free_models`, `usage_multipliers`).
+    public string? UsageBasis { get; init; }
+    public string? UsageBasisName { get; init; }
+    public IReadOnlyList<string> UsageFreeModels { get; init; } = [];
+    public IReadOnlyDictionary<string, double> UsageMultipliers { get; init; } = new Dictionary<string, double>();
 
     /// A row matches a slug by slug, display name, or alias.
     public bool Matches(string provider) =>
@@ -50,6 +57,10 @@ public sealed record ModelOptions(IReadOnlyList<ModelProviderRow> Providers, str
             var pricing = new Dictionary<string, ModelPrice>();
             foreach (var (id, v) in row.Obj("pricing") ?? [])
                 if (ModelPrice.Parse(v) is { } price) pricing[id] = price;
+            var multipliers = new Dictionary<string, double>();
+            if (row.Obj("usage_multipliers") is { } multObj)
+                foreach (var (id, _) in multObj)
+                    if (multObj.Num(id) is { } num && double.IsFinite(num) && num > 0) multipliers[id] = num;
             providers.Add(new ModelProviderRow
             {
                 Slug = slug,
@@ -60,9 +71,14 @@ public sealed record ModelOptions(IReadOnlyList<ModelProviderRow> Providers, str
                 Authenticated = row.Bool("authenticated"),
                 Pricing = pricing,
                 PricingPending = row.Bool("pricing_pending") ?? false,
+                FreeTierPending = row.Bool("free_tier_pending") ?? false,
                 Usage = ProviderUsage.Parse(row.Get("usage")),
                 Plan = PlanUsage.Parse(row.Get("plan_usage")),
                 Limit = ProviderLimit.Parse(row.Get("limit")),
+                UsageBasis = row.Str("usage_basis"),
+                UsageBasisName = row.Str("usage_basis_name"),
+                UsageFreeModels = [.. (row.Arr("usage_free_models") ?? []).Select(J.AsString).OfType<string>()],
+                UsageMultipliers = multipliers,
             });
         }
         return new ModelOptions(providers, json.Str("model") ?? "", json.Str("provider") ?? "");
@@ -85,6 +101,32 @@ public sealed record ModelOptions(IReadOnlyList<ModelProviderRow> Providers, str
         var fallback = ModelNames.ProviderDisplayName(provider);
         var source = rowName.Length > 0 ? rowName : fallback.Length > 0 ? fallback : provider;
         return new ModelChoice(id, display.Length == 0 ? "Model" : display, slug, ModelNames.PlainProviderName(source));
+    }
+
+    /// [v0.23.6] Mirror of upstream `keepWarmNousRow` (`apps/desktop/src/lib/query-client.ts`).
+    public static (ModelOptions Options, ModelProviderRow? Warm) KeepingWarmNous(ModelProviderRow? warm, ModelOptions next)
+    {
+        static bool IsPending(ModelProviderRow r) => r.Slug == "nous" && (r.PricingPending || r.FreeTierPending);
+        var freshWarm = next.Providers.FirstOrDefault(r => r.Slug == "nous" && r.UsageMultipliers.Count > 0 && !IsPending(r));
+        if (freshWarm != null) return (next, freshWarm);
+        if (warm == null || !next.Providers.Any(IsPending)) return (next, warm);
+        var merged = next.Providers.Select(row =>
+        {
+            if (!IsPending(row)) return row;
+            var plan = row.Plan;
+            if (plan != null && warm.Plan?.SubscriptionModelIds is { Count: > 0 } subIds)
+                plan = plan with { SubscriptionModelIds = subIds };
+            return row with
+            {
+                UsageMultipliers = warm.UsageMultipliers,
+                UsageBasis = warm.UsageBasis,
+                UsageBasisName = warm.UsageBasisName,
+                UsageFreeModels = warm.UsageFreeModels,
+                Pricing = warm.Pricing,
+                Plan = plan,
+            };
+        }).ToList();
+        return (next with { Providers = merged }, warm);
     }
 
     /// Every catalog model, in catalog order.
@@ -180,6 +222,7 @@ public sealed class ModelCatalogCache
     private sealed record Entry(ModelOptions Options, DateTimeOffset At, bool Stale = false);
 
     private readonly ConcurrentDictionary<Key, Entry> _entries = new();
+    private readonly ConcurrentDictionary<Key, ModelProviderRow> _warmNous = new();
     private readonly ConcurrentDictionary<Key, bool> _failed = new();
     private readonly ConcurrentDictionary<(string, string), string> _profileEfforts = new();
 
@@ -193,7 +236,16 @@ public sealed class ModelCatalogCache
     public ModelOptions? Fresh(Key key, DateTimeOffset? now = null) =>
         _entries.TryGetValue(key, out var e) && !e.Stale && (now ?? DateTimeOffset.UtcNow) - e.At < FreshFor ? e.Options : null;
 
-    public void Store(ModelOptions options, Key key) => _entries[key] = new Entry(options, DateTimeOffset.UtcNow);
+    public void Store(ModelOptions options, Key key)
+    {
+        _warmNous.TryGetValue(key, out var priorWarm);
+        priorWarm ??= _entries.TryGetValue(key, out var prev)
+            ? prev.Options.Providers.FirstOrDefault(r => r.Slug == "nous" && r.UsageMultipliers.Count > 0 && !r.PricingPending && !r.FreeTierPending)
+            : null;
+        var (resolved, warm) = ModelOptions.KeepingWarmNous(priorWarm, options);
+        if (warm != null) _warmNous[key] = warm;
+        _entries[key] = new Entry(resolved, DateTimeOffset.UtcNow);
+    }
 
     /// A live switch's answer: the next load asks again.
     public void MarkStale(Key key)
@@ -219,6 +271,7 @@ public sealed class ModelCatalogCache
     public void Forget(string account)
     {
         foreach (var k in _entries.Keys.Where(k => k.Account == account)) _entries.TryRemove(k, out _);
+        foreach (var k in _warmNous.Keys.Where(k => k.Account == account)) _warmNous.TryRemove(k, out _);
         foreach (var k in _failed.Keys.Where(k => k.Account == account)) _failed.TryRemove(k, out _);
         foreach (var k in _profileEfforts.Keys.Where(k => k.Item1 == account)) _profileEfforts.TryRemove(k, out _);
     }

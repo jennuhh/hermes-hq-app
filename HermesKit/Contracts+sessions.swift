@@ -253,6 +253,9 @@ nonisolated struct SessionUsage: Hashable, Sendable {
     /// Over the last ten calls (`avg_tps`, `avg_latency_s`); absent where the provider gives no timings (Codex).
     var tokensPerSecond: Double?
     var secondsPerCall: Double?
+    /// [v0.23.6] Epoch seconds until the prompt cache stays warm (`cache_warm_until` / `prompt_cache_warm_until`).
+    /// `0` or past means cold; `nil` means unknown.
+    var cacheWarmUntil: Double? = nil
 
     /// nil unless an object.
     static func decode(_ json: JSONValue?) -> SessionUsage? {
@@ -266,13 +269,66 @@ nonisolated struct SessionUsage: Hashable, Sendable {
             return n
         }
         func positive(_ key: String) -> Double? { number(key).flatMap { $0 > 0 ? $0 : nil } }
+        let warmUntil = number("cache_warm_until") ?? number("prompt_cache_warm_until")
         return SessionUsage(total: count("total"), input: count("input"), output: count("output"), contextUsed: count("context_used"),
                             contextMax: count("context_max"), contextPercent: number("context_percent"),
                             contextEstimated: o["context_estimated"]?.bool, costUsd: number("cost_usd"),
                             prompt: count("prompt"), reasoning: count("reasoning"), calls: count("calls"),
                             compressions: count("compressions"),
                             cacheHitPercent: number("cache_hit_pct").flatMap { $0 >= 0 ? Swift.min(100, $0) : nil },
-                            tokensPerSecond: positive("avg_tps"), secondsPerCall: positive("avg_latency_s"))
+                            tokensPerSecond: positive("avg_tps"), secondsPerCall: positive("avg_latency_s"),
+                            cacheWarmUntil: warmUntil)
+    }
+
+    /// Decode a `session.usage` / `message.complete` / `session.info` envelope that may carry `usage` plus a top-level
+    /// `prompt_cache_warm_until` or `cache_warm_until` (Hermes v0.23.6).
+    static func decodePayload(_ payload: JSONValue?) -> SessionUsage? {
+        guard let payload else { return nil }
+        let topWarm: Double? = {
+            if case .number(let n)? = payload["cache_warm_until"], n.isFinite { return n }
+            if case .number(let n)? = payload["prompt_cache_warm_until"], n.isFinite { return n }
+            return nil
+        }()
+        if var nested = decode(payload["usage"]) {
+            if nested.cacheWarmUntil == nil { nested.cacheWarmUntil = topWarm }
+            return nested
+        }
+        if let direct = decode(payload) {
+            return direct
+        }
+        if let topWarm {
+            return SessionUsage(cacheWarmUntil: topWarm)
+        }
+        return nil
+    }
+
+    /// Upstream `mergeUsage` rule (`apps/shared/src/usage-tick.ts`): partial ticks (no `calls`) preserve a known
+    /// `cacheWarmUntil`, while complete payloads (`calls != nil`) replace or clear it.
+    static func merge(previous: SessionUsage?, next: SessionUsage?) -> SessionUsage? {
+        guard let next else { return previous }
+        guard let previous else { return next }
+        var out = previous
+        if let v = next.total { out.total = v }
+        if let v = next.input { out.input = v }
+        if let v = next.output { out.output = v }
+        if let v = next.contextUsed { out.contextUsed = v }
+        if let v = next.contextMax { out.contextMax = v }
+        if let v = next.contextPercent { out.contextPercent = v }
+        if let v = next.contextEstimated { out.contextEstimated = v }
+        if let v = next.costUsd { out.costUsd = v }
+        if let v = next.prompt { out.prompt = v }
+        if let v = next.reasoning { out.reasoning = v }
+        if let v = next.calls { out.calls = v }
+        if let v = next.compressions { out.compressions = v }
+        if let v = next.cacheHitPercent { out.cacheHitPercent = v }
+        if let v = next.tokensPerSecond { out.tokensPerSecond = v }
+        if let v = next.secondsPerCall { out.secondsPerCall = v }
+        if next.calls != nil {
+            out.cacheWarmUntil = next.cacheWarmUntil
+        } else if let warm = next.cacheWarmUntil {
+            out.cacheWarmUntil = warm
+        }
+        return out
     }
 }
 

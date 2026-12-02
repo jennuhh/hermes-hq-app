@@ -132,6 +132,8 @@ public sealed partial class ChatSession : IAsyncDisposable
     /// [composer] The chat's live info: `session.resume`'s `info` and each `session.info` payload (model, provider,
     /// reasoning_effort, fast, yolo, cwd, usage). On a background thread.
     public event Action<JsonNode>? InfoChanged;
+    /// [v0.23.6] Epoch seconds until this session's prompt cache stays warm (`cache_warm_until` / `prompt_cache_warm_until`).
+    public double? CacheWarmUntil { get; private set; }
     /// [composer] A reply ended. True when the gateway said it is idle (`session.info running:false`); false at
     /// `message.complete` or an error, when the queue waits a moment for that.
     public event Action<bool>? TurnEnded;
@@ -357,7 +359,13 @@ public sealed partial class ChatSession : IAsyncDisposable
             if (GraftInflight(res, resuming: res.Str("status") == "resuming")) _ = RefreshQuietly();
             Changed?.Invoke();
             RuntimeBound?.Invoke(_runtimeId);
-            if (res.Obj("info") is { } info) { Cwd = info.Str("cwd") ?? Cwd; InfoChanged?.Invoke(info); }
+            if (res.Obj("info") is { } info)
+            {
+                Cwd = info.Str("cwd") ?? Cwd;
+                CacheWarmUntil = Hermes.Core.Composer.PromptCacheClock.MergeWarmUntil(CacheWarmUntil, info);
+                InfoChanged?.Invoke(info);
+            }
+            CacheWarmUntil = Hermes.Core.Composer.PromptCacheClock.MergeWarmUntil(CacheWarmUntil, res);
             return _runtimeId;
             } finally { _resumeStarted = null; }
         }
@@ -658,7 +666,16 @@ public sealed partial class ChatSession : IAsyncDisposable
                 new JsonObject { ["session_id"] = pendingInterruptRuntime, ["profile"] = Profile }, InterruptTimeout);
         }
         if (e.Type == "session.resume_progress" && e.Payload.Str("status") == "failed") { _runtimeId = null; StopTerminalReached(); return; }
-        if (e.Type == "session.info" && e.Payload is JsonObject info) { Cwd = info.Str("cwd") ?? Cwd; InfoChanged?.Invoke(info); }
+        if (e.Type == "session.info" && e.Payload is JsonObject info)
+        {
+            Cwd = info.Str("cwd") ?? Cwd;
+            CacheWarmUntil = Hermes.Core.Composer.PromptCacheClock.MergeWarmUntil(CacheWarmUntil, info);
+            InfoChanged?.Invoke(info);
+        }
+        if (e.Type is "session.usage" or "message.complete" && e.Payload != null)
+        {
+            CacheWarmUntil = Hermes.Core.Composer.PromptCacheClock.MergeWarmUntil(CacheWarmUntil, e.Payload);
+        }
         Transcript.Outcome outcome;
         lock (_lock) outcome = _t.Apply(e);
         EventApplied?.Invoke(e);

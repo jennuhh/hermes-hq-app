@@ -47,7 +47,14 @@ public sealed record ProviderUsage(IReadOnlyList<UsageWindow> Windows, IReadOnly
 }
 
 /// A usage-window plan's allowances (`PlanUsage`, the Nous Portal plans).
-public sealed record PlanUsage(string? Plan, IReadOnlyList<PlanUsage.Gauge> Gauges, string? PausedReason)
+public sealed record PlanUsage(
+    string? Plan,
+    IReadOnlyList<PlanUsage.Gauge> Gauges,
+    string? PausedReason,
+    string? Kind = null,
+    bool? CreditsPay = null,
+    IReadOnlyList<string>? FeaturedModelIds = null,
+    IReadOnlyList<string>? SubscriptionModelIds = null)
 {
     public sealed record Gauge(string Label, string Title, double LeftFraction, DateTimeOffset? ResetsAt);
 
@@ -59,8 +66,178 @@ public sealed record PlanUsage(string? Plan, IReadOnlyList<PlanUsage.Gauge> Gaug
                         ? new Gauge(label, g.Str("title") ?? "", left,
                             g.Num("resets_at_ms") is { } ms ? DateTimeOffset.FromUnixTimeMilliseconds((long)ms) : null)
                         : null).OfType<Gauge>(),
-            ], json.Str("paused_reason"))
+            ],
+            json.Str("paused_reason"),
+            Kind: json.Str("kind"),
+            CreditsPay: json.Bool("credits_pay"),
+            FeaturedModelIds: [.. (json.Arr("featured_model_ids") ?? []).Select(J.AsString).OfType<string>()],
+            SubscriptionModelIds: [.. (json.Arr("subscription_model_ids") ?? []).Select(J.AsString).OfType<string>()])
         : null;
+}
+
+/// [v0.23.6] Prompt cache live/cold countdown (`apps/shared/src/usage-tick.ts`).
+public static class PromptCacheClock
+{
+    public static double? ExtractWarmUntil(JsonNode? payload)
+    {
+        if (payload == null) return null;
+        var u = payload.Obj("usage");
+        var v = u.Num("cache_warm_until")
+            ?? u.Num("prompt_cache_warm_until")
+            ?? payload.Num("cache_warm_until")
+            ?? payload.Num("prompt_cache_warm_until");
+        return v is { } n && double.IsFinite(n) ? n : null;
+    }
+
+    /// Upstream `mergeUsage` rule: complete payloads (carrying `calls`) replace or clear `cacheWarmUntil`;
+    /// partial ticks preserve the prior deadline when omitted.
+    public static double? MergeWarmUntil(double? previous, JsonNode? payload)
+    {
+        if (payload == null) return previous;
+        var u = payload.Obj("usage") ?? payload as JsonObject;
+        var incoming = ExtractWarmUntil(payload);
+        var hasCalls = u?.Num("calls") != null;
+        if (hasCalls) return incoming;
+        return incoming ?? previous;
+    }
+
+    public static bool? IsLive(double? warmUntil, DateTimeOffset? now = null)
+    {
+        if (warmUntil is not { } w || !double.IsFinite(w)) return null;
+        var current = (now ?? DateTimeOffset.UtcNow).ToUnixTimeMilliseconds() / 1000.0;
+        return current < w;
+    }
+
+    public static string TimeLeft(double warmUntil, DateTimeOffset? now = null)
+    {
+        var current = (now ?? DateTimeOffset.UtcNow).ToUnixTimeMilliseconds() / 1000.0;
+        var remaining = (long)Math.Floor(warmUntil - current);
+        if (remaining < 60) return "<1m";
+        var minutes = (remaining / 60) % 60;
+        var hours = remaining / 3600;
+        if (hours > 0) return minutes > 0 ? $"{hours}h {minutes}m" : $"{hours}h";
+        return $"{minutes}m";
+    }
+
+    public static DateTimeOffset NextChangeAt(double warmUntil, DateTimeOffset? now = null)
+    {
+        var current = (now ?? DateTimeOffset.UtcNow).ToUnixTimeMilliseconds() / 1000.0;
+        var remaining = Math.Max(0, warmUntil - current);
+        var nextEpochMs = (long)Math.Round((warmUntil - 60 * Math.Floor(remaining / 60)) * 1000.0);
+        return DateTimeOffset.FromUnixTimeMilliseconds(nextEpochMs);
+    }
+
+    public static string WidestTimeLeft(double warmUntil, DateTimeOffset? now = null)
+    {
+        var current = (now ?? DateTimeOffset.UtcNow).ToUnixTimeMilliseconds() / 1000.0;
+        var hours = (long)Math.Floor(Math.Max(0, warmUntil - current) / 3600.0);
+        return hours > 0 ? $"{hours}h 59m" : "<1m";
+    }
+
+    public static string? Label(double? warmUntil, DateTimeOffset? now = null)
+    {
+        var live = IsLive(warmUntil, now);
+        if (live == null || warmUntil is not { } w) return null;
+        return live.Value ? $"Cache live · {TimeLeft(w, now)}" : "Cache cold";
+    }
+
+    public static string? ShortValue(double? warmUntil, DateTimeOffset? now = null)
+    {
+        var live = IsLive(warmUntil, now);
+        if (live == null || warmUntil is not { } w) return null;
+        return live.Value ? $"Live · {TimeLeft(w, now)}" : "Cold";
+    }
+
+    public static string UntilLabel(double warmUntil, CultureInfo? culture = null) =>
+        DateTimeOffset.FromUnixTimeSeconds((long)Math.Floor(warmUntil))
+            .ToLocalTime()
+            .ToString("t", culture ?? CultureInfo.CurrentCulture)
+            .Replace("\u202F", " ");
+}
+
+/// [v0.23.6] Window-plan model cost multiplier chip (`apps/shared/src/plan-usage.ts`).
+public abstract record UsageMultiplierChip
+{
+    public sealed record Free : UsageMultiplierChip;
+    public sealed record Multiplier(double Value) : UsageMultiplierChip;
+
+    public string Label => this switch
+    {
+        Free => "Free",
+        Multiplier m => PlanUsageMultiplier.Format(m.Value),
+        _ => "",
+    };
+}
+
+public enum UsageMultiplierTone { Low, Mid, High }
+
+public sealed record UsageBasis(string Id, string Name);
+
+public static class PlanUsageMultiplier
+{
+    public const double MaxMultiplier = 100_000;
+    public const double MidToneFrom = 15;
+    public const double HighToneFrom = 50;
+
+    public static bool IsWindowPlan(ModelProviderRow? row) => row?.Plan?.Kind == "usage_window";
+
+    public static bool IsPlanFree(ModelProviderRow? row, string model) =>
+        row != null && IsWindowPlan(row)
+        && (model.EndsWith(":free", StringComparison.Ordinal) || row.UsageFreeModels.Contains(model));
+
+    public static UsageMultiplierChip? Chip(ModelProviderRow? row, string model)
+    {
+        if (row == null || !IsWindowPlan(row)) return null;
+        if (row.Plan?.SubscriptionModelIds?.Contains(model) == true) return null;
+        if (IsPlanFree(row, model)) return new UsageMultiplierChip.Free();
+        if (row.UsageMultipliers.TryGetValue(model, out var value)
+            && double.IsFinite(value) && value > 0 && value <= MaxMultiplier)
+        {
+            return new UsageMultiplierChip.Multiplier(value);
+        }
+        return null;
+    }
+
+    public static string Format(double value)
+    {
+        if (value < 0.1) return "<0.1×";
+        var roundedInt = Math.Round(value, MidpointRounding.AwayFromZero);
+        if (Math.Abs(value - roundedInt) < 1e-9) return $"{(long)roundedInt}×";
+        var oneDec = Math.Round(value * 10.0, MidpointRounding.AwayFromZero) / 10.0;
+        var whole = Math.Round(oneDec, MidpointRounding.AwayFromZero);
+        if (Math.Abs(oneDec - whole) < 1e-9) return $"{(long)whole}×";
+        return oneDec.ToString("0.0", CultureInfo.InvariantCulture) + "×";
+    }
+
+    public static UsageMultiplierTone Tone(double value) =>
+        value >= HighToneFrom ? UsageMultiplierTone.High
+            : value >= MidToneFrom ? UsageMultiplierTone.Mid
+            : UsageMultiplierTone.Low;
+
+    public static UsageBasis? ProviderBasis(ModelProviderRow? row)
+    {
+        if (row == null || !IsWindowPlan(row) || string.IsNullOrWhiteSpace(row.UsageBasis)) return null;
+        var name = string.IsNullOrWhiteSpace(row.UsageBasisName) ? row.UsageBasis : row.UsageBasisName.Trim();
+        return new UsageBasis(row.UsageBasis, name);
+    }
+
+    public static UsageBasis? Basis(ModelProviderRow? row, IEnumerable<string> models)
+    {
+        var basis = ProviderBasis(row);
+        if (basis == null) return null;
+        return models.Any(m => Chip(row, m) is UsageMultiplierChip.Multiplier) ? basis : null;
+    }
+
+    public static string? BasisLine(ModelProviderRow? row, IEnumerable<string> models) =>
+        Basis(row, models) is { } b ? $"1× = {b.Name} price" : null;
+
+    public static string? Tooltip(UsageMultiplierChip chip, string? basisName)
+    {
+        if (chip is not UsageMultiplierChip.Multiplier m || string.IsNullOrWhiteSpace(basisName)) return null;
+        if (m.Value < 0.1) return $"Uses less of your plan's usage per request than {basisName}.";
+        var mult = Format(m.Value).Replace("×", "", StringComparison.Ordinal);
+        return $"Uses about {mult}× as much of your plan's usage per request as {basisName}.";
+    }
 }
 
 /// `ProviderLimit`: the whole login is rate-limited until a time, or only some of its models are.
@@ -346,21 +523,22 @@ public static class UsageLimitsModel
     /// One row of the chat's numbers: "Context 31%", its note and its bar (SessionInfoRows.usageRows).
     public sealed record ChatRow(string Label, string Value, string? Note = null, double? Bar = null);
 
-    /// The chat's own numbers (`session.usage`): Context, Tokens, Cache, Speed or Calls, and Cost.
-    public static IReadOnlyList<ChatRow> ChatRows(JsonNode? answer, string? price = null)
+    /// The chat's own numbers (`session.usage`): Context, Tokens, Cache, Prompt Cache, Speed or Calls, and Cost.
+    public static IReadOnlyList<ChatRow> ChatRows(JsonNode? answer, string? price = null, DateTimeOffset? now = null, double? fallbackWarmUntil = null)
     {
         var rows = new List<ChatRow>();
         var u = answer.Obj("usage") ?? answer as JsonObject;
-        if (u == null) return rows;
-        long? Count(string key) => u.Num(key) is { } n && double.IsFinite(n) && n >= 0 ? (long)n : null;
+        var warmUntil = PromptCacheClock.ExtractWarmUntil(answer) ?? fallbackWarmUntil;
+        if (u == null && warmUntil == null) return rows;
+        long? Count(string key) => u?.Num(key) is { } n && double.IsFinite(n) && n >= 0 ? (long)n : null;
         if (Count("context_max") is { } max && max > 0)
         {
             var used = Math.Min(Count("context_used") ?? 0, max);
-            var percent = u.Num("context_percent") ?? (double)used / max * 100;
+            var percent = u?.Num("context_percent") ?? (double)used / max * 100;
             var shown = (int)Math.Round(Math.Max(0, Math.Min(100, double.IsFinite(percent) ? percent : 0)), MidpointRounding.AwayFromZero);
             var note = $"{Tokens(used)} of {Tokens(max)} · {Tokens(max - used)} left";
             if (Count("compressions") is { } times && times > 0) note += $" · compressed {times}×";
-            rows.Add(new ChatRow("Context", $"{(u.Bool("context_estimated") == true ? "~" : "")}{shown}%", note, shown / 100.0));
+            rows.Add(new ChatRow("Context", $"{(u?.Bool("context_estimated") == true ? "~" : "")}{shown}%", note, shown / 100.0));
         }
         if (Count("total") is { } total && total > 0)
         {
@@ -370,7 +548,7 @@ public static class UsageLimitsModel
             if (Count("reasoning") is { } reasoning && reasoning > 0) parts.Add($"{Tokens(reasoning)} reasoning");
             rows.Add(new ChatRow("Tokens", Tokens(total), parts.Count == 0 ? null : string.Join(" · ", parts)));
         }
-        if (u.Num("cache_hit_pct") is { } hitRaw && hitRaw >= 0 && Count("prompt") is { } sentAll && sentAll > 0)
+        if (u?.Num("cache_hit_pct") is { } hitRaw && hitRaw >= 0 && Count("prompt") is { } sentAll && sentAll > 0)
         {
             var hit = Math.Min(100, hitRaw);
             var shown = (int)Math.Round(hit, MidpointRounding.AwayFromZero);
@@ -378,15 +556,22 @@ public static class UsageLimitsModel
             if (Count("input") is { } fresh && fresh > 0) parts.Add($"{Tokens(fresh)} new");
             rows.Add(new ChatRow("Cache", $"{shown}%", string.Join(" · ", parts), shown / 100.0));
         }
+        if (warmUntil is { } w && PromptCacheClock.IsLive(w, now) is { } live && PromptCacheClock.ShortValue(w, now) is { } pcValue)
+        {
+            var pcNote = live
+                ? $"Warm until {PromptCacheClock.UntilLabel(w)}"
+                : "Next message re-processes the prompt";
+            rows.Add(new ChatRow("Prompt Cache", pcValue, pcNote));
+        }
         var calls = Count("calls") is { } c && c > 0 ? (c == 1 ? "1 call" : $"{c} calls") : null;
-        var latency = u.Num("avg_latency_s") is { } lat && lat > 0 ? $"{Decimal(lat, 1)} s a call" : null;
-        if (u.Num("avg_tps") is { } speed && speed > 0)
+        var latency = u?.Num("avg_latency_s") is { } lat && lat > 0 ? $"{Decimal(lat, 1)} s a call" : null;
+        if (u?.Num("avg_tps") is { } speed && speed > 0)
         {
             var note = new[] { latency, calls }.OfType<string>().ToList();
             rows.Add(new ChatRow("Speed", $"{Decimal(speed, speed < 10 ? 1 : 0)} tokens/s", note.Count == 0 ? null : string.Join(" · ", note)));
         }
         else if (Count("calls") is { } callCount && callCount > 0) rows.Add(new ChatRow("Calls", callCount.ToString(CultureInfo.InvariantCulture), latency));
-        if (u.Num("cost_usd") is { } cost && double.IsFinite(cost) && cost > 0)
+        if (u?.Num("cost_usd") is { } cost && double.IsFinite(cost) && cost > 0)
         {
             string? note = null;
             if (price?.Trim() is { Length: > 0 } p)

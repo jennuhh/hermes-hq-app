@@ -78,8 +78,10 @@ extension LiveChatSession: ChatModelControlling {
     /// the resume's `info` can't blink the menu back (spec 1x §2.1 rule 3).
     func applyModelInfo(_ info: JSONValue?) {
         guard let info = info?.object else { return }
-        // [sessions-m9] Session Info reads these (3x-sessions §10.3).
-        if let usage = SessionUsage.decode(info["usage"]) { menus.usage = usage }
+        // [sessions-m9] [v0.23.6] Session Info reads these (3x-sessions §10.3), including reopened prompt cache deadline.
+        if let usage = SessionUsage.decodePayload(.object(info)) {
+            menus.usage = SessionUsage.merge(previous: menus.usage, next: usage)
+        }
         if let branch = info["branch"]?.nonEmptyString { menus.branch = branch }
         var state = menus.modelState
         if !ModelSwitcher.isPending(runtimeSessionId) && !ModelSwitcher.isPending(chat: self) {

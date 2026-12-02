@@ -94,10 +94,13 @@ public sealed record ApprovalPrompt(string Id, string Command, string Descriptio
 
 public sealed record ClarifyQuestion(string Qid, string Question, IReadOnlyList<string>? Choices, bool MultiSelect);
 
-/// The open clarify request of a session (one at a time). LockedAnswers: what a reconnect's replay says the gateway
-/// already holds, qid → answer (null = skipped).
+/// An open clarify request of a session (turn-owned when `Owner == null`, or a mid-turn plugin command's `ctx.ask_choice`
+/// when `Owner != null`, matching Hermes v0.23.6 `ClarifyRequestParams.owner`).
 public sealed record ClarifyPrompt(string Id, IReadOnlyList<ClarifyQuestion> Questions,
-    IReadOnlyDictionary<string, string?> LockedAnswers, bool Sending);
+    IReadOnlyDictionary<string, string?> LockedAnswers, bool Sending, string? Owner = null)
+{
+    public bool IsPluginOwned => !string.IsNullOrWhiteSpace(Owner);
+}
 
 /// One question's picks and typed text (web `Stage`).
 public sealed record ClarifyStage(IReadOnlyList<string> Choices, string Draft = "", bool Other = false)
@@ -129,13 +132,17 @@ public sealed record ChatPrompts
     /// How many approvals this stack has held since it was last empty ("1 / 2").
     public int ApprovalStackTotal { get; init; }
     public ClarifyPrompt? Clarify { get; init; }
+    /// [v0.23.6] All open clarify prompts for this session (turn-owned + any concurrent mid-turn plugin clarifies).
+    public IReadOnlyList<ClarifyPrompt> Clarifies { get; init; } = [];
     /// What the dock last sent for this session, until the clarify tool's settled card arrives.
     public SentClarify? SentClarify { get; init; }
     /// A clarify tool runs but its question never reached the app (§3.5).
     public bool ClarifyUndelivered { get; init; }
     public IReadOnlyList<ValuePrompt> Values { get; init; } = [];
 
-    public bool IsEmpty => Approvals.Count == 0 && Clarify == null && SentClarify == null && !ClarifyUndelivered && Values.Count == 0;
+    public ClarifyPrompt? TurnClarify => Clarifies.FirstOrDefault(c => !c.IsPluginOwned);
+    public IReadOnlyList<ClarifyPrompt> PluginClarifies => [.. Clarifies.Where(c => c.IsPluginOwned)];
+    public bool IsEmpty => Approvals.Count == 0 && Clarify == null && Clarifies.Count == 0 && SentClarify == null && !ClarifyUndelivered && Values.Count == 0;
 
     /// The header and Bots-row words (§3.6, Q11): any approval or value prompt → approval; a clarify → reply.
     public NeedsInput? NeedsInput =>

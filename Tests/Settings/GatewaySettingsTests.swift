@@ -380,7 +380,9 @@ nonisolated private let defaults: JSONValue = [
         #expect(EnvKeys.keyLabel("DISCORD_REQUIRE_MENTION") == "Discord: Require Mention")
         #expect(EnvKeys.keyLabel("SLACK_THREAD_REQUIRE_MENTION") == "Slack: Require Mention in Threads")
         #expect(EnvKeys.keyLabel("GOOGLE_CHAT_HOME_CHANNEL") == "Google Chat: Home Channel")
-        #expect(EnvKeys.keyLabel("BRV_API_KEY") == "ByteRover")
+        // [v0.23.6] ByteRover (BRV_API_KEY) and RetainDB were retired upstream.
+        #expect(EnvKeys.keyLabel("BRV_API_KEY") == nil)
+        #expect(EnvKeys.keyLabel("RETAINDB_API_KEY") == nil)
         #expect(EnvKeys.keyLabel("HERMES_LANGFUSE_SECRET_KEY") == "Langfuse Secret Key")
         #expect(EnvKeys.keyLabel("SEARXNG_URL") == "SearXNG URL")
         #expect(EnvKeys.keyLabel("OPENAI_API_KEY") == nil)

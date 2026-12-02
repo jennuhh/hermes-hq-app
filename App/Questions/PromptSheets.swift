@@ -43,8 +43,8 @@ nonisolated struct PromptSheetCopy: Sendable, Equatable {
             let command = nonEmpty("command")
             return PromptSheetCopy(
                 title: "Administrator Password",
-                // [sudo-tidy] One line under the field: the command itself now leads the sheet.
-                text: "Your password is sent to \(bot) to run this, and kept for this session.",
+                // [v0.23.6] Clarify password never reaches the model while command output still does (upstream f6d6a7e57c).
+                text: "Your password is never shown to the model — it is used only by \(HostWord.phrase) for this session, though the command’s output still reaches \(bot).",
                 command: command,
                 commandMissing: command == nil ? "\(botStart) didn’t say which command. Choose Don’t Send if you can’t check it in the conversation." : nil,
                 fields: [.secure(placeholder: "sudo password")], primary: "Send", decline: "Don’t Send", chip: "Password requested")

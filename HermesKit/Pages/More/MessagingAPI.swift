@@ -613,6 +613,29 @@ nonisolated struct MessagingAPI: Sendable {
 
     // Telegram: every call of one flow carries the same profile scope (`V/api/messaging.ts:60-63`).
 
+    /// [v0.23.6] WhatsApp onboarding start (`POST /api/messaging/whatsapp/onboarding/start`): forwards optional
+    /// `web_version` and surfaces HTTP 400 validation `detail` cleanly via `PagesREST.reason`.
+    func whatsAppStart(webVersion: String? = nil, profile: String?) async throws -> JSONValue {
+        var body: [String: JSONValue] = [:]
+        if let v = webVersion?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty {
+            body["web_version"] = .string(v)
+        }
+        do {
+            return try await PagesREST.json(
+                client,
+                "POST",
+                "/api/messaging/whatsapp/onboarding/start",
+                query: MoreWire.profileQuery(profile),
+                json: .object(body),
+                timeout: 45
+            )
+        } catch {
+            let reason = PagesREST.reason(error)
+            AppLog.note("config", "whatsapp onboarding start failed: \(reason)")
+            throw PagesMessageError(reason)
+        }
+    }
+
     func telegramStart(botName: String?, profile: String?) async throws -> TelegramSetupStart {
         do {
             let answer = try await PagesREST.json(client, "POST", "/api/messaging/telegram/onboarding/start",

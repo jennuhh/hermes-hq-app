@@ -10,6 +10,10 @@ import Foundation
 nonisolated struct CommandCatalogMeta: Hashable, Sendable {
     var argumentMode: String?       // "options" | "text" | "mixed" | nil
     var desktop: String?            // nil offered · "hidden" · terminal | messaging | settings | advanced | composer-voice
+    /// [v0.23.6] True when `slash.exec` accepts this command on the gateway.
+    var slashExec: Bool? = nil
+    /// [v0.23.6] Subcommands desktop may offer/forward (e.g. `["export", "import"]` for `/backup`).
+    var desktopSubcommands: [String]? = nil
 }
 
 nonisolated struct SkillCatalogEntry: Hashable, Sendable {
@@ -25,13 +29,18 @@ nonisolated struct CommandsCatalog: Sendable {
     var commands: [String: CommandCatalogMeta]?
     var canon: [String: String]?
     var skills: [String: SkillCatalogEntry]?
+    /// [v0.23.6] Plugin commands allowed to run via `slash.exec` while a turn is busy.
+    var pluginBusyCommands: Set<String> = []
+    /// [v0.23.6] `/old` (lowercase hyphen spelling) → notice naming its replacement.
+    var retired: [String: String] = [:]
     var warning: String?
 
     init(categories: [(name: String, pairs: [(String, String)])]? = nil, pairs: [(String, String)]? = nil,
          commands: [String: CommandCatalogMeta]? = nil, canon: [String: String]? = nil,
-         skills: [String: SkillCatalogEntry]? = nil, warning: String? = nil) {
+         skills: [String: SkillCatalogEntry]? = nil, pluginBusyCommands: Set<String> = [],
+         retired: [String: String] = [:], warning: String? = nil) {
         self.categories = categories; self.pairs = pairs; self.commands = commands; self.canon = canon
-        self.skills = skills; self.warning = warning
+        self.skills = skills; self.pluginBusyCommands = pluginBusyCommands; self.retired = retired; self.warning = warning
     }
 
     init(json: JSONValue) {
@@ -52,7 +61,12 @@ nonisolated struct CommandsCatalog: Sendable {
         if let object = json["commands"]?.object {
             var out: [String: CommandCatalogMeta] = [:]
             for (name, meta) in object {
-                out[name] = CommandCatalogMeta(argumentMode: meta["argument_mode"]?.string, desktop: meta["desktop"]?.string)
+                out[name] = CommandCatalogMeta(
+                    argumentMode: meta["argument_mode"]?.string,
+                    desktop: meta["desktop"]?.string,
+                    slashExec: meta["slash_exec"]?.bool,
+                    desktopSubcommands: meta["desktop_subcommands"]?.array?.compactMap(\.string)
+                )
             }
             commands = out
         }
@@ -65,6 +79,18 @@ nonisolated struct CommandsCatalog: Sendable {
             var out: [String: SkillCatalogEntry] = [:]
             for (k, v) in object { out[k] = SkillCatalogEntry(usage: v["usage"]?.int, origin: v["origin"]?.string) }
             skills = out
+        }
+        if let busy = json["plugin_busy_commands"]?.array {
+            pluginBusyCommands = Set(busy.compactMap(\.string).map { SlashCatalog.hyphenated($0) })
+        }
+        if let ret = json["retired"]?.object {
+            var out: [String: String] = [:]
+            for (k, v) in ret {
+                if let notice = v.string?.trimmingCharacters(in: .whitespacesAndNewlines), !notice.isEmpty {
+                    out[SlashCatalog.hyphenated(k)] = notice
+                }
+            }
+            retired = out
         }
         warning = json["warning"]?.nonEmptyString
     }
@@ -154,6 +180,25 @@ nonisolated enum SlashCatalog {
         return (slashed.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? "").lowercased()
     }
 
+    /// [v0.23.6] `/Reload_Skills` → `/reload-skills` (`apps/shared/src/slash.ts` `hyphenatedSlashName`).
+    static func hyphenated(_ command: String) -> String {
+        normalize(command).replacingOccurrences(of: "_", with: "-")
+    }
+
+    /// [v0.23.6] Redirect notice when the backend retired this slash command (`commands.catalog.retired`), else nil.
+    static func retiredNotice(_ command: String, catalog: CommandsCatalog?) -> String? {
+        guard let retired = catalog?.retired, !retired.isEmpty else { return nil }
+        let n = normalize(command)
+        return retired[n] ?? retired[hyphenated(n)]
+    }
+
+    /// [v0.23.6] True when a plugin command is allowed to run via `slash.exec` while a turn is active.
+    static func allowsWhileBusy(_ command: String, catalog: CommandsCatalog?) -> Bool {
+        guard let busy = catalog?.pluginBusyCommands, !busy.isEmpty else { return false }
+        let h = hyphenated(command)
+        return busy.contains(h)
+    }
+
     /// "Name args" → "name" (no slash).
     static func bareName(_ command: String) -> String { String(normalize(command).dropFirst()) }
 
@@ -210,9 +255,10 @@ nonisolated enum SlashCatalog {
         return !isKnown(n, catalog: catalog)
     }
 
-    /// Offered in the list (`isDesktopSlashSuggestion`): not an alias, not unavailable, not hidden — or an extension.
+    /// Offered in the list (`isDesktopSlashSuggestion`): not retired, not an alias, not unavailable, not hidden — or an extension.
     static func isSuggestion(_ command: String, catalog: CommandsCatalog?) -> Bool {
         let n = normalize(command)
+        if retiredNotice(n, catalog: catalog) != nil { return false }
         if isAlias(n, catalog: catalog) { return false }
         if let spec = resolve(n, catalog: catalog) {
             if case .unavailable = spec.surface { return false }
@@ -253,7 +299,14 @@ nonisolated enum SlashCatalog {
         "/worktree": "Show, list, create, or prune isolated git worktrees", "/compress": "Compress this conversation context",
         "/rollback": "List or restore filesystem checkpoints (restores keep your hand-edits; --all overrides)",
         "/export": "Export a profile (config, skills, theme) to a shareable archive",
-        "/import": "Import a shared profile archive as a new profile", "/stop": "Stop the active turn and background processes",
+        "/import": "Import a shared profile archive as a new profile",
+        "/backup": "Export or import a profile archive (/backup export|import)",
+        "/mute": "Mute or unmute notifications and voice output",
+        "/verbose": "Toggle verbose tool output and diagnostics",
+        "/billing": "View or manage Nous billing (/billing, /billing topup, /billing upgrade)",
+        "/reload": "Reload skills or MCP servers (/reload skills|mcp)",
+        "/platforms": "Inspect or manage connected messaging platforms",
+        "/stop": "Stop the active turn and background processes",
         "/pause": "Pause new work globally (emergency stop); '/pause off' resumes",
         "/bg": "Run a prompt in a separate background session",
         "/btw": "Ask a side question about this conversation without interrupting it",

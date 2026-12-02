@@ -82,7 +82,11 @@ internal static class UsageDialog
                 }
             }
 
-            var rows = UsageLimitsModel.ChatRows(usage, ModelPricesModel.MenuSubtitle(options, current.Id, current.Provider, ComposerServices.ModelsDev.Stored()));
+            var rows = UsageLimitsModel.ChatRows(
+                usage,
+                ModelPricesModel.MenuSubtitle(options, current.Id, current.Provider, ComposerServices.ModelsDev.Stored()),
+                now: now,
+                fallbackWarmUntil: c.Session.CacheWarmUntil);
             if (rows.Count > 0)
             {
                 page.Children.Add(Ui.Header(UsageLimitsModel.ThisChat));
@@ -182,12 +186,35 @@ internal static class UsageDialog
             ui.TryEnqueue(Draw);
         }
 
+        var cacheTimer = ui.CreateTimer();
+        cacheTimer.IsRepeating = false;
+        void ScheduleCacheTick()
+        {
+            cacheTimer.Stop();
+            if (!open) return;
+            var warm = PromptCacheClock.ExtractWarmUntil(usage) ?? c.Session.CacheWarmUntil;
+            var now = DateTimeOffset.UtcNow;
+            if (warm is { } w && PromptCacheClock.IsLive(w, now) == true)
+            {
+                var wait = PromptCacheClock.NextChangeAt(w, now) - now + TimeSpan.FromMilliseconds(50);
+                cacheTimer.Interval = wait < TimeSpan.FromMilliseconds(250) ? TimeSpan.FromMilliseconds(250) : wait;
+                cacheTimer.Start();
+            }
+        }
+        cacheTimer.Tick += (_, _) =>
+        {
+            if (!open) return;
+            Draw();
+            ScheduleCacheTick();
+        };
+
         Draw();
+        ScheduleCacheTick();
         _ = Task.Run(() => Read(false));
-        _ = Task.Run(ReadChat);
+        _ = Task.Run(async () => { await ReadChat(); ui.TryEnqueue(ScheduleCacheTick); });
         _ = Task.Run(ReadBilling);
         try { await Ui.Show(root, dialog); }
-        finally { open = false; }
+        finally { open = false; cacheTimer.Stop(); }
     }
 
     private static UIElement Gauge(UsageGauge g)

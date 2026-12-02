@@ -63,6 +63,17 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
         DesktopBars.markThin(item)   // [mac] Stress test 2026-10-28 #58: as heavy as the magnifier beside it
         return item
     }()
+    // [v0.23.6] Cron Inbox button: hidden until the gateway answers `inbox.list` (older gateways returning `-32601` stay hidden).
+    private var inboxStore: CronInboxStore?
+    private lazy var inboxItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(image: UIImage(systemName: "tray"), primaryAction: UIAction { [weak self] _ in
+            self?.openInbox()
+        })
+        item.accessibilityLabel = "Inbox"
+        item.accessibilityIdentifier = "jobs.inbox"
+        DesktopBars.markThin(item)
+        return item
+    }()
     private var blueprintRows: [String: Blueprint] = [:]
     /// The count the folded "Show N Completed" row last drew (it keeps its identity, so a new count must reconfigure it).
     private var shownCompletedCount = 0
@@ -148,6 +159,7 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
         claimStore()
         if !observing { observing = true; store.noteAppear() }
         store.setScope(scope.effective(bots: services?.bots ?? []))
+        refreshInbox()
         reload(animated: false)
         startMinuteClock()
         deselectOnReturn(animated)
@@ -175,6 +187,7 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
     private func scopeChanged(_ next: String) {
         guard viewIfLoaded?.window != nil else { return }
         store.setScope(scope.effective(bots: services?.bots ?? []))
+        refreshInbox()
         collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
         reload(animated: false)
     }
@@ -412,7 +425,9 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
         remarkOnShow()   // [m9/ipad]
         refreshHeaders()
         addItem.isEnabled = !store.readOnlyGateway
-        scopeItem.update(scope: scope, bots: services?.bots ?? [], on: navigationItem, extra: [addItem], search: searchCapsule?.searchItem)
+        updateInboxItem()
+        let barExtras = inboxStore?.supported == true ? [inboxItem, addItem] : [addItem]
+        scopeItem.update(scope: scope, bots: services?.bots ?? [], on: navigationItem, extra: barExtras, search: searchCapsule?.searchItem)
         updateEmptyState(visibleCount: visible.count + blueprints.count)
         // [mac-audit G] Owner 2026-11-02 (Mac audit #18): no jobs at all and nothing narrowing the list (no search, All
         // Bots): All Bots and Search have nothing to act on and leave the bar. [Mac UI check 2026-11-13] Owner: one place
@@ -420,7 +435,8 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
         if DeviceWord.isMac, emptyConfiguration != nil, query.pgTrim.isEmpty, scope.effective(bots: services?.bots ?? []) == PagesScope.all,
            searchCapsule?.isSearchShown != true {
             let offersButton = (emptyConfiguration as? UIContentUnavailableConfiguration)?.button != nil
-            let items = offersButton ? [] : [addItem]
+            var items: [UIBarButtonItem] = offersButton ? [] : [addItem]
+            if inboxStore?.supported == true { items.insert(inboxItem, at: 0) }
             if navigationItem.rightBarButtonItems ?? [] != items { navigationItem.rightBarButtonItems = items }
         }
         scheduleSkeleton()
@@ -556,10 +572,54 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
     private func pulledToRefresh() {
         refreshStarted = Date()
         Task { await store.refresh() }
+        refreshInbox()
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
             self?.refreshStarted = nil
             self?.collectionView.refreshControl?.endRefreshing()
         }
+    }
+
+    // MARK: [v0.23.6] Cron Inbox
+
+    private func ensureInboxStore() -> CronInboxStore? {
+        guard let client = services?.gateway else { return nil }
+        if let existing = inboxStore, ObjectIdentifier(existing.client as AnyObject) == ObjectIdentifier(client as AnyObject) {
+            return existing
+        }
+        let created = CronInboxStore(client: client)
+        created.onChange = { [weak self] in self?.setNeedsReload() }
+        inboxStore = created
+        return created
+    }
+
+    private func currentInboxProfile() -> String? {
+        let effective = scope.effective(bots: services?.bots ?? [])
+        return effective == PagesScope.all ? nil : effective
+    }
+
+    private func refreshInbox() {
+        guard let store = ensureInboxStore() else { return }
+        let profile = currentInboxProfile()
+        Task { await store.refresh(profile: profile) }
+    }
+
+    private func updateInboxItem() {
+        let unread = inboxStore?.unreadCount ?? 0
+        inboxItem.image = UIImage(systemName: unread > 0 ? "tray.full.fill" : "tray")
+        inboxItem.accessibilityLabel = unread > 0 ? "Inbox, \(unread) unread" : "Inbox"
+    }
+
+    private func openInbox() {
+        guard let store = ensureInboxStore(), let navigation = navigationController else { return }
+        let profile = currentInboxProfile()
+        let vc = CronInboxViewController(store: store, profile: profile) { [weak self] item in
+            guard let self, let services = self.services, let nav = self.navigationController else { return }
+            let summary = CronInboxAPI.sessionSummary(for: item)
+            let chat = self.makeChat(services.chat(for: summary))
+            chat.navigationItem.largeTitleDisplayMode = .never
+            ChatViewController.push(chat, on: nav) {}
+        }
+        navigation.pushViewController(vc, animated: true)
     }
 
     // MARK: Search

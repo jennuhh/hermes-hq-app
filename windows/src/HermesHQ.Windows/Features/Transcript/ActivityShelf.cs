@@ -19,6 +19,12 @@ public sealed class ActivityShelf
     private readonly ActivityStore _store;
     private readonly BackgroundTasksPanel _backgroundPanel;
     private readonly Border _card = new();
+    private readonly Microsoft.UI.Dispatching.DispatcherQueue _ui = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+    private readonly Dictionary<string, BotDeliveryState> _dismissedTeammates = [];
+    private IReadOnlyList<BotDeliveryRow> _teammates = [];
+    private bool _teammatesUnsupported;
+    private bool _teammatesPolling;
+    private bool _teammatesOpen;
     private bool _open = true;
     private bool _backgroundOpen;
     private string? _lastKey;
@@ -41,19 +47,48 @@ public sealed class ActivityShelf
         _card.BorderBrush = Res<Brush>("HQPromptEdgeBrush");
         _card.BorderThickness = new Thickness(1);
         _card.Visibility = Visibility.Collapsed;
-        _card.Loaded += (_, _) => _backgroundPanel.SetAttached(true);
+        _card.Loaded += (_, _) => { _backgroundPanel.SetAttached(true); _ = RefreshTeammateWaitsAsync(); };
         _card.Unloaded += (_, _) => _backgroundPanel.SetAttached(false);
     }
 
-    /// Redraws from the store's snapshot and active background tasks; hidden while there is nothing to show.
+    private async Task RefreshTeammateWaitsAsync()
+    {
+        if (_teammatesUnsupported || _teammatesPolling) return;
+        _teammatesPolling = true;
+        try
+        {
+            var result = await TeammateWaitsApi.ListAsync(_session.Client.Rpc, _session.Profile);
+            if (result.Unsupported)
+            {
+                _teammatesUnsupported = true;
+                _teammates = [];
+                return;
+            }
+            _teammates = result.Rows;
+            _ui.TryEnqueue(() => { if (!AppShutdown.Stopping) Refresh(force: true); });
+        }
+        catch (Exception) { }
+        finally { _teammatesPolling = false; }
+    }
+
+    private IReadOnlyList<BotDeliveryRow> VisibleTeammates()
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        return [.. _teammates.Where(r => !r.IsStale(now)
+            && (!_dismissedTeammates.TryGetValue(r.DeliveryId, out var dismissed) || dismissed != r.State))];
+    }
+
+    /// Redraws from the store's snapshot, active background tasks, and unsettled teammate deliveries; hidden while empty.
     public void Refresh(bool force = false)
     {
         var a = _store.Snapshot;
         var bg = _backgroundPanel.RunningProcesses;
+        var teammates = VisibleTeammates();
         if (_card.IsLoaded && (_session.Busy || bg.Count > 0)) _backgroundPanel.EnsurePolling();
         if (bg.Count == 0) _backgroundOpen = false;
+        if (teammates.Count == 0) _teammatesOpen = false;
 
-        if (a.IsEmpty && bg.Count == 0)
+        if (a.IsEmpty && bg.Count == 0 && teammates.Count == 0)
         {
             _lastKey = null;
             UiTree.DetachFromParent(_backgroundPanel);
@@ -63,10 +98,11 @@ public sealed class ActivityShelf
             return;
         }
         var todos = a.LiveTodos ?? a.RetainedTodos;
-        var key = $"{_open}|{_backgroundOpen}|{a.HasLiveSubagents}|{a.Control.PendingAction}|{a.Goal?.Title}|{a.Goal?.Status}|"
+        var key = $"{_open}|{_backgroundOpen}|{_teammatesOpen}|{a.HasLiveSubagents}|{a.Control.PendingAction}|{a.Goal?.Title}|{a.Goal?.Status}|"
             + $"{string.Join(";", todos.Select(t => $"{t.Status}:{t.Content}"))}|"
             + $"{string.Join(";", a.Subagents.Select(c => $"{c.Id}:{(int)c.Status}:{c.Goal}:{SubagentWords.RowLine(c)}"))}|"
-            + $"{string.Join(";", bg.Select(b => $"{b.Id}:{b.Headline}:{b.StatusLine}"))}";
+            + $"{string.Join(";", bg.Select(b => $"{b.Id}:{b.Headline}:{b.StatusLine}"))}|"
+            + $"{string.Join(";", teammates.Select(t => $"{t.DeliveryId}:{(int)t.State}:{t.StatusLine}"))}";
         if (!force && key == _lastKey && _card.Child != null) return;
         _lastKey = key;
 
@@ -78,6 +114,8 @@ public sealed class ActivityShelf
             chips.Add(a.HasLiveSubagents ? SubagentRules.ChipWords(a.LiveSubagents.Count) : SubagentWords.CountLine(a.Subagents));
         if (bg.Count > 0 && BackgroundProcess.FormatChipWords(bg) is { } bgChip)
             chips.Add(bgChip);
+        if (teammates.Count > 0)
+            chips.Add(TeammateWaitsSummary.From(teammates).PillWords);
         if (a.Goal is { } goal) chips.Add(ControlRules.ChipWords(goal));
 
         UiTree.DetachFromParent(_backgroundPanel);
@@ -90,7 +128,8 @@ public sealed class ActivityShelf
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
         };
         var headRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        if (a.HasLiveSubagents || bg.Count > 0) headRow.Children.Add(new ProgressRing { IsActive = true, Width = 12, Height = 12 });
+        if (a.HasLiveSubagents || bg.Count > 0 || teammates.Any(t => t.IsWorking))
+            headRow.Children.Add(new ProgressRing { IsActive = true, Width = 12, Height = 12 });
         headRow.Children.Add(new TextBlock { Text = string.Join(" · ", chips), FontSize = 12.5, FontWeight = FontWeights.SemiBold });
         headRow.Children.Add(new FontIcon { Glyph = _open ? "" : "", FontSize = 9 });
         header.Content = headRow;
@@ -111,9 +150,92 @@ public sealed class ActivityShelf
                     stack.Children.Add(_backgroundPanel);
                 }
             }
+            if (teammates.Count > 0)
+            {
+                stack.Children.Add(TeammatesPiece(teammates));
+                if (_teammatesOpen) stack.Children.Add(TeammatesBody(teammates));
+            }
             if (a.Goal is { } g) stack.Children.Add(GoalRow(g, a.Control.PendingAction != null));
         }
         _card.Child = stack;
+    }
+
+    /// [v0.23.3+] "Waiting on Teammates" shelf disclosure piece (`bot_delivery.list`).
+    private FrameworkElement TeammatesPiece(IReadOnlyList<BotDeliveryRow> rows)
+    {
+        var summary = TeammateWaitsSummary.From(rows);
+        var grid = new Grid { ColumnSpacing = 8 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var label = new TextBlock { Text = "Waiting on Teammates", FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        grid.Children.Add(label);
+
+        var overview = new TextBlock
+        {
+            Text = summary.OverviewValue,
+            FontSize = 12,
+            Foreground = Res<Brush>(summary.NeedsAttention ? "SystemFillColorCautionBrush" : "TextFillColorSecondaryBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(overview, 1);
+        grid.Children.Add(overview);
+
+        var chevron = new FontIcon
+        {
+            Glyph = _teammatesOpen ? "\uE70E" : "\uE70D",
+            FontSize = 10,
+            Foreground = Res<Brush>("TextFillColorSecondaryBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(chevron, 2);
+        grid.Children.Add(chevron);
+
+        var btn = new Button
+        {
+            Content = grid,
+            Background = Res<Brush>("SubtleFillColorSecondaryBrush"),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 6, 10, 6),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(btn, "chat.shelf.teammates");
+        btn.Click += (_, _) => { _teammatesOpen = !_teammatesOpen; Refresh(force: true); };
+        return btn;
+    }
+
+    private FrameworkElement TeammatesBody(IReadOnlyList<BotDeliveryRow> rows)
+    {
+        var panel = new StackPanel { Spacing = 6, Padding = new Thickness(4, 2, 4, 2) };
+        foreach (var row in rows)
+        {
+            var g = new Grid { ColumnSpacing = 8 };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var text = new StackPanel { Spacing = 2 };
+            text.Children.Add(new TextBlock { Text = $"{row.Target} · {row.StatusLine}", FontSize = 12.5, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            if (row.Preview.Length > 0)
+                text.Children.Add(new TextBlock { Text = row.Preview, FontSize = 11.5, Foreground = Res<Brush>("TextFillColorSecondaryBrush"), MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis });
+            g.Children.Add(text);
+
+            var dismiss = new Button { Content = "Dismiss", Padding = new Thickness(8, 2, 8, 2), FontSize = 11.5 };
+            var captured = row;
+            dismiss.Click += (_, _) => { _dismissedTeammates[captured.DeliveryId] = captured.State; Refresh(force: true); };
+            Grid.SetColumn(dismiss, 1);
+            g.Children.Add(dismiss);
+            panel.Children.Add(g);
+        }
+        panel.Children.Add(new TextBlock
+        {
+            Text = BotDeliveryRow.NeverResentNotice,
+            FontSize = 11,
+            Foreground = Res<Brush>("TextFillColorSecondaryBrush"),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        return panel;
     }
 
     /// The `"Background"` shelf piece header showing running count and active chip; clicking toggles `BackgroundTasksPanel`.

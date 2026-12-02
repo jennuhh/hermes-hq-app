@@ -13,11 +13,13 @@ public sealed partial class ChatPage
 {
     /// `Draft`: the message box's words as the chat opens (`/new <words>`). `BotChat`: the bot's own chat (its face
     /// shows in the header; a session's title has none, Hermes.Core.Chat.ChatHeaderFace).
-    public sealed record Args(string Profile, string StoredId, string Title, string Draft = "", bool BotChat = false);
+    public sealed record Args(string Profile, string StoredId, string Title, string Draft = "", bool BotChat = false, string? Source = null, bool InitiallyRunning = false);
 
     private ChatContext? _context;
     private ChatViewModel? _vm;
     private string? _botChatProfile; // the bot whose own chat is opening (the list's “Waking up…” row)
+    private string? _sessionSource;
+    private bool _openedAsRunningInbox;
 
     /// The chat on screen, also used by the walk and the shutdown coordinator.
     public static ChatPage? Current { get; private set; }
@@ -30,6 +32,8 @@ public sealed partial class ChatPage
         _context = opening;
         _vm = vm;
         _botChatProfile = args.BotChat ? args.Profile : null;
+        _sessionSource = args.Source;
+        _openedAsRunningInbox = args.Source == Hermes.Core.Jobs.CronInboxApi.SessionSource && args.InitiallyRunning;
         Current = this;
         var ui = DispatcherQueue;
         var session = vm.Session;
@@ -92,7 +96,28 @@ public sealed partial class ChatPage
         }
         // [botslist] The open settled, bound or failed: the bot's row stops saying "Waking up…" (AppModel.chatOpened).
         if (Owns(opening) && args.BotChat) HermesHQ.Features.Bots.ListsHub.Current?.Bots.NoteBotOpening(args.Profile, false);
-        if (Owns(opening)) UpdateComposer();
+        if (Owns(opening))
+        {
+            ReportClientActivity(vm.Session, active: true);
+            UpdateComposer();
+        }
+    }
+
+    /// [v0.23.4+] Reports visible session activity via `client.activity` when the gateway advertises support.
+    private static void ReportClientActivity(object? maybeSession, bool active)
+    {
+        if (maybeSession is not ChatSession session) return;
+        if (session.Client.Rpc is not { SupportsClientActivity: true } rpc) return;
+        IReadOnlyList<string> sessions = active && !string.IsNullOrEmpty(session.RuntimeId)
+            ? [session.RuntimeId]
+            : [];
+        var report = new Hermes.Core.Rpc.ClientActivityReport(
+            sessions,
+            IdleSeconds: 0,
+            Basis: Hermes.Core.Rpc.ClientActivityBasis.Page,
+            CanAlert: active,
+            Away: !active);
+        _ = rpc.ReportClientActivityAsync(report);
     }
 
     /// The open chat's feature callbacks and view model stop before the gateway socket closes.
@@ -117,6 +142,7 @@ public sealed partial class ChatPage
         }
         finally
         {
+            ReportClientActivity(vm?.Session, active: false);
             try { context?.Close(); }
             finally { if (vm != null) await vm.DisposeAsync(); }
         }

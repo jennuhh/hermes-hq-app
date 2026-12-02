@@ -5,7 +5,11 @@ using System.Text.RegularExpressions;
 
 namespace Hermes.Core.Composer;
 
-public sealed record CommandCatalogMeta(string? ArgumentMode, string? Desktop);
+public sealed record CommandCatalogMeta(
+    string? ArgumentMode,
+    string? Desktop,
+    bool? SlashExec = null,
+    IReadOnlyList<string>? DesktopSubcommands = null);
 public sealed record SkillCatalogEntry(long? Usage, string? Origin);
 public sealed record CommandCategory(string Name, IReadOnlyList<(string Command, string Description)> Pairs);
 
@@ -18,6 +22,10 @@ public sealed record CommandsCatalog
     public IReadOnlyDictionary<string, CommandCatalogMeta>? Commands { get; init; }
     public IReadOnlyDictionary<string, string>? Canon { get; init; }
     public IReadOnlyDictionary<string, SkillCatalogEntry>? Skills { get; init; }
+    /// [v0.23.6] Plugin commands allowed to run via `slash.exec` while a turn is active.
+    public IReadOnlySet<string> PluginBusyCommands { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    /// [v0.23.6] `/old` (lowercase hyphen spelling) → notice naming its replacement.
+    public IReadOnlyDictionary<string, string> Retired { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     public string? Warning { get; init; }
 
     private static List<(string, string)>? PairList(JsonNode? value)
@@ -33,7 +41,11 @@ public sealed record CommandsCatalog
     public static CommandsCatalog Parse(JsonNode? json)
     {
         var commands = json.Obj("commands") is { } co
-            ? co.ToDictionary(p => p.Key, p => new CommandCatalogMeta(p.Value.Str("argument_mode"), p.Value.Str("desktop")))
+            ? co.ToDictionary(p => p.Key, p => new CommandCatalogMeta(
+                p.Value.Str("argument_mode"),
+                p.Value.Str("desktop"),
+                p.Value.Bool("slash_exec"),
+                p.Value.Arr("desktop_subcommands") is { } ds ? [.. ds.Select(J.AsString).OfType<string>()] : null))
             : null;
         var canon = json.Obj("canon") is { } cn
             ? cn.Where(p => J.AsString(p.Value) != null).ToDictionary(p => p.Key, p => J.AsString(p.Value)!)
@@ -41,6 +53,12 @@ public sealed record CommandsCatalog
         var skills = json.Obj("skills") is { } sk
             ? sk.ToDictionary(p => p.Key, p => new SkillCatalogEntry(p.Value.Int("usage"), p.Value.Str("origin")))
             : null;
+        var busy = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in json.Arr("plugin_busy_commands") ?? [])
+            if (J.AsString(item) is { Length: > 0 } s) busy.Add(SlashCatalog.Hyphenated(s));
+        var retired = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (k, v) in json.Obj("retired") ?? [])
+            if (J.AsString(v)?.Trim() is { Length: > 0 } notice) retired[SlashCatalog.Hyphenated(k)] = notice;
         return new CommandsCatalog
         {
             Categories = json.Arr("categories") is { } cats
@@ -50,6 +68,8 @@ public sealed record CommandsCatalog
             Commands = commands,
             Canon = canon,
             Skills = skills,
+            PluginBusyCommands = busy,
+            Retired = retired,
             Warning = json.Text("warning"),
         };
     }
@@ -127,6 +147,22 @@ public static class SlashCatalog
         return (slashed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "").ToLowerInvariant();
     }
 
+    /// [v0.23.6] `/Reload_Skills` → `/reload-skills`.
+    public static string Hyphenated(string command) => Normalize(command).Replace('_', '-');
+
+    /// [v0.23.6] Redirect notice when the backend retired this slash command (`commands.catalog.retired`), else null.
+    public static string? RetiredNotice(string command, CommandsCatalog? catalog)
+    {
+        if (catalog?.Retired is not { Count: > 0 } retired) return null;
+        var n = Normalize(command);
+        if (retired.TryGetValue(n, out var exact)) return exact;
+        return retired.TryGetValue(Hyphenated(n), out var hyph) ? hyph : null;
+    }
+
+    /// [v0.23.6] True when a plugin command is allowed to run via `slash.exec` while a turn is active.
+    public static bool AllowsWhileBusy(string command, CommandsCatalog? catalog) =>
+        catalog?.PluginBusyCommands.Contains(Hyphenated(command)) == true;
+
     /// "Name args" → "name" (no slash).
     public static string BareName(string command) => Normalize(command) is { Length: > 0 } n ? n[1..] : "";
 
@@ -183,10 +219,11 @@ public static class SlashCatalog
         return n.Length > 0 && n != "/" && !IsKnown(n, catalog);
     }
 
-    /// Offered in the list: not an alias, not unavailable, not hidden — or an extension.
+    /// Offered in the list: not retired, not an alias, not unavailable, not hidden — or an extension.
     public static bool IsSuggestion(string command, CommandsCatalog? catalog)
     {
         var n = Normalize(command);
+        if (RetiredNotice(n, catalog) != null) return false;
         if (IsAlias(n, catalog)) return false;
         if (Resolve(n, catalog) is { } spec) return spec.Surface is not SlashSurface.Unavailable && !spec.Hidden;
         return IsExtension(n, catalog);
@@ -221,7 +258,14 @@ public static class SlashCatalog
         ["/worktree"] = "Show, list, create, or prune isolated git worktrees", ["/compress"] = "Compress this conversation context",
         ["/rollback"] = "List or restore filesystem checkpoints (restores keep your hand-edits; --all overrides)",
         ["/export"] = "Export a profile (config, skills, theme) to a shareable archive",
-        ["/import"] = "Import a shared profile archive as a new profile", ["/stop"] = "Stop the active turn and background processes",
+        ["/import"] = "Import a shared profile archive as a new profile",
+        ["/backup"] = "Export or import a profile archive (/backup export|import)",
+        ["/mute"] = "Mute or unmute notifications and voice output",
+        ["/verbose"] = "Toggle verbose tool output and diagnostics",
+        ["/billing"] = "View or manage Nous billing (/billing, /billing topup, /billing upgrade)",
+        ["/reload"] = "Reload skills or MCP servers (/reload skills|mcp)",
+        ["/platforms"] = "Inspect or manage connected messaging platforms",
+        ["/stop"] = "Stop the active turn and background processes",
         ["/pause"] = "Pause new work globally (emergency stop); '/pause off' resumes",
         ["/bg"] = "Run a prompt in a separate background session",
         ["/btw"] = "Ask a side question about this conversation without interrupting it",

@@ -217,6 +217,18 @@ nonisolated extension ModelPanelModel {
         let tags = ModelNames.modelDisplayParts(model.id.isEmpty ? model.name : model.id).tag.split(separator: " ").map(String.init)
         let window = tags.last { $0.range(of: #"^\d+(\.\d+)?[KM]$"#, options: .regularExpression) != nil }
             ?? listed?.contextWindow(provider: model.provider, model: model.id).flatMap { $0 > 0 ? SessionInfoRows.count($0) : nil }
+        let row = options?.row(matching: model.provider)
+        if let chip = PlanUsageMultiplier.chip(row, model: model.id) {
+            let parts = [window, chip.label].compactMap { $0 }.filter { !$0.isEmpty }
+            let spokenChip: String = switch chip {
+            case .free: "Free"
+            case .multiplier(let v):
+                PlanUsageMultiplier.tooltip(chip: chip, basisName: PlanUsageMultiplier.providerBasis(row)?.name)
+                    ?? "\(PlanUsageMultiplier.format(v)) usage multiplier"
+            }
+            let spoken = [window.map { "\($0) context" }, spokenChip].compactMap { $0 }.joined(separator: ", ")
+            return (parts.joined(separator: " · "), spoken)
+        }
         let price = ModelPricesModel.menuSubtitle(options, model: model.id, provider: model.provider, fallback: listed)
         let short = price.map(shortPrice)
         let parts = [window, short].compactMap { $0 }.filter { !$0.isEmpty }

@@ -20,16 +20,20 @@ nonisolated struct Toolset: Identifiable, Sendable, Hashable {
     var enabled: Bool
     var configured: Bool
     var tools: [String]
+    /// [v0.23.6] Platforms where a plugin toolset defaults to enabled (`PluginToolsetRow.default_platforms`).
+    var defaultPlatforms: [String]? = nil
     var id: String { name }
 
     /// `isDesktopToolsetVisible` (V:lib/desktop-toolsets.ts:11-24).
     static let hidden: Set<String> = ["discord", "discord_admin", "yuanbao", "context_engine", "moa"]
 
     static func read(_ row: JSONValue) -> Toolset? {
-        guard let name = RosterText.trimmed(row["name"]) else { return nil }
+        guard let name = RosterText.trimmed(row["name"]) ?? RosterText.trimmed(row["key"]) else { return nil }
+        let platforms = row["default_platforms"]?.array?.compactMap(\.string)
         return Toolset(name: name, label: stripLabel(RosterText.trimmed(row["label"]) ?? name), description: RosterText.text(row["description"]),
                        enabled: row["enabled"]?.bool ?? false, configured: row["configured"]?.bool ?? true,
-                       tools: (row["tools"]?.array ?? []).compactMap(\.string))
+                       tools: (row["tools"]?.array ?? []).compactMap(\.string),
+                       defaultPlatforms: platforms)
     }
 
     /// `stripToolsetLabel` (V:app/settings/helpers.ts:12-16): /^[\p{Emoji}\p{Extended_Pictographic}\s]+/u removed; if that

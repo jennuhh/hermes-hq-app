@@ -253,6 +253,8 @@ final class AppModel: AppServices {
         let owner = botStore?.bot(named: session.profile)
         guard let client, let account else { return UnavailableChat(title: session.title, profile: session.profile, head: owner?.head) }
         if let away = awayChats.first(where: { $0.storedSessionId == session.id }) {   // verify round 3
+            if let source = session.source { away.sessionSource = source }
+            away.openedAsRunningInbox = session.source == CronInboxAPI.sessionSource && session.isRunning
             sessionStore?.markOpened(session)
             return away
         }
@@ -261,6 +263,8 @@ final class AppModel: AppServices {
                                    title: session.title, head: owner?.head, cache: .shared, resolveSessionId: nil,
                                    lastActive: session.lastActive)
         chat.botName = owner?.name ?? sessionStore?.ownerName(for: session) ?? session.title
+        chat.sessionSource = session.source
+        chat.openedAsRunningInbox = session.source == CronInboxAPI.sessionSource && session.isRunning
         chat.modelName = botStore?.profile(named: session.profile)?.model
         if let cwd = session.cwd?.trimmingCharacters(in: .whitespacesAndNewlines), !cwd.isEmpty {
             chat.menus.cwd = cwd
@@ -1040,7 +1044,7 @@ final class AppModel: AppServices {
     /// message delta per phase so BotMoods and LiveSteps see every phase edge without waking MainActor on every token.
     nonisolated static func makeGatewayEventFilter() -> @Sendable (GatewayEvent) -> Bool {
         let nonDeltaTypes: Set<String> = [
-            LocalEvent.messageTooLarge, "notification.show", "terminal.close",
+            LocalEvent.messageTooLarge, "notification.show", "notification.clear", "terminal.close",
             "tool.start", "tool.generating", "tool.complete",
             "message.start", "reasoning.available", "message.complete", "error", "session.interrupt",
             "sessions.changed", "session.info",

@@ -199,6 +199,12 @@ public sealed partial class ChatComposer
         }
         var shown = recordInput ? "/" + name : null;
         var catalog = LatestCommands;
+        // [v0.23.6] Retired commands answer the backend's redirect notice and run nothing.
+        if (SlashCatalog.RetiredNotice("/" + name, catalog) is { } retiredNotice)
+        {
+            AppendSlashRow(shown, retiredNotice);
+            return;
+        }
         if (SlashCatalog.NativeUnsupported.Contains(name))
         {
             AppendSlashRow(shown, $"/{name} isn't available in {SlashResults.AppName} yet.");
@@ -280,7 +286,8 @@ public sealed partial class ChatComposer
         try
         {
             var line = command.TrimStart('/');
-            var res = await Slash("slash.exec", new JsonObject { ["command"] = line }, TimeSpan.FromSeconds(60));
+            var askOwner = "slash:" + Guid.NewGuid().ToString("N");
+            var res = await Slash("slash.exec", new JsonObject { ["command"] = line, ["ask_owner"] = askOwner }, TimeSpan.FromSeconds(60));
             if (SlashResults.Directive(res) is { } directive)
             {
                 await HandleDirective(directive, name, arg, output);

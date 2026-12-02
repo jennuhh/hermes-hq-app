@@ -33,6 +33,7 @@ internal static class ProviderAccountsPane
         }
 
         var api = new CredentialPoolApi(client.Session);
+        var oauthApi = new OAuthProvidersApi(client.Session);
         var ui = DispatcherQueue.GetForCurrentThread();
         var host = new ContentControl { IsTabStop = false, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         var loading = true;
@@ -40,11 +41,12 @@ internal static class ProviderAccountsPane
         string? loadError = null;
         string? actionError = null;
         IReadOnlyList<CredentialPoolProvider> pools = [];
+        IReadOnlyList<OAuthProviderRow> oauthRows = [];
         ModelOptions? catalog = null;
 
         async Task ReloadAsync()
         {
-            loading = pools.Count == 0;
+            loading = pools.Count == 0 && oauthRows.Count == 0;
             loadError = null;
             ui.TryEnqueue(Draw);
             try
@@ -52,15 +54,18 @@ internal static class ProviderAccountsPane
                 var poolTask = api.ListPoolsAsync();
                 var catalogTask = api.LoadUsageCatalogAsync();
                 var configTask = store.LoadAsync();
-                await Task.WhenAll(poolTask, catalogTask, configTask);
+                var oauthTask = LoadOAuthQuietlyAsync();
+                await Task.WhenAll(poolTask, catalogTask, configTask, oauthTask);
                 pools = poolTask.Result;
                 catalog = catalogTask.Result;
+                oauthRows = oauthTask.Result;
                 unsupported = false;
             }
             catch (GatewayException gx) when (gx.Code == "http" && gx.Status == 404)
             {
                 unsupported = true;
                 pools = [];
+                oauthRows = await LoadOAuthQuietlyAsync();
             }
             catch (Exception x) when (x is GatewayException or HttpRequestException or OperationCanceledException)
             {
@@ -70,6 +75,137 @@ internal static class ProviderAccountsPane
             finally
             {
                 loading = false;
+                ui.TryEnqueue(Draw);
+            }
+        }
+
+        async Task<IReadOnlyList<OAuthProviderRow>> LoadOAuthQuietlyAsync()
+        {
+            try { return await oauthApi.ListAsync(); }
+            catch (Exception) { return []; }
+        }
+
+        OAuthProviderRow? OAuthFor(string providerId)
+        {
+            var key = CredentialPoolSupport.PoolKey(providerId);
+            return oauthRows.FirstOrDefault(r =>
+                string.Equals(r.Id, providerId, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(CredentialPoolSupport.PoolKey(r.Id), key, StringComparison.OrdinalIgnoreCase));
+        }
+
+        async Task SignInPkceAsync(OAuthProviderRow account)
+        {
+            if (host.XamlRoot is not { } root) return;
+            OAuthStartSession started;
+            try { started = await oauthApi.StartAsync(account.Id); }
+            catch (Exception x)
+            {
+                actionError = SettingsErrorText.Save(x);
+                ui.TryEnqueue(Draw);
+                return;
+            }
+            if (started.AuthUrl is { } authUrl) _ = Windows.System.Launcher.LaunchUriAsync(new Uri(authUrl));
+
+            var cts = new CancellationTokenSource();
+            var completed = false;
+            var codeBox = new TextBox { Header = "Authorization Code or Callback URL", PlaceholderText = "Paste callback URL or code…" };
+            var statusLine = new TextBlock { Text = "Complete sign-in in your browser, or paste the callback URL / code below.", FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Kit.B("TextFillColorSecondaryBrush") };
+            var body = new StackPanel { Spacing = 10, MinWidth = 420 };
+            if (started.AuthUrl is { } openUrl)
+            {
+                var openBtn = new Button { Content = "Open Sign-In Page in Browser" };
+                openBtn.Click += (_, _) => _ = Windows.System.Launcher.LaunchUriAsync(new Uri(openUrl));
+                body.Children.Add(openBtn);
+            }
+            if (started.UserCode is { Length: > 0 } uc)
+                body.Children.Add(new TextBlock { Text = $"Verification code: {uc}", FontWeight = FontWeights.SemiBold });
+            body.Children.Add(codeBox);
+            body.Children.Add(statusLine);
+
+            var dialog = new ContentDialog
+            {
+                Title = $"{account.EffectiveSignInLabel} — {account.Name}",
+                Content = body,
+                PrimaryButtonText = "Complete Sign-In",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Primary,
+                IsPrimaryButtonEnabled = false,
+            };
+            codeBox.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = codeBox.Text.Trim().Length > 0;
+
+            _ = Task.Run(async () =>
+            {
+                while (!cts.IsCancellationRequested && !completed)
+                {
+                    try { await Task.Delay(TimeSpan.FromSeconds(2), cts.Token); } catch (OperationCanceledException) { break; }
+                    try
+                    {
+                        var poll = await oauthApi.PollAsync(account.Id, started.SessionId, cts.Token);
+                        if (poll.IsApproved)
+                        {
+                            completed = true;
+                            ui.TryEnqueue(() => dialog.Hide());
+                            break;
+                        }
+                        if (!poll.IsPending)
+                        {
+                            var msg = poll.Message ?? poll.Error ?? $"Sign-in did not complete ({poll.Status}).";
+                            ui.TryEnqueue(() => statusLine.Text = msg);
+                            break;
+                        }
+                    }
+                    catch (Exception) { }
+                }
+            });
+
+            var result = await SafeDialog.ShowAsync(root, dialog);
+            cts.Cancel();
+            if (completed)
+            {
+                await ReloadAsync();
+                return;
+            }
+            if (result == ContentDialogResult.Primary && codeBox.Text.Trim() is { Length: > 0 } pasted)
+            {
+                try
+                {
+                    var submit = await oauthApi.SubmitAsync(account.Id, started.SessionId, pasted);
+                    if (submit.IsApproved) { await ReloadAsync(); return; }
+                    actionError = submit.Message ?? submit.Error ?? $"Sign-in was not accepted ({submit.Status}).";
+                    ui.TryEnqueue(Draw);
+                    return;
+                }
+                catch (Exception x)
+                {
+                    actionError = SettingsErrorText.Save(x);
+                    ui.TryEnqueue(Draw);
+                    return;
+                }
+            }
+            _ = oauthApi.CancelAsync(started.SessionId);
+        }
+
+        async Task DisconnectOAuthAsync(OAuthProviderRow account, string mode, string title, string message, string action)
+        {
+            if (host.XamlRoot is not { } root) return;
+            var confirm = new ContentDialog
+            {
+                Title = title,
+                Content = message,
+                PrimaryButtonText = action,
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close,
+            };
+            if (await SafeDialog.ShowAsync(root, confirm) != ContentDialogResult.Primary) return;
+            try
+            {
+                actionError = null;
+                await oauthApi.DisconnectAsync(account.Id, mode: mode);
+                await ReloadAsync();
+            }
+            catch (Exception x)
+            {
+                actionError = SettingsErrorText.Save(x);
                 ui.TryEnqueue(Draw);
             }
         }
@@ -283,6 +419,48 @@ internal static class ProviderAccountsPane
             var addBtn = Kit.Push(addButtonText, () => _ = AddAccountAsync(providerId, title, views.Count));
             AutomationProperties.SetAutomationId(addBtn, $"provider-accounts.add.{providerId}");
             rows.Add(Kit.Row("\uE710", addTitle, null, addBtn, $"row:pool-add-{providerId}"));
+
+            if (OAuthFor(providerId) is { } oauth)
+            {
+                if (oauth.Inherited)
+                    rows.Add(Kit.Row("\uE946", "Inherited from Default Profile", oauth.Subtitle ?? $"Shared from the default profile on {HostWord.Phrase}"));
+                if (oauth.PlanNotice is { } notice)
+                    rows.Add(Kit.Row(null, notice));
+                if (oauth.IsSavedModelCompletion)
+                    rows.Add(Kit.Row("\uE946", "OAuth Sign-In Discontinued", $"OAuth sign-in for {oauth.Name} has been discontinued. Saved model configuration remains available via API key."));
+                if (oauth.IsPkce)
+                {
+                    var pkceBtn = Kit.Push(oauth.EffectiveSignInLabel, () => _ = SignInPkceAsync(oauth));
+                    AutomationProperties.SetAutomationId(pkceBtn, $"provider-accounts.pkce.{oauth.Id}");
+                    rows.Add(Kit.Row("\uE774", oauth.EffectiveSignInLabel, oauth.Subtitle, pkceBtn));
+                }
+                if (oauth.Connected && !oauth.CanSignOut && oauth.DisconnectHint is { } hint)
+                    rows.Add(Kit.Row(null, hint));
+                if (oauth.ConnectionsUrl is { } connUrl)
+                {
+                    var openConn = Kit.Push("Open", () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri(connUrl)));
+                    rows.Add(Kit.Row("\uE8A7", oauth.ConnectionsLabel ?? "Manage Connections", null, openConn));
+                }
+                foreach (var link in oauth.Links)
+                {
+                    var capturedUrl = link.Url;
+                    var openLink = Kit.Push("Open", () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri(capturedUrl)));
+                    rows.Add(Kit.Row("\uE71B", link.Label, null, openLink));
+                }
+                if (oauth.Connected && oauth.CanSignOut && oauth.SplitSignOut)
+                {
+                    var signOutBtn = Kit.Push(oauth.EffectiveSignOutLabel, () => _ = DisconnectOAuthAsync(
+                        oauth, "sign_out", $"{oauth.EffectiveSignOutLabel}?",
+                        oauth.SignOutConfirm ?? $"Sign out on {HostWord.Phrase} without revoking the provider grant.",
+                        oauth.EffectiveSignOutLabel));
+                    rows.Add(Kit.Row(null, oauth.EffectiveSignOutLabel, "Keep provider grant", signOutBtn));
+                    var disconnectBtn = Kit.Push(oauth.EffectiveDisconnectLabel, () => _ = DisconnectOAuthAsync(
+                        oauth, "disconnect", $"{oauth.EffectiveDisconnectLabel}?",
+                        oauth.DisconnectConfirm ?? $"Sign out and revoke the OAuth grant for {oauth.Name}.",
+                        oauth.EffectiveDisconnectLabel));
+                    rows.Add(Kit.Row(null, oauth.EffectiveDisconnectLabel, "Revoke provider grant", disconnectBtn));
+                }
+            }
 
             if (pooled)
             {

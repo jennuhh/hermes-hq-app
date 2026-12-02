@@ -314,9 +314,14 @@ import UIKit
         let sections = out.map { section in
             let fold = query.isEmpty && !section.provider.isEmpty
                 ? MacPickPanel.Fold(key: section.provider, count: section.models.count, folded: folded.contains(section.provider)) : nil
-            return MacPickPanel.Section(title: section.title, rows: fold?.folded == true ? [] : section.models.map { model in
+            let providerRow = section.provider.isEmpty ? nil : context.options?.row(matching: section.provider)
+            let basisLine = fold?.folded == true ? nil : PlanUsageMultiplier.basisLine(providerRow, models: section.models.map(\.id))
+            let sectionTitle = basisLine.map { "\(section.title)  ·  \($0)" } ?? section.title
+            return MacPickPanel.Section(title: sectionTitle, rows: fold?.folded == true ? [] : section.models.map { model in
                 byKey[model.key] = model
-                var detail = section.provider.isEmpty ? (model.providerName ?? model.provider) : ""
+                let chip = PlanUsageMultiplier.chip(context.options?.row(matching: model.provider), model: model.id)
+                let baseDetail = section.provider.isEmpty ? (model.providerName ?? model.provider) : ""
+                var detail = [baseDetail, chip?.label].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                 if model.key == switchingTo { detail = "Switching…" }   // [Mac model selector] until it lands
                 let checked = model.id == current.id && model.provider == current.provider
                 return MacPickPanel.Row(key: model.key, title: model.name, detail: detail, checked: checked,

@@ -72,7 +72,7 @@ final class UsageLimitsPageModel {
         let current = context.current()
         let price = ModelPricesModel.menuSubtitle(context.options, model: current.id, provider: current.provider,
                                                   fallback: ModelsDevCache.shared.stored())
-        return UsageLimitsModel.chatRows(chat?.shownUsage, price: price).map(UsageChatRow.init)
+        return UsageLimitsModel.chatRows(chat?.shownUsage, price: price, now: now).map(UsageChatRow.init)
     }
 
     func appear() {
@@ -111,7 +111,9 @@ final class UsageLimitsPageModel {
     private func readChat() async {
         guard let chat, chat.runtimeSessionId != nil else { return }
         if let answer = try? await chat.sessionCall("session.usage", timeout: .seconds(5), runtime: .required, params: { _ in [:] }) {
-            if let usage = SessionUsage.decode(answer["usage"] ?? answer) { chat.menus.usage = usage }
+            if let usage = SessionUsage.decodePayload(answer) {
+                chat.menus.usage = SessionUsage.merge(previous: chat.menus.usage, next: usage)
+            }
             credits = UsageLimitsModel.creditLines(answer)
         }
         // No context in the report yet (a chat not run in this gateway process): the gateway's estimate, marked "~".
@@ -214,13 +216,27 @@ final class UsageLimitsPageModel {
     /// While the page shows: "resets in" counts down, a window whose time comes shows refilled, and every few minutes
     /// the catalog is read again (the gateway keeps asking the providers), so a page left open stays true.
     func tick() async {
-        var minutes = 0
+        var lastReread = Date()
         while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(60))
+            let currentNow = Date()
+            var wait: TimeInterval = 60
+            if let warmUntil = chat?.shownUsage?.cacheWarmUntil,
+               PromptCacheClock.isLive(warmUntil: warmUntil, now: currentNow) == true {
+                let nextChange = PromptCacheClock.nextChangeDate(warmUntil: warmUntil, now: currentNow)
+                wait = min(wait, max(0.25, nextChange.timeIntervalSince(currentNow) + 0.05))
+            }
+            try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled else { return }
-            minutes += 1
-            if minutes % Self.rereadMinutes == 0, !context.offline, load != .loading { await readCatalog() }
-            else if let options = context.options { apply(options) }
+            let elapsed = Date().timeIntervalSince(lastReread)
+            if elapsed >= Double(Self.rereadMinutes * 60), !context.offline, load != .loading {
+                lastReread = Date()
+                await readCatalog()
+            } else if let options = context.options {
+                apply(options)
+            } else {
+                now = Date()
+                chatRows = shownChatRows()
+            }
         }
     }
 
@@ -230,6 +246,7 @@ final class UsageLimitsPageModel {
         let current = context.current()
         now = Date()
         blocks = UsageLimitsModel.blocks(options, currentProvider: current.provider, now: now)
+        chatRows = shownChatRows()
         applyBalances()
         showFreshness()
     }

@@ -1,3 +1,4 @@
+using Hermes.Core;
 using Hermes.Core.Gateways;
 using Hermes.Core.Groups;
 using Hermes.Core.Model;
@@ -618,6 +619,69 @@ public sealed partial class GroupRoomPage : Page
                 _moreMenu.Items.Add(item);
             }
         }
+        if (hub.Groups.Room(key)?.Hosted is { } hosted && online)
+        {
+            _moreMenu.Items.Add(new MenuFlyoutSeparator());
+            var controls = new MenuFlyoutItem { Text = "Hosted Room Controls…", Icon = new FontIcon { Glyph = "\uE713" } };
+            AutomationProperties.SetAutomationId(controls, "group.more.hosted-controls");
+            controls.Click += (_, _) => _ = ShowHostedControlsAsync(hub, hosted);
+            _moreMenu.Items.Add(controls);
+        }
+    }
+
+    /// [v0.23.2–v0.23.5] Hosted group controls (`groups.state` → `groups.approve` / `groups.continue`).
+    private async Task ShowHostedControlsAsync(ListsHub hub, HostedRoomRef hosted)
+    {
+        if (XamlRoot == null) return;
+        var api = new HostedRoomsApi(hub.Client.Rpc);
+        var body = new StackPanel { Spacing = 10, MinWidth = 420 };
+        try
+        {
+            var state = await hub.Client.Rpc.RequestAsync("groups.state",
+                new System.Text.Json.Nodes.JsonObject { ["profile"] = hosted.Owner, ["room_id"] = hosted.RoomId },
+                TimeSpan.FromSeconds(15));
+            var actions = (state.Obj("driver_status")?.Arr("pending_actions") ?? [])
+                .Select(HostedPendingAction.From)
+                .OfType<HostedPendingAction>()
+                .Where(a => a.IsApproval)
+                .ToList();
+            if (actions.Count == 0)
+            {
+                body.Children.Add(new TextBlock { Text = "No pending approvals for this hosted room.", FontSize = 13, Foreground = Brush("TextFillColorSecondaryBrush") });
+            }
+            else
+            {
+                foreach (var act in actions)
+                {
+                    var card = new StackPanel { Spacing = 4 };
+                    card.Children.Add(new TextBlock { Text = act.Command ?? act.Description ?? "Approval requested", FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+                    var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                    if (act.IsReviewableApproval)
+                    {
+                        var allow = new Button { Content = "Allow Once" };
+                        allow.Click += (_, _) => _ = api.ApproveAsync(hosted.Owner, hosted.RoomId, act, Hermes.Core.Questions.ApprovalChoice.Once);
+                        row.Children.Add(allow);
+                    }
+                    var deny = new Button { Content = "Deny" };
+                    deny.Click += (_, _) => _ = api.ApproveAsync(hosted.Owner, hosted.RoomId, act, Hermes.Core.Questions.ApprovalChoice.Deny);
+                    row.Children.Add(deny);
+                    card.Children.Add(row);
+                    body.Children.Add(card);
+                }
+            }
+            if (state.Obj("driver_status")?.Str("paused_discussion_event_id") is { Length: > 0 } eventId)
+            {
+                var cont = new Button { Content = "Continue Paused Discussion" };
+                cont.Click += (_, _) => _ = api.ContinueDiscussionAsync(hosted.Owner, hosted.RoomId, eventId);
+                body.Children.Add(cont);
+            }
+        }
+        catch (Exception x)
+        {
+            body.Children.Add(new TextBlock { Text = $"Couldn’t read hosted room state: {x.Message}", TextWrapping = TextWrapping.Wrap });
+        }
+        var dialog = new ContentDialog { Title = "Hosted Room Controls", Content = body, CloseButtonText = "Done" };
+        await SafeDialog.ShowAsync(XamlRoot, dialog);
     }
 
     /// ⋯ › Prompts: the saved prompts go into this room's field as in a bot's chat (`menus.presentPrompts`); nothing sends.

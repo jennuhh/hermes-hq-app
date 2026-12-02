@@ -417,7 +417,24 @@ public sealed class MessagingApi(IPagesGateway gw)
     public Task RevokeAsync(string platform, string userId, string? profile, CancellationToken ct = default) =>
         gw.RestAsync("POST", "/api/pairing/revoke", body: MessagingBodies.Revoke(platform, userId, profile), timeout: Thirty, ct: ct);
 
-    // Telegram: every call of one flow carries the same profile scope.
+    // Telegram & WhatsApp: every call of one flow carries the same profile scope.
+
+    /// [v0.23.6] WhatsApp onboarding start (`POST /api/messaging/whatsapp/onboarding/start`): passes optional
+    /// `web_version` and surfaces HTTP 400 validation `detail` via `PagesRest.Reason`.
+    public async Task<JsonNode> WhatsAppStartAsync(string? webVersion, string? profile, CancellationToken ct = default)
+    {
+        var body = new JsonObject();
+        if (webVersion?.Trim() is { Length: > 0 } v) body["web_version"] = v;
+        try
+        {
+            return await PagesRest.JsonAsync(gw, "POST", "/api/messaging/whatsapp/onboarding/start",
+                PagesRest.ProfileQuery(profile), body, TimeSpan.FromSeconds(45), ct) ?? new JsonObject();
+        }
+        catch (Exception e) when (e is not OperationCanceledException and not PagesMessageException)
+        {
+            throw new PagesMessageException(PagesRest.Reason(e));
+        }
+    }
 
     public async Task<TelegramSetupStart> TelegramStartAsync(string? botName, string? profile, CancellationToken ct = default)
     {

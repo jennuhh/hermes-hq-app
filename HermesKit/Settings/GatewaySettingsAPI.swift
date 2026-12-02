@@ -186,14 +186,53 @@ nonisolated struct GatewaySettingsAPI: Sendable {
     // MARK: Provider sign-ins
 
     func oauthProviders() async throws -> [OAuthProviderRow] {
-        try await json("GET", "/api/providers/oauth")["providers"]?.array?.compactMap(OAuthProviderRow.init) ?? []
+        try await json("GET", "/api/providers/oauth", query: profileQuery)["providers"]?.array?.compactMap(OAuthProviderRow.init) ?? []
     }
 
-    /// [provider-add] Signs the gateway out of a provider (`DELETE /api/providers/oauth/{id}`, the Hermes desktop app's
-    /// Disconnect): Hermes forgets the sign-in it keeps. Offered only on a row the gateway marks `disconnectable`.
-    func signOutOAuthProvider(_ id: String) async throws {
-        let answer = try await json("DELETE", "/api/providers/oauth/\(HistoryRequest.encodePathSegment(id))")
+    /// [v0.23.6] Initiate an OAuth browser/PKCE or device-code sign-in (`POST /api/providers/oauth/{id}/start`).
+    func startOAuthLogin(_ id: String) async throws -> OAuthStartSession {
+        let answer = try await json("POST", "/api/providers/oauth/\(HistoryRequest.encodePathSegment(id))/start",
+                                    query: profileQuery, body: .object([:]))
+        guard let session = OAuthStartSession(answer) else { throw SettingsSaveError.refused }
+        return session
+    }
+
+    /// [v0.23.6] Poll a pending OAuth session (`GET /api/providers/oauth/{id}/poll/{session_id}`).
+    func pollOAuthLogin(_ id: String, sessionId: String) async throws -> OAuthPollResult {
+        let answer = try await json(
+            "GET",
+            "/api/providers/oauth/\(HistoryRequest.encodePathSegment(id))/poll/\(HistoryRequest.encodePathSegment(sessionId))",
+            query: profileQuery
+        )
+        return OAuthPollResult(answer)
+    }
+
+    /// [v0.23.6] Submit a pasted PKCE authorization code or callback URL (`POST /api/providers/oauth/{id}/submit`).
+    func submitOAuthCode(_ id: String, sessionId: String, code: String) async throws -> OAuthPollResult {
+        let answer = try await json(
+            "POST",
+            "/api/providers/oauth/\(HistoryRequest.encodePathSegment(id))/submit",
+            query: profileQuery,
+            body: .object(["session_id": .string(sessionId), "code": .string(code)])
+        )
+        return OAuthPollResult(answer)
+    }
+
+    /// [v0.23.6] Cancel a pending OAuth session (`DELETE /api/providers/oauth/sessions/{session_id}`).
+    func cancelOAuthLogin(sessionId: String) async {
+        _ = try? await json("DELETE", "/api/providers/oauth/sessions/\(HistoryRequest.encodePathSegment(sessionId))", query: profileQuery)
+    }
+
+    /// [provider-add] [v0.23.6] Signs the gateway out of a provider (`DELETE /api/providers/oauth/{id}`), optionally
+    /// passing `mode` (`"sign_out"` keeps the grant; `"disconnect"` revokes it) and `sub` (specific account).
+    @discardableResult
+    func signOutOAuthProvider(_ id: String, mode: String? = nil, sub: String? = nil) async throws -> OAuthDisconnectResult {
+        var query = profileQuery
+        if let mode, !mode.isEmpty { query.append(URLQueryItem(name: "mode", value: mode)) }
+        if let sub, !sub.isEmpty { query.append(URLQueryItem(name: "sub", value: sub)) }
+        let answer = try await json("DELETE", "/api/providers/oauth/\(HistoryRequest.encodePathSegment(id))", query: query)
         if answer["ok"]?.bool == false { throw SettingsSaveError.refused }
+        return OAuthDisconnectResult(answer, fallbackProvider: id, fallbackMode: mode ?? "disconnect")
     }
 
     // MARK: Credential pools (`CredentialPool.swift`)
@@ -354,7 +393,88 @@ nonisolated struct AuxiliaryAssignment: Sendable, Hashable, Identifiable {
     static func title(_ task: String) -> String { titles[task] ?? ConfigText.pretty(task) }
 }
 
-/// A provider sign-in row of `/api/providers/oauth`.
+/// [v0.23.6] External link declared by a provider profile's `account_card.links`.
+nonisolated struct OAuthAccountLink: Sendable, Hashable, Identifiable {
+    var label: String
+    var url: String
+    var id: String { "\(label)|\(url)" }
+
+    init(label: String, url: String) {
+        self.label = label; self.url = url
+    }
+
+    init?(_ value: JSONValue) {
+        guard let label = RosterText.trimmed(value["label"]),
+              let url = RosterText.trimmed(value["url"]),
+              url.lowercased().hasPrefix("https://") || url.lowercased().hasPrefix("http://") else { return nil }
+        self.label = label
+        self.url = url
+    }
+}
+
+/// [v0.23.6] Response from `POST /api/providers/oauth/{id}/start`.
+nonisolated struct OAuthStartSession: Sendable, Hashable {
+    var sessionId: String
+    var flow: String
+    var authURL: String?
+    var userCode: String?
+    var expiresIn: Int?
+
+    init?(_ value: JSONValue) {
+        guard let sessionId = RosterText.trimmed(value["session_id"]) else { return nil }
+        self.sessionId = sessionId
+        self.flow = RosterText.trimmed(value["flow"]) ?? "pkce"
+        self.authURL = RosterText.trimmed(value["auth_url"])
+            ?? RosterText.trimmed(value["verification_uri_complete"])
+            ?? RosterText.trimmed(value["verification_uri"])
+        self.userCode = RosterText.trimmed(value["user_code"])
+        self.expiresIn = value["expires_in"]?.int
+    }
+}
+
+/// [v0.23.6] Response from `GET /api/providers/oauth/{id}/poll/{session_id}` or `POST .../submit`.
+nonisolated struct OAuthPollResult: Sendable, Hashable {
+    var status: String
+    var error: String?
+    var message: String?
+
+    var isApproved: Bool { status == "approved" || status == "ok" }
+    var isPending: Bool { status == "pending" }
+
+    init(_ value: JSONValue) {
+        if let s = RosterText.trimmed(value["status"])?.lowercased() {
+            status = s
+        } else if value["ok"]?.bool == true {
+            status = "approved"
+        } else {
+            status = "error"
+        }
+        error = RosterText.trimmed(value["error"])
+        message = RosterText.trimmed(value["message"]) ?? RosterText.trimmed(value["detail"])
+    }
+}
+
+/// [v0.23.6] Response from `DELETE /api/providers/oauth/{id}` (supports `mode=sign_out|disconnect`, `sub=...`).
+nonisolated struct OAuthDisconnectResult: Sendable, Hashable {
+    var provider: String
+    var mode: String
+    var revoked: Bool
+    var revokeError: String?
+    var connectionsURL: String?
+    var removedSubs: [String]
+
+    init(_ value: JSONValue, fallbackProvider: String, fallbackMode: String) {
+        provider = RosterText.trimmed(value["provider"]) ?? fallbackProvider
+        mode = RosterText.trimmed(value["mode"]) ?? fallbackMode
+        revoked = value["revoked"]?.bool ?? false
+        revokeError = RosterText.trimmed(value["revoke_error"])
+        connectionsURL = RosterText.trimmed(value["connections_url"])
+        removedSubs = (value["removed_subs"]?.array ?? []).compactMap(\.string)
+    }
+}
+
+/// A provider sign-in row of `/api/providers/oauth` (Hermes v0.23.6: PKCE, inherited status, disconnect hints,
+/// saved_model completion, and provider-driven account_card extras).
 nonisolated struct OAuthProviderRow: Sendable, Hashable, Identifiable {
     var id: String
     var name: String
@@ -363,6 +483,50 @@ nonisolated struct OAuthProviderRow: Sendable, Hashable, Identifiable {
     /// [provider-add] Hermes can sign it out itself (`disconnectable`; false for a sign-in another app owns, like Claude
     /// Code's, or one that is really an API key). An older Hermes without the field offers no Sign Out.
     var canSignOut: Bool
+    /// [v0.23.6] `"pkce"`, `"device_code"`, `"external"`, etc.
+    var flow: String = "external"
+    var cliCommand: String? = nil
+    var docsURL: String? = nil
+    var disconnectHint: String? = nil
+    var disconnectCommand: String? = nil
+    /// [v0.23.6] True when a named profile inherits this login from the default profile (`status.inherited`).
+    var inherited: Bool = false
+    /// [v0.23.6] `"saved_model"` when OAuth sign-in is discontinued (e.g. Qwen) and the saved model remains usable via key.
+    var completion: String? = nil
+    /// [v0.23.6] Provider-driven account_card presentation extras (`oauth_pkce.py`).
+    var splitSignOut: Bool = false
+    var subtitle: String? = nil
+    var planNotice: String? = nil
+    var connectionsLabel: String? = nil
+    var connectionsURL: String? = nil
+    var links: [OAuthAccountLink] = []
+    var signInLabel: String? = nil
+    var signOutLabel: String? = nil
+    var signOutConfirm: String? = nil
+    var disconnectLabel: String? = nil
+    var disconnectConfirm: String? = nil
+
+    var isPKCE: Bool { flow.lowercased() == "pkce" }
+    var isSavedModelCompletion: Bool { completion?.lowercased() == "saved_model" }
+    var effectiveSignInLabel: String { signInLabel ?? "Sign In" }
+    var effectiveSignOutLabel: String { signOutLabel ?? "Sign Out" }
+    var effectiveDisconnectLabel: String { disconnectLabel ?? "Disconnect" }
+
+    init(id: String, name: String, connected: Bool, detail: String? = nil, canSignOut: Bool = false,
+         flow: String = "external", cliCommand: String? = nil, docsURL: String? = nil,
+         disconnectHint: String? = nil, disconnectCommand: String? = nil, inherited: Bool = false,
+         completion: String? = nil, splitSignOut: Bool = false, subtitle: String? = nil,
+         planNotice: String? = nil, connectionsLabel: String? = nil, connectionsURL: String? = nil,
+         links: [OAuthAccountLink] = [], signInLabel: String? = nil, signOutLabel: String? = nil,
+         signOutConfirm: String? = nil, disconnectLabel: String? = nil, disconnectConfirm: String? = nil) {
+        self.id = id; self.name = name; self.connected = connected; self.detail = detail; self.canSignOut = canSignOut
+        self.flow = flow; self.cliCommand = cliCommand; self.docsURL = docsURL
+        self.disconnectHint = disconnectHint; self.disconnectCommand = disconnectCommand; self.inherited = inherited
+        self.completion = completion; self.splitSignOut = splitSignOut; self.subtitle = subtitle
+        self.planNotice = planNotice; self.connectionsLabel = connectionsLabel; self.connectionsURL = connectionsURL
+        self.links = links; self.signInLabel = signInLabel; self.signOutLabel = signOutLabel
+        self.signOutConfirm = signOutConfirm; self.disconnectLabel = disconnectLabel; self.disconnectConfirm = disconnectConfirm
+    }
 
     init?(_ value: JSONValue) {
         guard let id = value["id"]?.string ?? value["provider"]?.string else { return nil }
@@ -372,6 +536,26 @@ nonisolated struct OAuthProviderRow: Sendable, Hashable, Identifiable {
         connected = value["logged_in"]?.bool ?? value["connected"]?.bool ?? status?["logged_in"]?.bool ?? false
         detail = RosterText.trimmed(value["account"]) ?? RosterText.trimmed(status?["account_tier"]) ?? RosterText.trimmed(value["description"])
         canSignOut = connected && value["disconnectable"]?.bool == true
+        flow = RosterText.trimmed(value["flow"]) ?? "external"
+        cliCommand = RosterText.trimmed(value["cli_command"])
+        docsURL = RosterText.trimmed(value["docs_url"])
+        disconnectHint = RosterText.trimmed(value["disconnect_hint"])
+        disconnectCommand = RosterText.trimmed(value["disconnect_command"])
+        inherited = status?["inherited"]?.bool ?? value["inherited"]?.bool ?? false
+        completion = RosterText.trimmed(value["completion"])
+        splitSignOut = value["split_sign_out"]?.bool == true
+        subtitle = RosterText.trimmed(value["subtitle"])
+        planNotice = RosterText.trimmed(value["plan_notice"])
+        connectionsLabel = RosterText.trimmed(value["connections_label"])
+        connectionsURL = RosterText.trimmed(value["connections_url"]).flatMap {
+            $0.lowercased().hasPrefix("https://") || $0.lowercased().hasPrefix("http://") ? $0 : nil
+        }
+        links = (value["links"]?.array ?? []).compactMap(OAuthAccountLink.init)
+        signInLabel = RosterText.trimmed(value["sign_in_label"])
+        signOutLabel = RosterText.trimmed(value["sign_out_label"])
+        signOutConfirm = RosterText.trimmed(value["sign_out_confirm"])
+        disconnectLabel = RosterText.trimmed(value["disconnect_label"])
+        disconnectConfirm = RosterText.trimmed(value["disconnect_confirm"])
     }
 }
 

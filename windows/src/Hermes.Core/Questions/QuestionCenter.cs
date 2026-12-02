@@ -56,6 +56,9 @@ public sealed class QuestionCenter : IDisposable
         public int? UnconfirmedSince;
         /// A session authority's shared question (clarify.request), answered with clarify.respond.
         public SharedPrompt? Prompt;
+
+        /// [v0.23.6] Non-null when a clarify request belongs to a mid-turn plugin `slash.exec` (`owner`), not the active turn.
+        public string? ClarifyOwner => Kind == PromptKind.Clarify && Params.Str("owner")?.Trim() is { Length: > 0 } o ? o : null;
     }
 
     private sealed record Runtime(string Profile, string? StoredId);
@@ -213,6 +216,7 @@ public sealed class QuestionCenter : IDisposable
         var set = sessions.ToHashSet();
         var approvals = new List<ApprovalPrompt>();
         var values = new List<ValuePrompt>();
+        var clarifies = new List<ClarifyPrompt>();
         ClarifyPrompt? clarify = null;
         foreach (var e in _entries.Where(e => set.Contains(e.SessionId)))
         {
@@ -220,8 +224,11 @@ public sealed class QuestionCenter : IDisposable
             {
                 case PromptKind.Approval: approvals.Add(ApprovalFrom(e)); break;
                 case PromptKind.Clarify:
-                    clarify ??= new ClarifyPrompt(e.Id, ClarifyText.Normalize(e.Params.Get("questions")),
-                        ClarifyText.LockedAnswers(e.Params.Get("answers")), e.State == EntryState.Answering);
+                    var prompt = new ClarifyPrompt(e.Id, ClarifyText.Normalize(e.Params.Get("questions")),
+                        ClarifyText.LockedAnswers(e.Params.Get("answers")), e.State == EntryState.Answering, e.ClarifyOwner);
+                    clarifies.Add(prompt);
+                    if (prompt.IsPluginOwned) clarify = prompt;
+                    else clarify ??= prompt;
                     break;
                 default: values.Add(new ValuePrompt(e.Id, e.Kind, e.Params, e.State != EntryState.Open)); break;
             }
@@ -238,7 +245,7 @@ public sealed class QuestionCenter : IDisposable
         return new ChatPrompts
         {
             Approvals = approvals, ApprovalStackTotal = Math.Max(total, approvals.Count), Clarify = clarify,
-            SentClarify = sent, ClarifyUndelivered = undelivered, Values = values,
+            Clarifies = clarifies, SentClarify = sent, ClarifyUndelivered = undelivered, Values = values,
         };
     }
 
@@ -397,9 +404,11 @@ public sealed class QuestionCenter : IDisposable
             SendError(r.Id, -32601, $"no handler for server request: {r.Method}");
             return;
         }
-        if (!_entries.Any(e => e.Id == r.Id) && LinksFor(session).Any(l => l.TurnInterrupted))
+        var clarifyOwner = kind == PromptKind.Clarify && parameters.Str("owner")?.Trim() is { Length: > 0 } o ? o : null;
+        if (!_entries.Any(e => e.Id == r.Id) && clarifyOwner == null && LinksFor(session).Any(l => l.TurnInterrupted))
         {
             // The user already stopped this turn: refuse rather than park a card for a dead turn (§2.3).
+            // [v0.23.6] Plugin clarifies (`owner != null`) belong to their slash command, not the stopped turn.
             if (kind == PromptKind.Clarify) SendResult(r.Id, new JsonObject());
             else SendError(r.Id, -32603, "session interrupted");
             return;
@@ -461,7 +470,7 @@ public sealed class QuestionCenter : IDisposable
                 _stackSize[session] = _stackSize.GetValueOrDefault(session) + 1;
                 BumpApprovals(session);
             }
-            if (kind == PromptKind.Clarify)
+            if (kind == PromptKind.Clarify && clarifyOwner == null)
             {
                 _undelivered.Remove(session);
                 CancelClarifyWatch(session);
@@ -762,19 +771,19 @@ public sealed class QuestionCenter : IDisposable
     /// A clarify tool started: if no question reaches us within 4 s, probe; still none → "didn't reach the app".
     private void WatchClarify(string session)
     {
-        if (_entries.Any(e => e.SessionId == session && e.Kind == PromptKind.Clarify)) return;
+        if (_entries.Any(e => e.SessionId == session && e.Kind == PromptKind.Clarify && e.ClarifyOwner == null)) return;
         CancelClarifyWatch(session);
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_life.Token);
         _clarifyWatch[session] = cts;
         _ = After(_timing.UndeliveredAfter, cts.Token, async () =>
         {
             lock (_gate)
-                if (_entries.Any(e => e.SessionId == session && e.Kind == PromptKind.Clarify)) return;
+                if (_entries.Any(e => e.SessionId == session && e.Kind == PromptKind.Clarify && e.ClarifyOwner == null)) return;
             await ProbeAsync(session);
             lock (_gate)
             {
                 if (cts.IsCancellationRequested || !_clarifyWatch.ContainsKey(session)
-                    || _entries.Any(e => e.SessionId == session && e.Kind == PromptKind.Clarify)) return;
+                    || _entries.Any(e => e.SessionId == session && e.Kind == PromptKind.Clarify && e.ClarifyOwner == null)) return;
                 _clarifyWatch.Remove(session);
                 _undelivered.Add(session);
                 Changed(session);
@@ -1288,7 +1297,9 @@ public sealed class QuestionCenter : IDisposable
             if (!_recentlyAnswered.Any(a => a.Id == entry.Id)) NoteAnswered(entry.Id);
             _entries.RemoveAll(e => e.Id == entry.Id);
             _drafts.Remove(entry.Id);
-            _sent[entry.SessionId] = new SentClarify(entry.Id, rows);
+            // [v0.23.6] Plugin command clarifies (`owner != null`) must not clobber the active turn's clarify sent-note.
+            if (entry.ClarifyOwner == null)
+                _sent[entry.SessionId] = new SentClarify(entry.Id, rows);
             Changed(entry.SessionId);
         }
         Flush();
@@ -1307,8 +1318,20 @@ public sealed class QuestionCenter : IDisposable
         }
         Flush();
         try { await RespondOnceAsync(requestId, new JsonObject { ["value"] = value }, Offline, ValueFailed(entry.Kind)); }
-        catch (PromptAnswerException)
+        catch (PromptAnswerException ex)
         {
+            // [v0.23.6] Non-empty answers stay open with an offline error when transport send fails;
+            // Cancel/Decline (`value == ""`) dismisses locally while offline so the user isn't trapped behind a dead card.
+            if (value.Length == 0 && ex.Offline)
+            {
+                lock (_gate)
+                {
+                    _entries.RemoveAll(e => e.Id == requestId);
+                    Changed(entry.SessionId);
+                }
+                Flush();
+                return;
+            }
             lock (_gate)
             {
                 if (_entries.FirstOrDefault(e => e.Id == requestId) is { } back)

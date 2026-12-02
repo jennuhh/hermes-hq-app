@@ -111,13 +111,18 @@ nonisolated struct ClarifyQuestion: Equatable, Sendable, Hashable {
     var multiSelect: Bool
 }
 
-/// The open clarify request of a session (one at a time).
+/// An open clarify request of a session (turn-owned when `owner == nil`, or a mid-turn plugin command's `ctx.ask_choice`
+/// when `owner != nil`, matching Hermes v0.23.6 `ClarifyRequestParams.owner`).
 nonisolated struct ClarifyPrompt: Equatable, Sendable {
     var id: String                 // srq id = the request id `clarify.lock` names
     var questions: [ClarifyQuestion]
     /// Answers the gateway already holds (a reconnect replay's `answers`): qid → answer (nil = skipped).
     var lockedAnswers: [String: String?] = [:]
     var sending = false
+    /// [v0.23.6] Non-nil when owned by a mid-turn plugin `slash.exec` (`ask_owner`) rather than the active turn.
+    var owner: String? = nil
+
+    var isPluginOwned: Bool { !(owner?.isEmpty ?? true) }
 }
 
 /// One question's picks and typed text (web `Stage`).
@@ -163,7 +168,10 @@ nonisolated struct ChatPrompts: Equatable, Sendable {
     var approvals: [ApprovalPrompt] = []
     /// How many approvals this stack has held since it was last empty ("1 / 2").
     var approvalStackTotal = 0
+    /// The frontmost clarify prompt shown in the dock (prefers an active plugin command's clarify over the turn's clarify).
     var clarify: ClarifyPrompt?
+    /// [v0.23.6] All open clarify prompts for this session (turn-owned + any concurrent mid-turn plugin clarifies).
+    var clarifies: [ClarifyPrompt] = []
     /// What the dock last sent for this session, until the clarify tool's settled card arrives.
     var sentClarify: SentClarify?
     /// A clarify tool runs but its question never reached the phone (§3.5).
@@ -171,7 +179,9 @@ nonisolated struct ChatPrompts: Equatable, Sendable {
     /// The question of the running clarify (for the "asked" note while undelivered: none).
     var values: [ValuePrompt] = []
 
-    var isEmpty: Bool { approvals.isEmpty && clarify == nil && sentClarify == nil && !clarifyUndelivered && values.isEmpty }
+    var turnClarify: ClarifyPrompt? { clarifies.first(where: { !$0.isPluginOwned }) }
+    var pluginClarifies: [ClarifyPrompt] { clarifies.filter(\.isPluginOwned) }
+    var isEmpty: Bool { approvals.isEmpty && clarify == nil && clarifies.isEmpty && sentClarify == nil && !clarifyUndelivered && values.isEmpty }
 
     /// The header and Bots-row words (§3.6, Q11): any approval or value prompt → approval; a clarify → reply. A late
     /// login doesn't count: nothing waits for it any more.

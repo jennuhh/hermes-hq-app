@@ -91,7 +91,7 @@ nonisolated enum EnvKeys {
     ]
 
     static let toolKeyLabels: [String: String] = [
-        "BRV_API_KEY": "ByteRover", "VOICE_TOOLS_OPENAI_KEY": "OpenAI for Voice", "HERMES_LANGFUSE_PUBLIC_KEY": "Langfuse Public Key",
+        "VOICE_TOOLS_OPENAI_KEY": "OpenAI for Voice", "HERMES_LANGFUSE_PUBLIC_KEY": "Langfuse Public Key",
         "HERMES_LANGFUSE_SECRET_KEY": "Langfuse Secret Key", "HERMES_SIMPLEX_TEXT_BATCH_DELAY": "SimpleX: Message Batch Delay",
         "TOOL_GATEWAY_SCHEME": "Tool Gateway Protocol", "TOOL_GATEWAY_USER_TOKEN": "Tool Gateway User Token",
         "AGENT_BROWSER_ENGINE": "Browser Engine", "GATEWAY_PROXY_KEY": "Gateway Proxy Key",
@@ -105,7 +105,7 @@ nonisolated enum EnvKeys {
     ]
 
     private static let brandWords: [String: String] = [
-        "openviking": "OpenViking", "retaindb": "RetainDB", "searxng": "SearXNG", "langfuse": "Langfuse", "simplex": "SimpleX",
+        "openviking": "OpenViking", "searxng": "SearXNG", "langfuse": "Langfuse", "simplex": "SimpleX",
         "url": "URL", "api": "API", "id": "ID",
         // Mac UX stress test #59: provider key titles read as the provider ("OPENROUTER_API_KEY" → "OpenRouter API Key").
         "openrouter": "OpenRouter", "openai": "OpenAI", "xai": "xAI", "deepseek": "DeepSeek", "dashscope": "DashScope",
@@ -113,7 +113,7 @@ nonisolated enum EnvKeys {
         "elevenlabs": "ElevenLabs", "github": "GitHub", "cn": "China", "fal": "FAL", "llm": "LLM", "tts": "TTS", "stt": "STT",
     ]
 
-    /// A messaging or tool key's name as words ("IRC: Allow All Users", "ByteRover"); nil for anything else.
+    /// A messaging or tool key's name as words ("IRC: Allow All Users", "OpenAI for Voice"); nil for anything else.
     static func keyLabel(_ key: String) -> String? {
         if let label = toolKeyLabels[key] { return label }
         // Longest platform first so GOOGLE_CHAT wins over a shorter match.
@@ -127,7 +127,7 @@ nonisolated enum EnvKeys {
     private static func brandedLabel(_ key: String) -> String? {
         let own = key.hasPrefix("HERMES_") && !(key.hasSuffix("_API_KEY") || key.hasSuffix("_TOKEN") || key.hasSuffix("_KEY"))
         let words = key.lowercased().split(separator: "_").map(String.init)
-        let branded = words.contains { ["openviking", "retaindb", "searxng", "langfuse", "simplex"].contains($0) }
+        let branded = words.contains { ["openviking", "searxng", "langfuse", "simplex"].contains($0) }
         guard own || branded else { return nil }
         var name = key
         if name.hasPrefix("HERMES_") { name.removeFirst("HERMES_".count) }

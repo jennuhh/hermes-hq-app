@@ -34,7 +34,22 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// [composer-drawers] The text or the caret moved: the slash / @ drawer follows (docs/spec/3x-composer.md §9, §10).
     var onDrawerInput: (() -> Void)?
 
-    var placeholder: String = "Message" { didSet { placeholderLabel.text = placeholder; setNeedsLayout() } }
+    var placeholder: String = "Message" { didSet { if viewOnlyReason == nil { placeholderLabel.text = placeholder }; setNeedsLayout() } }
+    /// [v0.23.6] View-only lock for still-running Cron Inbox items; clears automatically once finished so replies work in place.
+    var viewOnlyReason: String? {
+        didSet {
+            guard viewOnlyReason != oldValue else { return }
+            let locked = viewOnlyReason != nil
+            textView.isEditable = !locked
+            textView.isSelectable = !locked
+            textView.alpha = locked ? 0.55 : 1
+            if locked { textView.resignFirstResponder() }
+            placeholderLabel.text = viewOnlyReason ?? placeholder
+            placeholderLabel.isHidden = !textView.text.isEmpty && !locked
+            updatePrimary(animated: false)
+            setNeedsLayout()
+        }
+    }
 
     /// [a11y] What the field shows for `placeholder` in `width`: the whole line when it fits at its full size, else
     /// plain "Message" for a "Message <name>" that would be cut ("Message Her…" at the largest sizes).
@@ -1313,10 +1328,14 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let busy = dictating && dictationBusy   // [talk]
         // [talk] The order of docs/spec/3x-talk.md §5.1, as one pure choice (`ComposerPrimaryTests`).
         let memoSend: Bool? = { if case .send(let enabled) = memoPrimary { return enabled } else { return nil } }()
-        next = Self.choosePrimary(memoSend: memoSend, enabled: isEnabled, preparing: attachmentsPreparing, hasText: hasText,
-                                  attachments: attachmentCount, memoChip: memoChip != nil, dictating: dictating, running: isRunning,
-                                  talkAvailable: talkAvailable, editingQueued: editingQueued,
-                                  allowsDeferredSend: allowsDeferredSend)
+        if viewOnlyReason != nil {
+            next = .disabled
+        } else {
+            next = Self.choosePrimary(memoSend: memoSend, enabled: isEnabled, preparing: attachmentsPreparing, hasText: hasText,
+                                      attachments: attachmentCount, memoChip: memoChip != nil, dictating: dictating, running: isRunning,
+                                      talkAvailable: talkAvailable, editingQueued: editingQueued,
+                                      allowsDeferredSend: allowsDeferredSend)
+        }
         // [Mac AAA 2026-11-16] Reconnecting… with nothing typed there is nothing to send: the circle stays Talk, dimmed,
         // as it will be once the chat is back (it turned into a dim send arrow). Still `.disabled` underneath: nothing
         // starts from it, and the Talk tip and its listeners see no Talk.

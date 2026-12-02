@@ -306,11 +306,35 @@ final class ProvidersModel {
                 Task { await self?.remove(row, keys: keys, signOut: signOut, done: done) }
             }
         case .signOut:
-            TextPrompt.confirm(title: "Sign Out of \(name)?",
-                               message: "Hermes on \(HostWord.phrase) forgets this sign-in. Bots that use \(name) stop working until you sign in again there.",
-                               action: "Sign Out", from: router.presenter) { [weak self] in
+            let account = row.account
+            let label = account?.effectiveSignOutLabel ?? "Sign Out"
+            let message = account?.signOutConfirm
+                ?? "Hermes on \(HostWord.phrase) forgets this sign-in. Bots that use \(name) stop working until you sign in again there."
+            TextPrompt.confirm(title: "\(label) of \(name)?",
+                               message: message,
+                               action: label, from: router.presenter) { [weak self] in
                 Task { await self?.remove(row, keys: [], signOut: true, done: done) }
             }
+        }
+    }
+
+    /// [v0.23.6] Sign out (`mode=sign_out`, keeps grant) or disconnect (`mode=disconnect`, revokes grant) an OAuth account.
+    func disconnectOAuthAccount(_ account: OAuthProviderRow, mode: String, sub: String? = nil) async -> String? {
+        guard let api else { return "Connect to your gateway first." }
+        removing = account.id
+        failure = nil
+        defer { removing = nil }
+        do {
+            _ = try await api.signOutOAuthProvider(account.id, mode: mode, sub: sub)
+            Haptics.play(.success)
+            await loadAccounts()
+            await refreshPoolsAndCatalog()
+            return nil
+        } catch {
+            let text = SettingsErrorText.save(error)
+            failure = text
+            Haptics.play(.error)
+            return text
         }
     }
 

@@ -35,7 +35,10 @@ TS_EVENT_INTERFACE_RE = re.compile(
 )
 TS_EVENT_KEY_RE = re.compile(r"'([^']+)'\s*:")
 STRING_LITERAL_RE = re.compile(r'"([a-zA-Z0-9_./:{}-]+)"')
-LAST_AUDITED_RE = re.compile(r"Last audited upstream tag:\s*`(v\d+\.\d+\.\d+)`")
+LAST_AUDITED_RE = re.compile(
+    r"(?:Baseline|Last audited upstream tag):\s*`(v\d+\.\d+\.\d+)`",
+    re.IGNORECASE,
+)
 
 CLIENT_FACING_PATHS = [
     "apps/desktop/src/",
@@ -63,9 +66,13 @@ class AuditReport:
     total_rpc_methods: int
     total_ws_events: int
     total_rest_routes: int
+    total_server_requests: int = 0
+    total_schemas: int = 0
     new_rpc_methods: list[dict[str, object]] = field(default_factory=list)
+    new_server_requests: list[dict[str, object]] = field(default_factory=list)
     new_ws_events: list[dict[str, object]] = field(default_factory=list)
     new_rest_routes: list[dict[str, object]] = field(default_factory=list)
+    changed_schemas: list[dict[str, object]] = field(default_factory=list)
     missing_rpc_methods: list[dict[str, str]] = field(default_factory=list)
     missing_ws_events: list[str] = field(default_factory=list)
     missing_rest_routes: list[dict[str, str]] = field(default_factory=list)
@@ -146,15 +153,84 @@ def ensure_upstream_cache(cache_dir: Path, upstream_url: str = UPSTREAM_URL) -> 
     return cache_dir
 
 
-def extract_openrpc_methods(spec_text: str) -> dict[str, str]:
-    spec = json.loads(spec_text)
+def _extract_named_items(items: object) -> dict[str, str]:
     out: dict[str, str] = {}
-    for item in spec.get("methods", []):
-        name = item.get("name")
-        if isinstance(name, str) and name:
-            summary = item.get("summary") or item.get("description") or ""
+    if isinstance(items, list):
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("name")
+            if isinstance(name, str) and name:
+                summary = item.get("summary") or item.get("description") or ""
+                out[name] = str(summary).splitlines()[0].strip() if summary else ""
+    elif isinstance(items, dict):
+        for name, item in items.items():
+            if not isinstance(name, str) or not name:
+                continue
+            summary = ""
+            if isinstance(item, dict):
+                summary = item.get("summary") or item.get("description") or ""
             out[name] = str(summary).splitlines()[0].strip() if summary else ""
     return out
+
+
+def extract_openrpc_methods(spec_text: str) -> dict[str, str]:
+    spec = json.loads(spec_text)
+    out = _extract_named_items(spec.get("methods", []))
+    for name, summary in _extract_named_items(spec.get("x-canonical-methods", [])).items():
+        out.setdefault(name, summary)
+    return out
+
+
+def extract_openrpc_server_requests(spec_text: str) -> dict[str, str]:
+    spec = json.loads(spec_text)
+    return _extract_named_items(spec.get("x-server-requests", []))
+
+
+def extract_openrpc_notifications(spec_text: str) -> dict[str, str]:
+    spec = json.loads(spec_text)
+    return _extract_named_items(spec.get("x-notifications", []))
+
+
+def extract_openrpc_schemas(spec_text: str) -> dict[str, dict[str, object]]:
+    spec = json.loads(spec_text)
+    schemas = spec.get("components", {}).get("schemas", {})
+    if not isinstance(schemas, dict):
+        return {}
+    return {k: v for k, v in schemas.items() if isinstance(k, str) and isinstance(v, dict)}
+
+
+def diff_openrpc_schemas(
+    from_schemas: dict[str, dict[str, object]],
+    to_schemas: dict[str, dict[str, object]],
+) -> list[dict[str, object]]:
+    changes: list[dict[str, object]] = []
+    for name in sorted(set(from_schemas) | set(to_schemas)):
+        before = from_schemas.get(name)
+        after = to_schemas.get(name)
+        if before is None and after is not None:
+            props = sorted(after.get("properties", {}).keys()) if isinstance(after.get("properties"), dict) else []
+            changes.append({"name": name, "kind": "added", "added_props": props, "removed_props": []})
+        elif before is not None and after is None:
+            changes.append({"name": name, "kind": "removed", "added_props": [], "removed_props": []})
+        elif before != after and before is not None and after is not None:
+            b_props = set(before.get("properties", {}).keys()) if isinstance(before.get("properties"), dict) else set()
+            a_props = set(after.get("properties", {}).keys()) if isinstance(after.get("properties"), dict) else set()
+            added = sorted(a_props - b_props)
+            removed = sorted(b_props - a_props)
+            changed_types = sorted(
+                k for k in (b_props & a_props)
+                if before.get("properties", {}).get(k) != after.get("properties", {}).get(k)
+            )
+            if added or removed or changed_types:
+                changes.append({
+                    "name": name,
+                    "kind": "modified",
+                    "added_props": added,
+                    "removed_props": removed,
+                    "changed_props": changed_types,
+                })
+    return changes
 
 
 def extract_ws_events(generated_ts: str) -> list[str]:
@@ -234,11 +310,17 @@ def route_is_covered(route: Route, api_fragments: set[str]) -> bool:
     return False
 
 
-def load_upstream_surface(upstream_repo: Path, tag: str) -> tuple[dict[str, str], list[str], list[Route]]:
+def load_upstream_surface(
+    upstream_repo: Path,
+    tag: str,
+) -> tuple[dict[str, str], dict[str, str], list[str], list[Route], dict[str, dict[str, object]]]:
     spec_text = run_git(upstream_repo, ["show", f"{tag}:apps/shared/src/gateway-contract.openrpc.json"])
     gen_ts = run_git(upstream_repo, ["show", f"{tag}:apps/shared/src/gateway-contract.generated.ts"])
     methods = extract_openrpc_methods(spec_text)
-    events = extract_ws_events(gen_ts)
+    server_requests = extract_openrpc_server_requests(spec_text)
+    notifications = extract_openrpc_notifications(spec_text)
+    schemas = extract_openrpc_schemas(spec_text)
+    events = sorted(set(extract_ws_events(gen_ts)) | set(notifications.keys()))
 
     files = run_git(
         upstream_repo,
@@ -256,12 +338,12 @@ def load_upstream_surface(upstream_repo: Path, tag: str) -> tuple[dict[str, str]
                 seen.add(key)
                 routes.append(route)
     routes.sort(key=lambda r: (r.path, r.method))
-    return methods, events, routes
+    return methods, server_requests, events, routes, schemas
 
 
 def run_audit(hq_root: Path, upstream_repo: Path, from_tag: str, to_tag: str) -> AuditReport:
-    from_methods, from_events, from_routes = load_upstream_surface(upstream_repo, from_tag)
-    to_methods, to_events, to_routes = load_upstream_surface(upstream_repo, to_tag)
+    from_methods, from_srv_reqs, from_events, from_routes, from_schemas = load_upstream_surface(upstream_repo, from_tag)
+    to_methods, to_srv_reqs, to_events, to_routes, to_schemas = load_upstream_surface(upstream_repo, to_tag)
 
     swift_lits, swift_api = collect_hq_literals(hq_root, ("HermesKit", "App"))
     win_lits, win_api = collect_hq_literals(hq_root, ("windows/src",))
@@ -276,6 +358,15 @@ def run_audit(hq_root: Path, upstream_repo: Path, from_tag: str, to_tag: str) ->
         new_rpc.append({
             "name": name,
             "summary": to_methods[name],
+            "swift": name in swift_lits,
+            "windows": name in win_lits,
+        })
+
+    new_srv_reqs = []
+    for name in sorted(set(to_srv_reqs) - set(from_srv_reqs)):
+        new_srv_reqs.append({
+            "name": name,
+            "summary": to_srv_reqs[name],
             "swift": name in swift_lits,
             "windows": name in win_lits,
         })
@@ -298,6 +389,8 @@ def run_audit(hq_root: Path, upstream_repo: Path, from_tag: str, to_tag: str) ->
                 "swift": route_is_covered(route, swift_api),
                 "windows": route_is_covered(route, win_api),
             })
+
+    changed_schemas = diff_openrpc_schemas(from_schemas, to_schemas)
 
     missing_rpc = [
         {"name": name, "summary": to_methods[name]}
@@ -323,9 +416,13 @@ def run_audit(hq_root: Path, upstream_repo: Path, from_tag: str, to_tag: str) ->
         total_rpc_methods=len(to_methods),
         total_ws_events=len(to_events),
         total_rest_routes=len(to_routes),
+        total_server_requests=len(to_srv_reqs),
+        total_schemas=len(to_schemas),
         new_rpc_methods=new_rpc,
+        new_server_requests=new_srv_reqs,
         new_ws_events=new_events,
         new_rest_routes=new_routes,
+        changed_schemas=changed_schemas,
         missing_rpc_methods=missing_rpc,
         missing_ws_events=missing_events,
         missing_rest_routes=missing_routes,
@@ -338,8 +435,10 @@ def format_markdown(report: AuditReport) -> str:
         f"# Hermes Agent Upstream Audit: `{report.from_tag}` → `{report.to_tag}`",
         "",
         f"- OpenRPC methods at `{report.to_tag}`: **{report.total_rpc_methods}** ({len(report.missing_rpc_methods)} unmatched in HQ)",
-        f"- WebSocket events at `{report.to_tag}`: **{report.total_ws_events}** ({len(report.missing_ws_events)} unmatched in HQ)",
+        f"- Server requests at `{report.to_tag}`: **{report.total_server_requests}**",
+        f"- WebSocket events/notifications at `{report.to_tag}`: **{report.total_ws_events}** ({len(report.missing_ws_events)} unmatched in HQ)",
         f"- REST routes at `{report.to_tag}`: **{report.total_rest_routes}** ({len(report.missing_rest_routes)} unmatched in HQ)",
+        f"- OpenRPC schemas at `{report.to_tag}`: **{report.total_schemas}** ({len(report.changed_schemas)} added/modified/removed)",
         f"- Client-facing commits in window: **{len(report.client_commits)}**",
         "",
         "## Delta in This Release Window",
@@ -348,6 +447,14 @@ def format_markdown(report: AuditReport) -> str:
     ]
     if report.new_rpc_methods:
         for item in report.new_rpc_methods:
+            cov = f"Swift={'yes' if item['swift'] else 'no'}, Windows={'yes' if item['windows'] else 'no'}"
+            lines.append(f"- `{item['name']}` ({cov}) — {item['summary']}")
+    else:
+        lines.append("- None")
+
+    lines += ["", f"### New Server Requests ({len(report.new_server_requests)})"]
+    if report.new_server_requests:
+        for item in report.new_server_requests:
             cov = f"Swift={'yes' if item['swift'] else 'no'}, Windows={'yes' if item['windows'] else 'no'}"
             lines.append(f"- `{item['name']}` ({cov}) — {item['summary']}")
     else:
@@ -366,6 +473,23 @@ def format_markdown(report: AuditReport) -> str:
         for item in report.new_rest_routes:
             cov = f"Swift={'yes' if item['swift'] else 'no'}, Windows={'yes' if item['windows'] else 'no'}"
             lines.append(f"- `{item['method']} {item['path']}` ({cov}) — `{item['source']}`")
+    else:
+        lines.append("- None")
+
+    lines += ["", f"### Changed OpenRPC Schemas ({len(report.changed_schemas)})"]
+    if report.changed_schemas:
+        for item in report.changed_schemas[:60]:
+            parts = []
+            if item.get("added_props"):
+                parts.append("+" + ", +".join(item["added_props"]))
+            if item.get("removed_props"):
+                parts.append("-" + ", -".join(item["removed_props"]))
+            if item.get("changed_props"):
+                parts.append("~" + ", ~".join(item["changed_props"]))
+            detail = f" ({'; '.join(parts)})" if parts else ""
+            lines.append(f"- `{item['name']}` [{item['kind']}]{detail}")
+        if len(report.changed_schemas) > 60:
+            lines.append(f"- … and {len(report.changed_schemas) - 60} more")
     else:
         lines.append("- None")
 
@@ -407,7 +531,13 @@ def main(argv: list[str] | None = None) -> int:
         print("No stable vX.Y.Z tags found in upstream repository.", file=sys.stderr)
         return 1
 
-    from_tag = args.from_tag or read_last_audited_tag(ledger) or latest
+    from_tag = args.from_tag or read_last_audited_tag(ledger)
+    if not from_tag:
+        print(
+            f"Could not read baseline tag from {ledger} (pass --from vX.Y.Z or record `Baseline: `vX.Y.Z``).",
+            file=sys.stderr,
+        )
+        return 1
     to_tag = args.to_tag or latest
 
     if args.check_latest:

@@ -162,10 +162,10 @@ enum SessionInfoRows {
     }
 
     /// The chat's usage (tester 2026-10-27, "neater and in the session details"): Context with what is left,
-    /// Tokens, Cache, Speed and Cost, each only when the gateway sent its figure. Session Info and Usage & Limits'
+    /// Tokens, Cache, Prompt Cache, Speed and Cost, each only when the gateway sent its figure. Session Info and Usage & Limits'
     /// This Chat both show these. `storedCost`: the stored row's, when the live usage has none.
     nonisolated static func usageRows(_ usage: SessionUsage?, storedCost: Double? = nil, storedCostIsActual: Bool = false,
-                                      price: String? = nil) -> [SessionInfoRow] {
+                                      price: String? = nil, now: Date = Date()) -> [SessionInfoRow] {
         var rows: [SessionInfoRow] = []
         if let usage, let max = usage.contextMax, max > 0 {
             let used = Swift.min(usage.contextUsed ?? 0, max)
@@ -190,6 +190,13 @@ enum SessionInfoRows {
             var parts = ["~\(count(Int((Double(sent) * hit / 100).rounded()))) from cache"]
             if let fresh = usage.input, fresh > 0 { parts.append("\(count(fresh)) new") }
             rows.append(SessionInfoRow(label: "Cache", value: "\(shown)%", note: parts.joined(separator: " · "), bar: Double(shown) / 100))
+        }
+        if let warmUntil = usage?.cacheWarmUntil, let live = PromptCacheClock.isLive(warmUntil: warmUntil, now: now),
+           let value = PromptCacheClock.shortValue(warmUntil: warmUntil, now: now) {
+            let note = live
+                ? "Warm until \(PromptCacheClock.untilLabel(warmUntil: warmUntil))"
+                : "Next message re-processes the prompt"
+            rows.append(SessionInfoRow(label: "Prompt Cache", value: value, note: note))
         }
         if let usage {
             let calls = usage.calls.flatMap { $0 > 0 ? ($0 == 1 ? "1 call" : "\($0) calls") : nil }
@@ -260,9 +267,9 @@ extension LiveChatSession {
     func refreshUsage() async {
         guard runtimeSessionId != nil else { return }
         if let answer = try? await sessionCall("session.usage", timeout: .seconds(3), runtime: .required, params: { _ in [:] }),
-           let usage = SessionUsage.decode(answer["usage"] ?? answer) {
+           let usage = SessionUsage.decodePayload(answer) {
             AppLog.trace("menus", "usage \(logIds): read, context max \(usage.contextMax ?? 0)")
-            menus.usage = usage
+            menus.usage = SessionUsage.merge(previous: menus.usage, next: usage)
         } else {
             AppLog.trace("menus", "usage \(logIds): no answer, sheet keeps what it had")
         }
