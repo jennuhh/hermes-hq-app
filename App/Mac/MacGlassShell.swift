@@ -67,6 +67,11 @@ enum MacGlassShell {
     /// its appearance and transparency state. Safe to call repeatedly on trait/theme/setting changes.
     static func apply(to window: UIWindow?) {
         guard let window else { return }
+        // [transparency-off-blank] Owner 2026-12-01 ("The app crashes when you turn off transparency mode"): the
+        // switch painted every window of the scene solid, the system's own overlay window (text effects, above the
+        // app's) among them, so the whole app sat under one flat sheet until the next launch. Only the app's own
+        // windows are painted; the system's stay clear.
+        guard window.windowLevel == .normal, !NSStringFromClass(type(of: window)).hasPrefix("UIText") else { return }
         let solid = !isTransparencyEnabled
         let dark = window.traitCollection.userInterfaceStyle == .dark
 
