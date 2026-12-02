@@ -230,7 +230,7 @@ public class ThinkingStepsTests
             "new ThinkingStepsBar(", "ThinkingSteps.ShowsThinking(", "ThinkingSteps.Value(", "ThinkingSteps.Effort(",
             "ThinkingSteps.Lit(", "ThinkingSteps.ShouldCommit(", "ModelSettingsFoot.ThinkingTitle",
             // The wire as the drop-down sent it: the chat's reasoning, then a redraw.
-            "c.SetReasoningAsync(level, ui).ContinueWith(_ => dispatcher.TryEnqueue(Redraw))",
+            "c.SetReasoningAsync(level, ui).ContinueWith(t => { _ = t.Exception; if (!closed) dispatcher.TryEnqueue(Redraw); })",
         })
             Assert.Contains(use, dialog);
         // The value text moves with the bar; only a settled level is sent.
