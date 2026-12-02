@@ -69,7 +69,8 @@ extension FakeChatSession {
             "charges": .array([.object(["label": .string("Shipping"), "amount": .number(0)]), .object(["label": .string("Tax"), "amount": .number(10.4)])]),
             "total": .number(140.39), "currency": .string("USD"),
             "ship_to": .object(["name": .string("Wren Example"), "address": .string("1 Demo Street, Springfield 01234")]),
-            "pay_with": .string("Visa ending 4242"), "arrives": .string("Fri, Nov 20"), "note": .string("Free returns for 30 days."),
+            "pay_with": .string(ChatDemo.flag("-HQDemoShopPay") ? "Shop Pay · Visa ending 4242" : "Visa ending 4242"),
+            "arrives": .string("Fri, Nov 20"), "note": .string(ChatDemo.flag("-HQDemoShopPay") ? "Promo code SAVE25 applied (−$15.00)." : "Free returns for 30 days."),
         ]
         let t = Date().addingTimeInterval(-900)
         var out: [ChatMessage] = [

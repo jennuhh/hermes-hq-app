@@ -22,13 +22,19 @@ nonisolated struct OrderCardGeometry: @unchecked Sendable {
     var payTitle: String
     var font: UIFont
     var stacked: Bool
+    var isShopPay: Bool = false
 }
 
 nonisolated enum OrderCardLayout {
     static let side: CGFloat = 16, padH: CGFloat = 14, padV: CGFloat = 12
+    /// Shop Pay's official brand purple (#5A31F4), kept crisp in both light and dark appearances.
+    static let shopPayTint = UIColor(red: 0x5A / 255.0, green: 0x31 / 255.0, blue: 0xF4 / 255.0, alpha: 1)
 
     static func title(_ o: ShoppingCards.Order) -> String { "Order at \(o.store)" }
-    static func payTitle(_ o: ShoppingCards.Order) -> String { "Pay \(ShoppingCards.totalText(o))" }
+    static func payTitle(_ o: ShoppingCards.Order) -> String {
+        let total = ShoppingCards.totalText(o)
+        return o.isShopPay ? "Shop Pay \(total)" : "Pay \(total)"
+    }
 
     /// "−$5.00" for a discount, "$10.40" for a charge, "Free" for nothing.
     static func amount(_ value: Double, _ currency: String) -> String {
@@ -163,7 +169,11 @@ nonisolated enum OrderCardLayout {
         } else {
             let order: [ShoppingCards.OrderAnswer] = [.cancel, .pay]
             let h = max(44, ceil(font.lineHeight) + 16)
-            let widths = [title(for: .cancel, pay: pay), pay].map { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) + 32 }
+            let shopPayIconAllowance: CGFloat = o.isShopPay ? 22 : 0
+            let widths = [
+                ceil((title(for: .cancel, pay: pay) as NSString).size(withAttributes: [.font: font]).width) + 32,
+                ceil((pay as NSString).size(withAttributes: [.font: font]).width) + 32 + shopPayIconAllowance,
+            ]
             stacked = category.isAccessibilityCategory || widths.reduce(0, +) + 8 > innerW
             y += 12
             if stacked {
@@ -184,7 +194,7 @@ nonisolated enum OrderCardLayout {
         }
         let cardFrame = CGRect(x: side, y: top, width: cardW, height: ceil(y + padV - top))
         let layout = PromptRowLayout(cardFrame: cardFrame, texts: texts, approval: nil, symbols: symbols, rules: rules,
-                                     shopping: .order(OrderCardGeometry(buttons: placed, items: itemHits, payTitle: pay, font: font, stacked: stacked)),
+                                     shopping: .order(OrderCardGeometry(buttons: placed, items: itemHits, payTitle: pay, font: font, stacked: stacked, isShopPay: o.isShopPay)),
                                      accessibility: spoken.joined(separator: ". "))
         return RowLayout(height: ceil(cardFrame.maxY + 6), content: .prompt(layout))
     }
@@ -215,7 +225,7 @@ final class OrderCardButtons: UIView {
             buttons[kind] = button
             button.isHidden = false
             button.frame = frame
-            button.configuration = config(kind, title: OrderCardLayout.title(for: kind, pay: g.payTitle), font: g.font)
+            button.configuration = config(kind, title: OrderCardLayout.title(for: kind, pay: g.payTitle), font: g.font, isShopPay: g.isShopPay)
             shown.insert(kind)
             actionButtons.append(button)
         }
@@ -274,13 +284,20 @@ final class OrderCardButtons: UIView {
         return button
     }
 
-    private func config(_ kind: ShoppingCards.OrderAnswer, title: String, font: UIFont) -> UIButton.Configuration {
+    private func config(_ kind: ShoppingCards.OrderAnswer, title: String, font: UIFont, isShopPay: Bool = false) -> UIButton.Configuration {
         var c: UIButton.Configuration
         switch kind {
         case .pay:
             c = .filled()
-            c.baseBackgroundColor = ChatPalette.tint
-            c.baseForegroundColor = ChatPalette.onTint
+            if isShopPay {
+                c.baseBackgroundColor = OrderCardLayout.shopPayTint
+                c.baseForegroundColor = .white
+                c.image = UIImage(systemName: "bag.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: max(12, font.pointSize - 2), weight: .semibold))
+                c.imagePadding = 6
+            } else {
+                c.baseBackgroundColor = ChatPalette.tint
+                c.baseForegroundColor = ChatPalette.onTint
+            }
         case .cancel:
             c = .plain()
             c.baseForegroundColor = ChatPalette.label2

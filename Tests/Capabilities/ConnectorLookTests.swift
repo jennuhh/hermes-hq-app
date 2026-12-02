@@ -28,6 +28,8 @@ import Testing
         #expect(ConnectorSymbol.of("github") == "arrow.triangle.branch")
         #expect(ConnectorSymbol.of("mysql") == "cylinder")
         #expect(ConnectorSymbol.of("Google Drive") == "folder")
+        #expect(ConnectorSymbol.of("shop") == "bag.fill")
+        #expect(ConnectorSymbol.of("Shop Pay") == "bag.fill")
         #expect(ConnectorSymbol.of("digital-ocean") == "powerplug", "a short word inside another word doesn't count")
         #expect(ConnectorSymbol.of("feedback") == "powerplug")
     }

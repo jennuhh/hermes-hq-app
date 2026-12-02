@@ -157,6 +157,7 @@ struct ConnectorSymbolTile: View {
 nonisolated enum ConnectorSymbol {
     /// Words in a connector's name and the symbol each one suggests; the first that appears wins.
     private static let words: [(String, String)] = [
+        ("shop", "bag.fill"), ("pay", "creditcard"),
         ("browser", "globe"), ("chrome", "globe"), ("web", "globe"), ("fetch", "arrow.down.circle"),
         ("file", "folder"), ("drive", "folder"), ("memory", "brain"), ("terminal", "terminal"), ("shell", "terminal"),
         ("git", "arrow.triangle.branch"), ("sql", "cylinder"), ("postgres", "cylinder"), ("database", "cylinder"),

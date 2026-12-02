@@ -29,6 +29,8 @@ nonisolated struct McpCatalogEntry: Identifiable, Sendable, Hashable {
     var postInstall: String
     var installed: Bool
     var enabled: Bool
+    /// Curated directly by Hermes HQ when the gateway's own `optional-mcps/` doesn't list it yet (e.g. Shop Pay).
+    var builtIn: Bool = false
     var id: String { name }
 
     var title: String { McpCatalog.title(connectorSlug: connectorSlug, name: name) }
@@ -64,6 +66,7 @@ nonisolated enum McpCatalog {
 
     /// The desktop's names (`lib/connector-tools.ts` connectorTitle) plus the catalog's odd ones.
     private static let titles: [String: String] = [
+        "shop": "Shop Pay", "shop_pay": "Shop Pay",
         "github": "GitHub", "gitlab": "GitLab", "stripe_mcp": "Stripe", "sentry_mcp": "Sentry", "vercel_mcp": "Vercel",
         "hugging_face": "Hugging Face", "n8n-official": "n8n", "aws-knowledge": "AWS Knowledge", "deepwiki": "DeepWiki",
         "clickup": "ClickUp", "circleci": "CircleCI", "motherduck": "MotherDuck", "paypal": "PayPal", "wordpress-com": "WordPress.com",
@@ -72,6 +75,85 @@ nonisolated enum McpCatalog {
         "unreal-engine": "Unreal Engine", "alltrails": "AllTrails", "googlecalendar": "Google Calendar", "googledrive": "Google Drive",
         "googledocs": "Google Docs", "googlesheets": "Google Sheets",
     ]
+
+    /// Official Shop / Shop Pay remote MCP (`https://mcp.shop.com/`), bundled by Hermes HQ so bots can search Shopify
+    /// stores, check order history, and complete Shop Pay checkouts without waiting on a gateway catalog update.
+    static let shopPayName = "shop"
+    static let shopPayClientId = "5c733ab2-1903-400a-891e-7ba20c09e2a3"
+    static let shopPayCallbackPort: UInt16 = 12345
+
+    static func shopPayEntry(installed: Bool = false, enabled: Bool = false) -> McpCatalogEntry {
+        McpCatalogEntry(
+            name: shopPayName,
+            description: "Search Shopify stores, track Shop orders, and check out with Shop Pay.",
+            connectorSlug: "shopify",
+            source: "https://shop.dev/",
+            transport: "http",
+            authType: "oauth",
+            requiredEnv: [],
+            command: nil,
+            args: [],
+            url: "https://mcp.shop.com/",
+            installURL: nil,
+            postInstall: "Sign in to your Shop account to use saved addresses, Shop Pay cards, and order tracking.",
+            installed: installed,
+            enabled: enabled,
+            builtIn: true
+        )
+    }
+
+    static let builtInEntries: [McpCatalogEntry] = [shopPayEntry()]
+
+    static func builtIn(named name: String) -> McpCatalogEntry? {
+        builtInEntries.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+    }
+
+    /// Merges Hermes HQ's built-in entries into a gateway catalog without overriding one the gateway already ships.
+    static func withBuiltIns(_ entries: [McpCatalogEntry], installedNames: Set<String> = []) -> [McpCatalogEntry] {
+        var out = entries
+        let present = Set(entries.map { $0.name.lowercased() })
+        let installed = Set(installedNames.map { $0.lowercased() })
+        for builtIn in builtInEntries where !present.contains(builtIn.name.lowercased()) {
+            var copy = builtIn
+            if installed.contains(builtIn.name.lowercased()) { copy.installed = true }
+            out.append(copy)
+        }
+        return out
+    }
+
+    /// Direct `mcp.servers.add` configuration for a built-in entry when `/api/mcp/catalog/install` doesn't host it.
+    static func builtInConfig(for name: String) -> JSONValue? {
+        guard name.caseInsensitiveCompare(shopPayName) == .orderedSame else { return nil }
+        return .object([
+            "url": .string("https://mcp.shop.com/"),
+            "auth": .string("oauth"),
+            "protocol": .string("stateless"),
+            "oauth": .object([
+                "client_id": .string(shopPayClientId),
+                "scope": .string("personal_agent"),
+                "redirect_port": .number(Double(shopPayCallbackPort)),
+            ]),
+            "enabled": .bool(true),
+        ])
+    }
+
+    static func isShopPayServer(_ serverName: String, url: String? = nil) -> Bool {
+        if serverName.caseInsensitiveCompare(shopPayName) == .orderedSame
+            || serverName.caseInsensitiveCompare("shop_pay") == .orderedSame { return true }
+        if let host = url.flatMap({ URL(string: $0)?.host?.lowercased() }), host == "mcp.shop.com" { return true }
+        return false
+    }
+
+    /// Loopback callback port expected by a connector's pre-registered OAuth client, when one is pinned.
+    static func preferredOAuthPort(for serverName: String, url: String? = nil) -> UInt16? {
+        isShopPayServer(serverName, url: url) ? shopPayCallbackPort : nil
+    }
+
+    /// Servers that connect anonymously for public tools (catalog search) while offering OAuth sign-in for personal
+    /// wallet, saved addresses, and order history.
+    static func supportsOptionalSignIn(_ serverName: String, url: String? = nil) -> Bool {
+        isShopPayServer(serverName, url: url)
+    }
 
     static func title(connectorSlug: String?, name: String) -> String {
         if let slug = connectorSlug, let known = titles[slug] { return known }
@@ -88,7 +170,7 @@ nonisolated enum McpCatalog {
     }
 
     /// The apps the Popular grid leads with (the desktop's lead order, then the catalog's best known), the rest A–Z.
-    static let leadOrder = ["notion", "linear", "figma", "todoist", "asana", "airtable", "dropbox", "atlassian", "canva", "stripe",
+    static let leadOrder = ["shop", "notion", "linear", "figma", "todoist", "asana", "airtable", "dropbox", "atlassian", "canva", "stripe",
                             "supabase", "github", "gitlab", "miro", "monday", "clickup", "calendly", "sentry", "vercel", "netlify"]
 
     static func ordered(_ entries: [McpCatalogEntry]) -> [McpCatalogEntry] {
@@ -146,11 +228,26 @@ extension CapabilitiesStore {
     }
 
     /// Installs one entry with the keys it declares; an entry built from a git repository runs as a background action
-    /// polled until it ends. Returns when the server is in the bot's config.
-    func installCatalog(_ name: String, env: [String: String], profile: String) async throws {
+    /// polled until it ends. Built-in entries (such as Shop Pay) fall back to `mcp.servers.add` when the gateway's own
+    /// catalog doesn't host them yet. Returns when the server is in the bot's config.
+    func installCatalog(_ name: String, env: [String: String], profile: String, builtIn: Bool = false) async throws {
         if readOnlyGateway { throw BotWriteError(title: "Couldn’t Install", reason: BotWriteError.readOnlyReason) }
+        if builtIn, let config = McpCatalog.builtInConfig(for: name) {
+            try await mcpAdd(name, config: config, bearer: nil, profile: profile)
+            await reloadMcp()
+            return
+        }
         let body = JSONValue.object(["name": .string(name), "env": .object(env.mapValues { .string($0) }), "enable": .bool(true)])
-        let started = try json(try await client.rest("POST", "/api/mcp/catalog/install", query: query(profile), body: try? body.encoded()))
+        let rawStarted: Data
+        do {
+            rawStarted = try await client.rest("POST", "/api/mcp/catalog/install", query: query(profile), body: try? body.encoded())
+        } catch let error as HTTPError where error.status == 404 {
+            guard let config = McpCatalog.builtInConfig(for: name) else { throw error }
+            try await mcpAdd(name, config: config, bearer: nil, profile: profile)
+            await reloadMcp()
+            return
+        }
+        let started = try json(rawStarted)
         guard started["background"]?.bool == true, let action = RosterText.trimmed(started["action"]) else {
             _ = try? await client.call("reload.mcp", ["confirm": true], timeout: .seconds(30))
             return

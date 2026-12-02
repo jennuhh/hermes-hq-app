@@ -485,6 +485,17 @@ import Testing
         #expect(LoopbackRelay.callback(fromRequestHead: "GET /callbackx?code=1 HTTP/1.1\r\n\r\n") == nil)
         #expect(LoopbackRelay.callback(fromRequestHead: "garbage") == nil)
     }
+
+    @Test func loopbackRelayPrefersPinnedPortAndFallsBackWhenBusy() async throws {
+        let relay = LoopbackRelay()
+        defer { relay.cancelAll() }
+        let first = try await relay.listen(preferredPort: 24681, lifetime: 10)
+        #expect(first.redirectURI == "http://127.0.0.1:24681/callback")
+        let second = try await relay.listen(preferredPort: 24681, lifetime: 10)
+        #expect(second.redirectURI != first.redirectURI)
+        #expect(second.redirectURI.hasPrefix("http://127.0.0.1:"))
+        #expect(second.redirectURI.hasSuffix("/callback"))
+    }
 }
 
 // MARK: - [nous-different-account] The Nous sheet's saved login

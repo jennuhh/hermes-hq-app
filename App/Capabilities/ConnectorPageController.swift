@@ -145,10 +145,18 @@ final class ConnectorPageModel {
         }
     }
 
+    /// True when the server connected anonymously for public tools (e.g. Shop Pay catalog search) and has no saved OAuth token yet.
+    var needsOptionalSignIn: Bool {
+        guard let server else { return false }
+        return status == .ok && McpCatalog.supportsOptionalSignIn(server.name, url: server.url) && server.oauthTokensPresent != true
+    }
+
     /// `canAuthenticate`: a URL server without custom headers, signed in with OAuth (or with no sign-in set, when it asks).
     var canAuthenticate: Bool {
         guard let server, !isPlugin, !readOnly, server.url != nil || server.transport == "http", !server.hasHeaders else { return false }
-        if server.auth == "oauth" { return status == .needsAuth || status == .error }
+        if server.auth == "oauth" {
+            return status == .needsAuth || status == .error || needsOptionalSignIn
+        }
         return (server.auth ?? "").isEmpty && status == .needsAuth
     }
 
@@ -157,6 +165,8 @@ final class ConnectorPageModel {
         switch status {
         case .off: return "Turn it on to read the tools it brings."
         case .needsAuth: return "Sign in to let this server answer."
+        case .ok where needsOptionalSignIn:
+            return "Catalog search works without signing in. Sign in to your Shop account for saved addresses, Shop Pay checkout, and order tracking."
         case .error: return ConnectorTitle.failureDetail(probeError ?? "", hasCommand: server.command != nil || server.transport == "stdio",
                                                          hasURL: server.url != nil || server.transport == "http")
         default: return nil
@@ -274,7 +284,7 @@ final class ConnectorPageModel {
         let start = ContinuousClock.now
         AppLog.trace("connect", "connector \(name) sign-in started")
         Task {
-            let outcome = await flow.run(server: name, profile: profile, window: presenter?.view.window)
+            let outcome = await flow.run(server: name, profile: profile, serverURL: server?.url, window: presenter?.view.window)
             signingIn = false
             signIn = nil
             switch outcome {
@@ -634,7 +644,8 @@ struct ConnectorPageView: View {
     /// Why it isn't working and what to do: only when there is something to say or tap.
     @ViewBuilder private func status(_ server: McpServer) -> some View {
         let state = page.status
-        let signIn = (state == .needsAuth || (state == .error && page.canAuthenticate)) && (page.canAuthenticate || state == .needsAuth)
+        let optionalAuth = page.needsOptionalSignIn && page.canAuthenticate
+        let signIn = (state == .needsAuth || (state == .error && page.canAuthenticate) || optionalAuth) && (page.canAuthenticate || state == .needsAuth)
             && !page.readOnly && !page.isPlugin
         let retry = state == .error || state == .unknown
         if page.reason != nil || signIn || retry {
@@ -645,7 +656,7 @@ struct ConnectorPageView: View {
                         .accessibilityIdentifier("connector-page-reason")
                 }
                 if signIn {
-                    Button(page.signingIn ? "Signing in…" : "Sign In") { page.startSignIn() }
+                    Button(page.signingIn ? "Signing in…" : (optionalAuth ? "Sign In to Shop Account" : "Sign In")) { page.startSignIn() }
                         .disabled(page.signingIn)
                         .accessibilityIdentifier("connector-signin")
                 }

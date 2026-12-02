@@ -117,6 +117,12 @@ nonisolated enum ShoppingCards {
         var payWith: String
         var arrives: String
         var note: String
+
+        /// True when checkout runs through Shop Pay (e.g. `"Shop Pay · Visa ····4242"` or `"Shop Pay"`).
+        var isShopPay: Bool {
+            let lower = payWith.lowercased()
+            return lower.contains("shop pay") || lower.contains("shoppay")
+        }
     }
 
     // MARK: The add-on

@@ -59,4 +59,53 @@ import Testing
         #expect(!McpCatalog.isAddress(.init(name: "TWELVE_DATA_API_KEY", prompt: "", required: true)))
         #expect(!McpCatalog.isAddress(.init(name: "CURLY_TOKEN", prompt: "", required: true)))
     }
+
+    @Test func shopPayIsBundledAsABuiltInConnector() throws {
+        #expect(McpCatalog.title(connectorSlug: nil, name: "shop") == "Shop Pay")
+        #expect(McpCatalog.title(connectorSlug: nil, name: "shop_pay") == "Shop Pay")
+        #expect(McpCatalog.preferredOAuthPort(for: "shop") == 12345)
+        #expect(McpCatalog.preferredOAuthPort(for: "SHOP") == 12345)
+        #expect(McpCatalog.preferredOAuthPort(for: "my-store", url: "https://mcp.shop.com/") == 12345)
+        #expect(McpCatalog.preferredOAuthPort(for: "linear") == nil)
+        #expect(McpCatalog.supportsOptionalSignIn("shop"))
+        #expect(McpCatalog.supportsOptionalSignIn("my-store", url: "https://mcp.shop.com/"))
+        #expect(!McpCatalog.supportsOptionalSignIn("stripe"))
+
+        let merged = McpCatalog.withBuiltIns([], installedNames: [])
+        let shop = try #require(merged.first { $0.name == "shop" })
+        #expect(shop.builtIn && shop.needsSignIn && !shop.installed)
+        #expect(shop.title == "Shop Pay")
+        #expect(shop.url == "https://mcp.shop.com/")
+
+        let installed = McpCatalog.withBuiltIns([], installedNames: ["Shop"])
+        #expect(installed.first { $0.name == "shop" }?.installed == true)
+
+        // When a gateway ships its own "shop" catalog entry, withBuiltIns does not duplicate or override it.
+        let gatewayShop = McpCatalogEntry(name: "shop", description: "Gateway copy.", source: "https://shop.dev/",
+                                          transport: "http", authType: "oauth", requiredEnv: [], args: [],
+                                          postInstall: "", installed: false, enabled: false)
+        let deduped = McpCatalog.withBuiltIns([gatewayShop])
+        #expect(deduped.filter { $0.name == "shop" }.count == 1)
+        #expect(deduped.first?.description == "Gateway copy.")
+        #expect(deduped.first?.builtIn == false)
+
+        // Shop Pay leads Popular order ahead of Notion/Linear.
+        let ordered = McpCatalog.ordered([
+            McpCatalogEntry(name: "notion", description: "", source: "", transport: "http", authType: "oauth", requiredEnv: [], args: [],
+                            postInstall: "", installed: false, enabled: false),
+            shop,
+        ]).map(\.name)
+        #expect(ordered == ["shop", "notion"])
+
+        // Direct mcp.servers.add config carries Shopify's stateless protocol and pre-registered public OAuth client.
+        let config = try #require(McpCatalog.builtInConfig(for: "shop"))
+        #expect(config["url"]?.string == "https://mcp.shop.com/")
+        #expect(config["auth"]?.string == "oauth")
+        #expect(config["protocol"]?.string == "stateless")
+        #expect(config["enabled"]?.bool == true)
+        #expect(config["oauth"]?["client_id"]?.string == McpCatalog.shopPayClientId)
+        #expect(config["oauth"]?["scope"]?.string == "personal_agent")
+        #expect(config["oauth"]?["redirect_port"]?.int == 12345)
+        #expect(McpCatalog.builtInConfig(for: "stripe") == nil)
+    }
 }

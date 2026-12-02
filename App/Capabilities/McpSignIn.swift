@@ -36,23 +36,24 @@ import UIKit
         return url
     }
 
-    func run(server: String, profile: String, window: UIWindow?) async -> Outcome {
+    func run(server: String, profile: String, serverURL: String? = nil, window: UIWindow?) async -> Outcome {
         guard !Self.running else {
             AppLog.note("connect", "connector \(server) sign-in refused: another sign-in is already open")
             return .failed("Another sign-in is still open. Finish or close it first.")
         }
         Self.running = true
         defer { Self.running = false }
-        let work = Task { @MainActor in await flow(server: server, profile: profile, window: window) }
+        let work = Task { @MainActor in await flow(server: server, profile: profile, serverURL: serverURL, window: window) }
         task = work
         return await work.value
     }
 
-    private func flow(server: String, profile: String, window: UIWindow?) async -> Outcome {
+    private func flow(server: String, profile: String, serverURL: String?, window: UIWindow?) async -> Outcome {
         let browser = Self.makeBrowser(window)
+        let preferred = McpCatalog.preferredOAuthPort(for: server, url: serverURL)
         let listener: (id: String, redirectURI: String)
         do {
-            listener = try await LoopbackRelay.shared.listen(closeBrowser: { Task { @MainActor in browser.close() } }, lifetime: lifetime)
+            listener = try await LoopbackRelay.shared.listen(preferredPort: preferred, closeBrowser: { Task { @MainActor in browser.close() } }, lifetime: lifetime)
         } catch {
             return .failed("Couldn’t open the sign-in sheet. Try again.")
         }
@@ -61,7 +62,12 @@ import UIKit
         do {
             let started = try await store.oauthStart(server, redirect: listener.redirectURI, profile: profile)
             session = started.sessionId
-            guard let url = Self.accepts(authURL: started.authURL, redirect: listener.redirectURI) else { throw Stop.failed(Self.tooOld) }
+            guard let url = Self.accepts(authURL: started.authURL, redirect: listener.redirectURI) else {
+                if let preferred, !listener.redirectURI.contains(":\(preferred)/") {
+                    throw Stop.failed("Port \(preferred) is busy on this \(DeviceWord.name). Close the app using it and try again.")
+                }
+                throw Stop.failed(Self.tooOld)
+            }
             let closed = Flag()
             guard browser.open(url, userCancelled: { closed.set() }) else { throw Stop.failed("Couldn’t open the sign-in sheet. Try again.") }
             outcome = await wait(server: server, profile: profile, session: started.sessionId, listener: listener.id, closed: closed)

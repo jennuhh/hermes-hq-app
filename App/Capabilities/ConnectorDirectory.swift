@@ -16,7 +16,8 @@ extension CapabilitiesModel {
             let entries = try await QueryRetry.read { try await store.mcpCatalog(profile) }
             guard profile == self.profile else { return }
             catalogUnsupported = entries == nil
-            catalog = entries.map(McpCatalog.ordered) ?? []
+            let installedNames = Set((servers ?? []).map(\.name))
+            catalog = entries.map { McpCatalog.ordered(McpCatalog.withBuiltIns($0, installedNames: installedNames)) } ?? []
             catalogCache[profile] = catalog
             stamp("catalog", profile)   // also when unsupported: an old gateway is not asked again on every visit
             if entries == nil {
@@ -33,7 +34,7 @@ extension CapabilitiesModel {
 
     /// The catalog entry a configured server came from (same name), for its logo and title.
     func catalogEntry(for server: McpServer) -> McpCatalogEntry? {
-        catalog?.first { $0.name == server.name }
+        catalog?.first { $0.name == server.name } ?? McpCatalog.builtIn(named: server.name)
     }
 
     func title(of server: McpServer) -> String {
@@ -659,7 +660,7 @@ final class CatalogAppModel {
         Task {
             defer { installing = false }
             do {
-                try await store.installCatalog(entry.name, env: env, profile: profile)
+                try await store.installCatalog(entry.name, env: env, profile: profile, builtIn: entry.builtIn)
             } catch {
                 Haptics.play(.error)
                 self.error = CapabilitiesStore.detail(error)
@@ -696,7 +697,7 @@ struct CatalogAppView: View {
     var body: some View {
         List {
             // [connectors-ux] the header every Connectors page has (it was a centred 88 pt hero here alone)
-            ConnectorHeader(title: entry.title, kind: "From Hermes’s app catalog", description: entry.description) {
+            ConnectorHeader(title: entry.title, kind: entry.builtIn ? "Official integration" : "From Hermes’s app catalog", description: entry.description) {
                 CatalogLogo(entry: entry, size: 56)
             }
             if !entry.requiredEnv.isEmpty { keysSection }
@@ -790,7 +791,7 @@ struct CatalogAppView: View {
                 .accessibilityIdentifier("catalog-app.learn-more")
             }
         } header: { HQSectionLabel { Text("Details") } } footer: { HQSectionFooter {
-            Text("Reviewed and approved by Nous for Hermes’s app catalog.")
+            Text(entry.builtIn ? "Official remote MCP integration hosted by the provider." : "Reviewed and approved by Nous for Hermes’s app catalog.")
         } }
     }
 

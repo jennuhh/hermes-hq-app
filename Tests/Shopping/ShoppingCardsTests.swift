@@ -448,6 +448,32 @@ struct ShoppingCardsTests {
         #expect(s.accessibility.hasSuffix("Cancelled. Nothing was charged."))
     }
 
+    @Test func shopPayOrdersBrandTheirButtonAndFitInsideTheCard() throws {
+        var shopArgs = orderArgs
+        shopArgs["pay_with"] = .string("Shop Pay · Visa ending 4242")
+        let shopOrder = try #require(ShoppingCards.order(orderCall(shopArgs)))
+        #expect(shopOrder.isShopPay)
+        #expect(OrderCardLayout.payTitle(shopOrder) == "Shop Pay $140.39")
+
+        var plainArgs = orderArgs
+        plainArgs["pay_with"] = .string("Visa ending 4242")
+        let plainOrder = try #require(ShoppingCards.order(orderCall(plainArgs)))
+        #expect(!plainOrder.isShopPay)
+        #expect(OrderCardLayout.payTitle(plainOrder) == "Pay $140.39")
+
+        let (_, card) = try #require(orderRow([bot([orderCall(shopArgs)])]))
+        for width in [CGFloat(375), CGFloat(402)] {
+            let made = OrderCardLayout.make(card, gap: 6, width: width, category: .large)
+            guard case .prompt(let layout) = made.content, case .order(let g)? = layout.shopping else { Issue.record("layout"); return }
+            #expect(g.isShopPay)
+            #expect(g.payTitle == "Shop Pay $140.39")
+            let frame = try #require(layout.cardFrame)
+            #expect(g.buttons.count == 2)
+            #expect(g.buttons.allSatisfy { frame.contains($0.1) && $0.1.height >= 44 })
+            #expect(!g.buttons[0].1.intersects(g.buttons[1].1))
+        }
+    }
+
     // MARK: Whole arguments and the add-on
 
     @Test func shoppingCallsKeepTheirWholeArguments() throws {

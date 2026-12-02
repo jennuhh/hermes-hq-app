@@ -41,11 +41,21 @@ nonisolated final class LoopbackRelay: @unchecked Sendable { // State lives on `
 
     init(headDeadline: TimeInterval = 10) { self.headDeadline = headDeadline }
 
-    /// Starts a listener; returns its id and `http://127.0.0.1:<port>/callback`. `lifetime` bounds a listener nobody
-    /// waits on. `closeBrowser` runs when the provider's redirect arrives (not on cancel or timeout).
-    func listen(closeBrowser: @escaping @Sendable () -> Void = {}, lifetime: TimeInterval = 900) async throws -> (id: String, redirectURI: String) {
+    /// Starts a listener; returns its id and `http://127.0.0.1:<port>/callback`. When `preferredPort` is set (for an
+    /// OAuth client whose redirect URI pins a loopback port, such as Shop Pay), tries that port first and falls back
+    /// to an OS-chosen port if it is busy. `lifetime` bounds a listener nobody waits on. `closeBrowser` runs when the
+    /// provider's redirect arrives (not on cancel or timeout).
+    func listen(preferredPort: UInt16? = nil, closeBrowser: @escaping @Sendable () -> Void = {}, lifetime: TimeInterval = 900) async throws -> (id: String, redirectURI: String) {
+        if let preferredPort, let nwPort = NWEndpoint.Port(rawValue: preferredPort),
+           let bound = try? await listenOn(port: nwPort, closeBrowser: closeBrowser, lifetime: lifetime) {
+            return bound
+        }
+        return try await listenOn(port: .any, closeBrowser: closeBrowser, lifetime: lifetime)
+    }
+
+    private func listenOn(port requestedPort: NWEndpoint.Port, closeBrowser: @escaping @Sendable () -> Void, lifetime: TimeInterval) async throws -> (id: String, redirectURI: String) {
         let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: requestedPort)
         guard let listener = try? NWListener(using: parameters) else { throw Failure(message: "Couldn't start the sign-in callback listener") }
         let id: String = try queue.sync {
             guard entries.count < Self.listenerLimit else { throw Failure(message: "Too many sign-ins are already waiting") }
