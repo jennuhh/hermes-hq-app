@@ -353,6 +353,8 @@ internal static class SettingsPanes
                 LookModePicker(state),
                 lightOrDark,
                 Kit.Nav(GPalette, "Theme", state.Skin.Label, () => Go(page, "theme"), "settings.theme-row"),
+                Kit.Row(GSparkle, "Pastel Liquid Glass", "Blush, lavender, mint, baby blue, peach & buttercream ombré with frosted Liquid Glass panels",
+                    Kit.Push("Apply", () => ThemeService.ApplyPastelLiquidGlass()), "settings.pastel-liquid-glass"),
                 transparencyToggle,
                 highContrastRow,
                 cornersRow),
@@ -694,20 +696,22 @@ internal static class SettingsPanes
             Text = "Your report is ready. It’s in Files, and I can send it to Ivy as well.", TextWrapping = TextWrapping.Wrap,
             Foreground = Kit.B("TextFillColorPrimaryBrush"),
         };
+        Border? replyBubble = null;
         if (state.AppliedPlainReplies)
         {
             preview.Children.Add(replyText);
         }
         else
         {
-            preview.Children.Add(new Border
+            replyBubble = new Border
             {
                 Child = replyText,
                 Padding = new Thickness(12, 8, 12, 8),
                 CornerRadius = new CornerRadius(stored),
                 HorizontalAlignment = HorizontalAlignment.Left,
                 Background = Kit.B("HQBotBubbleBrush"),
-            });
+            };
+            preview.Children.Add(replyBubble);
         }
         var thanks = new TextBlock { Text = "Thanks!", Foreground = Kit.B("HQMeTextBrush") };
         ThemeService.ContrastWords(thanks);   // [WIN-CONTRAST-BUBBLE] your bubble's Highlight pair, no backplate
@@ -747,6 +751,7 @@ internal static class SettingsPanes
             var at = (int)Math.Round(e.NewValue);
             points.Text = ChatBubbles.CornersValue(at);
             mine.CornerRadius = new CornerRadius(at);
+            if (replyBubble != null) replyBubble.CornerRadius = new CornerRadius(at);
             AutomationProperties.SetItemStatus(slider, ChatBubbles.CornersSpoken(at));
         };
         slider.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => Finish()), true);
@@ -1419,12 +1424,12 @@ internal static class SettingsPanes
 
             host.Content = Kit.Page(
                 Kit.Section("Capabilities & Channels", null,
-                    Kit.Nav(GWrench, "Capabilities", PluginUpdateReminder.BadgeLabel, () => Navigator.Open("capabilities"), "settings.capabilities"),
+                    Kit.Nav(GWrench, "Capabilities", PluginUpdateReminder.BadgeLabel, () => { Navigator.Open("capabilities"); App.Window?.Activate(); }, "settings.capabilities"),
                     Kit.Nav(GSparkle, "Tile Model", tileModelValue, () => Go(page, "tile-model"), "settings.tile-model"),
-                    Kit.Nav(GPeople, "Bot Profiles", null, () => Navigator.Open("profiles"), "settings.more.profiles"),
-                    Kit.Nav(GBubbles, "Messaging", null, () => Navigator.Open("messaging"), "settings.more.messaging"),
-                    Kit.Nav(GHook, "Webhooks", null, () => Navigator.Open("webhooks"), "settings.more.webhooks"),
-                    Kit.Nav(GImport, "Import Sessions", null, () => Navigator.Open("import-sessions"), "settings.more.import-sessions")),
+                    Kit.Nav(GPeople, "Bot Profiles", null, () => { Navigator.Open("profiles"); App.Window?.Activate(); }, "settings.more.profiles"),
+                    Kit.Nav(GBubbles, "Messaging", null, () => { Navigator.Open("messaging"); App.Window?.Activate(); }, "settings.more.messaging"),
+                    Kit.Nav(GHook, "Webhooks", null, () => { Navigator.Open("webhooks"); App.Window?.Activate(); }, "settings.more.webhooks"),
+                    Kit.Nav(GImport, "Import Sessions", null, () => { Navigator.Open("import-sessions"); App.Window?.Activate(); }, "settings.more.import-sessions")),
                 Kit.Section(SettingsWords.PluginUpdatesHeader, PluginUpdateReminder.AutoCheckFooter,
                     checkAuto,
                     Kit.Row(GUpdate, "Check for Plugin Updates", null, checkTrailing, "row:check-plugin-updates"),

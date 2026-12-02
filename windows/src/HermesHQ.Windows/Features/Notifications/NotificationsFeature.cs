@@ -427,6 +427,14 @@ public static class NotificationsFeature
             manager.Show(notification);
             ToastLog.Shared.Note(toast, ToastLog.Posted(toast), "");
             AppLog.Note("notify", $"posted {toast.Kind}{(toast.SuppressDisplay ? " (list only)" : "")}");
+            if (toast.SuppressDisplay)
+            {
+                var argMap = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var (k, v) in toast.Arguments) argMap[k] = v;
+                var target = NotificationResponse.From(argMap).Target;
+                var heading = string.IsNullOrWhiteSpace(toast.Subtitle) ? toast.Title : $"{toast.Title} · {toast.Subtitle}";
+                InAppBannerRequested?.Invoke(heading, toast.Body, () => { if (target != null) Opener.Tapped(target); });
+            }
             return (true, null);
         }
         catch (Exception x)
@@ -522,6 +530,10 @@ public static class NotificationsFeature
         _waitForShell = timer;
         timer.Start();
     }
+
+    /// Raised when a foreground reply alert is suppressed from Windows toast popups ("Bot Activity Banners" on)
+    /// so ShellPage can draw a lightweight clickable in-app banner instead of silently swallowing it.
+    public static event Action<string, string, Action>? InAppBannerRequested;
 
     /// AppModel+Notifications.swift answerLocal: through the card's own call; one already answered or expired is gone.
     private static async Task Answer(HermesClient client, string request, bool approve)

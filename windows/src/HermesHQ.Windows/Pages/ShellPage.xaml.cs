@@ -268,6 +268,8 @@ public sealed partial class ShellPage : Page
         DensitySizes.Changed += OnDensity;
         SidebarLayout.Changed += OnSidebarChanged;
         BotChatsStylePrefs.Changed += OnBotChatsStyleChanged;
+        ChatsUnderBotsRow.Changed += Rebuild;
+        Features.Notifications.NotificationsFeature.InAppBannerRequested += OnInAppBanner;
         ThemeService.Changed += OnShellSurfaceChanged;
         WindowTransparency.Changed += OnShellSurfaceChanged;
         BackdropPrefs.Changed += OnShellSurfaceChanged;
@@ -303,6 +305,9 @@ public sealed partial class ShellPage : Page
         DensitySizes.Changed -= OnDensity;
         SidebarLayout.Changed -= OnSidebarChanged;
         BotChatsStylePrefs.Changed -= OnBotChatsStyleChanged;
+        ChatsUnderBotsRow.Changed -= Rebuild;
+        Features.Notifications.NotificationsFeature.InAppBannerRequested -= OnInAppBanner;
+        _bannerTimer?.Stop();
         ThemeService.Changed -= OnShellSurfaceChanged;
         WindowTransparency.Changed -= OnShellSurfaceChanged;
         BackdropPrefs.Changed -= OnShellSurfaceChanged;
@@ -363,7 +368,7 @@ public sealed partial class ShellPage : Page
         var now = DateTimeOffset.UtcNow;
         var rail = Rail;
         var sessions = _hub.Sessions.LiveSummaries();
-        var allChoice = BotChatsChoice.Parse(store.Device.ChatsUnder.GetValueOrDefault("*")) ?? BotChatsChoice.Initial;
+        var allChoice = BotChatsChoice.Parse(store.Device.ChatsUnder.GetValueOrDefault("*")) ?? DefaultChatsUnderChoice();
         // [groups] The rooms among the bots' blocks, as the Mac's sidebar and rail draw them (MacBotsRail.titledGroups):
         // filed in their user sections or Unassigned, else a Group Chats block; pinned ones with the pins.
         var (sections, _) = BotListRooms.Compose(store.Sections, _hub.Groups.Rows(), store.Device.Sections);
@@ -442,6 +447,72 @@ public sealed partial class ShellPage : Page
     /// [density] Theme › Density: the rows again at the new sizes.
     private void OnDensity() => Rebuild();
     /// Settings › Appearance › Chats Under Bots connector style changed: redraw sidebar connectors immediately.
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _bannerTimer;
+
+    private static BotChatsChoice DefaultChatsUnderChoice() => ChatsUnderBotsRow.Current switch
+    {
+        ChatsUnderBotsChoice.Off => new BotChatsChoice(BotChatsMode.Off, 0),
+        ChatsUnderBotsChoice.One => new BotChatsChoice(BotChatsMode.Recent, 1),
+        ChatsUnderBotsChoice.Three => new BotChatsChoice(BotChatsMode.Recent, 3),
+        ChatsUnderBotsChoice.Five => new BotChatsChoice(BotChatsMode.Recent, 5),
+        ChatsUnderBotsChoice.All => new BotChatsChoice(BotChatsMode.Recent, 999),
+        _ => BotChatsChoice.Initial,
+    };
+
+    private void OnInAppBanner(string title, string body, Action onOpen)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_detached || BannerHost == null) return;
+            _bannerTimer?.Stop();
+            BannerHost.Children.Clear();
+            var content = new Grid { ColumnSpacing = 10 };
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var textStack = new StackPanel { Spacing = 2 };
+            textStack.Children.Add(new TextBlock
+            {
+                Text = title, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1,
+                Foreground = ThemeBrushes.Get("TextFillColorPrimaryBrush"),
+            });
+            if (!string.IsNullOrWhiteSpace(body))
+            {
+                textStack.Children.Add(new TextBlock
+                {
+                    Text = body, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 2,
+                    TextWrapping = TextWrapping.Wrap, Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush"),
+                });
+            }
+            content.Children.Add(textStack);
+            var close = new Button
+            {
+                Style = Application.Current.Resources["QuietButtonStyle"] as Style,
+                Content = new FontIcon { Glyph = "\uE711", FontSize = 11 },
+                VerticalAlignment = VerticalAlignment.Top, Padding = new Thickness(6),
+            };
+            close.Click += (_, _) => { _bannerTimer?.Stop(); BannerHost.Children.Clear(); };
+            Grid.SetColumn(close, 1);
+            content.Children.Add(close);
+            var card = new Border
+            {
+                Background = ThemeBrushes.Get("HQSoftCardBrush"),
+                BorderBrush = ThemeBrushes.Get("HQSoftCardStrokeBrush"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(14, 10, 10, 10),
+                Child = content,
+            };
+            card.PointerPressed += (_, _) => { _bannerTimer?.Stop(); BannerHost.Children.Clear(); onOpen(); };
+            BannerHost.Children.Add(card);
+            _bannerTimer = DispatcherQueue.CreateTimer();
+            _bannerTimer.Interval = TimeSpan.FromSeconds(5);
+            _bannerTimer.IsRepeating = false;
+            _bannerTimer.Tick += (_, _) => BannerHost.Children.Clear();
+            _bannerTimer.Start();
+        });
+    }
+
     private void OnBotChatsStyleChanged()
     {
         if (_detached || AppShutdown.Stopping) return;

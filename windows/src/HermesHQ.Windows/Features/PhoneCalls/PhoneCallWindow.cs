@@ -94,6 +94,12 @@ public sealed class PhoneCallWindow : Window
         _root.Children.Add(_scroller);
         Grid.SetRow(_footer, 2);
         _root.Children.Add(_footer);
+        _root.RequestedTheme = Features.Settings.ThemeService.Dark ? ElementTheme.Dark : ElementTheme.Light;
+        void OnThemeChanged() => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_closed) _root.RequestedTheme = Features.Settings.ThemeService.Dark ? ElementTheme.Dark : ElementTheme.Light;
+        });
+        Features.Settings.ThemeService.Changed += OnThemeChanged;
         Content = _root;
 
         _controller.Changed += OnControllerChanged;
@@ -102,6 +108,7 @@ public sealed class PhoneCallWindow : Window
         Closed += (_, _) =>
         {
             _closed = true;
+            Features.Settings.ThemeService.Changed -= OnThemeChanged;
             _tickTimer.Stop();
             _pollTimer.Stop();
             _controller.Changed -= OnControllerChanged;

@@ -26,9 +26,9 @@ public sealed class ThemeAndGlassParityTests
             "nous", "paper", "github", "catppuccin", "everforest", "solarized", "rose-pine", "nous-alt",
             "codex", "notion", "vercel",
             "midnight", "ember", "mono", "slate", "cyberpunk", "night-owl", "lobster",
-            "ios",
+            "ios", "pastel-prism",
         ];
-        Assert.Equal(19, SkinCatalog.All.Count);
+        Assert.Equal(20, SkinCatalog.All.Count);
         Assert.Equal(expected, SkinCatalog.All.Select(s => s.Id));
 
         // 7 dark-only one-look skins (5 original + night-owl + lobster).
@@ -66,8 +66,8 @@ public sealed class ThemeAndGlassParityTests
         Assert.Equal("Dark Only", lobster.OnlyModeTag);
         Assert.Equal(Rgba.Hex(0xFF5C5C), lobster.Light.Brand);
 
-        // 6 skins with OwnLooks: paper, rose-pine + 4 newly ported (everforest, mono, cyberpunk, vercel).
-        Assert.Equal(["paper", "everforest", "rose-pine", "vercel", "mono", "cyberpunk"],
+        // 7 skins with OwnLooks: paper, rose-pine, everforest, mono, cyberpunk, vercel, and pastel-prism.
+        Assert.Equal(["paper", "everforest", "rose-pine", "vercel", "mono", "cyberpunk", "pastel-prism"],
             SkinCatalog.All.Where(s => s.OwnLook != null).Select(s => s.Id));
 
         var everforest = ThemeResolver.Resolve(ThemeState.Default with { SkinId = "everforest" });
@@ -344,15 +344,23 @@ public sealed class ThemeAndGlassParityTests
         var backdrops = new BackdropPrefs(prefs);
         Assert.Equal("Wash", BackdropPrefs.WashLabel);
         Assert.Equal("hqn.appBackground.cardStyle", CardStyles.Key);
-        Assert.Equal(["Classic", "Solids", "Photo", "Illustrated", "Painted", "Doodles"],
+        Assert.Equal(["Classic", "Ombré", "Solids", "Photo", "Illustrated", "Painted", "Doodles"],
             BackdropGroups.All.Select(g => g.ShortTitle()));
         Assert.Equal(10, BackdropCatalog.Classic.Count);
+        Assert.Equal(5, BackdropCatalog.Ombre.Count);
+        Assert.All(BackdropCatalog.Ombre, p =>
+        {
+            Assert.NotNull(p.LightStops);
+            Assert.NotNull(p.DarkStops);
+            Assert.True(p.LightStops!.Length >= 4);
+            Assert.True(p.DarkStops!.Length >= 4);
+        });
         Assert.Equal(11, BackdropCatalog.Solids.Count);
         Assert.Equal(8, BackdropCatalog.Photographic.Count);
         Assert.Equal(8, BackdropCatalog.Illustrated.Count);
         Assert.Equal(8, BackdropCatalog.Painted.Count);
         Assert.Equal(8, BackdropCatalog.Doodles.Count);
-        Assert.Equal(53, BackdropCatalog.All.Count);
+        Assert.Equal(58, BackdropCatalog.All.Count);
         Assert.Equal("photoAlpenglow", BackdropCatalog.Find("alpenglow")?.Id);
 
         Assert.Equal(CardStyle.Off, backdrops.Load(BackdropPlace.App).CardStyle);

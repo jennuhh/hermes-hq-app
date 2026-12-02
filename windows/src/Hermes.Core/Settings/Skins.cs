@@ -74,6 +74,7 @@ public static partial class SkinCatalog
         ("night-owl", "Night Owl", "Deep midnight navy with cool ice text and mint syntax", null),
         ("lobster", "Lobster", "Deep slate navy with crisp zinc text and coral red", null),
         ("ios", "Apple System", "Apple’s system colors, true black in dark, system blue", null),
+        ("pastel-prism", "Pastel Prism", "Pastel ombré and Liquid Glass — blush, lavender, mint, baby blue, peach & buttercream", null),
     ];
 
     public static IReadOnlyList<Skin> All => AllSkins.Value;
@@ -144,13 +145,45 @@ public static partial class SkinCatalog
                 Rgba.Hex(0x888888), [0.34, 0.28, 0.22, 0.14], Rgba.Hex(0x888888, 0.32), Rgba.Hex(0x888888, 0.24),
                 Rgba.Hex(0x1A1A1A), 0.85, Rgba.Hex(0xA1A1A1), Rgba.Hex(0x737373),
                 Reply: Rgba.Hex(0x141414), Grouped: Rgba.Hex(0x0A0A0A), MeText: Rgba.White)),
+        ["pastel-prism"] = new(
+            new SkinOwnLook(Rgba.Hex(0xFCF8FC), Rgba.Hex(0xFFFFFF), Rgba.Hex(0xF1E8FA), Rgba.Hex(0xE6D9F9), Rgba.Hex(0xF6F0FA),
+                Rgba.Hex(0x8A7FA3), [0.22, 0.16, 0.12, 0.08], Rgba.Hex(0xB8A6D9, 0.32), Rgba.Hex(0xFFFFFF, 0.72),
+                Rgba.Hex(0xF3ECFA), 0.72, Rgba.Hex(0x5E5475), Rgba.Hex(0x8A7FA3),
+                Reply: Rgba.Hex(0xFFFFFF, 0.78), IconTile: Rgba.Hex(0xF3ECFA), ChosenRow: Rgba.Hex(0xB9A0EA),
+                Grouped: Rgba.Hex(0xF8F2FA), MeText: Rgba.Hex(0x322B42)),
+            new SkinOwnLook(Rgba.Hex(0x1A1726), Rgba.Hex(0x242036), Rgba.Hex(0x302A47), Rgba.Hex(0x453768), Rgba.Hex(0x1F1B2E),
+                Rgba.Hex(0x9E93BD), [0.34, 0.28, 0.22, 0.14], Rgba.Hex(0xCBB8F5, 0.22), Rgba.Hex(0xE8DCFF, 0.28),
+                Rgba.Hex(0x2A2540), 0.76, Rgba.Hex(0xBDB3D9), Rgba.Hex(0x8D82AD),
+                Reply: Rgba.Hex(0x262238, 0.82), IconTile: Rgba.Hex(0x302A47), ChosenRow: Rgba.Hex(0xB79CF2),
+                Grouped: Rgba.Hex(0x161321), MeText: Rgba.Hex(0xF6F1FC))),
     };
+
+    private static readonly SkinSeeds PastelPrismLight = new(
+        Background: Rgba.Hex(0xFCF8FC), Foreground: Rgba.Hex(0x322B42), Card: Rgba.Hex(0xFFFFFF),
+        Muted: Rgba.Hex(0xF3ECFA), MutedForeground: Rgba.Hex(0x6E6684), Popover: Rgba.Hex(0xFFFFFF),
+        Primary: Rgba.Hex(0x8F72CF), Secondary: Rgba.Hex(0xF4EEFB), Accent: Rgba.Hex(0xEFE5FA),
+        Border: Rgba.Hex(0xE6DCF0), Input: Rgba.Hex(0xEAE1F5), Ring: Rgba.Hex(0x9B7EDB),
+        Midground: Rgba.Hex(0x8F72CF), ComposerRing: Rgba.Hex(0xB9A0EA), Destructive: Rgba.Hex(0xD96B84),
+        SidebarBackground: Rgba.Hex(0xF8F2FA), SidebarBorder: Rgba.Hex(0xE8DFF2),
+        UserBubble: Rgba.Hex(0xE6D9F9), UserBubbleBorder: Rgba.Hex(0xD3C2F0));
+
+    private static readonly SkinSeeds PastelPrismDark = new(
+        Background: Rgba.Hex(0x1A1726), Foreground: Rgba.Hex(0xF4EEF9), Card: Rgba.Hex(0x242036),
+        Muted: Rgba.Hex(0x2D2842), MutedForeground: Rgba.Hex(0xABA2C4), Popover: Rgba.Hex(0x242036),
+        Primary: Rgba.Hex(0xB79CF2), Secondary: Rgba.Hex(0x2D2842), Accent: Rgba.Hex(0x362F50),
+        Border: Rgba.Hex(0x3B3457), Input: Rgba.Hex(0x342E4D), Ring: Rgba.Hex(0xB79CF2),
+        Midground: Rgba.Hex(0xB79CF2), ComposerRing: Rgba.Hex(0xCBB8F5), Destructive: Rgba.Hex(0xE88CA0),
+        SidebarBackground: Rgba.Hex(0x161321), SidebarBorder: Rgba.Hex(0x2F2947),
+        UserBubble: Rgba.Hex(0x453768), UserBubbleBorder: Rgba.Hex(0x604F8A));
 
     private static readonly Lazy<IReadOnlyList<Skin>> AllSkins = new(Build);
 
     private static IReadOnlyList<Skin> Build()
     {
-        var seeds = Seeds!;
+        var seeds = new Dictionary<string, (SkinSeeds Light, SkinSeeds? Dark)>(Seeds!)
+        {
+            ["pastel-prism"] = (PastelPrismLight, PastelPrismDark),
+        };
         return Meta.Where(m => seeds.ContainsKey(m.Id))
             .Select(m => new Skin(m.Id, m.Label, m.Description, m.Sans, seeds[m.Id].Light, seeds[m.Id].Dark,
                 OwnLooks.GetValueOrDefault(m.Id)))

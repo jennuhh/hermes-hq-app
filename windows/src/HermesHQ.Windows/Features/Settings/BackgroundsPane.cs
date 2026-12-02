@@ -40,7 +40,7 @@ public static class BackdropPainter
             var folder = place == BackdropPlace.Chats && state.SameAsApp ? PhotoFolder(BackdropPlace.App) : PhotoFolder(place);
             var full = Path.Combine(folder, photo.FileName);
             if (!File.Exists(full)) return null;
-            var path = state.Blur ? EnsureBlurredPhoto(full) ?? full : full;
+            var path = state.Blur ? GetOrQueueBlurredPhoto(full) : full;
             return new ImageBrush { ImageSource = new BitmapImage(new Uri(path)), Stretch = Stretch.UniformToFill, Opacity = 1.0 - wash * 0.5 };
         }
 
@@ -60,6 +60,17 @@ public static class BackdropPainter
 
         if (source is BackdropSource.Preset preset && BackdropCatalog.Find(preset.Id) is { } info)
         {
+            if (info.Stops(dark) is { Length: >= 2 } stops)
+            {
+                var ombre = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+                for (var i = 0; i < stops.Length; i++)
+                {
+                    var offset = (double)i / (stops.Length - 1);
+                    var color = BlendVeil(Rgba.Hex(stops[i]), tokens.Page, wash);
+                    ombre.GradientStops.Add(new GradientStop { Offset = offset, Color = ThemeService.ToColor(color) });
+                }
+                return ombre;
+            }
             var c1 = preset.Id == "glow"
                 ? OkLabSolidAdapt.Adapt(tokens.Tint, dark, isTint: true)
                 : Rgba.Hex(dark ? info.DarkHex : info.LightHex);
@@ -74,6 +85,32 @@ public static class BackdropPainter
             return brush;
         }
         return null;
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> BlurInFlight = new(StringComparer.OrdinalIgnoreCase);
+
+    private static string GetOrQueueBlurredPhoto(string sourcePath)
+    {
+        var cachePath = sourcePath + ".blur.png";
+        try
+        {
+            if (File.Exists(cachePath) && File.GetLastWriteTimeUtc(cachePath) >= File.GetLastWriteTimeUtc(sourcePath))
+                return cachePath;
+        }
+        catch (Exception) { }
+        if (BlurInFlight.TryAdd(sourcePath, 0))
+        {
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    if (EnsureBlurredPhoto(sourcePath) != null)
+                        App.Window?.DispatcherQueue.TryEnqueue(() => BackdropPrefs.NotifyChanged());
+                }
+                finally { BlurInFlight.TryRemove(sourcePath, out _); }
+            });
+        }
+        return sourcePath;
     }
 
     private static string? EnsureBlurredPhoto(string sourcePath)
@@ -368,9 +405,20 @@ internal static class BackgroundsPane
             if (i % cols == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var preset = presets[i];
             var active = !state.SameAsApp && state.Source is BackdropSource.Preset p && BackdropCatalog.ResolveId(p.Id) == preset.Id;
-            var c1 = preset.Id == "glow" ? OkLabSolidAdapt.Adapt(tint, dark, isTint: true) : Rgba.Hex(dark ? preset.DarkHex : preset.LightHex);
-            var c2 = preset.LightAccent != 0 ? Rgba.Hex(dark ? preset.DarkAccent : preset.LightAccent) : c1;
-            var tile = SwatchTile(preset.Label, c1, c1.Mix(50, c2), c2, active, $"backgrounds.preset.{preset.Id}", () => { prefs.SetPreset(place, preset.Id); redraw(); });
+            Button tile;
+            if (preset.Stops(dark) is { Length: >= 2 } stops)
+            {
+                var ombre = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+                for (var s = 0; s < stops.Length; s++)
+                    ombre.GradientStops.Add(new GradientStop { Offset = (double)s / (stops.Length - 1), Color = ThemeService.ToColor(Rgba.Hex(stops[s])) });
+                tile = SwatchTileBrush(preset.Label, ombre, active, $"backgrounds.preset.{preset.Id}", () => { prefs.SetPreset(place, preset.Id); redraw(); });
+            }
+            else
+            {
+                var c1 = preset.Id == "glow" ? OkLabSolidAdapt.Adapt(tint, dark, isTint: true) : Rgba.Hex(dark ? preset.DarkHex : preset.LightHex);
+                var c2 = preset.LightAccent != 0 ? Rgba.Hex(dark ? preset.DarkAccent : preset.LightAccent) : c1;
+                tile = SwatchTile(preset.Label, c1, c1.Mix(50, c2), c2, active, $"backgrounds.preset.{preset.Id}", () => { prefs.SetPreset(place, preset.Id); redraw(); });
+            }
             Grid.SetRow(tile, i / cols);
             Grid.SetColumn(tile, i % cols);
             grid.Children.Add(tile);
@@ -384,7 +432,12 @@ internal static class BackgroundsPane
         fill.GradientStops.Add(new GradientStop { Offset = 0, Color = ThemeService.ToColor(top) });
         fill.GradientStops.Add(new GradientStop { Offset = 0.45, Color = ThemeService.ToColor(mid) });
         fill.GradientStops.Add(new GradientStop { Offset = 1, Color = ThemeService.ToColor(bottom) });
-        var preview = new Border { Height = 64, CornerRadius = new CornerRadius(6), Background = fill };
+        return SwatchTileBrush(label, fill, chosen, id, onClick);
+    }
+
+    private static Button SwatchTileBrush(string label, Brush fill, bool chosen, string id, Action onClick)
+    {
+        var preview = new Border { Height = 64, CornerRadius = new CornerRadius(8), Background = fill };
         var stack = new StackPanel { Spacing = 4 };
         stack.Children.Add(preview);
         stack.Children.Add(new TextBlock { Text = label, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });

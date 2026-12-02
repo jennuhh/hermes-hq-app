@@ -7,16 +7,17 @@ namespace Hermes.Core.Settings;
 public enum BackdropPlace { App, Chats }
 
 /// Groups in the Backgrounds picker (App/Theme/BackdropPresets.swift `BackdropPreset.Group`).
-public enum BackdropGroup { Classic, Solids, Photographic, Illustrated, Painted, Doodles }
+public enum BackdropGroup { Classic, Ombre, Solids, Photographic, Illustrated, Painted, Doodles }
 
 public static class BackdropGroups
 {
     public static readonly BackdropGroup[] All =
-        [BackdropGroup.Classic, BackdropGroup.Solids, BackdropGroup.Photographic, BackdropGroup.Illustrated, BackdropGroup.Painted, BackdropGroup.Doodles];
+        [BackdropGroup.Classic, BackdropGroup.Ombre, BackdropGroup.Solids, BackdropGroup.Photographic, BackdropGroup.Illustrated, BackdropGroup.Painted, BackdropGroup.Doodles];
 
     public static string Title(this BackdropGroup g) => g switch
     {
         BackdropGroup.Classic => "Classic",
+        BackdropGroup.Ombre => "Pastel Ombré",
         BackdropGroup.Solids => "Solids",
         BackdropGroup.Photographic => "Photographic",
         BackdropGroup.Illustrated => "Illustrated",
@@ -29,6 +30,7 @@ public static class BackdropGroups
     public static string ShortTitle(this BackdropGroup g) => g switch
     {
         BackdropGroup.Classic => "Classic",
+        BackdropGroup.Ombre => "Ombré",
         BackdropGroup.Solids => "Solids",
         BackdropGroup.Photographic => "Photo",
         BackdropGroup.Illustrated => "Illustrated",
@@ -89,11 +91,12 @@ public static class CardStyles
         s == CardStyle.Glass && reduceTransparency ? CardStyle.Solid : s;
 }
 
-/// Built-in background presets, including Studio Matte solid-color pigments and dynamic Theme Tint.
-public sealed record BackdropPresetInfo(string Id, string Label, BackdropGroup Group, uint LightHex, uint DarkHex, uint LightAccent = 0, uint DarkAccent = 0)
+/// Built-in background presets, including Studio Matte solid-color pigments, multi-stop Pastel Ombré gradients, and dynamic Theme Tint.
+public sealed record BackdropPresetInfo(string Id, string Label, BackdropGroup Group, uint LightHex, uint DarkHex, uint LightAccent = 0, uint DarkAccent = 0, uint[]? LightStops = null, uint[]? DarkStops = null)
 {
     public bool IsSolid => Group == BackdropGroup.Solids;
     public bool UsesAccent => Id is "glow" or "solidTint";
+    public uint[]? Stops(bool dark) => dark ? DarkStops : LightStops;
 }
 
 /// What a background place draws: None, a built-in preset, a custom #RRGGBB color, or a local photo file.
@@ -186,12 +189,32 @@ public static class BackdropCatalog
         new("doodleCafe", "Café", BackdropGroup.Doodles, 0xEFE0C8, 0x30241A, 0xDEC4A2, 0x403022),
     ];
 
+    public static readonly IReadOnlyList<BackdropPresetInfo> Ombre =
+    [
+        new("ombrePrism", "Pastel Prism", BackdropGroup.Ombre, 0xF7C9D6, 0x362233, 0xFDEEB9, 0x332D22,
+            LightStops: [0xF7C9D6, 0xD8CBF4, 0xC2EAD7, 0xC1DDF8, 0xFADAC0, 0xFDEEB9],
+            DarkStops: [0x362233, 0x28213D, 0x1D2E2C, 0x1C283B, 0x352524, 0x332D22]),
+        new("ombreBlushLavender", "Blush & Lavender", BackdropGroup.Ombre, 0xF8CDD9, 0x382134, 0xC5E0FA, 0x1D283E,
+            LightStops: [0xF8CDD9, 0xE7D0F5, 0xD5C7F2, 0xC5E0FA],
+            DarkStops: [0x382134, 0x2F223E, 0x26213F, 0x1D283E]),
+        new("ombreMintSky", "Mint & Baby Blue", BackdropGroup.Ombre, 0xC1EBD7, 0x1B302C, 0xD9CBF5, 0x2A223D,
+            LightStops: [0xC1EBD7, 0xC4E7EC, 0xC1DDF8, 0xD9CBF5],
+            DarkStops: [0x1B302C, 0x1B2E36, 0x1C283C, 0x2A223D]),
+        new("ombrePeachCream", "Peach & Buttercream", BackdropGroup.Ombre, 0xF7CBD7, 0x382230, 0xFEF0BE, 0x342E21,
+            LightStops: [0xF7CBD7, 0xFAD6BE, 0xFDE4B9, 0xFEF0BE],
+            DarkStops: [0x382230, 0x382623, 0x362B22, 0x342E21]),
+        new("ombreSunsetPrism", "Prism Sunset", BackdropGroup.Ombre, 0xFDEEB9, 0x342D22, 0xC2DEF8, 0x1D283D,
+            LightStops: [0xFDEEB9, 0xFAD8BE, 0xF7C9D6, 0xD8CBF4, 0xC2DEF8],
+            DarkStops: [0x342D22, 0x372624, 0x362233, 0x28213D, 0x1D283D]),
+    ];
+
     public static readonly IReadOnlyList<BackdropPresetInfo> All =
-        [.. Classic, .. Solids, .. Photographic, .. Illustrated, .. Painted, .. Doodles];
+        [.. Classic, .. Ombre, .. Solids, .. Photographic, .. Illustrated, .. Painted, .. Doodles];
 
     public static IReadOnlyList<BackdropPresetInfo> ByGroup(BackdropGroup group) => group switch
     {
         BackdropGroup.Classic => Classic,
+        BackdropGroup.Ombre => Ombre,
         BackdropGroup.Solids => Solids,
         BackdropGroup.Photographic => Photographic,
         BackdropGroup.Illustrated => Illustrated,
@@ -488,6 +511,8 @@ public sealed class BackdropPrefs(IPreferences prefs)
         }
         Changed?.Invoke();
     }
+
+    public static void NotifyChanged() => Changed?.Invoke();
 
     public void Reset(BackdropPlace place)
     {

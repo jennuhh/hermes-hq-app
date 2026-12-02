@@ -408,7 +408,7 @@ public sealed class EditHeadDialog
     }
 
     static Brush? Res(string key) =>
-        Application.Current.Resources.TryGetValue(key, out var value) ? value as Brush : null;
+        HermesHQ.ThemeBrushes.Get(key);
 
     // MARK: The desktop copy
 

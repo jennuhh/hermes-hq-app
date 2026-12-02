@@ -172,6 +172,7 @@ public static class OpenQuicklyPanel
             column.Children.Add(_empty);
             _panel.Child = column;
 
+            _overlay.RequestedTheme = Features.Settings.ThemeService.Dark ? ElementTheme.Dark : ElementTheme.Light;
             _overlay.Children.Add(_panel);
             // A click outside the panel closes it.
             _overlay.Tapped += (_, e) => { if (ReferenceEquals(e.OriginalSource, _overlay)) Close(); };
@@ -354,6 +355,6 @@ public static class OpenQuicklyPanel
             Application.Current.Resources.TryGetValue(key, out var s) ? s as Style : null;
 
         private static Brush? Brush(string key) =>
-            Application.Current.Resources.TryGetValue(key, out var b) ? b as Brush : null;
+            ThemeBrushes.Get(key);
     }
 }

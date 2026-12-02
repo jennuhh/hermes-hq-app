@@ -73,6 +73,29 @@ public static class TranscriptFeature
         });
         Thinking.AddOrUpdate(ctx.Page, thinking);
 
+        // Settings › Chat › Files Button in Chats: quick folder button in the chat header bar.
+        var filesClosed = false;
+        var filesButton = new Button
+        {
+            Style = Application.Current.Resources["QuietButtonStyle"] as Style,
+            Content = new FontIcon { Glyph = "\uE8B7", FontSize = 14 },
+            Visibility = Hermes.Core.Settings.ChatPrefs.FileBrowser ? Visibility.Visible : Visibility.Collapsed,
+        };
+        ToolTipService.SetToolTip(filesButton, "Files");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(filesButton, "Files");
+        filesButton.Click += (_, _) =>
+        {
+            ctx.ShowInspector(true);
+            inspector.Show(ChatInspector.Tab.Files);
+        };
+        ctx.HeaderTrailing.Children.Add(filesButton);
+        void OnChatPrefsChanged() => ui.TryEnqueue(() =>
+        {
+            if (!filesClosed) filesButton.Visibility = Hermes.Core.Settings.ChatPrefs.FileBrowser ? Visibility.Visible : Visibility.Collapsed;
+        });
+        Hermes.Core.Settings.ChatPrefs.Changed += OnChatPrefsChanged;
+        ctx.Closed += () => { filesClosed = true; Hermes.Core.Settings.ChatPrefs.Changed -= OnChatPrefsChanged; };
+
         // "Couldn’t Send" (§6.3): one card over ChatSession.SendFailure, for typed and memo refusals alike (the latest
         // wins); Try Again sends what is in the box.
         var sendCard = new ContentControl { IsTabStop = false, HorizontalContentAlignment = HorizontalAlignment.Stretch };

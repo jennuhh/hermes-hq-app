@@ -121,10 +121,10 @@ public static class ThemeService
         ("HQOrangeBrush", t => t.Orange),
         // [crisp-frosted-chrome] Whisper hairline and frosted bar veil (`ddcf7975e`, App/Theme/DesktopFrost.swift).
         ("HQWhisperLineBrush", t => t.WhisperLine),
-        ("HQFrostedBarBrush", t => ThemeResolver.FrostedBarVeil(t, reduceTransparency: !WindowTransparency.IsEnabled || SystemHighContrast)),
+        ("HQFrostedBarBrush", t => ThemeResolver.FrostedBarVeil(t, reduceTransparency: !WindowTransparency.IsEnabled || SystemHighContrast || HermesHQ.Shell.GlassShell.SystemReduceTransparency)),
         // [window-transparency] Layered desktop glass shell & floating canvas surfaces (`e2f3aaf39`, App/Mac/MacGlassShell.swift).
-        ("HQGlassVeilBrush", _ => WindowTransparency.ShellBackdropColor(ThemeResolver.Resolve(State), Dark, WindowTransparency.IsEnabled && !SystemHighContrast)),
-        ("HQGlassCanvasSurfaceBrush", _ => WindowTransparency.CanvasSurfaceColor(ThemeResolver.Resolve(State), Dark, WindowTransparency.IsEnabled && !SystemHighContrast)),
+        ("HQGlassVeilBrush", _ => WindowTransparency.ShellBackdropColor(Set, Dark, WindowTransparency.IsEnabled && !SystemHighContrast && !HermesHQ.Shell.GlassShell.SystemReduceTransparency)),
+        ("HQGlassCanvasSurfaceBrush", _ => WindowTransparency.CanvasSurfaceColor(Set, Dark, WindowTransparency.IsEnabled && !SystemHighContrast && !HermesHQ.Shell.GlassShell.SystemReduceTransparency)),
         ("HQGlassCanvasBorderBrush", _ => WindowTransparency.CanvasBorderColor(Dark)),
     ];
 
@@ -246,11 +246,14 @@ public static class ThemeService
         if (style == CardStyle.Glass)
         {
             // Liquid Glass: real in-app GPU-blurred Acrylic over the App Background.
+            var pastel = State.Skin.Id == "pastel-prism";
             brush.AlwaysUseFallback = false;
-            brush.TintColor = Dark ? Color.FromArgb(255, 28, 30, 36) : Color.FromArgb(255, 255, 255, 255);
-            brush.TintOpacity = Dark ? 0.22 : 0.16;
-            brush.TintLuminosityOpacity = Dark ? 0.34 : 0.28;
-            brush.FallbackColor = ToColor(t.Page.Alpha(Dark ? 0.42 : 0.48));
+            brush.TintColor = pastel
+                ? (Dark ? Color.FromArgb(255, 36, 30, 56) : Color.FromArgb(255, 255, 255, 255))
+                : (Dark ? Color.FromArgb(255, 28, 30, 36) : Color.FromArgb(255, 255, 255, 255));
+            brush.TintOpacity = pastel ? (Dark ? 0.28 : 0.34) : (Dark ? 0.22 : 0.16);
+            brush.TintLuminosityOpacity = pastel ? (Dark ? 0.42 : 0.54) : (Dark ? 0.34 : 0.28);
+            brush.FallbackColor = ToColor(t.Page.Alpha(pastel ? (Dark ? 0.56 : 0.68) : (Dark ? 0.42 : 0.48)));
             return;
         }
         if (style == CardStyle.Tinted)
@@ -376,6 +379,24 @@ public static class ThemeService
         Chosen = value;
         AppLog.Note("settings", $"appearance {value}");
         Refresh();
+    }
+
+    /// One-click preset applying the Pastel Prism skin, multi-stop Pastel Ombré backdrop,
+    /// Liquid Glass frosted cards, Glass chat bubbles, and generous 18pt rounded corners.
+    public static void ApplyPastelLiquidGlass()
+    {
+        Store.SetDesktopLook(false);
+        Store.PickSkin("pastel-prism");
+        Store.SetBubbleStyle(BubbleStyle.Glass);
+        Store.SetBubbleCorners(18);
+        Store.SetPlainReplies(false);
+        var bg = BackdropPainter.Prefs;
+        bg.SetPreset(BackdropPlace.App, "ombrePrism");
+        bg.SetDim(BackdropPlace.App, 10);
+        bg.SetSameAsApp(true);
+        bg.SetCardStyle(CardStyle.Glass);
+        AppLog.Note("settings", "applied Pastel Liquid Glass preset");
+        Reload();
     }
 
     public static void PickSkin(string id)

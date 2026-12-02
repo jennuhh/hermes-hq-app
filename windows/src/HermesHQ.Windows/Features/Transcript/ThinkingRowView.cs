@@ -146,12 +146,14 @@ internal sealed class ThinkingRowView
         var session = ctx.Session;
         session.Changed += view.Queue;
         ChatDisplaySettings.Changed += view.Queue;
+        Hermes.Core.Settings.ThinkingBarRow.Changed += view.Queue;
         ctx.WaitsOnUserChanged += view.Queue;
         ctx.Closed += () =>
         {
             view._closed = true;
             session.Changed -= view.Queue;
             ChatDisplaySettings.Changed -= view.Queue;
+            Hermes.Core.Settings.ThinkingBarRow.Changed -= view.Queue;
             ctx.WaitsOnUserChanged -= view.Queue;
             view._settings.AnimationsEnabledChanged -= view.OnAnimations;
             view._settings.TextScaleFactorChanged -= view.OnTextScale;
@@ -267,10 +269,12 @@ internal sealed class ThinkingRowView
         var session = _ctx.Session;
         // ChatViewController's isRunning: our turn or another process's, not while a send waits for the owner.
         var turn = ExternalSurfaces.Transcript(session.Busy, session.ExternalWorking, session.WaitingForOwner != null);
-        var row = ThinkingRow.Build(new ThinkingRow.Input(session.Messages, turn.Running, BotName)
-        {
-            Style = ChatDisplaySettings.Style, WaitsOnUser = _ctx.WaitsOnUser, Roster = DeliveryRoster.Seats,
-        });
+        var row = Hermes.Core.Settings.ThinkingBarRow.IsOn
+            ? ThinkingRow.Build(new ThinkingRow.Input(session.Messages, turn.Running, BotName)
+            {
+                Style = ChatDisplaySettings.Style, WaitsOnUser = _ctx.WaitsOnUser, Roster = DeliveryRoster.Seats,
+            })
+            : null;
         var was = _row;
         _row = row;
         if (row == null)

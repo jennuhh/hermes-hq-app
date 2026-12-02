@@ -897,7 +897,7 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
     /// `compose(profile: pickedBot, asksProject: true)` (Features/NewChat).
     private void Compose_Click(object sender, RoutedEventArgs e)
     {
-        if (Store is { } store) HermesHQ.Features.NewChat.NewChatSheet.Show(XamlRoot, store.BotFilter, asksProject: true);
+        if (Store is { } store) HermesHQ.Features.NewChat.NewChatSheet.Show(XamlRoot, store.BotFilter, asksProject: Hermes.Core.Settings.ChatPrefs.NewChatAsksProject);
     }
 
     private void Refresh_Click(object sender, RoutedEventArgs e) => _ = Store?.RefreshAsync();

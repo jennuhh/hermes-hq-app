@@ -110,7 +110,7 @@ public static class ShortcutsSheet
         Application.Current.Resources.TryGetValue(key, out var s) ? s as Style : null;
 
     private static Brush? Brush(string key) =>
-        Application.Current.Resources.TryGetValue(key, out var b) ? b as Brush : null;
+        HermesHQ.ThemeBrushes.Get(key);
 }
 
 /// A `KeyChord` as a WinUI accelerator (the shell registers its keys through this).

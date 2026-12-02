@@ -1,5 +1,6 @@
 using Hermes.Core.Composer;
 using Hermes.Core.Net;
+using Hermes.Core.Settings;
 using HermesHQ.Services;
 using HermesHQ.Shell;
 using Microsoft.UI.Dispatching;
@@ -166,7 +167,14 @@ internal sealed class ComposerController : IModelSwitchUi
             if (trimmed.Length > 0) SaveEdit(trimmed);
             return false; // SaveEdit set the box itself
         }
+        var queueByDefault = ChatPrefs.SendWhileBusy == "queue";
         // A memo showing (the recorder's locked or review take, or the draft chip) goes with the field's words.
+        if (_memo.HasDraft && queueByDefault)
+        {
+            _c.Queue.QueuesNextSend = true;
+            if (_memo.PrimarySend()) { _drawer.Close(); return true; }
+            _c.Queue.QueuesNextSend = false;
+        }
         if (_memo.PrimarySend())
         {
             _drawer.Close();
@@ -179,7 +187,7 @@ internal sealed class ComposerController : IModelSwitchUi
             return false;
         }
         _drawer.Close();
-        _c.Send(text);
+        _c.Send(text, queue: queueByDefault);
         return true;
     }
 
@@ -202,20 +210,21 @@ internal sealed class ComposerController : IModelSwitchUi
             }
         }
         if (e.Key == VirtualKey.Escape && _editingId != null) { CancelEdit(); return true; }
-        // Ctrl+Enter (the Mac's ⌘Return): this send waits in the queue behind a running reply instead of going into it.
+        // Ctrl+Enter (the Mac's ⌘Return): does the opposite of Settings › Chat › Send While Replying.
         if (e.Key == VirtualKey.Enter && Down(VirtualKey.Control) && _editingId == null)
         {
+            var queueAlternate = ChatPrefs.SendWhileBusy != "queue";
             var text = _ctx.Composer.Text;
             // The draft chip waits in the queue the same way (the next SendMemo reads QueuesNextSend).
             if (_memo.HasDraft)
             {
-                _c.Queue.QueuesNextSend = true;
+                _c.Queue.QueuesNextSend = queueAlternate;
                 if (_memo.PrimarySend()) { _drawer.Close(); SetText(""); return true; }
                 _c.Queue.QueuesNextSend = false;
             }
             if (ComposerText.SendText(text).Length == 0) return true;
             _drawer.Close();
-            _c.Send(text, queue: true);
+            _c.Send(text, queue: queueAlternate);
             SetText("");
             return true;
         }

@@ -115,6 +115,7 @@
                      sidebar's foot the folded rail cut it to "Arc" (Hermes.Core.Shell.UndoPillPlacement). The pill's own
                      margin is 6, so the host's is 10 at the sides and the lift less 6 below. -->
                 <Grid x:Name="PillHost" VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Margin="10,0,10,2" />
+                <Grid x:Name="BannerHost" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="16,12,16,0" MaxWidth="360" />
             </Grid>
         </Border>
     </Grid>

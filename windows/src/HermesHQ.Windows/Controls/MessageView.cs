@@ -49,7 +49,7 @@ public sealed partial class MessageView : ContentControl
     private const double TightFoldGap = 2;
     private const string QuietFoldTag = "chat.calm.quiet-fold";
     private static ChatVisualTokens.TypeRamp Type => ChatVisualTokens.Type(ThemeService.State.DesktopLook);
-    private (bool Desktop, bool Plain, int Corner, bool SystemContrast, BubbleStyle Style, bool ChatBackdrop) _drawnLook;
+    private (bool Desktop, bool Plain, int Corner, bool SystemContrast, BubbleStyle Style, bool ChatBackdrop, bool Dark, string SkinId) _drawnLook;
 
     private int _drawnRevision = -1;
     private string? _drawnId;
@@ -85,7 +85,9 @@ public sealed partial class MessageView : ContentControl
     private void OnPalette()
     {
         if (_drawnLook.SystemContrast != ThemeService.SystemHighContrast
-            || ThemeService.State.AppliedBubbleStyle is BubbleStyle.Tinted or BubbleStyle.Card)
+            || _drawnLook.Dark != ThemeService.Dark
+            || _drawnLook.SkinId != ThemeService.State.Skin.Id
+            || ThemeService.State.AppliedBubbleStyle is BubbleStyle.Tinted or BubbleStyle.Card or BubbleStyle.Glass)
         {
             Rebuild();
         }
@@ -114,7 +116,7 @@ public sealed partial class MessageView : ContentControl
         if (Item is not { } item) { Content = null; return; }
         var state = ThemeService.State;
         var hasBackdrop = HasChatBackground();
-        var look = (state.DesktopLook, state.AppliedPlainReplies, state.AppliedBubbleCorners, ThemeService.SystemHighContrast, state.AppliedBubbleStyle, hasBackdrop);
+        var look = (state.DesktopLook, state.AppliedPlainReplies, state.AppliedBubbleCorners, ThemeService.SystemHighContrast, state.AppliedBubbleStyle, hasBackdrop, ThemeService.Dark, state.Skin.Id);
         if (_drawnId == item.Id && _drawnRevision == item.Revision && _drawnLook == look) return;
         _drawnLook = look;
         _drawnId = item.Id;
@@ -1276,7 +1278,7 @@ public sealed partial class MessageView : ContentControl
         stack.Children.Add(buttons);
         var card = new Border
         {
-            Child = stack, Padding = new Thickness(14, 10, 14, 10), CornerRadius = new CornerRadius(ThemeService.State.DesktopLook ? 6 : 12),
+            Child = stack, Padding = new Thickness(14, 10, 14, 10), CornerRadius = new CornerRadius(ThemeService.State.ShapeRadius(ShapeRole.Card, 12)),
             Margin = new Thickness(Side, 6, Side, 6), MaxWidth = Column, HorizontalAlignment = HorizontalAlignment.Left,
             Background = Res<Brush>("HQPromptCardBrush"),
             BorderBrush = Res<Brush>("HQPromptEdgeBrush"), BorderThickness = new Thickness(1),
