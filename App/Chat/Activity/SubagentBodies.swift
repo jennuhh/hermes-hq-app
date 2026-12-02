@@ -125,6 +125,7 @@ final class SubagentsBody: UIView, UITextFieldDelegate, ShelfMeasuredBody {
             }()
             row.update(child, picked: wide && child.id == sel, drillIn: !wide, now: now)
         }
+        alignTimerColumns()
         let wantedRows: [UIView] = ids.compactMap { rows[$0] }
         if list.arrangedSubviews != wantedRows {
             for v in list.arrangedSubviews where !wantedRows.contains(v) { list.removeArrangedSubview(v); v.removeFromSuperview() }
@@ -162,9 +163,15 @@ final class SubagentsBody: UIView, UITextFieldDelegate, ShelfMeasuredBody {
         for (i, v) in views.enumerated() where s.arrangedSubviews.firstIndex(of: v) != i { s.insertArrangedSubview(v, at: i) }
     }
 
-    /// Ticks the timers (no layout change: the timer columns are fixed).
+    private func alignTimerColumns() {
+        let width = rows.values.map(\.timerTextWidth).max() ?? 0
+        for row in rows.values { row.setTimerColumn(width) }
+    }
+
+    /// The timer column widens together when a helper starts showing hours.
     func tick(now: Double) {
         rows.values.forEach { $0.tick(now: now) }
+        alignTimerColumns()
         if selected != nil { detail.tick(now: now) }
     }
 
@@ -314,6 +321,13 @@ final class SubagentRowView: ShelfRowControl {
     private var child: SubagentProgress?
     private var picked = false
     private var chevronWidth: NSLayoutConstraint!
+    private var timerWidth: NSLayoutConstraint!
+    private(set) var timerTextWidth: CGFloat = 0
+    private var timerCharacters = 0
+
+    func setTimerColumn(_ width: CGFloat) {
+        if timerWidth.constant != width { timerWidth.constant = width }
+    }
     /// [inspector] The Mac's right panel: a flat row at the panel's margin with a rule under it (`InspectorLook`).
     private let panel: Bool
     private let rule = UIView()
@@ -355,6 +369,7 @@ final class SubagentRowView: ShelfRowControl {
             addSubview(v)
         }
         let timerW = ceil(("00:00" as NSString).size(withAttributes: [.font: timer.font!]).width)
+        timerWidth = timer.widthAnchor.constraint(equalToConstant: timerW)
         chevronWidth = chevron.widthAnchor.constraint(equalToConstant: 10)
         let side: CGFloat = panel ? InspectorLook.margin : 10
         NSLayoutConstraint.activate([
@@ -369,7 +384,7 @@ final class SubagentRowView: ShelfRowControl {
             title.trailingAnchor.constraint(equalTo: timer.leadingAnchor, constant: -8),
             timer.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -6),
             timer.firstBaselineAnchor.constraint(equalTo: title.firstBaselineAnchor),
-            timer.widthAnchor.constraint(equalToConstant: timerW),
+            timerWidth,
             chevron.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -side),
             chevron.centerYAnchor.constraint(equalTo: centerYAnchor),
             chevronWidth,
@@ -417,6 +432,12 @@ final class SubagentRowView: ShelfRowControl {
         guard let child else { return }
         let text = SubagentRules.formatElapsed(SubagentLook.elapsed(child, now: now))
         if timer.text != text { timer.text = text }
+        let characters = max(5, text.count)
+        if characters != timerCharacters {
+            timerCharacters = characters
+            let sample = characters > 5 ? text : "00:00"
+            timerTextWidth = ceil((sample as NSString).size(withAttributes: [.font: timer.font!]).width)
+        }
     }
 }
 

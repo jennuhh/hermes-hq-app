@@ -100,6 +100,7 @@ final class TerminalTabStrip: UIView {
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             row.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: Self.side),
             row.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -Self.side),
+            scroll.contentLayoutGuide.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
             row.centerYAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerYAnchor),
             rule.leadingAnchor.constraint(equalTo: leadingAnchor),
             rule.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -130,13 +131,17 @@ final class TerminalTabStrip: UIView {
 
     func update(titles: [String], current: Int) {
         if let shown, shown.titles == titles, shown.current == current { return }
+        let preserveOffset = shown?.current == current && shown?.titles.count == titles.count
+        let previousX = scroll.contentOffset.x
         shown = (titles, current)
         row.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (index, title) in titles.enumerated() {
             row.addArrangedSubview(chip(title, index: index, count: titles.count, front: index == current))
         }
         layoutIfNeeded()
-        if row.arrangedSubviews.indices.contains(current) {
+        if preserveOffset {
+            scroll.contentOffset.x = min(max(0, previousX), max(0, scroll.contentSize.width - scroll.bounds.width))
+        } else if row.arrangedSubviews.indices.contains(current) {
             let front = row.arrangedSubviews[current]
             scroll.scrollRectToVisible(front.convert(front.bounds, to: scroll).insetBy(dx: -Self.side, dy: 0), animated: false)
         }
@@ -151,10 +156,10 @@ final class TerminalTabStrip: UIView {
         config.cornerStyle = desktop ? .fixed : .capsule
         config.background.cornerRadius = desktop ? DesktopRows.radius : 0
         config.titleLineBreakMode = .byTruncatingTail
-        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: front ? HQFont.scaled(36).rounded() : 12)
+        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: DeviceWord.isMac ? HQFont.scaled(36).rounded() : max(44, HQFont.scaled(36).rounded()))
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var attributes = attributes
-            attributes.font = HQFont.mono(ofSize: 13, weight: front && !DeviceWord.isMac ? .semibold : .regular)   // [type] Mac: the fill shows the front tab
+            attributes.font = HQFont.mono(ofSize: 13)   // The fill marks the selected tab without changing its measurements.
             return attributes
         }
         let button = UIButton(configuration: config)
@@ -177,7 +182,7 @@ final class TerminalTabStrip: UIView {
             // [ui-sizing] At least 32: its label follows UI Scale, and at 150 % it was cut in a fixed 32 pt chip.
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: HQFont.scaled(32).rounded()),
             button.widthAnchor.constraint(lessThanOrEqualToConstant: HQFont.scaled(220).rounded()),
-            button.widthAnchor.constraint(greaterThanOrEqualToConstant: HQFont.scaled(front ? 88 : 56).rounded()),
+            button.widthAnchor.constraint(greaterThanOrEqualToConstant: HQFont.scaled(88).rounded()),
         ])
         guard front else {
             PointerEffects.outline(button) { [weak button] in

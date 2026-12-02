@@ -682,9 +682,14 @@ struct TasksTests {
         #expect(TodoWords.deleteListMessage(open: 2, done: 0) == "Its 2 tasks are kept, in no list.")
         #expect(TodoWords.deleteListMessage(open: 0, done: 1) == "Its done task is kept, in no list.")
         #expect(TodoWords.deleteListMessage(open: 1, done: 3) == "Its 1 task and 3 done tasks are kept, in no list.")
-        #expect(TodoWords.alertNote(hasTime: true) == "This phone reminds you at that time.")
+        #if targetEnvironment(macCatalyst)
+        let device = "This Mac"
+        #else
+        let device = "This phone"
+        #endif
+        #expect(TodoWords.alertNote(hasTime: true) == "\(device) reminds you at that time.")
         let day = TodoWords.alertNote(hasTime: false, calendar: Self.calendar, locale: Locale(identifier: "en_US"))
-        #expect(day.hasPrefix("This phone reminds you at 9:00") && day.hasSuffix("that day."), "\(day)")
+        #expect(day.hasPrefix("\(device) reminds you at 9:00") && day.hasSuffix("that day."), "\(day)")
         #expect(TodoRemindersImport.importResult(added: 3, of: 3, reason: nil) == "Imported 3 reminders")
         #expect(TodoRemindersImport.importResult(added: 1, of: 3, reason: "x") == "Imported 1 reminder. 2 couldn’t be added.")
         #expect(TodoRemindersImport.importResult(added: 0, of: 2, reason: "The gateway is busy.") == "Couldn’t import your reminders. The gateway is busy.")

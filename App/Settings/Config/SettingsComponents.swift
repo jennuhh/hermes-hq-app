@@ -346,3 +346,87 @@ struct SettingsHairline: View {
         #endif
     }
 }
+
+/// Intercept Escape before the native editor resigns and a pending preference can be saved.
+extension View {
+    func preferenceDraftEscape(while focused: Bool, _ discard: @escaping () -> Void) -> some View {
+        modifier(PreferenceDraftEscape(focused: focused, discard: discard))
+    }
+}
+
+private struct PreferenceDraftEscape: ViewModifier {
+    let focused: Bool
+    let discard: () -> Void
+    @State private var binding = PreferenceDraftEscapeBinding()
+
+    func body(content: Content) -> some View {
+        content.onChange(of: focused) { _, active in
+            if active {
+                binding.discard = discard
+                UIApplication.shared.sendAction(#selector(UIView.hqBindDraftEscape(_:)), to: nil, from: binding, for: nil)
+            } else {
+                binding.detach()
+            }
+        }.onDisappear { binding.detach() }
+    }
+}
+
+@MainActor private final class PreferenceDraftEscapeBinding: NSObject {
+    static var association: UInt8 = 0
+    private weak var field: (UIView & UITextInput)?
+    private weak var host: UIViewController?
+    var discard: (() -> Void)?
+    private let command = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(UIView.hqDiscardDraft(_:)))
+    private var installed = false
+
+    func attach(to field: UIView & UITextInput) {
+        self.field = field
+        var ancestor: UIResponder? = field
+        while let next = ancestor, !(next is UIViewController) { ancestor = next.next }
+        host = ancestor as? UIViewController
+        objc_setAssociatedObject(field, &Self.association, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        command.wantsPriorityOverSystemBehavior = true
+        if let textField = field as? UITextField {
+            textField.addTarget(self, action: #selector(syncCommand), for: .editingChanged)
+        } else {
+            NotificationCenter.default.addObserver(self, selector: #selector(syncCommand), name: UITextView.textDidChangeNotification, object: field)
+        }
+        syncCommand()
+    }
+
+    @objc private func syncCommand() {
+        guard let field else { return }
+        // During composition the input method owns Escape.
+        let enable = field.markedTextRange == nil
+        guard enable != installed else { return }
+        if enable { host?.addKeyCommand(command) } else { host?.removeKeyCommand(command) }
+        installed = enable
+    }
+
+    func detach() {
+        if let field {
+            (field as? UITextField)?.removeTarget(self, action: #selector(syncCommand), for: .editingChanged)
+            NotificationCenter.default.removeObserver(self, name: UITextView.textDidChangeNotification, object: field)
+            if installed { host?.removeKeyCommand(command) }
+            if objc_getAssociatedObject(field, &Self.association) as? PreferenceDraftEscapeBinding === self {
+                objc_setAssociatedObject(field, &Self.association, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            }
+        }
+        field = nil
+        host = nil
+        installed = false
+        discard = nil
+    }
+}
+
+private extension UIView {
+    @objc func hqBindDraftEscape(_ sender: Any?) {
+        guard let editor = self as? (UIView & UITextInput) else { return }
+        (sender as? PreferenceDraftEscapeBinding)?.attach(to: editor)
+    }
+
+    @objc func hqDiscardDraft(_ sender: UIKeyCommand) {
+        guard let editor = self as? UITextInput, editor.markedTextRange == nil else { return }
+        (objc_getAssociatedObject(self, &PreferenceDraftEscapeBinding.association) as? PreferenceDraftEscapeBinding)?.discard?()
+    }
+}

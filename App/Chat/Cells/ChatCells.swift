@@ -761,7 +761,7 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         for (i, v) in blockViews.enumerated() {
             if i < b.blocks.count {
                 v.isHidden = false
-                v.configure(b.blocks[i], mine: b.mine, window: window)
+                v.configure(b.blocks[i], mine: b.mine, window: window, rowID: row.id, scope: row.scope)
                 v.setStreaming(spec.streaming && !b.mine, key: "\(row.id):\(i)")
             } else {
                 v.isHidden = true

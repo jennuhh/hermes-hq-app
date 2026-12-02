@@ -220,12 +220,19 @@ final class MoreWorkspaceController: UITableViewController {
     let isTable: Bool
     /// [mac-tools] The folder under the root the table is showing (nil: the root itself).
     private var browsed: String?
+    private struct FolderPosition {
+        var child: String
+        var offsetY: CGFloat
+    }
+    private var folderPositions: [String: FolderPosition] = [:]
+    private var returningTo: String?
     /// [mac-tools] The file whose page is in the pane beside the table, and that page: its row stays marked.
     private var markedPath: String?
     private weak var markedPage: UIViewController?
     private let tableHeader = MacFilesHeaderView()
     /// [macpass r4 tools] The listed kinds' widest word, so a narrow table's Kind column fits "QuickTime Movie".
     private var tableKindNeed: CGFloat?
+    private var largestChangeCount = 0
     private var barBotButton: UIButton?
     private static let live = NSHashTable<MoreWorkspaceController>.weakObjects()
     /// Chooser pages: called with the folder to use.
@@ -332,6 +339,7 @@ final class MoreWorkspaceController: UITableViewController {
         let side = DeviceWord.isMac ? MacInset.side : 16
         tableView.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: side, bottom: 0, trailing: side)
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "row")
+        tableView.register(PadChangeCell.self, forCellReuseIdentifier: "pad-change")
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "state")
         tableView.register(MoreWorkspaceRootCell.self, forCellReuseIdentifier: "root")
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "bot")
@@ -487,10 +495,17 @@ final class MoreWorkspaceController: UITableViewController {
 
     private func show(_ next: Content) {
         content = next
+        if traitCollection.userInterfaceIdiom == .pad, case .changes(let changes) = next {
+            largestChangeCount = PadChangeCell.largestCount(in: changes)
+        }
         if case .state(_, _, let retry, _) = next, isChooser { useItem?.isEnabled = !retry }
         else if isChooser { useItem?.isEnabled = true }
         tableView.reloadData()
-        if isTable { fillTableHeader(); restoreMark() }
+        if isTable {
+            fillTableHeader()
+            restoreMark()
+            if case .entries(let entries) = next { restoreFolderPosition(in: entries) }
+        }
     }
 
     private func reloadHeader() {
@@ -590,6 +605,24 @@ final class MoreWorkspaceController: UITableViewController {
         }
     }
 
+    private func restoreFolderPosition(in entries: [WorkspaceEntry]) {
+        guard let returningTo, returningTo == directory,
+              let saved = folderPositions.removeValue(forKey: returningTo) else { return }
+        self.returningTo = nil
+        tableView.layoutIfNeeded()
+        let minY = -tableView.adjustedContentInset.top
+        let maxY = max(minY, tableView.contentSize.height + tableView.adjustedContentInset.bottom - tableView.bounds.height)
+        tableView.contentOffset.y = min(maxY, max(minY, saved.offsetY))
+        guard let row = entries.firstIndex(where: { $0.path == saved.child }) else { return }
+        let index = IndexPath(row: row, section: contentSection)
+        tableView.selectRow(at: index, animated: false, scrollPosition: .none)
+        if tableView.cellForRow(at: index) == nil { tableView.scrollToRow(at: index, at: .middle, animated: false) }
+        if let cell = tableView.cellForRow(at: index) {
+            UIFocusSystem.focusSystem(for: cell)?.requestFocusUpdate(to: cell)
+            HQAnnounce.layoutChanged(cell)
+        }
+    }
+
     /// Lists `path` in place (a folder's row, or a folder in the trail).
     private func browse(_ path: String) {
         guard isTable, mode == .root, let root = space.root?.path, Self.isUnder(path, root) else { return }
@@ -599,6 +632,15 @@ final class MoreWorkspaceController: UITableViewController {
         if markedPage != nil {
             MainTabController.current?.split?.closeDetail(animated: false)
             mark(nil, page: nil)
+        }
+        returningTo = nil
+        if let parent = directory, path != parent {
+            if Self.isUnder(path, parent), case .entries = content {
+                folderPositions[parent] = FolderPosition(child: path, offsetY: tableView.contentOffset.y)
+            } else if Self.isUnder(parent, path), folderPositions[path] != nil {
+                returningTo = path
+            }
+            folderPositions = folderPositions.filter { Self.isUnder(path, $0.key) }
         }
         browsed = path == root ? nil : path
         content = .loading
@@ -709,6 +751,8 @@ final class MoreWorkspaceController: UITableViewController {
             guard let self else { return }
             self.space.setChosen(chosen)
             self.browsed = nil
+            self.folderPositions.removeAll()
+            self.returningTo = nil
             self.repoRoot = nil
             self.navigationController?.popToViewController(self, animated: true)
             // [mac-tools] The chooser stood in the pane beside the table: it leaves with the choice.
@@ -728,6 +772,8 @@ final class MoreWorkspaceController: UITableViewController {
                 PagesHaptics.selection()
                 self.space.setChosen(nil)
                 self.browsed = nil
+                self.folderPositions.removeAll()
+                self.returningTo = nil
                 self.repoRoot = nil
                 self.reload()
             })
@@ -742,6 +788,8 @@ final class MoreWorkspaceController: UITableViewController {
                 PagesHaptics.selection()
                 self.space.setProfile(bot.id)
                 self.browsed = nil
+                self.folderPositions.removeAll()
+                self.returningTo = nil
                 self.repoRoot = nil
                 self.reload()
             }
@@ -836,7 +884,7 @@ final class MoreWorkspaceController: UITableViewController {
                      name: NSAttributedString(string: entry.name, attributes: [.font: MacFilesTable.name, .foregroundColor: HQPalette.label]),
                      columns: [(NSAttributedString(string: kind, attributes: [.font: MacFilesTable.text, .foregroundColor: HQPalette.label2]),
                                 .kind)],
-                     busy: busyPath == entry.path)
+                     busy: busyPath == entry.path, fullPath: entry.path)
             cell.accessibilityIdentifier = "workspace.entry.\(entry.name)"
             cell.accessibilityLabel = "\(entry.name), \(kind)"
             return cell
@@ -853,23 +901,24 @@ final class MoreWorkspaceController: UITableViewController {
             }
             name.append(NSAttributedString(string: (change.path as NSString).lastPathComponent,
                                            attributes: [.font: MacFilesTable.name, .foregroundColor: HQPalette.label]))
-            let lines = NSMutableAttributedString()
-            // [macpass r4 tools] A binary change read "+0" in green; it says "Binary" (a rename with no lines: nothing).
+            let lines: NSAttributedString
+            let additions: NSAttributedString?
             if let word = MoreWorkspaceRoot.linesWord(added: change.added, removed: change.removed, status: change.status, path: change.path) {
-                lines.append(NSAttributedString(string: word, attributes: [.font: MacFilesTable.text, .foregroundColor: HQPalette.label2]))
-            } else if change.added > 0 || change.removed == 0 {
-                lines.append(NSAttributedString(string: "+\(max(0, change.added))", attributes: [.font: MacFilesTable.text, .foregroundColor: ChatPalette.green]))
-            }
-            if change.removed > 0 {
-                lines.append(NSAttributedString(string: (lines.length > 0 ? " " : "") + "−\(change.removed)",
-                                                attributes: [.font: MacFilesTable.text, .foregroundColor: HQPalette.red]))
+                lines = NSAttributedString(string: word, attributes: [.font: MacFilesTable.text, .foregroundColor: HQPalette.label2])
+                additions = nil
+            } else {
+                let font = HQFont.monoFace(ofSize: MacFilesTable.text.pointSize)
+                let plus = change.added > 0 || change.removed == 0 ? "+\(max(0, change.added))" : ""
+                let minus = change.removed > 0 ? "−\(change.removed)" : ""
+                additions = NSAttributedString(string: plus, attributes: [.font: font, .foregroundColor: ChatPalette.green])
+                lines = NSAttributedString(string: minus, attributes: [.font: font, .foregroundColor: HQPalette.red])
             }
             cell.set(symbol: MoreWorkspaceRoot.statusSymbol(change.status),
                      tint: deleted ? HQPalette.red : added ? ChatPalette.green : HQPalette.orange,
                      name: name,
                      columns: [(NSAttributedString(string: change.statusName, attributes: [.font: MacFilesTable.text, .foregroundColor: HQPalette.label2]),
                                 .status), (lines, .lines)],
-                     busy: false)
+                     busy: false, fullPath: fullPath(change) ?? change.path, additions: additions)
             cell.accessibilityIdentifier = "workspace.change.\(change.path)"
             let spoken = MoreWorkspaceRoot.linesWord(added: change.added, removed: change.removed, status: change.status, path: change.path)
                 .map { $0 == "Binary" ? ", Binary" : "" } ?? ", \(change.added) added, \(change.removed) removed"
@@ -941,7 +990,8 @@ final class MoreWorkspaceController: UITableViewController {
             cell.backgroundConfiguration = nil
             return cell
         case .changes(let changes):
-            let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
+            let reuseID = traitCollection.userInterfaceIdiom == .pad ? "pad-change" : "row"
+            let cell = tableView.dequeueReusableCell(withIdentifier: reuseID, for: indexPath)
             let change = changes[indexPath.row]
             let letter = MoreWorkspaceRoot.statusLetter(change.status)
             var config = UIListContentConfiguration.subtitleCell().hqScaled()
@@ -960,7 +1010,11 @@ final class MoreWorkspaceController: UITableViewController {
             let added = letter == "A" || letter == "?", deleted = letter == "D"
             config.image = UIImage(systemName: MoreWorkspaceRoot.statusSymbol(change.status))
             config.imageProperties.tintColor = deleted ? HQPalette.red : added ? ChatPalette.green : HQPalette.orange
-            cell.contentConfiguration = config
+            if let padCell = cell as? PadChangeCell {
+                padCell.set(change, compact: config, largestCount: largestChangeCount)
+            } else {
+                cell.contentConfiguration = config
+            }
             cell.backgroundConfiguration = nil
             cell.accessoryView = nil
             cell.hqDisclosure()   // [mac] Stress test 2026-10-28 #51 (round 6): the quiet Mac chevron

@@ -322,7 +322,7 @@ import UserNotifications
 
     private func start(_ begin: @escaping @Sendable () async throws -> String) {
         guard let api else { return }
-        let run = GatewayActionRun(status: { try await api.status($0) })
+        let run = GatewayActionRun(status: { try await api.status($0, lines: ActionOutput.requestedLineLimit) })
         run.patience = .seconds(3 * 3600)   // the bot wait alone can be half an hour; the steps say where it is
         run.onRead = { [weak self] answer in self?.read(answer) }
         run.onFinish = { [weak self] _ in self?.actionEnded() }

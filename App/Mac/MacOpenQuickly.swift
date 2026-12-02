@@ -32,6 +32,7 @@ import UIKit
     /// is taken out in viewDidLoad.
     private let table = UITableView(frame: .zero, style: .grouped)
     private var groups: [MoreSearch.Group] = []
+    private var queryTerms: [String] = []
     private var marked = IndexPath(row: 0, section: 0)
     private var tableHeight: NSLayoutConstraint!
     private var lastHeight: CGFloat = 0
@@ -295,11 +296,17 @@ import UIKit
         tableHeight.constant = groups.isEmpty ? 80 : min(room, table.contentSize.height + 6)
     }
 
-    private func typed() {
+    private func typed(expandingSessions: Bool = false) {
         let query = (field.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        groups = query.isEmpty ? search.recent() : search.results(for: query)
+        queryTerms = MoreSearch.normalize(query).split(separator: " ").map(String.init)
+        let previous = marked
+        groups = search.distinguishingSessionTimes(in: query.isEmpty ? search.recent() : search.results(for: query, allSessions: expandingSessions))
         let start = MoreSearch.startRow(groups, query: query)   // [Mac AAA 2026-11-16] an exact name first
         marked = IndexPath(row: start.row, section: start.section)
+        if expandingSessions, groups.indices.contains(previous.section),
+           groups[previous.section].kind == .sessions, groups[previous.section].rows.indices.contains(previous.row) {
+            marked = previous
+        }
         table.reloadData()
         table.backgroundView = groups.isEmpty ? emptyNote(query) : nil
         sizeTable()
@@ -319,7 +326,10 @@ import UIKit
 
     func numberOfSections(in tableView: UITableView) -> Int { groups.count }
 
-    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { groups[section].rows.count }
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        let group = groups[section]
+        return group.rows.count + (group.showAll == nil ? 0 : 1)
+    }
 
     func tableView(_ tableView: UITableView, heightForFooterInSection section: Int) -> CGFloat { .leastNormalMagnitude }
 
@@ -345,25 +355,38 @@ import UIKit
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
         let group = groups[indexPath.section]
-        let item = group.rows[indexPath.row]
         var content = UIListContentConfiguration.subtitleCell().hqScaled()
-        content.text = item.title
-        content.textProperties.font = HQFont.preferred(.body)
-        content.textProperties.color = HQPalette.label
-        content.secondaryText = item.detail.isEmpty ? nil : item.detail
-        content.secondaryTextProperties.font = HQFont.preferred(.footnote)
-        content.secondaryTextProperties.color = HQPalette.label2
-        content.secondaryTextProperties.numberOfLines = 1
-        let picture = search.quickPicture(group.kind, item, side: 24, traits: tableView.traitCollection)   // [mac] Mac polish #63
-        content.image = picture.image
-        if picture.glyph { content.imageProperties.tintColor = HQPalette.label2 }
+        if group.rows.indices.contains(indexPath.row) {
+            let item = group.rows[indexPath.row]
+            content.attributedText = MoreSearchUI.emphasized(item.title, terms: queryTerms, font: HQFont.preferred(.body), weight: .semibold)
+            content.textProperties.color = HQPalette.label
+            if !item.detail.isEmpty { content.secondaryAttributedText = MoreSearchUI.emphasized(item.detail, terms: queryTerms, font: HQFont.preferred(.footnote), weight: .semibold) }
+            content.secondaryTextProperties.color = HQPalette.label2
+            content.secondaryTextProperties.numberOfLines = 1
+            let picture = search.quickPicture(group.kind, item, side: 24, traits: tableView.traitCollection)
+            content.image = picture.image
+            if picture.glyph { content.imageProperties.tintColor = HQPalette.label2 }
+            cell.accessibilityIdentifier = "open-quickly.\(group.kind.rawValue).\(item.id)"
+        } else {
+            content.text = "Show all \(group.total) sessions"
+            content.textProperties.font = HQFont.preferred(.body)
+            content.textProperties.color = HQPalette.tintText
+            content.image = UIImage(systemName: "ellipsis")
+            content.imageProperties.tintColor = HQPalette.tintText
+            cell.accessibilityIdentifier = "open-quickly.sessions.show-all"
+        }
         content.imageProperties.maximumSize = CGSize(width: 24, height: 24)
-        content.imageProperties.reservedLayoutSize = CGSize(width: 24, height: 24)   // faces and glyphs in one column
+        content.imageProperties.reservedLayoutSize = CGSize(width: 24, height: 24)
         content.imageToTextPadding = 12
         cell.contentConfiguration = content
-        cell.accessibilityIdentifier = "open-quickly.\(group.kind.rawValue).\(item.id)"
-        cell.backgroundConfiguration = rowBackground(indexPath == marked)
+        mark(cell, selected: indexPath == marked)
         return cell
+    }
+
+    private func mark(_ cell: UITableViewCell?, selected: Bool) {
+        guard let cell else { return }
+        cell.backgroundConfiguration = rowBackground(selected)
+        if selected { cell.accessibilityTraits.insert(.selected) } else { cell.accessibilityTraits.remove(.selected) }
     }
 
     /// The marked row: the window's selection (`MacSelection`), in the accent, as the field has the focus.
@@ -399,25 +422,48 @@ import UIKit
               path != marked else { return }
         let old = marked
         marked = path
-        for p in [old, path] { table.cellForRow(at: p)?.backgroundConfiguration = rowBackground(p == path) }
+        for p in [old, path] { mark(table.cellForRow(at: p), selected: p == path) }
     }
 
     @objc private func moveUp() { move(by: -1) }
     @objc private func moveDown() { move(by: 1) }
 
     private func move(by step: Int) {
-        let flat = groups.indices.flatMap { section in groups[section].rows.indices.map { IndexPath(row: $0, section: section) } }
-        guard let at = flat.firstIndex(of: marked) else { return }
-        let next = flat[max(0, min(flat.count - 1, at + step))]
-        guard next != marked else { return }
+        guard groups.indices.contains(marked.section) else { return }
+        var section = marked.section
+        var row = marked.row + step
+        if row < 0 {
+            guard section > 0 else { return }
+            section -= 1
+            row = table.numberOfRows(inSection: section) - 1
+        } else if row >= table.numberOfRows(inSection: section) {
+            guard section + 1 < groups.count else { return }
+            section += 1
+            row = 0
+        }
+        let next = IndexPath(row: row, section: section)
         let old = marked
         marked = next
-        for path in [old, next] { table.cellForRow(at: path)?.backgroundConfiguration = rowBackground(path == next) }
+        for path in [old, next] { mark(table.cellForRow(at: path), selected: path == next) }
+        let group = groups[next.section]
+        let words: [String]
+        if group.rows.indices.contains(next.row) {
+            let item = group.rows[next.row]
+            words = [item.title, item.detail, "\(next.row + 1) of \(group.total)"]
+        } else {
+            words = ["Show all \(group.total) sessions"]
+        }
+        HQAnnounce.say(words.filter { !$0.isEmpty }.joined(separator: ", "))
         table.scrollToRow(at: next, at: .none, animated: false)
     }
 
     private func openMarked() {
-        guard marked.section < groups.count, marked.row < groups[marked.section].rows.count else { return }
+        guard groups.indices.contains(marked.section) else { return }
+        let group = groups[marked.section]
+        guard group.rows.indices.contains(marked.row) else {
+            if group.showAll != nil { typed(expandingSessions: true) }
+            return
+        }
         let kind = groups[marked.section].kind
         let item = groups[marked.section].rows[marked.row]
         AppLog.note("keys", "open quickly: \(kind.rawValue)")

@@ -1015,13 +1015,19 @@ final class ChatMenus: NSObject, ModelSwitchUI {
             Haptics.play(.success)
             MenusHUD.show("Copied", in: screen?.view)
         case .share: shareMessage(markdown, from: source)
-        case .selectText:
-            guard let top = MenusSheet.top(screen) else { return }
-            top.present(SelectTextViewController.make(text: ChatTranscript.readableText(markdown)), animated: true)
+        case .selectText: selectText(markdown)
         case .steps: break   // the [activity] stream's own item
         case .readAloud: screen?.voice.talkToggleRead(messageId: messageId)   // [talk]
         default: performMessageAction(id, messageId: messageId)
         }
+    }
+
+    func selectText(_ markdown: String) {
+        guard let screen, let top = MenusSheet.top(screen) else { return }
+        let sheet = SelectTextViewController.make(text: ChatTranscript.readableText(markdown)) { [weak screen] selected in
+            screen?.showFind(selectedText: selected)
+        }
+        top.present(sheet, animated: true)
     }
 
     /// What Copy, Share and Select Text take from a message: its Markdown; for your voice memo, the words said and

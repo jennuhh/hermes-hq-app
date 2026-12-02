@@ -125,11 +125,11 @@ final class AttachmentTrayView: UIView {
                 for t in inserted { t.alpha = 1; t.transform = .identity }
                 self.layoutTiles(placing: [])
             }
-            if let last = inserted.last {
-                scroll.scrollRectToVisible(last.frame.insetBy(dx: -16, dy: 0), animated: true)
-            }
         } else {
             layoutTiles(placing: [])
+        }
+        if animated, let last = inserted.last {
+            scroll.scrollRectToVisible(last.frame.insetBy(dx: -16, dy: 0), animated: !HQMotion.reduced)
         }
     }
 
@@ -222,7 +222,11 @@ final class TrayTileView: UIView {
     private let ring = ProgressRingView()
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let failedBadge = UIImageView()
+    private let waitingBadge = UIImageView()
     private let removeButton = UIButton(type: .custom)
+    #if !targetEnvironment(macCatalyst)
+    private let removeTip = UIToolTipInteraction()
+    #endif
     /// The ✕ sits on the page colour: an opaque disc behind the symbol, never the photo showing through it.
     private let removeDisc = UIView()
     private let tapControl = UIButton(type: .custom)
@@ -270,6 +274,13 @@ final class TrayTileView: UIView {
         failedBadge.contentMode = .center
         failedBadge.backgroundColor = .clear
         card.addSubview(failedBadge)
+        waitingBadge.image = UIImage(systemName: "clock.fill")
+        waitingBadge.tintColor = ChatPalette.label2
+        waitingBadge.backgroundColor = ChatPalette.page
+        waitingBadge.layer.cornerRadius = 8
+        waitingBadge.clipsToBounds = true
+        waitingBadge.contentMode = .scaleAspectFit
+        card.addSubview(waitingBadge)
         tapControl.addTarget(self, action: #selector(tapped), for: .touchUpInside)
         PointerEffects.outline(tapControl) { [weak self] in
             guard let self else { return nil }
@@ -292,6 +303,9 @@ final class TrayTileView: UIView {
             return PointerEffects.Outline(rect: frame, radius: frame.height / 2, overlay: true)
         }
         addSubview(removeButton)
+        #if !targetEnvironment(macCatalyst)
+        removeButton.addInteraction(removeTip)
+        #endif
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: TrayTileView, _) in view.recolor() }
         // The two lines are placed from their fonts' heights: a live text-size change places them again.
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: TrayTileView, _) in view.setNeedsLayout() }
@@ -309,7 +323,9 @@ final class TrayTileView: UIView {
     var preferredWidth: CGFloat {
         guard let a = attachment, a.kind != .image else { return AttachmentTrayView.tileHeight }
         let nameW = ceil((a.name as NSString).size(withAttributes: [.font: name.font!]).width)
-        let detailW = ceil((detailText as NSString).size(withAttributes: [.font: detail.font!]).width)
+        var sizingDetail = detailText
+        if a.kind == .file, case .uploading = a.upload { sizingDetail = "Uploading 100%" }
+        let detailW = ceil((sizingDetail as NSString).size(withAttributes: [.font: detail.font!]).width)
         return min(240, max(160, 12 + 40 + 10 + max(nameW + Self.nameTrailing - 12, detailW) + 12))
     }
 
@@ -320,6 +336,9 @@ final class TrayTileView: UIView {
     private var detailText: String {
         guard let a = attachment else { return "" }
         if a.kind == .link { return "Link" }
+        if case .uploading = a.upload, let fraction = TransferProgressCenter.shared.fraction(a.id) {
+            return "Uploading \(Int((fraction * 100).rounded()))%"
+        }
         return MediaKinds.detail(name: a.name, bytes: a.byteSize > 0 ? a.byteSize : nil)
     }
 
@@ -343,6 +362,7 @@ final class TrayTileView: UIView {
             progressToken = TransferProgressCenter.shared.observe(a.id) { [weak self] fraction in
                 guard let self, case .uploading? = self.attachment?.upload else { return }
                 self.ring.progress = fraction ?? 0
+                if self.attachment?.kind == .file { self.detail.text = self.detailText }
                 self.applyAccessibility()
             }
         }
@@ -368,13 +388,14 @@ final class TrayTileView: UIView {
 
     private func applyState() {
         guard let a = attachment else { return }
-        var showRing = false, showScrim = false, showSpinner = false, failed = false
+        var showRing = false, showScrim = false, showSpinner = false, waiting = false, failed = false
         var thumbAlpha: CGFloat = 1
         switch a.upload {
         case .preparing(let fraction):
             if let fraction { showRing = true; ring.progress = fraction } else { showSpinner = true }
             thumb.backgroundColor = ChatPalette.fill3
         case .waiting:
+            waiting = true
             thumbAlpha = 0.6
         case .uploading:
             showRing = true
@@ -396,6 +417,7 @@ final class TrayTileView: UIView {
         }
         if showSpinner { spinner.startAnimating() } else { spinner.stopAnimating() }
         failedBadge.isHidden = !failed
+        waitingBadge.isHidden = !waiting
         applyAccessibility()
         tapControl.menu = failed ? failureMenu(a) : nil
         tapControl.showsMenuAsPrimaryAction = failed
@@ -424,7 +446,13 @@ final class TrayTileView: UIView {
         case .uploaded: tapControl.accessibilityValue = nil
         case .failed: tapControl.accessibilityValue = "Couldn’t upload"
         }
-        removeButton.accessibilityLabel = a.kind == .link ? "Remove link" : "Remove \(a.name)"
+        let removeTitle = "Remove \(a.kind == .link ? LinkText.display(a.name) : a.name)"
+        removeButton.accessibilityLabel = removeTitle
+        #if targetEnvironment(macCatalyst)
+        removeButton.toolTip = a.kind == .link ? removeTitle : nil
+        #else
+        removeTip.defaultToolTip = a.kind == .link ? removeTitle : nil
+        #endif
     }
 
     private func identify() {
@@ -448,6 +476,9 @@ final class TrayTileView: UIView {
         ring.frame = CGRect(x: ringCenter.x - 12, y: ringCenter.y - 12, width: 24, height: 24)
         spinner.center = ringCenter
         failedBadge.frame = attachment?.kind != .image ? iconBox.frame : card.bounds
+        waitingBadge.frame = attachment?.kind == .image
+            ? CGRect(x: 4, y: bounds.height - 20, width: 16, height: 16)
+            : CGRect(x: iconBox.frame.maxX - 12, y: iconBox.frame.maxY - 12, width: 16, height: 16)
         tapControl.frame = bounds
         // 22 pt glyph at the top-trailing corner, offset (−6, −6) outward; a 44 pt target.
         // [Mac UI check 2026-11-13] V35: over the Mac's one box the ✕ sits inside the tile's corner (4 pt in), where a

@@ -31,8 +31,15 @@ final class ChatFindController: NSObject, UITextFieldDelegate {
 
     // MARK: Opening and closing
 
-    func open() {
+    func open(selectedText: String? = nil) {
         guard let chat else { return }
+        let seed = selectedText.flatMap { ChatFind.normalized($0).isEmpty ? nil : $0 }
+        if let seed {
+            researchWork?.cancel()
+            query = seed
+            bar.field.text = seed
+            bar.textChanged()
+        }
         if !isActive {
             isActive = true
             AppLog.trace("chatui", "find opened \(AppLog.tag(scope: chat.scope))")
@@ -43,8 +50,13 @@ final class ChatFindController: NSObject, UITextFieldDelegate {
         TypeToChatKeys.fieldWillFocus()   // [rest-hands 2026-11-17] letters typed at once wait for the field, not the box
         #endif
         // After the ⋯ menu has handed focus back, so the field keeps it (and the keyboard comes up).
-        DispatchQueue.main.async { [weak self] in self?.bar.field.becomeFirstResponder() }
-        if !query.isEmpty { research(keepCurrent: true) }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isActive else { return }
+            let field = self.bar.field
+            field.becomeFirstResponder()
+            if seed != nil { field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument) }
+        }
+        if !query.isEmpty { research(keepCurrent: seed == nil) }
         update()
     }
 
@@ -131,10 +143,10 @@ final class ChatFindController: NSObject, UITextFieldDelegate {
     }
 
     /// [mac] Stress test 2026-10-28 #15: Edit › Find Next / Find Previous (⌘G / ⇧⌘G) have something to step to.
-    var canStep: Bool { isActive && !matches.isEmpty }
+    var canStep: Bool { isActive && matches.count > 1 }
 
     func step(forward: Bool) {
-        guard !matches.isEmpty else { return }
+        guard canStep else { return }
         Haptics.play(.selection)
         current = ChatFind.step(current, count: matches.count, forward: forward)
         update()
@@ -150,7 +162,7 @@ final class ChatFindController: NSObject, UITextFieldDelegate {
     private func update() {
         let session = chat?.session
         let hasOlder = session?.hasOlder == true
-        bar.setCount(ChatFind.countText(current: current, total: matches.count, query: query, hasOlder: hasOlder), canStep: !matches.isEmpty)
+        bar.setCount(ChatFind.countText(current: current, total: matches.count, query: query, hasOlder: hasOlder), canStep: canStep)
         let earlier: ChatFindBar.Earlier
         if !hasOlder || ChatFind.normalized(query).isEmpty { earlier = .hidden }
         else if session?.isLoadingOlder == true { earlier = .loading }

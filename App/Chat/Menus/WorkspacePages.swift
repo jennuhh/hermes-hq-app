@@ -23,6 +23,7 @@ final class WorkspacePage: UITableViewController {
     /// Where a file that isn't text is downloaded from (the chat's account and profile); nil keeps such files closed.
     private let media: MediaContext?
     private var content: Content = .loading { didSet { render() } }
+    private var largestChangeCount = 0
     private var load: Task<Void, Never>?
     /// [mac] Stress test 2026-10-28 #76: a ⌘R refresh ends in "Refreshed" (a list that hadn't changed showed no sign
     /// that anything happened; the pull's spinner never shows for a key).
@@ -88,6 +89,7 @@ final class WorkspacePage: UITableViewController {
         tableView.accessibilityIdentifier = kind == .files ? "workspace.files" : "workspace.changes"
         tableView.backgroundColor = HQPalette.sheetPage   // [desktoplook] the page follows the skin
         if panel { InspectorLook.dress(tableView) }
+        tableView.register(PadChangeCell.self, forCellReuseIdentifier: "pad-change")
         tableView.register(panel ? InspectorFileCell.self : UITableViewCell.self, forCellReuseIdentifier: "row")   // [Mac AAA 2026-11-16]
         if let directory, kind == .files, navigationController?.viewControllers.first !== self {
             title = (directory as NSString).lastPathComponent
@@ -140,6 +142,9 @@ final class WorkspacePage: UITableViewController {
     }
 
     private func render() {
+        if traitCollection.userInterfaceIdiom == .pad, case .changes(let changes) = content {
+            largestChangeCount = PadChangeCell.largestCount(in: changes)
+        }
         var empty: UIContentUnavailableConfiguration?
         switch content {
         case .loading:
@@ -344,7 +349,8 @@ final class WorkspacePage: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
+        let reuseID = kind == .changes && traitCollection.userInterfaceIdiom == .pad && !panel ? "pad-change" : "row"
+        let cell = tableView.dequeueReusableCell(withIdentifier: reuseID, for: indexPath)
         cell.accessibilityLabel = nil   // [mac] Mac polish #113: only a Mac Files row names itself (its kind is an accessory)
         var config = UIListContentConfiguration.subtitleCell().hqScaled()
         config.secondaryTextProperties.color = ChatPalette.label2
@@ -402,6 +408,11 @@ final class WorkspacePage: UITableViewController {
             config.imageProperties.tintColor = change.status == "D" ? .systemRed : change.status == "A" || change.status == "?" ? .systemGreen : .tintColor
             cell.hqDisclosure()   // [mac] Stress test 2026-10-28 #51 (round 6): the quiet Mac chevron
             cell.accessibilityIdentifier = "workspace.change.\(change.path)"
+            if let padCell = cell as? PadChangeCell {
+                padCell.set(change, compact: config, largestCount: largestChangeCount)
+                cell.accessibilityLabel = "\(change.path), \(change.statusName), \(change.added) added, \(change.removed) removed"
+                return cell
+            }
         default:
             break
         }
@@ -692,5 +703,93 @@ final class InspectorFileCell: UITableViewCell {
         guard shift > 0.5 else { return }
         accessory.frame.origin.x += shift
         contentView.frame.size.width += shift   // the name keeps the room the kind gave up
+    }
+}
+
+/// On a wide iPad, keep the native wrapping file row and reserve two aligned columns inside it.
+/// A narrow window and accessibility text sizes use the original full-width subtitle.
+final class PadChangeCell: UITableViewCell {
+    private let detail = UIListContentView(configuration: .subtitleCell())
+    private let additions = UILabel()
+    private let deletions = UILabel()
+    private let counts = UIStackView()
+    private var compact: UIListContentConfiguration?
+    private var status = ""
+    private var hasCounts = false
+    private var wide = false
+    private var columnWidth: CGFloat = 0
+    private var widths: [NSLayoutConstraint] = []
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        isAccessibilityElement = true
+        detail.translatesAutoresizingMaskIntoConstraints = false
+        counts.translatesAutoresizingMaskIntoConstraints = false
+        counts.spacing = 8
+        counts.isUserInteractionEnabled = false
+        for label in [additions, deletions] {
+            counts.addArrangedSubview(label)
+            widths.append(label.widthAnchor.constraint(equalToConstant: 0))
+        }
+        additions.textColor = ChatPalette.green
+        deletions.textColor = HQPalette.red
+        contentView.addSubview(detail)
+        contentView.addSubview(counts)
+        NSLayoutConstraint.activate(widths + [
+            detail.topAnchor.constraint(equalTo: contentView.topAnchor),
+            detail.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            detail.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            detail.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            counts.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
+            counts.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    static func largestCount(in changes: [WorkspaceChange]) -> Int {
+        changes.reduce(0) { max($0, $1.added, $1.removed) }
+    }
+
+    func set(_ change: WorkspaceChange, compact: UIListContentConfiguration, largestCount: Int) {
+        self.compact = compact
+        status = change.statusName
+        hasCounts = change.added > 0 || change.removed > 0
+        let font = HQFont.monoFace(ofSize: HQFont.preferred(.subheadline).pointSize)
+        columnWidth = ceil(("+\(largestCount)" as NSString).size(withAttributes: [.font: font]).width)
+        for width in widths { width.constant = columnWidth }
+        let trailing: NSTextAlignment = effectiveUserInterfaceLayoutDirection == .rightToLeft ? .left : .right
+        for label in [additions, deletions] { label.font = font; label.textAlignment = trailing }
+        additions.text = change.added > 0 ? "+\(change.added)" : ""
+        deletions.text = change.removed > 0 ? "−\(change.removed)" : ""
+        applyColumns(in: contentView.bounds.width, force: true)
+    }
+
+    private func applyColumns(in width: CGFloat, force: Bool = false) {
+        guard var config = compact else { return }
+        let fits = hasCounts && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+            && width >= max(520, 260 + 2 * columnWidth)
+        guard force || fits != wide else { return }
+        wide = fits
+        counts.isHidden = !fits
+        if fits {
+            config.secondaryText = status
+            config.directionalLayoutMargins.trailing += 2 * columnWidth + counts.spacing + 16
+        }
+        detail.configuration = config
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        applyColumns(in: contentView.bounds.width)
+    }
+
+    override func systemLayoutSizeFitting(_ targetSize: CGSize, withHorizontalFittingPriority horizontal: UILayoutPriority,
+                                          verticalFittingPriority vertical: UILayoutPriority) -> CGSize {
+        if targetSize.width > 0 {
+            let accessoryWidth = max(0, bounds.width - contentView.bounds.width)
+            applyColumns(in: targetSize.width - accessoryWidth)
+        }
+        return super.systemLayoutSizeFitting(targetSize, withHorizontalFittingPriority: horizontal, verticalFittingPriority: vertical)
     }
 }

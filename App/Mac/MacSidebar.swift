@@ -500,7 +500,7 @@ final class MacSidebar: UIView {
         addButton.accessibilityLabel = "Add to Sidebar"
         addButton.toolTip = "Add to Sidebar"
         addButton.showsMenuAsPrimaryAction = true
-        addButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { done in done(SidebarEditing.spaceMenu().children) }])
+        addButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { done in done(SidebarEditing.addMenuItems()) }])
         addSubview(addButton)
         settingsButton.translatesAutoresizingMaskIntoConstraints = false
         settingsButton.isPointerInteractionEnabled = true
@@ -968,9 +968,12 @@ final class MacSidebar: UIView {
             button.toolTip = "Tools"
             button.showsMenuAsPrimaryAction = true
             MacHover.drawsOwnHover(button)   // [Mac AAA 2026-11-16] the row under it draws the hover (as every rail row)
-            button.menu = UIMenu(title: "Tools", children: toolRows.map { tool in
-                UIAction(title: tool.item.title ?? "", image: SidebarEditing.menuImage(tool.item)) { [weak tool] _ in tool?.sendActions(for: .touchUpInside) }
-            })
+            button.menu = UIMenu(title: "Tools", children: [UIDeferredMenuElement.uncached { done in
+                done(toolRows.map { tool in
+                    UIAction(title: tool.item.title ?? "", image: SidebarEditing.menuImage(tool.item),
+                             state: tool.isMarked ? .on : .off) { [weak tool] _ in tool?.sendActions(for: .touchUpInside) }
+                })
+            }])
             button.translatesAutoresizingMaskIntoConstraints = false
             row.addSubview(button)
             NSLayoutConstraint.activate([
@@ -2634,6 +2637,7 @@ private final class Row: UIControl {
     private var doubleClickAction: (() -> Void)?
     private var deferSingleClick: (() -> Bool)?
 
+    private let shortcut: Int?
     var badge: String? { didSet { showBadge() } }
     /// [mac-sidebar] The place this row shows (one of `MainTabController.placedTabs`).
     weak var controller: UIViewController?
@@ -2645,6 +2649,7 @@ private final class Row: UIControl {
 
     init(item: UITabBarItem, shortcut: Int?, folded: Bool, named: Bool = false) {
         self.item = item
+        self.shortcut = shortcut
         self.folded = folded
         self.named = named
         super.init(frame: .zero)
@@ -2652,7 +2657,6 @@ private final class Row: UIControl {
         accessibilityIdentifier = item.accessibilityIdentifier
         accessibilityLabel = item.title
         // Mac polish #50: every row names itself under the pointer, a name cut short too.
-        toolTip = shortcut.map { "\(item.title ?? "") (⌘\($0))" } ?? item.title
         layer.cornerCurve = .continuous
         icon.contentMode = .center
         // The tab bar's drawn glyphs (Bots, Kanban) are sized for its 23.5 pt symbols; here they match the row's.
@@ -2800,6 +2804,8 @@ private final class Row: UIControl {
     func playMotion() { TabMotion.play(in: icon, source: icon.icon) }
 
     private func showBadge() {
+        let name = [item.title, folded ? badge.flatMap { $0.isEmpty ? nil : $0 } : nil].compactMap { $0 }.joined(separator: " · ")
+        toolTip = shortcut.map { "\(name) (⌘\($0))" } ?? name
         count.text = badge
         count.isHidden = folded || (badge ?? "").isEmpty
         if !folded {

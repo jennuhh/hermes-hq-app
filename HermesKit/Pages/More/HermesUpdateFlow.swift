@@ -451,9 +451,9 @@ nonisolated struct HermesUpdateAPI: Sendable {
         return answer["name"]?.string ?? "hermes-update"
     }
 
-    func status(_ name: String = "hermes-update") async throws -> GatewayActionStatus {
+    func status(_ name: String = "hermes-update", lines: Int = 200) async throws -> GatewayActionStatus {
         let answer = try await endpoint.json("GET", "/api/actions/\(PagesREST.segment(name))/status",
-                                             query: [URLQueryItem(name: "lines", value: "200")], body: nil, timeout: 10)
+                                             query: [URLQueryItem(name: "lines", value: String(lines))], body: nil, timeout: 10)
         return GatewayActionStatus(json: answer, fallbackName: name)
     }
 

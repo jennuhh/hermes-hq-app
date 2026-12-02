@@ -24,6 +24,7 @@ final class BotChatsPanel: UIViewController, UITableViewDataSource, UITableViewD
         var detail: String = ""
         var time: String = ""
         var tip: String = ""
+        var needsInput = false
         var working = false
         var unread = false
         var current = false
@@ -149,15 +150,15 @@ final class BotChatsPanel: UIViewController, UITableViewDataSource, UITableViewD
         for group in SessionStripRules.groups(chats) {
             out.append(Row(kind: .header, id: group.title, title: group.title))
             for chat in group.chats {
-                let working = chat.isRunning || chat.status == .working
+                let needsInput = chat.status == .needsInput
+                let working = !needsInput && (chat.isRunning || chat.status == .working)
                 let current = chat.id == currentId
                 let unread = chat.unread && !current
-                let said = (chat.preview ?? "").split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
-                // A second line only where something wants the eye: the step at work, the reply not read yet.
-                let detail = working ? (chat.step ?? "Working…") : unread ? said : ""
+                let said = RosterPreview.cleanPreviewText(chat.preview)
+                let detail = needsInput ? "Needs your input" : working ? (chat.step ?? "Working…") : unread ? said : ""
                 let title = SessionRowView.title(chat)
                 out.append(Row(kind: .chat, id: chat.id, title: title, detail: detail, time: working ? "" : ListTime.string(chat.lastActive),
-                               tip: said.isEmpty ? title : title + "\n" + said, working: working, unread: unread, current: current))
+                               tip: said.isEmpty ? title : title + "\n" + said, needsInput: needsInput, working: working, unread: unread, current: current))
             }
         }
         return out
@@ -311,11 +312,12 @@ private final class BotChatCell: UITableViewCell {
         timeLabel.text = row.time
         timeLabel.isHidden = row.time.isEmpty
         detailLabel.font = InspectorLook.detailFont
+        detailLabel.textColor = row.needsInput ? HQPalette.orange : HQPalette.label2
         detailLabel.text = row.detail
         detailLabel.isHidden = row.detail.isEmpty
-        let dotted = !header && (row.working || row.unread)
+        let dotted = !header && (row.needsInput || row.working || row.unread)
         dot.isHidden = !dotted
-        dot.backgroundColor = row.working ? SessionStrip.workingColor : SessionStrip.unreadColor
+        dot.backgroundColor = row.needsInput ? HQPalette.orange : row.working ? SessionStrip.workingColor : SessionStrip.unreadColor
         glyph.isHidden = header || dotted || row.kind == .chat
         glyph.tintColor = HQPalette.label2
         switch row.kind {

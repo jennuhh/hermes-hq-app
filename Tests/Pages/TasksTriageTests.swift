@@ -365,8 +365,15 @@ struct TasksTriageTests {
         // 10-tag cap
         let capped = TaskTagPickerModel(selected: (1...9).map { "t\($0)" }, existing: []) { saved = $0 }
         capped.input = "t10, t11, t12"
-        capped.commit()
-        #expect(saved.count == 10 && saved.last == "t10")
+        #expect(picker.allKnown.prefix(4) == ["money", "hiring", "q4", "home"])
+        #expect(!capped.commit())
+        #expect(capped.slots == 0 && capped.input == "t11, t12")
+        capped.toggle("t1")
+        capped.addFromInput()
+        #expect(capped.selected.last == "t11" && capped.input == "t12")
+        capped.input = ""
+        #expect(capped.commit())
+        #expect(saved.count == 10 && saved.last == "t11")
     }
 
     @Test func todoSheetModelEditsReordersAndPromotesSteps() async throws {

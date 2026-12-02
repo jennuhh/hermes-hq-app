@@ -68,7 +68,8 @@ final class CommandCenterModel {
         api = CommandCenterAPI(client: context.client)
         online = context.isOnline
         restart = GatewayActionRun(api: api.actions)
-        maintenance = GatewayActionRun(api: api.actions)
+        let actions = api.actions
+        maintenance = GatewayActionRun(status: { try await actions.status($0, lines: ActionOutput.requestedLineLimit) })
         maintenance.interval = .milliseconds(1200)      // the web's ACTION_POLL_MS
         restart.onFinish = { [weak self] ok in
             if ok { PagesHaptics.success() } else { PagesHaptics.error() }   // as the maintenance actions

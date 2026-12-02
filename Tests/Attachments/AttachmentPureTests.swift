@@ -440,6 +440,16 @@ struct CaptionedScreenshotTests {
 /// [mac] Drag and drop and Finder paste: what attaches, what stays text, and the copy that leaves the original alone.
 @Suite("Attachments: drop and file paste")
 struct AttachmentDropTests {
+    @MainActor @Test func dropOverlayUpdatesAsFilesAndRoomChange() {
+        let overlay = AttachmentDropOverlay(frame: CGRect(x: 0, y: 0, width: 390, height: 300))
+        overlay.update(count: 5, remaining: 2)
+        #expect(overlay.accessibilityLabel == "Drop to Attach, 2 of 5 files will attach")
+        overlay.update(count: 1, remaining: 2)
+        #expect(overlay.accessibilityLabel == "Drop to Attach, 1 file")
+        overlay.update(count: 1, remaining: 0)
+        #expect(overlay.accessibilityLabel == "No Room for More Files, A message takes up to \(AttachmentStaging.maxPerMessage) files.")
+    }
+
     @Test func whatAttaches() {
         #expect(AttachmentDrop.fileType(["public.file-url", "public.utf8-plain-text"]) == "public.file-url")
         #expect(AttachmentDrop.fileType(["com.adobe.pdf"]) == "com.adobe.pdf")

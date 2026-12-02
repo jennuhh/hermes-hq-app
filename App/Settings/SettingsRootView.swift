@@ -3,10 +3,23 @@
 // settings (Model … Advanced, Passwords & Logins, Sessions), Providers / Keys / Billing, Bots & Tools, About, and
 // Export / Import / Reset. A SwiftUI inset-grouped list on UIKit navigation.
 
+import GameController
 import Observation
 import SwiftUI
 import UIKit
 import UserNotifications
+
+@MainActor private final class WeakSettingsRoot {
+    weak var controller: SettingsRootController?
+    init(_ controller: SettingsRootController) { self.controller = controller }
+}
+
+private extension UISearchTextField {
+    @objc func hqSettingsResultKey(_ key: UIKeyCommand) {
+        let owner = objc_getAssociatedObject(self, &SettingsRootController.keyboardOwnerKey) as? WeakSettingsRoot
+        owner?.controller?.performSearchKey(key.input)
+    }
+}
 
 @MainActor @Observable
 final class SettingsRootModel {
@@ -66,7 +79,26 @@ final class SettingsRootModel {
     /// [plugin-updates] Whether this gateway checks for plugin updates automatically after launch.
     var autoPluginUpdateChecks = true
     /// The search field's text (the list shows results while it isn't empty).
-    var query = ""
+    var query = "" {
+        didSet {
+            if oldValue != query { markedSearchID = nil }
+        }
+    }
+    var markedSearchID: String?
+    var keyboardAttached = DeviceWord.isMac || GCKeyboard.coalesced != nil
+
+    func markedResult(in results: [SettingsSearchEntry]) -> SettingsSearchEntry? {
+        results.first { $0.id == markedSearchID } ?? results.first
+    }
+
+    func moveSearchMark(by step: Int) -> KeyPress.Result {
+        let results = searchResults
+        guard !results.isEmpty else { return .ignored }
+        let current = results.firstIndex { $0.id == markedSearchID } ?? 0
+        markedSearchID = results[min(max(current + step, 0), results.count - 1)].id
+        return .handled
+    }
+
     var inAppTips = InAppTips.isOn
     var fileChanges = ToolCallSettings.fileChanges
     var newChatAsksProject = NewChatProjectChoice.isOn
@@ -120,8 +152,7 @@ final class SettingsRootModel {
     @ObservationIgnored private var revealTask: Task<Void, Never>?
     /// Ends the search (set by the controller that owns the search field).
     @ObservationIgnored var endSearch: ((_ then: @escaping () -> Void) -> Void)?
-    /// [Mac AAA 2026-11-16] Opens a search result as clicking it does (set by the list): Return in the column's field
-    /// opens the first one, as System Settings' search does.
+    /// Opens a search result using the same route as clicking its row.
     @ObservationIgnored var openResult: ((SettingsSearchEntry.Target) -> Void)?
 
     @ObservationIgnored let services: any AppServices
@@ -404,6 +435,15 @@ final class SettingsRootController: UIHostingController<HQScaledRoot<SettingsRoo
     /// over the scrolling list), as on the other list pages.
     private var searchCapsule: PageBarCapsule!
     private var search: UISearchController { searchCapsule.searchController! }
+    private weak var searchKeyHost: UIViewController?
+    private lazy var searchKeys: [UIKeyCommand] = [
+        UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(UISearchTextField.hqSettingsResultKey(_:))),
+        UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(UISearchTextField.hqSettingsResultKey(_:))),
+        UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(UISearchTextField.hqSettingsResultKey(_:))),
+    ].map { command in
+        command.wantsPriorityOverSystemBehavior = true
+        return command
+    }
 
     init(services: any AppServices) {
         let router = SettingsRouter(services: services, navigation: nil)
@@ -424,12 +464,17 @@ final class SettingsRootController: UIHostingController<HQScaledRoot<SettingsRoo
                                               updater: self)
         search.searchBar.autocapitalizationType = .none
         search.searchBar.searchTextField.accessibilityIdentifier = "settings.search"
+        let field = search.searchBar.searchTextField
+        field.addTarget(self, action: #selector(syncSearchKeys), for: [.editingDidBegin, .editingChanged, .editingDidEnd])
+        objc_setAssociatedObject(field, &Self.keyboardOwnerKey, WeakSettingsRoot(self), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        field.addTarget(self, action: #selector(openMarkedResult), for: .editingDidEndOnExit)
         navigationItem.rightBarButtonItems = [searchCapsule.searchItem].compactMap { $0 }
     }
 
     func updateSearchResults(for searchController: UISearchController) {
         searchCapsule.updateSearchState()
         model.query = searchController.searchBar.text ?? ""
+        syncSearchKeys()
     }
 
     /// A result opened: the search ends (as the web clears its field) and the page is pushed.
@@ -472,12 +517,23 @@ final class SettingsRootController: UIHostingController<HQScaledRoot<SettingsRoo
             navigationItem.hqPlaceClose(close)   // [mac] Stress test 2026-10-28 #55: trailing on the Mac
             navigationItem.largeTitleDisplayMode = .never
         }
+        #if !targetEnvironment(macCatalyst)
+        NotificationCenter.default.addObserver(self, selector: #selector(hardwareKeyboardChanged), name: .GCKeyboardDidConnect, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(hardwareKeyboardChanged), name: .GCKeyboardDidDisconnect, object: nil)
+        #endif
         // [macpass-settings2] The category column's width follows UI Scale: the pane beside it moves when it changes.
         themeWatch = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.view.setNeedsLayout() }
         }
     }
     private var themeWatch: NSObjectProtocol?
+
+    #if !targetEnvironment(macCatalyst)
+    @objc private func hardwareKeyboardChanged() {
+        model.keyboardAttached = GCKeyboard.coalesced != nil
+        if !model.keyboardAttached { model.markedSearchID = nil }
+    }
+    #endif
 
     #if targetEnvironment(macCatalyst)
     /// [mac] Stress test 2026-10-28 #66: whether the More list (gateway card first) is beside this page, checked as the
@@ -487,6 +543,43 @@ final class SettingsRootController: UIHostingController<HQScaledRoot<SettingsRoo
         noteMoreBeside()
     }
 
+    #endif
+
+    fileprivate static var keyboardOwnerKey: UInt8 = 0
+
+    /// The navigation bar can host the field outside this page's responder chain.
+    /// Attach the commands where the active text field actually lives.
+    @objc private func syncSearchKeys() {
+        let field = search.searchBar.searchTextField
+        var host: UIViewController?
+        if field.isFirstResponder, field.markedTextRange == nil, !model.query.isEmpty {
+            var ancestor: UIResponder? = field
+            while let next = ancestor, !(next is UIViewController) { ancestor = next.next }
+            host = ancestor as? UIViewController
+        }
+        guard host !== searchKeyHost else { return }
+        for key in searchKeys { searchKeyHost?.removeKeyCommand(key) }
+        searchKeyHost = host
+        for key in searchKeys { host?.addKeyCommand(key) }
+    }
+
+    fileprivate func performSearchKey(_ input: String?) {
+        guard search.searchBar.searchTextField.markedTextRange == nil else { return }
+        switch input {
+        case UIKeyCommand.inputUpArrow: _ = model.moveSearchMark(by: -1)
+        case UIKeyCommand.inputDownArrow: _ = model.moveSearchMark(by: 1)
+        case "\r": openMarkedResult()
+        default: break
+        }
+    }
+
+    @objc private func openMarkedResult() {
+        guard search.searchBar.searchTextField.markedTextRange == nil,
+              let result = model.markedResult(in: model.searchResults) else { return }
+        model.openResult?(result.target)
+    }
+
+    #if targetEnvironment(macCatalyst)
     /// The Settings window, just shown: its columns before a page is pushed into them.
     func settleColumns() { noteMoreBeside() }
 
@@ -770,6 +863,9 @@ struct SettingsRootView: View {
             .modifier(SoftEdgeOnlyScrolled(on: model.ownWindow))
             .hqMacListHeight()   // [Mac AAA 2026-11-16] the search's empty state centred in the pane
             .onAppear { model.openResult = { open($0) } }   // [Mac AAA 2026-11-16] Return in the column's search
+            .onChange(of: model.markedSearchID) { _, id in
+                if let id { proxy.scrollTo(id) }
+            }
             .onChange(of: model.revealed) { _, row in
                 guard let row else { return }
                 // A beat for the list to come back from the search results before it scrolls.
@@ -827,6 +923,12 @@ struct SettingsRootView: View {
     @ViewBuilder
     private var searchSection: some View {
         let results = model.searchResults
+        let markedID = (model.keyboardAttached || model.markedSearchID != nil) ? model.markedResult(in: results)?.id : nil
+        #if targetEnvironment(macCatalyst)
+        let selectionColor = Color(uiColor: MacSelection.accent)
+        #else
+        let selectionColor = Color.hqTint.opacity(0.13)
+        #endif
         if results.isEmpty {
             if DeviceWord.isMac {
                 // [Mac AAA 2026-11-16] The app's empty state, as Tools' and Voice's no-result pages draw it (and System
@@ -866,6 +968,9 @@ struct SettingsRootView: View {
                         .contentShape(Rectangle())
                         .hqMacRowHover()   // [Mac AAA 2026-11-16]
                     }
+                    .id(result.id)
+                    .listRowBackground(result.id == markedID ? selectionColor : nil)
+                    .accessibilityAddTraits(result.id == markedID ? .isSelected : [])
                     .accessibilityIdentifier("settings.result.\(result.id)")
                 }
             }
@@ -1306,9 +1411,10 @@ struct SettingsCategoryColumn: View {
         (270 * CGFloat(ThemeTable.current.state.uiScalePercent) / 100).rounded()
     }
     /// The chosen category's fill and corners: the sidebar's on the Mac (the only place the column is drawn).
-    private static var mark: Color {
+    @Environment(\.appearsActive) private var appearsActive
+    private var mark: Color {
         #if targetEnvironment(macCatalyst)
-        Color(uiColor: MacSelection.accent)
+        Color(uiColor: appearsActive ? MacSelection.accent : MacSelection.grey)
         #else
         Color.hqTint.opacity(0.3)
         #endif
@@ -1323,125 +1429,152 @@ struct SettingsCategoryColumn: View {
     @FocusState private var searching: Bool
 
     var body: some View {
-        let _ = Theme.touch()   // drawn again when UI Scale changes
+        let _ = Theme.touch()
+        #if targetEnvironment(macCatalyst)
+        VStack(spacing: 2) {
+            searchField
+            ScrollView { VStack(alignment: .leading, spacing: 2) { destinations } }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 12 + ScrollBarLane.listTrailing)
+        .padding(.top, 14)
+        .padding(.bottom, 14)
+        .frame(width: Self.width)
+        #else
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                    // [macpass-settings] Only a real change: the field writes its words back when it loses focus (a sheet opening
-                    // over the window), and each write popped the pane to its root, so Add Gateway… closed the Gateway page.
-                    // [macpass-settings] One line of body text sets the field's height, the field laid over it: an
-                    // editing field is a point taller than a resting one, and the whole column jumped as you typed.
-                    Text(verbatim: " ").font(Font.hq(.body)).frame(maxWidth: .infinity).hidden().accessibilityHidden(true)
-                        .overlay {
-                            TextField("Search Settings", text: Binding(get: { model.query }, set: { guard $0 != model.query else { return }; model.query = $0; model.columnChanged?() }))
-                                .textFieldStyle(.plain)
-                                .font(Font.hq(.body))
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                                .accessibilityIdentifier("settings.search")
-                                .focused($searching)
-                                .onChange(of: model.focusSearch) { _, _ in searching = true }
-                                // [Mac AAA 2026-11-16] Return opens the first result and Escape empties the field, as
-                                // in System Settings' search; they did nothing.
-                                .onSubmit {
-                                    guard let first = model.searchResults.first else { return }
-                                    searching = false
-                                    model.openResult?(first.target)
-                                }
-                                .onKeyPress(.escape) {
-                                    guard !model.query.isEmpty else { return .ignored }
-                                    model.query = ""
-                                    model.columnChanged?()
-                                    return .handled
-                                }
-                        }
-                    // Always laid out, shown only with words in the field (it is laid out the same either way).
-                    Button { model.query = ""; model.columnChanged?() } label: {
-                        Image(systemName: "xmark.circle.fill").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel3)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear Search")
-                    .opacity(model.query.isEmpty ? 0 : 1)
-                    .disabled(model.query.isEmpty)
-                    .accessibilityHidden(model.query.isEmpty)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .background(Color.hqFill3, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .padding(.bottom, 10)
-                Button {
-                    model.query = ""
-                    if let open = model.openGateway {
-                        open()
-                    } else {
-                        model.columnChanged?()
-                        router.push(GatewayPageController(services: model.services, router: router))
-                    }
-                } label: {
-                    HStack(spacing: 10) {
-                        // [macpass-settings2] The column's pictures follow UI Scale as its words do (they stayed 20 and
-                        // 16 pt beside text that grew and shrank).
-                        Image(systemName: "desktopcomputer")
-                            .font(.system(size: HQFont.scaled(20)))   // a11y-font-ok: the Mac Settings window's column picture; the Mac has no Dynamic Type
-                            .foregroundStyle(Color.hqTintText)
-                            .frame(width: 30)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(model.gatewayName.isEmpty ? "Gateway" : model.gatewayName)
-                                .font(Font.hq(.headline))
-                                .foregroundStyle(Color.hqLabel)
-                                .lineLimit(2)
-                            Text(model.host)
-                                .font(Font.hq(.footnote))
-                                .foregroundStyle(Color.hqLabel2)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(model.gatewayMarked ? Self.mark : Color.clear, in: RoundedRectangle(cornerRadius: Self.markRadius, style: .continuous))
-                    .hqPointerFill(Self.markRadius, on: !model.gatewayMarked)   // [mac] Feel list B: the column's rows light under the pointer
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("settings.gateway-card")
-                .padding(.bottom, 10)
-                ForEach(SettingsCategory.allCases) { category in
-                    let on = model.category == category && model.query.isEmpty && !model.gatewayMarked
-                    Button { model.query = ""; model.category = category; model.columnChanged?() } label: {
-                        HStack(spacing: 10) {
-                            // [type-body] On the Mac the glyph at its words' size (MacIcon.rowSize, the body), as Mail's and
-                            // Finder's sidebars draw theirs: 16 × UI Scale stood a size bigger than 13 pt words.
-                            Image(systemName: category.symbol)
-                                .font(.system(size: DeviceWord.isMac ? MacIcon.rowSize : HQFont.scaled(16)))   // a11y-font-ok: as above
-                                .foregroundStyle(Color.hqTintText)
-                                .frame(width: 30)
-                            Text(category.title)
-                                .font(Font.hq(.body).weight(on && !DeviceWord.isMac ? .semibold : .regular))
-                                .foregroundStyle(Color.hqLabel)
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(on ? Self.mark : Color.clear, in: RoundedRectangle(cornerRadius: Self.markRadius, style: .continuous))
-                        .hqPointerFill(Self.markRadius, on: !on)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(on ? [.isSelected] : [])
-                    .accessibilityIdentifier("settings.category.\(category.rawValue)")
-                }
+                searchField
+                destinations
             }
             .padding(.leading, 12)
             .padding(.trailing, 12 + ScrollBarLane.listTrailing)
-            // 14 pt on every device: the main sidebar's search moved into its header, so there is no field to line up with.
-            .padding(.top, 14)
-            .padding(.bottom, 14)
+            .padding(.vertical, 14)
         }
         .frame(width: Self.width)
+        #endif
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+            // [macpass-settings] Only a real change: the field writes its words back when it loses focus (a sheet opening
+            // over the window), and each write popped the pane to its root, so Add Gateway… closed the Gateway page.
+            // [macpass-settings] One line of body text sets the field's height, the field laid over it: an
+            // editing field is a point taller than a resting one, and the whole column jumped as you typed.
+            Text(verbatim: " ").font(Font.hq(.body)).frame(maxWidth: .infinity).hidden().accessibilityHidden(true)
+                .overlay {
+                    TextField("Search Settings", text: Binding(get: { model.query }, set: { guard $0 != model.query else { return }; model.query = $0; model.columnChanged?() }))
+                        .textFieldStyle(.plain)
+                        .font(Font.hq(.body))
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .accessibilityIdentifier("settings.search")
+                        .focused($searching)
+                        .onChange(of: model.focusSearch) { _, _ in searching = true }
+                        // Return opens the marked result and Escape empties the field, as
+                        // in System Settings' search; they did nothing.
+                        #if targetEnvironment(macCatalyst)
+                        .onKeyPress(.upArrow) { model.moveSearchMark(by: -1) }
+                        .onKeyPress(.downArrow) { model.moveSearchMark(by: 1) }
+                        #endif
+                        .onSubmit {
+                            #if targetEnvironment(macCatalyst)
+                            let result = model.markedResult(in: model.searchResults)
+                            #else
+                            let result = model.searchResults.first
+                            #endif
+                            guard let result else { return }
+                            searching = false
+                            model.openResult?(result.target)
+                        }
+                        .onKeyPress(.escape) {
+                            guard !model.query.isEmpty else { return .ignored }
+                            model.query = ""
+                            model.columnChanged?()
+                            return .handled
+                        }
+                }
+            // Always laid out, shown only with words in the field (it is laid out the same either way).
+            Button { model.query = ""; model.columnChanged?() } label: {
+                Image(systemName: "xmark.circle.fill").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel3)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Clear Search")
+            .opacity(model.query.isEmpty ? 0 : 1)
+            .disabled(model.query.isEmpty)
+            .accessibilityHidden(model.query.isEmpty)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(Color.hqFill3, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.bottom, 10)
+    }
+
+    @ViewBuilder private var destinations: some View {
+        Button {
+            model.query = ""
+            if let open = model.openGateway {
+                open()
+            } else {
+                model.columnChanged?()
+                router.push(GatewayPageController(services: model.services, router: router))
+            }
+        } label: {
+            HStack(spacing: 10) {
+                // [macpass-settings2] The column's pictures follow UI Scale as its words do (they stayed 20 and
+                // 16 pt beside text that grew and shrank).
+                Image(systemName: "desktopcomputer")
+                    .font(.system(size: HQFont.scaled(20)))   // a11y-font-ok: the Mac Settings window's column picture; the Mac has no Dynamic Type
+                    .foregroundStyle(Color.hqTintText)
+                    .frame(width: 30)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(model.gatewayName.isEmpty ? "Gateway" : model.gatewayName)
+                        .font(Font.hq(.headline))
+                        .foregroundStyle(Color.hqLabel)
+                        .lineLimit(2)
+                    Text(model.host)
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(model.gatewayMarked ? mark : Color.clear, in: RoundedRectangle(cornerRadius: Self.markRadius, style: .continuous))
+            .hqPointerFill(Self.markRadius, on: !model.gatewayMarked)   // [mac] Feel list B: the column's rows light under the pointer
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("settings.gateway-card")
+        .padding(.bottom, 10)
+        ForEach(SettingsCategory.allCases) { category in
+            let on = model.category == category && model.query.isEmpty && !model.gatewayMarked
+            Button { model.query = ""; model.category = category; model.columnChanged?() } label: {
+                HStack(spacing: 10) {
+                    // [type-body] On the Mac the glyph at its words' size (MacIcon.rowSize, the body), as Mail's and
+                    // Finder's sidebars draw theirs: 16 × UI Scale stood a size bigger than 13 pt words.
+                    Image(systemName: category.symbol)
+                        .font(.system(size: DeviceWord.isMac ? MacIcon.rowSize : HQFont.scaled(16)))   // a11y-font-ok: as above
+                        .foregroundStyle(Color.hqTintText)
+                        .frame(width: 30)
+                    Text(category.title)
+                        .font(Font.hq(.body).weight(on && !DeviceWord.isMac ? .semibold : .regular))
+                        .foregroundStyle(Color.hqLabel)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(on ? mark : Color.clear, in: RoundedRectangle(cornerRadius: Self.markRadius, style: .continuous))
+                .hqPointerFill(Self.markRadius, on: !on)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(on ? [.isSelected] : [])
+            .accessibilityIdentifier("settings.category.\(category.rawValue)")
+        }
     }
 }
 

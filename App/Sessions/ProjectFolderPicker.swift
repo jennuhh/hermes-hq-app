@@ -94,9 +94,20 @@ struct ProjectFolderPickerView: View {
                         .frame(height: HQFont.scaled(44))
                         .accessibilityIdentifier("project-folder-loading")
                 case .failed(let reason):
-                    Text(reason).foregroundStyle(Color.hqLabel2)
+                    let message = Text(reason).foregroundStyle(Color.hqLabel2)
                         .frame(minHeight: HQFont.scaled(44))
                         .accessibilityIdentifier("project-folder-error")
+                    if let path = browser.path {
+                        HStack {
+                            message
+                            Spacer(minLength: 8)
+                            Button("Retry") { browser.open(path) }
+                                .buttonStyle(.borderless)
+                                .accessibilityIdentifier("project-folder-retry")
+                        }
+                    } else {
+                        message
+                    }
                 case .listed:
                     if browser.folders.isEmpty {
                         Text("No folders in here.").foregroundStyle(Color.hqLabel2)

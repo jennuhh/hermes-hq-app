@@ -16,6 +16,7 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
     private var rows: [String: MoreRow] = [:]          // the More rows on show, by id
     private var allSessions = false
     private var query = ""
+    private var queryTerms: [String] = []
     private static let showAll = "sessions/__show-all"
 
     init(host: UIViewController, sections: @escaping () -> [MoreSection]) {
@@ -35,6 +36,23 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
 
     /// The page shows again: a typed query unfolds the field with its results.
     func restore() { capsule?.restoreIfTyped() }
+
+    static func emphasized(_ words: String, terms: [String], font: UIFont, weight: UIFont.Weight) -> NSAttributedString {
+        let result = NSMutableAttributedString(string: words, attributes: [.font: font])
+        let ns = words as NSString
+        let emphasis = font.pagesWeight(weight)
+        for term in terms {
+            var start = 0
+            while start < ns.length {
+                let range = ns.range(of: term, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                                     range: NSRange(location: start, length: ns.length - start))
+                guard range.location != NSNotFound, range.length > 0 else { break }
+                result.addAttribute(.font, value: emphasis, range: range)
+                start = NSMaxRange(range)
+            }
+        }
+        return result
+    }
 
     // MARK: The results list
 
@@ -71,11 +89,11 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
             }
             guard let (kind, item) = self.item(id) else { return }
             var content = UIListContentConfiguration.subtitleCell().hqScaled()
-            content.text = item.title
-            content.textProperties.font = HQFont.preferred(.body)
+            content.attributedText = Self.emphasized(item.title, terms: self.queryTerms, font: HQFont.preferred(.body), weight: .medium)
             content.textProperties.color = HQPalette.label
-            content.secondaryText = item.detail.isEmpty ? nil : item.detail
-            content.secondaryTextProperties.font = HQFont.preferred(.footnote)
+            if !item.detail.isEmpty {
+                content.secondaryAttributedText = Self.emphasized(item.detail, terms: self.queryTerms, font: HQFont.preferred(.footnote), weight: .medium)
+            }
             content.secondaryTextProperties.color = HQPalette.label2
             content.secondaryTextProperties.numberOfLines = 2
             content.textToSecondaryTextVerticalPadding = 2
@@ -187,7 +205,8 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
             list.backgroundView = nil
             return
         }
-        groups = results(for: trimmed, allSessions: allSessions)
+        queryTerms = MoreSearch.normalize(trimmed).split(separator: " ").map(String.init)
+        groups = distinguishingSessionTimes(in: results(for: trimmed, allSessions: allSessions))
         var snapshot = NSDiffableDataSourceSnapshot<String, String>()
         for group in groups {
             snapshot.appendSections([group.kind.rawValue])
@@ -267,6 +286,28 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
                                 detail: Self.sessionDetail(session, context: context))
             }
         return latest.isEmpty ? [] : [MoreSearch.Group(kind: .sessions, rows: Array(latest), total: latest.count)]
+    }
+
+    /// Only overlapping session subtitles need a clock time in addition to their date.
+    func distinguishingSessionTimes(in result: [MoreSearch.Group]) -> [MoreSearch.Group] {
+        guard let section = result.firstIndex(where: { $0.kind == .sessions }),
+              let context = MorePages.context else { return result }
+        let counts = Dictionary(grouping: result[section].rows, by: \.detail)
+        let duplicates = result[section].rows.filter { (counts[$0.detail]?.count ?? 0) > 1 }
+        guard !duplicates.isEmpty else { return result }
+        let ids = Set(duplicates.map(\.id))
+        var times: [String: Date] = [:]
+        for session in context.services.sessions {
+            let id = session.profile + "|" + session.id
+            if ids.contains(id) { times[id] = session.lastActive }
+        }
+        var groups = result
+        for index in groups[section].rows.indices {
+            if let date = times[groups[section].rows[index].id] {
+                groups[section].rows[index].detail += ", " + date.formatted(date: .omitted, time: .shortened)
+            }
+        }
+        return groups
     }
 
     private static let tabSymbols = ["Bots": "person.2", "Sessions": "bubble.left.and.bubble.right", "Jobs": "calendar.badge.clock",

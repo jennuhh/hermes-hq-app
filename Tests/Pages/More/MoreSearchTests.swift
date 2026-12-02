@@ -1,5 +1,6 @@
 // 3x-morepages §18 (U17): More search's ranking, grouping and what it never offers.
 import Testing
+import UIKit
 @testable import HermesHQNative
 
 struct MoreSearchTests {
@@ -35,6 +36,20 @@ struct MoreSearchTests {
         #expect(find("").isEmpty)
         #expect(find("   ").isEmpty)
         #expect(MoreSearch.first(find("")) == nil)
+    }
+
+    @MainActor @Test func matchedLettersKeepTheirOriginalSpellingAndTextSize() {
+        let font = UIFont.preferredFont(forTextStyle: .footnote)
+        let words = "Café · CAFÉ · notes"
+        let result = MoreSearchUI.emphasized(words, terms: ["cafe"], font: font, weight: .medium)
+        #expect(result.string == words)
+        var matched: [String] = []
+        result.enumerateAttribute(.font, in: NSRange(location: 0, length: result.length)) { value, range, _ in
+            let drawn = value as? UIFont
+            #expect(drawn?.pointSize == font.pointSize)
+            if drawn != font { matched.append((words as NSString).substring(with: range)) }
+        }
+        #expect(matched == ["Café", "CAFÉ"])
     }
 
     @Test func groupsComeInTheSpecsOrder() {

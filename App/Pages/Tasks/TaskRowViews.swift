@@ -303,6 +303,9 @@ struct TodoRowView: View {
             .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + HQFont.preferred(font).xHeight / 2 }
             .accessibilityHidden(true)
             .accessibilityIdentifier("tasks.list-mark")
+            #if targetEnvironment(macCatalyst)
+            .help(row.listName.map { "List: \($0)" } ?? "List")
+            #endif
     }
 
     /// [goals] The goal's mark, grey, centred on the words' x-height beside it, as the list's icon is.
@@ -313,6 +316,9 @@ struct TodoRowView: View {
             .accessibilityHidden(true)
             .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + HQFont.preferred(font).xHeight / 2 }
             .accessibilityIdentifier("tasks.goal-mark")
+            #if targetEnvironment(macCatalyst)
+            .help(row.goalName.map { "Goal: \($0)" } ?? "Goal")
+            #endif
     }
 
     @ViewBuilder private var lead: some View {

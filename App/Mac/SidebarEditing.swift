@@ -173,7 +173,13 @@ import UIKit
         return UIMenu(children: groups + spaceMenu().children)
     }
 
-    /// The sidebar's own menu (a Control-click between rows, the foot's +): Add to Sidebar ▸, Sidebar Settings….
+    /// The footer's + opens the destinations directly.
+    static func addMenuItems() -> [UIMenuElement] {
+        let groups = addGroups(addable())
+        return groups.isEmpty ? [UIAction(title: "All Places Added", attributes: .disabled) { _ in }] : groups
+    }
+
+    /// The sidebar's own menu (a Control-click between rows): Add to Sidebar ▸, Sidebar Settings….
     static func spaceMenu() -> UIMenu {
         let places = addable()
         let add: UIMenuElement = places.isEmpty

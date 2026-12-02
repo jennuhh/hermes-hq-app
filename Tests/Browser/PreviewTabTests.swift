@@ -68,7 +68,7 @@ struct PreviewTabTests {
         </body></html>
         """
         web.loadHTMLString(html, baseURL: URL(string: "https://example.com/")!)
-        try await waitForLoad(web)
+        try await waitForFixture(web, containing: "status")
 
         // 1. elements
         let invRaw = try #require(try await web.callAsyncJavaScript(
@@ -202,7 +202,7 @@ struct PreviewTabTests {
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
         web.loadHTMLString("<!doctype html><html><body><input id='u' value='' /></body></html>",
                            baseURL: URL(string: "https://example.com/")!)
-        try await waitForLoad(web)
+        try await waitForFixture(web, containing: "u")
 
         let undef = try await PreviewTabController.BrowserTab.evaluateVaultExpression("(() => { document.getElementById('u').value = 'alice'; })()", in: web)
         #expect(undef == nil)
@@ -256,7 +256,7 @@ struct PreviewTabTests {
         </body></html>
         """
         web.loadHTMLString(html, baseURL: URL(string: "https://example.com/")!)
-        try await waitForLoad(web)
+        try await waitForFixture(web, containing: "c")
 
         // First call returns full inventory; second call with no changes returns compact delta.
         let first = try decode(try #require(try await web.callAsyncJavaScript(
@@ -290,14 +290,18 @@ struct PreviewTabTests {
         #expect(scrollY > 0)
     }
 
-    private func waitForLoad(_ web: WKWebView) async throws {
-        for _ in 0..<50 {
-            if !web.isLoading, let ready = try? await web.evaluateJavaScript("document.readyState") as? String,
-               ready == "complete" || ready == "interactive" {
-                return
-            }
+    private func waitForFixture(_ web: WKWebView, containing elementID: String) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        repeat {
+            let ready = try? await web.callAsyncJavaScript(
+                "return document.readyState !== 'loading' && document.getElementById(id) !== null",
+                arguments: ["id": elementID], in: nil, contentWorld: .defaultClient)
+            if ready as? Bool == true { return }
             try await Task.sleep(for: .milliseconds(50))
-        }
+        } while ContinuousClock.now < deadline
+        throw NSError(domain: "PreviewTabTests", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "The HTML fixture did not load #\(elementID) within 10 seconds."
+        ])
     }
 
     private func decode(_ text: String) throws -> [String: Any] {

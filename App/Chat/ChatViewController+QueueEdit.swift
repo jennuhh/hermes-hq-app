@@ -17,6 +17,12 @@ extension ChatViewController {
         guard let words = queue.beginQueuedEdit(id) else { return }
         AppLog.trace("composer", "queued \(AppLog.tag(id)) edit began \(logTag)")
         let draft = composer.text
+        let restoreDraft: (ComposerView) -> Void = { [selection = composer.textView.selectedRange] field in
+            field.text = draft
+            if field.text == draft, selection.location != NSNotFound {
+                field.textView.selectedRange = selection
+            }
+        }
         let banner = ComposerEditBanner.editingQueued()
         let close: (ChatViewController) -> Void = { screen in
             screen.sendOverride = nil
@@ -28,7 +34,7 @@ extension ChatViewController {
             guard let self else { return }
             close(self)
             queue?.endQueuedEdit()
-            self.composer.text = draft
+            restoreDraft(self.composer)
         }
         let save: (String) -> Void = { [weak self, weak queue] text in
             guard let self else { return }
@@ -36,7 +42,8 @@ extension ChatViewController {
             let saved = queue?.saveQueuedEdit(id, text: text) ?? false
             AppLog.trace("composer", "queued \(AppLog.tag(id)) edit saved=\(saved) \(self.logTag)")
             // The row went meanwhile (it can't take the words in place): they stay in the field, over the set-aside draft.
-            self.composer.text = saved ? draft : QueueWords.editedField(current: text, queued: draft)
+            if saved { restoreDraft(self.composer) }
+            else { self.composer.text = QueueWords.editedField(current: text, queued: draft) }
         }
         banner.onSave = { [weak self] in
             guard let self else { return }

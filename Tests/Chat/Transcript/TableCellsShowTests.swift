@@ -73,4 +73,49 @@ struct TableCellsShowTests {
         let words = tableBlock.drawnPieces.compactMap { $0.textKit?.text.string }
         #expect(words.contains("Rent"))
     }
+
+    @Test func findInWideCodeRevealsTheMatchAndOnlyTheSameChatKeepsItsOffset() throws {
+        let code = "first " + String(repeating: "column ", count: 24) + "target"
+        let text = NSAttributedString(string: code, attributes: [.font: style.code])
+        let size = TextKitLayout(text, width: nil).size
+        let viewport = CGRect(x: 0, y: 0, width: 110, height: size.height)
+        let placed = PlacedBlock(block: .code(label: nil, code: code, text: text, lineCount: 1),
+                                 frame: viewport, textFrame: viewport, contentWidth: size.width, contentHeight: size.height,
+                                 layoutWidth: nil, pieces: [TextPiece(text: text, frame: CGRect(origin: .zero, size: size))])
+        let view = BlockView()
+        view.configure(placed, mine: false, rowID: "m1", scope: "chat-A")
+        let scroll = try #require(view.subviews.compactMap { $0 as? UIScrollView }.first)
+        #expect(view.setFind("target", current: 0) == 1)
+        let match = try #require(view.currentFindRect())
+        let offset = scroll.contentOffset.x
+        #expect(offset > 0 && match.minX >= viewport.minX && match.maxX <= viewport.maxX + 1)
+        view.configure(placed, mine: false, rowID: "m1", scope: "chat-A")
+        #expect(scroll.contentOffset.x == offset)
+        view.configure(placed, mine: false, rowID: "m1", scope: "chat-B")
+        #expect(scroll.contentOffset.x == 0)
+    }
+
+    #if !targetEnvironment(macCatalyst)
+    @Test func collapsedCodeDisplaysItsRemainingLinesOnTheTouchTarget() throws {
+        let lines = (1...36).map { "print(\($0))" }.joined(separator: "\n")
+        let (_, layout) = row("many-lines", "```swift\n" + lines + "\n```")
+        guard case .bubble(let bubble) = layout.content else {
+            Issue.record("Expected a code bubble")
+            return
+        }
+        var block = try #require(bubble.blocks.first { $0.codeOpen == false })
+        let view = BlockView()
+        view.configure(block, mine: false)
+        let button = try #require(view.subviews.compactMap { $0 as? UIButton }.first { $0.configuration?.title != nil })
+        let caption = try #require(button.configuration?.title)
+        let count = try #require(Int(caption.components(separatedBy: " ").first ?? ""))
+        #expect((1..<36).contains(count))
+        #expect(caption == "\(count) more lines")
+        #expect(button.accessibilityLabel == "Show " + caption)
+        #expect(button.frame.width > 44 && view.bounds.contains(button.frame))
+        block.codeOpen = true
+        view.configure(block, mine: false)
+        #expect(button.configuration?.title == nil && button.accessibilityLabel == "Show Less Code")
+    }
+    #endif
 }

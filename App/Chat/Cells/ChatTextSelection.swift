@@ -124,6 +124,11 @@ final class ChatTextSelector: NSObject, UIGestureRecognizerDelegate {
         active.clear(resign: false)
     }
 
+    static func selectedText(in root: UIView?) -> String? {
+        guard let root, let active, let host = active.host, host.isDescendant(of: root) else { return nil }
+        return active.selectedText
+    }
+
     /// The selection's words as plain text (nil when nothing is selected).
     var selectedText: String? {
         guard let selection, hasSelection else { return nil }

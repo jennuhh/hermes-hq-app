@@ -5414,10 +5414,14 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     // MARK: MENUS: Find in chat
 
     /// ⋯ › Find: the find bar under the status line, its field focused.
-    func showFind() {
+    func showFind(selectedText: String? = nil) {
         let find = findController ?? ChatFindController(chat: self)
         findController = find
-        find.open()
+        #if targetEnvironment(macCatalyst)
+        find.open(selectedText: selectedText ?? ChatTextSelector.selectedText(in: viewIfLoaded))
+        #else
+        find.open(selectedText: selectedText)
+        #endif
     }
 
     private static var findBarSide: CGFloat { DeviceWord.isMac ? ChatMetrics.sideInset : 12 }

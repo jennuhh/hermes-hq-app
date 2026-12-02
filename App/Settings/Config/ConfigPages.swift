@@ -450,6 +450,22 @@ struct ConfigFieldEditor: View {
         }.hqMacSettingsRowInsets() }
         .settingsList().hqMacSettingsRows()
         .saveFailureFeedback(store.failure?.text)
+        #if !targetEnvironment(macCatalyst)
+        .preferenceDraftEscape(while: focused && dirtyPreference) { discardEdit() }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                if focused, let control = field?.control, hasEditToolbar(control) {
+                    if dirtyPreference {
+                        Button("Discard Edit", action: discardEdit)
+                            .accessibilityIdentifier("config-editor.discard")
+                    }
+                    Spacer()
+                    Button("Done") { commit(); focused = false }
+                        .accessibilityIdentifier(control == .number ? "numberpad.done" : "config-editor.done")
+                }
+            }
+        }
+        #endif
         .onAppear {
             guard !started, field != nil else { return }
             started = true
@@ -473,6 +489,25 @@ struct ConfigFieldEditor: View {
         }
         .accessibilityIdentifier("config-editor.\(key)")
     }
+
+    #if !targetEnvironment(macCatalyst)
+    private func hasEditToolbar(_ control: ConfigControl) -> Bool {
+        switch control {
+        case .number, .text, .longText, .json: true
+        default: false
+        }
+    }
+
+    private var dirtyPreference: Bool {
+        guard let control = field?.control, control != .json, hasEditToolbar(control) else { return false }
+        return text != loaded
+    }
+
+    private func discardEdit() {
+        load(field)
+        focused = false
+    }
+    #endif
 
     private func defaultText(_ field: ConfigFieldModel) -> String {
         guard let value = field.defaultValue else { return "None" }
@@ -510,7 +545,9 @@ struct ConfigFieldEditor: View {
                     .accessibilityIdentifier("config-editor.field")
                     // [talk] On the field, not on the section: a section hands its modifiers to its footer too, and
                     // the number pad then showed Done twice as soon as a refusal was written under the field.
-                    .numberPadDone(commit)   // [diagnostics] the shared bar (App/Kit/NumberPadDone.swift)
+                    #if targetEnvironment(macCatalyst)
+                    .numberPadDone(commit)
+                    #endif
             } footer: { HQSectionFooter {
                 if let invalid { Text(invalid).foregroundStyle(Color.hqRed) }
             } }
@@ -536,7 +573,9 @@ struct ConfigFieldEditor: View {
             } footer: { HQSectionFooter {
                 if let invalid { Text(invalid).foregroundStyle(Color.hqRed) }
             } }
+            #if targetEnvironment(macCatalyst)
             .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { commit(); focused = false } } }
+            #endif
         case .list:
             Section {
                 ForEach(items.indices, id: \.self) { index in
@@ -643,7 +682,11 @@ struct ConfigFieldEditor: View {
             next = nil
         }
         invalid = nil
-        guard let next, !ConfigRenderer.same(next, field.value) else { return }
+        guard let next else { return }
+        #if !targetEnvironment(macCatalyst)
+        if hasEditToolbar(field.control) { loaded = text }
+        #endif
+        guard !ConfigRenderer.same(next, field.value) else { return }
         if Self.needsToolsetsWipeConfirmation(key: field.key, previous: field.value, next: next) {
             confirmToolsetsWipe(next)
             return

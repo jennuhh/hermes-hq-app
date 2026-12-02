@@ -24,6 +24,8 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
     /// The provider slugs folded to their heading (`ModelPrefs.foldedProviders`).
     private lazy var folded = context.prefs.foldedProviders
     private var loadTask: Task<Void, Never>?
+    private var clearRefreshNotice: Task<Void, Never>?
+    private var showsRefreshNotice = false
     private var positioned = false
     /// The sheet follows the connection while it is up (the web's `context.watch`): offline rows disable, stars stay.
     private var offlineWatch: Timer?
@@ -141,7 +143,10 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
         super.viewDidDisappear(animated)
         offlineWatch?.invalidate()
         offlineWatch = nil
-        if isBeingDismissed || navigationController?.isBeingDismissed == true { loadTask?.cancel() }
+        if isBeingDismissed || navigationController?.isBeingDismissed == true {
+            loadTask?.cancel()
+            clearRefreshNotice?.cancel()
+        }
     }
 
     private func connectionChanged() {
@@ -156,6 +161,8 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
 
     private func load(refresh: Bool) {
         loadTask?.cancel()
+        clearRefreshNotice?.cancel()
+        showsRefreshNotice = false
         if models.isEmpty || refresh {
             if models.isEmpty { state = .loading }
             applyState()
@@ -178,6 +185,15 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
                 // [m9/composer] The failure shows only after the second try (`ModelMenuContext.load`), in words.
                 if self.models.isEmpty {
                     self.state = .failed(MenusError.details(error), words: ModelLoad.words(for: error, offline: self.context.offline))
+                } else if refresh {
+                    self.showsRefreshNotice = true
+                    HQAnnounce.say(ModelLoad.savedModelsNotice)
+                    self.clearRefreshNotice = Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(5))
+                        guard let self, !Task.isCancelled else { return }
+                        self.showsRefreshNotice = false
+                        self.updateOfflineHeader()
+                    }
                 }
             }
             self.refreshItem.isEnabled = !self.context.offline
@@ -194,6 +210,9 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
         let lines = UIStackView()
         lines.axis = .vertical
         lines.spacing = 2
+        if showsRefreshNotice {
+            lines.addArrangedSubview(Self.headerLabel(ModelLoad.savedModelsNotice, id: "models.refresh-notice"))
+        }
         if let words { lines.addArrangedSubview(Self.headerLabel(words, id: "models.status")) }
         // [model-facts] Owner 2026-11-10: the scope line sits at the list's foot, so the models start right under the
         // search field. With no list to stand under (loading, a failure, a search) it keeps its old place here.

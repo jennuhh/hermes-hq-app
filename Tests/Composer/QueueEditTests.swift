@@ -117,6 +117,33 @@ struct QueueEditTests {
         #expect(QueueWords.moreLabel(String(repeating: "a", count: 50)) == "More, " + String(repeating: "a", count: 40) + "…")
     }
 
+    @Test func queueEditRestoresTheDraftSelectionAndSaveGlyph() async throws {
+        let (_, session) = try await busyWithTwoQueued()
+        let chat = ChatViewController(session: session)
+        let composer = chat.composer
+        let circle = try #require(composer.primaryView as? PrimaryButton)
+        let row = try #require(session.queuedMessages.first?.id)
+        let draft = "Review 👩🏽‍💻 on Thursday."
+        let selected = (draft as NSString).range(of: "👩🏽‍💻")
+        composer.text = draft
+        composer.textView.selectedRange = selected
+        chat.beginQueueEdit(row)
+        #expect(circle.showsSaveCheck)
+        chat.cancelQueueEdit()
+        #expect(composer.text == draft && composer.textView.selectedRange == selected)
+        #expect(!circle.showsSaveCheck)
+
+        let caret = NSRange(location: NSMaxRange(selected), length: 0)
+        composer.textView.selectedRange = caret
+        chat.beginQueueEdit(row)
+        composer.text = "Corrected queued message"
+        let banner = try #require(composer.editBanner as? ComposerEditBanner)
+        banner.onSave?()
+        #expect(session.queuedMessages.first?.text == "Corrected queued message")
+        #expect(composer.text == draft && composer.textView.selectedRange == caret)
+        #expect(!circle.showsSaveCheck)
+    }
+
     @Test func whileEditingTheCircleIsSave() {
         func pick(hasText: Bool, running: Bool) -> ComposerView.Primary {
             ComposerView.choosePrimary(memoSend: nil, enabled: false, preparing: false, hasText: hasText, attachments: 0,

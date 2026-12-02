@@ -2,8 +2,9 @@ import UIKit
 
 /// Select Text (spec 1x §9.2; S:ui-chat/select-text-sheet.tsx): a medium sheet with the message as readable text in a
 /// selectable, non-editable text view, Done trailing, and Copy All in the bottom toolbar.
-final class SelectTextViewController: UIViewController {
+final class SelectTextViewController: UIViewController, UITextViewDelegate {
     private let text: String
+    private var findInChat: ((String) -> Void)?
     private let textView = UITextView()
     private let errorLabel = UILabel()
 
@@ -14,8 +15,9 @@ final class SelectTextViewController: UIViewController {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    static func make(text: String) -> UINavigationController {
+    static func make(text: String, findInChat: ((String) -> Void)? = nil) -> UINavigationController {
         let root = SelectTextViewController(text: text)
+        root.findInChat = findInChat
         root.title = "Select Text"
         root.navigationItem.largeTitleDisplayMode = .never
         // The ✕ leading, as every sheet's bar (ChatSheet.wrap).
@@ -44,6 +46,9 @@ final class SelectTextViewController: UIViewController {
         textView.backgroundColor = .clear
         textView.isEditable = false
         textView.isSelectable = true
+        #if !targetEnvironment(macCatalyst)
+        textView.delegate = self
+        #endif
         textView.dataDetectorTypes = []
         textView.alwaysBounceVertical = true
         textView.textContainerInset = UIEdgeInsets(top: 12, left: 16, bottom: 16, right: 16)
@@ -99,6 +104,17 @@ final class SelectTextViewController: UIViewController {
         navigation.preferredContentSize = CGSize(width: navigation.preferredContentSize.width, height: height)
     }
     #endif
+
+    func textView(_ textView: UITextView, editMenuForTextInRanges ranges: [NSValue], suggestedActions: [UIMenuElement]) -> UIMenu? {
+        guard let findInChat, ranges.count == 1, let range = Range(ranges[0].rangeValue, in: text) else { return nil }
+        let selected = String(text[range])
+        guard !ChatFind.normalized(selected).isEmpty else { return nil }
+        let find = UIAction(title: "Find in Chat", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
+            self?.dismiss(animated: true) { findInChat(selected) }
+        }
+        find.accessibilityIdentifier = "select.find-in-chat"
+        return UIMenu(children: suggestedActions + [find])
+    }
 
     private func copyAll() {
         UIPasteboard.general.string = text

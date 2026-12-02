@@ -362,8 +362,7 @@ extension ChatMenus {
                 guard let self else { return }
                 switch row.id {
                 case .share: self.shareMessage(markdown, from: source)
-                case .selectText:
-                    MenusSheet.top(self.screen)?.present(SelectTextViewController.make(text: ChatTranscript.readableText(markdown)), animated: true)
+                case .selectText: self.selectText(markdown)
                 case .branch: self.branch(fromMessage: messageId)
                 default: break
                 }

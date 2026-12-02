@@ -474,7 +474,9 @@ nonisolated enum TodoViews {
     }
 
     /// Tags as typed in one field ("hiring, q4"): split at commas, a leading # dropped, each once, ten at most.
-    static func tags(from text: String) -> [String] {
+    static func tags(from text: String) -> [String] { Array(tagCandidates(from: text).prefix(10)) }
+
+    static func tagCandidates(from text: String) -> [String] {
         var out: [String] = [], seen = Set<String>()
         for part in text.split(whereSeparator: { $0 == "," || $0.isNewline }) {
             var tag = part.trimmingCharacters(in: .whitespaces)
@@ -482,7 +484,7 @@ nonisolated enum TodoViews {
             tag = String(tag.trimmingCharacters(in: .whitespaces).prefix(30))
             if !tag.isEmpty, seen.insert(tag.lowercased()).inserted { out.append(tag) }
         }
-        return Array(out.prefix(10))
+        return out
     }
 
     // MARK: The task's page ([tasks-first] step 2: a task is a task; a bot is added to it like a co-worker)

@@ -145,8 +145,22 @@ extension AppModel: SessionsServices {}
     /// `row`: the list item held (see `menuNodes(for:row:)`).
     func contextMenu(for session: SessionSummary, key: String, row: String? = nil) -> UIContextMenuConfiguration {
         UIContextMenuConfiguration(identifier: key as NSString, previewProvider: nil) { [weak self] _ in
-            self?.lentAnchor = nil
-            return self?.uiMenu(for: session, row: row)
+            guard let self else { return nil }
+            self.lentAnchor = nil
+            let menu = self.uiMenu(for: session, row: row)
+            #if !targetEnvironment(macCatalyst)
+            if row != nil, let branch = self.host?.branchLead(for: session), SessionRowView.branchShown(branch) != branch {
+                let copy = UIAction(title: "Copy Branch Name", image: UIImage(systemName: "doc.on.doc")) { _ in
+                    UIPasteboard.general.string = branch
+                    Haptics.play(.selection)
+                }
+                copy.accessibilityIdentifier = "session-copy-branch"
+                copy.accessibilityLabel = "Copy branch name, \(branch)"
+                let section = UIMenu(title: branch, options: .displayInline, children: [copy])
+                return menu.replacingChildren([section] + menu.children)
+            }
+            #endif
+            return menu
         }
     }
 

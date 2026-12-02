@@ -334,12 +334,18 @@ struct SessionRowView: View {
                 }
                 if let branchLead, !ready {
                     // [project-branch-rows] The branch first, cut in its middle when long, then the usual line.
-                    Text(Self.branchShown(branchLead) + " · ")
+                    let shown = Self.branchShown(branchLead)
+                    let label = Text(shown + " · ")
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel2)
                         .lineLimit(1)
                         .layoutPriority(1)
                         .padding(.trailing, -6)
+                    #if targetEnvironment(macCatalyst)
+                    if shown != branchLead { label.help(branchLead) } else { label }
+                    #else
+                    label
+                    #endif
                 }
                 Text(displayLine)
                     .font(Font.hq(.footnote))

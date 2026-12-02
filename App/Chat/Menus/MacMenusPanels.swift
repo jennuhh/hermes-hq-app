@@ -140,6 +140,8 @@ import UIKit
     private var failure: (reason: String, words: String?)?
     private var loadTask: Task<Void, Never>?
     private var offlineWatch: Timer?
+    private var refreshNotice: String?
+    private var clearNotice: Task<Void, Never>?
     private var shownOffline = false
     private var positioned = false
     /// [model-scope] What a pick changes (`ModelPanelModel.switchScope`), as the iPhone's sheet says it.
@@ -216,6 +218,7 @@ import UIKit
     private func stop() {
         offlineWatch?.invalidate()
         offlineWatch = nil
+        clearNotice?.cancel()
         loadTask?.cancel()
     }
 
@@ -229,6 +232,8 @@ import UIKit
 
     private func load(refresh: Bool) {
         loadTask?.cancel()
+        clearNotice?.cancel()
+        refreshNotice = nil
         if models.isEmpty || refresh {
             if models.isEmpty { loading = true; failure = nil }
             rebuild(markFirst: false)
@@ -248,7 +253,19 @@ import UIKit
                 guard !Task.isCancelled else { return }
                 self.loading = false
                 // With rows already shown, a failed refresh keeps them.
-                if self.models.isEmpty { self.failure = (MenusError.details(error), ModelLoad.words(for: error, offline: self.context.offline)) }
+                if self.models.isEmpty {
+                    self.failure = (MenusError.details(error), ModelLoad.words(for: error, offline: self.context.offline))
+                } else if refresh {
+                    let words = ModelLoad.savedModelsNotice
+                    self.refreshNotice = words
+                    HQAnnounce.say(words)
+                    self.clearNotice = Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(5))
+                        guard let self, !Task.isCancelled else { return }
+                        self.refreshNotice = nil
+                        self.updateNote()
+                    }
+                }
             }
             self.rebuild(markFirst: !self.panel.query.isEmpty)
         }
@@ -265,10 +282,7 @@ import UIKit
         } + self.models : self.models
         #endif
         panel.accessoryEnabled = !loading && !offline
-        let status = offline ? ModelSheetViewController.offlineWords : loading ? ModelLoad.loadingWords : nil
-        // [Mac model selector] The scope has its own line under the field (with the bot's default); the note keeps
-        // the status alone.
-        panel.setNote([status, selector == nil ? scope : nil].compactMap { $0 }.joined(separator: "\n"))
+        updateNote()
         if loading && models.isEmpty { panel.show(.loading); return }
         if let failure, models.isEmpty {
             let retry = UIAction(title: "Try Again") { [weak self] _ in self?.load(refresh: true) }
@@ -322,6 +336,12 @@ import UIKit
             positioned = true
             panel.mark(key: ModelPrefs.key(provider: current.provider, model: current.id))
         }
+    }
+
+    private func updateNote() {
+        let status = context.offline ? ModelSheetViewController.offlineWords : loading ? ModelLoad.loadingWords : nil
+        let lines = [refreshNotice, status, selector == nil ? scope : nil].compactMap { $0 }
+        panel.setNote(lines.joined(separator: "\n"))
     }
 
     static let addProviderKey = "hq.add-provider"

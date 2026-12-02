@@ -116,7 +116,7 @@ nonisolated enum AttachmentDrop {
 /// over the chat, `AttachmentDropOverlay` says what letting go does (a tester 2026-11-07 asked for drag and drop:
 /// nothing showed it was there).
 @MainActor final class AttachmentDropTarget: NSObject, UIDropInteractionDelegate {
-    var canAccept: () -> Bool = { true }
+    var remainingSlots: () -> Int = { AttachmentStaging.maxPerMessage }
     var onDrop: ([NSItemProvider]) -> Void = { _ in }
     /// The view the overlay covers (the chat screen's).
     weak var host: UIView?
@@ -140,7 +140,7 @@ nonisolated enum AttachmentDrop {
     func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: UIDropSession) -> UIDropProposal {
         let count = providers(session).count
         showOverlay(count: count)
-        return UIDropProposal(operation: canAccept() && count > 0 ? .copy : .forbidden)
+        return UIDropProposal(operation: remainingSlots() > 0 && count > 0 ? .copy : .forbidden)
     }
 
     // Over the message field the field takes the drag (`ComposerTextView.paste(itemProviders:)` attaches a file).
@@ -170,7 +170,7 @@ nonisolated enum AttachmentDrop {
             overlay = shown
         }
         host.bringSubviewToFront(shown)
-        shown.update(count: count, full: !canAccept())
+        shown.update(count: count, remaining: remainingSlots())
     }
 
     private func hideOverlay() {
@@ -248,16 +248,17 @@ final class AttachmentDropOverlay: UIView {
         apply()
     }
 
-    private var count = 0, full = false
+    private var count = 0, remaining = AttachmentStaging.maxPerMessage
 
-    func update(count: Int, full: Bool) {
-        guard count != self.count || full != self.full || title.text == nil else { return }
+    func update(count: Int, remaining: Int) {
+        guard count != self.count || remaining != self.remaining || title.text == nil else { return }
         self.count = count
-        self.full = full
+        self.remaining = remaining
         apply()
     }
 
     private func apply() {
+        let full = remaining == 0
         let color = (full ? HQPalette.label2 : tintColor!).resolvedColor(with: traitCollection)
         outline.strokeColor = color.cgColor
         outline.fillColor = color.withAlphaComponent(0.06).cgColor
@@ -265,6 +266,7 @@ final class AttachmentDropOverlay: UIView {
         icon.tintColor = color
         title.text = full ? "No Room for More Files" : "Drop to Attach"
         detail.text = full ? "A message takes up to \(AttachmentStaging.maxPerMessage) files."
+                           : count > remaining ? "\(remaining) of \(count) files will attach"
                            : count == 1 ? "1 file" : "\(count) files"
         accessibilityLabel = [title.text, detail.text].compactMap { $0 }.joined(separator: ", ")
     }

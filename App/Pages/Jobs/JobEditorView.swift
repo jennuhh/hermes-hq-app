@@ -897,31 +897,60 @@ struct JobWeekdayPicker: View {
     }
 
     var body: some View {
-        let desk = Theme.isDesktop
-        let letters = Calendar.current.veryShortStandaloneWeekdaySymbols
-        let side = HQFont.scaled(min(size, 46)).rounded()
-        let shape = RoundedRectangle(cornerRadius: desk ? DesktopRows.radius : side / 2, style: .continuous)
-        HStack(spacing: 0) {
-            ForEach(order, id: \.self) { day in
-                let on = days.contains(day)
-                Button { toggle(day) } label: {
-                    Text(letters[day])
-                        .font(Font.hq(.subheadline).weight(.semibold))
-                        .foregroundStyle(on && !desk ? Color.hqOnTint : (on ? Color.hqLabel : Color.hqLabel2))
-                        .frame(width: side, height: side)
-                        .background(shape.fill(on ? (desk ? Color(uiColor: HQPalette.cellPressed) : Color.hqTint) : (desk ? Color.clear : Color.hqFill3)))
-                        .overlay(shape.strokeBorder(desk ? (on ? Color.hqLabel3 : Color.hqStroke) : Color.clear, lineWidth: HQShape.hairline))
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(Rectangle())
+        let calendar = Calendar.autoupdatingCurrent
+        let letters = calendar.veryShortStandaloneWeekdaySymbols
+        let names = calendar.shortStandaloneWeekdaySymbols
+        Group {
+            if DeviceWord.isMac {
+                weekdayRow(names, fallback: letters)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    weekdayRow(names, wide: true)
+                    weekdayRow(letters)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(JobWords.days[day])
-                .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
-                .accessibilityIdentifier("job.editor.weekday.\(day)")
             }
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .contain)
+    }
+
+    /// The wider mobile row must fit all seven localized names and preserve their touch targets.
+    private func weekdayRow(_ names: [String], fallback: [String]? = nil, wide: Bool = false) -> some View {
+        let desk = Theme.isDesktop
+        let side = HQFont.scaled(min(size, 46)).rounded()
+        let shape = RoundedRectangle(cornerRadius: desk ? DesktopRows.radius : side / 2, style: .continuous)
+        let accessibilityNames = Calendar.autoupdatingCurrent.standaloneWeekdaySymbols
+        return HStack(spacing: 0) {
+            ForEach(order, id: \.self) { day in
+                let on = days.contains(day)
+                Button { toggle(day) } label: {
+                    Group {
+                        if let fallback {
+                            ViewThatFits(in: .horizontal) {
+                                Text(names[day]).fixedSize()
+                                Text(fallback[day])
+                            }
+                            .padding(.horizontal, 2)
+                        } else {
+                            Text(names[day]).fixedSize()
+                                .padding(.horizontal, wide ? 4 : 0)
+                        }
+                    }
+                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .foregroundStyle(on && !desk ? Color.hqOnTint : (on ? Color.hqLabel : Color.hqLabel2))
+                    .frame(width: wide ? nil : side, height: side)
+                    .frame(minWidth: side)
+                    .background(shape.fill(on ? (desk ? Color(uiColor: HQPalette.cellPressed) : Color.hqTint) : (desk ? Color.clear : Color.hqFill3)))
+                    .overlay(shape.strokeBorder(desk ? (on ? Color.hqLabel3 : Color.hqStroke) : Color.clear, lineWidth: HQShape.hairline))
+                    .frame(minWidth: wide ? 44 : nil, maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(accessibilityNames[day])
+                .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+                .accessibilityIdentifier("job.editor.weekday.\(day)")
+            }
+        }
     }
 }
 

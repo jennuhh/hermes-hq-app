@@ -73,6 +73,8 @@ final class MacFileRowCell: UITableViewCell {
     private let icon = UIImageView()
     private let nameLabel = UILabel()
     private let columnLabels = [UILabel(), UILabel()]
+    private let additionsLabel = UILabel()
+    private var fullPath: String?
     private let spinner = UIActivityIndicatorView(style: .medium)
     private var columns: [MacFilesTable.Column] = []
     /// The listed kinds' widest word (`MacFilesTable.kindNeed`), as the columns' names over the rows use it.
@@ -86,11 +88,16 @@ final class MacFileRowCell: UITableViewCell {
         nameLabel.adjustsFontForContentSizeCategory = true
         spinner.hidesWhenStopped = true
         spinner.transform = CGAffineTransform(scaleX: 0.7, y: 0.7)
-        for view in [icon, nameLabel, spinner] + columnLabels { contentView.addSubview(view) }
+        for view in [icon, nameLabel, spinner, additionsLabel] + columnLabels { contentView.addSubview(view) }
         for label in columnLabels {
             label.lineBreakMode = .byTruncatingTail
             label.adjustsFontForContentSizeCategory = true
         }
+        #if targetEnvironment(macCatalyst)
+        let tip = UIToolTipInteraction()
+        tip.delegate = self
+        addInteraction(tip)
+        #endif
         isAccessibilityElement = true
         accessibilityTraits = .button
     }
@@ -98,12 +105,15 @@ final class MacFileRowCell: UITableViewCell {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     /// `columns`: each trailing column's words and width, left to right (at most two).
-    func set(symbol: String, tint: UIColor, name: NSAttributedString, columns: [(NSAttributedString, MacFilesTable.Column)], busy: Bool) {
+    func set(symbol: String, tint: UIColor, name: NSAttributedString, columns: [(NSAttributedString, MacFilesTable.Column)], busy: Bool, fullPath: String? = nil, additions: NSAttributedString? = nil) {
         icon.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(font: MacFilesTable.text))
         icon.tintColor = tint
         icon.isHidden = busy
         if busy { spinner.startAnimating() } else { spinner.stopAnimating() }
+        self.fullPath = fullPath
         nameLabel.attributedText = name
+        additionsLabel.attributedText = additions
+        additionsLabel.isHidden = additions == nil
         self.columns = columns.map(\.1)
         for (index, label) in columnLabels.enumerated() {
             label.isHidden = index >= columns.count
@@ -129,7 +139,19 @@ final class MacFileRowCell: UITableViewCell {
         spinner.center = icon.center
         let nameEnd = (starts.first ?? bounds.width - margin - ScrollBarLane.listTrailing) - 10
         place(nameLabel, x: margin + glyph, width: nameEnd - margin - glyph)
-        for (index, x) in starts.enumerated() { place(columnLabels[index], x: x, width: widths[index] - (index == starts.count - 1 ? 0 : 8)) }
+        for (index, x) in starts.enumerated() {
+            let width = widths[index] - (index == starts.count - 1 ? 0 : 8)
+            let label = columnLabels[index]
+            label.textAlignment = columns[index] == .lines ? (rightToLeft ? .left : .right) : .natural
+            if columns[index] == .lines, !additionsLabel.isHidden {
+                let half = width * 0.5
+                additionsLabel.textAlignment = label.textAlignment
+                place(additionsLabel, x: x, width: half - 3)
+                place(label, x: x + half + 3, width: half - 3)
+            } else {
+                place(label, x: x, width: width)
+            }
+        }
     }
 
     override func updateConfiguration(using state: UICellConfigurationState) {
@@ -145,6 +167,18 @@ final class MacFileRowCell: UITableViewCell {
         #endif
     }
 }
+
+#if targetEnvironment(macCatalyst)
+extension MacFileRowCell: UIToolTipInteractionDelegate {
+    func toolTipInteraction(_ interaction: UIToolTipInteraction, configurationAt point: CGPoint) -> UIToolTipConfiguration? {
+        let frame = nameLabel.convert(nameLabel.bounds, to: self)
+        guard let fullPath, frame.contains(point), let name = nameLabel.attributedText,
+              ceil(name.size().width) > nameLabel.bounds.width else { return nil }
+        return UIToolTipConfiguration(toolTip: fullPath, in: frame)
+    }
+}
+#endif
+
 
 // MARK: - The trail and the columns' names
 
@@ -163,6 +197,8 @@ final class MacFilesHeaderView: UIView {
     private var columns: [MacFilesTable.Column] = []
     var kindNeed: CGFloat? { didSet { if kindNeed != oldValue { setNeedsLayout() } } }
     private var showsColumns = true
+    private var crumbPath: [String] = []
+    private var revealTrailEnd = true
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -201,6 +237,11 @@ final class MacFilesHeaderView: UIView {
     static func height(columns: Bool) -> CGFloat { MacFilesTable.trailHeight + (columns ? MacFilesTable.columnsHeight : 0) }
 
     func set(crumbs: [Crumb], count: String, columns: [(String, MacFilesTable.Column)]?) {
+        let nextPath = crumbs.map { $0.path ?? $0.name }
+        if nextPath != crumbPath {
+            revealTrailEnd = true
+            crumbPath = nextPath
+        }
         trail.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (index, crumb) in crumbs.enumerated() {
             let last = index == crumbs.count - 1
@@ -263,12 +304,16 @@ final class MacFilesHeaderView: UIView {
         countLabel.frame = flip(CGRect(x: bounds.width - trailing - countWidth, y: 0, width: countWidth, height: top))
         // The crumbs' own 6 pt inset puts the first glyph on the rows' margin.
         let room = bounds.width - (margin - 6) - trailing - countWidth - (countWidth > 0 ? 10 : 0)
+        let previousX = scroll.contentOffset.x
+        let previousEnd = rightToLeft ? 0 : max(0, scroll.contentSize.width - scroll.bounds.width)
         scroll.frame = flip(CGRect(x: margin - 6, y: 0, width: max(0, room), height: top))
         let fitted = trail.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
         trail.frame = CGRect(x: 0, y: 0, width: fitted.width, height: top)
         scroll.contentSize = CGSize(width: fitted.width, height: top)
-        // A deep folder: the trail's end (where you are) stays in view.
-        scroll.contentOffset.x = max(0, fitted.width - scroll.bounds.width)
+        let maxX = max(0, fitted.width - scroll.bounds.width)
+        let followEnd = revealTrailEnd || abs(previousX - previousEnd) < 1
+        scroll.contentOffset.x = followEnd ? (rightToLeft ? 0 : maxX) : min(maxX, max(0, previousX))
+        if scroll.bounds.width > 0 { revealTrailEnd = false }
         let pixel = HQShape.pixel(traitCollection.displayScale)
         line.frame = CGRect(x: 0, y: bounds.height - pixel, width: bounds.width, height: pixel)
         guard showsColumns else { return }
@@ -277,6 +322,7 @@ final class MacFilesHeaderView: UIView {
         let nameEnd = (starts.first ?? bounds.width - trailing) - 10
         nameTitle.frame = flip(CGRect(x: margin + MacFilesTable.glyph, y: top, width: max(0, nameEnd - margin - MacFilesTable.glyph), height: height - 2))
         for (index, x) in starts.enumerated() {
+            columnTitles[index].textAlignment = columns[index] == .lines ? (rightToLeft ? .left : .right) : .natural
             columnTitles[index].frame = flip(CGRect(x: x, y: top, width: widths[index], height: height - 2))
         }
     }

@@ -3,6 +3,7 @@
 
 import Foundation
 import Testing
+import UIKit
 @testable import HermesHQNative
 
 // MARK: - The ⋯ rows (S:phone-chat-menu-model.ts `chatMenuModel`)
@@ -171,6 +172,22 @@ struct MessageMenuModelTests {
 
 @Suite("Chat menus · Find in chat")
 struct ChatFindTests {
+    #if !targetEnvironment(macCatalyst)
+    @MainActor @Test func selectedTextCanOpenFindAlongsideSystemActions() throws {
+        let text = "Visit café 👩🏽‍💻."
+        let navigation = SelectTextViewController.make(text: text) { _ in }
+        let sheet = try #require(navigation.topViewController as? SelectTextViewController)
+        let view = try #require(sheet.view.subviews.compactMap { $0 as? UITextView }.first)
+        #expect(view.delegate === sheet)
+        let copy = UIAction(title: "Copy") { _ in }
+        let selection = NSValue(range: (text as NSString).range(of: "café 👩🏽‍💻"))
+        let menu = try #require(sheet.textView(view, editMenuForTextInRanges: [selection], suggestedActions: [copy]))
+        #expect(menu.children.first === copy && menu.children.last?.title == "Find in Chat")
+        let space = NSValue(range: (text as NSString).range(of: " "))
+        #expect(sheet.textView(view, editMenuForTextInRanges: [space], suggestedActions: [copy]) == nil)
+    }
+    #endif
+
     static func message(_ id: String, _ role: ChatMessage.Role, _ parts: [ChatPart]) -> ChatMessage {
         ChatMessage(id: id, role: role, parts: parts, timestamp: Date(), rowId: nil)
     }

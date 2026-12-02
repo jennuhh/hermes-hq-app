@@ -11,11 +11,14 @@ struct ProjectRepositoryPage: View {
     @State private var folder = ""
     @State private var publicRepo = ""
     @State private var linked: SessionPRRepo?
+    private enum Field { case folder, publicRepository }
+    @State private var problemField: Field = .folder
     @State private var problem: String?
     @State private var statusNote: String?
     @State private var loadFailed = false
     @State private var busy = false
     @State private var loaded = false
+    @State private var readingInitialLink = true
 
     @State private var othersOpen = false
     @State private var choices: (here: [String], elsewhere: [String]) = ([], [])
@@ -45,11 +48,9 @@ struct ProjectRepositoryPage: View {
                 TextField("Folder", text: $folder, prompt: Text("/Users/you/Projects/app"))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .disabled(busy)
                     .accessibilityIdentifier("project.repository.folder")
-                if let problem {
-                    Text(problem).font(Font.hq(.footnote)).foregroundStyle(Color.hqRed)
-                        .accessibilityIdentifier("project.repository.error")
-                }
+                errorNote(for: .folder)
                 if let statusNote {
                     Text(statusNote).font(Font.hq(.footnote)).foregroundStyle(Color.hqGreen)
                         .accessibilityIdentifier("project.repository.status")
@@ -66,8 +67,13 @@ struct ProjectRepositoryPage: View {
                 TextField("Public Repository", text: $publicRepo, prompt: Text("owner/repo or a GitHub link"))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .disabled(busy)
                     .keyboardType(.URL)
                     .accessibilityIdentifier("project.repository.public")
+                    .onChange(of: publicRepo) { _, _ in
+                        if problemField == .publicRepository { problem = nil }
+                    }
+                errorNote(for: .publicRepository)
                 choiceRow(publicRepo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, id: "public.own") {
                     Text("The Folder’s Own").foregroundStyle(Color.hqLabel)
                     Text("Whatever GitHub repository its origin is").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
@@ -88,7 +94,7 @@ struct ProjectRepositoryPage: View {
             }
             Section {
                 Button(linked == nil ? "Link Repository" : "Update Link") { link() }
-                    .disabled(busy || folder.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(!canLink)
                     .accessibilityIdentifier("project.repository.link")
                 if linked != nil {
                     Button("Unlink", role: .destructive) { unlink() }
@@ -101,7 +107,7 @@ struct ProjectRepositoryPage: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button(linked == nil ? "Link" : "Save") { link() }
-                    .disabled(busy || folder.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(!canLink)
                     .accessibilityIdentifier("project.repository.toolbarLink")
             }
         }
@@ -110,11 +116,43 @@ struct ProjectRepositoryPage: View {
             loaded = true
             show(store.prRepo(forProject: project))
             readChoices()
+            let fieldsBeforeRead = (folder, publicRepo)
             let state = await store.loadPRRepos()
             loadFailed = (state == .failed && store.prRepos == nil)
-            if linked == nil { show(store.prRepo(forProject: project)) }
+            if linked == nil {
+                let editedFolder = folder != fieldsBeforeRead.0 ? folder : nil
+                let editedPublic = publicRepo != fieldsBeforeRead.1 ? publicRepo : nil
+                show(store.prRepo(forProject: project))
+                if let editedFolder { folder = editedFolder }
+                if let editedPublic { publicRepo = editedPublic }
+            }
+            readingInitialLink = false
             readChoices()
         }
+    }
+
+    @ViewBuilder private func errorNote(for field: Field) -> some View {
+        if problemField == field, let problem {
+            Text(problem).font(Font.hq(.footnote)).foregroundStyle(Color.hqRed)
+                .accessibilityIdentifier("project.repository.error")
+        }
+    }
+
+    private var publicRepoValue: String {
+        let ownerRepo = SessionStore.ownerRepo(from: publicRepo)
+        // A partially typed GitHub URL can normalize to an empty string. Only clearing the field selects the folder’s origin.
+        if ownerRepo.isEmpty { return publicRepo.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return ownerRepo
+    }
+
+    private var canLink: Bool {
+        guard !busy, !folder.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+        let path = SessionStore.tidyFolder(folder)
+        guard !path.isEmpty else { return false }
+        guard let linked else { return !readingInitialLink }
+        let savedPublicRepo = linked.mirror ? (linked.publicRepo ?? "") : ""
+        return path != SessionStore.tidyFolder(linked.path)
+            || publicRepoValue.caseInsensitiveCompare(savedPublicRepo) != .orderedSame
     }
 
     private func reloadRepos() {
@@ -172,7 +210,7 @@ struct ProjectRepositoryPage: View {
                 .lineLimit(1).truncationMode(.head)
         } pick: {
             folder = path
-            problem = nil
+            if problemField == .folder { problem = nil }
         }
     }
 
@@ -218,6 +256,8 @@ struct ProjectRepositoryPage: View {
     }
 
     private func link() {
+        guard canLink else { return }
+        problemField = .folder
         busy = true
         problem = nil
         statusNote = nil
@@ -225,7 +265,7 @@ struct ProjectRepositoryPage: View {
             defer { busy = false }
             do {
                 let saved = try await store.linkPRRepo(project: project, path: folder,
-                                                       publicRepo: SessionStore.ownerRepo(from: publicRepo))
+                                                       publicRepo: publicRepoValue)
                 show(saved)
                 loadFailed = false
                 readChoices()
@@ -234,6 +274,7 @@ struct ProjectRepositoryPage: View {
             } catch SessionPRRepoError.notARepository {
                 problem = "That folder isn’t a git repository on the computer running Hermes."
             } catch SessionPRRepoError.invalidPublicRepo {
+                problemField = .publicRepository
                 problem = "Write the public repository as owner/repo."
             } catch {
                 problem = "Couldn’t link the repository. Check the folder and try again."
@@ -242,6 +283,7 @@ struct ProjectRepositoryPage: View {
     }
 
     private func unlink() {
+        problemField = .folder
         busy = true
         problem = nil
         statusNote = nil

@@ -487,7 +487,15 @@ struct ProjectPageHeader: View {
     /// One count: its mark, the number and the word, in a small capsule. A zero is dimmed and takes no tap.
     private func chip<Mark: View>(_ count: Int, _ word: String, id: String, words: Bool = true,
                                   @ViewBuilder mark: () -> Mark) -> some View {
-        Button {
+        let countLabel = "\(word), \(count) \(count == 1 ? "chat" : "chats")"
+        let filterHelp: String
+        if id == "working" {
+            filterHelp = isLit(id, count) ? "Clear working filter" : "Show working chats"
+        } else {
+            // Both Needs You and New open the same list (unread chats and chats waiting for input).
+            filterHelp = isLit(id, count) ? "Clear new chats filter" : "Show unread chats and chats that need your input"
+        }
+        return Button {
             onJump(id)
         } label: {
             HStack(spacing: 5) {
@@ -508,10 +516,11 @@ struct ProjectPageHeader: View {
         // A lit count takes the tap at zero too (its last chat read): the way back to every chat.
         .disabled(count == 0 && !isLit(id, count))
         .opacity(count == 0 && !isLit(id, count) ? 0.45 : 1)
-        .accessibilityLabel("\(word), \(count) \(count == 1 ? "chat" : "chats")")
+        .accessibilityLabel(countLabel)
         .accessibilityAddTraits(isLit(id, count) ? .isSelected : [])
         .accessibilityIdentifier("sessions.projectPage.\(id)")
-        .help("\(word), \(count) \(count == 1 ? "chat" : "chats")")
+        .help(filterHelp)
+        .accessibilityHint(filterHelp)
     }
 }
 

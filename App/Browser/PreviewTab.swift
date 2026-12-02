@@ -501,6 +501,8 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
     // MARK: Chrome UI
     private let tabStripScroll = UIScrollView()
     private let tabStripStack = UIStackView()
+    private var revealSelectedTab = false
+    private weak var chromeNotice: UIView?
     private let tabStripDivider = UIView()
     private var tabStripHeight: NSLayoutConstraint!
 
@@ -743,6 +745,13 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
     private func selectTab(at index: Int) {
         guard tabs.indices.contains(index) else { return }
         selectedIndex = index
+        revealSelectedTab = true
+        chromeNotice?.removeFromSuperview()
+        let web = tabs[index].webView
+        progress.layer.removeAllAnimations()
+        progress.setProgress(Float(web.estimatedProgress), animated: false)
+        progress.alpha = web.isLoading ? 1 : 0
+        viewIfLoaded?.setNeedsLayout()
         for (i, tab) in tabs.enumerated() {
             tab.webView.isHidden = (i != index) || (tab.currentURL == nil)
         }
@@ -774,6 +783,19 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
     }
 
     // MARK: Lifecycle & Layout
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard revealSelectedTab, tabStripScroll.bounds.width > 0,
+              tabs.indices.contains(selectedIndex), tabStripStack.arrangedSubviews.indices.contains(selectedIndex) else { return }
+        tabStripScroll.layoutIfNeeded()
+        tabStripStack.layoutIfNeeded()
+        let pill = tabStripStack.arrangedSubviews[selectedIndex]
+        guard pill.bounds.width > 0 else { return }
+        revealSelectedTab = false
+        let frame = pill.convert(pill.bounds, to: tabStripScroll).insetBy(dx: -4, dy: 0)
+        tabStripScroll.scrollRectToVisible(frame, animated: false)
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -1190,9 +1212,10 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
                             self?.captureScreenshotForChat()
                         })
                     }
-                    items.append(UIAction(title: "Copy Link", image: UIImage(systemName: "link")) { _ in
+                    items.append(UIAction(title: "Copy Link", image: UIImage(systemName: "link")) { [weak self] _ in
                         UIPasteboard.general.url = url
                         Haptics.play(.success)
+                        if let self { self.showChromeNotice("Link copied", below: self.moreButton) }
                     })
                     items.append(UIAction(title: LinkOpener.outsideTitle, image: UIImage(systemName: "safari")) { _ in
                         LinkOpener.openOutside(url)
@@ -1350,6 +1373,9 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
         backButton.isEnabled = tab?.webView.canGoBack ?? false
         forwardButton.isEnabled = tab?.webView.canGoForward ?? false
+        let action = loading ? "Stop Loading" : "Reload"
+        reloadButton.accessibilityLabel = action
+        reloadButton.toolTip = action
         let reloadSymbol = loading ? "xmark" : "arrow.clockwise"
         reloadButton.configuration?.image = UIImage(systemName: reloadSymbol,
                                                     withConfiguration: Self.toolGlyph(.medium))
@@ -1396,6 +1422,42 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
     private func showProgress(_ value: Double, loading: Bool) {
         progress.setProgress(Float(value), animated: loading)
         HQMotion.animate(loading ? 0 : 0.25, changes: { self.progress.alpha = loading ? 1 : 0 })
+    }
+
+    private func showChromeNotice(_ message: String, below anchor: UIView) {
+        chromeNotice?.removeFromSuperview()
+        var config = UIButton.Configuration.plain()
+        config.title = message
+        config.titleLineBreakMode = .byWordWrapping
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            attributes.font = HQFont.preferred(.caption1)
+            return attributes
+        }
+        config.baseForegroundColor = HQPalette.label
+        config.background.backgroundColor = HQPalette.card
+        config.background.strokeColor = Self.chromeLine
+        config.background.strokeWidth = HQShape.hairline
+        config.cornerStyle = .medium
+        config.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 9, bottom: 5, trailing: 9)
+        let notice = UIButton(configuration: config)
+        notice.accessibilityTraits = .staticText
+        notice.isUserInteractionEnabled = false
+        notice.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(notice)
+        let alignment = anchor === addressField ? notice.leadingAnchor.constraint(equalTo: anchor.leadingAnchor)
+                                                : notice.trailingAnchor.constraint(equalTo: anchor.trailingAnchor)
+        alignment.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            alignment, notice.topAnchor.constraint(equalTo: anchor.bottomAnchor, constant: 4),
+            notice.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 4),
+            notice.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -4),
+        ])
+        chromeNotice = notice
+        HQAnnounce.say(message)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (anchor === addressField ? 4 : 2)) { [weak notice] in
+            notice?.removeFromSuperview()
+        }
     }
 
     private func navigateActiveTab(to url: URL) {
@@ -1608,9 +1670,18 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         let raw = textField.text ?? ""
+        let url = PreviewActEngine.normalizeAddress(raw, allowLoopback: allowLoopback)
+        if url == nil, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let localOnly = !allowLoopback && PreviewActEngine.normalizeAddress(raw, allowLoopback: true) != nil
+            let reason = localOnly ? "This local address is unavailable here." : "Enter an HTTP or HTTPS address, or a search."
+            textField.selectedTextRange = textField.textRange(from: textField.beginningOfDocument, to: textField.endOfDocument)
+            showChromeNotice(reason, below: addressField)
+            return false
+        }
+        chromeNotice?.removeFromSuperview()
         editingAddress = false
         textField.resignFirstResponder()
-        if let url = PreviewActEngine.normalizeAddress(raw, allowLoopback: allowLoopback) {
+        if let url {
             navigateActiveTab(to: url)
         } else {
             syncChrome()

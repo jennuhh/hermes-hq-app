@@ -7,6 +7,7 @@ nonisolated enum ModelLoad {
     /// The read is tried this many times before the failure shows.
     static let tries = 2
     static let messageLimit = 120
+    static let savedModelsNotice = "Couldn’t refresh. Showing saved models."
 
     /// Whether asking again at once can do better. Not after a cancel, not when the gateway refused the call's shape
     /// (4000) or does not know the method (-32601), and not when there is no connection to ask over.

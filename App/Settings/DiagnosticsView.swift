@@ -103,8 +103,12 @@ struct DiagnosticsView: View {
                         // [mac] Stress test 2026-10-28 #51 (review): two push buttons side by side under the intro, not
                         // two rows drawn as links.
                         HStack(spacing: 8) {
-                            Button(copied ? "Copied" : "Copy Diagnostics", action: copyDiagnostics)
-                                .accessibilityIdentifier("diagnostics.copy")
+                            Button(action: copyDiagnostics) {
+                                Text("Copy Diagnostics").hidden()
+                                    .overlay { Text(copied ? "Copied" : "Copy Diagnostics").fixedSize() }
+                            }
+                            .accessibilityLabel(copied ? "Copied" : "Copy Diagnostics")
+                            .accessibilityIdentifier("diagnostics.copy")
                             Button("Share Logs…") { LogSharing.share(from: router.navigation, anchor: shareFrame) }
                                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { shareFrame = $0 }
                             Spacer(minLength: 0)

@@ -1,3 +1,4 @@
+import GameController
 import UIKit
 
 /// [composer] A view over the composer (an edit's banner) that follows the field's words.
@@ -1322,9 +1323,10 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         // A hold on Send while a reply runs picks Steer or Queue (owner 2026-10-31); typed text only, as only it steers.
         primaryButton.offersSendOptions = isEnabled && next == .send && isRunning && offersSteerQueue && hasText && attachmentCount == 0
             && memoPrimary == .normal && memoChip == nil && !editingQueued
-        guard next != primary || primaryButton.kind != drawn else { return }
+        let saveCheck = editingQueued && memoSend == nil && (drawn == .send || drawn == .disabled)
+        guard next != primary || primaryButton.kind != drawn || primaryButton.showsSaveCheck != saveCheck else { return }
         primary = next
-        primaryButton.set(drawn, animated: animated)
+        primaryButton.set(drawn, animated: animated, saveCheck: saveCheck)
         if dimTalk { primaryButton.isEnabled = false }
         syncMicPlacement()   // [composer-voice]
         onPrimaryChange?()   // [talk]
@@ -1398,11 +1400,17 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// A tap does the one Settings › Chat › Send While Replying chose (Steer unless changed), ⌘Return the other.
     private func sendOptionsMenu() -> UIMenu? {
         guard primaryButton.offersSendOptions else { return nil }
-        let steer = UIAction(title: "Steer", subtitle: "Add to the running reply",
+        let queuesOnReturn = SendWhileBusy.queues(chosen: SendWhileBusy.chosen)
+        let showsShortcuts = DeviceWord.isMac || GCKeyboard.coalesced != nil
+        let steerTitle = showsShortcuts ? "Steer " + (queuesOnReturn ? "⌘↩" : "↩") : "Steer"
+        let queueTitle = showsShortcuts ? "Queue " + (queuesOnReturn ? "↩" : "⌘↩") : "Queue"
+        let steer = UIAction(title: steerTitle, subtitle: "Add to the running reply",
                              image: UIImage(systemName: "arrow.turn.down.right")) { [weak self] _ in self?.sendFromMenu(queue: false) }
+        steer.accessibilityLabel = "Steer"
         steer.accessibilityIdentifier = "composer.send.steer"
-        let queue = UIAction(title: "Queue", subtitle: "Send when the reply finishes",
+        let queue = UIAction(title: queueTitle, subtitle: "Send when the reply finishes",
                              image: UIImage(systemName: "text.line.last.and.arrowtriangle.forward")) { [weak self] _ in self?.sendFromMenu(queue: true) }
+        queue.accessibilityLabel = "Queue"
         queue.accessibilityIdentifier = "composer.send.queue"
         return UIMenu(children: [steer, queue])
     }
@@ -1461,6 +1469,7 @@ final class PrimaryButton: UIControl {
     private let symbol = CALayer()
     private let symbolMask = CALayer()
     private(set) var kind: ComposerView.Primary = .disabled
+    private(set) var showsSaveCheck = false
     // [talk] Talk's name, its hold menu and VoiceOver's way to it (docs/spec/3x-talk.md §5.1).
     var talkName = "Hermes"
     var menuProvider: (() -> UIMenu?)? { didSet { applyTalkExtras() } }
@@ -1483,13 +1492,13 @@ final class PrimaryButton: UIControl {
         if showsLargeContentViewer, largeContentViewer.view == nil { addInteraction(largeContentViewer) }
         if !showsLargeContentViewer, largeContentViewer.view != nil { removeInteraction(largeContentViewer) }
         largeContentTitle = accessibilityLabel
-        largeContentImage = UIImage(systemName: Self.largeSymbol(kind))
+        largeContentImage = UIImage(systemName: showsSaveCheck ? "checkmark" : Self.largeSymbol(kind))
         if kind == .talk && onOptions != nil {
             accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Voice options") { [weak self] _ in self?.onOptions?(); return true }]
         } else if kind == .send && offersSendOptions, let menu = sendMenuProvider?() {
             // VoiceOver reaches Steer and Queue as actions on Send.
             accessibilityCustomActions = menu.children.compactMap { $0 as? UIAction }.map { action in
-                UIAccessibilityCustomAction(name: action.title) { _ in action.performWithSender(nil, target: nil); return true }
+                UIAccessibilityCustomAction(name: action.accessibilityLabel ?? action.title) { _ in action.performWithSender(nil, target: nil); return true }
             }
         } else {
             accessibilityCustomActions = nil
@@ -1556,8 +1565,9 @@ final class PrimaryButton: UIControl {
         }
     }
 
-    func set(_ kind: ComposerView.Primary, animated: Bool) {
-        let changedShape = Self.shape(kind) != Self.shape(self.kind)
+    func set(_ kind: ComposerView.Primary, animated: Bool, saveCheck: Bool = false) {
+        let changedShape = Self.shape(kind) != Self.shape(self.kind) || showsSaveCheck != saveCheck
+        showsSaveCheck = saveCheck
         self.kind = kind
         isEnabled = kind != .disabled
         switch kind {
@@ -1684,7 +1694,7 @@ final class PrimaryButton: UIControl {
             let side: CGFloat = desk ? 9 : 12
             glyph.path = UIBezierPath(roundedRect: CGRect(x: (s - side) / 2, y: (s - side) / 2, width: side, height: side), cornerRadius: 2.5).cgPath
             glyph.lineWidth = 0
-        } else if kind == .stopDictation {
+        } else if kind == .stopDictation || showsSaveCheck {
             // A 20 pt tick (15 in the look), drawn like the arrow: a 24-unit path at stroke 2.6.
             let glyphSize: CGFloat = desk ? 15 : 20, scale = glyphSize / 24
             var t = CGAffineTransform(translationX: (s - glyphSize) / 2, y: (s - glyphSize) / 2).scaledBy(x: scale, y: scale)

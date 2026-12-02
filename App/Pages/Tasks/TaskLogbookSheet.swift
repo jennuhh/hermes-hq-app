@@ -41,17 +41,18 @@ struct TaskLogbookView: View {
     }
 
     var body: some View {
-        List {
+        let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return List {
             if groups.isEmpty {
                 Section {
                     VStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle")
+                        Image(systemName: searching ? "magnifyingglass" : "checkmark.circle")
                             .font(Font.hq(.largeTitle))
                             .foregroundStyle(Color.hqLabel3)
-                        Text(query.trimmingCharacters(in: .whitespaces).isEmpty ? "No Completed Tasks" : "No Matching Tasks")
+                        Text(searching ? "No Matching Tasks" : "No Completed Tasks")
                             .font(Font.hq(.headline))
                             .foregroundStyle(Color.hqLabel)
-                        Text(query.trimmingCharacters(in: .whitespaces).isEmpty
+                        Text(!searching
                              ? "Tasks you and your bots finish show up here, grouped by when they were done."
                              : "Try a different word or clear your search.")
                             .font(Font.hq(.footnote))

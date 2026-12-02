@@ -516,7 +516,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     /// The branch such a row starts with; nil when the chat has none.
-    private static func branchLead(_ session: SessionSummary) -> String? {
+    func branchLead(for session: SessionSummary) -> String? {
+        guard branchRowsPage else { return nil }
         let branch = session.branch?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return branch.isEmpty ? nil : branch
     }
@@ -527,7 +528,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             let owner = self.owner(of: session)
             let busy = self.busy.contains(Self.realKey(id))
             let coding = self.codingProjectPage
-            let branchLead = self.branchRowsPage ? Self.branchLead(session) : nil   // [project-branch-rows]
+            let branchLead = self.branchLead(for: session)   // [project-branch-rows]
             let detail = coding ? self.rowDetail.subtracting([.time, .tokens, .cost]) : self.rowDetail
             let muted = BotMuteCenter.shared.isMuted(session.profile)   // UX study #248
             let origin = session.origin          // where it came from: the platform's mark before the title

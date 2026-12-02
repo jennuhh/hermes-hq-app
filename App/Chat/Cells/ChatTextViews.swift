@@ -76,6 +76,11 @@ final class TextDrawView: UIView {
                 for box in textKit.rects(for: mark.range) {
                     let path = UIBezierPath(roundedRect: box.insetBy(dx: -1.5, dy: 0), cornerRadius: 4)
                     path.fill()
+                    if mark.current {
+                        ChatFindHighlight.matchInk.setStroke()
+                        path.lineWidth = 1
+                        path.stroke()
+                    }
                     clip.append(path)
                 }
             }
@@ -128,6 +133,19 @@ final class BlockView: UIView, UIScrollViewDelegate {
     private let toggleButton = UIButton(type: .system)
     private let bottomMask = CAGradientLayer()
     private var block: MarkdownBlock?
+    private var scrollRow: (scope: String, id: String)?
+
+    private func savedOffset(for next: MarkdownBlock, rowID: String?, scope: String) -> CGPoint {
+        guard let rowID, let scrollRow, rowID == scrollRow.id, scope == scrollRow.scope else { return .zero }
+        switch (block, next) {
+        case let (.code(_, old, _, _)?, .code(_, new, _, _)) where old == new:
+            return scroll.contentOffset
+        case let (.table(old)?, .table(new)) where old.plain == new.plain:
+            return scroll.contentOffset
+        default:
+            return .zero
+        }
+    }
     private var copyText = ""
     private var copyResetWork: DispatchWorkItem?
     /// The code clamp's toggle (spec 06 §2.6).
@@ -317,7 +335,9 @@ final class BlockView: UIView, UIScrollViewDelegate {
     /// piece draws). Owner 2026-11-17: a table showed its grid with no words in it. Its view had last drawn a long
     /// table in a reply read far down, and kept that reply's visible rect, so every cell of the new table was culled
     /// as off screen until the chat scrolled; the rect is set afresh for each block now.
-    func configure(_ placed: PlacedBlock, mine: Bool, window: CGRect? = nil) {
+    func configure(_ placed: PlacedBlock, mine: Bool, window: CGRect? = nil, rowID: String? = nil, scope: String = "") {
+        let offset = savedOffset(for: placed.block, rowID: rowID, scope: scope)
+        scrollRow = rowID.map { (scope, $0) }
         desktopOutlined = false
         bubbleOutlined = false
         block = placed.block
@@ -497,26 +517,13 @@ final class BlockView: UIView, UIScrollViewDelegate {
         // A table's edge fades say it goes on; the system's bar would sit on its last row.
         let isTable: Bool = { if case .table = placed.block { return true } else { return false } }()
         scroll.showsHorizontalScrollIndicator = !isTable && scroll.isScrollEnabled && placed.contentWidth > tf.width + 0.5
-        scroll.contentOffset = .zero
+        scroll.contentOffset = CGPoint(x: max(0, min(offset.x, scroll.contentSize.width - scroll.bounds.width)),
+                                       y: placed.codeOpen == true ? max(0, min(offset.y, scroll.contentSize.height - scroll.bounds.height)) : 0)
         setPieces(placed.pieces, width: placed.layoutWidth)
 
         // The code clamp: a fade over the code area's bottom and a 44 pt chevron toggle at its trailing end.
         if let open = placed.codeOpen {
-            // The fade turns solid in its lower half, where the chevron sits, so no code shows under the glyph.
-            fadeView.isHidden = open
-            fadeView.frame = CGRect(x: 0, y: placed.frame.height - ChatMetrics.codeFade, width: placed.frame.width, height: ChatMetrics.codeFade)
-            toggleButton.isHidden = false
-            // A 44 pt target whose glyph centres in the fade's solid bottom.
-            toggleButton.frame = CGRect(x: placed.frame.width - 4 - 44, y: placed.frame.height - 44, width: 44, height: 44)
-            var config = toggleButton.configuration
-            config?.contentInsets = NSDirectionalEdgeInsets(top: open ? 0 : 18, leading: 0, bottom: 0, trailing: 0)
-            config?.image = UIImage(systemName: open ? "chevron.up" : "chevron.down",
-                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
-            toggleButton.configuration = config
-            toggleButton.accessibilityLabel = open ? "Show Less Code" : "Show All Code"
-            #if targetEnvironment(macCatalyst)
-            toggleButton.toolTip = toggleButton.accessibilityLabel
-            #endif
+            configureCodeToggle(placed, open: open)
         } else {
             fadeView.isHidden = true
             toggleButton.isHidden = true
@@ -590,8 +597,50 @@ final class BlockView: UIView, UIScrollViewDelegate {
         updateVisiblePieces()
     }
 
-    /// The screen's visible area, in this view's coordinates (from the cell, as the table scrolls), so pieces far
-    /// from the screen give up their views and drawings.
+    private func configureCodeToggle(_ placed: PlacedBlock, open: Bool) {
+        let caption = HQFont.preferred(.caption2)
+        // Keep the mobile count on the opaque half of the fade when Larger Text increases its height.
+        let fadeHeight = DeviceWord.isMac ? ChatMetrics.codeFade : max(ChatMetrics.codeFade, ceil(caption.lineHeight + 2) * 2)
+        let fade = min(placed.textFrame.height, fadeHeight)
+        fadeView.isHidden = open
+        fadeView.frame = CGRect(x: 0, y: bounds.height - fade, width: bounds.width, height: fade)
+
+        var remaining: String?
+        if !open, let first = placed.pieces.first, first.text.length > 0, let bottom = placed.pieces.last?.frame.maxY,
+           let paragraph = first.text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle,
+           paragraph.maximumLineHeight > 0 {
+            let readableHeight = placed.textFrame.height - fade / 2
+            let hidden = Int(ceil(max(0, bottom - readableHeight) / paragraph.maximumLineHeight))
+            if hidden > 0 { remaining = "\(hidden) more \(hidden == 1 ? "line" : "lines")" }
+        }
+        var config = toggleButton.configuration ?? .plain()
+        let height: CGFloat = DeviceWord.isMac || open ? 44 : max(44, ceil(caption.lineHeight) + 12)
+        let topInset: CGFloat = DeviceWord.isMac ? 18 : max(0, height - max(26, ceil(caption.lineHeight) + 2))
+        config.contentInsets = NSDirectionalEdgeInsets(top: open ? 0 : topInset, leading: 0, bottom: 0, trailing: 0)
+        config.image = UIImage(systemName: open ? "chevron.up" : "chevron.down",
+                               withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+        #if !targetEnvironment(macCatalyst)
+        config.title = remaining
+        config.imagePlacement = .trailing
+        config.imagePadding = remaining == nil ? 0 : 4
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            attributes.font = caption
+            return attributes
+        }
+        #endif
+        toggleButton.configuration = config
+        toggleButton.isHidden = false
+        toggleButton.accessibilityLabel = open ? "Show Less Code" : remaining.map { "Show \($0)" } ?? "Show All Code"
+        #if targetEnvironment(macCatalyst)
+        toggleButton.toolTip = toggleButton.accessibilityLabel
+        let width: CGFloat = 44
+        #else
+        let width = min(max(44, ceil(toggleButton.intrinsicContentSize.width) + 8), max(0, bounds.width - 4))
+        #endif
+        toggleButton.frame = CGRect(x: bounds.width - 4 - width, y: bounds.height - height, width: width, height: height)
+    }
+
     // MARK: Find in chat
 
     /// Each piece's matches (by piece index), drawn by its view while it has one.
@@ -626,11 +675,24 @@ final class BlockView: UIView, UIScrollViewDelegate {
             let piece = pieces[i]
             let layout = pieceViews[i]?.textKit ?? TextKitPool.layout(piece.text, width: layoutWidth)
             guard let box = layout.rects(for: mark.range).first else { return nil }
-            return content.convert(box.offsetBy(dx: piece.frame.minX, dy: piece.frame.minY), to: self)
+            let match = box.offsetBy(dx: piece.frame.minX, dy: piece.frame.minY)
+            if case .code? = block, scroll.contentSize.width > scroll.bounds.width, scroll.bounds.width > 0 {
+                let margin: CGFloat = 4
+                var x = scroll.contentOffset.x
+                if match.minX < scroll.bounds.minX + margin || match.width + 2 * margin > scroll.bounds.width {
+                    x = match.minX - margin
+                } else if match.maxX > scroll.bounds.maxX - margin {
+                    x = match.maxX + margin - scroll.bounds.width
+                }
+                x = min(max(0, x), scroll.contentSize.width - scroll.bounds.width)
+                if x != scroll.contentOffset.x { scroll.contentOffset.x = x }
+            }
+            return content.convert(match, to: self)
         }
         return nil
     }
 
+    /// The screen's visible area in this view's coordinates. Pieces far from it give up their views and drawings.
     func setWindowRect(_ rect: CGRect?) {
         windowRect = rect
         if pieces.count > 1 { updateVisiblePieces() }

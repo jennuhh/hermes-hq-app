@@ -113,7 +113,9 @@ private extension AttachmentPrepareError {
         (composer.textView as? ComposerTextView)?.onPasteImages = { [weak self] providers in self?.paste(providers) }
         (composer.textView as? ComposerTextView)?.onPasteFiles = { [weak self] providers in self?.drop(providers) }
         // [mac] Files and pictures dragged from the Finder (or another app on the iPad) onto the chat attach.
-        dropTarget.canAccept = { [weak self] in (self?.count ?? AttachmentStaging.maxPerMessage) < AttachmentStaging.maxPerMessage }
+        dropTarget.remainingSlots = { [weak self] in
+            max(0, AttachmentStaging.maxPerMessage - (self?.count ?? AttachmentStaging.maxPerMessage))
+        }
         dropTarget.onDrop = { [weak self] providers in self?.drop(providers) }
         dropTarget.host = screen?.view
         // [Mac UI check 2026-11-13] V35: the wash covers the transcript only, under the bar and above the message box,

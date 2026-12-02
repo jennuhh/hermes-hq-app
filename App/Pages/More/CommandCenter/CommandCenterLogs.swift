@@ -21,6 +21,7 @@ final class CommandCenterLogsModel {
         didSet { if level != oldValue { onLevelChange?(); Task { await read() } } }
     }
     @ObservationIgnored var onLevelChange: (() -> Void)?
+    @ObservationIgnored var onShareAvailabilityChange: ((Bool) -> Void)?
     /// A line was copied: the page says "Copied".
     @ObservationIgnored var onCopied: (() -> Void)?
     @ObservationIgnored private var serial = 0
@@ -36,6 +37,7 @@ final class CommandCenterLogsModel {
             let answer = try await api.logs(level: asked)
             guard mine == serial else { return }
             lines = answer.reversed()
+            onShareAvailabilityChange?(!lines.isEmpty)
             shownLevel = asked
             load = .ready
             refreshFailed = false
@@ -74,6 +76,7 @@ enum CommandCenterLogs {
         page.retained = [model, bar]
         bar.install()
         model.onLevelChange = { [weak bar] in bar?.install() }
+        model.onShareAvailabilityChange = { [weak bar] available in bar?.setShareAvailable(available) }
         model.onCopied = { [weak page] in if let page { PagesHUD.show("Copied", symbol: "doc.on.doc", from: page) } }
         var started = false
         page.onAppear = { [weak model] in
@@ -97,6 +100,8 @@ final class LogsBar: NSObject {
         self.page = page
     }
 
+    func setShareAvailable(_ available: Bool) { shareItem.isEnabled = available }
+
     func install() {
         let model = model
         let menu = UIMenu(title: "Level", children: LogLevelFilter.allCases.map { level in
@@ -114,6 +119,7 @@ final class LogsBar: NSObject {
         shareItem.accessibilityLabel = "Share"
         shareItem.accessibilityIdentifier = "command-center.logs.share"
         shareItem.primaryAction = UIAction(image: shareItem.image) { [weak self] _ in self?.share() }
+        setShareAvailable(!model.lines.isEmpty)
         page?.navigationItem.rightBarButtonItems = [shareItem, levelItem]
     }
 
@@ -206,6 +212,8 @@ struct LogLineRow: View {
 
 @MainActor
 enum ActionOutput {
+    // Output pages need a longer read than the short polling preview to display and export a useful tail.
+    nonisolated static let requestedLineLimit = 2_000
     /// The page with a running (or finished) action's output: a status line, then the lines.
     static func make(title: String, run: GatewayActionRun, words: @escaping @MainActor (GatewayActionRun.Phase) -> ActionWords?) -> UIViewController {
         let page = MorePageController(title: title, identifier: "action-output.page", ActionOutputView(run: run, words: words))
@@ -241,6 +249,15 @@ enum ActionOutput {
 }
 
 struct ActionOutputView: View {
+    private let visibleLineLimit = 400
+    @ViewBuilder private var tailCount: some View {
+        if run.lines.count == ActionOutput.requestedLineLimit {
+            Text("Showing the latest \(visibleLineLimit) of at least \(run.lines.count) lines").textCase(nil)
+        } else if run.lines.count > visibleLineLimit {
+            Text("Showing the latest \(visibleLineLimit) of \(run.lines.count) lines").textCase(nil)
+        }
+    }
+
     var run: GatewayActionRun
     var words: @MainActor (GatewayActionRun.Phase) -> ActionWords?
 
@@ -269,7 +286,7 @@ struct ActionOutputView: View {
                         .foregroundStyle(Color.hqLabel2)
                         .padding(.vertical, 6)
                 } else {
-                    Text(run.lines.suffix(400).joined(separator: "\n"))
+                    Text(run.lines.suffix(visibleLineLimit).joined(separator: "\n"))
                         .font(Font.hqSystem(.caption, design: .monospaced))
                         .foregroundStyle(Color.hqLabel)
                         .textSelection(.enabled)
@@ -278,7 +295,17 @@ struct ActionOutputView: View {
                         .accessibilityIdentifier("action-output.lines")
                 }
             } header: { HQSectionLabel {
-                Text("Output")
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        Text("Output")
+                        Spacer(minLength: 8)
+                        tailCount.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Output")
+                        tailCount.fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             } }
         }.hqMacSettingsRowInsets() }
         .hqMacForm()   // [mac] Stress test 2026-10-28 #8, #53: the readable width, one inset, small switches

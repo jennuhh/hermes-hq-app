@@ -17,21 +17,21 @@ enum TaskTagPickerSheet {
 @MainActor @Observable
 final class TaskTagPickerModel {
     var selected: [String]
-    let existing: [String]
+    private(set) var allKnown: [String]
     var input = ""
     @ObservationIgnored var onSave: ([String]) -> Void
     @ObservationIgnored weak var controller: UIViewController?
 
     init(selected: [String], existing: [String], onSave: @escaping ([String]) -> Void) {
         self.selected = selected
-        self.existing = existing
+        self.allKnown = Self.unique(selected + existing)
         self.onSave = onSave
     }
 
-    var allKnown: [String] {
+    private static func unique(_ tags: [String]) -> [String] {
         var seen = Set<String>()
         var out: [String] = []
-        for tag in selected + existing {
+        for tag in tags {
             if seen.insert(tag.lowercased()).inserted { out.append(tag) }
         }
         return out
@@ -45,12 +45,18 @@ final class TaskTagPickerModel {
 
     var filteredKnown: [String] {
         let q = query.lowercased()
-        guard !q.isEmpty, !input.contains(",") else { return allKnown }
+        guard !q.isEmpty, slots > 0, !input.contains(where: { $0 == "," || $0.isNewline }) else { return allKnown }
         return allKnown.filter { $0.lowercased().contains(q) }
     }
 
+    private var typedTags: [String] {
+        TodoViews.tagCandidates(from: input)
+    }
+
+    var slots: Int { max(0, 10 - selected.count) }
+
     var canAddTyped: Bool {
-        let parsed = TodoViews.tags(from: input)
+        let parsed = typedTags
         guard !parsed.isEmpty else { return false }
         return parsed.contains { candidate in !isSelected(candidate) }
     }
@@ -69,22 +75,22 @@ final class TaskTagPickerModel {
     }
 
     func addFromInput() {
-        let parsed = TodoViews.tags(from: input)
+        let parsed = typedTags
         guard !parsed.isEmpty else { return }
         PagesHaptics.selection()
         for tag in parsed where !isSelected(tag) && selected.count < 10 {
             selected.append(tag)
         }
-        input = ""
+        allKnown = Self.unique(allKnown + selected)
+        input = parsed.filter { !isSelected($0) }.joined(separator: ", ")
     }
 
     /// Commits any typed tags in the field along with the tapped selection.
-    func commit() {
-        var final = selected
-        for tag in TodoViews.tags(from: input) where !final.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) && final.count < 10 {
-            final.append(tag)
-        }
-        onSave(final)
+    @discardableResult func commit() -> Bool {
+        if !typedTags.isEmpty { addFromInput() }
+        guard !canAddTyped else { return false }
+        onSave(selected)
+        return true
     }
 }
 
@@ -98,7 +104,7 @@ final class TaskTagPickerHost: UIHostingController<HQScaledRoot<TaskTagPickerVie
         title = "Tags"
         let save = UIBarButtonItem(title: "Save", primaryAction: UIAction { [weak self] _ in
             guard let self else { return }
-            self.model.commit()
+            guard self.model.commit() else { return }
             self.dismiss(animated: true)
         })
         save.style = .prominent
@@ -129,7 +135,7 @@ struct TaskTagPickerView: View {
                         .focused($focused)
                         .submitLabel(.done)
                         .onSubmit {
-                            if model.canAddTyped { model.addFromInput() }
+                            if model.canAddTyped && model.slots > 0 { model.addFromInput() }
                         }
                         .accessibilityIdentifier("task.tags.field")
                     if model.canAddTyped {
@@ -137,11 +143,14 @@ struct TaskTagPickerView: View {
                             .font(Font.hq(.footnote).weight(.semibold))
                             .foregroundStyle(Color.hqTintText)
                             .buttonStyle(.plain)
+                            .disabled(model.slots == 0)
                             .accessibilityIdentifier("task.tags.add-typed")
                     }
                 }
             } footer: {
-                HQSectionFooter { Text("Tap existing tags below, or type new ones separated by commas. Up to 10 tags.") }
+                HQSectionFooter {
+                    Text(model.slots == 0 ? "No slots left. Remove a selected tag to add another, or clear the field to save." : "\(model.slots) of 10 slots left. Separate new tags with commas.")
+                }
             }
             .hqSheetRows()
 
@@ -152,10 +161,11 @@ struct TaskTagPickerView: View {
                             let on = model.isSelected(tag)
                             Button { model.toggle(tag) } label: {
                                 HStack(spacing: 5) {
-                                    if on { Image(systemName: "checkmark").font(Font.hq(.caption2).weight(.bold)).accessibilityHidden(true) }
+                                    Image(systemName: "checkmark").font(Font.hq(.caption2).weight(.bold))
+                                        .opacity(on ? 1 : 0).accessibilityHidden(true)
                                     Text(tag).lineLimit(1)
                                 }
-                                .font(Font.hq(.footnote).weight(on ? .semibold : .regular))
+                                .font(Font.hq(.footnote).weight(.medium))
                                 .foregroundStyle(on ? Color.hqTintText : Color.hqLabel)
                                 .padding(.horizontal, 11).padding(.vertical, 6)
                                 .background(Capsule().fill(on ? Color.hqTint.opacity(0.16) : Color.hqFill3))
@@ -165,6 +175,8 @@ struct TaskTagPickerView: View {
                                 .contentShape(Capsule())
                             }
                             .buttonStyle(.plain)
+                            .disabled(!on && model.slots == 0)
+                            .opacity(!on && model.slots == 0 ? 0.5 : 1)
                             .accessibilityAddTraits(on ? .isSelected : [])
                             .accessibilityIdentifier("task.tags.pick.\(tag)")
                         }

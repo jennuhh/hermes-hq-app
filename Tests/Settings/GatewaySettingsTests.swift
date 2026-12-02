@@ -486,6 +486,27 @@ nonisolated private let defaults: JSONValue = [
 // MARK: - Search
 
 @Suite struct SettingsSearchTests {
+    #if DEBUG
+    @Test @MainActor func markedResultFollowsTheKeyboardAndResetsWithTheQuery() throws {
+        let model = SettingsRootModel(services: FakeAppServices())
+        model.query = "chat"
+        let results = model.searchResults
+        try #require(results.count >= 2)
+        #expect(model.markedResult(in: results)?.id == results[0].id)
+        _ = model.moveSearchMark(by: -1)
+        #expect(model.markedResult(in: results)?.id == results[0].id)
+        _ = model.moveSearchMark(by: 1)
+        #expect(model.markedResult(in: results)?.id == results[1].id)
+        for _ in results { _ = model.moveSearchMark(by: 1) }
+        #expect(model.markedResult(in: results)?.id == results.last?.id)
+        model.query = "voice"
+        #expect(model.markedSearchID == nil)
+        #expect(model.markedResult(in: model.searchResults)?.id == model.searchResults.first?.id)
+        model.query = "no-such-preference-18429"
+        #expect(model.markedResult(in: model.searchResults) == nil)
+    }
+    #endif
+
     @Test func everyWordMustMatchAndPagesComeFirst() {
         let index = SettingsSearch.index()
         let approval = SettingsSearch.results("approval", in: index)
@@ -495,7 +516,11 @@ nonisolated private let defaults: JSONValue = [
         // The Passwords page lists this device's Keychain, and a page comes before a field.
         let keychain = SettingsSearch.results("keychain", in: index).map(\.label)
         #expect(keychain.first == "Passwords", "\(keychain)")
+        #if targetEnvironment(macCatalyst)
+        #expect(keychain.contains("Saved Sign-In (macOS Keychain)"))
+        #else
         #expect(keychain.contains("Saved Sign-In (iOS Keychain)"))
+        #endif
         // "janky" opens About with the Mark a Moment row marked, not just the page top.
         #expect(SettingsSearch.results("janky", in: index).first?.target == .root("about:mark"))
         #expect(SettingsSearch.results("export", in: index).first?.target == .action("export"))

@@ -648,6 +648,11 @@ struct MacNumberField: View {
                     .opacity(enabled ? 1 : 0.45)
                     .focused($focused)
                     .onSubmit(save)
+                    .preferenceDraftEscape(while: focused) {
+                        text = loaded
+                        problem = nil
+                        focused = false
+                    }
                     .accessibilityLabel(label)
                 Text(ConfigUnits.unitWord(key: key, value: ConfigUnits.value(key: key, text: text)?.double ?? value?.double) ?? "")
                     .foregroundStyle(Color.hqLabel2)
@@ -707,6 +712,10 @@ struct MacTextField: View {
             .opacity(enabled ? 1 : 0.45)
             .focused($focused)
             .onSubmit(save)
+            .preferenceDraftEscape(while: focused) {
+                text = loaded
+                focused = false
+            }
             .accessibilityLabel(label)
             .onAppear { text = value; loaded = value }
             .onChange(of: value) { _, now in if !focused { text = now; loaded = now } }
