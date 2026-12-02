@@ -70,12 +70,12 @@ public class ThemeTests
     public void FourteenSkinsInTheMacsOrderAndWords()
     {
         Assert.Equal(["nous", "paper", "github", "catppuccin", "everforest", "solarized", "rose-pine", "nous-alt",
-            "codex", "notion", "vercel", "midnight", "ember", "mono", "slate", "cyberpunk", "night-owl", "lobster", "ios"],
+            "codex", "notion", "vercel", "night-owl", "midnight", "ember", "mono", "slate", "cyberpunk", "lobster", "ios"],
             SkinCatalog.All.Select(s => s.Id));
         Assert.Equal("Deep blue-violet with cool accents", SkinCatalog.Find("midnight")!.Description);
         Assert.Equal("Apple System", SkinCatalog.Find("ios")!.Label);
         Assert.Equal("Courier New", SkinCatalog.Find("cyberpunk")!.SansFamily);
-        Assert.Equal(["midnight", "ember", "mono", "slate", "cyberpunk", "night-owl", "lobster"],
+        Assert.Equal(["midnight", "ember", "mono", "slate", "cyberpunk", "lobster"],
             SkinCatalog.All.Where(s => s.HasOneLook).Select(s => s.Id));
         Assert.Equal("Dark Only", SkinCatalog.Find("midnight")!.OnlyModeTag);
         Assert.Null(SkinCatalog.Find("nous")!.OnlyModeTag);

@@ -12,8 +12,8 @@ KEYS = ["background", "foreground", "card", "muted", "mutedForeground", "popover
         "border", "input", "ring", "midground", "composerRing", "destructive", "sidebarBackground", "sidebarBorder",
         "userBubble", "userBubbleBorder"]
 ORDER = ["nous", "paper", "github", "catppuccin", "everforest", "solarized", "rose-pine", "nous-alt",
-         "codex", "notion", "vercel",
-         "midnight", "ember", "mono", "slate", "cyberpunk", "night-owl", "lobster", "ios"]
+         "codex", "notion", "vercel", "night-owl",
+         "midnight", "ember", "mono", "slate", "cyberpunk", "lobster", "ios"]
 CONSTS = {"NOUS_ALT_BLUE": "#0053FD", "NOUS_ALT_NAVY": "#1540B1", "NOUS_ALT_CREAM": "#FFE6CB"}
 
 # Skins the desktop doesn't ship, in its slots. Rosé Pine (owner 2026-11-01): Dawn light, Main dark, from
@@ -51,7 +51,10 @@ APP_ONLY = {
          "composerRing": "#edece6", "destructive": "#f85149", "sidebarBackground": "#0e0e0d",
          "sidebarBorder": "#2e2e2b", "userBubble": "#242422", "userBubbleBorder": "#33332f"},
     ),
-    # Synara-sourced app-only themes (owner 2026-11-26): Codex, Notion, Vercel (Adaptive) + Night Owl, Lobster (Dark Only).
+    # Synara-sourced app-only themes (owner 2026-11-26): Codex, Notion, Vercel (Adaptive) + Lobster (Dark Only).
+    # Night Owl was Dark Only until the owner asked for a light version (2026-12-02): Light is Light Owl, the theme's
+    # own light sibling (paper #FBFBFB, slate ink #403F53, drawers #F0F0F0, lines #D9D9D9, the chosen row's pale blue
+    # #D3E8F8 for your message, its blue the accent, a step deeper (#436FCB for Light Owl's #4876D6) so white reads on it at 4.5:1); Dark is Night Owl as before.
     "codex": (
         {"background": "#ffffff", "foreground": "#0d0d0d", "card": "#f7f7f8", "muted": "#f3f3f5",
          "mutedForeground": "#636369", "popover": "#ffffff", "primary": "#0169cc", "secondary": "#e3effb",
@@ -89,12 +92,16 @@ APP_ONLY = {
          "sidebarBorder": "#222222", "userBubble": "#0b1f3a", "userBubbleBorder": "#1d3e6e"},
     ),
     "night-owl": (
+        {"background": "#fbfbfb", "foreground": "#403f53", "card": "#f4f5f7", "muted": "#f0f0f0",
+         "mutedForeground": "#5f6b80", "popover": "#ffffff", "primary": "#436fcb", "secondary": "#dfeaf8",
+         "accent": "#e8f0fa", "border": "#d9d9d9", "input": "#ffffff", "ring": "#436fcb", "midground": "#436fcb",
+         "composerRing": "#436fcb", "destructive": "#de3d3b", "sidebarBackground": "#f0f0f0",
+         "sidebarBorder": "#d9d9d9", "userBubble": "#d3e8f8", "userBubbleBorder": "#b4d3ee"},
         {"background": "#011627", "foreground": "#d6deeb", "card": "#0b253a", "muted": "#0d2940",
          "mutedForeground": "#7e97ac", "popover": "#0b253a", "primary": "#d6deeb", "secondary": "#15344e",
          "accent": "#122d45", "border": "#1d3b53", "input": "#0b253a", "ring": "#82aaff", "midground": "#82aaff",
          "destructive": "#ef5350", "sidebarBackground": "#01111d", "sidebarBorder": "#163047",
          "userBubble": "#13314a", "userBubbleBorder": "#234968"},
-        None,
     ),
     "lobster": (
         {"background": "#111827", "foreground": "#e4e4e7", "card": "#1a2336", "muted": "#1f293d",

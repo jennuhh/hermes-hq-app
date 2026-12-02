@@ -304,12 +304,15 @@ nonisolated extension SkinCatalog {
             dark: SyntaxColours(comment: RGBA(hex: 0x888888), keyword: RGBA(hex: 0xC084FC), string: RGBA(hex: 0x46D369),
                                 constant: RGBA(hex: 0x52A8FF), entity: RGBA(hex: 0xF5A623), function: RGBA(hex: 0x52A8FF),
                                 tag: RGBA(hex: 0x5EEAD4), invalid: RGBA(hex: 0xFF6166))),
-        "night-owl": {
-            let s = SyntaxColours(comment: RGBA(hex: 0x7E97AC), keyword: RGBA(hex: 0xC792EA), string: RGBA(hex: 0xECC48D),
-                                  constant: RGBA(hex: 0xF78C6C), entity: RGBA(hex: 0xFFCB8B), function: RGBA(hex: 0x82AAFF),
-                                  tag: RGBA(hex: 0x7FDBCA), invalid: RGBA(hex: 0xEF5350))
-            return SyntaxColours.Pair(light: s, dark: s)
-        }(),
+        // Light Owl's own code colours in light, Night Owl's in dark. `ThemeResolver.syntax` darkens each light one short
+        // of 4.5:1 on the code card.
+        "night-owl": SyntaxColours.Pair(
+            light: SyntaxColours(comment: RGBA(hex: 0x989FB1), keyword: RGBA(hex: 0x994CC3), string: RGBA(hex: 0xC96765),
+                                 constant: RGBA(hex: 0xAA0982), entity: RGBA(hex: 0x111111), function: RGBA(hex: 0x4876D6),
+                                 tag: RGBA(hex: 0x0C969B), invalid: RGBA(hex: 0xDE3D3B)),
+            dark: SyntaxColours(comment: RGBA(hex: 0x7E97AC), keyword: RGBA(hex: 0xC792EA), string: RGBA(hex: 0xECC48D),
+                                constant: RGBA(hex: 0xF78C6C), entity: RGBA(hex: 0xFFCB8B), function: RGBA(hex: 0x82AAFF),
+                                tag: RGBA(hex: 0x7FDBCA), invalid: RGBA(hex: 0xEF5350))),
         "lobster": {
             let s = SyntaxColours(comment: RGBA(hex: 0x94A3B8), keyword: RGBA(hex: 0xFF7373), string: RGBA(hex: 0x4ADE80),
                                   constant: RGBA(hex: 0xFBBF24), entity: RGBA(hex: 0xFB923C), function: RGBA(hex: 0x60A5FA),

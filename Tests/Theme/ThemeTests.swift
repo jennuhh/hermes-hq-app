@@ -72,14 +72,14 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         // Rosé Pine (owner 2026-11-01) is the app's own, beside the desktop's other two-palette community themes; Paper
         // (owner 2026-11-16) is the app's own too, beside Nous whose blue it keeps.
         #expect(SkinCatalog.all.map(\.id) == ["nous", "paper", "github", "catppuccin", "everforest", "solarized", "rose-pine",
-                                               "nous-alt", "codex", "notion", "vercel",
-                                               "midnight", "ember", "mono", "slate", "cyberpunk", "night-owl", "lobster", "ios"])
+                                               "nous-alt", "codex", "notion", "vercel", "night-owl",
+                                               "midnight", "ember", "mono", "slate", "cyberpunk", "lobster", "ios"])
         #expect(SkinCatalog.skin("midnight")?.description == "Deep blue-violet with cool accents")
         #expect(SkinCatalog.skin("ios")?.label == "iOS System")
         #expect(SkinCatalog.skin("ios")?.description == "iOS colors, true black in dark, system blue")
         #expect(SkinCatalog.skin("cyberpunk")?.sansFamily == Skin.monospacedFamily)
         #expect(SkinCatalog.skin("cyberpunk")?.usesMonospacedUI == true)
-        #expect(SkinCatalog.all.filter(\.hasOneLook).map(\.id) == ["midnight", "ember", "mono", "slate", "cyberpunk", "night-owl", "lobster"])
+        #expect(SkinCatalog.all.filter(\.hasOneLook).map(\.id) == ["midnight", "ember", "mono", "slate", "cyberpunk", "lobster"])
         // Stress test 2026-10-28 #88: one-palette skins say which mode they are; the others have no tag.
         #expect(SkinCatalog.skin("midnight")?.onlyModeTag == "Dark Only")
         #expect(SkinCatalog.skin("nous")?.onlyModeTag == nil)
@@ -168,9 +168,10 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         }
     }
 
-    /// Synara-sourced themes: Codex, Notion, Vercel (Adaptive), Night Owl and Lobster (Dark Only).
+    /// Synara-sourced themes: Codex, Notion, Vercel and Night Owl (Adaptive; Night Owl's light is Light Owl, owner
+    /// 2026-12-02), Lobster (Dark Only).
     @Test func synaraThemesResolveCleanlyInLightAndDark() throws {
-        for (id, label) in [("codex", "Codex"), ("notion", "Notion"), ("vercel", "Vercel")] {
+        for (id, label) in [("codex", "Codex"), ("notion", "Notion"), ("vercel", "Vercel"), ("night-owl", "Night Owl")] {
             let skin = try #require(SkinCatalog.skin(id))
             #expect(skin.label == label && skin.onlyModeTag == nil)
             let dark = try #require(skin.dark)
@@ -180,7 +181,14 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         let vercel = ThemeResolver.resolve(ThemeState(skinID: "vercel"))
         #expect(vercel.light.page == .white && vercel.dark.page == .black, "Vercel keeps pure white and true OLED black")
         #expect(vercel.light.meText == .white && vercel.dark.meText == .white)
-        for (id, label, bg) in [("night-owl", "Night Owl", RGBA(hex: 0x011627)), ("lobster", "Lobster", RGBA(hex: 0x111827))] {
+        let owl = try #require(SkinCatalog.skin("night-owl"))
+        #expect(owl.light.background == RGBA(hex: 0xFBFBFB) && owl.light.foreground == RGBA(hex: 0x403F53), "Light Owl")
+        #expect(owl.light.brand == RGBA(hex: 0x436FCB) && owl.dark?.brand == RGBA(hex: 0x82AAFF))
+        #expect(owl.dark?.background == RGBA(hex: 0x011627), "dark is Night Owl as it was")
+        let owlSet = ThemeResolver.resolve(ThemeState(skinID: "night-owl"))
+        #expect(owlSet.forcedDark == nil && owlSet.light != owlSet.dark)
+        #expect(owlSet.light.syntax != nil && owlSet.light.syntax != owlSet.dark.syntax)
+        for (id, label, bg) in [("lobster", "Lobster", RGBA(hex: 0x111827))] {
             let skin = try #require(SkinCatalog.skin(id))
             #expect(skin.label == label && skin.onlyModeTag == "Dark Only" && skin.hasOneLook)
             #expect(skin.light.background == bg && skin.light.rendersDark)
@@ -197,7 +205,7 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         let text = try String(contentsOf: script, encoding: .utf8)
         #expect(text.contains("\"cyberpunk\": ("))
         #expect(text.contains("\"lobster\": ("))
-        #expect(text.components(separatedBy: "SkinSeeds(").count - 1 == 31, "12 skins with two palettes, 7 with one")
+        #expect(text.components(separatedBy: "SkinSeeds(").count - 1 == 32, "13 skins with two palettes, 6 with one")
     }
 }
 
