@@ -184,12 +184,19 @@ public static class CodingFeature
         Action<string>? onSendReview = null)
     {
         var viewer = new InteractiveDiffView(file, comments, prLabel, onSendReview);
-        viewer.MinWidth = 640;
-        viewer.MaxHeight = 640;
+        var scroll = new ScrollViewer
+        {
+            Content = viewer,
+            MinWidth = 640,
+            MaxHeight = 640,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollMode = ScrollMode.Auto,
+        };
         var dialog = new ContentDialog
         {
             Title = file.Path,
-            Content = viewer,
+            Content = scroll,
             CloseButtonText = "Close",
             DefaultButton = ContentDialogButton.Close,
         };
@@ -380,20 +387,27 @@ public static class CodingFeature
         };
         menuItem.Click += async (_, _) =>
         {
-            var store = GetStore();
-            var session = new SessionSummary
+            try
             {
-                Id = ctx.Session.StoredId,
-                Profile = ctx.Session.Profile,
-                Title = ctx.Session.Title,
-                Cwd = ctx.Session.Cwd,
-                IsRunning = ctx.Session.Busy,
-                Status = ctx.Session.Busy ? SessionStatus.Working : SessionStatus.Idle,
-            };
-            await store.RefreshPRStatusAsync([(session.Profile, session.Id)], fresh: true, detail: true);
-            var status = store.StatusFor(session.Profile, session.Id)
-                ?? new SessionPRStatus(SessionPRState.Unknown, SessionPRUnknownReason.Unmatched);
-            await OpenPullRequestCardAsync(ctx.Page.XamlRoot, session, status, store, GetCommentStore(session.Key));
+                var store = GetStore();
+                var session = new SessionSummary
+                {
+                    Id = ctx.Session.StoredId,
+                    Profile = ctx.Session.Profile,
+                    Title = ctx.Session.Title,
+                    Cwd = ctx.Session.Cwd,
+                    IsRunning = ctx.Session.Busy,
+                    Status = ctx.Session.Busy ? SessionStatus.Working : SessionStatus.Idle,
+                };
+                await store.RefreshPRStatusAsync([(session.Profile, session.Id)], fresh: true, detail: true);
+                var status = store.StatusFor(session.Profile, session.Id)
+                    ?? new SessionPRStatus(SessionPRState.Unknown, SessionPRUnknownReason.Unmatched);
+                await OpenPullRequestCardAsync(ctx.Page.XamlRoot, session, status, store, GetCommentStore(session.Key));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                AppLog.Note("coding", $"open PR details failed: {ex.GetType().Name}");
+            }
         };
         ctx.MoreMenu.Items.Add(menuItem);
     }

@@ -274,27 +274,48 @@ internal sealed class CapabilitiesModel
     /// "Get" asks first, then an inline progress row follows the action (§3.1).
     public async void Install(OfficialSkill skill)
     {
-        if (Running.Contains(skill.Identifier)) return;
-        if (await Kit.Confirm(Root, CapabilitiesWords.InstallAsk(skill.Name, BotName), CapabilitiesWords.InstallAskMessage(BotName), "Install"))
-            await RunInstall(skill.Name, skill.Identifier);
+        try
+        {
+            if (Running.Contains(skill.Identifier)) return;
+            if (await Kit.Confirm(Root, CapabilitiesWords.InstallAsk(skill.Name, BotName), CapabilitiesWords.InstallAskMessage(BotName), "Install"))
+                await RunInstall(skill.Name, skill.Identifier);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            AppLog.Note("capabilities", $"install failed: {ex.GetType().Name}");
+        }
     }
 
     public async void Install(HubSkill skill)
     {
-        if (Running.Contains(skill.Identifier)) return;
-        if (await Kit.Confirm(Root, CapabilitiesWords.InstallAsk(skill.Name, BotName), CapabilitiesWords.HubInstallAskMessage(skill, BotName), "Install"))
+        try
         {
-            if (await RunInstall(skill.Name, skill.Identifier)) HubInstalled.Add(skill.Identifier);
-            Notify();
+            if (Running.Contains(skill.Identifier)) return;
+            if (await Kit.Confirm(Root, CapabilitiesWords.InstallAsk(skill.Name, BotName), CapabilitiesWords.HubInstallAskMessage(skill, BotName), "Install"))
+            {
+                if (await RunInstall(skill.Name, skill.Identifier)) HubInstalled.Add(skill.Identifier);
+                Notify();
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            AppLog.Note("capabilities", $"install hub skill failed: {ex.GetType().Name}");
         }
     }
 
     /// A Marketplace skill: asks first, saying where it comes from, then installs as a hub skill does.
     public async void Install(MarketSkill skill)
     {
-        if (Running.Contains(skill.InstallIdentifier)) return;
-        if (await Kit.Confirm(Root, $"Install {skill.Name} for {BotName}?", MarketplaceWords.SkillInstallMessage(skill, BotName), "Install"))
-            await RunInstall(skill.Name, skill.InstallIdentifier);
+        try
+        {
+            if (Running.Contains(skill.InstallIdentifier)) return;
+            if (await Kit.Confirm(Root, $"Install {skill.Name} for {BotName}?", MarketplaceWords.SkillInstallMessage(skill, BotName), "Install"))
+                await RunInstall(skill.Name, skill.InstallIdentifier);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            AppLog.Note("capabilities", $"install market skill failed: {ex.GetType().Name}");
+        }
     }
 
     public async Task<bool> RunInstall(string name, string identifier)

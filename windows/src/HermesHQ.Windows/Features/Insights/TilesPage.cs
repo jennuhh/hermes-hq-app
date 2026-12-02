@@ -302,7 +302,7 @@ public sealed partial class TilesPage : InsightsPage, IKeyRefreshing
                 Render();
             });
         }
-        catch (Exception e) when (e is GatewayException or OperationCanceledException) { }
+        catch (Exception) { }
     }
 
     /// The gateway's copy taken in now, and every minute while the page shows; a change made here goes up at once.
@@ -311,7 +311,7 @@ public sealed partial class TilesPage : InsightsPage, IKeyRefreshing
         while (!ct.IsCancellationRequested)
         {
             try { if (_sync != null) await _sync.SyncAsync(ct); }
-            catch (Exception e) when (e is GatewayException or OperationCanceledException) { }
+            catch (Exception) { }
             try { await Task.Delay(TimeSpan.FromSeconds(60), ct); } catch (OperationCanceledException) { return; }
         }
     }
@@ -323,7 +323,7 @@ public sealed partial class TilesPage : InsightsPage, IKeyRefreshing
         _ = Task.Run(async () =>
         {
             try { await sync.SyncAsync(); }
-            catch (Exception e) when (e is GatewayException or OperationCanceledException) { }
+            catch (Exception) { }
         });
     }
 
@@ -345,7 +345,7 @@ public sealed partial class TilesPage : InsightsPage, IKeyRefreshing
                         foreach (var id in ran) Reread(id);
                     });
                 }
-                catch (Exception e) when (e is GatewayException or OperationCanceledException) { }
+                catch (Exception) { }
             }
             try { await Task.Delay(_updates.AnyUpdating ? TimeSpan.FromSeconds(15) : TimeSpan.FromSeconds(60), ct); }
             catch (OperationCanceledException) { return; }

@@ -207,11 +207,14 @@ internal sealed class QuestionsChat
         var asked = DateTimeOffset.UtcNow;
         _ = Task.Run(async () =>
         {
-            var value = await _link.ApprovalTimeoutAsync(fresh);
+            TimeSpan? value = null;
+            try { value = await _link.ApprovalTimeoutAsync(fresh); }
+            catch (Exception) { }
             _ui.TryEnqueue(() =>
             {
                 _timeoutReading = false;
-                _timeout = (value, asked);
+                if (_closed) return;
+                if (value is { } v) _timeout = (v, asked);
                 Tick();
             });
         });
@@ -265,16 +268,23 @@ internal sealed class QuestionsChat
 
     private async void ShowAll(string id)
     {
-        if (_prompts.Approvals.FirstOrDefault(a => a.Id == id) is not { } approval) return;
-        var text = approval.ShowsDescription ? approval.Description : approval.Command;
-        var box = new TextBox
+        try
         {
-            AcceptsReturn = true, Text = text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 420,
-            Header = approval.ShowsDescription ? "Command details" : null,
-        };
-        if (!approval.ShowsDescription) box.FontFamily = Mono;
-        ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
-        await Dialogs.ShowAsync(new ContentDialog { Title = "Command", Content = box, CloseButtonText = "Close" }, _ctx.Page.XamlRoot);
+            if (_prompts.Approvals.FirstOrDefault(a => a.Id == id) is not { } approval) return;
+            var text = approval.ShowsDescription ? approval.Description : approval.Command;
+            var box = new TextBox
+            {
+                AcceptsReturn = true, Text = text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 420,
+                Header = approval.ShowsDescription ? "Command details" : null,
+            };
+            if (!approval.ShowsDescription) box.FontFamily = Mono;
+            ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
+            await Dialogs.ShowAsync(new ContentDialog { Title = "Command", Content = box, CloseButtonText = "Close" }, _ctx.Page.XamlRoot);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            AppLog.Note("questions", $"show all failed: {ex.GetType().Name}");
+        }
     }
 
     private void OnTimedOut(string session)
