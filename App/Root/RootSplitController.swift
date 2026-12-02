@@ -1044,6 +1044,9 @@ final class RootSplitController: UIViewController {
     private static let wholePages: Set<String> = ["more-usage.page", "spawn-tree.page", "starmap.page", "command-center.page"]
     private static func isWholePage(_ page: UIViewController) -> Bool {
         switch page {
+        // Sessions uses the browsing area until a conversation opens. The saved divider width is
+        // used again by the split view as soon as it has a detail to display.
+        case is SessionsViewController: true
         case is PluginWebPageController, is TerminalViewController: true
         case let kanban as KanbanViewController: kanban.isBoard   // [mac-tools] the board of columns
         case let files as MoreWorkspaceController: files.isTable  // [mac-tools] Files' and Changes' table, until a file opens beside it

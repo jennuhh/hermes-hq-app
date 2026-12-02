@@ -126,25 +126,18 @@ final class OtherAppsViewController: UIViewController, UICollectionViewDelegate 
             let busy = list.isBusy(id)
             let detail = list.rowDetail
             let muted = BotMuteCenter.shared.isMuted(session.profile)
-            let hover: SessionRowHover? = DeviceWord.isMac ? SessionRowHover(
-                onPin: { [weak self] in
-                    guard let self, let s = self.sessionsByID[id] else { return }
-                    self.list?.organizer?.pin(s)
-                },
-                onArchive: { [weak self] in
-                    guard let self, let s = self.sessionsByID[id] else { return }
-                    self.list?.organizer?.archive(s)
-                },
-                onMore: { [weak self, weak cell] in
+            var onMore: (() -> Void)?
+            if DeviceWord.isMac {
+                onMore = { [weak self, weak cell] in
                     guard let self, let cell, let s = self.sessionsByID[id],
                           let menu = self.list?.organizer?.uiMenu(for: s, anchor: cell) else { return }
                     RowMoreMenu.open(menu, from: cell)
                 }
-            ) : nil
+            }
             cell.contentConfiguration = UIHostingConfiguration {
                 SessionRowView(session: session, ownerName: owner.name, ownerHead: owner.head,
                                time: ListTime.string(session.lastActive), busy: busy, detail: detail, muted: muted,
-                               titleLines: 2, hover: hover)
+                               titleLines: 2, onMore: onMore)
             }
             .margins(.all, 0)
             cell.accessibilityIdentifier = "session-row-\(session.id)"

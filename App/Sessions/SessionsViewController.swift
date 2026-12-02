@@ -79,6 +79,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     /// The search field's text (trimmed) and the gateway's hits for it.
     private(set) var query = ""
     private var searchHits: [SessionSearchHit] = []
+    private var searchDetails: [String: SessionSummary] = [:]
+    private var searchesAllChats = false
     private var searchTask: Task<Void, Never>?
     /// The last gateway search had a profile whose request failed (UX study 2026-10-19 #28).
     private var searchFailed = false
@@ -148,7 +150,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     #if DEBUG
     private var lastPinGlyphs: String?
     #endif
-    /// [mac-pane] The rows under the "Yesterday" heading: on the Mac they say the hour, not "Yesterday" again.
+    /// Rows whose section already supplies the day display their time of day.
     private var yesterdayKeys: Set<String> = []
     private var backgroundObserver: NSObjectProtocol?
     private var headerLaidOut = false
@@ -212,6 +214,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             // stays folded away until the magnifier opens it.
             let search = UISearchController(searchResultsController: nil)
             search.searchResultsUpdater = self
+            search.scopeBarActivation = .onSearchActivation
             search.obscuresBackgroundDuringPresentation = false
             search.searchBar.placeholder = SessionsSearchWords.placeholder(botName: nil)
             search.searchBar.searchTextField.accessibilityIdentifier = "sessions.search.field"
@@ -223,6 +226,12 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                 // [sessions-m9] The New Chat sheet, a picked chip's bot lit (§7.3).
                 compose: .action({ [weak self] in self?.organizer?.compose(profile: self?.pickedBot, asksProject: true) }),
                 filterLabel: "Filter and Sort"))
+            capsule.onSearchScopeChange = { [weak self] index in
+                guard let self, self.searchesAllChats != (index == 1) else { return }
+                self.searchesAllChats = index == 1
+                self.refreshChrome()
+                self.rerunSearch()
+            }
             capsule.install()
             barCapsule = capsule
             // [manual-order] Hold a row and drag it to a new place in its group: Sort By becomes Manual. UI tests that
@@ -534,27 +543,22 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             let onPR: (() -> Void)? = coding && prHasRowMark
                 ? { [weak self] in self?.presentPRCard(session) } : nil
             let faces = !(self.freshLayout || self.projectLayout) || (self.store?.view.botFaces ?? true)   // [projects-switch]
-            // [mac-pane] The Mac: under the "Yesterday" heading a row says when ("5:31 PM"), not "Yesterday" again down
-            // every row; and the pointer over a row swaps its time for Pin, Archive and More.
-            var time = ListTime.string(session.lastActive)
-            var hover: SessionRowHover?
-            if DeviceWord.isMac {
-                if self.yesterdayKeys.contains(id), let date = session.lastActive, time == "Yesterday" {
-                    time = ListTime.formatter("h:mm a", calendar: .current).string(from: date)
-                }
-                if let organizer = self.organizer {
-                    let key = Self.realKey(id)
-                    hover = SessionRowHover(onPin: { [weak organizer] in organizer?.pin(session) },
-                                            onArchive: { [weak organizer] in organizer?.archive(session) },
-                                            onMore: { [weak organizer] in organizer?.openMenu(key: key) })
-                }
+            let time: String
+            if self.yesterdayKeys.contains(id), let date = session.lastActive {
+                time = ListTime.formatter("h:mm a", calendar: .current).string(from: date)
+            } else {
+                time = ListTime.string(session.lastActive)
+            }
+            var onMore: (() -> Void)?
+            if DeviceWord.isMac, let organizer = self.organizer {
+                onMore = { [weak organizer] in organizer?.openMenu(key: id) }
             }
             let row = UIHostingConfiguration {
                 SessionRowView(session: session, ownerName: owner.name, ownerHead: owner.head,
                                time: time, busy: busy, detail: detail, muted: muted,
                                origin: origin, compact: compact, shortPreview: short, card: card, fresh: fresh, faces: faces,
                                recentLayout: self.freshLayout || self.projectLayout, codingProject: coding, branchLead: branchLead,
-                               nested: self.nestedKeys.contains(id), pinnedPile: pinnedPile, onPR: onPR, hover: hover)
+                               nested: self.nestedKeys.contains(id), pinnedPile: pinnedPile, onPR: onPR, onMore: onMore)
             }
             .margins(.all, 0)
             // [sessions-layout] A one-line row is as tall as it draws itself (44 pt), not the list's taller least row.
@@ -696,7 +700,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             } else {
                 cell.contentConfiguration = UIHostingConfiguration { SessionShowMoreRow(more: more) }.margins(.all, 0)
             }
-            cell.accessibilityIdentifier = "sessions.showMore"
+            cell.accessibilityIdentifier = group.id == "pinned" ? "sessions.pinned.more" : "sessions.showMore"
             #if targetEnvironment(macCatalyst)
             if inCard {
                 MacHover.ownsHover(cell) { [weak cell] on in
@@ -800,8 +804,6 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         }
         let id = group.id
         let order = store != nil && !searching ? headerOrder(for: group, section: section) : nil
-        // [sessions-fresh] Group By Recent's Pinned: See All draws the rest in place. [sessions-collapse] It closes too.
-        let freshPinned = !searching && freshLayout && id == "pinned"
         let fold: SessionHeaderFold? = store != nil && !searching && SessionListPipeline.folds(group)
             ? SessionHeaderFold(collapsed: group.collapsed, total: group.total, unread: group.unread,
                                 unit: id == SessionListPipeline.projectsId ? "project" : "chat",
@@ -829,11 +831,9 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         let foldsProjects = firstProject && store != nil && !searching && !listFiltered
         let onFoldCaption: (() -> Void)? = foldsProjects ? { [weak self] in self?.toggleGroup(SessionListPipeline.projectsId) } : nil
         let seeAll: SessionSeeAll?
-        if freshPinned, group.more > 0 || group.expanded {
-            seeAll = SessionSeeAll(total: group.total, expanded: group.expanded, kind: "Pinned") { [weak self] in self?.toggleSeeAll(id) }
-        } else if firstProject, !searching, let total = group.projectsTotal {
+        if firstProject, !searching, let total = group.projectsTotal {
             seeAll = SessionSeeAll(total: total, expanded: group.projectsAll, kind: "Projects") { [weak self] in
-                self?.toggleSeeAll(SessionListPipeline.projectsId)
+                self?.toggleAllProjects()
             }
         } else {
             seeAll = nil
@@ -1398,14 +1398,10 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         headerMotion = nil
     }
 
-    /// [sessions-fresh] See All in Pinned's or Projects' header: the rest drawn in place; Show Less, the newest few.
-    private func toggleSeeAll(_ id: String) {
+    private func toggleAllProjects() {
         guard let store else { return }
         Haptics.play(.selection)
-        let all = id == SessionListPipeline.projectsId
-            ? groups.contains { $0.projectsAll }
-            : groups.first { $0.id == id }?.expanded == true
-        store.setGroupExpanded(id, !all)
+        store.setGroupExpanded(SessionListPipeline.projectsId, !groups.contains { $0.projectsAll })
         reload(animated: true)
     }
 
@@ -1642,10 +1638,9 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         }
         let sessions: [SessionSummary]
         if searching {
-            // [sessions-m9] The chip still applies while a query is typed; the Filter menu's filters do not (§7.4).
-            let picked = pickedBot
-            let listed = base.filter { (picked == nil || $0.profile == picked) && seen.insert(Self.key($0)).inserted }
-            sessions = searchResults(in: listed)
+            let scope = searchScope()
+            let pool = scope.showsArchived && !showArchived ? base + (store?.archivedSessions ?? []) : base
+            sessions = searchResults(in: pool.filter { seen.insert(Self.key($0)).inserted }, scope: scope)
             groups = sessions.isEmpty ? [] : [SessionGroup(id: "results", title: "", sessions: sessions)]
         } else if let store {
             // [sessions-m9] One pipeline: pool, filter, pinned, sort, group (`SessionListPipeline`).
@@ -1716,14 +1711,15 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             if card { for item in items { cardKeys[item] = group.title } }
             if !searching, group.id == SessionListPipeline.statePrefix + "pinned" { pagePinnedKeys.formUnion(items) }   // [page-pinned-no-pin]
             if !searching && ((fresh && recent) || group.id == SessionListPipeline.chipId || (projectLayout && !card)) { freshKeys.formUnion(items) }
-            if !searching, DeviceWord.isMac, group.id == SessionListPipeline.recentId + "-yesterday" { yesterdayKeys.formUnion(items) }   // [mac-pane]
+            if !searching, group.id == "yesterday" || group.id == SessionListPipeline.recentId + "-yesterday" {
+                yesterdayKeys.formUnion(items)
+            }
             // [projects-tidy] The Mac: a closed project's live chats stand under its name, not out at the folder's edge.
             if !searching, DeviceWord.isMac, projectLayout, !card, SessionListPipeline.isProject(group.id) { nestedKeys.formUnion(items) }
             snapshot.appendItems(items, toSection: section)
             if group.id == SessionListPipeline.otherAppsId { snapshot.appendItems([Self.otherAppsKey], toSection: section) }
             if group.id == SessionListPipeline.pageId { snapshot.appendItems([Self.pageKey], toSection: section) }
-            // [sessions-fresh] Group By Recent's Pinned says See All in its header instead.
-            if !group.collapsed, group.more > 0 || group.expanded, !(fresh && group.id == "pinned") {
+            if !group.collapsed, group.more > 0 || group.expanded {
                 snapshot.appendItems([Self.moreKey(group.id)], toSection: section)
             }
             if card, !group.collapsed, organizer != nil { snapshot.appendItems([Self.newKey(group.id)], toSection: section) }
@@ -1827,7 +1823,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         // The Other Apps row holds no sessions of its own, but it is a row: nothing empty is drawn behind it. A closed
         // group draws no rows but its header is there: every group closed is not "No Chats Yet" (owner, 2026-10-29).
         let listEmpty = sessions.isEmpty && !groups.contains {
-            $0.id == SessionListPipeline.otherAppsId || $0.id == SessionListPipeline.pageId || $0.collapsed     // [project-pills]
+            $0.id == SessionListPipeline.otherAppsId || ($0.id == SessionListPipeline.pageId && store?.statusChip != .working) || $0.collapsed
         }
         if listEmpty {
             if searching {
@@ -1857,6 +1853,15 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             } else if case .failed(let title, let reason) = loadEmptyState {
                 // UX study 2026-10-19 #27: a failed read with nothing on hand says so, with Try Again, never "No Chats Yet".
                 showEmptyState(PageStates.error(title: title, reason: reason) { [weak self] in self?.retryLoad() })
+            } else if store?.statusChip == .working {
+                var empty = UIContentUnavailableConfiguration.empty().hqScaled()
+                empty.image = UIImage(systemName: "checkmark.circle")
+                empty.text = "No chats are working"
+                var button = UIButton.Configuration.hqPush()
+                button.title = "Show all chats"
+                empty.button = button
+                empty.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.pickStatus(nil) }
+                showEmptyState(empty)
             } else if let state = filterStateNow(), SessionFilterWords.filtersActive(state) {
                 // [sessions-m9] The filters (or a chip) leave nothing (§6.3). A chip alone names its bot and offers New
                 // Chat with it (no filter was set).
@@ -2157,6 +2162,22 @@ extension SessionsViewController {
 
     // MARK: Search
 
+    private func searchScope(respectingChoice: Bool = true) -> SessionSearchScope {
+        guard !(respectingChoice && searchesAllChats), let store else { return SessionSearchScope() }
+        let projects = store.effectiveProjects
+        let projectPage = store.view.pills == .projects && projects.count == 1 && !SessionListPipeline.isFlat(store.view)
+        let pr = store.projectPRFilter.flatMap { projects == [$0.key] && store.isCodingProject($0.key) ? $0.state : nil }
+        let bucket = store.projectPipelineFilter.flatMap { filter in
+            projects == [filter.key] && store.isCodingProject(filter.key) ? filter : nil
+        }
+        return SessionSearchScope(bot: pickedBot, projects: projects, statuses: store.view.statusFilter,
+                                  chip: store.statusChip, onProjectPage: projectPage, keepNew: store.keepNew, pullRequest: pr,
+                                  pipelineBucket: bucket?.bucket, autoDone: bucket.flatMap { store.projectAutoDoneRules[$0.key] },
+                                  projectPins: bucket.flatMap { store.projectPinKeys[$0.key] } ?? [],
+                                  showsArchived: projectPage || (showArchived && store.statusChip == nil),
+                                  archivedProjects: showArchived ? [] : store.archivedProjects, keptProjects: store.keptProjects)
+    }
+
     func updateSearchResults(for searchController: UISearchController) {
         let text = searchController.searchBar.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         barCapsule?.updateSearchState()
@@ -2164,13 +2185,15 @@ extension SessionsViewController {
         let wasSearching = searching
         query = text
         searchHits = []
+        searchDetails = [:]
         searchFailed = false
         searchTask?.cancel()
         searchTask = nil
         if !text.isEmpty, let store {
             // The gateway's full-text search, once typing pauses; the loaded rows match at once.
             // [sessions-m9] With a chip picked the hits come from that bot only (§7.4).
-            let profiles = pickedBot.map { [$0] } ?? Array(Set(services.bots.map(\.id) + store.sessions.map(\.profile)))
+            let scope = searchScope()
+            let profiles = scope.bot.map { [$0] } ?? Array(Set(services.bots.map(\.id) + store.sessions.map(\.profile)))
             searchTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled else { return }
@@ -2178,6 +2201,14 @@ extension SessionsViewController {
                 guard !Task.isCancelled, let self, self.query == text else { return }
                 self.searchHits = result.hits
                 self.searchFailed = result.failed
+                if scope.isScoped {
+                    self.reload(animated: false)
+                    let known = Set((store.liveRows + store.archivedSessions).map { SessionStore.writeKey(id: $0.id, profile: $0.profile) })
+                    let extra = await store.searchDetails(for: result.hits, excluding: known)
+                    guard !Task.isCancelled, self.query == text else { return }
+                    self.searchDetails = extra.rows
+                    self.searchFailed = result.failed || extra.failed
+                }
                 self.searchTask = nil
                 self.reload(animated: false)
             }
@@ -2203,11 +2234,16 @@ extension SessionsViewController {
     }
 
     /// The loaded rows that match (with the gateway's snippet when it found them too), then its other hits.
-    private func searchResults(in listed: [SessionSummary]) -> [SessionSummary] {
+    private func searchResults(in listed: [SessionSummary], scope: SessionSearchScope) -> [SessionSummary] {
         let hits = Dictionary(searchHits.map { (SessionStore.writeKey(id: $0.sessionId, profile: $0.profile), $0) },
                               uniquingKeysWith: { first, _ in first })
-        let known = Dictionary(((store?.sessions ?? []) + (store?.archivedSessions ?? []) + listed).map { (SessionStore.writeKey(id: $0.id, profile: $0.profile), $0) },
+        var known = Dictionary(((store?.sessions ?? []) + (store?.archivedSessions ?? []) + listed).map { (SessionStore.writeKey(id: $0.id, profile: $0.profile), $0) },
                                uniquingKeysWith: { first, _ in first })
+        known.merge(searchDetails) { current, _ in current }
+        let projects = store?.projectsByProfile ?? [:]
+        func included(_ session: SessionSummary) -> Bool {
+            !scope.isScoped || scope.matches(session, projectsByProfile: projects)
+        }
         func withSnippet(_ session: SessionSummary, _ hit: SessionSearchHit?) -> SessionSummary {
             guard let hit else { return session }
             let snippet = SessionSearch.matchSnippet(hit.snippet, query: query)
@@ -2220,11 +2256,15 @@ extension SessionsViewController {
             return copy
         }
         let local = listed.filter { session in
+            guard included(session) else { return false }
             let row = store?.storedRow(session)
             return SessionSearch.matches(session, query: query, cwd: row?.cwd, lineageRoot: row?.lineageRootId)
         }.map { withSnippet($0, hits[SessionStore.writeKey(id: $0.id, profile: $0.profile)]) }
-        let server = searchHits.map { hit -> SessionSummary in
-            if let loaded = known[SessionStore.writeKey(id: hit.sessionId, profile: hit.profile)] { return withSnippet(loaded, hit) }
+        let server = searchHits.compactMap { hit -> SessionSummary? in
+            if let loaded = known[SessionStore.writeKey(id: hit.sessionId, profile: hit.profile)] {
+                return included(loaded) ? withSnippet(loaded, hit) : nil
+            }
+            guard !scope.isScoped else { return nil }
             let cleaned = SessionSearch.cleanSnippet(hit.snippet.replacingOccurrences(of: ">>>", with: "").replacingOccurrences(of: "<<<", with: ""))
             let name = SessionSearch.resultName(title: hit.title, firstMessage: hit.firstMessage, source: hit.source)
             let when = (hit.lastActive ?? hit.started).map { Date(timeIntervalSince1970: $0) }
@@ -2248,7 +2288,7 @@ extension SessionsViewController {
 
     var rowDetail: Set<SessionRowDetail> { store?.view.shownDetail ?? [.preview, .time] }
 
-    /// [sessions-fresh] Group By Recent: Pinned and Projects say See All, Recent's rows are one line.
+    /// Group By Recent uses compact rows and caps Pinned until its footer is tapped.
     var freshLayout: Bool { store.map { SessionListPipeline.isFresh($0.view) } ?? false }
 
     /// [project-pills] Group By Project (the project pills and pages): every row is Recent's size (owner 2026-11-15, "I
@@ -2337,10 +2377,10 @@ extension SessionsViewController {
     /// (if any) re-said in place.
     private func apply(_ state: SessionFilterState, animated: Bool = true) {
         guard let store else { return }
-        let bot = store.botFilter
+        let previousSearchScope = searchScope()
         let regroup = store.view.groupBy != state.prefs.groupBy
         store.apply(state)
-        if searching, bot != store.botFilter { rerunSearch() }
+        if searching, searchScope() != previousSearchScope { rerunSearch() }
         if regroup, animated, view.window != nil, !HQMotion.reduced {
             // [macpass-lists] A new Group By puts every row in other sections: the list's own move animation slid the
             // old headers over the new rows for a moment (Pinned on Projects, App on a pinned chat). The list
@@ -2377,7 +2417,10 @@ extension SessionsViewController {
     func pickStatus(_ chip: SessionStatusChip?) {
         guard let store, store.statusChip != chip else { return }
         Haptics.play(.selection)
-        crossfade { store.setStatusChip(chip); self.reload(animated: false) }
+        crossfade {
+            store.setStatusChip(chip)
+            if self.searching { self.rerunSearch() } else { self.reload(animated: false) }
+        }
     }
 
     /// [projects-switch] The rail's Bots | Projects switch: Projects is Group By Project; Bots goes back to the grouping
@@ -2751,14 +2794,25 @@ extension SessionsViewController {
         // [projects-switch] The Bots | Projects switch, once there are projects to show (or while they are shown).
         let showsSwitch = pills == .projects || state.projects.contains { $0.key != SessionProjects.homeKey }   // [mac-switch] the Mac's row too
         if headerModel.showsSwitch != showsSwitch { headerModel.showsSwitch = showsSwitch; headerChanged = true }
-        // UX study 2026-10-19 #36: the field names what it searches: every bot's chats, or the picked chip's bot's.
-        let placeholder = SessionsSearchWords.placeholder(botName: state.botFilter.flatMap { id in bots.first { $0.id == id }?.name })
-        if let bar = navigationItem.searchController?.searchBar, bar.placeholder != placeholder {
-            bar.placeholder = placeholder
-            DesktopSearch.fitPlaceholder(bar)   // [mac-audit] its readable ink again
+        let scope = searchScope(respectingChoice: false)
+        let botName = scope.bot.map { owners[$0]?.name ?? Self.readableProfileName($0) }
+        let words = scope.fieldWords(botName: botName)
+        if let bar = barCapsule?.searchController?.searchBar {
+            let titles = scope.isScoped ? [words.scope, "Search all chats"] : nil
+            if (bar.scopeButtonTitles ?? []) != (titles ?? []) {
+                bar.scopeButtonTitles = titles
+                if !scope.isScoped { searchesAllChats = false }
+                if scope.isScoped { bar.selectedScopeButtonIndex = searchesAllChats ? 1 : 0 }
+            }
+            let placeholder = scope.isScoped && !searchesAllChats ? words.placeholder :
+                (searchesAllChats ? "Search all chats" : SessionsSearchWords.placeholder(botName: nil))
+            if bar.placeholder != placeholder {
+                bar.placeholder = placeholder
+                DesktopSearch.fitPlaceholder(bar)
+            }
+            if DeviceWord.isMac { barCapsule?.searchItem?.accessibilityLabel = placeholder }
         }
-        // The Filter menu's filters do not apply to search hits, so the strip waits for the query to clear (§7.4).
-        let strip = searching ? nil : SessionFilterWords.stripText(state)
+        let strip = searching && searchesAllChats ? nil : SessionFilterWords.stripText(state)
         if headerModel.strip != strip { headerModel.strip = strip; headerChanged = true }
         // [sessions-ux] Compose says where its chat starts while one project is picked (it is that page's New Chat).
         let composeIn = pickedProjects.count == 1 ? state.projects.first { pickedProjects.contains($0.key) && $0.key != SessionProjects.homeKey }?.label : nil

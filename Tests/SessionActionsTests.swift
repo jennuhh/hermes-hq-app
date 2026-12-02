@@ -567,6 +567,26 @@ import Testing
         store.stop()
     }
 
+    @Test func scopedSearchResolvesOlderHitsWithoutReadingKnownRows() async throws {
+        let client = BotsFakeGatewayClient()
+        client.onREST { _, path, _, _ in
+            switch path {
+            case "/api/sessions/deep": return try Self.srow("deep", profile: "ivy", cwd: "/h/site/build").encoded()
+            case "/api/sessions/elsewhere": return try Self.srow("elsewhere", profile: "ivy", cwd: "/h/other").encoded()
+            default: throw HTTPError(status: 404, body: "")
+            }
+        }
+        let store = SessionStore(client: client, account: .botsTestAccount, cacheDirectory: BotsTest.tempDirectory(), autoStart: false)
+        let hits = ["known", "deep", "elsewhere", "missing"].map { SessionSearchHit(sessionId: $0, profile: "ivy") }
+        let known = SessionStore.writeKey(id: "known", profile: "ivy")
+        let details = await store.searchDetails(for: hits, excluding: [known])
+        let scope = SessionSearchScope(projects: ["/h/site"])
+        let projects = ["ivy": [SessionProject(id: "site", label: "Site", root: "/h/site", paths: ["/h/site"])]]
+        #expect(details.rows.values.filter { scope.matches($0, projectsByProfile: projects) }.map(\.id) == ["deep"])
+        #expect(details.failed)
+        #expect(!client.restCalls.contains { $0.path == "/api/sessions/known" })
+    }
+
     /// UX study 2026-10-19 #28: a search whose request failed says so, so the list doesn't read "No Results".
     @Test func searchReportsAFailedProfile() async throws {
         let gateway = Gateway([Self.srow("a")])

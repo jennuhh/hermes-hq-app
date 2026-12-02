@@ -62,12 +62,11 @@ struct SessionRowView: View {
     nonisolated static func drawsPin(pinned: Bool, compact: Bool, fresh: Fresh?, pinnedPile: Bool) -> Bool {
         pinned && !compact && fresh != .pinned && !pinnedPile
     }
-    /// [mac-pane] The Mac: the pointer over a row swaps its time for Pin, Archive and More (`SessionRowHover`). nil
-    /// elsewhere (a finger has the swipes and the hold).
-    var hover: SessionRowHover? = nil
+    /// On Mac the action occupies the same space before and during hover, keeping the timestamp anchored.
+    var onMore: (() -> Void)? = nil
     @State private var over = false
     private var showsHover: Bool {
-        guard hover != nil, !busy else { return false }
+        guard onMore != nil, !busy else { return false }
         #if DEBUG
         if UserDefaults.standard.string(forKey: "HQDebugRowHover") == session.title { return true }   // pictures (by title): no pointer there
         #endif
@@ -92,7 +91,7 @@ struct SessionRowView: View {
 
     var body: some View {
         Group {
-            if hover != nil {
+            if onMore != nil {
                 rowBody
                     .onHover { over = $0 }
                     .onChange(of: session.id) { _, _ in over = false }
@@ -103,6 +102,7 @@ struct SessionRowView: View {
         }
         .accessibilityActions {
             if let onPR { Button("Show Pull Request", action: onPR) }   // [coding-pr-review]
+            if let onMore, !busy { Button("More actions", action: onMore) }
         }
     }
 
@@ -579,12 +579,6 @@ struct SessionRowView: View {
     @ViewBuilder private var trailingText: some View {
         if busy {
             ProgressView().controlSize(.small).accessibilityLabel("Deleting")
-        } else if showsHover, let hover {
-            HStack(spacing: 6) {
-                // [coding-pr-review] The Mac: the PR mark stays a click target beside the hover buttons.
-                if onPR != nil { prMark }
-                SessionRowHoverButtons(hover: hover, pinned: session.pinned || session.projectPinned, archived: session.archived)   // [mac-pane]
-            }
         } else {
             HStack(alignment: large ? .firstTextBaseline : .center, spacing: 4) {
                 prMark
@@ -611,6 +605,10 @@ struct SessionRowView: View {
                 }
                 // [sessions-m9] Row Detail's figures, then the time when Time is on; nothing when all are off.
                 if let words = SessionRowWords.trailing(session, detail: detail, time: time) { trailingWords(words) }
+                if let onMore {
+                    SessionRowMoreButton(action: onMore)
+                        .placeOnly(!showsHover)
+                }
             }
         }
     }
@@ -865,7 +863,7 @@ struct SessionDateHeaderView: View {
     var onEditCaption: (() -> Void)? = nil
     /// [sessions-collapse] A tap on "Projects" closes every project to one closed "Projects" header.
     var onFoldCaption: (() -> Void)? = nil
-    /// [sessions-fresh] Group By Recent: "See All N" on Pinned's caption and on "Projects".
+    /// The "See All N" action on the projects caption.
     var seeAll: SessionSeeAll? = nil
     /// [project-unfold] Which of the header this view draws. Under "Projects" the list draws the caption apart
     /// (SessionHeaderCell) and this view only keeps its place, so the row can move down the header while it stays.
@@ -1388,7 +1386,7 @@ struct SessionShowMoreRow: View {
                 .font(Font.hq(.subheadline).weight(.semibold))
                 .foregroundStyle(Color.hqLabel3)
                 .frame(width: ProjectCard.column)   // [ui-sizing] the chat rows' column, Compact's too (was 40)
-            Text(more > 0 ? "Show \(more) More" : "Show Less")   // Owner 2026-11-17 (Mac calls Q12): was "Show More (12)"
+            Text(more > 0 ? "Show \(more) more" : "Show less")
                 .font(Font.hq(.subheadline).weight(.medium))
                 .foregroundStyle(Color.hqTintText)
             Spacer(minLength: 0)
@@ -1425,40 +1423,13 @@ private extension View {
 }
 #endif
 
-/// [mac-pane] Owner 2026-11-18 (the Mac's Sessions "feels like … something designed for iOS"): a row's everyday actions
-/// were behind a swipe or a right click. With the pointer over a row its time gives way to these three, as Mail's and
-/// Things' rows do; the right click's menu and the swipes stay.
-struct SessionRowHover {
-    var onPin: () -> Void
-    var onArchive: () -> Void
-    var onMore: () -> Void
-}
-
-private struct SessionRowHoverButtons: View {
-    var hover: SessionRowHover
-    var pinned: Bool
-    var archived: Bool
-
-    var body: some View {
-        HStack(spacing: 2) {
-            SessionRowHoverButton(symbol: pinned ? "pin.slash" : "pin", words: pinned ? "Unpin" : "Pin", id: "pin", action: hover.onPin)
-            SessionRowHoverButton(symbol: archived ? "tray.and.arrow.up" : "archivebox", words: archived ? "Unarchive" : "Archive",
-                                  id: "archive", action: hover.onArchive)
-            SessionRowHoverButton(symbol: "ellipsis", words: "More", id: "more", action: hover.onMore)
-        }
-    }
-}
-
-private struct SessionRowHoverButton: View {
-    var symbol: String
-    var words: String
-    var id: String
+private struct SessionRowMoreButton: View {
     var action: () -> Void
     @State private var over = false
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
+            Image(systemName: "ellipsis")
                 .font(Font.hq(.subheadline))
                 .foregroundStyle(over ? Color.hqLabel : Color.hqLabel2)
                 .frame(width: HQFont.scaled(24), height: HQFont.scaled(20))
@@ -1468,9 +1439,8 @@ private struct SessionRowHoverButton: View {
         .buttonStyle(.plain)
         .onHover { over = $0 }
         .onDisappear { over = false }
-        .help(words)
-        .accessibilityLabel(words)
-        .accessibilityIdentifier("session-row.hover.\(id)")
+        .help("More actions")
+        .accessibilityIdentifier("session-row.hover.more")
     }
 }
 

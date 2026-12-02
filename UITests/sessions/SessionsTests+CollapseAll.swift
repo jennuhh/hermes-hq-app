@@ -11,18 +11,30 @@ extension SessionsTests {
     }
 
     @MainActor func test99_RecentSectionsAllFold() throws {
+        // The fixture starts with one pinned chat. Four pins produce a three-row preview.
+        for (index, id) in ["s-pin-one", "s-pin-two", "s-pin-three"].enumerated() {
+            setRow(id, ["title": "Pinned chat \(index + 1)", "profile": "default",
+                        "pinned": true, "last_active": nowSeconds - Double(index + 10)])
+        }
         let app = launch()
-        XCTAssertTrue(row(app, "s-release").waitForExistence(timeout: 15), "the pinned chat")
+        let footer = app.cells["sessions.pinned.more"]
+        XCTAssertTrue(footer.waitForExistence(timeout: 15), "the hidden pin count")
+        XCTAssertTrue(labelOf(footer).localizedCaseInsensitiveContains("Show 1 more"))
+        XCTAssertGreaterThanOrEqual(footer.frame.minY, row(app, "s-pin-three").frame.maxY - 1)
+        footer.tap()
+        XCTAssertTrue(row(app, "s-release").waitForExistence(timeout: 5), "the fourth pinned chat")
+        footer.tap()
+        XCTAssertTrue(waitUntil(5) { !self.row(app, "s-release").exists }, "back to the newest three")
         Thread.sleep(forTimeInterval: 1)
         shot(app, "collapse-all-1-open")
 
-        // Pinned closes to its name, count and chevron (no See All under it).
+        // Pinned closes to its name, count and chevron.
         let pinned = header(app, "Pinned")
         XCTAssertTrue(pinned.waitForExistence(timeout: 5))
         pinned.tap()
-        XCTAssertTrue(waitUntil(5) { !self.row(app, "s-release").exists }, "Pinned closed")
+        XCTAssertTrue(waitUntil(5) { !self.row(app, "s-pin-one").exists }, "Pinned closed")
         XCTAssertTrue((header(app, "Pinned").value as? String)?.hasPrefix("Collapsed") == true, "\(header(app, "Pinned").value ?? "")")
-        XCTAssertFalse(app.buttons["sessions.seeAll.pinned"].exists, "no See All on a closed Pinned")
+        XCTAssertFalse(footer.exists, "no Show more under a closed Pinned")
 
         // [sessions-shape] Recent's days close too, each on its own.
         let days = ["Today", "Yesterday", "This Week", "Older"]
@@ -46,7 +58,7 @@ extension SessionsTests {
 
         // Each opens again.
         header(again, "Pinned").tap()
-        XCTAssertTrue(row(again, "s-release").waitForExistence(timeout: 5), "Pinned open again")
+        XCTAssertTrue(row(again, "s-pin-one").waitForExistence(timeout: 5), "Pinned open again")
         header(again, "Today").tap()
         XCTAssertTrue(waitUntil(5) { open(again) == ["Today"] }, "Today open again")
 

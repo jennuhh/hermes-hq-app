@@ -514,6 +514,28 @@ import Testing
         #expect(run { $0.botFilter = "nobody" }.isEmpty)
     }
 
+    @Test func searchingAFilteredProjectUsesTheFolderBotAndStatusTogether() {
+        let scope = SessionSearchScope(bot: "default", projects: [Self.site], chip: .new, onProjectPage: true)
+        let relevant = [Self.chat("waiting", status: .needsInput, cwd: Self.site),
+                        Self.chat("unread", status: .unread, cwd: Self.site)]
+        let unrelated = [Self.chat("quiet", cwd: Self.site), Self.chat("elsewhere", status: .needsInput),
+                         Self.chat("other-bot", profile: "research", status: .needsInput, cwd: Self.site)]
+        #expect(relevant.allSatisfy { scope.matches($0, projectsByProfile: Self.projects) })
+        #expect(unrelated.allSatisfy { !scope.matches($0, projectsByProfile: Self.projects) })
+        #expect(!SessionSearchScope().isScoped)
+        #expect(SessionSearchScope(projects: [Self.site]).fieldWords(botName: nil).placeholder == "Search this project")
+    }
+
+    @Test func projectSearchFollowsTheCodingBucketAndAutoDoneRule() {
+        var shipped = SessionSearchScope(projects: [Self.site], pipelineBucket: .shipped, autoDone: ProjectAutoDone(days: 3))
+        var quiet = Self.chat("quiet", cwd: Self.site)
+        quiet.lastActive = .distantPast
+        #expect(shipped.matches(quiet, projectsByProfile: Self.projects))
+        shipped.projectPins = [SessionListPipeline.key(quiet)]
+        #expect(!shipped.matches(quiet, projectsByProfile: Self.projects))
+        #expect(!shipped.matches(Self.chat("busy", status: .working, cwd: Self.site), projectsByProfile: Self.projects))
+    }
+
     /// [project-pills] New and Working count the project pill's project, and only while the pills are the projects.
     @Test func statusChipsCountTheProjectPill() {
         let entries = SessionProjects.menuEntries(Self.projects, order: ["default"])

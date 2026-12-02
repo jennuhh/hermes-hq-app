@@ -54,6 +54,59 @@ nonisolated struct SessionSearchHit: Sendable, Hashable {
     }
 }
 
+/// The list choices that remain in force when a user opens search.
+nonisolated struct SessionSearchScope: Equatable, Sendable {
+    var bot: String?
+    var projects: Set<String> = []
+    var statuses: Set<SessionStatus> = []
+    var chip: SessionStatusChip?
+    var onProjectPage = false
+    var keepNew: Set<String> = []
+    var pullRequest: SessionPRStatus.State?
+    var pipelineBucket: CodingPipelineBucket?
+    var autoDone: ProjectAutoDone?
+    var projectPins: Set<String> = []
+    var showsArchived = false
+    var archivedProjects: Set<String> = []
+    var keptProjects: Set<String> = []
+
+    var isScoped: Bool { bot != nil || !projects.isEmpty || !statuses.isEmpty || chip != nil || pullRequest != nil || pipelineBucket != nil }
+
+    func matches(_ session: SessionSummary, projectsByProfile: [String: [SessionProject]]) -> Bool {
+        if let bot, bot != session.profile { return false }
+        if session.archived && !showsArchived { return false }
+        if let chip, !SessionListPipeline.matches(chip, session, keep: keepNew, onProjectPage: onProjectPage) { return false }
+        if !statuses.isEmpty, !statuses.contains(session.status) { return false }
+        if let pullRequest, session.pullRequest?.countedStates.contains(pullRequest) != true { return false }
+        if let pipelineBucket {
+            let pinned = session.projectPinned || projectPins.contains(SessionListPipeline.key(session))
+            let done = SessionListPipeline.isDoneOnProject(session, rule: autoDone, pinnedHere: pinned, keepNew: keepNew, now: Date())
+            if CodingPipeline.bucket(for: session, isDone: done) != pipelineBucket { return false }
+        }
+        if !projects.isEmpty || !archivedProjects.isEmpty || !keptProjects.isEmpty {
+            let project = SessionProjects.key(cwd: session.cwd, profile: session.profile, projectsByProfile: projectsByProfile)
+            if !projects.isEmpty { return projects.contains(project) }
+            if archivedProjects.contains(project) { return false }
+            if keptProjects.contains(project), chip == .working || session.status != .needsInput { return false }
+        }
+        return true
+    }
+
+    func fieldWords(botName: String?) -> (scope: String, placeholder: String) {
+        if projects.count == 1, statuses.isEmpty, chip == nil, pullRequest == nil, pipelineBucket == nil, bot == nil {
+            return ("This project", "Search this project")
+        }
+        if let chip, projects.isEmpty, statuses.isEmpty, bot == nil {
+            return switch chip {
+            case .new: ("New", "Search new chats")
+            case .working: ("Working", "Search working chats")
+            }
+        }
+        if projects.isEmpty, statuses.isEmpty, chip == nil, pullRequest == nil, let botName { return (botName, SessionsSearchWords.placeholder(botName: botName)) }
+        return ("Current filters", "Search filtered chats")
+    }
+}
+
 nonisolated enum SessionSearch {
     // MARK: Local rows
 

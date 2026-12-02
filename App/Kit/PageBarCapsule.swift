@@ -44,6 +44,7 @@ import UIKit
     private(set) var filterItem: UIBarButtonItem?
     private(set) var searchItem: UIBarButtonItem?
     private(set) var composeItem: UIBarButtonItem?
+    var onSearchScopeChange: ((Int) -> Void)?
     private var filterActive = false
     /// [sessions-m9] The Filter control (`filterItem`'s view).
     private(set) var filterButton: UIButton?
@@ -306,9 +307,17 @@ import UIKit
         DispatchQueue.main.async { [weak self] in self?.foldSearch() }
     }
 
+    func searchBar(_ searchBar: UISearchBar, selectedScopeButtonIndexDidChange selectedScope: Int) {
+        onSearchScopeChange?(selectedScope)
+    }
+
     func didDismissSearchController(_ searchController: UISearchController) {
         // Cancel (which clears the text) or a dismissal with nothing typed folds the field away.
         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !(searchController.searchBar.scopeButtonTitles ?? []).isEmpty, searchController.searchBar.selectedScopeButtonIndex != 0 {
+                searchController.searchBar.selectedScopeButtonIndex = 0
+                onSearchScopeChange?(0)
+            }
             DispatchQueue.main.async { [weak self] in self?.foldSearch() }
         }
     }

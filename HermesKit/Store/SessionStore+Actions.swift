@@ -712,6 +712,32 @@ extension SessionStore {
 
     // MARK: - Search
 
+    /// Full-text hits from older pages omit the folder and live status. Resolve those records when the
+    /// selected search scope needs them. Limit concurrent reads while the user is typing.
+    func searchDetails(for hits: [SessionSearchHit], excluding known: Set<String>) async -> (rows: [String: SessionSummary], failed: Bool) {
+        let missing = hits.filter { !known.contains(Self.writeKey(id: $0.sessionId, profile: $0.profile)) }
+        var found: [String: SessionSummary] = [:]
+        var failed = false
+        await withChildTasks(of: (SessionSearchHit, SidebarSessionRow?).self) { group in
+            var next = missing.makeIterator()
+            func enqueue() {
+                guard !Task.isCancelled, let hit = next.next() else { return }
+                group.addTask { [self] in (hit, await self.fetchRow(id: hit.sessionId, profile: hit.profile)) }
+            }
+            for _ in 0..<4 { enqueue() }
+            while let (hit, fetched) = await group.next() {
+                if var row = fetched {
+                    if !SessionRules.isBotChat(row), row.id == hit.sessionId {
+                        row.profile = hit.profile
+                        found[Self.writeKey(id: row.id, profile: row.profile)] = shortcutSummary(row)
+                    }
+                } else { failed = true }
+                enqueue()
+            }
+        }
+        return (found, failed)
+    }
+
     /// One profile's full-text hits (`GET /api/sessions/search?q=…&profile=p`).
     nonisolated static func searchHits(client: any GatewayClient, query: String, profile: String) async throws -> [SessionSearchHit] {
         let data = try await client.rest("GET", "/api/sessions/search",

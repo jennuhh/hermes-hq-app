@@ -207,8 +207,8 @@ extension SessionsTests {
         shot(app, "C7-search-no-bot-chat")
     }
 
-    /// §7.4: while a query is typed the chip still applies and the strip is hidden; it returns with the list.
-    @MainActor func test45_SearchHonoursTheChipAndHidesTheStrip() throws {
+    /// The search starts inside the bot and status filters; the user can broaden it for this query.
+    @MainActor func test45_SearchStartsInTheCurrentFilters() throws {
         let app = launch()
         XCTAssertTrue(row(app, "s-garden").waitForExistence(timeout: 15))
         tapChip(app, "research")
@@ -220,13 +220,56 @@ extension SessionsTests {
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.typeText("the")
-        XCTAssertTrue(waitUntil(6) { !self.strip(app).exists }, "the strip hides while a query is typed")
+        XCTAssertTrue(strip(app).exists, "the current status stays visible while searching")
         XCTAssertTrue(waitUntil(8) { self.rest("GET", "/api/sessions/search").contains { ($0["query"] as? [String: Any])?["profile"] as? String == "research" } },
                       "the gateway is asked for the chip's bot only")
         XCTAssertFalse(rest("GET", "/api/sessions/search").contains { ($0["query"] as? [String: Any])?["profile"] as? String == "default" })
         Thread.sleep(forTimeInterval: 1.0)
         XCTAssertFalse(row(app, "s-garden").exists || row(app, "s-budget").exists || row(app, "s-release").exists, "hits are Research's only (\(order(app)))")
         shot(app, "C-search-with-chip")
+        let all = app.buttons["Search all chats"].firstMatch
+        XCTAssertTrue(all.waitForExistence(timeout: 4))
+        all.tap()
+        XCTAssertTrue(waitUntil(8) { self.rest("GET", "/api/sessions/search").contains {
+            ($0["query"] as? [String: Any])?["profile"] as? String == "default"
+        } }, "the expanded search asks other bots too")
+        XCTAssertFalse(strip(app).exists)
+    }
+
+    @MainActor func test45b_FinishingTheLastWorkingChatRestoresTheList() throws {
+        fixture("/__fixture/mode", ["working": ["s-trip"]])
+        defer { fixture("/__fixture/mode", ["working": NSNull()]) }
+        let app = launch()
+        let working = app.buttons["sessions.chip.status.working"]
+        XCTAssertTrue(working.waitForExistence(timeout: 15))
+        onScreen(app, working).tap()
+        XCTAssertTrue(waitUntil(6) { self.order(app) == ["s-trip"] })
+        fixture("/__fixture/mode", ["working": NSNull()])
+        XCTAssertTrue(app.staticTexts["No chats are working"].waitForExistence(timeout: 20))
+        let showAll = app.buttons["Show all chats"].firstMatch
+        XCTAssertTrue(showAll.isHittable)
+        shot(app, "working-completed")
+        showAll.tap()
+        XCTAssertTrue(row(app, "s-garden").waitForExistence(timeout: 6))
+    }
+
+    @MainActor func test45c_ProjectSearchCanBroadenWithoutLeavingTheProject() throws {
+        setRow("s-budget", ["title": "Roadmap budget"])
+        setRow("s-trip", ["title": "Roadmap travel"])
+        let app = launch(projectPages: true)
+        openWebsitePage(app)
+        app.buttons["sessions.search"].tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.placeholderValue, "Search this project")
+        field.typeText("Roadmap")
+        XCTAssertTrue(waitUntil(8) { self.order(app) == ["s-budget"] })
+        shot(app, "search-this-project")
+        app.buttons["Search all chats"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(8) { Set(self.order(app)) == ["s-trip", "s-budget"] })
+        shot(app, "search-all-chats")
+        app.buttons["This project"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(8) { self.order(app) == ["s-budget"] })
     }
 
     /// [project-pills] Owner 2026-11-15: "the pills at the top are the projects so that you can filter by project".

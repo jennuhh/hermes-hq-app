@@ -713,8 +713,7 @@ struct ProjectCardHeader: View {
     private var open: Bool { !summary.collapsed }
     /// [projects-tidy] Owner 2026-11-22 (the Mac's Projects side: "very visually messy"; a row held a boxed folder, the
     /// name, a star, a count, a caret, a time and a ⋯). The Mac's row that opens a page is quieter: the folder without
-    /// its box, no caret (it sat wherever the name ended, and a click anywhere on the row opens the page), and the ⋯
-    /// in the time's place only under the pointer, as a chat row's Pin, Archive and More (a right click has the menu too).
+    /// its box, no caret, and a trailing ⋯ under the pointer. A click on the row opens the page.
     private var quiet: Bool { DeviceWord.isMac && opensPage && !large }
     private var hoverMenu: Bool { quiet && menuSpot }
     /// [projects-tidy] Owner 2026-11-22 ("more left align the projects so that the sessions under them can feel like
@@ -827,7 +826,7 @@ struct ProjectCardHeader: View {
                 // number be just a bit softer?": between the time's grey and the caret's (the caret's is too faint for
                 // words), the time's grey under Increase Contrast.
                 if summary.total > 0 && showCount {
-                    Text("\(summary.total)")
+                    Text(summary.total == 1 ? "1 chat" : "\(summary.total) chats")
                         .font(Font.hq(desk ? .footnote : .subheadline))
                         .foregroundStyle(Color.hqLabel2.opacity(contrast == .increased ? 1 : 0.75))
                         .monospacedDigit()
@@ -902,15 +901,6 @@ struct ProjectCardHeader: View {
                     time
                     menuSpotView
                 }
-            } else if hoverMenu {
-                // [projects-tidy] The ⋯ in the time's place while the pointer is on the row: the time keeps its room
-                // (hidden), so nothing else in the row moves as the pointer comes and goes.
-                if showTime && !summary.time.isEmpty {
-                    time.opacity(over ? 0 : 1)
-                        .overlay(alignment: .trailing) { if over { menuSpotView } }
-                } else if over {
-                    menuSpotView.padding(.leading, 8)
-                }
             } else {
                 if showTime { time }
                 if menuSpot { menuSpotView.padding(.leading, 8) }
@@ -936,7 +926,7 @@ struct ProjectCardHeader: View {
     private var menuSpotView: some View {
         Color.clear
             .frame(width: desk ? 16 : 18, height: boxSize)
-            .anchorPreference(key: HeaderMenuSpot.self, value: .bounds) { $0 }
+            .anchorPreference(key: HeaderMenuSpot.self, value: .bounds) { !hoverMenu || over ? $0 : nil }
             .accessibilityHidden(true)
     }
 }

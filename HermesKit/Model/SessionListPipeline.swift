@@ -164,9 +164,18 @@ nonisolated enum SessionListPipeline {
         return kept.contains(SessionProjects.key(cwd: session.cwd, profile: session.profile, projectsByProfile: projectsByProfile))
     }
 
-    /// [sessions-fresh] A chat a status chip lists. Never an archived one.
-    static func matches(_ chip: SessionStatusChip, _ session: SessionSummary, keep: Set<String> = []) -> Bool {
-        switch chip {
+    /// Project pages and scoped search share the page's state priority for chats with overlapping statuses.
+    static func matches(_ chip: SessionStatusChip, _ session: SessionSummary, keep: Set<String> = [],
+                        onProjectPage: Bool = false) -> Bool {
+        if onProjectPage {
+            let state = projectState(session)
+            guard !session.archived || state != .quiet else { return false }
+            switch chip {
+            case .new: return state == .needsYou || state == .ready || keep.contains(key(session))
+            case .working: return state == .working
+            }
+        }
+        return switch chip {
         case .new: isNew(session, keep: keep)
         case .working: !session.archived && (session.isRunning || session.status == .working)
         }
@@ -502,13 +511,25 @@ nonisolated enum SessionListPipeline {
     /// The page's sections: `statePrefix` + needs / ready / working / earlier.
     static let statePrefix = "state-"
 
+    private static func projectState(_ session: SessionSummary) -> SessionProjectState {
+        SessionProjectState.allCases.first(where: SessionProjectState.of(session).contains) ?? .quiet
+    }
+
+    /// The Done pile and scoped coding-bucket searches use the same rule for quiet chats.
+    static func isDoneOnProject(_ session: SessionSummary, rule: ProjectAutoDone?, pinnedHere: Bool,
+                                keepNew: Set<String>, now: Date) -> Bool {
+        guard projectState(session) == .quiet else { return false }
+        if session.archived { return true }
+        guard let rule, !session.pinned, !pinnedHere, !keepNew.contains(key(session)) else { return false }
+        if rule.onMerge, session.pullRequest?.state == .merged { return true }
+        guard let days = rule.days, let last = session.lastActive ?? session.startedAt else { return false }
+        return now.timeIntervalSince(last) > Double(days) * 86_400
+    }
+
     /// [project-pills] Owner 2026-11-15: a project pill opens the project as a page of its own: a header (its name,
     /// folder, branch and bots; how many chats need the owner, have a new reply, are at work), then its chats in
     /// three piles (see below): Pinned, Active, Done.
     static func projectPage(_ key: String, rows: [SessionSummary], input: SessionListInput) -> [SessionGroup] {
-        func state(_ session: SessionSummary) -> SessionProjectState {
-            SessionProjectState.allCases.first(where: SessionProjectState.of(session).contains) ?? .quiet
-        }
         // [three-piles] Done is the project's archived chats. One with a reply not read yet, or at work, is back among
         // the active ones until it is quiet again.
         // [project-pins] A chat pinned on this page alone is in its Pinned pile here and nowhere else.
@@ -518,22 +539,12 @@ nonisolated enum SessionListPipeline {
             row.projectPinned = localPins.contains(Self.key(row))
             return row
         }
-        // [project-auto-done] Owner 2026-11-20: Move Quiet Chats to Done. A live chat that is quiet, not pinned (here
-        // or everywhere), not read since the page was last left, and older than the chosen age (or, in a coding
-        // project, whose pull request merged) is listed in Done with the archived ones. Nothing is archived or written.
         let rule = input.projectAutoDone[key]
-        func movedToDone(_ session: SessionSummary) -> Bool {
-            guard let rule, !session.archived, !session.pinned, !session.projectPinned,
-                  !input.keepNew.contains(Self.key(session)) else { return false }
-            if rule.onMerge, session.pullRequest?.state == .merged { return true }
-            guard let days = rule.days, let last = session.lastActive ?? session.startedAt else { return false }
-            return input.now.timeIntervalSince(last) > Double(days) * 86_400
-        }
-        let done = marked.filter { state($0) == .quiet && ($0.archived || movedToDone($0)) }
+        let done = marked.filter { isDoneOnProject($0, rule: rule, pinnedHere: $0.projectPinned, keepNew: input.keepNew, now: input.now) }
         let doneKeys = Set(done.map(Self.key))
         let rows = done.isEmpty ? marked : marked.filter { !doneKeys.contains(Self.key($0)) }
         var buckets: [SessionProjectState: [SessionSummary]] = [:]
-        for session in rows { buckets[state(session), default: []].append(session) }
+        for session in rows { buckets[projectState(session), default: []].append(session) }
         let label = input.projects.first { $0.key == key }?.label ?? key
         var page = SessionGroup(id: pageId, title: "", sessions: [])
         page.pageKey = key
@@ -556,7 +567,7 @@ nonisolated enum SessionListPipeline {
         // [read-holds] Owner 2026-11-21 ("sessions here move when you open them"): a chat read since the page was
         // last left keeps the place its New (or Needs You) gave it, as New for You keeps it; the counts say what is.
         func rank(_ session: SessionSummary) -> Int {
-            let now = state(session)
+            let now = projectState(session)
             return now == .quiet && input.keepNew.contains(Self.key(session)) ? SessionProjectState.ready.rawValue : now.rawValue
         }
         // [project-sort] ⋯ › Sort › Newest: one run by the list's sort, reading moves nothing.
@@ -617,12 +628,7 @@ nonisolated enum SessionListPipeline {
         // it counts (New: waiting on the owner or a reply not read, and one read since the page was last left); Done
         // is left out, the header and its counts stay. Tapped again, every chat is back.
         let statusShown = input.statusChip.map { chip in
-            ordered.filter { session in
-                switch chip {
-                case .new: state(session) == .needsYou || state(session) == .ready || input.keepNew.contains(Self.key(session))
-                case .working: state(session) == .working
-                }
-            }
+            ordered.filter { matches(chip, $0, keep: input.keepNew, onProjectPage: true) }
         } ?? ordered
         // [pr-multi] A chat is under every state one of its pull requests or branches is in, as the counts are.
         let underPR = { (row: SessionSummary) in
