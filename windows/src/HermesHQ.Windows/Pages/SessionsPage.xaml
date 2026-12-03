@@ -38,6 +38,11 @@
                             AutomationProperties.AutomationId="sessions.search" AutomationProperties.Name="Search">
                         <FontIcon Glyph="&#xE721;" FontSize="15" />
                     </Button>
+                    <Button x:Name="HideListButton" Style="{StaticResource QuietButtonStyle}" Click="ToggleListPane_Click"
+                            ToolTipService.ToolTip="Hide Sessions" AutomationProperties.AutomationId="sessions.hideList"
+                            AutomationProperties.Name="Hide Sessions">
+                        <FontIcon Glyph="&#xE89F;" FontSize="15" />
+                    </Button>
                 </StackPanel>
             </Grid>
 
@@ -99,6 +104,12 @@
         <Grid Grid.Column="1">
             <Frame x:Name="ChatFrame" />
             <Grid x:Name="ChatPlaceholder" Visibility="Collapsed" />
+            <Button x:Name="ShowListButton" Style="{StaticResource QuietButtonStyle}" Click="ToggleListPane_Click"
+                    HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8,6,0,0" Visibility="Collapsed"
+                    ToolTipService.ToolTip="Show Sessions" AutomationProperties.AutomationId="sessions.showList"
+                    AutomationProperties.Name="Show Sessions">
+                <FontIcon Glyph="&#xE89F;" FontSize="14" />
+            </Button>
         </Grid>
     </Grid>
 </Page>

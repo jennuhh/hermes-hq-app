@@ -251,9 +251,9 @@ public static class ThemeService
             brush.TintColor = pastel
                 ? (Dark ? Color.FromArgb(255, 36, 30, 56) : Color.FromArgb(255, 255, 255, 255))
                 : (Dark ? Color.FromArgb(255, 28, 30, 36) : Color.FromArgb(255, 255, 255, 255));
-            brush.TintOpacity = pastel ? (Dark ? 0.28 : 0.34) : (Dark ? 0.22 : 0.16);
-            brush.TintLuminosityOpacity = pastel ? (Dark ? 0.42 : 0.54) : (Dark ? 0.34 : 0.28);
-            brush.FallbackColor = ToColor(t.Page.Alpha(pastel ? (Dark ? 0.56 : 0.68) : (Dark ? 0.42 : 0.48)));
+            brush.TintOpacity = pastel ? (Dark ? 0.24 : 0.20) : (Dark ? 0.22 : 0.16);
+            brush.TintLuminosityOpacity = pastel ? (Dark ? 0.36 : 0.34) : (Dark ? 0.34 : 0.28);
+            brush.FallbackColor = ToColor(t.Page.Alpha(pastel ? (Dark ? 0.52 : 0.60) : (Dark ? 0.42 : 0.48)));
             return;
         }
         if (style == CardStyle.Tinted)
@@ -276,7 +276,7 @@ public static class ThemeService
         {
             CardStyle.Off => t.Separator,
             CardStyle.Tinted => t.Tint.Alpha(Dark ? 0.14 : 0.10),
-            CardStyle.Glass => Dark ? Hermes.Core.Settings.Rgba.White.Alpha(0.28) : Hermes.Core.Settings.Rgba.White.Alpha(0.88),
+            CardStyle.Glass => Dark ? Hermes.Core.Settings.Rgba.Hex(0xE8DCFF, 0.22) : Hermes.Core.Settings.Rgba.White.Alpha(0.50),
             _ => t.Separator,
         };
     }

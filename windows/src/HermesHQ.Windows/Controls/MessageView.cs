@@ -579,15 +579,32 @@ public sealed partial class MessageView : ContentControl
             {
                 AlwaysUseFallback = false,
                 TintColor = glassTint,
-                TintOpacity = mine ? (dark ? 0.56 : 0.62) : (dark ? 0.34 : 0.44),
-                TintLuminosityOpacity = mine ? (dark ? 0.64 : 0.70) : (dark ? 0.46 : 0.62),
-                FallbackColor = ThemeService.ToColor(mine ? tokens.MeBubble.Alpha(0.84) : tokens.ReplyFill.Alpha(0.76)),
+                TintOpacity = mine ? (dark ? 0.38 : 0.30) : (dark ? 0.24 : 0.18),
+                TintLuminosityOpacity = mine ? (dark ? 0.48 : 0.42) : (dark ? 0.36 : 0.30),
+                FallbackColor = ThemeService.ToColor(mine ? tokens.MeBubble.Alpha(0.72) : tokens.ReplyFill.Alpha(0.62)),
             };
-            var glassEdge = new SolidColorBrush(ThemeService.ToColor(
-                dark ? Rgba.Hex(0xE8DCFF, 0.28) : Rgba.White.Alpha(0.88)));
+            // Glossy top-edge highlight fading softly down the sides — no flat white outline.
+            var glassEdge = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0.5, 0),
+                EndPoint = new Windows.Foundation.Point(0.5, 1),
+            };
+            if (dark)
+            {
+                glassEdge.GradientStops.Add(new GradientStop { Offset = 0.0, Color = ThemeService.ToColor(Rgba.Hex(0xF2EAFF, 0.38)) });
+                glassEdge.GradientStops.Add(new GradientStop { Offset = 0.32, Color = ThemeService.ToColor(Rgba.Hex(0xE8DCFF, 0.14)) });
+                glassEdge.GradientStops.Add(new GradientStop { Offset = 1.0, Color = ThemeService.ToColor(Rgba.Hex(0x0A0814, 0.22)) });
+            }
+            else
+            {
+                glassEdge.GradientStops.Add(new GradientStop { Offset = 0.0, Color = ThemeService.ToColor(Rgba.White.Alpha(0.86)) });
+                glassEdge.GradientStops.Add(new GradientStop { Offset = 0.28, Color = ThemeService.ToColor(Rgba.White.Alpha(0.28)) });
+                glassEdge.GradientStops.Add(new GradientStop { Offset = 1.0, Color = ThemeService.ToColor(Rgba.Hex(0xB8A8D8, 0.20)) });
+            }
             box.Background = glassBrush;
             box.BorderBrush = glassEdge;
             box.BorderThickness = new Thickness(1);
+            box.CornerRadius = new CornerRadius(ChatBubbles.MessageCorner(state));
             if (tail != null) tail.Visibility = Visibility.Collapsed;
             return;
         }

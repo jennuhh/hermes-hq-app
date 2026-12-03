@@ -43,11 +43,41 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
     private sealed record MoreRow(SessionGroup Group) : Row;
     private sealed record ProjectRow(SessionGroup Group) : Row;
 
+    private const string ListHiddenKey = "hqn.sessions.listHidden";
+    private bool _listHidden;
+
     public SessionsPage()
     {
         InitializeComponent();
         HermesHQ.Shell.PageBar.Title(BarTitle, "sessions");   // [WIN-49] the Mac's page-title token
         ChatPlaceholder.Children.Add(DetailPlaceholder.Make("No Chat Open", "Choose a chat from the list."));
+        _listHidden = HermesHQ.Features.Transcript.FilePreferences.Shared.Get(ListHiddenKey) == "true";
+        ApplyListVisibility();
+    }
+
+    private void ToggleListPane_Click(object sender, RoutedEventArgs e)
+    {
+        _listHidden = !_listHidden;
+        HermesHQ.Features.Transcript.FilePreferences.Shared.Set(ListHiddenKey, _listHidden ? "true" : null);
+        ApplyListVisibility();
+    }
+
+    private void ApplyListVisibility()
+    {
+        if (_listHidden)
+        {
+            ListColumn.MinWidth = 0;
+            ListColumn.Width = new GridLength(0);
+            ListPane.Visibility = Visibility.Collapsed;
+            ShowListButton.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            ListColumn.MinWidth = 280;
+            ListColumn.Width = new GridLength(360);
+            ListPane.Visibility = Visibility.Visible;
+            ShowListButton.Visibility = Visibility.Collapsed;
+        }
     }
 
     private SessionStore? Store => _hub?.Sessions;
