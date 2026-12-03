@@ -386,14 +386,16 @@ public static class ThemeService
     public static void ApplyPastelLiquidGlass()
     {
         Store.SetDesktopLook(false);
+        Store.SetHighContrast(false);
         Store.PickSkin("pastel-prism");
         Store.SetBubbleStyle(BubbleStyle.Glass);
         Store.SetBubbleCorners(18);
         Store.SetPlainReplies(false);
         var bg = BackdropPainter.Prefs;
         bg.SetPreset(BackdropPlace.App, "ombrePrism");
-        bg.SetDim(BackdropPlace.App, 10);
+        bg.SetDim(BackdropPlace.App, 0);
         bg.SetSameAsApp(true);
+        bg.SetDim(BackdropPlace.Chats, 0);
         bg.SetCardStyle(CardStyle.Glass);
         AppLog.Note("settings", "applied Pastel Liquid Glass preset");
         Reload();

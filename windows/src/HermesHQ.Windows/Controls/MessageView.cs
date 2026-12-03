@@ -570,7 +570,28 @@ public sealed partial class MessageView : ContentControl
         Rgba fill, edge;
         bool hideTail;
 
-        if (style == BubbleStyle.Card)
+        if (style == BubbleStyle.Glass)
+        {
+            var glassTint = mine
+                ? ThemeService.ToColor(tokens.MeBubble)
+                : (dark ? Windows.UI.Color.FromArgb(255, 36, 30, 56) : Windows.UI.Color.FromArgb(255, 255, 255, 255));
+            var glassBrush = new AcrylicBrush
+            {
+                AlwaysUseFallback = false,
+                TintColor = glassTint,
+                TintOpacity = mine ? (dark ? 0.56 : 0.62) : (dark ? 0.34 : 0.44),
+                TintLuminosityOpacity = mine ? (dark ? 0.64 : 0.70) : (dark ? 0.46 : 0.62),
+                FallbackColor = ThemeService.ToColor(mine ? tokens.MeBubble.Alpha(0.84) : tokens.ReplyFill.Alpha(0.76)),
+            };
+            var glassEdge = new SolidColorBrush(ThemeService.ToColor(
+                dark ? Rgba.Hex(0xE8DCFF, 0.28) : Rgba.White.Alpha(0.88)));
+            box.Background = glassBrush;
+            box.BorderBrush = glassEdge;
+            box.BorderThickness = new Thickness(1);
+            if (tail != null) tail.Visibility = Visibility.Collapsed;
+            return;
+        }
+        else if (style == BubbleStyle.Card)
         {
             hideTail = true;
             if (mine)

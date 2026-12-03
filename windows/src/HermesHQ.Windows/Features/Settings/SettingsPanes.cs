@@ -658,15 +658,39 @@ internal static class SettingsPanes
         var appBg = BackdropPainter.Prefs.Load(BackdropPlace.App);
         var hasChatBackground = BackdropPainter.Prefs.Load(BackdropPlace.Chats).EffectiveSource(appBg) != null;
         var footer = string.Join("\n\n", ChatBubbles.Footer(state, hasChatBackground: hasChatBackground));
-        UIElement? tinted = null;
+        UIElement? styleRow = null;
         if (ChatBubbles.ShowsStyle(state))
         {
-            var shown = ChatBubbles.Shown(state.BubbleStyle);
-            tinted = Kit.Toggle(null, ChatBubbles.TintedLabel, null, shown == BubbleStyle.Tinted, on =>
+            var currentStyle = state.BubbleStyle;
+            var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0 };
+            var choices = new[]
             {
-                var next = on ? BubbleStyle.Tinted : BubbleStyle.Solid;
-                if (next != ChatBubbles.Shown(ThemeService.State.BubbleStyle)) ThemeService.SetBubbleStyle(next);
-            }, ChatBubbles.TintedId);
+                ("Solid", BubbleStyle.Solid),
+                ("Tinted", BubbleStyle.Tinted),
+                ("Glass", BubbleStyle.Glass),
+                ("Card", BubbleStyle.Card),
+            };
+            for (var i = 0; i < choices.Length; i++)
+            {
+                var (label, value) = choices[i];
+                var btn = new ToggleButton
+                {
+                    Content = label,
+                    IsChecked = currentStyle == value,
+                    Padding = new Thickness(10, 4, 10, 4),
+                    MinWidth = 0,
+                    CornerRadius = new CornerRadius(i == 0 ? 4 : 0, i == choices.Length - 1 ? 4 : 0, i == choices.Length - 1 ? 4 : 0, i == 0 ? 4 : 0),
+                };
+                AutomationProperties.SetName(btn, label);
+                AutomationProperties.SetAutomationId(btn, $"theme.bubbleStyle.{value.Raw()}");
+                btn.Click += (_, _) =>
+                {
+                    if (value != ThemeService.State.BubbleStyle) ThemeService.SetBubbleStyle(value);
+                    else btn.IsChecked = true;
+                };
+                strip.Children.Add(btn);
+            }
+            styleRow = Kit.Row(null, "Bubble Style", "Solid, tinted, frosted Liquid Glass, or card bubbles", strip, ChatBubbles.TintedId);
         }
 
         // [plain-replies] Reply Bubbles toggle (ThemeSettingsView.swift `replyBubblesRow`).
@@ -679,7 +703,7 @@ internal static class SettingsPanes
         foreach (var t in replyBubblesRow.Children.OfType<ToggleSwitch>())
             AutomationProperties.SetAutomationId(t, ChatBubbles.ReplyBubblesId);
 
-        var root = Kit.Page(Kit.Section(null, footer, BubbleCornersRow(state), tinted, replyBubblesRow));
+        var root = Kit.Page(Kit.Section(null, footer, BubbleCornersRow(state), styleRow, replyBubblesRow));
         AutomationProperties.SetAutomationId(root, ChatBubbles.PageId);
         return root;
     }
