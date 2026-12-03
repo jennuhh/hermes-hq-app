@@ -72,6 +72,7 @@ final class ScreenViewerController: UIViewController {
     /// [mac] `isIdleTimerDisabled` does nothing on a Mac (round 2 #47): this keeps its display awake instead.
     private var awake: NSObjectProtocol?
     #endif
+    private var windowVisibilityTokens: [NSObjectProtocol] = []
     /// The content ends at the bar while it shows, else at the bottom of the screen.
     private var aboveBar: NSLayoutConstraint?
     private var toBottom: NSLayoutConstraint?
@@ -125,6 +126,13 @@ final class ScreenViewerController: UIViewController {
         debugTimer?.invalidate()
         pathMonitor?.cancel()
         observers.forEach(NotificationCenter.default.removeObserver)
+        windowVisibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        #if targetEnvironment(macCatalyst)
+        if let token = awake {
+            ProcessInfo.processInfo.endActivity(token)
+            awake = nil
+        }
+        #endif
     }
 
     /// Whether this phone is in control right now (other streams ask before interrupting).
@@ -211,8 +219,20 @@ final class ScreenViewerController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         appeared = true
+        windowVisibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        windowVisibilityTokens = AppVisibility.observeWindow(view.window) { [weak self] in
+            self?.onViewChanged(immediately: true)
+        }
         onViewChanged(immediately: true)
         takeKeys()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        appeared = false
+        windowVisibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        windowVisibilityTokens = []
+        onViewChanged(immediately: true)
     }
 
     override func viewDidLayoutSubviews() {
@@ -324,7 +344,9 @@ final class ScreenViewerController: UIViewController {
 
     // MARK: On view (§5.11)
 
-    private var onView: Bool { appeared && appActive && !sheetUp && !gone }
+    private var onView: Bool {
+        appeared && appActive && !sheetUp && !gone && AppVisibility.isWindowVisible(viewIfLoaded?.window)
+    }
 
     private func appChanged(active: Bool, background: Bool) {
         appActive = active
@@ -508,9 +530,11 @@ final class ScreenViewerController: UIViewController {
         let wanted = onView && !page.card.windows
         if wanted, refreshTimer == nil {
             let every: TimeInterval = ScreenPower.slow ? 10 : 5
-            refreshTimer = Timer.scheduledTimer(withTimeInterval: every, repeats: true) { [weak self] _ in
+            let timer = Timer.scheduledTimer(withTimeInterval: every, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.session.refresh() }
             }
+            timer.tolerance = min(1.0, every * 0.2)
+            refreshTimer = timer
         } else if !wanted {
             refreshTimer?.invalidate()
             refreshTimer = nil
@@ -823,6 +847,8 @@ final class ScreenViewerController: UIViewController {
         debugTimer?.invalidate()
         pathMonitor?.cancel()
         pathMonitor = nil
+        windowVisibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        windowVisibilityTokens = []
         fallback?.setVisible(false)
         keepAwake(false)
         if Self.current === self { Self.current = nil }

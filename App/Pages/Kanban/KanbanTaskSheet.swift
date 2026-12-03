@@ -77,6 +77,9 @@ final class KanbanTaskModel {
     }
 
     isolated deinit {
+        pollTask?.cancel()
+        logTask?.cancel()
+        liveThrottle.cancel()
         if let id = liveObserverId { store.removeLiveObserver(id) }
     }
 
@@ -149,14 +152,17 @@ final class KanbanTaskModel {
         if feed == .log { await readLog() }
     }
 
-    /// The log is read every 3 s while its tab shows and the task runs, 15 s while it shows otherwise, else with the task.
+    /// The log is read every 3 s while its tab shows and the task runs, 15 s while it shows otherwise; skipped when
+    /// another tab is active (read on demand when switching to `.log`).
     func restartLog() {
         logTask?.cancel()
+        logTask = nil
+        guard feed == .log else { return }
         logTask = Task { [weak self] in
             while !Task.isCancelled {
-                guard let self else { return }
+                guard let self, self.feed == .log else { return }
                 await self.readLog()
-                let gap: Duration = self.feed != .log ? .seconds(30) : self.running ? .seconds(3) : .seconds(15)
+                let gap: Duration = self.running ? .seconds(3) : .seconds(30)
                 await PowerPolls.wait(gap, floor: .zero)                  // [offline] §6.9
             }
         }

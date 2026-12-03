@@ -207,7 +207,13 @@ final class AddToGroupController: UIHostingController<HQScaledRoot<AddToGroupVie
         model.version += 1
         refreshOnline()
         timer?.invalidate()
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refreshOnline() } }
+        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, AppVisibility.shared.isVisible else { return }
+                self.refreshOnline()
+            }
+        }
+        timer.tolerance = 0.5
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }

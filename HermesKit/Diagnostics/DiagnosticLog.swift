@@ -14,6 +14,7 @@ import CryptoKit
 import Foundation
 import MetricKit
 import os
+import UIKit
 
 nonisolated final class DiagnosticLog: @unchecked Sendable {
     static let shared = DiagnosticLog()
@@ -26,6 +27,10 @@ nonisolated final class DiagnosticLog: @unchecked Sendable {
     private let oslog = Logger(subsystem: "ai.hermes.hqnative", category: "app")
     private var handle: FileHandle?
     private let formatter: DateFormatter
+    /// [battery] Coalesce frequent log lines in memory before writing to disk so SSD writes don't keep storage awake.
+    private var pendingBuffer = Data()
+    private var flushTimer: DispatchSourceTimer?
+    private static let flushThresholdBytes = 16 << 10
     static let maxBytes = 4 << 20          // app.log rolls to app.1.log past 4 MB
 
     private init() {
@@ -36,6 +41,13 @@ nonisolated final class DiagnosticLog: @unchecked Sendable {
         formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS ZZZZZ"
+        let center = NotificationCenter.default
+        for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
+                     UIApplication.willTerminateNotification, AppVisibility.didChange] {
+            center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                self?.queue.async { self?.flushBuffer() }
+            }
+        }
     }
 
     var logURL: URL { directory.appendingPathComponent("app.log") }
@@ -51,7 +63,8 @@ nonisolated final class DiagnosticLog: @unchecked Sendable {
             // [13-11] The system log gets the same redacted line as the file (it went there raw, marked public, so
             // Console or a sysdiagnose showed hostnames and chat ids).
             oslog.log("[\(category, privacy: .public)] \(message, privacy: .public)")
-            write("\(formatter.string(from: now)) [\(category)] (\(thread)) \(message)\n")
+            let urgent = category == "error" || category == "crash" || category == "launch"
+            write("\(formatter.string(from: now)) [\(category)] (\(thread)) \(message)\n", immediate: urgent)
             LogUploader.shared.noteLine(category: category, message: message, at: now)   // home to the owner's computer
         }
     }
@@ -60,8 +73,11 @@ nonisolated final class DiagnosticLog: @unchecked Sendable {
     /// [13-20] On the queue itself there is nothing to wait for: waiting would hang the crash handler for good instead of
     /// writing its record.
     func flush() {
-        guard DispatchQueue.getSpecific(key: Self.onQueue) != true else { return }
-        queue.sync {}
+        guard DispatchQueue.getSpecific(key: Self.onQueue) != true else {
+            flushBuffer()
+            return
+        }
+        queue.sync { flushBuffer() }
     }
 
     #if DEBUG
@@ -69,7 +85,26 @@ nonisolated final class DiagnosticLog: @unchecked Sendable {
     func onLogQueue<T>(_ body: () -> T) -> T { queue.sync(execute: body) }
     #endif
 
-    private func write(_ line: String) {
+    private func write(_ line: String, immediate: Bool = false) {
+        guard let data = line.data(using: .utf8) else { return }
+        pendingBuffer.append(data)
+        if immediate || pendingBuffer.count >= Self.flushThresholdBytes {
+            flushBuffer()
+        } else if flushTimer == nil {
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + 5, leeway: .seconds(1))
+            timer.setEventHandler { [weak self] in self?.flushBuffer() }
+            flushTimer = timer
+            timer.resume()
+        }
+    }
+
+    private func flushBuffer() {
+        flushTimer?.cancel()
+        flushTimer = nil
+        guard !pendingBuffer.isEmpty else { return }
+        let data = pendingBuffer
+        pendingBuffer.removeAll(keepingCapacity: data.count <= 32 << 10)
         if handle == nil {
             if !FileManager.default.fileExists(atPath: logURL.path) {
                 FileManager.default.createFile(atPath: logURL.path, contents: nil)
@@ -77,7 +112,7 @@ nonisolated final class DiagnosticLog: @unchecked Sendable {
             handle = try? FileHandle(forWritingTo: logURL)
             _ = try? handle?.seekToEnd()
         }
-        guard let handle, let data = line.data(using: .utf8) else { return }
+        guard let handle else { return }
         try? handle.write(contentsOf: data)
         if let size = try? handle.offset(), size > UInt64(Self.maxBytes) { roll() }
     }
@@ -115,11 +150,17 @@ nonisolated final class DiagnosticLog: @unchecked Sendable {
         return url
     }
 
-    static func fileStamp(_ date: Date) -> String {
+    private static let stampLock = NSLock()
+    private static let stampFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyyMMdd-HHmmss"
-        return f.string(from: date)
+        return f
+    }()
+
+    static func fileStamp(_ date: Date) -> String {
+        stampLock.lock(); defer { stampLock.unlock() }
+        return stampFormatter.string(from: date)
     }
 
     static func modified(_ url: URL) -> Date {
@@ -228,6 +269,9 @@ nonisolated enum AppLog {
         UserDefaults.standard.set(on, forKey: detailedKey)
         detailed = on
         note("settings", "detailed logging \(on ? "on" : "off")")
+        #if targetEnvironment(macCatalyst)
+        Task { @MainActor in SystemLog.syncVisibility() }
+        #endif
     }
 
     /// A short stable tag for an id (chat, session, message, job): `#` + 6 hex of its SHA-256, never the id itself.

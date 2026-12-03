@@ -225,7 +225,7 @@ final class MemoLiveWave: UIView {
             lastFrame = CACurrentMediaTime()
             lastPush = lastFrame
             let link = CADisplayLink(target: WeakLinkTarget(self), selector: #selector(WeakLinkTarget.tick))   // motion-ok: the voice's own level, checked against Reduce Motion in `moving`
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 30)
             link.add(to: .main, forMode: .common)
             self.link = link
         } else if !moving, let link {

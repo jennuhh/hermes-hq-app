@@ -68,9 +68,15 @@ final class HelperStatusSheetViewController: UIViewController {
         super.viewDidAppear(animated)
         isVisible = true
         onVisibilityChange?()
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.body.tick(now: Date().timeIntervalSince1970) }
+        timer?.invalidate()
+        let t = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, AppVisibility.shared.isVisible else { return }
+                self.body.tick(now: Date().timeIntervalSince1970)
+            }
         }
+        t.tolerance = 0.25
+        timer = t
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -79,6 +85,10 @@ final class HelperStatusSheetViewController: UIViewController {
         timer?.invalidate()
         timer = nil
         onVisibilityChange?()
+    }
+
+    isolated deinit {
+        timer?.invalidate()
     }
 
     func update(title: String, reports opened: UpdatesOpened) {

@@ -76,14 +76,24 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
                                        services: model.services as? AppModel)
     }
 
-    deinit {
+    isolated deinit {
         loadTask?.cancel()
         watchdog?.cancel()
+        web?.stopLoading()
+        web?.pauseAllMediaPlayback()
+        web?.configuration.userContentController.removeAllScriptMessageHandlers()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        web?.setAllMediaPlaybackSuspended(false)
         installBarItemTips()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        web?.pauseAllMediaPlayback()
+        web?.setAllMediaPlaybackSuspended(true)
     }
 
     override func viewDidLayoutSubviews() {

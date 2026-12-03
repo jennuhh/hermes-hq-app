@@ -65,6 +65,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     private var pinsViewObserver: NSObjectProtocol?
     private var tileObserver: NSObjectProtocol?
     private var tileChangedObserver: NSObjectProtocol?
+    private var tileUpdatesObserver: NSObjectProtocol?
     private var tileWatch: Task<Void, Never>?
     /// [tiles] While a bot makes a tile, its row's step words are read again each second.
     private var makingTimer: Timer?
@@ -297,7 +298,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             }
         }
         // [tiles] Paused, resumed, run now or a new schedule from a tile's menu: its mark follows at once.
-        NotificationCenter.default.addObserver(forName: TileUpdates.changed, object: nil, queue: .main) { [weak self] _ in
+        tileUpdatesObserver = NotificationCenter.default.addObserver(forName: TileUpdates.changed, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.pinnedOnly, self.viewIfLoaded?.window != nil else { return }
                 self.watchTiles(true)
@@ -346,7 +347,9 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         if let pinsViewObserver { NotificationCenter.default.removeObserver(pinsViewObserver) }
         if let tileObserver { NotificationCenter.default.removeObserver(tileObserver) }
         if let tileChangedObserver { NotificationCenter.default.removeObserver(tileChangedObserver) }
+        if let tileUpdatesObserver { NotificationCenter.default.removeObserver(tileUpdatesObserver) }
         if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
+        makingTimer?.invalidate()
         prewarmTask?.cancel()
         tileWatch?.cancel()
         if let hiddenObserver { NotificationCenter.default.removeObserver(hiddenObserver) }
@@ -426,9 +429,9 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             return
         }
         guard makingTimer == nil else { return }
-        makingTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        let t = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, let dataSource = self.dataSource else { return }
+                guard let self, AppVisibility.shared.isVisible, let dataSource = self.dataSource else { return }
                 var snapshot = dataSource.snapshot()
                 let rows = snapshot.itemIdentifiers.filter { if case .making = $0 { true } else { false } }
                 guard !rows.isEmpty else { return }
@@ -436,6 +439,8 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
                 dataSource.apply(snapshot, animatingDifferences: false)
             }
         }
+        t.tolerance = 0.25
+        makingTimer = t
     }
 
     // MARK: Edit Tiles
@@ -2895,10 +2900,11 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         tileWatch?.cancel()
         tileWatch = nil
         guard on, pinnedOnly else { return }
+        guard pins.pins.contains(where: \.isPage) else { return }
         tileWatch = Task { [weak self] in
             while !Task.isCancelled {
                 guard let gap = await self?.readTileJobs() else { return }
-                try? await Task.sleep(for: gap)
+                await PowerPolls.wait(gap, floor: .zero)
             }
         }
     }

@@ -725,8 +725,13 @@ final class SettingsRootController: UIHostingController<HQScaledRoot<SettingsRoo
         if let store = model.configStore { Task { await store.load() } }
         // The connection and roster have single owners (the lists); a settled second is plenty for this page.
         timer?.invalidate()
-        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.model.refresh() } }
-        timer.tolerance = 0.5
+        let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, AppVisibility.shared.isVisible else { return }
+                self.model.refresh()
+            }
+        }
+        timer.tolerance = 0.75
         RunLoop.main.add(timer, forMode: .default)
         self.timer = timer
     }

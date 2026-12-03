@@ -207,10 +207,14 @@ import UIKit
         }
         load(refresh: false)
         // A gone driver ends its timer (the closure is the timer's only link to it).
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] timer in
+        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] timer in
             guard let self else { timer.invalidate(); return }
-            MainActor.assumeIsolated { self.connectionChanged() }
+            MainActor.assumeIsolated {
+                guard AppVisibility.shared.isVisible else { return }
+                self.connectionChanged()
+            }
         }
+        timer.tolerance = 0.4
         RunLoop.main.add(timer, forMode: .common)
         offlineWatch = timer
     }

@@ -657,7 +657,8 @@ final class LiveChatSession: ChatSessionModel {
     isolated deinit {
         AppLog.trace("chat", "chat released \(logIds): rows=\(messages.count), queued=\(queuedMessages.count), busy=\(turn.busy)")
         for task in [openTask, eventTask, connectionTask, interruptTask, watchdogTask, refreshTask, changedPassTask, turnEndTask,
-                     reconnectTask, olderTask, queueDrainTask, firstPageTask] { task?.cancel() }
+                     reconnectTask, olderTask, queueDrainTask, firstPageTask, shortTitleTask, automaticTitleSave, typedSteerChain,
+                     statusRecheck, foreignReadTask, externalWorkTask, steerLookTask, foreignPromptTask, preOpenSends] { task?.cancel() }
         ticker?.invalidate()
         stopTerminalWaiters.forEach { $0.resume() }
         releaseStashedQueue()

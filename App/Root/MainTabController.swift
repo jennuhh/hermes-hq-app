@@ -980,7 +980,10 @@ final class TabIconView: UIImageView {
             view.colourRing()
         }
         NotificationCenter.default.addObserver(self, selector: #selector(turn), name: UIApplication.willEnterForegroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(turn), name: AppVisibility.didChange, object: nil)
     }
+
+    isolated deinit { NotificationCenter.default.removeObserver(self) }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
@@ -1033,14 +1036,19 @@ final class TabIconView: UIImageView {
     }
 
     @objc private func turn() {
-        guard let ring, window != nil, !HQMotion.reduced, ring.animation(forKey: Self.turnKey) == nil else { return }
+        guard let ring else { return }
+        guard window != nil, !HQMotion.reduced, AppVisibility.shared.isVisible else {
+            ring.removeAnimation(forKey: Self.turnKey)
+            return
+        }
+        guard ring.animation(forKey: Self.turnKey) == nil else { return }
         let turn = CABasicAnimation(keyPath: "transform.rotation.z")
         turn.fromValue = 0
         turn.toValue = 2 * CGFloat.pi
         turn.duration = 1
         turn.repeatCount = .infinity
         turn.isRemovedOnCompletion = false
-        turn.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        turn.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 30)
         ring.add(turn, forKey: Self.turnKey)
     }
 }

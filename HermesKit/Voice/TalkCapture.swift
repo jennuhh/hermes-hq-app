@@ -406,6 +406,8 @@ nonisolated final class TalkCaptureCore: @unchecked Sendable {
 
     func cancelTake() {
         core.cancelTake()
+        watchdog?.invalidate()
+        watchdog = nil
         takeCancelled()
     }
 
@@ -432,12 +434,18 @@ nonisolated final class TalkCaptureCore: @unchecked Sendable {
     private func startWatchdog() {
         guard watchdog == nil else { return }
         let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.checkStall() } }
+        timer.tolerance = 0.05
         RunLoop.main.add(timer, forMode: .common)
         watchdog = timer
     }
 
     private func checkStall() {
-        guard core.isTakeOpen else { stalledSince = nil; return }
+        guard core.isTakeOpen else {
+            stalledSince = nil
+            watchdog?.invalidate()
+            watchdog = nil
+            return
+        }
         let fed = core.samplesFed
         if fed != lastFed {
             lastFed = fed
@@ -489,8 +497,10 @@ nonisolated final class TalkCaptureCore: @unchecked Sendable {
         do {
             try await AudioWork.run { try box.start(core: core) }
         } catch let error as TalkCaptureError {
+            AudioSessionCoordinator.shared.releaseAbandoned(audioOwner, grant: grant)
             throw error
         } catch {
+            AudioSessionCoordinator.shared.releaseAbandoned(audioOwner, grant: grant)
             throw TalkCaptureError.failed(Self.describe(error))
         }
         guard !isShutDown else {

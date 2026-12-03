@@ -196,6 +196,7 @@ final class FrameMeter {
     private var nextId = 0
     private var lastTimestamp: CFTimeInterval?
     private var lastInterval: CFTimeInterval = 0
+    private var lastFootprintObserve: CFTimeInterval = 0
     private(set) var book = FrameBook()
     /// The scroll views under the finger, innermost first, until one starts dragging.
     private var touchedScrollViews: [WeakScrollView] = []
@@ -218,6 +219,13 @@ final class FrameMeter {
         center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { shared.leave() }
         }
+        #if targetEnvironment(macCatalyst)
+        center.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if !AppVisibility.shared.isVisible { shared.leave() }
+            }
+        }
+        #endif
     }
 
     // MARK: Moments
@@ -225,7 +233,7 @@ final class FrameMeter {
     /// Starts measuring; `keepGoing` is asked every frame (false ends the moment), `atMost` caps it.
     @discardableResult
     func begin(_ kind: Kind, atMost: TimeInterval = 5, keepGoing: (() -> Bool)? = nil) -> Int? {
-        guard LogUploader.isEnabled, UIApplication.shared.applicationState != .background else { return nil }
+        guard LogUploader.isEnabled, UIApplication.shared.applicationState != .background, AppVisibility.shared.isVisible else { return nil }
         nextId += 1
         active.append(Active(id: nextId, kind: kind, screen: DiagnosticsTimeline.shared.screenName, began: CACurrentMediaTime(),
                              atMost: atMost, keepGoing: keepGoing))
@@ -324,9 +332,7 @@ final class FrameMeter {
     private func startLink() {
         if link == nil {
             let link = CADisplayLink(target: FrameMeterTarget(self), selector: #selector(FrameMeterTarget.tick(_:)))
-            // ProMotion: the link asks for the screen's top rate, as scrolling and UIKit's animations already run.
-            let top = Float(UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.maximumFramesPerSecond }.max() ?? 60)
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, top), maximum: top, preferred: top)
+            // [battery] Observe the display's natural refresh cadence without forcing ProMotion to 120 Hz.
             link.add(to: .main, forMode: .common)
             self.link = link
         }
@@ -334,6 +340,12 @@ final class FrameMeter {
             link?.isPaused = false
             lastTimestamp = nil
         }
+    }
+
+    private func tearDownLink() {
+        link?.invalidate()
+        link = nil
+        lastTimestamp = nil
     }
 
     fileprivate func tick(_ link: CADisplayLink) {
@@ -352,22 +364,25 @@ final class FrameMeter {
             return over
         }
         if active.isEmpty {
-            link.isPaused = true
-            lastTimestamp = nil
+            tearDownLink()
         }
         guard !done.isEmpty else { return }
         let date = Date()
         for moment in done {
             for out in book.add(kind: moment.kind.rawValue, screen: moment.screen, tally: moment.tally, now: date) { record(out) }
         }
-        if let last = done.last { MemoryFootprint.observe(screen: last.screen, now: date) }   // [diagnostics] where a peak was
+        // [battery] Sample footprint off the main thread and at most once per minute instead of every scroll end.
+        if let last = done.last, now - lastFootprintObserve >= 60 {
+            lastFootprintObserve = now
+            let screen = last.screen
+            DispatchQueue.global(qos: .utility).async { MemoryFootprint.observe(screen: screen, now: date) }
+        }
     }
 
     /// The app leaves the screen: what was being measured ends, every bucket is sent.
     func leave() {
         active.removeAll()
-        link?.isPaused = true
-        lastTimestamp = nil
+        tearDownLink()
         for out in book.flush(now: Date(), all: true) { record(out) }
     }
 }

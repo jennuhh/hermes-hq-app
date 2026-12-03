@@ -12,9 +12,15 @@ import OSLog
 
 nonisolated final class SystemLog: @unchecked Sendable {
     static let shared = SystemLog()
-    static let interval: TimeInterval = 300
+    /// [battery] Poll at most every 30 min while frontmost (was 5 min 24/7 on Mac — live profiling caught a single
+    /// unbounded `OSLogStore` scan burning 15.4 s CPU / 177k context switches against `logd`).
+    static let interval: TimeInterval = 1800
     static let perRead = 40
     static let maxMessage = 360
+    /// Hard upper bounds on each `OSLogStore` scan so `logd` XPC can never spike CPU or battery.
+    static let maxScanEntries = 400
+    static let maxLookbackSeconds: TimeInterval = 300
+    static let maxReadDuration: Duration = .milliseconds(200)
 
     private let queue = DispatchQueue(label: "hq.system-log", qos: .background)
     private var timer: DispatchSourceTimer?
@@ -22,41 +28,79 @@ nonisolated final class SystemLog: @unchecked Sendable {
     private var since: Date = StartupTimings.shared.processStart
     private var reading = false
 
-    /// The window is on screen: read after launch settles and then every `interval`.
+    @MainActor private static var visibilityObserver: NSObjectProtocol?
+
+    /// [battery] Observe `AppVisibility.didChange` on Mac so `SystemLog` runs only while the app is frontmost AND
+    /// detailed logging + log uploading are enabled — never when unfocused, occluded, hidden, or asleep.
+    @MainActor static func install() {
+        #if targetEnvironment(macCatalyst)
+        guard visibilityObserver == nil else { return }
+        visibilityObserver = NotificationCenter.default.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { syncVisibility() }
+        }
+        syncVisibility()
+        #endif
+    }
+
+    @MainActor static func syncVisibility() {
+        #if targetEnvironment(macCatalyst)
+        if AppVisibility.shared.isFrontmost && AppLog.detailed && LogUploader.isEnabled {
+            shared.start()
+        } else {
+            shared.stop(readNow: false)
+        }
+        #endif
+    }
+
+    /// The window is frontmost: read after launch settles and then every `interval`.
     func start() {
         queue.async { [self] in
-            guard timer == nil, LogUploader.isEnabled else { return }
+            guard timer == nil, LogUploader.isEnabled, AppLog.detailed else { return }
             let timer = DispatchSource.makeTimerSource(queue: queue)
-            timer.schedule(deadline: .now() + 45, repeating: Self.interval, leeway: .seconds(30))
+            timer.schedule(deadline: .now() + 120, repeating: Self.interval, leeway: .seconds(120))
             timer.setEventHandler { [weak self] in self?.read() }
             self.timer = timer
             timer.resume()
         }
     }
 
-    /// The app leaves the screen: one last read, then nothing until it is back.
-    func stop() {
+    /// The app leaves focus or screen: cancel timer cleanly without forcing a heavy `logd` XPC read on switch-away.
+    func stop(readNow: Bool = false) {
         queue.async { [self] in
             timer?.cancel()
             timer = nil
-            read()
+            if readNow { read() }
         }
     }
 
     private func read() {
-        guard LogUploader.isEnabled, !reading else { return }
+        guard LogUploader.isEnabled, AppLog.detailed, !reading else { return }
         reading = true
         defer { reading = false }
         let began = ContinuousClock.now
         let until = Date()
+        // Never walk further back than `maxLookbackSeconds` after long idle/sleep periods.
+        let windowStart = max(since, until.addingTimeInterval(-Self.maxLookbackSeconds))
         do {
             let store = try OSLogStore(scope: .currentProcessIdentifier)
             let predicate = NSPredicate(format: "(messageType == error OR messageType == fault) AND NOT (subsystem BEGINSWITH %@)", "ai.hermes.hqnative")
-            let entries = try store.getEntries(at: store.position(date: since), matching: predicate)
-            let logs = entries.lazy.compactMap { $0 as? OSLogEntryLog }.filter { $0.date >= self.since && $0.date < until }
-            let lines = Self.lines(logs.map { Entry(subsystem: $0.subsystem, category: $0.category, fault: $0.level == .fault, message: $0.composedMessage) })
+            let entries = try store.getEntries(at: store.position(date: windowStart), matching: predicate)
+            var collected: [Entry] = []
+            var scanned = 0
+            for raw in entries {
+                scanned += 1
+                if let log = raw as? OSLogEntryLog, log.date >= windowStart, log.date < until {
+                    collected.append(Entry(subsystem: log.subsystem, category: log.category, fault: log.level == .fault, message: log.composedMessage))
+                }
+                if scanned >= Self.maxScanEntries { break }
+                if (scanned & 31) == 0, began.duration(to: .now) >= Self.maxReadDuration { break }
+            }
+            let lines = Self.lines(collected)
             for line in lines { AppLog.note("system", line) }
-            AppLog.trace("system", "read the system log: \(lines.count) line(s) in \(AppLog.ms(since: began)) ms")
+            // [battery] Skip empty-read trace lines so an idle app never self-feeds the periodic log uploader.
+            if !lines.isEmpty {
+                AppLog.trace("system", "read the system log: \(lines.count) line(s) in \(AppLog.ms(since: began)) ms")
+            }
         } catch {
             AppLog.swallowed("system", "reading the system log", error)
         }

@@ -482,6 +482,7 @@ final class KanbanStore {
             let api = self.api
             let fresh = try await QueryRetry.read(delay: timing.retryDelay) { try await api.board(slug) }
             guard generation == boardGeneration, slug == self.slug else { return nil }
+            let changed = board != fresh || boardError != nil || loadingBoard
             board = fresh
             boardReadOKAt = Date()
             boardError = nil
@@ -499,8 +500,10 @@ final class KanbanStore {
                 }
             }
             eventThrottle.noteRan()
-            if let url = boardURL(slug) { PagesCache.write(PagesCached(at: Date().timeIntervalSince1970 * 1000, value: fresh), to: url) }
-            onChange?()
+            if changed {
+                if let url = boardURL(slug) { PagesCache.write(PagesCached(at: Date().timeIntervalSince1970 * 1000, value: fresh), to: url) }
+                onChange?()
+            }
             if let cur = eventCursor, let latest = fresh.latestEventId, latest < cur {
                 eventThrottle.mark()
             } else {
@@ -524,12 +527,13 @@ final class KanbanStore {
         defer { boardsInFlight = false }
         do {
             let fresh = try await api.boards()
+            let changed = boards != fresh
             boards = fresh
             boardsReadAt = Date()
-            if let url = boardsURL { PagesCache.write(PagesCached(at: Date().timeIntervalSince1970 * 1000, value: fresh), to: url) }
+            if changed, let url = boardsURL { PagesCache.write(PagesCached(at: Date().timeIntervalSince1970 * 1000, value: fresh), to: url) }
             // A picked board that no longer exists falls back to the current one.
             if !slug.isEmpty, !fresh.boards.contains(where: { $0.slug == slug }) { select(board: "") }
-            onChange?()
+            if changed { onChange?() }
         } catch {}
     }
 

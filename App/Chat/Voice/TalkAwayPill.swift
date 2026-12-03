@@ -180,6 +180,17 @@ nonisolated enum TalkPillContent: Equatable, Sendable {
         observers.append(center.addObserver(forName: TalkController.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         })
+        observers.append(center.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.shown != nil else { return }
+                if AppVisibility.shared.isVisible {
+                    self.startWatching()
+                } else {
+                    self.watch?.invalidate()
+                    self.watch = nil
+                }
+            }
+        })
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -290,11 +301,13 @@ nonisolated enum TalkPillContent: Equatable, Sendable {
 
     // MARK: Place
 
-    /// The screen in front may change under the pill without telling it (a push, a tab switch): it looks four times a
-    /// second while it shows, and a chat tells it at once through `anchorChanged()`.
+    /// The screen in front may change under the pill without telling it (a push, a tab switch): it checks once a
+    /// second while visible (paused while occluded), and a chat tells it at once through `anchorChanged()`.
     private func startWatching() {
         watch?.invalidate()
-        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+        watch = nil
+        guard shown != nil, AppVisibility.shared.isVisible else { return }
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.shown != nil else { return }
                 let edge = self.anchor()
@@ -302,6 +315,7 @@ nonisolated enum TalkPillContent: Equatable, Sendable {
                 self.superview?.bringSubviewToFront(self)
             }
         }
+        timer.tolerance = 0.25
         RunLoop.main.add(timer, forMode: .common)
         watch = timer
     }

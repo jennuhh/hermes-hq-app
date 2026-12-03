@@ -134,7 +134,13 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
         if let initialQuery, !initialQuery.isEmpty { MenusSheet.expand(self) }
         shownOffline = context.offline
         offlineWatch?.invalidate()
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.connectionChanged() } }
+        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, AppVisibility.shared.isVisible else { return }
+                self.connectionChanged()
+            }
+        }
+        timer.tolerance = 0.4
         RunLoop.main.add(timer, forMode: .common)
         offlineWatch = timer
     }

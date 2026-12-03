@@ -27,7 +27,7 @@ final class ShareRosterWriter {
     private let worker: Worker
     private let delay: TimeInterval
     private var timer: DispatchWorkItem?
-    private var pending: (bots: [Bot], account: String, gateway: String?)?
+    private var pending: (bots: [Bot], account: String, gateway: String?, stored: StoredAccount?)?
     private let photo: @MainActor (Bot) -> SharePhoto?
 
     /// `current`: the account the Keychain names as signed in right now. `face`: a bot's head as PNG data. `photo`: the
@@ -52,9 +52,10 @@ final class ShareRosterWriter {
 
     /// The Bots list changed for `account` (`GatewayAccount.id`): write the roster once it has been quiet for 0.8 s.
     /// `gateway`: the gateway's name for the sheet's "Send to" header, nil when only one gateway is saved.
-    func schedule(bots: [Bot], account: String, gateway: String? = nil) {
+    /// `stored`: known active `StoredAccount` from `AccountStore`, skipping redundant Keychain IPC when provided.
+    func schedule(bots: [Bot], account: String, gateway: String? = nil, stored: StoredAccount? = nil) {
         guard enabled else { return }
-        pending = (bots, account, gateway)
+        pending = (bots, account, gateway, stored)
         timer?.cancel()
         let item = DispatchWorkItem { [weak self] in self?.fire() }
         timer = item
@@ -65,7 +66,7 @@ final class ShareRosterWriter {
         timer = nil
         guard let job = pending else { return }
         pending = nil
-        worker.write(bots: job.bots, account: job.account, gateway: job.gateway, photos: photos(job.bots), completion: nil)
+        worker.write(bots: job.bots, account: job.account, gateway: job.gateway, stored: job.stored, photos: photos(job.bots), completion: nil)
     }
 
     /// Tests: whatever is scheduled is written now; answers whether a file was written.
@@ -77,7 +78,7 @@ final class ShareRosterWriter {
         pending = nil
         let photos = photos(job.bots)
         return await withCheckedContinuation { continuation in
-            worker.write(bots: job.bots, account: job.account, gateway: job.gateway, photos: photos) { continuation.resume(returning: $0) }
+            worker.write(bots: job.bots, account: job.account, gateway: job.gateway, stored: job.stored, photos: photos) { continuation.resume(returning: $0) }
         }
     }
 
@@ -162,13 +163,13 @@ final class ShareRosterWriter {
             self.store = store; self.current = current; self.face = face; self.limit = limit
         }
 
-        func write(bots: [Bot], account: String, gateway: String? = nil, photos: [String: SharePhoto] = [:],
+        func write(bots: [Bot], account: String, gateway: String? = nil, stored: StoredAccount? = nil, photos: [String: SharePhoto] = [:],
                    completion: (@Sendable (Bool) -> Void)?) {
             guard let store else { completion?(false); return }
             let started = generation.withLock { $0 }
             queue.async { [self] in
                 // The write happens whether or not anyone waits for its answer (`completion?(run(…))` would skip it).
-                let wrote = run(bots: bots, account: account, gateway: gateway, photos: photos, store: store, started: started)
+                let wrote = run(bots: bots, account: account, gateway: gateway, knownStored: stored, photos: photos, store: store, started: started)
                 completion?(wrote)
             }
         }
@@ -180,10 +181,10 @@ final class ShareRosterWriter {
 
         private func live(_ started: Int) -> Bool { generation.withLock { $0 == started } }
 
-        private func run(bots: [Bot], account: String, gateway: String?, photos: [String: SharePhoto], store: ShareStore,
+        private func run(bots: [Bot], account: String, gateway: String?, knownStored: StoredAccount?, photos: [String: SharePhoto], store: ShareStore,
                          started: Int) -> Bool {
-            // The bots are `account`'s; they are written only while the Keychain still names it as signed in.
-            guard live(started), let stored = current(), stored.hasSession, stored.gatewayAccount?.id == account else { return false }
+            // The bots are `account`'s; prefer the known active account when supplied to avoid repeated Keychain IPC.
+            guard live(started), let stored = knownStored ?? current(), stored.hasSession, stored.gatewayAccount?.id == account else { return false }
             let key = stored.key
             var rows = ShareRosterRows.rows(bots)
             var pictures: [String: Data] = [:]
@@ -221,7 +222,7 @@ final class ShareRosterWriter {
                old.url == stored.url, old.username == stored.username, old.gateway == gateway { return false }
             let roster = ShareRoster(account: key, url: stored.url, username: stored.username, limitBytes: limit, bots: listed,
                                      savedAt: Date().timeIntervalSince1970, gateway: gateway)
-            guard live(started), current()?.key == key else { return false }
+            guard live(started), (knownStored != nil || current()?.key == key) else { return false }
             do { try store.save(roster, pictures: pictures) } catch { return false }
             // A sign-out or a switch that began while the file was being written wins.
             if !live(started) { store.clear(); return false }

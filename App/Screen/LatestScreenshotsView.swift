@@ -135,6 +135,7 @@ final class LatestScreenshotsView: UIView, UIScrollViewDelegate {
     isolated deinit {
         loadTask?.cancel()
         ageTimer?.invalidate()
+        feed.stop()
     }
 
     private func padded(_ label: UILabel, top: CGFloat, bottom: CGFloat) -> UIView {
@@ -160,6 +161,7 @@ final class LatestScreenshotsView: UIView, UIScrollViewDelegate {
         ageTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.renderCaption() }
         }
+        ageTimer?.tolerance = 1.0
     }
 
     private func renderCaption() {

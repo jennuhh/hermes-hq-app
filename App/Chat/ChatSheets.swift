@@ -494,19 +494,28 @@ private final class ChatInfoList: UITableViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         refresh()
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
+        ticker?.invalidate()
+        // [battery] 1 s tick with tolerance (was 0.5 s untoleranced) and skips work while occluded/away.
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, AppVisibility.shared.isVisible else { return }
+                self.refresh()
+            }
+        }
+        timer.tolerance = 0.25
         RunLoop.main.add(timer, forMode: .common)
         ticker = timer
         if commandsTask == nil, let live = source.live, live.offersRunningCommands {
             commandsTask = Task { [weak self] in
                 while !Task.isCancelled {
                     guard let list = await live.runningCommands() else {
-                        try? await Task.sleep(for: .seconds(3))
+                        await PowerPolls.wait(.seconds(5), floor: .zero)
                         continue
                     }
                     self?.show(commands: list)
                     if !live.offersRunningCommands { return }
-                    try? await Task.sleep(for: .seconds(3))
+                    let active = live.isRunning || !list.isEmpty
+                    await PowerPolls.wait(active ? .seconds(3) : .seconds(15), floor: .zero)
                 }
             }
         }
@@ -518,6 +527,11 @@ private final class ChatInfoList: UITableViewController {
         ticker = nil
         commandsTask?.cancel()
         commandsTask = nil
+    }
+
+    isolated deinit {
+        ticker?.invalidate()
+        commandsTask?.cancel()
     }
 
     private func show(commands next: [BackgroundProcess]) {

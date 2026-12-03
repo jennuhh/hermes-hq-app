@@ -922,6 +922,11 @@ final class BotStore {
         guard socketOpenedAt == nil, phase != .none, client.isGatewayDown else { return false }
         lastAttemptEnded = .now
         failureWords = Self.waitingMessage
+        // [battery] Avoid replacing an identical `.failed(waitingMessage)` with a fresh `at: Date()` timestamp — doing
+        // so tripped `loadState != state` and fired `onChange -> botsChanged()` on every poll while disconnected.
+        if case .failed(let existing) = loadState, existing.message == Self.waitingMessage, !existing.busy {
+            return true
+        }
         setLoadState(.failed(RosterFailure(message: Self.waitingMessage, busy: false, at: Date())))
         return true
     }
@@ -1198,11 +1203,12 @@ final class BotStore {
     private func schedulePoll() {
         pollTask?.cancel()
         pollTask = nil
-        guard started, !stopped, appActive, fullTask == nil, loadTask == nil else { return }
+        // [battery] Don't spin poll timers while the gateway is known down (`gateway.ready` wakes `refreshSoon()`).
+        guard started, !stopped, appActive, fullTask == nil, loadTask == nil, !client.isGatewayDown else { return }
         let since = lastAttemptEnded.map { ContinuousClock.now - $0 } ?? .zero
         let wait = max(.zero, pollInterval() - since)
         pollTask = Task { [weak self] in
-            try? await Task.sleep(for: wait)
+            try? await Task.sleep(for: wait, tolerance: PowerPolls.tolerance(for: wait))
             guard !Task.isCancelled, let self, self.appActive, !self.stopped else { return }
             self.pollTask = nil
             self.fullReadTask()

@@ -130,11 +130,31 @@ nonisolated struct VoiceRouteRead: Sendable, Equatable {
         observers.append(center.addObserver(forName: UIScene.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.endTest(note: "the app left the screen") }
         })
+        observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        })
+        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        })
+        observers.append(center.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncTicker() }
+        })
         events = VoiceEvents.newestFirst
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
+        syncTicker()
+        refresh()
+    }
+
+    private func syncTicker() {
+        guard shown, AppVisibility.shared.isVisible else {
+            ticker?.invalidate()
+            ticker = nil
+            return
+        }
+        guard ticker == nil else { return }
+        let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
+        timer.tolerance = 0.5
         RunLoop.main.add(timer, forMode: .common)
         ticker = timer
-        refresh()
     }
 
     /// Leaving the page ends a test in progress and throws the take away.

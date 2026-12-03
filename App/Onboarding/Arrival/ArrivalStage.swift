@@ -157,6 +157,10 @@ private let easeInOut = ArrivalWorld.Ease.inOut
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(wentAway), name: UIApplication.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(cameBack), name: UIApplication.willEnterForegroundNotification, object: nil)
+        #if targetEnvironment(macCatalyst)
+        active = AppVisibility.shared.isVisible
+        center.addObserver(self, selector: #selector(visibilityChanged), name: AppVisibility.didChange, object: nil)
+        #endif
         ArrivalSound.prepare()
     }
 
@@ -240,6 +244,11 @@ private let easeInOut = ArrivalWorld.Ease.inOut
 
     @objc private func wentAway() { active = false; pauseLink() }
     @objc private func cameBack() { active = true; startIfDue() }
+    #if targetEnvironment(macCatalyst)
+    @objc private func visibilityChanged() {
+        if AppVisibility.shared.isVisible { cameBack() } else { wentAway() }
+    }
+    #endif
 
     private var running: Bool { link != nil }
 
@@ -263,6 +272,7 @@ private let easeInOut = ArrivalWorld.Ease.inOut
     func stop() {
         pauseLink()
         cancelWork()
+        ArrivalSound.release()
     }
 
     private func cancelWork() {

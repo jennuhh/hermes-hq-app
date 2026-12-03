@@ -32,6 +32,20 @@ nonisolated struct ScreenStuckRule: Sendable, Equatable {
         return now - lastByte >= limit ? .stuck : nil
     }
 
+    /// Time until the earliest possible stuck/noPicture transition, or `nil` while idle between updates.
+    func nextDeadline(now: TimeInterval) -> TimeInterval? {
+        var soonest: TimeInterval?
+        if let decodingSince {
+            soonest = max(0, limit - (now - decodingSince))
+        }
+        if waiting {
+            let threshold = awaitingFirst ? max(limit, firstLimit) : limit
+            let remaining = max(0, threshold - (now - lastByte))
+            soonest = soonest.map { min($0, remaining) } ?? remaining
+        }
+        return soonest
+    }
+
     func isStuck(now: TimeInterval) -> Bool { verdict(now: now) != nil }
 }
 
@@ -144,11 +158,11 @@ nonisolated final class ScreenStream: Sendable {
         let watchdog = Task.detached(priority: .utility) { [weak self] in
             var sincePing = ContinuousClock.now
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(250))
-                guard let self, !Task.isCancelled else { return }
+                guard let self else { return }
                 let state = self.shared.value
                 if state.ended || state.stopped { return }
-                if let verdict = state.rule.verdict(now: self.now()) {
+                let nowTime = self.now()
+                if let verdict = state.rule.verdict(now: nowTime) {
                     AppLog.note("screen", verdict == .noPicture ? "no first picture" : "stream stuck")
                     self.finish(verdict == .noPicture ? .noPicture : .stuck)
                     return
@@ -163,6 +177,17 @@ nonisolated final class ScreenStream: Sendable {
                         return
                     }
                 }
+                // Sleep to the nearest deadline (stuck rule, next ping, or a bounded recheck cap) instead of 4 Hz polling.
+                let idleCap = max(0.05, min(state.rule.limit * 0.5, 4.0))
+                let ruleWait = state.rule.nextDeadline(now: nowTime) ?? idleCap
+                var waitSeconds = max(0.05, min(ruleWait, idleCap))
+                if state.live {
+                    let pingRemaining = (sincePing + self.pingEvery) - ContinuousClock.now
+                    let pingSec = Double(pingRemaining.components.seconds) + Double(pingRemaining.components.attoseconds) / 1e18
+                    waitSeconds = min(waitSeconds, max(0.05, pingSec))
+                }
+                let wait = Duration.seconds(waitSeconds)
+                try? await Task.sleep(for: wait, tolerance: PowerPolls.tolerance(for: wait))
             }
         }
         tasks.set([sender, receiver, watchdog])

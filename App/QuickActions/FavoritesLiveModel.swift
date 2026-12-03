@@ -823,10 +823,6 @@ final class FavoritesLiveModel {
                 if kinds.contains(.gatewayStatus) || kinds.contains(.activeRuns) {
                     await self.loadSubagents(force: false)
                 }
-                if kinds.contains(.botCard) || kinds.contains(.groupChat) || kinds.contains(.chatSession)
-                    || kinds.contains(.needsYou) || kinds.contains(.approvals) || kinds.contains(.activeRuns) || kinds.contains(.livePeek) {
-                    self.bump()
-                }
             }
         }
     }
@@ -843,9 +839,10 @@ final class FavoritesLiveModel {
         defer { statusLoading = false }
         let api = CommandCenterAPI(client: context.client)
         if let report = try? await api.status() {
+            let changed = report != gatewayStatus
             gatewayStatus = report
             lastStatusAt = Date()
-            bump()
+            if changed { bump() }
         }
     }
 
@@ -900,9 +897,10 @@ final class FavoritesLiveModel {
                 }
             }
         }
+        let changed = activeSubagents != total || activeSubagentItems != rows
         activeSubagents = total
         activeSubagentItems = rows
         lastSpawnAt = Date()
-        bump()
+        if changed { bump() }
     }
 }

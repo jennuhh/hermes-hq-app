@@ -181,15 +181,19 @@ final class ChatPlaceholderView: UIView {
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ChatPlaceholderView, _) in view.arrangeCapsules() }
         arrangeCapsules()
         // [settings] Saving power stops the skeleton's shimmer; it starts again when saving ends (3x-settings §3).
-        powerWatch = NotificationCenter.default.addObserver(forName: PowerState.changed, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if HQMotion.decorativeStill { self.shimmer.removeAllAnimations() } else if self.mode == .loading, self.window != nil { self.startShimmer() }
-            }
+        // [battery] Also pause the shimmer when the Mac window is occluded/hidden/away.
+        for name in [PowerState.changed, AppVisibility.didChange] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncShimmer() }
+            })
         }
     }
 
-    private var powerWatch: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
+
+    isolated deinit {
+        observers.forEach(NotificationCenter.default.removeObserver)
+    }
 
     /// [Mac AAA 2026-11-16] Talk and Bot Info in the Desktop Look on the Mac: the look's 4 pt corners, not iOS's capsule
     /// (the only round buttons left in a flat, square-cornered chat).
@@ -346,8 +350,16 @@ final class ChatPlaceholderView: UIView {
         card.frame = content.insetBy(dx: -20, dy: -20).intersection(bounds.insetBy(dx: 8, dy: 0))
     }
 
+    private func syncShimmer() {
+        if mode == .loading, window != nil, !HQMotion.decorativeStill, AppVisibility.shared.isVisible {
+            startShimmer()
+        } else {
+            shimmer.removeAllAnimations()
+        }
+    }
+
     private func startShimmer() {
-        guard !HQMotion.decorativeStill, shimmer.animation(forKey: "shimmer") == nil else { return }   // [settings] §3
+        guard !HQMotion.decorativeStill, AppVisibility.shared.isVisible, shimmer.animation(forKey: "shimmer") == nil else { return }   // [settings] §3
         let move = CABasicAnimation(keyPath: "transform.translation.x")
         move.fromValue = -bounds.width * 0.66
         move.toValue = bounds.width * 0.66
@@ -359,7 +371,7 @@ final class ChatPlaceholderView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil, mode == .loading { startShimmer() }
+        syncShimmer()
     }
 
     /// [talk] Side by side; one above the other at accessibility text sizes.

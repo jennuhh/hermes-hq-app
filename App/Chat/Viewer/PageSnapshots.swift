@@ -121,6 +121,8 @@ import WebKit
     private var freshReadAt: [String: Int] = [:]
     /// Reusable off-screen WebView workers.
     private var workers: [SnapshotWorker] = []
+    /// [battery] Releases idle off-screen snapshot WebViews 20 s after the queue drains so WebContent processes don't stay alive.
+    private var idleDropTask: Task<Void, Never>?
     private var generations: [MediaContext: Int] = [:]
     private var waiting: [String: [(SnapshotResult) -> Void]] = [:]
     private var waitingMeta: [String: (themeKey: String, cancelOnModeChange: Bool)] = [:]
@@ -148,16 +150,35 @@ import WebKit
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.dropWarmWebs() }
         }
+        #if targetEnvironment(macCatalyst)
+        center.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if AppVisibility.shared.isOccludedOrAway { self?.dropWarmWebs() }
+            }
+        }
+        #endif
         center.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.cancelStaleThemeRequests() }
         }
     }
 
     private func dropWarmWebs() {
+        idleDropTask?.cancel()
+        idleDropTask = nil
         for worker in workers where worker.busy { worker.dropWhenIdle = true }
         let idle = workers.filter { !$0.busy }
         workers.removeAll { !$0.busy }
         for worker in idle { worker.teardown() }
+    }
+
+    private func scheduleIdleDropIfDone() {
+        guard queue.isEmpty, !workers.contains(where: \.busy), !workers.isEmpty else { return }
+        idleDropTask?.cancel()
+        idleDropTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20), tolerance: .seconds(4))
+            guard !Task.isCancelled, let self, self.queue.isEmpty, !self.workers.contains(where: \.busy) else { return }
+            self.dropWarmWebs()
+        }
     }
 
     private func storeCache(_ image: UIImage, forKey key: String, in target: NSCache<NSString, UIImage>) {
@@ -482,6 +503,8 @@ import WebKit
     }
 
     private func drainQueue() {
+        idleDropTask?.cancel()
+        idleDropTask = nil
         while let jobIndex = nextJobIndex(), let worker = worker(for: queue[jobIndex]) {
             let job = queue.remove(at: jobIndex)
             worker.busy = true
@@ -506,6 +529,7 @@ import WebKit
                 self.drainQueue()
             }
         }
+        scheduleIdleDropIfDone()
     }
 
     fileprivate static let readyScript = """
@@ -571,6 +595,8 @@ import WebKit
             readySignal?.resume()
             readySignal = nil
             web.stopLoading()
+            web.pauseAllMediaPlayback()
+            web.loadHTMLString("", baseURL: nil)
             web.removeFromSuperview()
             web.configuration.userContentController.removeAllScriptMessageHandlers()
         }
@@ -591,7 +617,11 @@ import WebKit
                                size: CGSize(width: (shape.size.width / zoom).rounded(), height: (shape.size.height / zoom).rounded()))
             if web.superview !== window { window.addSubview(web) }
             defer {
-                // Keep the warm web view attached only while drawing so an idle window has no off-screen web views.
+                // [battery] Unload the snapshotted document immediately so its JS timers, CSS animations, and media stop
+                // burning CPU in WebContent while the warm worker sits idle in the pool.
+                web.stopLoading()
+                web.pauseAllMediaPlayback()
+                web.loadHTMLString("", baseURL: nil)
                 web.removeFromSuperview()
             }
             drawCount += 1

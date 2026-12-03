@@ -812,6 +812,21 @@ final class PagesTabs {
                 }
             }
         })
+        #if targetEnvironment(macCatalyst)
+        // [battery] Mac Catalyst occlusion / hide / sleep pauses Jobs & Kanban stores (and their live WS) cleanly.
+        observers.append(center.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if AppVisibility.shared.isVisible {
+                    self.jobsStore?.appDidBecomeActive()
+                    self.madeKanban?.appDidBecomeActive()
+                } else {
+                    self.jobsStore?.appDidEnterBackground()
+                    self.madeKanban?.appDidEnterBackground()
+                }
+            }
+        })
+        #endif
     }
 
     private func signedOut() {

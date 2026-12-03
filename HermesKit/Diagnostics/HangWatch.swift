@@ -47,6 +47,12 @@ nonisolated final class HangWatch: Sendable {
 
     private struct State {
         var timer: DispatchSourceTimer?
+        /// [battery] True while the timer is actively scheduled at 10 Hz; false when disarmed while the main RunLoop
+        /// is idle in `.beforeWaiting` (0 idle wakeups/hr instead of 72,000/hr).
+        var timerArmed = false
+        /// True while the main RunLoop is executing work (between `.afterWaiting`/`.beforeTimers`/`.beforeSources` and
+        /// `.beforeWaiting`). When false and `askedAt == nil`, main cannot hang so the timer disarms itself.
+        var mainBusy = true
         var askedAt: Date?
         var reported = false
         var stalls = 0
@@ -75,34 +81,64 @@ nonisolated final class HangWatch: Sendable {
     var stalls: Int { state.withLock { $0.stalls } }
     var hangs: Int { state.withLock { $0.hangs } }
     var isRunning: Bool { state.withLock { $0.timer != nil } }
+    var isTimerArmed: Bool { state.withLock { $0.timerArmed } }
     /// Questions dropped because the timer itself came late (tests).
     var throttled: Int { state.withLock { $0.throttled } }
 
-    /// [mac] The window is fully covered or on another Space: the system throttles a hidden app's timers and main
-    /// queue, so its late answers are no stalls (the Mac's idle 1.3 and 1.6 s "nothing traced" on Bots).
-    @MainActor private static var hidden = false
+    @MainActor private static var visibilityObserver: NSObjectProtocol?
+    @MainActor private static var runLoopObservers: [CFRunLoopObserver] = []
 
-    /// Starts with the app on screen and stops when it leaves (a suspended app answers late by design).
+    /// Starts when frontmost and stops when unfocused, occluded, hidden, or away. A pair of main-RunLoop observers
+    /// disarms the 10 Hz timer completely while the main thread is asleep in kernel wait (0 idle wakeups/hr).
     @MainActor static func install() {
         MainStack.install()
-        let center = NotificationCenter.default
-        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { if !hidden { shared.start() } }
-        }
-        center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in shared.stop() }
-        #if targetEnvironment(macCatalyst)
-        // AppKit's own notification (NSApplicationDidChangeOcclusionStateNotification); its object is NSApp, whose
-        // occlusionState has the visible bit (NSApplicationOcclusionStateVisible = 1 << 1).
-        center.addObserver(forName: Notification.Name("NSApplicationDidChangeOcclusionStateNotification"), object: nil, queue: .main) { note in
-            let state = (note.object as? NSObject)?.value(forKey: "occlusionState") as? UInt ?? 2
-            MainActor.assumeIsolated {
-                if hidden != (state & 2 == 0) { AppLog.trace("mac", state & 2 == 0 ? "window hidden (covered, minimized or on another Space)" : "window visible") }
-                hidden = state & 2 == 0
-                if hidden { shared.stop() } else if UIApplication.shared.applicationState == .active { shared.start() }
+        installRunLoopObservers()
+        if visibilityObserver == nil {
+            visibilityObserver = NotificationCenter.default.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { syncVisibility() }
             }
         }
-        #endif
-        if UIApplication.shared.applicationState == .active { shared.start() }
+        syncVisibility()
+    }
+
+    @MainActor private static func syncVisibility() {
+        if AppVisibility.shared.isFrontmost { shared.start() } else { shared.stop() }
+    }
+
+    @MainActor private static func installRunLoopObservers() {
+        guard runLoopObservers.isEmpty else { return }
+        let runLoop = CFRunLoopGetMain()
+        // Order 0 (earliest): main woke up or is about to dispatch timers/sources.
+        let wakeActivities: CFRunLoopActivity = [.afterWaiting, .beforeTimers, .beforeSources]
+        if let wake = CFRunLoopObserverCreateWithHandler(nil, wakeActivities.rawValue, true, 0, { _, _ in
+            HangWatch.shared.noteMainActive()
+        }) {
+            CFRunLoopAddObserver(runLoop, wake, .commonModes)
+            runLoopObservers.append(wake)
+        }
+        // Order CFIndex.max (after CA::Transaction commit, right before mach_msg2_trap): main is going to sleep.
+        if let sleep = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, CFIndex.max, { _, _ in
+            HangWatch.shared.noteMainIdle()
+        }) {
+            CFRunLoopAddObserver(runLoop, sleep, .commonModes)
+            runLoopObservers.append(sleep)
+        }
+    }
+
+    /// Main RunLoop woke up: arm the timer if running and currently disarmed.
+    func noteMainActive() {
+        state.withLock { s in
+            s.mainBusy = true
+            guard let timer = s.timer, !s.timerArmed else { return }
+            s.timerArmed = true
+            s.lastTick = nil
+            timer.schedule(deadline: .now() + HangJudge.interval, repeating: HangJudge.interval, leeway: .milliseconds(20))
+        }
+    }
+
+    /// Main RunLoop is entering kernel sleep (after CA commit).
+    func noteMainIdle() {
+        state.withLock { s in s.mainBusy = false }
     }
 
     func start() {
@@ -111,8 +147,10 @@ nonisolated final class HangWatch: Sendable {
             guard s.timer == nil else { return }
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now() + HangJudge.interval, repeating: HangJudge.interval, leeway: .milliseconds(20))
-            timer.setEventHandler { [weak self] in self?.tick() }
+            timer.setEventHandler { [weak self] in self?.timerTick() }
             s.timer = timer
+            s.timerArmed = true
+            s.mainBusy = true
             s.askedAt = nil
             s.reported = false
             s.lastTick = nil
@@ -125,10 +163,28 @@ nonisolated final class HangWatch: Sendable {
         state.withLock { s in
             s.timer?.cancel()
             s.timer = nil
+            s.timerArmed = false
             s.askedAt = nil
             s.reported = false
             s.lastTick = nil
         }
+    }
+
+    private func timerTick() {
+        let shouldTick = state.withLock { s -> Bool in
+            if s.askedAt == nil && !s.mainBusy {
+                // Main thread is asleep in kernel wait with no unanswered ping: disarm until the next RunLoop wakeup.
+                if s.timerArmed {
+                    s.timer?.schedule(deadline: .distantFuture)
+                    s.timerArmed = false
+                    s.lastTick = nil
+                }
+                return false
+            }
+            return true
+        }
+        guard shouldTick else { return }
+        tick()
     }
 
     /// The timer is behind when its last turn was longer ago than a stall: every turn is 0.1 s apart while the

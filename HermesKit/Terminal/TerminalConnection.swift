@@ -46,6 +46,7 @@ import Foundation
     private var waiting = Data()
     private var heard = ContinuousClock.now
     private var dialNow = false
+    private var pauseSleep: Task<Void, Never>?
     private var closed = false
 
     static let maxWaiting = 64 * 1024
@@ -71,6 +72,8 @@ import Foundation
     /// The page left: the socket closes, the shell stays on the computer.
     func stop() {
         closed = true
+        pauseSleep?.cancel()
+        pauseSleep = nil
         runner?.cancel()
         runner = nil
         socket?.close()
@@ -108,6 +111,7 @@ import Foundation
         switch phase {
         case .live, .reconnecting, .connecting:
             dialNow = true
+            pauseSleep?.cancel()
             socket?.close()
         case .ended, .stopped:
             break
@@ -181,12 +185,19 @@ import Foundation
         return "\(how) → \(what)"
     }
 
-    /// Waits `delay`, cut short by `cameBack`.
+    /// Waits `delay`, cut short by `cameBack` with a single cancellable sleep (no 250 ms polling).
     private func pause(_ delay: Duration) async {
-        let until = ContinuousClock.now + delay
-        while ContinuousClock.now < until, !dialNow, !Task.isCancelled {
-            try? await Task.sleep(for: min(.milliseconds(250), until - ContinuousClock.now))
+        guard !dialNow, !Task.isCancelled else { dialNow = false; return }
+        let sleep = Task<Void, Never> {
+            _ = try? await Task.sleep(for: delay, tolerance: PowerPolls.tolerance(for: delay))
         }
+        pauseSleep = sleep
+        await withTaskCancellationHandler {
+            await sleep.value
+        } onCancel: {
+            sleep.cancel()
+        }
+        if pauseSleep == sleep { pauseSleep = nil }
         dialNow = false
     }
 
@@ -224,13 +235,14 @@ import Foundation
 
     private func watch(_ socket: any TerminalSocketing) async {
         while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(5))
-            guard !Task.isCancelled else { return }
-            if ContinuousClock.now - heard > Self.quietLimit {
+            let remaining = (heard + Self.quietLimit) - ContinuousClock.now
+            if remaining <= .zero {
                 AppLog.trace("terminal", "no word from the computer in \(Self.quietLimit); dialling again")
                 socket.close()
                 return
             }
+            let wait = max(remaining, .milliseconds(50))
+            try? await Task.sleep(for: wait, tolerance: PowerPolls.tolerance(for: wait))
         }
     }
 }

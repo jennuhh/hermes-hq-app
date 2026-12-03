@@ -26,6 +26,9 @@ nonisolated final class KeptErrors: @unchecked Sendable {
     /// Made once per process: what tells this run's errors from an earlier run's.
     let run: String
     private let queue = DispatchQueue(label: "ai.hermes.hqnative.kepterrors", qos: .utility)
+    private var cached: Kept?
+    private var dirty = false
+    private var flushItem: DispatchWorkItem?
 
     init(file: URL = KeptErrors.defaultFile, build: String = StabilityCounts.build, run: String = UUID().uuidString) {
         self.file = file
@@ -52,9 +55,37 @@ nonisolated final class KeptErrors: @unchecked Sendable {
         return Kept(build: build, entries: Array(kept.entries.suffix(Self.limit)))
     }
 
-    /// One more error from this run; a disk that refuses only loses the copy.
+    /// One more error from this run; batched in memory and flushed after 2 s (or immediately on `settle()`).
     func keep(message: String, at date: Date = Date(), route: String? = nil) {
-        queue.async { [self] in keepNow(message: message, at: date, route: route) }
+        queue.async { [self] in
+            var kept = cached ?? read()
+            let screen = route.map { Self.cut(DiagnosticRedactor.redact(String($0.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")), 120) }
+            kept.entries.append(Entry(message: Self.cut(DiagnosticRedactor.redact(message), 1000), at: date,
+                                      route: screen?.isEmpty == false ? screen : nil, run: run))
+            kept.entries = Array(kept.entries.suffix(Self.limit))
+            cached = kept
+            dirty = true
+            scheduleFlush()
+        }
+    }
+
+    private func scheduleFlush() {
+        guard flushItem == nil else { return }
+        let item = DispatchWorkItem { [weak self] in
+            self?.flushNow()
+        }
+        flushItem = item
+        queue.asyncAfter(deadline: .now() + 2, execute: item)
+    }
+
+    private func flushNow() {
+        flushItem?.cancel()
+        flushItem = nil
+        guard dirty, let kept = cached else { return }
+        dirty = false
+        guard let data = try? Self.coders().0.encode(kept) else { return }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: file, options: .atomic)
     }
 
     func keepNow(message: String, at date: Date = Date(), route: String? = nil) {
@@ -63,6 +94,8 @@ nonisolated final class KeptErrors: @unchecked Sendable {
         kept.entries.append(Entry(message: Self.cut(DiagnosticRedactor.redact(message), 1000), at: date,
                                   route: screen?.isEmpty == false ? screen : nil, run: run))
         kept.entries = Array(kept.entries.suffix(Self.limit))
+        cached = kept
+        dirty = false
         guard let data = try? Self.coders().0.encode(kept) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: file, options: .atomic)
@@ -71,14 +104,15 @@ nonisolated final class KeptErrors: @unchecked Sendable {
     /// The errors earlier runs of this build kept, oldest first, each with " · on <screen>" when it had one.
     func earlier() -> [(message: String, at: Date?)] {
         queue.sync {
-            read().entries.filter { $0.run != run }.map { entry in
+            flushNow()
+            return read().entries.filter { $0.run != run }.map { entry in
                 (entry.route.map { "\(entry.message) · on \($0)" } ?? entry.message, Optional(entry.at))
             }
         }
     }
 
     /// Waits for writes already asked for (tests).
-    func settle() { queue.sync {} }
+    func settle() { queue.sync { flushNow() } }
 
     private static func cut(_ text: String, _ limit: Int) -> String {
         text.utf16.count > limit ? String(decoding: Array(text.utf16.prefix(limit)), as: UTF16.self) : text

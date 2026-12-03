@@ -150,15 +150,47 @@ final class CloudDesktopWebController: UIViewController, WKNavigationDelegate, W
         title = agentName.isEmpty ? CloudDesktopWeb.title : agentName
     }
 
-    isolated deinit { cancelPendingAnswers() }
+    private var visibilityTokens: [NSObjectProtocol] = []
+
+    isolated deinit {
+        cancelPendingAnswers()
+        visibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        if let web {
+            web.stopLoading()
+            web.pauseAllMediaPlayback()
+            web.setAllMediaPlaybackSuspended(true)
+            web.loadHTMLString("", baseURL: nil)
+        }
+    }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        visibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        visibilityTokens = AppVisibility.observeWindow(view.window) { [weak self] in
+            self?.syncMediaSuspension()
+        }
+        syncMediaSuspension()
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        visibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        visibilityTokens = []
+        web?.pauseAllMediaPlayback()
+        web?.setAllMediaPlaybackSuspended(true)
         if isBeingDismissed || isMovingFromParent || navigationController?.isBeingDismissed == true {
             cancelPendingAnswers()
+            web?.stopLoading()
         }
+    }
+
+    private func syncMediaSuspension() {
+        guard let web else { return }
+        let visible = viewIfLoaded?.window != nil && AppVisibility.isWindowVisible(view.window)
+        web.setAllMediaPlaybackSuspended(!visible)
+        if !visible { web.pauseAllMediaPlayback() }
     }
 
     private func cancelPendingAnswers() {

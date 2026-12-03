@@ -27,17 +27,22 @@ final class GlyphTicker {
         let center = NotificationCenter.default
         #if targetEnvironment(macCatalyst)
         // [mac] Mac polish #84: beside another app the window stays in view when it is not frontmost, and a reply's
-        // spinner stood still while its timer counted. They pause only when the app is hidden or its window minimized.
-        let (resumes, pauses) = (UIApplication.willEnterForegroundNotification, UIApplication.didEnterBackgroundNotification)
+        // spinner stood still while its timer counted. Pause whenever the app is hidden, occluded, minimized, or away.
+        appActive = AppVisibility.shared.isVisible
+        observers.append(center.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.appActive = AppVisibility.shared.isVisible
+                self?.update()
+            }
+        })
         #else
-        let (resumes, pauses) = (UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification)
-        #endif
-        observers.append(center.addObserver(forName: resumes, object: nil, queue: .main) { [weak self] _ in
+        observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.appActive = true; self?.update() }
         })
-        observers.append(center.addObserver(forName: pauses, object: nil, queue: .main) { [weak self] _ in
+        observers.append(center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.appActive = false; self?.update() }
         })
+        #endif
         observers.append(center.addObserver(forName: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -70,6 +75,7 @@ final class GlyphTicker {
                 let t = Timer(timeInterval: style == .braille ? 0.08 : 0.1, repeats: true) { [weak self] _ in
                     MainActor.assumeIsolated { self?.fire(style) }
                 }
+                t.tolerance = 0.015
                 RunLoop.main.add(t, forMode: .common)
                 timers[style] = t
             } else if !wanted, let t = timers[style] {
@@ -117,9 +123,9 @@ final class GlyphSpinner: UILabel {
         didSet { if isHidden != oldValue { GlyphTicker.shared.setNeedsUpdate() } }
     }
 
-    /// In a window, and neither it nor any view above it hidden or fully transparent.
+    /// In a visible window, and neither it nor any view above it hidden or fully transparent.
     var isShowing: Bool {
-        guard window != nil else { return false }
+        guard let window, AppVisibility.isWindowVisible(window) else { return false }
         var view: UIView? = self
         while let v = view {
             if v.isHidden || v.alpha < 0.01 { return false }
@@ -162,25 +168,45 @@ final class ActivityClock {
 
     private var handlers: [ObjectIdentifier: Entry] = [:]
     private var timer: Timer?
+    private var visibilityObserver: NSObjectProtocol?
 
-    init() {}
+    init() {
+        visibilityObserver = NotificationCenter.default.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncTimer(catchUp: true) }
+        }
+    }
+
+    isolated deinit {
+        if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver) }
+        timer?.invalidate()
+    }
 
     var isRunning: Bool { timer != nil }
     var subscriberCount: Int { handlers.count }
 
     func subscribe(_ owner: AnyObject, _ run: @escaping () -> Void) {
         handlers[ObjectIdentifier(owner)] = Entry(owner: owner, run: run)
-        if timer == nil {
-            let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.fire() } }
-            t.tolerance = 0.1
-            RunLoop.main.add(t, forMode: .common)
-            timer = t
-        }
+        syncTimer(catchUp: false)
     }
 
     func unsubscribe(_ owner: AnyObject) {
         handlers[ObjectIdentifier(owner)] = nil
         if handlers.isEmpty { timer?.invalidate(); timer = nil }
+    }
+
+    private func syncTimer(catchUp: Bool) {
+        let shouldRun = !handlers.isEmpty && AppVisibility.shared.isVisible
+        if shouldRun {
+            guard timer == nil else { return }
+            let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.fire() } }
+            t.tolerance = 0.2
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
+            if catchUp { fire() }
+        } else {
+            timer?.invalidate()
+            timer = nil
+        }
     }
 
     func fireForTesting() { fire() }

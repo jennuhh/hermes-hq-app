@@ -20,6 +20,8 @@ nonisolated final class MediaStore: @unchecked Sendable {
     let root: URL
     private let lock = NSLock()
     private var trimScheduled = false
+    /// [battery] Paths whose mtime was already bumped this hour, avoiding a metadata write on every cached read.
+    private var touchedAt: [String: TimeInterval] = [:]
 
     init(accountId: String, base: URL? = nil) {
         let caches = base ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
@@ -150,11 +152,22 @@ nonisolated final class MediaStore: @unchecked Sendable {
     // MARK: Housekeeping
 
     func purge() {
+        lock.lock(); touchedAt.removeAll(); lock.unlock()
         try? FileManager.default.removeItem(at: root)
     }
 
     private func touch(_ url: URL) {
-        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+        let now = Date().timeIntervalSinceReferenceDate
+        let path = url.path
+        lock.lock()
+        if let last = touchedAt[path], now - last < 3600 {
+            lock.unlock()
+            return
+        }
+        if touchedAt.count > 2048 { touchedAt.removeAll(keepingCapacity: true) }
+        touchedAt[path] = now
+        lock.unlock()
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: path)
     }
 
     /// Something was written under the root by another writer (the inline store): trim soon.
@@ -237,6 +250,8 @@ nonisolated final class InlineMediaStore: @unchecked Sendable {
     let root: URL
     /// The account's media store (its LRU trim covers this folder).
     private let media: MediaStore?
+    private let touchLock = NSLock()
+    private var touchedAt: [String: TimeInterval] = [:]
 
     init(base: URL? = nil) {
         let caches = base ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
@@ -251,10 +266,21 @@ nonisolated final class InlineMediaStore: @unchecked Sendable {
         root = store.root.appending(path: "inline", directoryHint: .isDirectory)
     }
 
-    /// The decoded part behind `key` when it is on the phone (its date touched for the LRU).
+    /// The decoded part behind `key` when it is on the phone (its date touched at most hourly for the LRU).
     func cachedURL(forKey key: String) -> URL? {
         guard let url = url(forKey: key), FileManager.default.fileExists(atPath: url.path) else { return nil }
-        if media != nil { try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path) }
+        if media != nil {
+            let now = Date().timeIntervalSinceReferenceDate
+            let path = url.path
+            touchLock.lock()
+            let shouldTouch = touchedAt[path].map { now - $0 >= 3600 } ?? true
+            if shouldTouch {
+                if touchedAt.count > 2048 { touchedAt.removeAll(keepingCapacity: true) }
+                touchedAt[path] = now
+            }
+            touchLock.unlock()
+            if shouldTouch { try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: path) }
+        }
         return url
     }
 

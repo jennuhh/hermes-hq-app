@@ -17,11 +17,11 @@ import CoreGraphics
     /// Something changed (a chat came or went, the app came to the front or left it): say so now.
     func poke() {
         watchFront()
-        if timer == nil {
+        if timer == nil, Self.inFront, !AppVisibility.shared.isUserAway {
             let timer = Timer(timeInterval: ViewingRules.beat, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.tick() }
             }
-            timer.tolerance = 3
+            timer.tolerance = 5
             RunLoop.main.add(timer, forMode: .common)
             self.timer = timer
         }
@@ -55,16 +55,14 @@ import CoreGraphics
         for observer in frontObservers { NotificationCenter.default.removeObserver(observer) }
     }
 
-    /// [mac] Another app coming to the front, or this one coming back, is not a scene change there.
+    /// [mac] Another app coming to the front, or screen lock/sleep/occlusion, is not a scene change there.
     private func watchFront() {
         #if targetEnvironment(macCatalyst)
         guard !watching else { return }
         watching = true
-        for name in ["NSApplicationDidResignActiveNotification", "NSApplicationDidBecomeActiveNotification"] {
-            frontObservers.append(NotificationCenter.default.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.poke() }
-            })
-        }
+        frontObservers.append(NotificationCenter.default.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.poke() }
+        })
         #endif
     }
 
@@ -84,9 +82,8 @@ import CoreGraphics
                                        mac: DeviceWord.isMac, idle: idle)
         let step = ViewingRules.step(shown: shown, reported: reported)
         guard step != .nothing else {
-            // Nothing on show and nothing to take back: the timer rests until the next poke. A Mac with the chat in
-            // front and nobody at it keeps looking, so the first key or pointer move counts again.
-            if chat() == nil || !Self.inFront {
+            // Nothing on show and nothing to take back: the timer rests until the next poke.
+            if chat() == nil || !Self.inFront || AppVisibility.shared.isUserAway {
                 timer?.invalidate()
                 timer = nil
             }

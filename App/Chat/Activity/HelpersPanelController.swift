@@ -10,6 +10,8 @@ final class HelpersPanelController: UIViewController {
     private let empty = InspectorEmptyView(symbol: "person.2", title: "No Helpers",
                                            hint: "Helpers a bot starts during a reply are listed here, with their steps.")
     private var timer: Timer?
+    private var visibilityObserver: NSObjectProtocol?
+    private var isAppeared = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -41,23 +43,46 @@ final class HelpersPanelController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        isAppeared = true
         onShown?()
-        // Running helpers' times count up while the tab shows.
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.body.tick(now: Date().timeIntervalSince1970) }
+        if visibilityObserver == nil {
+            visibilityObserver = NotificationCenter.default.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncTimer() }
+            }
         }
+        syncTimer()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        isAppeared = false
+        stopTimer()
+        if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver); self.visibilityObserver = nil }
+        onShown?()
+    }
+
+    private func syncTimer() {
+        let shouldRun = isAppeared && !scroll.isHidden && AppVisibility.shared.isVisible
+        if shouldRun {
+            guard timer == nil else { return }
+            let t = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.body.tick(now: Date().timeIntervalSince1970) }
+            }
+            t.tolerance = 0.25
+            timer = t
+        } else {
+            stopTimer()
+        }
+    }
+
+    private func stopTimer() {
         timer?.invalidate()
         timer = nil
-        onShown?()
     }
 
     isolated deinit {
         timer?.invalidate()
+        if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver) }
     }
 
     /// `fill` updates the body; nil: the chat has no helpers.
@@ -66,6 +91,7 @@ final class HelpersPanelController: UIViewController {
         empty.isHidden = fill != nil
         scroll.isHidden = fill == nil
         fill?()
+        syncTimer()
     }
 }
 

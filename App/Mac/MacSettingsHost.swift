@@ -546,10 +546,12 @@ final class MacSettingsController {
         timer?.invalidate()
         let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.model.refresh()
-                self?.refreshMoreRows()
+                guard let self, AppVisibility.shared.isVisible else { return }
+                self.model.refresh()
+                self.refreshMoreRows()
             }
         }
+        t.tolerance = 1.5
         RunLoop.main.add(t, forMode: .common)
         timer = t
     }

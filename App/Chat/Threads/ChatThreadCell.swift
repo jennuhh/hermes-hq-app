@@ -123,7 +123,7 @@ final class ChatThreadCell: ChatBaseCell {
             cell.configure(inner.row, layout: inner.layout)
         }
         for cell in bubbles[usedBubbles...] { cell.isHidden = true }
-        for cell in waiting[usedWaiting...] { cell.isHidden = true }
+        for cell in waiting[usedWaiting...] { cell.stop(); cell.isHidden = true }
         press.frame = CGRect(x: 0, y: 0, width: width, height: layout.height)
         contentView.bringSubviewToFront(press)
         recolor()

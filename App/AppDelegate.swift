@@ -35,6 +35,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         DeviceWord.name = "Mac"                           // [mac] the iPad idiom, but not an iPad
         GatewayNaming.thisComputer = MacComputerName.current   // [mac-audit] #22: a 127.0.0.1 gateway is this Mac
         #endif
+        AppVisibility.shared.install()                    // [battery] unified Mac occlusion / focus / sleep state
         CrashCapture.install()                         // Documents/Logs: the app log and crash records (DiagnosticLog.swift)
         #if targetEnvironment(macCatalyst)
         // [perf] Defer Sparkle framework dlopen + SPUUpdater setup past the first frame.
@@ -42,10 +43,6 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         MacTrail.install()                                // [mac] sleep and wake in the log
         MacSheetEdges.install()                           // [macpass-popups] every sheet's page 20 px in from its edges
         MacEmptyMeasure.install()                         // [Mac AAA 2026-11-17] every empty state wraps at one measure
-        Task.detached(priority: .utility) {                // [mac] Mac polish #34: the voices read before a reply needs them
-            try? await Task.sleep(for: .seconds(8))
-            _ = await PhoneVoiceList.load()
-        }
         MacSettingsWindow.forgetRestored(application)     // [mac-layout] Settings' own window isn't reopened at launch
         MacFileWindow.forgetRestored(application)         // [mac-files] nor are file windows
         MacTasksWindow.forgetRestored(application)        // [mac-tasks-window] nor is the Tasks window
@@ -59,6 +56,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         MemoryTrim.install()                           // [diagnostics] one path for giving memory back (warning, background)
         HangWatch.install()                            // [diagnostics] the performance log's stall source
         RunawayGuard.install()                         // [diagnostics] Mac: a stuck main thread eating memory stops the app
+        #if targetEnvironment(macCatalyst)
+        SystemLog.install()                            // [battery] only active while frontmost & Detailed Logging is on
+        #endif
         PowerLog.start()                               // [diagnostics] one `power` log event per real change
         FrameMeter.install()                           // [diagnostics] `frames` records: hitches while things move
         DesktopBars.hookBars()                         // 2026-10-30: a count's Back is fitted in the iOS look too
@@ -452,9 +452,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
         defer { MainTrail.end(span) }
         if returned { MainTrail.set("return", "was") }    // HangWatch's context: "return was 8s ago"
         AppLog.note("app", returned ? "active" : "active (not a return)")
-        #if targetEnvironment(macCatalyst)
-        SystemLog.shared.start()                        // [diagnostics] the system's errors for the app, every 5 min
-        #endif
         if returned {
             model?.client?.wakeReads()                  // [offline] §6.1: the next read may probe at once
             launch?.appBecameActive()                   // [offline] §3.7: the offline screen retries at once
@@ -491,9 +488,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
     func sceneDidEnterBackground(_ scene: UIScene) {
         returnGate.enteredBackground()                  // [offline] §6.8
         AppLog.note("app", "background")
-        #if targetEnvironment(macCatalyst)
-        SystemLog.shared.stop()                         // [diagnostics] one last read of the system's errors
-        #endif
         model?.appDidEnterBackground()
         WidgetRefresh.schedule()                        // [tile-widgets] the widgets' next refresh, about 30 min away
         // [restore] The screen on show is what the next cold launch reopens; leaving cleanly clears the marker.

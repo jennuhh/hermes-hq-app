@@ -82,6 +82,12 @@ import UIKit
 
     init(item: AudioPreview.Item) { self.item = item }
 
+    isolated deinit {
+        load?.cancel()
+        ticker?.invalidate()
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+
     private var player: MemoPlayer { .shared }
 
     /// The sheet came up: the file is found and measured; nothing plays until Play is pressed (as on the web).
@@ -91,10 +97,20 @@ import UIKit
         observer = NotificationCenter.default.addObserver(forName: MemoPlayer.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.read() }
         }
-        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.read() } }
-        RunLoop.main.add(timer, forMode: .common)
-        ticker = timer
         measure()
+    }
+
+    private func syncTicker() {
+        if open && (playing || starting) {
+            guard ticker == nil else { return }
+            let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.read() } }
+            timer.tolerance = 0.02
+            RunLoop.main.add(timer, forMode: .common)
+            ticker = timer
+        } else {
+            ticker?.invalidate()
+            ticker = nil
+        }
     }
 
     private func measure() {
@@ -171,13 +187,15 @@ import UIKit
             if phase != .failed { phase = .failed }
             if playing { playing = false }
             if starting { starting = false }
+            syncTicker()
             return
         }
-        guard phase == .ready else { return }
+        guard phase == .ready else { syncTicker(); return }
         guard player.isCurrent(path) else {
             // Nothing of this file is in the player (never played, or another memo took it).
             if playing { playing = false }
             if starting { starting = false }
+            syncTicker()
             return
         }
         let state = player.state(of: path)
@@ -188,6 +206,7 @@ import UIKit
             let time = player.currentTime(path)
             if abs(time - elapsed) > 0.01 { elapsed = time }
         }
+        syncTicker()
     }
 }
 

@@ -206,7 +206,7 @@ final class UsageLimitsPageModel {
     func followConnection() async {
         var offline = context.offline
         while !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(500))
+            await PowerPolls.wait(.seconds(2), floor: .zero)
             guard !Task.isCancelled, context.offline != offline else { continue }
             offline = context.offline
             if offline { applyBalances() } else if balances.contains(where: { $0.balance == .offline }) { await readBalances() }
@@ -225,7 +225,7 @@ final class UsageLimitsPageModel {
                 let nextChange = PromptCacheClock.nextChangeDate(warmUntil: warmUntil, now: currentNow)
                 wait = min(wait, max(0.25, nextChange.timeIntervalSince(currentNow) + 0.05))
             }
-            try? await Task.sleep(for: .seconds(wait))
+            await PowerPolls.wait(.seconds(wait), floor: .zero)
             guard !Task.isCancelled else { return }
             let elapsed = Date().timeIntervalSince(lastReread)
             if elapsed >= Double(Self.rereadMinutes * 60), !context.offline, load != .loading {

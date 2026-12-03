@@ -134,6 +134,7 @@ private struct WorkingBadgeDotsView: UIViewRepresentable {
         private var dot: CGFloat
         private var gap: CGFloat
         private let dotLayers = [CALayer(), CALayer(), CALayer()]
+        private var visibilityObserver: NSObjectProtocol?
 
         init(dot: CGFloat, gap: CGFloat) {
             self.dot = dot
@@ -148,7 +149,14 @@ private struct WorkingBadgeDotsView: UIViewRepresentable {
             registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (v: DotsLayerView, _) in
                 v.applyColor()
             }
+            visibilityObserver = NotificationCenter.default.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncAnimation() }
+            }
             applyColor()
+        }
+
+        isolated deinit {
+            if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver) }
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -186,7 +194,7 @@ private struct WorkingBadgeDotsView: UIViewRepresentable {
         }
 
         private func syncAnimation() {
-            guard window != nil, !HQMotion.reduced else {
+            guard window != nil, !HQMotion.reduced, AppVisibility.shared.isVisible else {
                 for d in dotLayers { d.removeAnimation(forKey: "wave") }
                 return
             }

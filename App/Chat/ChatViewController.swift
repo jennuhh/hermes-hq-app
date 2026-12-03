@@ -833,7 +833,16 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // [desktop-glass-sweep] The chat keeps its soft edges in the Desktop Look too (owner 2026-10-18: the top and
         // bottom of chats see-through "like it used to be", as the look's bar has been since 2026-10-13).
         DesktopEdges.leaveAlone(edgeHost)
-        edgeHost.addSubview(tableView)
+        if DeviceWord.isMac {
+            // [battery] Hardware scissor-clipping container (`clipsToBounds = true`) instead of `edgeHost.layer.mask`,
+            // avoiding a full-window GPU offscreen render pass on every frame.
+            transcriptClipView.clipsToBounds = true
+            transcriptClipView.backgroundColor = .clear
+            edgeHost.addSubview(transcriptClipView)
+            transcriptClipView.addSubview(tableView)
+        } else {
+            edgeHost.addSubview(tableView)
+        }
         view.addSubview(edgeHost)
         if DeviceWord.isMac {
             // [Mac AAA 2026-11-17] The owner: white title, "Working…", face and buttons on a pale bar, with one of his
@@ -1441,11 +1450,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         activity.setSideInset(side)
     }
 
-    private let transcriptClip: CALayer = {
-        let layer = CALayer()
-        layer.backgroundColor = UIColor.black.cgColor
-        return layer
-    }()
+    private let transcriptClipView = UIView()
 
     /// [Mac AAA 2026-11-17] How far the bar's title (the name, and "Working…" under it) reaches below the bar's foot:
     /// at a large UI Scale it outgrew the bar, and the status capsule, placed from the bar's foot, ran through its
@@ -1476,30 +1481,23 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     /// Clip only the scrolling rows. The header, composer and floating controls keep their own backgrounds.
     private func updateMacTranscriptClip() {
+        let bounds = edgeHost.bounds
         let headerBottom = macBarFoot()
         let overlayTop = macTranscriptOverlayBoundary()
-        guard headerBottom != nil || overlayTop != nil else {
-            edgeHost.layer.mask = nil
-            return
-        }
-        let bounds = edgeHost.bounds
-        let top = max(bounds.minY, headerBottom ?? bounds.minY)
-        let bottom = min(bounds.maxY, overlayTop ?? bounds.maxY)
-        let frame = CGRect(x: bounds.minX, y: top, width: bounds.width, height: max(0, bottom - top))
-        let installed = edgeHost.layer.mask === transcriptClip
-        guard !installed || transcriptClip.frame != frame else { return }
-
-        CATransaction.begin()
-        let duration = UIView.inheritedAnimationDuration
-        if installed && duration > 0 {
-            CATransaction.setAnimationDuration(duration)
-            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
+        let frame: CGRect
+        if headerBottom != nil || overlayTop != nil {
+            let top = max(bounds.minY, headerBottom ?? bounds.minY)
+            let bottom = min(bounds.maxY, overlayTop ?? bounds.maxY)
+            frame = CGRect(x: bounds.minX, y: top, width: bounds.width, height: max(0, bottom - top))
         } else {
-            CATransaction.setDisableActions(true)
+            frame = bounds
         }
-        transcriptClip.frame = frame
-        if !installed { edgeHost.layer.mask = transcriptClip }
-        CATransaction.commit()
+        guard transcriptClipView.frame != frame else { return }
+        if UIView.inheritedAnimationDuration > 0 {
+            transcriptClipView.frame = frame
+        } else {
+            UIView.performWithoutAnimation { transcriptClipView.frame = frame }
+        }
     }
 
     /// The clear header includes any session tabs and the title's overhang. Desktop Look draws its own frosted bar.
@@ -1610,7 +1608,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // column down one edge (iOS 27.2 SDK), and its ⋯ sat on the first bubble. The composer, the docks and the
         // column guide keep to the same safe area. Zero on every other iPhone, iPad and Mac.
         let safe = view.safeAreaInsets
-        let target = view.convert(view.bounds.inset(by: UIEdgeInsets(top: 0, left: safe.left, bottom: 0, right: safe.right)), to: edgeHost)
+        let tableHost: UIView = DeviceWord.isMac ? transcriptClipView : edgeHost
+        let target = view.convert(view.bounds.inset(by: UIEdgeInsets(top: 0, left: safe.left, bottom: 0, right: safe.right)), to: tableHost)
         if tableView.bounds.size != target.size {
             tableView.bounds = CGRect(origin: tableView.bounds.origin, size: target.size)
         }
@@ -3235,7 +3234,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// mid-glide carries on from where the text is.
     private func startStreamGlide(carry: CGFloat, growth: CGFloat) {
         let total = carry + growth
-        guard total > 0.5, total <= 280, !HQMotion.reduced else { stopStreamGlide(); return }
+        guard total > 0.5, total <= 280, !HQMotion.reduced, !AppVisibility.shared.isOccludedOrAway else { stopStreamGlide(); return }
         streamTarget = nil
         if growth > 0.5 {
             streamDuration = total <= 44 ? 0.2 : total <= 110 ? 0.32 : 0.42
@@ -3247,7 +3246,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         tableView.contentOffset.y = minOffset + total
         if streamLink == nil {
             let link = CADisplayLink(target: self, selector: #selector(streamStep(_:)))   // motion-ok: the glide is refused under Reduce Motion in the guard above
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            link.preferredFrameRateRange = AppVisibility.shared.isUnfocusedVisible
+                ? CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+                : CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
             link.add(to: .main, forMode: .common)
             streamLink = link
         }
@@ -3260,6 +3261,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     @objc private func streamStep(_ link: CADisplayLink) {
+        if AppVisibility.shared.isOccludedOrAway {
+            tableView.contentOffset.y = streamTarget ?? minOffset
+            stopStreamGlide()
+            return
+        }
         let t = min(1, streamClock.tick() / streamDuration)
         let remaining = streamFrom * (1 - CGFloat(streamCurve.solve(t)))
         tableView.contentOffset.y = (streamTarget ?? minOffset) + remaining
@@ -3274,7 +3280,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// timing for that distance (spec 06 §5.4: growth up to 280 pt glides).
     private func startHoldGlide(from start: CGFloat, to hold: CGFloat) {
         let distance = start - hold
-        guard distance > 0.5, distance <= 280, !HQMotion.reduced else {
+        guard distance > 0.5, distance <= 280, !HQMotion.reduced, !AppVisibility.shared.isOccludedOrAway else {
             stopStreamGlide()
             tableView.contentOffset.y = hold
             return
@@ -3288,7 +3294,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         tableView.contentOffset.y = start
         if streamLink == nil {
             let link = CADisplayLink(target: self, selector: #selector(streamStep(_:)))   // motion-ok: the glide is refused under Reduce Motion in the guard above
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            link.preferredFrameRateRange = AppVisibility.shared.isUnfocusedVisible
+                ? CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+                : CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
             link.add(to: .main, forMode: .common)
             streamLink = link
         }

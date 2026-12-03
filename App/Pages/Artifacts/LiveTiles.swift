@@ -40,6 +40,8 @@ final class LiveTiles: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     private var tiles: [String: Live] = [:]
     private var reading: Set<String> = []
     private var watch: Task<Void, Never>?
+    /// [battery] Releases kept warm live tile WebViews shortly after leaving the Tiles page on Mac.
+    private var idleDropTask: Task<Void, Never>?
     private weak var host: UIViewController?
     private var lifecycleObservers: [NSObjectProtocol] = []
 
@@ -70,9 +72,25 @@ final class LiveTiles: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         lifecycleObservers.append(center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.dropAll() }
         })
+        #if targetEnvironment(macCatalyst)
+        lifecycleObservers.append(center.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if AppVisibility.shared.isOccludedOrAway { self?.dropAll() }
+            }
+        })
+        #endif
     }
 
     isolated deinit {
+        watch?.cancel()
+        idleDropTask?.cancel()
+        for live in tiles.values {
+            live.web.stopLoading()
+            live.web.pauseAllMediaPlayback()
+            live.web.loadHTMLString("", baseURL: nil)
+            live.web.removeFromSuperview()
+            live.web.configuration.userContentController.removeAllScriptMessageHandlers()
+        }
         for observer in lifecycleObservers { NotificationCenter.default.removeObserver(observer) }
     }
 
@@ -211,6 +229,9 @@ final class LiveTiles: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
     private func drop(_ id: String) {
         guard let live = tiles.removeValue(forKey: id) else { return }
+        live.web.stopLoading()
+        live.web.pauseAllMediaPlayback()
+        live.web.loadHTMLString("", baseURL: nil)
         live.web.removeFromSuperview()
         live.web.configuration.userContentController.removeAllScriptMessageHandlers()
         onChange?(id)
@@ -230,23 +251,41 @@ final class LiveTiles: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func watch(_ on: Bool) {
         watch?.cancel()
         watch = nil
+        idleDropTask?.cancel()
+        idleDropTask = nil
         guard on else {
             let ranked = tiles.sorted { $0.value.shownAt > $1.value.shownAt }.map(\.key)
             for id in ranked.dropFirst(Self.warmLimit) { drop(id) }
+            for live in tiles.values {
+                live.web.pauseAllMediaPlayback()
+                live.web.setAllMediaPlaybackSuspended(true)
+            }
+            // [battery] Keep warm views briefly for fast back-and-forth tab switches, then release WebContent processes.
+            if !tiles.isEmpty {
+                idleDropTask = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(15), tolerance: .seconds(3))
+                    guard !Task.isCancelled else { return }
+                    self?.dropAll()
+                }
+            }
             return
         }
+        for live in tiles.values { live.web.setAllMediaPlaybackSuspended(false) }
         watch = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(10))
-                self?.refreshDue()
+                await PowerPolls.wait(.seconds(15), floor: .zero)
+                guard !Task.isCancelled, let self else { return }
+                self.refreshDue()
             }
         }
     }
 
-    /// Releases every live web view (called on app backgrounding or memory warnings).
+    /// Releases every live web view (called on app backgrounding, Mac occlusion, idle timeout, or memory warnings).
     func dropAll() {
         watch?.cancel()
         watch = nil
+        idleDropTask?.cancel()
+        idleDropTask = nil
         for id in Array(tiles.keys) { drop(id) }
     }
 

@@ -14,8 +14,10 @@ import Foundation
     nonisolated static let servePath = "/api/plugins/hermes-hq-push/serve/working"
 
     private let client: any GatewayClient
-    /// How often the routes are read while wanted (tests shorten it).
+    /// How often the routes are read while active work is running (tests shorten it).
     var interval: Duration = .seconds(5)
+    /// [battery] Slower backstop cadence while no chats are working or running background jobs.
+    var idleInterval: Duration = .seconds(30)
     /// A route that answered 404 (an older add-on) or 503 (`serve/working` outside the serving process) is asked again
     /// after this long.
     var missingRecheck: TimeInterval = 600
@@ -36,6 +38,7 @@ import Foundation
     private var rosterMissingSince: Date?
     private var wanted = false
     private var loop: Task<Void, Never>?
+    private var idleTicks = 0
     private var missingSince: [String: Date] = [:]
     /// Ids whose turn this app saw end, with when: a read that went out before then still names them, and is not believed.
     private var endedAt: [String: Date] = [:]
@@ -51,13 +54,33 @@ import Foundation
         wanted = on
         loop?.cancel()
         loop = nil
+        idleTicks = 0
         guard on else { return }
+        startLoop()
+    }
+
+    /// [battery] Wake the loop immediately when `sessions.changed` arrives while idling at `idleInterval`.
+    func poke() {
+        guard wanted else { return }
+        idleTicks = 0
+        loop?.cancel()
+        loop = nil
+        startLoop()
+    }
+
+    private func startLoop() {
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self, self.wanted else { return }
-                await self.readOnce()
+                let idle = self.storedIds.isEmpty && self.backgroundIds.isEmpty
+                // When idle, poll per-bot `subagent.roster` every 3rd cycle (~90 s) instead of every 5 s × N bots.
+                let includeRoster = !idle || (self.idleTicks % 3 == 0)
+                await self.readOnce(includeRoster: includeRoster)
                 guard !Task.isCancelled else { return }
-                try? await Task.sleep(for: self.interval)
+                let nowIdle = self.storedIds.isEmpty && self.backgroundIds.isEmpty
+                self.idleTicks = nowIdle ? self.idleTicks + 1 : 0
+                let baseWait = (nowIdle && self.interval >= .seconds(1)) ? max(self.interval, self.idleInterval) : self.interval
+                await PowerPolls.wait(baseWait, floor: .zero)
             }
         }
     }
@@ -121,10 +144,14 @@ import Foundation
 
     /// One read of both routes. Nil from a route means it wasn't read (missing, or failed): what it said last stays.
     func readOnce() async {
+        await readOnce(includeRoster: true)
+    }
+
+    private func readOnce(includeRoster: Bool) async {
         let started = now()
         async let ledger = read(Self.ledgerPath)
         async let serve = read(Self.servePath)
-        async let roster: Void = readRoster()
+        async let roster: Void = includeRoster ? readRoster() : ()
         let (fromLedger, fromServe, _) = await (ledger, serve, roster)
         guard !Task.isCancelled else { return }
         if fromLedger == nil && fromServe == nil { return }

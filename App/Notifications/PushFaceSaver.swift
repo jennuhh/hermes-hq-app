@@ -83,10 +83,10 @@ import UIKit
         task = nil
     }
 
-    /// What `NotificationHub.saveFace` remembers a saved face by (this run only).
+    /// Deterministic FNV-1a signature for `NotificationHub.saveFace` so saved face hashes persist across launches.
     static func signature(_ key: String) -> Int {
-        var hasher = Hasher()
-        hasher.combine(key)
-        return hasher.finalize()
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in key.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100000001b3 }
+        return Int(bitPattern: UInt(truncatingIfNeeded: hash))
     }
 }

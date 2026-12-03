@@ -143,18 +143,36 @@ import UIKit
 
     func entry(_ session: String) -> Entry? { directory[session] }
 
+    private static let savedFacesKey = "hqn.pushFaces.signatures"
+    private var persistsFaceSignatures = false
+
+    /// [battery] Load persisted face signatures on the shared singleton so unchanged bot faces aren't re-rendered and
+    /// written to Keychain on every launch (fresh test instances stay isolated in memory).
+    private func ensurePersistedFacesLoaded() {
+        guard self === Self.shared, !persistsFaceSignatures else { return }
+        persistsFaceSignatures = true
+        if let saved = UserDefaults.standard.dictionary(forKey: Self.savedFacesKey) as? [String: Int] {
+            for (k, v) in saved where savedFaces[k] == nil { savedFaces[k] = v }
+        }
+    }
+
     /// The bot's round face for pushed alerts, saved where the extension reads it (by account and profile).
     /// `signature` names what the face is drawn from (its head record): an unchanged bot is never drawn or written again.
     func saveFace(profile: String, signature: Int, account: String?, image: () -> UIImage?) {
         guard let account, !profile.isEmpty else { return }
+        ensurePersistedFacesLoaded()
         let key = account + "\n" + profile
         guard savedFaces[key] != signature, let png = Self.roundPNG(image()) else { return }
-        if PushFaces.save(png, account: account, profile: profile) { savedFaces[key] = signature }
+        if PushFaces.save(png, account: account, profile: profile) {
+            savedFaces[key] = signature
+            if persistsFaceSignatures { UserDefaults.standard.set(savedFaces, forKey: Self.savedFacesKey) }
+        }
     }
 
-    /// [photoheads] Whether `saveFace` would draw and write this face (false: this run already saved it as it is).
+    /// [photoheads] Whether `saveFace` would draw and write this face (false: already saved as it is).
     func needsFace(profile: String, signature: Int, account: String) -> Bool {
-        !profile.isEmpty && savedFaces[account + "\n" + profile] != signature
+        ensurePersistedFacesLoaded()
+        return !profile.isEmpty && savedFaces[account + "\n" + profile] != signature
     }
 
     static func roundPNG(_ image: UIImage?) -> Data? {

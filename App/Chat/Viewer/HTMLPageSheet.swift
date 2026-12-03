@@ -308,9 +308,12 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         super.init(nibName: nil, bundle: nil)
     }
 
-    deinit {
+    isolated deinit {
         statusClock?.cancel()
         sourceLoadTask?.cancel()
+        webView?.stopLoading()
+        webView?.pauseAllMediaPlayback()
+        webView?.configuration.userContentController.removeAllScriptMessageHandlers()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -340,18 +343,49 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
     /// on every tile opened (Mac pass 2026-11-14, measured: paint about 1 s after the click). Mac only: the iPhone
     /// opens pages full screen, one at a time.
     private static var spare: WKWebView?
+    private static var spareEvictTask: Task<Void, Never>?
+    private static var spareObserversInstalled = false
+
+    /// [battery] Release the idle prewarmed WebView (on occlusion, memory warning, or after 30 s unused).
+    static func dropSpare() {
+        spareEvictTask?.cancel()
+        spareEvictTask = nil
+        guard let web = spare else { return }
+        spare = nil
+        web.stopLoading()
+        web.pauseAllMediaPlayback()
+        web.configuration.userContentController.removeAllScriptMessageHandlers()
+    }
 
     static func prewarm(traits: UITraitCollection) {
         #if targetEnvironment(macCatalyst)
-        guard spare == nil else { return }
+        guard spare == nil, AppVisibility.shared.isVisible else { return }
+        if !spareObserversInstalled {
+            spareObserversInstalled = true
+            let center = NotificationCenter.default
+            center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { dropSpare() }
+            }
+            center.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { if AppVisibility.shared.isOccludedOrAway { dropSpare() } }
+            }
+        }
         let web = makeWebView(traits: traits)
         web.loadHTMLString("<!doctype html><html></html>", baseURL: nil)
         spare = web
+        spareEvictTask?.cancel()
+        spareEvictTask = Task {
+            try? await Task.sleep(for: .seconds(30), tolerance: .seconds(5))
+            guard !Task.isCancelled else { return }
+            dropSpare()
+        }
         #endif
     }
 
     /// The ready web view (nil when there is none), its sends handed to `handler`.
     private static func takeSpare(traits: UITraitCollection, handler: WKScriptMessageHandler?) -> WKWebView? {
+        spareEvictTask?.cancel()
+        spareEvictTask = nil
         guard let web = spare else { return nil }
         spare = nil
         if traits.userInterfaceStyle != .unspecified { web.overrideUserInterfaceStyle = traits.userInterfaceStyle }
@@ -360,8 +394,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         content.addUserScript(WKUserScript(source: prelude(traits, talks: handler != nil), injectionTime: .atDocumentStart,
                                            forMainFrameOnly: true))
         if let handler { content.add(WeakHandler(handler), name: "hermes") }
-        // The next one, once this sheet has opened.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { prewarm(traits: traits) }
+        // [battery] Don't automatically spawn another idle spare WebContent process on open — Tiles prewarms on demand.
         return web
     }
 
@@ -513,7 +546,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
             statusClock = Task { [weak self] in
                 while !Task.isCancelled {
                     self?.readStatus()
-                    try? await Task.sleep(for: .seconds(60))
+                    await PowerPolls.wait(.seconds(60), floor: .zero)
                 }
             }
         } else {
@@ -887,7 +920,8 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         commentItem?.isEnabled = !on
         sourceView?.isHidden = !on
         webBox.isHidden = on
-        if on { skeleton.vanish(animated: false) }
+        webView?.setAllMediaPlaybackSuspended(on)
+        if on { webView?.pauseAllMediaPlayback(); skeleton.vanish(animated: false) }
         AppLog.trace("chatui", "html page shows its \(on ? "source" : "preview")")
     }
 

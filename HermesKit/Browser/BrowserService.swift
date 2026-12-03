@@ -386,7 +386,7 @@ nonisolated struct ChromeProfiles: Sendable, Equatable {
     private var lastInbound = ContinuousClock.now
     private var attempt = 0
     private var retainedAt: Date?
-    private var foreground = UIApplication.shared.applicationState != .background
+    private var foreground = UIApplication.shared.applicationState != .background && AppVisibility.shared.isVisible
     private var observers: [NSObjectProtocol] = []
     private var isShutDown = false
 
@@ -397,8 +397,14 @@ nonisolated struct ChromeProfiles: Sendable, Equatable {
             MainActor.assumeIsolated { self?.setForeground(false) }
         })
         observers.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.setForeground(true) }
+            MainActor.assumeIsolated { self?.setForeground(AppVisibility.shared.isVisible) }
         })
+        #if targetEnvironment(macCatalyst)
+        // [battery] Close the activity socket and stop reconnect loops when the Mac window is occluded/hidden/away.
+        observers.append(center.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.setForeground(AppVisibility.shared.isVisible) }
+        })
+        #endif
     }
 
     isolated deinit {
@@ -439,6 +445,7 @@ nonisolated struct ChromeProfiles: Sendable, Equatable {
     }
 
     private func setForeground(_ on: Bool) {
+        guard foreground != on else { return }
         foreground = on
         if on { if !listeners.isEmpty { begin() } } else { close() }
     }
@@ -518,32 +525,42 @@ nonisolated struct ChromeProfiles: Sendable, Equatable {
     }
 
     /// A socket that says nothing is half-open: closing it ends the loop, which then reconnects as for any drop.
+    /// [battery] Sleeps directly to the exact `lastInbound + silence` deadline instead of waking every 5 s.
     private func startWatchdog(_ mine: Int) {
         watchdog?.cancel()
         watchdog = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: Self.watchEvery)
-                guard let self, mine == self.generation, !Task.isCancelled, let socket = self.socket else { return }
-                if ContinuousClock.now - self.lastInbound > Self.silence {
+                guard let self, mine == self.generation, let socket = self.socket else { return }
+                let elapsed = ContinuousClock.now - self.lastInbound
+                let remaining = Self.silence - elapsed
+                if remaining <= .zero {
                     AppLog.note("browser", "activity socket silent: redialing")
                     socket.close()
                     return
                 }
+                let wait = max(.milliseconds(20), remaining)
+                let tol = wait >= .seconds(5) ? min(wait / 5, .seconds(5)) : .zero
+                try? await Task.sleep(for: wait, tolerance: tol)
             }
         }
     }
 
     /// The socket dropped: the last list stays while it reconnects (a status blip must not tear down a takeover).
+    /// [battery] Exponential backoff up to 5 min (was capped at 10 s forever, generating 360 failed dials/hr when down).
     private func lost() {
         watchdog?.cancel(); watchdog = nil
         socket?.close(); socket = nil
         work = nil
         if connected { connected = false; publish() }
-        let wait = min(10, pow(2, Double(attempt)))
+        guard foreground, !listeners.isEmpty, !isShutDown else { return }
+        let base = min(300.0, pow(2.0, Double(min(attempt, 9))))
+        let jitter = base >= 8 ? Double.random(in: 0...(base * 0.2)) : 0
+        let wait = base + jitter
         attempt += 1
         let mine = generation
         retry = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(wait))
+            let d = Duration.seconds(wait)
+            try? await Task.sleep(for: d, tolerance: PowerPolls.tolerance(for: d))
             guard !Task.isCancelled, let self, mine == self.generation, !self.listeners.isEmpty, self.foreground else { return }
             self.retry = nil
             self.connect()

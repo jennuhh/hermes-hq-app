@@ -923,7 +923,7 @@ final class ProjectWorkingRingView: UIView {
         layer.addSublayer(arcLayer)
 
         let center = NotificationCenter.default
-        for name in [HQAccessibility.didChange, UIApplication.willEnterForegroundNotification] {
+        for name in [HQAccessibility.didChange, UIApplication.willEnterForegroundNotification, AppVisibility.didChange] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.syncAnimation() }
             })
@@ -986,7 +986,7 @@ final class ProjectWorkingRingView: UIView {
     }
 
     func syncAnimation(reduced: Bool = HQMotion.reduced) {
-        guard window != nil, !reduced else {
+        guard window != nil, !reduced, AppVisibility.shared.isVisible else {
             arcLayer.removeAnimation(forKey: Self.spinKey)
             return
         }
@@ -997,7 +997,7 @@ final class ProjectWorkingRingView: UIView {
         spin.duration = Self.lap
         spin.repeatCount = .infinity
         spin.isRemovedOnCompletion = false
-        spin.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        spin.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 30)
         arcLayer.add(spin, forKey: Self.spinKey)
     }
 }

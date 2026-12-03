@@ -548,6 +548,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
     isolated deinit {
         agentBannerTimer?.invalidate()
         if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
+        visibilityTokens.forEach(NotificationCenter.default.removeObserver)
     }
 
     // MARK: Presentation
@@ -567,6 +568,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
     func close() {
         agentBannerTimer?.invalidate()
+        suspendAllMedia()
         if let onDismissRequested {
             onDismissRequested()
             onVisibilityChange?()
@@ -579,6 +581,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
     func windowClosed() {
         agentBannerTimer?.invalidate()
+        suspendAllMedia()
         onDismissRequested = nil
         onPopOutRequested = nil
         onHeaderTitleChange = nil
@@ -586,9 +589,39 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         onVisibilityChange?()
     }
 
+    private var visibilityTokens: [NSObjectProtocol] = []
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        visibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        visibilityTokens = AppVisibility.observeWindow(view.window) { [weak self] in
+            self?.syncMediaSuspension()
+        }
+        syncMediaSuspension()
+    }
+
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        visibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        visibilityTokens = []
+        suspendAllMedia()
         onVisibilityChange?()
+    }
+
+    private func suspendAllMedia() {
+        for tab in tabs {
+            tab.webView.pauseAllMediaPlayback()
+            tab.webView.setAllMediaPlaybackSuspended(true)
+        }
+    }
+
+    private func syncMediaSuspension() {
+        let visible = viewIfLoaded?.window != nil && AppVisibility.isWindowVisible(view.window)
+        for (i, tab) in tabs.enumerated() {
+            let active = visible && i == selectedIndex && !tab.webView.isHidden
+            tab.webView.setAllMediaPlaybackSuspended(!active)
+            if !active { tab.webView.pauseAllMediaPlayback() }
+        }
     }
 
     // MARK: Browser Keyboard Shortcuts
@@ -753,7 +786,10 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         progress.alpha = web.isLoading ? 1 : 0
         viewIfLoaded?.setNeedsLayout()
         for (i, tab) in tabs.enumerated() {
-            tab.webView.isHidden = (i != index) || (tab.currentURL == nil)
+            let hidden = (i != index) || (tab.currentURL == nil)
+            tab.webView.isHidden = hidden
+            tab.webView.setAllMediaPlaybackSuspended(hidden)
+            if hidden { tab.webView.pauseAllMediaPlayback() }
         }
         rebuildTabStrip()
         syncChrome()
@@ -764,6 +800,8 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         let removed = tabs.remove(at: index)
         removed.observers.removeAll()
         removed.webView.stopLoading()
+        removed.webView.pauseAllMediaPlayback()
+        removed.webView.loadHTMLString("", baseURL: nil)
         removed.webView.removeFromSuperview()
         if index < selectedIndex {
             selectedIndex -= 1

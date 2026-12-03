@@ -469,7 +469,39 @@ final class FrameDriver {
                 self?.setVisibilityOnMain(visible: true)
             }
         })
+        #if targetEnvironment(macCatalyst)
+        let syncCatalystOcclusion: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            self.setVisibilityOnMain(visible: Self.isCatalystAppVisible())
+        }
+        for name in ["NSApplicationDidChangeOcclusionStateNotification",
+                     "NSApplicationDidHideNotification",
+                     "NSApplicationDidUnhideNotification"] {
+            visibilityObservers.append(center.addObserver(
+                forName: NSNotification.Name(name),
+                object: nil,
+                queue: .main
+            ) { _ in
+                Task { @MainActor in syncCatalystOcclusion() }
+            })
+        }
+        setVisibilityOnMain(visible: Self.isCatalystAppVisible())
+        #endif
     }
+
+    #if targetEnvironment(macCatalyst)
+    private static func isCatalystAppVisible() -> Bool {
+        guard let cls = NSClassFromString("NSApplication") as? NSObject.Type else { return true }
+        let sel = NSSelectorFromString("sharedApplication")
+        guard cls.responds(to: sel), let app = cls.perform(sel)?.takeUnretainedValue() as? NSObject else { return true }
+        if (app.value(forKey: "hidden") as? Bool) == true { return false }
+        if let state = app.value(forKey: "occlusionState") as? UInt {
+            // NSApplicationOcclusionStateVisible == 1 << 1 == 2
+            return (state & 2) != 0
+        }
+        return true
+    }
+    #endif
 
     private func removeWindowObservers() {
         let center = NotificationCenter.default

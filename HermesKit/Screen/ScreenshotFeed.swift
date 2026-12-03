@@ -327,14 +327,18 @@ nonisolated enum ScreenshotRules {
         visible = on
         pollTask?.cancel()
         pollTask = nil
+        guard on else {
+            eventTask?.cancel()
+            eventTask = nil
+            return
+        }
         if eventTask == nil { listen() }
-        guard on else { return }
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
                 await tick()
                 let wait = Self.pollEvery * (slow() ? 2 : 1)
-                try? await Task.sleep(for: .seconds(wait))
+                await PowerPolls.wait(.seconds(wait), floor: .zero)
             }
         }
     }

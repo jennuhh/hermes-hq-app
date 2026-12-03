@@ -71,6 +71,13 @@ import Foundation
             AppLog.note("voice", "grok-live start failed: audio session \(AppLog.scrub(String(describing: error)))")
             throw LiveVoiceError.failed(TalkEngineCapture.describe(error))
         }
+        var started = false
+        defer {
+            if !started, let grant = sessionGrant {
+                sessionGrant = nil
+                coordinator.releaseAbandoned(.conversation, grant: grant)
+            }
+        }
         guard AVAudioSession.sharedInstance().isInputAvailable else { throw LiveVoiceError.noMicrophone }
 
         let began = ContinuousClock.now
@@ -93,11 +100,13 @@ import Foundation
         do {
             try await AudioWork.run { try audio.start(heard: heard) }
         } catch {
+            self.audio = nil
             startupFailed = true
             AppLog.note("voice", "grok-live microphone failed: \(AppLog.scrub(String(describing: error)))")
             throw LiveVoiceError.failed(TalkEngineCapture.describe(error))
         }
         guard !finished else { throw CancellationError() }
+        started = true
         startLevels()
         audioStarted = true
         deliverStartedIfReady()

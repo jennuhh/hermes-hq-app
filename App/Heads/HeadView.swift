@@ -99,9 +99,9 @@ final class HeadView: UIView {
         }
     }
 
-    /// True only while attached to a window and not inside a hidden pane (e.g. Mac's folded `tabs.view.isHidden`).
+    /// True only while attached to a visible window and not inside a hidden pane (e.g. Mac's folded `tabs.view.isHidden`).
     private var isVisiblyOnScreen: Bool {
-        guard window != nil, !isHidden else { return false }
+        guard let window, !isHidden, AppVisibility.isWindowVisible(window) else { return false }
         var cur = superview
         while let v = cur {
             if v.isHidden { return false }
@@ -2526,7 +2526,8 @@ final class HeadMotionSettings {
         let names: [Notification.Name] = [UIAccessibility.reduceMotionStatusDidChangeNotification,
                                           .NSProcessInfoPowerStateDidChange,
                                           PowerState.changed,   // [settings] Low Power Mode or heat, through the one service
-                                          UIApplication.willEnterForegroundNotification]
+                                          UIApplication.willEnterForegroundNotification,
+                                          AppVisibility.didChange]
         tokens = names.map { name in
             center.addObserver(forName: name, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { HeadMotionSettings.shared.update() }
@@ -2535,7 +2536,7 @@ final class HeadMotionSettings {
     }
 
     private static func readStill() -> Bool {
-        HQMotion.decorativeStill   // [settings] Reduce Motion, Low Power Mode or a hot phone (3x-settings §3)
+        HQMotion.decorativeStill || AppVisibility.shared.isOccludedOrAway   // [settings] Reduce Motion, Low Power Mode, heat, or hidden/occluded Mac window
     }
 
     /// Adds a view to tell about changes (held weakly; a freed view simply drops out).

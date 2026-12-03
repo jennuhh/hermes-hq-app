@@ -97,8 +97,9 @@ import UIKit
 /// the media server — XCTest flagged them on the main thread when a reply finished — so they run on the voice stream's
 /// serial audio queue (`AudioWork`), in order with the memo recorder's own session calls.
 nonisolated enum CueAudio {
-    /// Touched only on `AudioWork.queue`.
+    /// Touched only on `AudioWork.queue`. Released when playback finishes so CoreAudio IO resources don't stay open.
     nonisolated(unsafe) private static var player: AVAudioPlayer?
+    nonisolated(unsafe) private static var releaseDelegate: CueReleaseDelegate?
 
     static func play(_ data: Data, fresh: Bool = false) {
         dispatchPrecondition(condition: .onQueue(AudioWork.queue))
@@ -112,14 +113,34 @@ nonisolated enum CueAudio {
             try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
         }
         if player == nil || fresh || player?.data != data {
+            player?.delegate = nil
             player?.stop()
-            player = try? AVAudioPlayer(data: data)
-            player?.volume = 1
+            let made = try? AVAudioPlayer(data: data)
+            made?.volume = 1
+            let delegate = CueReleaseDelegate { finishedID in
+                AudioWork.later {
+                    if let current = player, ObjectIdentifier(current) == finishedID {
+                        current.delegate = nil
+                        player = nil
+                        releaseDelegate = nil
+                    }
+                }
+            }
+            made?.delegate = delegate
+            releaseDelegate = delegate
+            player = made
             player?.prepareToPlay()
         }
         player?.currentTime = 0
         player?.play()
     }
+}
+
+private nonisolated final class CueReleaseDelegate: NSObject, AVAudioPlayerDelegate, @unchecked Sendable {
+    private let onDone: (ObjectIdentifier) -> Void
+    init(_ onDone: @escaping (ObjectIdentifier) -> Void) { self.onDone = onDone }
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) { onDone(ObjectIdentifier(player)) }
+    func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) { onDone(ObjectIdentifier(player)) }
 }
 
 #if DEBUG

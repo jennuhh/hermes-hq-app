@@ -193,6 +193,12 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
         commands.yield(.becameActive)
     }
 
+    /// [battery] Mac Catalyst occlusion / hide / sleep state: relaxes socket heartbeat & offline reconnect cadence.
+    func setMacOccluded(_ occluded: Bool) {
+        guard !closed.value else { return }
+        commands.yield(.setMacOccluded(occluded))
+    }
+
     /// Begins the UIKit background task at once (when called on the main thread, as from a scene or app delegate), then
     /// gives the socket 25 s before it closes with 1001.
     func appDidEnterBackground() {

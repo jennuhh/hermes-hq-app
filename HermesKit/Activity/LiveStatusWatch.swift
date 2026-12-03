@@ -22,7 +22,9 @@ import Foundation
     var changeGap: Duration = .seconds(3)
     var busyGap: Duration = .seconds(10)
     var idleGap: Duration = .seconds(30)
-    var listGap: Duration = .seconds(5)
+    /// [battery] 20 s idle list backstop (was 5 s): `sessions.changed` still triggers within `changeGap`, and active
+    /// turns use `busyGap` (10 s). Tests shorten `listGap` directly when exercising list polling.
+    var listGap: Duration = .seconds(20)
     /// How soon a first "waiting" is checked again.
     var confirmGap: Duration = .seconds(2)
     /// A gateway without the call is asked again after this long.
@@ -109,7 +111,9 @@ import Foundation
         let since = lastRead.map { ContinuousClock.now - $0 } ?? pace
         let wait = max(.zero, pace - since)
         loop = Task { [weak self] in
-            try? await Task.sleep(for: wait)
+            if wait > .zero {
+                await PowerPolls.wait(wait, floor: .zero)
+            }
             guard !Task.isCancelled, let self, self.wanted else { return }
             self.loop = nil
             await self.readOnce()

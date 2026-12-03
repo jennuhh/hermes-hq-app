@@ -757,6 +757,28 @@ final class ChatStatusPill: UIView {
         updateFont()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ChatStatusPill, _) in view.updateFont() }
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        visibilityObserver = NotificationCenter.default.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncDots() }
+        }
+    }
+
+    private var visibilityObserver: NSObjectProtocol?
+
+    isolated deinit {
+        if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver) }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        syncDots()
+    }
+
+    private func syncDots() {
+        if text != nil, dots.first?.isHidden == false, window != nil, AppVisibility.shared.isVisible {
+            animateDots()
+        } else {
+            stopDots()
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -855,7 +877,7 @@ final class ChatStatusPill: UIView {
     }
 
     private func animateDots() {
-        guard !HQMotion.reduced else { return }
+        guard !HQMotion.reduced, AppVisibility.shared.isVisible else { return }
         let now = CACurrentMediaTime()
         for (i, d) in dots.enumerated() where d.layer.animation(forKey: "dot") == nil {
             let a = CAKeyframeAnimation(keyPath: "opacity")

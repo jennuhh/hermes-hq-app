@@ -551,8 +551,8 @@ nonisolated enum HostedRoomLog {
                 quiet = working || self.shown.contains(key) ? 0 : quiet + 1
                 if quiet >= 2 || self.store.room(key) == nil { break }
                 let supportsPush = self.store.room(key)?.supportsChangeEvents == true
-                let interval = supportsPush ? max(self.pollEvery, 15) : self.pollEvery
-                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+                let interval: TimeInterval = supportsPush ? (working ? max(self.pollEvery, 15) : max(self.pollEvery, 60)) : self.pollEvery
+                await PowerPolls.wait(.seconds(interval), floor: .zero)
             }
             self?.watchers[key] = nil
         }

@@ -216,6 +216,7 @@ private struct ReviewMarquee: View {
     @State private var baseOffset: CGFloat = 0
     @State private var dragDelta: CGFloat = 0
     @State private var isDragging = false
+    @State private var isVisible = AppVisibility.shared.isVisible
 
     private let cardWidth: CGFloat = 278
     private let cardSpacing: CGFloat = 14
@@ -244,7 +245,7 @@ private struct ReviewMarquee: View {
             .scrollTargetBehavior(.viewAligned)
             .accessibilityIdentifier("review.carousel")
         } else {
-            TimelineView(.animation(minimumInterval: nil, paused: isDragging || HQMotion.decorativeStill)) { context in
+            TimelineView(.animation(minimumInterval: 1.0 / 60, paused: isDragging || HQMotion.decorativeStill || !isVisible)) { context in
                 let elapsed = isDragging ? 0 : max(0, context.date.timeIntervalSince(startDate))
                 let raw = baseOffset + CGFloat(elapsed) * pointsPerSecond - dragDelta
                 let normalized = normalizedOffset(raw)
@@ -309,6 +310,9 @@ private struct ReviewMarquee: View {
             .accessibilityIdentifier("review.carousel")
             .onAppear {
                 startDate = Date()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: AppVisibility.didChange)) { _ in
+                isVisible = AppVisibility.shared.isVisible
             }
         }
     }

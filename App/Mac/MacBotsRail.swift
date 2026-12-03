@@ -1075,7 +1075,11 @@ final class MacSidebarEmptyHint: UIView {
         UIView.animate(withDuration: HQMotion.quick, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseIn]) {   // motion-ok: opacity only
             card.alpha = 0
         } completion: { _ in
-            if self.anchor == nil { card.isHidden = true; card.transform = .identity }
+            if self.anchor == nil {
+                card.isHidden = true
+                card.transform = .identity
+                HeadView.refreshVisibleMotion(in: card)
+            }
         }
     }
 

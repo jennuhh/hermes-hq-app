@@ -124,7 +124,7 @@ struct OfflineView: View {
     /// The countdown is redrawn from the due date; VoiceOver gets the fixed words and never a number that would be
     /// wrong by the time it is read.
     private var status: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { context in
+        TimelineView(.periodic(from: .now, by: 1.0)) { context in
             let words = model.statusText(now: context.date)
             HStack(spacing: 8) {
                 if model.connecting, model.problem == nil { ProgressView().controlSize(.small) }

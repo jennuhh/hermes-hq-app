@@ -88,6 +88,15 @@ nonisolated enum MemoryTrim {
         // Calls off a trim still waiting. Nothing orders this ahead of a timer whose time passed while the app was
         // suspended (it fires as the process thaws): `scheduleBackground` skips that one itself.
         center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { _ in cancelBackground() }
+        #if targetEnvironment(macCatalyst)
+        // [battery] On Mac Catalyst `didEnterBackgroundNotification` rarely fires when occluded, hidden, or asleep;
+        // trigger the deferred background trim (transcripts + Parakeet Core ML model) when the app is no longer visible.
+        center.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if AppVisibility.shared.isOccludedOrAway { scheduleBackground() } else { cancelBackground() }
+            }
+        }
+        #endif
         let source = makePressureSource()
         source.resume()
         pressure = source

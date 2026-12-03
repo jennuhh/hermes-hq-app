@@ -2398,6 +2398,32 @@ extension TerminalView {
         textBlinkObservers.append((center, becameActive))
         textBlinkObservers.append((center, resignedActive))
         textBlinkObservers.append((center, motionChanged))
+        #if targetEnvironment(macCatalyst)
+        let macResigned = center.addObserver(forName: NSNotification.Name("NSApplicationDidResignActiveNotification"),
+                                             object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.textBlinkApplicationActive = false
+                self?.updateTextBlinkLifecycle()
+            }
+        }
+        let macBecame = center.addObserver(forName: NSNotification.Name("NSApplicationDidBecomeActiveNotification"),
+                                           object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.textBlinkApplicationActive = true
+                self?.updateTextBlinkLifecycle()
+            }
+        }
+        let macHidden = center.addObserver(forName: NSNotification.Name("NSApplicationDidHideNotification"),
+                                           object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.textBlinkApplicationActive = false
+                self?.updateTextBlinkLifecycle()
+            }
+        }
+        textBlinkObservers.append((center, macResigned))
+        textBlinkObservers.append((center, macBecame))
+        textBlinkObservers.append((center, macHidden))
+        #endif
 #endif
         updateTextBlinkLifecycle()
     }
@@ -2489,6 +2515,7 @@ extension TerminalView {
                 self.invalidateTextBlinkRows(self.publishedBlinkRows())
             }
         }
+        timer.tolerance = 0.1
         textBlinkTimer = timer
         RunLoop.main.add(timer, forMode: .common)
     }

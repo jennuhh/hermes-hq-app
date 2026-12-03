@@ -26,6 +26,11 @@ import Foundation
     static func prepare() {
         AudioWork.later { ArrivalSoundPlayers.prepare() }
     }
+
+    /// Releases preloaded onboarding audio players once arrival ends so CoreAudio resources don't stay open.
+    static func release() {
+        AudioWork.later { ArrivalSoundPlayers.releaseAll() }
+    }
 }
 
 /// The players, touched only on `AudioWork.queue`.
@@ -35,6 +40,12 @@ nonisolated enum ArrivalSoundPlayers {
     static func prepare() {
         dispatchPrecondition(condition: .onQueue(AudioWork.queue))
         for cue in ArrivalSound.Cue.allCases where players[cue] == nil { _ = player(cue) }
+    }
+
+    static func releaseAll() {
+        dispatchPrecondition(condition: .onQueue(AudioWork.queue))
+        for p in players.values { p.stop() }
+        players.removeAll()
     }
 
     private static func player(_ cue: ArrivalSound.Cue) -> AVAudioPlayer? {

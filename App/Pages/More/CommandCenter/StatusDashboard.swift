@@ -156,7 +156,7 @@ struct StatusDashboard: View {
             await logs.read()
             // A dashboard is watched, not pulled: the status and the lines are read again while it is on show.
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(15))
+                await PowerPolls.wait(.seconds(30), floor: .zero)
                 guard !Task.isCancelled, model.online, !model.anyActionBusy else { continue }
                 await model.loadStatus()
                 await logs.read()

@@ -409,7 +409,11 @@ import UIKit
         teammatesPoll = Task { [weak self, weak live] in
             var first = true
             while !Task.isCancelled {
-                if !first { try? await Task.sleep(for: .seconds(Self.backgroundPollSeconds)) }
+                if !first {
+                    let idle = self?.teammateWaits.isEmpty ?? true
+                    let wait: Duration = idle ? .seconds(30) : .seconds(Self.backgroundPollSeconds)
+                    await PowerPolls.wait(wait, floor: .zero)
+                }
                 first = false
                 guard !Task.isCancelled, let live,
                       let attached = self?.attached, attached,
@@ -461,7 +465,7 @@ import UIKit
         backgroundPoll = Task { [weak self, weak live] in
             var first = true
             while !Task.isCancelled {
-                if !first { try? await Task.sleep(for: .seconds(Self.backgroundPollSeconds)) }
+                if !first { await PowerPolls.wait(.seconds(Self.backgroundPollSeconds), floor: .zero) }
                 first = false
                 guard !Task.isCancelled, let live, live.offersRunningCommands else { break }
                 let list = await live.runningCommands()

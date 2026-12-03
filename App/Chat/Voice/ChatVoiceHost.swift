@@ -598,9 +598,11 @@ import UIKit
     /// button isn't showing (voice-extras.tsx:40-41,70-78), nor while a task's page holds the task's top. Never times out.
     private func scheduleTip() {
         guard pendingTip != nil, isOnScreen else { return }
+        tipRetryCount = 0
         tipTimer?.invalidate()
         let wait = max(0.05, appearedAt + 0.7 - CACurrentMediaTime())
         let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.showTipIfReady() } }
+        timer.tolerance = min(0.2, wait * 0.2)
         RunLoop.main.add(timer, forMode: .common)
         tipTimer = timer
     }
@@ -685,6 +687,7 @@ import UIKit
                 self.talkTipCheckQueued = false
                 guard self.talkTip != nil, self.talkTipYields else { return }
                 self.hideTalkTip(finish: false)
+                self.tipRetryCount = 0
                 if self.isOnScreen, self.pendingTip != nil { self.scheduleTipLater() }
             }
         }
@@ -728,9 +731,17 @@ import UIKit
         bubble.frame = frame
     }
 
+    private var tipRetryCount = 0
+
     private func scheduleTipLater() {
         tipTimer?.invalidate()
-        let timer = Timer(timeInterval: 0.5, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.showTipIfReady() } }
+        tipTimer = nil
+        guard AppVisibility.shared.isVisible, tipRetryCount < 8 else { return }
+        let delays: [TimeInterval] = [0.5, 1.0, 2.0, 4.0, 8.0, 15.0, 15.0, 15.0]
+        let wait = delays[min(tipRetryCount, delays.count - 1)]
+        tipRetryCount += 1
+        let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.showTipIfReady() } }
+        timer.tolerance = wait * 0.2
         RunLoop.main.add(timer, forMode: .common)
         tipTimer = timer
     }

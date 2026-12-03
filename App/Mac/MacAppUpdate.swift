@@ -469,20 +469,51 @@ import UIKit
     }
 
     /// The daily check's find, or the card after a relaunch: once the app is in front with no other sheet up.
+    /// [battery] Waits on `AppVisibility` when unfocused/occluded instead of spinning every 300 ms forever.
     func showWhenFree(after delay: TimeInterval = 0) {
         waitingToShow?.cancel()
         waitingToShow = Task { @MainActor [weak self] in
-            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay), tolerance: .seconds(min(delay / 5, 2))) }
+            var attempts = 0
             while !Task.isCancelled {
                 guard let self else { return }
                 if let tabs = MainTabController.current, tabs.viewIfLoaded?.window != nil,
-                   UIApplication.shared.applicationState == .active,
+                   UIApplication.shared.applicationState == .active, AppVisibility.shared.isFrontmost,
                    (tabs.view.window?.rootViewController?.presentedViewController == nil || self.userInitiated) {
                     self.show()
                     return
                 }
-                // Quick at launch, so the reopened card is up with the window.
-                try? await Task.sleep(for: .seconds(0.3))
+                if !AppVisibility.shared.isFrontmost {
+                    // Sleep with 0 wakeups until the app becomes frontmost again (or task is cancelled).
+                    @MainActor final class Gate {
+                        var cont: CheckedContinuation<Void, Never>?
+                        var token: UUID?
+                        func finish() {
+                            if let t = token { token = nil; AppVisibility.shared.removeListener(t) }
+                            if let c = cont { cont = nil; c.resume() }
+                        }
+                    }
+                    let gate = Gate()
+                    await withTaskCancellationHandler {
+                        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                            if Task.isCancelled || AppVisibility.shared.isFrontmost {
+                                cont.resume()
+                                return
+                            }
+                            gate.cont = cont
+                            gate.token = AppVisibility.shared.addListener {
+                                if AppVisibility.shared.isFrontmost { gate.finish() }
+                            }
+                        }
+                    } onCancel: {
+                        Task { @MainActor in gate.finish() }
+                    }
+                    continue
+                }
+                // Quick at launch for the first few ticks while the window mounts, then back off to 2 s while a sheet is up.
+                attempts += 1
+                let wait: Duration = attempts <= 5 ? .milliseconds(300) : .seconds(2)
+                try? await Task.sleep(for: wait, tolerance: attempts <= 5 ? .zero : .milliseconds(400))
             }
         }
     }

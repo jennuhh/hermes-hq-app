@@ -25,12 +25,15 @@ struct CloudForge: View {
     var side: CGFloat
     @Environment(\.colorScheme) private var scheme
     @State private var store = ForgeStore()
+    @State private var isVisible = AppVisibility.shared.isVisible
+    @State private var doneSettled = false
 
     static let room: CGFloat = 1.6
 
     var body: some View {
         let still = HQMotion.decorativeStill
-        TimelineView(.animation(minimumInterval: still ? 1 : 1.0 / 30)) { context in
+        let paused = !isVisible || doneSettled
+        TimelineView(.animation(minimumInterval: still ? 1 : 1.0 / 30, paused: paused)) { context in
             Canvas { ctx, size in
                 store.prepare(seed: seed, dark: scheme == .dark)
                 store.draw(&ctx, size: size, side: side, stage: stage, now: context.date, still: still)
@@ -38,6 +41,20 @@ struct CloudForge: View {
         }
         .frame(width: side * Self.room, height: side * Self.room)
         .accessibilityHidden(true)
+        .onReceive(NotificationCenter.default.publisher(for: AppVisibility.didChange)) { _ in
+            isVisible = AppVisibility.shared.isVisible
+        }
+        .task(id: stage) {
+            guard case .done(let at) = stage else {
+                doneSettled = false
+                return
+            }
+            let remaining = 1.8 - Date().timeIntervalSince(at)
+            if remaining > 0 {
+                try? await Task.sleep(for: .seconds(remaining))
+            }
+            if !Task.isCancelled { doneSettled = true }
+        }
     }
 }
 

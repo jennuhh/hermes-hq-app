@@ -53,7 +53,7 @@ final class WorkingArcView: UIView {
         travel.anchorPoint = .zero
         layer.addSublayer(travel)
         let center = NotificationCenter.default
-        for name in [HQAccessibility.didChange, PowerState.changed, UIApplication.willEnterForegroundNotification] {
+        for name in [HQAccessibility.didChange, PowerState.changed, UIApplication.willEnterForegroundNotification, AppVisibility.didChange] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.restart() }
             })
@@ -152,7 +152,7 @@ final class WorkingArcView: UIView {
         CATransaction.setDisableActions(true)
         travel.position = CGPoint(x: -size.width * 0.1, y: -size.height * 0.1)
         CATransaction.commit()
-        guard !HQMotion.reduced else { return }
+        guard !HQMotion.reduced, AppVisibility.shared.isVisible else { return }
         let lap = CABasicAnimation(keyPath: "position")   // HQMotion: reduced checked above
         lap.fromValue = CGPoint(x: -size.width * 0.1, y: -size.height * 0.1)
         lap.toValue = CGPoint(x: -size.width * 0.5, y: -size.height * 0.5)

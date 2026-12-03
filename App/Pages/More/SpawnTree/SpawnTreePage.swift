@@ -45,6 +45,8 @@ final class SpawnTreeModel {
     private(set) var now = Date().timeIntervalSince1970
 
     @ObservationIgnored var interval: Duration = .seconds(3)
+    /// [battery] Slower backstop when no subagents are active (`subagent.*` events still wake immediately).
+    @ObservationIgnored var idleInterval: Duration = .seconds(15)
     @ObservationIgnored var errorInterval: Duration = .seconds(10)
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var events: Task<Void, Never>?
@@ -70,11 +72,17 @@ final class SpawnTreeModel {
         guard observers.isEmpty else { return }
         let center = NotificationCenter.default
         #if targetEnvironment(macCatalyst)
-        // [mac] Mac polish #84: in view beside another app it keeps refreshing; hidden or minimized it stops.
-        let (resumes, pauses) = (UIApplication.willEnterForegroundNotification, UIApplication.didEnterBackgroundNotification)
+        // [battery] Mac polish #84 + occlusion: visible beside another app keeps refreshing (3× slower via PowerPolls);
+        // occluded, hidden, minimized, or asleep pauses cleanly.
+        observers = [
+            center.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    if AppVisibility.shared.isVisible { self?.start() } else { self?.stop() }
+                }
+            },
+        ]
         #else
         let (resumes, pauses) = (UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification)
-        #endif
         observers = [
             center.addObserver(forName: resumes, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.start() }
@@ -83,6 +91,7 @@ final class SpawnTreeModel {
                 MainActor.assumeIsolated { self?.stop() }
             },
         ]
+        #endif
     }
 
     func disappear() {
@@ -92,13 +101,14 @@ final class SpawnTreeModel {
     }
 
     private func start() {
-        guard loop == nil, UIApplication.shared.applicationState != .background else { return }
+        guard loop == nil, UIApplication.shared.applicationState != .background, AppVisibility.shared.isVisible else { return }
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
                 await self.read()
-                // [perf] Stretched in Low Power Mode or when the phone is hot, like every other page poll.
-                await PowerPolls.wait(self.lastFailed ? self.errorInterval : self.interval, floor: .zero)
+                // [perf] Stretched in Low Power Mode, unfocused, or idle (when no active subagents are running).
+                let wait = self.lastFailed ? self.errorInterval : (self.tree.active > 0 ? self.interval : max(self.interval, self.idleInterval))
+                await PowerPolls.wait(wait, floor: .zero)
             }
         }
         let client = context.client
@@ -177,10 +187,12 @@ final class SpawnTreeModel {
         var sessions: [String: SpawnTree.Session] = [:]
         for session in context.services.sessions { sessions[session.id] = SpawnTree.Session(profile: session.profile, title: session.title) }
         let built = SpawnTree.build(answers: good, sessions: sessions)
-        now = Date().timeIntervalSince1970
         if built != tree {
             AppLog.trace("pages", "spawn tree read: \(good.count) of \(profiles.count) bots, \(built.total) subagents, \(built.active) active")
+            now = Date().timeIntervalSince1970
             tree = built
+        } else if built.active > 0 {
+            now = Date().timeIntervalSince1970
         }
         load = .ready
     }

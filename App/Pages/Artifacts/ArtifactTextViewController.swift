@@ -83,6 +83,9 @@ final class ArtifactTextViewController: UIViewController, UITextViewDelegate {
 
     isolated deinit {
         loadTask?.cancel()
+        previewWeb?.stopLoading()
+        previewWeb?.pauseAllMediaPlayback()
+        previewWeb?.loadHTMLString("", baseURL: nil)
         if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
     }
 

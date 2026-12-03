@@ -974,6 +974,7 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     override func prepareForReuse() {
         super.prepareForReuse()
         settleReply(animated: false)
+        for v in blockViews { v.setStreaming(false, key: "") }
         mediaView.prepareForReuse()                                                                // [attachments]
         timeLabel.alpha = 1
         #if targetEnvironment(macCatalyst)
@@ -2390,6 +2391,7 @@ final class ChatWaitingCell: ChatBaseCell {
     private var room: CGFloat = 0
     private var since = Date()
     private var timer: Timer?
+    private var visibilityObserver: NSObjectProtocol?
     /// [groups] A room's typing row: the label as it is, the member's face in the face column.
     private var plain = false
     private var face: HeadView?
@@ -2420,6 +2422,37 @@ final class ChatWaitingCell: ChatBaseCell {
         #if targetEnvironment(macCatalyst)
         contentView.addInteraction(stepsTip)
         #endif
+        visibilityObserver = NotificationCenter.default.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncRunning() }
+        }
+    }
+
+    isolated deinit {
+        if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver) }
+        timer?.invalidate()
+    }
+
+    override var isHidden: Bool {
+        didSet {
+            if isHidden != oldValue { syncRunning() }
+        }
+    }
+
+    /// Whether the elapsed-time repeating timer is currently running (tests).
+    var isTimerRunning: Bool { timer != nil }
+
+    /// Stops timers, dot animations, and shimmer when the cell leaves the screen, is hidden inside a thread row, or
+    /// is returned to the reuse pool.
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        for dot in dots { dot.layer.removeAnimation(forKey: "typing") }
+        Shimmer.set(false, on: label)
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        stop()
     }
 
     #if targetEnvironment(macCatalyst)
@@ -2505,7 +2538,7 @@ final class ChatWaitingCell: ChatBaseCell {
         }
         accessibilityIdentifier = plain ? "chat.typing" : "chat.waiting"
         tick(force: true)
-        animate()
+        syncRunning()
     }
 
     /// `turnStatusCopy(label, elapsed)`: what VoiceOver hears.
@@ -2538,7 +2571,7 @@ final class ChatWaitingCell: ChatBaseCell {
             label.text = text
             let natural = ceil(label.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: label.frame.height)).width)
             label.frame.size.width = max(0, min(room - reserve, natural))
-            Shimmer.set(true, on: label, contentToken: text.hashValue)                      // the desktop's waiting hint shimmers (V:thread/status.tsx:55)
+            Shimmer.set(window != nil && !isHidden && AppVisibility.shared.isVisible, on: label, contentToken: text.hashValue)                      // the desktop's waiting hint shimmers (V:thread/status.tsx:55)
         }
         if timerLabel.text != time || force {
             timerLabel.text = time
@@ -2586,19 +2619,30 @@ final class ChatWaitingCell: ChatBaseCell {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        timer?.invalidate()
-        timer = nil
-        guard window != nil else { return }
+        syncRunning()
+    }
+
+    private func syncRunning() {
+        guard window != nil, !isHidden, AppVisibility.shared.isVisible else {
+            stop()
+            return
+        }
         animate()
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
-        timer.tolerance = 0.2
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        if !waitLabel.isEmpty {
+            Shimmer.set(true, on: label, contentToken: (label.text ?? waitLabel).hashValue)
+        }
+        if timer == nil {
+            let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
+            timer.tolerance = 0.25
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
+            tick(force: false)
+        }
     }
 
     /// The dots brighten in turn on one shared clock, so a re-used cell doesn't restart the wave.
     private func animate() {
-        guard !HQMotion.reduced else {
+        guard !HQMotion.reduced, AppVisibility.shared.isVisible else {
             for dot in dots { dot.layer.removeAnimation(forKey: "typing"); dot.alpha = 0.6 }
             return
         }

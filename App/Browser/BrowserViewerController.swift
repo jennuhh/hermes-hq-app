@@ -223,6 +223,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
 
     isolated deinit {
         observers.forEach(NotificationCenter.default.removeObserver)
+        windowVisibilityTokens.forEach(NotificationCenter.default.removeObserver)
         ownPoll?.cancel()
         checkTask?.cancel()
         session?.stop()
@@ -509,15 +510,22 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
     private var askHidden: NSLayoutConstraint?
     /// [a11y] At accessibility text sizes, while in control: the bar spans the margins so Give Back is a full-width row.
     private var barFull: NSLayoutConstraint?
+    private var windowVisibilityTokens: [NSObjectProtocol] = []
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        windowVisibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        windowVisibilityTokens = AppVisibility.observeWindow(view.window) { [weak self] in
+            self?.updateShown()
+        }
         updateShown()
         takeKeys()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        windowVisibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        windowVisibilityTokens = []
         updateShown()
         flushLastPage()
     }
@@ -528,7 +536,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
         if session?.mine == true, Int(view.safeAreaLayoutGuide.layoutFrame.width) != Int(barWidth) { render() }
     }
 
-    private var isShown: Bool { appActive && view.window != nil && !isBeingDismissed }
+    private var isShown: Bool { appActive && view.window != nil && !isBeingDismissed && AppVisibility.isWindowVisible(view.window) }
 
     #if DEBUG
     /// Tests: the setup page ("checking", "ready", "missing", "update", "failed(…)").
@@ -675,12 +683,16 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
         if !wanted { ownPoll?.cancel(); ownPoll = nil; return }
         guard ownPoll == nil else { return }
         ownPoll = Task { [weak self] in
+            var step = 0
             while !Task.isCancelled {
                 guard let self else { return }
+                let previous = self.own
                 if let found = try? await self.service.ownBrowser(profile: self.scope.profile) { self.own = .some(found) }
                 else if self.own == nil { self.own = .some(nil) }
+                if self.own != previous { step = 0 } else { step = min(step + 1, 3) }
                 self.render()
-                await PowerPolls.wait(.seconds(4), floor: .zero)          // [offline] §6.9
+                let waitSeconds: Double = [4, 8, 15, 30][step]
+                await PowerPolls.wait(.seconds(waitSeconds), floor: .zero)          // [offline] §6.9
             }
         }
     }
