@@ -169,9 +169,14 @@
             </Grid>
         </Grid>
 
-        <!-- The inspector (Info, Steps, Files, Helpers, Chats) -->
-        <Border Grid.Column="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,0,0,0">
-            <ContentControl IsTabStop="False" x:Name="Inspector" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
-        </Border>
+        <!-- The inspector (Info, Steps, Files, Helpers, Chats) with draggable resize grip -->
+        <Grid Grid.Column="1">
+            <Border BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,0,0,0">
+                <ContentControl IsTabStop="False" x:Name="Inspector" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+            </Border>
+            <Border x:Name="InspectorGrip" Width="6" HorizontalAlignment="Left" Background="Transparent"
+                    PointerPressed="InspectorGrip_PointerPressed" PointerMoved="InspectorGrip_PointerMoved"
+                    PointerReleased="InspectorGrip_PointerReleased" PointerCaptureLost="InspectorGrip_PointerCaptureLost" />
+        </Grid>
     </Grid>
 </Page>

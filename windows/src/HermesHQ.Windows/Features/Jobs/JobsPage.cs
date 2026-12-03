@@ -24,8 +24,9 @@ namespace HermesHQ.Features.Jobs;
 /// Delete Job). The title bar: "Jobs", All Bots ⌄ with two bots or more, + (New Job), search. Blueprints follow the
 /// jobs. With an argument (a job key) the place opens on that job.
 [Microsoft.UI.Xaml.Data.Bindable]
-public sealed partial class JobsPage : Page
+public sealed partial class JobsPage : Page, IKeyRefreshing
 {
+    public void KeyRefresh() => _ = _store?.RefreshAsync();
     private readonly DispatcherQueue _ui = DispatcherQueue.GetForCurrentThread();
     private readonly StackPanel _list = new() { Padding = new Thickness(8, 0, 8, 16) };
     private readonly ScrollViewer _listScroll;

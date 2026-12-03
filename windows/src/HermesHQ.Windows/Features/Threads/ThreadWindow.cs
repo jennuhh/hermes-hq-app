@@ -140,6 +140,7 @@ public static class ThreadWindow
 
         void Render()
         {
+            var wasNearBottom = scroll.ScrollableHeight <= 1 || scroll.VerticalOffset >= scroll.ScrollableHeight - 60;
             UiTree.ClearPanel(list);
             var messages = session.Messages;
             if (messages.Count == 0 && !session.Busy)
@@ -172,6 +173,25 @@ public static class ThreadWindow
                     });
                     continue;
                 }
+                var bodyText = text.Length > 0 ? text : (msg.Error ?? "");
+                UIElement content;
+                if (!isUser && bodyText.Length > 0)
+                {
+                    var mdHost = new StackPanel { Spacing = 4 };
+                    Controls.MarkdownRenderer.Render(bodyText, mdHost, foreground: labelBrush);
+                    content = mdHost;
+                }
+                else
+                {
+                    content = new TextBlock
+                    {
+                        Text = bodyText,
+                        FontSize = 13.5,
+                        Foreground = labelBrush,
+                        TextWrapping = TextWrapping.Wrap,
+                        IsTextSelectionEnabled = true,
+                    };
+                }
                 var bubble = new Border
                 {
                     Padding = new Thickness(11, 8, 11, 8),
@@ -181,14 +201,7 @@ public static class ThreadWindow
                     BorderThickness = new Thickness(1),
                     HorizontalAlignment = isUser ? HorizontalAlignment.Right : HorizontalAlignment.Left,
                     MaxWidth = 440,
-                    Child = new TextBlock
-                    {
-                        Text = text.Length > 0 ? text : (msg.Error ?? ""),
-                        FontSize = 13.5,
-                        Foreground = labelBrush,
-                        TextWrapping = TextWrapping.Wrap,
-                        IsTextSelectionEnabled = true,
-                    },
+                    Child = content,
                 };
                 list.Children.Add(bubble);
             }
@@ -206,7 +219,7 @@ public static class ThreadWindow
                 list.Children.Add(working);
             }
             sendBtn.Content = session.Busy ? "Stop" : "Send";
-            scroll.ChangeView(null, scroll.ScrollableHeight, null, disableAnimation: true);
+            if (wasNearBottom) scroll.ChangeView(null, scroll.ScrollableHeight, null, disableAnimation: true);
         }
 
         void DoSendOrStop()

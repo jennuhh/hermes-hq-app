@@ -654,14 +654,59 @@ public sealed partial class ChatPage : Page
         (Composer.Text.Trim().Length > 0 || _context?.HasDraftContent.Any(has => has()) == true)
         && _context?.HoldsSend.Any(holds => holds()) != true;
 
+    private const string InspectorWidthKey = "hqn.chat.inspectorWidth";
+    private bool _draggingInspector;
+    private double _inspectorDragStartX, _inspectorDragStartWidth;
+
+    /// Focuses the message composer field (Ctrl+L).
+    public void FocusComposer() => Composer.Focus(FocusState.Programmatic);
+
+    private static double SavedInspectorWidth()
+    {
+        var raw = Features.Transcript.FilePreferences.Shared.Get(InspectorWidthKey);
+        return double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var w)
+            ? Math.Clamp(w, 260, 560) : 300;
+    }
+
     /// The inspector is open beside the chat (Help › Keyboard Shortcuts names Ctrl+I "Hide Inspector" then).
     internal bool InspectorShown => InspectorColumn.Width.Value > 0;
 
     private void ShowInspector(bool show)
     {
-        InspectorColumn.Width = show ? new GridLength(300) : new GridLength(0);
+        InspectorColumn.Width = show ? new GridLength(SavedInspectorWidth()) : new GridLength(0);
         InspectorToggle.IsChecked = show;
         if (show && Inspector.Content is FrameworkElement) _context?.RaiseTranscriptChanged();
+    }
+
+    private void InspectorGrip_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (!InspectorShown) return;
+        _draggingInspector = true;
+        _inspectorDragStartX = e.GetCurrentPoint(this).Position.X;
+        _inspectorDragStartWidth = InspectorColumn.ActualWidth > 0 ? InspectorColumn.ActualWidth : SavedInspectorWidth();
+        InspectorGrip.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void InspectorGrip_PointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (!_draggingInspector) return;
+        var dx = _inspectorDragStartX - e.GetCurrentPoint(this).Position.X;
+        var next = Math.Clamp(_inspectorDragStartWidth + dx, 260, 560);
+        InspectorColumn.Width = new GridLength(next);
+        e.Handled = true;
+    }
+
+    private void InspectorGrip_PointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) => EndInspectorDrag(e.Pointer);
+    private void InspectorGrip_PointerCaptureLost(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) => EndInspectorDrag(null);
+
+    private void EndInspectorDrag(Microsoft.UI.Xaml.Input.Pointer? pointer)
+    {
+        if (!_draggingInspector) return;
+        _draggingInspector = false;
+        if (pointer != null) InspectorGrip.ReleasePointerCapture(pointer);
+        var w = Math.Clamp(InspectorColumn.ActualWidth, 260, 560);
+        Features.Transcript.FilePreferences.Shared.Set(InspectorWidthKey, Math.Round(w).ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
     private void InspectorToggle_Click(object sender, RoutedEventArgs e) => ShowInspector(InspectorToggle.IsChecked == true);

@@ -44,7 +44,12 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
     private sealed record ProjectRow(SessionGroup Group) : Row;
 
     private const string ListHiddenKey = "hqn.sessions.listHidden";
+    private const string ListWidthKey = "hqn.sessions.listWidth";
     private bool _listHidden;
+    private bool _draggingList;
+    private double _listDragStartX, _listDragStartWidth;
+
+    internal ChatPage? OpenChatPage => ChatFrame.Content as ChatPage;
 
     public SessionsPage()
     {
@@ -53,6 +58,13 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
         ChatPlaceholder.Children.Add(DetailPlaceholder.Make("No Chat Open", "Choose a chat from the list."));
         _listHidden = HermesHQ.Features.Transcript.FilePreferences.Shared.Get(ListHiddenKey) == "true";
         ApplyListVisibility();
+    }
+
+    private static double SavedListWidth()
+    {
+        var raw = HermesHQ.Features.Transcript.FilePreferences.Shared.Get(ListWidthKey);
+        return double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var w)
+            ? Math.Clamp(w, 280, 540) : 360;
     }
 
     private void ToggleListPane_Click(object sender, RoutedEventArgs e)
@@ -69,15 +81,48 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
             ListColumn.MinWidth = 0;
             ListColumn.Width = new GridLength(0);
             ListPane.Visibility = Visibility.Collapsed;
+            ListGrip.Visibility = Visibility.Collapsed;
             ShowListButton.Visibility = Visibility.Visible;
         }
         else
         {
             ListColumn.MinWidth = 280;
-            ListColumn.Width = new GridLength(360);
+            ListColumn.Width = new GridLength(SavedListWidth());
             ListPane.Visibility = Visibility.Visible;
+            ListGrip.Visibility = Visibility.Visible;
             ShowListButton.Visibility = Visibility.Collapsed;
         }
+    }
+
+    private void ListGrip_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (_listHidden) return;
+        _draggingList = true;
+        _listDragStartX = e.GetCurrentPoint(this).Position.X;
+        _listDragStartWidth = ListColumn.ActualWidth > 0 ? ListColumn.ActualWidth : SavedListWidth();
+        ListGrip.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void ListGrip_PointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (!_draggingList) return;
+        var dx = e.GetCurrentPoint(this).Position.X - _listDragStartX;
+        var next = Math.Clamp(_listDragStartWidth + dx, 280, 540);
+        ListColumn.Width = new GridLength(next);
+        e.Handled = true;
+    }
+
+    private void ListGrip_PointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) => EndListDrag(e.Pointer);
+    private void ListGrip_PointerCaptureLost(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) => EndListDrag(null);
+
+    private void EndListDrag(Microsoft.UI.Xaml.Input.Pointer? pointer)
+    {
+        if (!_draggingList) return;
+        _draggingList = false;
+        if (pointer != null) ListGrip.ReleasePointerCapture(pointer);
+        var w = Math.Clamp(ListColumn.ActualWidth, 280, 540);
+        HermesHQ.Features.Transcript.FilePreferences.Shared.Set(ListWidthKey, Math.Round(w).ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
     private SessionStore? Store => _hub?.Sessions;

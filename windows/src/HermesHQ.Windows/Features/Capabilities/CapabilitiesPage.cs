@@ -15,8 +15,9 @@ namespace HermesHQ.Features.Capabilities;
 /// The Capabilities place: the four rows (Skills, Tools, Connectors, Plugins), Connect Apps (Composio),
 /// and discovered Plugin Pages (App/Capabilities/CapabilitiesHub.swift, PluginPagesMore.swift).
 [Microsoft.UI.Xaml.Data.Bindable]
-public sealed partial class CapabilitiesPage : Page
+public sealed partial class CapabilitiesPage : Page, IKeyRefreshing
 {
+    public void KeyRefresh() => _host.Top?.Shown();
     private readonly StackHost _host = new();
 
     public CapabilitiesPage()

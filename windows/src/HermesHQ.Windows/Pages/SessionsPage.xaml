@@ -111,5 +111,10 @@
                 <FontIcon Glyph="&#xE89F;" FontSize="14" />
             </Button>
         </Grid>
+
+        <!-- Draggable resize grip between Sessions list and Chat pane -->
+        <Border x:Name="ListGrip" Grid.Column="0" Width="6" HorizontalAlignment="Right" Background="Transparent"
+                PointerPressed="ListGrip_PointerPressed" PointerMoved="ListGrip_PointerMoved"
+                PointerReleased="ListGrip_PointerReleased" PointerCaptureLost="ListGrip_PointerCaptureLost" />
     </Grid>
 </Page>

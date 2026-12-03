@@ -67,12 +67,14 @@ public static class WindowsShellIntegration
         var trimmed = arg.Trim();
         if (trimmed.Equals(ArgSettings, StringComparison.OrdinalIgnoreCase))
         {
-            Navigator.Open("settings");
+            Shell.SettingsWindows.Show();
             return true;
         }
         if (trimmed.Equals(ArgNewChat, StringComparison.OrdinalIgnoreCase))
         {
             Navigator.Open("sessions");
+            if (App.Window?.Content?.XamlRoot is { } root)
+                Features.NewChat.NewChatSheet.Show(root);
             return true;
         }
         if (trimmed.Equals(ArgOpenQuickly, StringComparison.OrdinalIgnoreCase))
@@ -85,6 +87,28 @@ public static class WindowsShellIntegration
             var id = Uri.UnescapeDataString(trimmed[ArgBotPrefix.Length..]);
             var bot = AppState.Client?.Bots?.FirstOrDefault(b => string.Equals(b.Name, id, StringComparison.OrdinalIgnoreCase));
             if (bot != null) { Navigator.Go(new BotChatDestination(bot)); return true; }
+        }
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) && uri.Scheme.Equals("hermeshq", StringComparison.OrdinalIgnoreCase))
+        {
+            var host = uri.Host.ToLowerInvariant();
+            var segs = uri.AbsolutePath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (host == "settings") { Shell.SettingsWindows.Show(segs.Length > 0 ? segs[0] : null); return true; }
+            if (host == "bot" && segs.Length > 0)
+            {
+                var id = Uri.UnescapeDataString(segs[0]);
+                var bot = AppState.Client?.Bots?.FirstOrDefault(b => string.Equals(b.Name, id, StringComparison.OrdinalIgnoreCase));
+                if (bot != null) { Navigator.Go(new BotChatDestination(bot)); return true; }
+            }
+            if (host == "chat" && segs.Length >= 2)
+            {
+                Navigator.Go(new ChatDestination(Uri.UnescapeDataString(segs[0]), Uri.UnescapeDataString(segs[1]), "Chat"));
+                return true;
+            }
+            if (host is "sessions" or "jobs" or "tasks" or "kanban" or "files" or "terminal" or "usage" or "capabilities" or "favorites")
+            {
+                Navigator.Open(host, segs.Length > 0 ? Uri.UnescapeDataString(segs[0]) : null);
+                return true;
+            }
         }
         return false;
     }

@@ -138,6 +138,7 @@ public sealed partial class KanbanPage : Page
         // F5 and Ctrl+R read the board again (the Mac's ⌘R); Ctrl+N is New Task here; Ctrl+F searches.
         Accelerator(VirtualKey.F5, VirtualKeyModifiers.None, () => _ = RefreshAsync());
         Accelerator(VirtualKey.R, VirtualKeyModifiers.Control, () => _ = RefreshAsync());
+        Accelerator(VirtualKey.N, VirtualKeyModifiers.Control, NewTask);
         Accelerator(VirtualKey.F, VirtualKeyModifiers.Control, () => _search.Focus(FocusState.Keyboard));
         Accelerator(VirtualKey.Escape, VirtualKeyModifiers.None, () => { if (_boardList != null) CloseBoardList(); else CloseTask(); });
         Accelerator(VirtualKey.Left, VirtualKeyModifiers.Menu, () => { if (_boardList != null) CloseBoardList(); });

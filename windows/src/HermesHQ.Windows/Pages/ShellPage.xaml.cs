@@ -124,6 +124,19 @@ public sealed partial class ShellPage : Page
         AddShortcut(ShellKeys.PreviousTab, () => CycleWorkspaceTabs(-1));
         AddShortcut(ShellKeys.NextTabBracket, () => CycleWorkspaceTabs(+1));
         AddShortcut(ShellKeys.PreviousTabBracket, () => CycleWorkspaceTabs(-1));
+        AddRawAccelerator(Windows.System.VirtualKey.Left, Windows.System.VirtualKeyModifiers.Menu, () => { GoWorkspaceBack(); return true; });
+        AddRawAccelerator(Windows.System.VirtualKey.Right, Windows.System.VirtualKeyModifiers.Menu, () => { GoWorkspaceForward(); return true; });
+        AddRawAccelerator(Windows.System.VirtualKey.L, Windows.System.VirtualKeyModifiers.Control, () =>
+        {
+            if (ContentFrame.Content is ChatPage cp) { cp.FocusComposer(); return true; }
+            if (ContentFrame.Content is SessionsPage sp && sp.OpenChatPage is { } scp) { scp.FocusComposer(); return true; }
+            return false;
+        });
+        AddRawAccelerator(Windows.System.VirtualKey.F, Windows.System.VirtualKeyModifiers.Control | Windows.System.VirtualKeyModifiers.Shift, () =>
+        {
+            Navigator.Open("sessions");
+            return true;
+        });
         AddShortcut(ShellKeys.KeyboardShortcuts, ShowShortcuts);   // Help › Keyboard Shortcuts, the Mac's ⌘/
         // Ctrl+1…9: the places in the Mac's numbered order (PlaceKeys: Bots, the places, the Tools; Ctrl+9 the last).
         for (var i = 1; i <= 9; i++)
@@ -1763,6 +1776,13 @@ public sealed partial class ShellPage : Page
             return;
         }
         SyncWorkspaceBar();
+    }
+
+    private void AddRawAccelerator(Windows.System.VirtualKey key, Windows.System.VirtualKeyModifiers modifiers, Func<bool> action)
+    {
+        var acc = new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = key, Modifiers = modifiers };
+        acc.Invoked += (_, e) => { if (action()) e.Handled = true; };
+        KeyboardAccelerators.Add(acc);
     }
 
     private void GoWorkspaceBack()
