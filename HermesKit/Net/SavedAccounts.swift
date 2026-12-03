@@ -64,6 +64,22 @@ nonisolated struct SavedCookie: Codable, Sendable, Hashable {
     static func same(_ a: [SavedCookie], _ b: [SavedCookie]) -> Bool {
         Set(a.map { $0.name + "=" + $0.value }) == Set(b.map { $0.name + "=" + $0.value })
     }
+
+    /// True when `newer` extends any matching cookie's expiry materially past `older` (sliding-window cookies whose
+    /// value stays unchanged while `Expires` / `Max-Age` moves forward).
+    static func extendsExpiry(_ newer: [SavedCookie], over older: [SavedCookie], threshold: Double = 60) -> Bool {
+        var oldByKey: [String: Double] = [:]
+        for cookie in older {
+            guard let exp = cookie.expires, exp.isFinite else { continue }
+            let key = cookie.name + "=" + cookie.value
+            if let existing = oldByKey[key] { oldByKey[key] = max(existing, exp) } else { oldByKey[key] = exp }
+        }
+        for cookie in newer {
+            guard let newExp = cookie.expires, newExp.isFinite else { continue }
+            if let oldExp = oldByKey[cookie.name + "=" + cookie.value], newExp > oldExp + threshold { return true }
+        }
+        return false
+    }
 }
 
 /// Sign in with Nous: Portal's short-lived bearer and its rotating refresh token (spec 01 §6, §7).

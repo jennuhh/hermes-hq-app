@@ -92,27 +92,33 @@ actor GatewayAuth {
     /// [renewal-cancel] Waits (up to `limit`) for any Nous refresh in flight (or `refresh_pending` collection) before
     /// its transport is invalidated. Closing the transport cancels the POST, and one cut off after Portal rotated the
     /// pair loses the successor while the spent refresh token stops working later: the account was signed out.
+    /// For password accounts, flushes any queued cookie write so switching or teardown never drops a renewal.
     func settleRenewal(limit: Duration = .seconds(35)) async {
-        guard refreshFlight != nil || pendingCollector != nil else { return }
-        let began = ContinuousClock.now
-        let deadline = began + limit
-        while ContinuousClock.now < deadline {
-            if let flight = refreshFlight {
-                let done = (try? await untilDeadline(deadline, late: { GatewayFailure.timeout }) {
-                    _ = try? await flight.value
-                }) != nil
-                if !done { break }
-            } else if let pending = pendingCollector {
-                let done = (try? await untilDeadline(deadline, late: { GatewayFailure.timeout }) {
-                    await pending.value
-                }) != nil
-                if !done { break }
-            } else {
-                break
+        if refreshFlight != nil || pendingCollector != nil {
+            let began = ContinuousClock.now
+            let deadline = began + limit
+            while ContinuousClock.now < deadline {
+                if let flight = refreshFlight {
+                    let done = (try? await untilDeadline(deadline, late: { GatewayFailure.timeout }) {
+                        _ = try? await flight.value
+                    }) != nil
+                    if !done { break }
+                } else if let pending = pendingCollector {
+                    let done = (try? await untilDeadline(deadline, late: { GatewayFailure.timeout }) {
+                        await pending.value
+                    }) != nil
+                    if !done { break }
+                } else {
+                    break
+                }
             }
+            let what = logContext.map { ", \($0)" } ?? ""
+            AppLog.note("auth", "closing\(what): waited \(ConnectSteps.ms(began.duration(to: .now))) ms for the renewal in flight")
         }
-        let what = logContext.map { ", \($0)" } ?? ""
-        AppLog.note("auth", "closing\(what): waited \(ConnectSteps.ms(began.duration(to: .now))) ms for the renewal in flight")
+        if persisted, kind == .password {
+            persistCookies()
+            await vault.flush()
+        }
     }
 
     // MARK: Sending
@@ -137,6 +143,9 @@ actor GatewayAuth {
                                                         pool: pool ?? (GatewayAddress.isControlPath(route) ? .control : .bulk),
                                                         ceiling: GatewayAddress.responseLimit(path: route))
         if closed { throw GatewayFailure.connectionChanged }
+        if persisted, !verified, (200..<300).contains(response.statusCode), Self.isAuthenticatedAPI(route) {
+            verified = true
+        }
         noteCookies(response)
         // [kept-session] Only a 401 Hermes wrote is worth a refresh: one from whatever stands in front of it says nothing
         // about this session, and the refresh would go to the same wall.
@@ -242,8 +251,12 @@ actor GatewayAuth {
     /// /api/ route written by Hermes, after one single-flight refresh).
     func finishTransfer(_ response: HTTPURLResponse, body: Data? = nil, request: URLRequest, sentAccess: String?, retried: Bool) async throws -> Bool {
         if closed { throw GatewayFailure.connectionChanged }
+        let route = route(of: request.url)
+        if persisted, !verified, (200..<300).contains(response.statusCode), Self.isAuthenticatedAPI(route) {
+            verified = true
+        }
         noteCookies(response)
-        guard response.statusCode == 401, !retried, route(of: request.url).contains("/api/") else { return false }
+        guard response.statusCode == 401, !retried, route.contains("/api/") else { return false }
         if let body, !GatewayRefusal.isHermes(body) {
             AppLog.note("auth", "transfer answered 401, not by Hermes: session kept")
             return false
@@ -399,17 +412,26 @@ actor GatewayAuth {
             }
             return
         }
+        let tried = transport.cookies(for: base)
         do {
             try await checkMe(retry: false, timeout: 15)
+            verified = true
             persistCookies()
             return
         } catch let failure as GatewayFailure where failure.isRejection {
-            // Refused: the Keychain's copy of the cookies, once, if it differs from the jar.
+            // Refused: the Keychain's copy of the cookies, once, if it differs from what was just tried.
         }
+        await vault.flush()
         let saved = vault.peek(key)?.cookies ?? []
-        guard !saved.isEmpty, !SavedCookie.same(saved, transport.cookies(for: base)) else { throw GatewayFailure.sessionEnded }
+        let current = tried.isEmpty ? (stored.cookies ?? []) : tried
+        guard !saved.isEmpty,
+              !SavedCookie.same(saved, current),
+              !SavedCookie.same(saved, stored.cookies ?? []) else { throw GatewayFailure.sessionEnded }
         transport.installCookies(saved)
+        stored.cookies = saved
+        cookieLedger.set(saved)
         try await checkMe(retry: false, timeout: 15)
+        verified = true
         persistCookies()
     }
 
@@ -691,6 +713,12 @@ actor GatewayAuth {
         }
     }
 
+    private nonisolated static func isAuthenticatedAPI(_ route: String) -> Bool {
+        guard route.contains("/api/") else { return false }
+        let path = route.split(separator: "?", maxSplits: 1).first.map(String.init) ?? route
+        return path != "/api/status" && path != "/api/auth/providers"
+    }
+
     // MARK: Persistence
 
     /// The gateway renews a cookie session by setting fresh cookies on whatever response it renewed on.
@@ -699,23 +727,31 @@ actor GatewayAuth {
         persistCookies()
     }
 
-    /// Writes the jar's cookies to Keychain when they changed (name + value), for a verified, unrefused session only.
-    /// Written on the vault queue as a compare-and-swap against what this auth last saw in Keychain, so a write queued
-    /// just before a refusal, a sign-out or a new sign-in of the same account can never bring old cookies back.
+    /// Writes the jar's cookies to Keychain when they changed (name + value) or extended expiry, for a verified,
+    /// unrefused session only. Compares against `cookieLedger` (what Keychain is last known to hold) so a write that
+    /// failed while Keychain was transiently locked is retried on the next opportunity instead of skipped forever.
+    /// Written on the vault queue as a compare-and-swap against `cookieLedger`, so a write queued just before a
+    /// refusal, a sign-out or a new sign-in of the same account can never bring old cookies back.
     func persistCookies() {
         guard persisted, kind == .password, verified, rejection == nil, !closed else { return }
         let cookies = transport.cookies(for: base)
-        guard !cookies.isEmpty, !SavedCookie.same(cookies, stored.cookies ?? []) else { return }
+        guard !cookies.isEmpty else { return }
+        let persistedCookies = cookieLedger.value
+        guard !SavedCookie.same(cookies, persistedCookies) || SavedCookie.extendsExpiry(cookies, over: persistedCookies) else { return }
         stored.cookies = cookies
         let vault = self.vault, key = self.key, ledger = cookieLedger
         vault.later {
-            if vault.swapCookies(key, expected: ledger.value, new: cookies) { ledger.set(cookies) }
+            let expected = ledger.value
+            guard !SavedCookie.same(cookies, expected) || SavedCookie.extendsExpiry(cookies, over: expected) else { return }
+            if vault.swapCookies(key, expected: expected, new: cookies) { ledger.set(cookies) }
         }
     }
 
-    /// Backgrounding: keep the session current in Keychain (spec 01 §13.7).
+    /// Backgrounding: keep the session current in Keychain (spec 01 §13.7), awaiting queued cookie writes before iOS
+    /// suspends the process.
     func persistForBackground() async {
         persistCookies()
+        await vault.flush()
         let vault = self.vault
         await renewals.retryUnsaved { key, sent, renewed in vault.renewNous(key, sent: sent, renewed: renewed) }
     }

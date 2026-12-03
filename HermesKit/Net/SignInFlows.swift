@@ -112,7 +112,9 @@ nonisolated enum SignInFlows {
         let (meStatus, meBody) = try await control(base, "/api/auth/me", transport: transport)
         try requireSuccess(meStatus, meBody, refusal: .authRejected)
         try GatewayAuth.requireObject(meBody)
-        return (provider, transport.cookies(for: base))
+        let cookies = transport.cookies(for: base)
+        if cookies.isEmpty { AppLog.note("auth", "password sign-in verified without session cookies") }
+        return (provider, cookies)
     }
 
     /// Best-effort `POST /auth/logout {}` (5 s). Real Hermes answers 302 (not followed), fixtures 200; true only for 2xx.

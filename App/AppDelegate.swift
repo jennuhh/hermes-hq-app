@@ -111,6 +111,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     /// ends. What waits to be sent goes with the next launch.
     func applicationWillTerminate(_ application: UIApplication) {
         AppLog.note("app", "quit")
+        AccountVault.app.flushSync()
         RosterDiskWriter.shared.flush()
         DiagnosticLog.shared.flush()
     }

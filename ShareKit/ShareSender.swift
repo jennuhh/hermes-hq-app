@@ -405,7 +405,7 @@ nonisolated final class ShareSender: NSObject, URLSessionTaskDelegate, @unchecke
 
     private func jar() -> [[String: Any]] {
         guard let account, let url = URL(string: account.url) else { return [] }
-        return (session.configuration.httpCookieStorage?.cookies(for: url) ?? []).map(ShareAccounts.encode)
+        return GatewayCookies.matching(in: session.configuration.httpCookieStorage, for: url).map(ShareAccounts.encode)
     }
 
     /// The gateway renews a session on any response (Set-Cookie); the Keychain gets the renewal at once, for the app,

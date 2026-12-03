@@ -154,7 +154,7 @@ nonisolated final class HTTPTransport: Sendable {
     // MARK: Cookies
 
     func cookies(for url: URL) -> [SavedCookie] {
-        (jar?.cookies(for: url) ?? []).map(SavedCookie.init)
+        GatewayCookies.matching(in: jar, for: url).map(SavedCookie.init)
     }
 
     /// Replaces the jar's contents with saved cookies.
