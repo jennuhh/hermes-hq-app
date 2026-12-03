@@ -198,7 +198,7 @@ internal sealed class JobEditorDialog
     private void BotSection()
     {
         _form.Children.Add(JobsUi.Header("Bot"));
-        var wrap = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 96, ItemHeight = 76 };
+        var wrap = new HermesHQ.Features.Capabilities.FlowWrapPanel { HorizontalSpacing = 6, VerticalSpacing = 6 };
         foreach (var (id, name) in _model.Bots)
         {
             var chosen = id == _model.Form.Profile;

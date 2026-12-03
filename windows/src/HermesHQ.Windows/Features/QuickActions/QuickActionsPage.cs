@@ -126,8 +126,16 @@ public sealed partial class QuickActionsPage : Page, IKeyRefreshing
         ToolTipService.SetToolTip(_moreToolbarBtn, "More Options");
         AutomationProperties.SetAutomationId(_moreToolbarBtn, "favorites.toolbar.more");
         AutomationProperties.SetName(_moreToolbarBtn, "More Options");
-        _moreToolbarBtn.Click += (_, _) => _moreToolbarBtn.Flyout = BuildToolbarMenu();
-        _moreToolbarBtn.Flyout = BuildToolbarMenu();
+        var moreMenu = new MenuFlyout();
+        moreMenu.Opening += (_, _) =>
+        {
+            moreMenu.Items.Clear();
+            var built = BuildToolbarMenu();
+            var items = built.Items.ToList();
+            built.Items.Clear();
+            foreach (var item in items) moreMenu.Items.Add(item);
+        };
+        _moreToolbarBtn.Flyout = moreMenu;
 
         var toolbarRight = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         toolbarRight.Children.Add(_searchBox);

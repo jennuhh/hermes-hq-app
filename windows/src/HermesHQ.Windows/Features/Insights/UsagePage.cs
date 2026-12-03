@@ -66,9 +66,12 @@ public sealed partial class UsagePage : InsightsPage, HermesHQ.Shell.IKeyRefresh
         Ui.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { _queued = false; Render(); });
     }
 
+    private ScrollViewer? _bodyScroll;
+
     private void Render()
     {
         if (_model is not { } m) return;
+        var prevOffset = _bodyScroll?.VerticalOffset ?? 0;
         UIElement body = m.State switch
         {
             UsagePageModel.Load.Loading => Kit.Loading($"Loading {CommandCenterNames.Usage}…", m.Retry),
@@ -77,6 +80,9 @@ public sealed partial class UsagePage : InsightsPage, HermesHQ.Shell.IKeyRefresh
             _ when _wide && m.Usage != null => Dashboard(m, m.Usage),
             _ => List(m),
         };
+        _bodyScroll = body as ScrollViewer;
+        if (_bodyScroll is { } sv && prevOffset > 0)
+            sv.Loaded += (_, _) => sv.ChangeView(null, prevOffset, null, true);
         SetBody(body);
     }
 

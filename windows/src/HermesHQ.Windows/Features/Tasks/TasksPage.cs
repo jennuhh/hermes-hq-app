@@ -240,7 +240,18 @@ public sealed partial class TasksPage : Page, IKeyRefreshing
         root.Children.Add(_pane);
         Content = root;
 
-        SizeChanged += (_, _) => Render();
+        bool? lastWide = null;
+        SizeChanged += (_, _) =>
+        {
+            var total = ActualWidth > 0 ? ActualWidth : 1000;
+            var contentWidth = Math.Max(320, total - 240);
+            var wide = ActualWidth <= 0 || TasksNavigationLayout.ShouldUseTable(true, contentWidth);
+            if (lastWide != wide)
+            {
+                lastWide = wide;
+                Render();
+            }
+        };
         Accelerator(VirtualKey.F5, VirtualKeyModifiers.None, KeyRefresh);
         Accelerator(VirtualKey.R, VirtualKeyModifiers.Control, KeyRefresh);
         Accelerator(VirtualKey.F, VirtualKeyModifiers.Control, () => _search.Focus(FocusState.Keyboard));

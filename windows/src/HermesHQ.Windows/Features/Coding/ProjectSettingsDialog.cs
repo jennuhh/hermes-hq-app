@@ -34,6 +34,7 @@ public static class ProjectSettingsDialog
         var draft = store.SettingsFor(projectKey);
         var repo = store.RepoFor(projectKey);
         var body = new StackPanel { Spacing = 8, MinWidth = 440 };
+        ContentDialog? dialog = null;
 
         void Render()
         {
@@ -76,6 +77,7 @@ public static class ProjectSettingsDialog
                 var repoBtn = Quiet(repo != null ? "Change…" : "Link…", () =>
                 {
                     store.SaveSettings(draft);
+                    dialog?.Hide();
                     CodingFeature.OpenProjectRepository(new CodingProjectContext(projectKey, projectLabel, defaultFolder));
                 });
                 body.Children.Add(SettingRow($"Repository ({repoDesc})", repoBtn));
@@ -162,7 +164,7 @@ public static class ProjectSettingsDialog
         }
 
         Render();
-        var dialog = new ContentDialog
+        dialog = new ContentDialog
         {
             Title = $"{projectLabel} Settings",
             Content = new ScrollViewer { Content = body, MaxHeight = 560, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },

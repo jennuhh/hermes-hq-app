@@ -112,15 +112,32 @@ public sealed class ChatInspector : IDisposable
     {
         if (_disposed) return;
         AttachCodingStore();
-        if (_tab == Tab.Info)
+        _root.SizeChanged -= OnRootSizeChanged;
+        _root.SizeChanged += OnRootSizeChanged;
+        if (_tab == Tab.Info && _root.ActualWidth > 1)
         {
             EnsurePRStatusLoaded();
             StartCommandsPolling();
         }
     }
 
+    private void OnRootSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_disposed) return;
+        if (_tab == Tab.Info && e.NewSize.Width > 1)
+        {
+            EnsurePRStatusLoaded();
+            StartCommandsPolling();
+        }
+        else if (e.NewSize.Width <= 1)
+        {
+            StopCommandsPolling();
+        }
+    }
+
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _root.SizeChanged -= OnRootSizeChanged;
         StopCommandsPolling();
         DetachCodingStore();
     }
@@ -351,7 +368,6 @@ public sealed class ChatInspector : IDisposable
         {
             if (!string.Equals(a[i].Id, b[i].Id, StringComparison.Ordinal)
                 || !string.Equals(a[i].Status, b[i].Status, StringComparison.Ordinal)
-                || !Equals(a[i].UptimeSeconds, b[i].UptimeSeconds)
                 || !string.Equals(a[i].OutputTail, b[i].OutputTail, StringComparison.Ordinal)
                 || !string.Equals(a[i].Command, b[i].Command, StringComparison.Ordinal))
                 return false;

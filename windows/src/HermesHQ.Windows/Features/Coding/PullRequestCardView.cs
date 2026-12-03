@@ -117,7 +117,7 @@ public sealed class PullRequestCardView : UserControl
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.Children.Add(bar);
 
-        var scroller = new ScrollViewer { Content = _body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollMode = ScrollMode.Disabled };
+        var scroller = new ScrollViewer { Content = _body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollMode = ScrollMode.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto };
         Grid.SetRow(scroller, 1);
         root.Children.Add(scroller);
         Grid.SetRow(_pinnedBar, 2);
@@ -129,7 +129,11 @@ public sealed class PullRequestCardView : UserControl
         Render();
     }
 
-    private void OnCommentsChanged() => Render();
+    private void OnCommentsChanged()
+    {
+        if (_openDiffFile != null) return;
+        Render();
+    }
 
     private async Task RefreshStatusAsync()
     {

@@ -346,6 +346,17 @@ internal sealed class TerminalView : UserControl
                 Send([b]);
                 e.Handled = true;
             }
+            return;
+        }
+        if (alt && !ctrl)
+        {
+            var ch = KeyChar(e.Key, shift);
+            if (ch != null)
+            {
+                var c = shift && char.IsLetter(ch.Value) ? char.ToUpperInvariant(ch.Value) : ch.Value;
+                Send([(byte)0x1B, (byte)c]);
+                e.Handled = true;
+            }
         }
     }
 

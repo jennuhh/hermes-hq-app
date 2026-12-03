@@ -189,7 +189,7 @@ internal sealed class FavoritesLiveModel : IDisposable
             _kanbanPrimed = false;
             if (client != null)
             {
-                _tasks = new TasksStore(new TasksApi(new GatewaySessionRest(client.Session)));
+                _tasks = HermesHQ.Features.Tasks.TasksHub.For(client)?.Store ?? new TasksStore(new TasksApi(new GatewaySessionRest(client.Session)));
                 _tasks.Changed += OnSourceChanged;
                 _kanban = new KanbanStore(new KanbanApi(new GatewaySessionRest(client.Session)), client.AccountId, new FileKanbanPrefs());
                 _kanban.Changed += OnSourceChanged;

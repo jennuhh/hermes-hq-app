@@ -183,11 +183,19 @@ public abstract partial class PageHost : Page, IKeyRefreshing
         Draw();
     }
 
+    private Screen? _lastDrawnScreen;
+
     internal void Draw()
     {
         if (Top is not { } top) return;
+        var sameScreen = ReferenceEquals(_lastDrawnScreen, top);
+        var prevOffset = sameScreen && _body.Content is ScrollViewer prevSv ? prevSv.VerticalOffset : 0;
+        _lastDrawnScreen = top;
         DrawBar();
-        _body.Content = top.Build();
+        var next = top.Build();
+        if (sameScreen && prevOffset > 0 && next is ScrollViewer nextSv)
+            nextSv.Loaded += (_, _) => nextSv.ChangeView(null, prevOffset, null, true);
+        _body.Content = next;
     }
 
     internal void DrawBar()

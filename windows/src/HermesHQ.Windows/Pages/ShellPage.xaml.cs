@@ -1151,6 +1151,7 @@ public sealed partial class ShellPage : Page
     {
         if (_client == null || _hub == null) return;
         var gen = ++_navGeneration;
+        var isHistoryNav = _navigatingHistory;
         EndWaking(d);
         App.Window?.DismissToolTips();
         try
@@ -1183,7 +1184,8 @@ public sealed partial class ShellPage : Page
                         bots.MarkRead(bot.Name);
                         RecordWorkspaceOpen(
                             new WorkspaceTabRecord(WorkspaceTabKind.Bot, bot.Name, bot.Name, bot.DisplayName),
-                            new WorkspaceBotNav(bot.Name));
+                            new WorkspaceBotNav(bot.Name),
+                            recordHistory: !isHistoryNav);
                     }
                     catch (Exception x) when (x is GatewayException or BotWriteException)
                     {
@@ -1591,14 +1593,14 @@ public sealed partial class ShellPage : Page
         _tabList.Save(_client.AccountId, FilePreferences.Shared);
     }
 
-    private void RecordWorkspaceOpen(WorkspaceTabRecord record, WorkspaceNavDestination nav)
+    private void RecordWorkspaceOpen(WorkspaceTabRecord record, WorkspaceNavDestination nav, bool recordHistory = true)
     {
         if (record.TabId != _closingTabId)
         {
             _closingTabId = null;
             if (_tabList.Open(record)) PersistWorkspaceTabs();
         }
-        if (!_navigatingHistory) _history.Record(nav);
+        if (recordHistory && !_navigatingHistory) _history.Record(nav);
         SyncWorkspaceBar();
     }
 

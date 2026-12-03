@@ -570,25 +570,35 @@ public sealed partial class CodingPipelinePage : Page, IKeyRefreshing
         menu.Items.Add(openChat);
     }
 
+    private string? _paneSessionKey;
+
     private void RenderSelectedPane()
     {
         if (_selectedSessionKey == null || _sessions.FirstOrDefault(s => s.Key == _selectedSessionKey) is not { } session)
         {
             _pane.Visibility = Visibility.Collapsed;
             _paneHost.Content = null;
+            _paneSessionKey = null;
             return;
         }
         var status = _store.StatusFor(session.Profile, session.Id)
             ?? session.PullRequest
             ?? new SessionPRStatus(SessionPRState.Unknown, SessionPRUnknownReason.Checking, Branch: session.Branch);
+        if (_paneHost.Content is PullRequestCardView existing && _paneSessionKey == session.Key)
+        {
+            existing.UpdateStatus(status);
+            _pane.Visibility = Visibility.Visible;
+            return;
+        }
         var comments = CodingFeature.GetCommentStore(session.Key);
+        _paneSessionKey = session.Key;
         _paneHost.Content = new PullRequestCardView(
             session,
             status,
             _store,
             comments,
             action => _ = HandleActionAsync(session, status, action, comments),
-            onClose: () => { _selectedSessionKey = null; Render(); },
+            onClose: () => { _selectedSessionKey = null; _paneSessionKey = null; Render(); },
             botName: BotName(session.Profile),
             chatWorking: session.IsRunning || session.Status == SessionStatus.Working,
             onRepository: () => CodingFeature.OpenProjectRepository(_project));

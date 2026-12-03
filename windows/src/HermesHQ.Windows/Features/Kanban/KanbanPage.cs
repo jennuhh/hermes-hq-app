@@ -42,6 +42,7 @@ public sealed partial class KanbanPage : Page
         Padding = new Thickness(KanbanBoardGeometry.Side, KanbanBoardGeometry.Top, KanbanBoardGeometry.Side, KanbanBoardGeometry.Side),
     };
     private readonly ScrollViewer _boardScroll;
+    private readonly Dictionary<string, double> _columnScrollOffsets = new(StringComparer.Ordinal);
     private readonly Grid _state = new() { Visibility = Visibility.Collapsed };
     private readonly ContentControl _panelHost = new() { IsTabStop = false, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
     private readonly Border _panel;
@@ -647,6 +648,9 @@ public sealed partial class KanbanPage : Page
         Grid.SetRow(headerDivider, 1);
         grid.Children.Add(headerDivider);
         var scroll = new ScrollViewer { Content = cards, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        if (_columnScrollOffsets.TryGetValue(status, out var savedOffset) && savedOffset > 0)
+            scroll.Loaded += (_, _) => scroll.ChangeView(null, savedOffset, null, true);
+        scroll.ViewChanged += (_, _) => _columnScrollOffsets[status] = scroll.VerticalOffset;
         Grid.SetRow(scroll, 2);
         grid.Children.Add(scroll);
         var restBackground = Brush("SubtleFillColorSecondaryBrush");

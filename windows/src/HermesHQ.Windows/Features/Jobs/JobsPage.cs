@@ -28,6 +28,7 @@ public sealed partial class JobsPage : Page
 {
     private readonly DispatcherQueue _ui = DispatcherQueue.GetForCurrentThread();
     private readonly StackPanel _list = new() { Padding = new Thickness(8, 0, 8, 16) };
+    private readonly ScrollViewer _listScroll;
     private readonly StackPanel _state = new() { Spacing = 8, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 280 };
     private readonly ProgressRing _loading = new() { IsActive = false, Width = 28, Height = 28 };
     private readonly Grid _pane = new();
@@ -91,9 +92,9 @@ public sealed partial class JobsPage : Page
         _search.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Escape) { _search.Text = ""; ToggleSearch(); } };
         Grid.SetRow(_search, 1);
         left.Children.Add(_search);
-        var scroll = new ScrollViewer { Content = _list };
-        Grid.SetRow(scroll, 2);
-        left.Children.Add(scroll);
+        _listScroll = new ScrollViewer { Content = _list };
+        Grid.SetRow(_listScroll, 2);
+        left.Children.Add(_listScroll);
         Grid.SetRow(_state, 2);
         left.Children.Add(_state);
         Grid.SetRow(_loading, 2);
@@ -268,6 +269,7 @@ public sealed partial class JobsPage : Page
     private void Reload()
     {
         if (_store is not { } store || _actions == null) return;
+        var savedOffset = _listScroll.VerticalOffset;
         DrawScope(store);
         UpdateInboxButton();
         _add.IsEnabled = !store.ReadOnlyGateway;
@@ -299,6 +301,8 @@ public sealed partial class JobsPage : Page
             }
             _list.Children.Add(SoftSectionCard(group));
         }
+        if (savedOffset > 0)
+            _ui.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _listScroll.ChangeView(null, savedOffset, null, true));
         // Blueprints follow the jobs (and the search); with no jobs the "No Jobs" words sit above them.
         var blueprints = store.HasList ? store.Blueprints.Where(b => JobBlueprints.Matches(b, words)).ToList() : [];
         // Empty Jobs with zero blueprints (Mac 1250): body already offers New Job…, so header shows "Jobs" alone.

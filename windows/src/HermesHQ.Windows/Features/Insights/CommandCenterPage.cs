@@ -31,6 +31,7 @@ public sealed partial class CommandCenterPage : InsightsPage, IKeyRefreshing
     private bool _dashMounted;
     private bool _queued;
     private ScrollViewer? _scroll;
+    private double _recentLogsScrollOffset;
 
     public CommandCenterPage()
     {
@@ -610,10 +611,17 @@ public sealed partial class CommandCenterPage : InsightsPage, IKeyRefreshing
                 }
                 var i = 0;
                 foreach (var line in logs.Lines.Take(120)) stack.Children.Add(LogLine(line, 3, i++));
+                var logScroller = new ScrollViewer { Content = stack, HorizontalScrollMode = ScrollMode.Disabled };
+                if (_recentLogsScrollOffset > 0)
+                {
+                    var restoreOffset = _recentLogsScrollOffset;
+                    logScroller.Loaded += (_, _) => logScroller.ChangeView(null, restoreOffset, null, true);
+                }
+                logScroller.ViewChanged += (_, _) => _recentLogsScrollOffset = logScroller.VerticalOffset;
                 content = new Border
                 {
                     CornerRadius = new CornerRadius(8), Background = Brush("SolidBackgroundFillColorBaseBrush"),
-                    Child = new ScrollViewer { Content = stack, HorizontalScrollMode = ScrollMode.Disabled },
+                    Child = logScroller,
                 };
                 break;
         }

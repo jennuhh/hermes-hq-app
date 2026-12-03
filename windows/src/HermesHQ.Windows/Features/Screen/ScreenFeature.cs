@@ -18,6 +18,15 @@ namespace HermesHQ.Features.Screen;
 /// its own beside the main one (closing it comes back to where you were, as UX study #94 asks of the Mac's).
 internal static class ScreenFeature
 {
+    static ScreenFeature()
+    {
+        AppState.ClientChanged += _ =>
+        {
+            if (App.Window?.DispatcherQueue is { } q) q.TryEnqueue(Drop);
+            else Drop();
+        };
+    }
+
     private static ScreenService? _service;
     private static string? _serviceAccount;
     private static readonly IKeyValueStore Prefs = new JsonFileStore(Path.Combine(AppPaths.Root, "screen.json"));

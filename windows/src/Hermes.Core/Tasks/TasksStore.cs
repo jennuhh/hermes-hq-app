@@ -1277,13 +1277,19 @@ public sealed class TasksStore
 
         var generation = ++_readGeneration;
         var leftAt = _writes;
-        Loading = true;
-        Changed?.Invoke();
+        var showLoading = !HasList || force;
+        var hadError = Error != null || NeedsAddOn;
+        var unchanged = false;
+        if (showLoading)
+        {
+            Loading = true;
+            Changed?.Invoke();
+        }
         try
         {
             var answer = await Api.ListAsync(HasList && !force && Rev > 0 ? Rev : null);
             if (_closed || generation != _readGeneration) return;
-            if (answer.Unchanged) { Error = null; NeedsAddOn = false; return; }
+            if (answer.Unchanged) { Error = null; NeedsAddOn = false; unchanged = true; return; }
             if (answer.Tasks is not { } fresh)
             {
                 NeedsAddOn = await Api.AddOnServesTasksAsync() != true;
@@ -1333,7 +1339,12 @@ public sealed class TasksStore
         }
         finally
         {
-            if (!_closed && generation == _readGeneration) { Loading = false; Changed?.Invoke(); }
+            if (!_closed && generation == _readGeneration)
+            {
+                var wasLoading = Loading;
+                Loading = false;
+                if (!unchanged || wasLoading || hadError) Changed?.Invoke();
+            }
         }
     }
 

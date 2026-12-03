@@ -214,6 +214,7 @@ public static class TranscriptFeature
         ctx.Closed += () =>
         {
             closed = true;
+            inspector.Dispose();
             session.EventApplied -= OnEvent;
             session.Changed -= OnChanged;
             ctx.TranscriptChanged -= OnInspectorTrigger;
