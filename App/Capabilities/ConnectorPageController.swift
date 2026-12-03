@@ -227,7 +227,7 @@ final class ConnectorPageModel {
         let start = ContinuousClock.now
         do {
             let probe = try await store.mcpTest(name, profile: profile)
-            if probe.oauthNeeded {
+            if probe.needsSignIn {
                 needsAuthProbe = true; toolsState = .idle
                 AppLog.trace("connect", "connector \(name) probe: needs auth")
                 return

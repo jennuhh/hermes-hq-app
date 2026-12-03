@@ -171,13 +171,19 @@ nonisolated struct McpProbe: Sendable, Hashable {
     var tools: [McpTool]
     var error: String?
     var oauthNeeded: Bool
+    var oauthTokensPresent: Bool? = nil
+
+    /// True only when the probe failed for missing OAuth credentials. Hermes's `mcp.servers.test` sets
+    /// `oauth_needed: true` on every `auth: oauth` server even when `ok: true` and `oauth_tokens_present: true`.
+    var needsSignIn: Bool { oauthNeeded && (!ok || oauthTokensPresent == false) }
 
     static func read(_ value: JSONValue) -> McpProbe {
         McpProbe(ok: value["ok"]?.bool ?? false,
                  tools: (value["tools"]?.array ?? []).compactMap { row in
                      RosterText.trimmed(row["name"]).map { McpTool(name: $0, description: RosterText.text(row["description"])) }
                  },
-                 error: RosterText.trimmed(value["error"]), oauthNeeded: value["oauth_needed"]?.bool ?? false)
+                 error: RosterText.trimmed(value["error"]), oauthNeeded: value["oauth_needed"]?.bool ?? false,
+                 oauthTokensPresent: value["oauth_tokens_present"]?.bool)
     }
 }
 
