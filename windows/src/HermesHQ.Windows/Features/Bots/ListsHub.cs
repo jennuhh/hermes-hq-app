@@ -123,15 +123,22 @@ public sealed class ListsHub
         {
             Interlocked.Exchange(ref _posted, 0);
             if (_life.IsCancellationRequested || AppShutdown.Stopping) return;
-            Sessions.BotNames = Bots.Rows.ToDictionary(b => b.Id, b => b.Name);
-            Sessions.BotOrder = Bots.Rows.Where(b => !b.Hidden).Select(b => b.Id).ToList();
-            if (Bots.Rows.Count > 0 && !_jumpListUpdated)
+            try
             {
-                _jumpListUpdated = true;
-                var botsForJump = Bots.Rows.Where(b => !b.Hidden).Select(b => (b.Id, b.Name)).ToList();
-                _ = WindowsShellIntegration.UpdateJumpListAsync(botsForJump);
+                Sessions.BotNames = Bots.Rows.ToDictionary(b => b.Id, b => b.Name);
+                Sessions.BotOrder = Bots.Rows.Where(b => !b.Hidden).Select(b => b.Id).ToList();
+                if (Bots.Rows.Count > 0 && !_jumpListUpdated)
+                {
+                    _jumpListUpdated = true;
+                    var botsForJump = Bots.Rows.Where(b => !b.Hidden).Select(b => (b.Id, b.Name)).ToList();
+                    _ = WindowsShellIntegration.UpdateJumpListAsync(botsForJump);
+                }
+                Changed?.Invoke();
             }
-            Changed?.Invoke();
+            catch (Exception ex)
+            {
+                AppLog.Error("lists-hub", ex);
+            }
         });
     }
 

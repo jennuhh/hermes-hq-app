@@ -1610,7 +1610,7 @@ public sealed partial class ShellPage : Page
         var tabsChanged = false;
         var items = new List<WorkspaceBarTab>(_tabList.Tabs.Count);
 
-        foreach (var record in _tabList.Tabs)
+        foreach (var record in _tabList.Tabs.ToList())
         {
             var title = record.Title;
             var working = false;
