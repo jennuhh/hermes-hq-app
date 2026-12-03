@@ -224,7 +224,12 @@ internal static class BackgroundsPane
                 var washTrailing = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
                 washTrailing.Children.Add(washSlider);
                 washTrailing.Children.Add(washLabel);
-                UIElement? blurRow = isSolid ? null : Kit.Toggle(null, "Blur", null, state.Blur, on => { prefs.SetBlur(place, on); Draw(); }, "backgrounds.blur");
+                UIElement? blurRow = effective is BackdropSource.Photo
+                    ? Kit.Toggle(null, "Blur Photo", null, state.Blur, on => { prefs.SetBlur(place, on); Draw(); }, "backgrounds.blur")
+                    : null;
+                UIElement? bubblesRow = !ThemeService.State.DesktopLook
+                    ? BuildBubbleStylePickerRow(Draw)
+                    : null;
                 UIElement? cardsRow = place == BackdropPlace.App
                     ? BuildCardsPickerRow(prefs, state.CardStyle, Draw)
                     : null;
@@ -232,7 +237,7 @@ internal static class BackgroundsPane
                     ? "Studio Matte solids stay crisp without blur."
                     : place == BackdropPlace.App ? BackdropPrefs.AppNote : BackdropPrefs.ChatNote;
                 sections.Add(Kit.Section("Adjustments", footer,
-                    Kit.Row(null, BackdropPrefs.WashLabel, null, washTrailing, "backgrounds.dim"), blurRow, cardsRow));
+                    Kit.Row(null, BackdropPrefs.WashLabel, null, washTrailing, "backgrounds.dim"), blurRow, bubblesRow, cardsRow));
             }
 
             if (!followsApp)
@@ -342,7 +347,42 @@ internal static class BackgroundsPane
             };
             strip.Children.Add(btn);
         }
-        return Kit.Row(null, CardStyles.Label, current.Caption(), strip, "backgrounds.cards");
+        return Kit.Row(null, "List Cards", current.Caption() + " (Sessions, Jobs, Tasks)", strip, "backgrounds.cards");
+    }
+
+    /// Direct 4-way Chat Bubble Style picker (Solid | Tinted | Glass | Card) right inside Backgrounds.
+    private static FrameworkElement BuildBubbleStylePickerRow(Action redraw)
+    {
+        var current = ThemeService.State.BubbleStyle;
+        var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0 };
+        var choices = new[]
+        {
+            ("Solid", BubbleStyle.Solid),
+            ("Tinted", BubbleStyle.Tinted),
+            ("Glass", BubbleStyle.Glass),
+            ("Card", BubbleStyle.Card),
+        };
+        for (var i = 0; i < choices.Length; i++)
+        {
+            var (label, value) = choices[i];
+            var btn = new ToggleButton
+            {
+                Content = label,
+                IsChecked = current == value,
+                Padding = new Thickness(10, 4, 10, 4),
+                MinWidth = 0,
+                CornerRadius = new CornerRadius(i == 0 ? 4 : 0, i == choices.Length - 1 ? 4 : 0, i == choices.Length - 1 ? 4 : 0, i == 0 ? 4 : 0),
+            };
+            AutomationProperties.SetName(btn, label);
+            AutomationProperties.SetAutomationId(btn, $"backgrounds.bubbles.{value.Raw()}");
+            btn.Click += (_, _) =>
+            {
+                if (value != ThemeService.State.BubbleStyle) { ThemeService.SetBubbleStyle(value); redraw(); }
+                else btn.IsChecked = true;
+            };
+            strip.Children.Add(btn);
+        }
+        return Kit.Row(null, "Chat Bubbles", "Style of message bubbles over your background", strip, "backgrounds.bubbles");
     }
 
     private static StackPanel TileSection(string title, FrameworkElement grid)
