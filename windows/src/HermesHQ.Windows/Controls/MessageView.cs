@@ -1491,6 +1491,24 @@ public sealed partial class MessageView : ContentControl
             menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(react);
         }
+        // In-Chat Pinned Messages: Pin / Unpin locally for this chat.
+        if (owner != null && !m.IsStreaming && !m.IsPending && m.Error == null)
+        {
+            var sessionKey = Features.Transcript.PinnedMessagesStore.Key(owner.Session.Profile, owner.Session.StoredId);
+            var isPinned = Features.Transcript.PinnedMessagesStore.IsPinned(sessionKey, m.Id);
+            var pinItem = new MenuFlyoutItem
+            {
+                Text = isPinned ? "Unpin Message" : "Pin Message",
+                Icon = new FontIcon { Glyph = "\uE718" },
+            };
+            pinItem.Click += (_, _) =>
+            {
+                var preview = string.Join(" ", m.Parts.OfType<TextPart>().Select(p => p.Text));
+                if (string.IsNullOrWhiteSpace(preview)) preview = m.Text;
+                Features.Transcript.PinnedMessagesStore.Toggle(sessionKey, m.Id, preview);
+            };
+            menu.Items.Add(pinItem);
+        }
         return menu;
     }
 

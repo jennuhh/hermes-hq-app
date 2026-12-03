@@ -24,6 +24,29 @@ public sealed partial class MainWindow : Window
     private bool _keepsFrame;
     private bool _backdropHooked;
     private string? _lastSavedFrame;
+    private GlobalHotkey? _globalHotkey;
+
+    public bool IsAlwaysOnTop => AppWindow.Presenter is OverlappedPresenter p && p.IsAlwaysOnTop;
+
+    public event Action<bool>? AlwaysOnTopChanged;
+
+    public bool ToggleAlwaysOnTop()
+    {
+        if (AppWindow.Presenter is not OverlappedPresenter p) return false;
+        p.IsAlwaysOnTop = !p.IsAlwaysOnTop;
+        AlwaysOnTopChanged?.Invoke(p.IsAlwaysOnTop);
+        return p.IsAlwaysOnTop;
+    }
+
+    public void SummonToFront()
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            GlobalHotkey.BringToFront(hwnd);
+            Activate();
+        });
+    }
 
     public MainWindow()
     {
@@ -34,6 +57,11 @@ public sealed partial class MainWindow : Window
         if (AppWindow.Presenter is OverlappedPresenter p) { p.PreferredMinimumWidth = MinWidth; p.PreferredMinimumHeight = MinHeight; }
         RestoreWindowFrame();
         HookGlassBackdrop();
+        if (!Automation.Enabled)
+        {
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            _globalHotkey = new GlobalHotkey(hwnd, SummonToFront);
+        }
         AppWindow.Changed += (_, e) => { if (e.DidPositionChange || e.DidSizeChange) PersistWindowFrame(); };
         AppWindow.Closing += async (_, args) =>
         {
@@ -42,6 +70,8 @@ public sealed partial class MainWindow : Window
         };
         Closed += (_, _) =>
         {
+            _globalHotkey?.Dispose();
+            _globalHotkey = null;
             UnhookGlassBackdrop();
             Lifetime.OnClosed(LaunchFlow.Closed);
         };

@@ -191,6 +191,9 @@ public static class BackdropCatalog
 
     public static readonly IReadOnlyList<BackdropPresetInfo> Ombre =
     [
+        new("ombreAuto", "Auto Time-of-Day", BackdropGroup.Ombre, 0xF7C9D6, 0x362233, 0xFDEEB9, 0x332D22,
+            LightStops: [0xF7C9D6, 0xD8CBF4, 0xC2EAD7, 0xC1DDF8, 0xFADAC0, 0xFDEEB9],
+            DarkStops: [0x362233, 0x28213D, 0x1D2E2C, 0x1C283B, 0x352524, 0x332D22]),
         new("ombrePrism", "Pastel Prism", BackdropGroup.Ombre, 0xF7C9D6, 0x362233, 0xFDEEB9, 0x332D22,
             LightStops: [0xF7C9D6, 0xD8CBF4, 0xC2EAD7, 0xC1DDF8, 0xFADAC0, 0xFDEEB9],
             DarkStops: [0x362233, 0x28213D, 0x1D2E2C, 0x1C283B, 0x352524, 0x332D22]),
@@ -207,6 +210,16 @@ public static class BackdropCatalog
             LightStops: [0xFDEEB9, 0xFAD8BE, 0xF7C9D6, 0xD8CBF4, 0xC2DEF8],
             DarkStops: [0x342D22, 0x372624, 0x362233, 0x28213D, 0x1D283D]),
     ];
+
+    /// Picks a pastel ombré preset id based on local hour of day (for `ombreAuto`).
+    public static string OmbreIdForHour(int hour) => hour switch
+    {
+        >= 5 and < 11 => "ombrePeachCream",
+        >= 11 and < 15 => "ombreMintSky",
+        >= 15 and < 19 => "ombrePrism",
+        >= 19 and < 23 => "ombreBlushLavender",
+        _ => "ombreSunsetPrism",
+    };
 
     public static readonly IReadOnlyList<BackdropPresetInfo> All =
         [.. Classic, .. Ombre, .. Solids, .. Photographic, .. Illustrated, .. Painted, .. Doodles];

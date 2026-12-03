@@ -137,6 +137,15 @@ public sealed partial class ShellPage : Page
             Navigator.Open("sessions");
             return true;
         });
+        AddRawAccelerator(Windows.System.VirtualKey.T, Windows.System.VirtualKeyModifiers.Control | Windows.System.VirtualKeyModifiers.Shift, () =>
+        {
+            if (App.Window is { } win)
+            {
+                PinTopButton.IsChecked = win.ToggleAlwaysOnTop();
+                return true;
+            }
+            return false;
+        });
         AddShortcut(ShellKeys.KeyboardShortcuts, ShowShortcuts);   // Help › Keyboard Shortcuts, the Mac's ⌘/
         // Ctrl+1…9: the places in the Mac's numbered order (PlaceKeys: Bots, the places, the Tools; Ctrl+9 the last).
         for (var i = 1; i <= 9; i++)
@@ -1346,6 +1355,11 @@ public sealed partial class ShellPage : Page
     {
         try { if (_hub != null) await _hub.RefreshAsync(); }
         catch (Exception ex) { AppLog.Error("shell", ex); }
+    }
+
+    private void PinTop_Click(object sender, RoutedEventArgs e)
+    {
+        if (App.Window is { } win) PinTopButton.IsChecked = win.ToggleAlwaysOnTop();
     }
 
     private void Settings_Click(object sender, RoutedEventArgs e) => SettingsWindows.Show();

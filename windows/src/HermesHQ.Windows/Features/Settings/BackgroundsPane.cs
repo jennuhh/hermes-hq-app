@@ -60,6 +60,8 @@ public static class BackdropPainter
 
         if (source is BackdropSource.Preset preset && BackdropCatalog.Find(preset.Id) is { } info)
         {
+            if (info.Id == "ombreAuto")
+                info = BackdropCatalog.Find(BackdropCatalog.OmbreIdForHour(DateTime.Now.Hour)) ?? info;
             if (info.Stops(dark) is { Length: >= 2 } stops)
             {
                 var ombre = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };

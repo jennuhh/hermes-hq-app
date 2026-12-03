@@ -96,6 +96,75 @@ public static class TranscriptFeature
         Hermes.Core.Settings.ChatPrefs.Changed += OnChatPrefsChanged;
         ctx.Closed += () => { filesClosed = true; Hermes.Core.Settings.ChatPrefs.Changed -= OnChatPrefsChanged; };
 
+        // In-Chat Pinned Messages bar in the chat shelf.
+        var pinKey = PinnedMessagesStore.Key(session.Profile, session.StoredId);
+        var pinHost = new ContentControl { IsTabStop = false, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        ctx.Shelf.Children.Insert(0, pinHost);
+        void RenderPins()
+        {
+            var pins = PinnedMessagesStore.List(pinKey);
+            if (pins.Count == 0) { pinHost.Content = null; return; }
+            var latest = pins[0];
+            var row = new Grid { ColumnSpacing = 8 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(new FontIcon
+            {
+                Glyph = "\uE718", FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
+                Foreground = ThemeBrushes.Get("AccentTextFillColorPrimaryBrush"),
+            });
+            var text = new TextBlock
+            {
+                Text = pins.Count == 1 ? latest.Preview : $"({pins.Count} pinned) {latest.Preview}",
+                FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = ThemeBrushes.Get("TextFillColorPrimaryBrush"),
+            };
+            Grid.SetColumn(text, 1);
+            row.Children.Add(text);
+            var manage = new Button
+            {
+                Style = Application.Current.Resources["QuietButtonStyle"] as Style,
+                Content = new FontIcon { Glyph = "\uE712", FontSize = 12 },
+                Padding = new Thickness(6, 2, 6, 2),
+            };
+            ToolTipService.SetToolTip(manage, "Pinned Messages");
+            var flyout = new MenuFlyout();
+            foreach (var p in pins)
+            {
+                var captured = p;
+                var sub = new MenuFlyoutSubItem { Text = captured.Preview.Length > 60 ? captured.Preview[..57] + "…" : captured.Preview };
+                var copy = new MenuFlyoutItem { Text = "Copy", Icon = new FontIcon { Glyph = "\uE8C8" } };
+                copy.Click += (_, _) => Services.SafeClipboard.TrySetText(captured.Preview);
+                var unpin = new MenuFlyoutItem { Text = "Unpin", Icon = new FontIcon { Glyph = "\uE77A" } };
+                unpin.Click += (_, _) => PinnedMessagesStore.Unpin(pinKey, captured.MessageId);
+                sub.Items.Add(copy);
+                sub.Items.Add(unpin);
+                flyout.Items.Add(sub);
+            }
+            manage.Flyout = flyout;
+            Grid.SetColumn(manage, 2);
+            row.Children.Add(manage);
+            pinHost.Content = new Border
+            {
+                Background = ThemeBrushes.Get("HQSoftCardBrush"),
+                BorderBrush = ThemeBrushes.Get("HQSoftCardStrokeBrush"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(10, 5, 6, 5),
+                Margin = new Thickness(12, 4, 12, 2),
+                Child = row,
+            };
+        }
+        void OnPinsChanged(string changedKey)
+        {
+            if (changedKey == pinKey) ui.TryEnqueue(() => { if (!filesClosed) RenderPins(); });
+        }
+        PinnedMessagesStore.Changed += OnPinsChanged;
+        ctx.Closed += () => PinnedMessagesStore.Changed -= OnPinsChanged;
+        RenderPins();
+
         // "Couldn’t Send" (§6.3): one card over ChatSession.SendFailure, for typed and memo refusals alike (the latest
         // wins); Try Again sends what is in the box.
         var sendCard = new ContentControl { IsTabStop = false, HorizontalContentAlignment = HorizontalAlignment.Stretch };

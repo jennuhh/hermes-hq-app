@@ -347,7 +347,7 @@ public sealed class ThemeAndGlassParityTests
         Assert.Equal(["Classic", "Ombré", "Solids", "Photo", "Illustrated", "Painted", "Doodles"],
             BackdropGroups.All.Select(g => g.ShortTitle()));
         Assert.Equal(10, BackdropCatalog.Classic.Count);
-        Assert.Equal(5, BackdropCatalog.Ombre.Count);
+        Assert.Equal(6, BackdropCatalog.Ombre.Count);
         Assert.All(BackdropCatalog.Ombre, p =>
         {
             Assert.NotNull(p.LightStops);
@@ -360,7 +360,7 @@ public sealed class ThemeAndGlassParityTests
         Assert.Equal(8, BackdropCatalog.Illustrated.Count);
         Assert.Equal(8, BackdropCatalog.Painted.Count);
         Assert.Equal(8, BackdropCatalog.Doodles.Count);
-        Assert.Equal(58, BackdropCatalog.All.Count);
+        Assert.Equal(59, BackdropCatalog.All.Count);
         Assert.Equal("photoAlpenglow", BackdropCatalog.Find("alpenglow")?.Id);
 
         Assert.Equal(CardStyle.Off, backdrops.Load(BackdropPlace.App).CardStyle);
