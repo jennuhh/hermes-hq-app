@@ -1,52 +1,85 @@
 // Dictation on one chat screen (docs/spec/3x-talk.md §8): the row that takes the field's place inside the field's own
-// glass (the slot the memo recorder uses), and the host that puts it there, types the words and cancels when the chat
-// gives the composer up.
+// glass (matching the hands-free Voice Memo row in `.composer` style, and keeping the compact inline row in `.inline`
+// style for question cards), plus the host that wires Stop (insert to edit), Send (send immediately), and hold-to-dictate.
 //
-//     ( ✕ )   ● Dictating  0:07   ▂▅█▅▂                [ Done ]    (✓)
+//   composer:  [ 🗑 ]   ● 0:07  ▂▃▆█▅▄▂▅█▆▃▂   [ ■ ]    ( ↑ )
+//   inline:    ( ✕ )   ● Dictating  0:07  ▂▅█▅▂          [ Done ]
 
 import UIKit
 
 final class DictationRow: UIView {
+    enum Style { case inline, composer }
+
     var onCancel: (() -> Void)?
     var onDone: (() -> Void)?
 
-    private let cancelButton = MemoRecorderStyle.button(symbol: "xmark", size: 15, color: ChatPalette.label2, label: "Cancel dictation",
-                                                        id: "dictation.cancel")
+    let style: Style
+    private let cancelButton: UIButton
     private let glyph = UIImageView()
+    private let dot = UIView()
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let title = UILabel()
     private let time = UILabel()
     private let bars = DictationBars()
-    private let doneButton = UIButton(configuration: .plain())
-    /// The glyph, the title, the time and the bars as one thing VoiceOver reads ("Dictating, 0:07").
+    private let liveWave = MemoLiveWave()
+    private let doneButton: UIButton
+    /// The status region VoiceOver reads ("Dictating, 0:07", "Transcribing").
     private let status = UIView()
     private var phase = DictationController.Phase.recording
     private var shownTime = ""
 
-    override init(frame: CGRect) {
+    convenience override init(frame: CGRect) {
+        self.init(style: .inline, frame: frame)
+    }
+
+    init(style: Style = .inline, frame: CGRect = .zero) {
+        self.style = style
+        if style == .composer {
+            cancelButton = MemoRecorderStyle.button(symbol: "trash", size: 20, color: ChatPalette.red, label: "Cancel dictation",
+                                                    id: "dictation.cancel")
+            doneButton = MemoRecorderStyle.button(symbol: "stop.fill", size: 18, color: ChatPalette.red, label: "Stop Dictation",
+                                                  id: "dictation.done")
+        } else {
+            cancelButton = MemoRecorderStyle.button(symbol: "xmark", size: 15, color: ChatPalette.label2, label: "Cancel dictation",
+                                                    id: "dictation.cancel")
+            doneButton = UIButton(configuration: .plain())
+        }
         super.init(frame: frame)
         accessibilityIdentifier = "dictation.row"
         glyph.image = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold))
         glyph.tintColor = ChatPalette.tint
         glyph.contentMode = .center
+        dot.backgroundColor = ChatPalette.alertRed
+        dot.layer.cornerRadius = 4
+        dot.layer.shadowColor = ChatPalette.alertRed.resolvedColor(with: traitCollection).cgColor
+        dot.layer.shadowOpacity = 0.9
+        dot.layer.shadowRadius = 4
+        dot.layer.shadowOffset = .zero
         spinner.hidesWhenStopped = true
         title.textColor = ChatPalette.label
         title.lineBreakMode = .byTruncatingTail
-        time.textColor = ChatPalette.label2
+        time.textColor = style == .composer ? ChatPalette.label : ChatPalette.label2
         bars.tintColor = ChatPalette.tint
         status.isAccessibilityElement = true
         status.accessibilityIdentifier = "dictation.status"
         status.accessibilityTraits = .staticText
         status.isUserInteractionEnabled = false
-        for view in [glyph, spinner, title, time, bars] { status.addSubview(view) }
+        if style == .composer {
+            for view in [dot, spinner, title, time, liveWave] { status.addSubview(view) }
+            title.isHidden = true
+        } else {
+            for view in [glyph, spinner, title, time, bars] { status.addSubview(view) }
+        }
         addSubview(status)
         cancelButton.addAction(UIAction { [weak self] _ in self?.onCancel?() }, for: .touchUpInside)
         addSubview(cancelButton)
-        var config = UIButton.Configuration.plain()
-        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 12)
-        config.baseForegroundColor = ChatPalette.tint
-        doneButton.configuration = config
-        doneButton.accessibilityIdentifier = "dictation.done"
+        if style == .inline {
+            var config = UIButton.Configuration.plain()
+            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 12)
+            config.baseForegroundColor = ChatPalette.tint
+            doneButton.configuration = config
+            doneButton.accessibilityIdentifier = "dictation.done"
+        }
         doneButton.addAction(UIAction { [weak self] _ in self?.onDone?() }, for: .touchUpInside)
         addSubview(doneButton)
         applyFonts()
@@ -54,33 +87,63 @@ final class DictationRow: UIView {
             row.applyFonts()
             row.setNeedsLayout()
         }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (row: DictationRow, _) in
+            row.dot.layer.shadowColor = ChatPalette.alertRed.resolvedColor(with: row.traitCollection).cgColor
+        }
         show(phase: .recording, elapsed: 0, level: 0)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if style == .composer && window != nil && phase == .recording {
+            MemoRecorderStyle.pulse(dot.layer)
+        }
+    }
+
     private func applyFonts() {
         title.font = MemoRecorderStyle.capped(.subheadline, 20, weight: .semibold)
         time.font = MemoRecorderStyle.timerFont(cap: 20, base: .subheadline)
-        var done = AttributedString("Done")
-        done.font = MemoRecorderStyle.capped(.subheadline, 20, weight: .semibold)
-        doneButton.configuration?.attributedTitle = done
+        if style == .inline {
+            var done = AttributedString("Done")
+            done.font = MemoRecorderStyle.capped(.subheadline, 20, weight: .semibold)
+            doneButton.configuration?.attributedTitle = done
+        }
     }
 
-    /// At accessibility text sizes Done gives way (the circle does the same thing).
-    private var showsDone: Bool { phase == .recording && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory }
+    /// In composer style Stop (■) is distinct from primary Send (↑), so it stays visible at every text size.
+    /// In inline style Done gives way at accessibility text sizes.
+    private var showsDone: Bool {
+        guard phase == .recording else { return false }
+        return style == .composer || !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+    }
 
     /// `limit`: the take's (the last seconds count down before it).
-    func show(phase: DictationController.Phase, elapsed: TimeInterval, level: Double, limit: Double = 0) {
+    func show(phase: DictationController.Phase, elapsed: TimeInterval, level: Double, levels: [Double] = [], limit: Double = 0) {
         // Starting (a slow start, `DictationController.startingShown`) draws as Transcribing does: a spinner, no clock.
         let transcribing = phase == .transcribing || phase == .starting
         if phase != self.phase || title.text == nil {
             self.phase = phase
             title.text = phase == .starting ? "Starting…" : phase == .transcribing ? "Transcribing" : "Dictating"
-            glyph.isHidden = transcribing
-            if transcribing { spinner.startAnimating() } else { spinner.stopAnimating() }
-            time.isHidden = transcribing
-            bars.isHidden = transcribing
+            if style == .composer {
+                title.isHidden = !transcribing
+                dot.isHidden = transcribing
+                if transcribing {
+                    dot.layer.removeAllAnimations()
+                    spinner.startAnimating()
+                } else {
+                    spinner.stopAnimating()
+                    if window != nil { MemoRecorderStyle.pulse(dot.layer) }
+                }
+                time.isHidden = transcribing
+                liveWave.isHidden = transcribing
+            } else {
+                glyph.isHidden = transcribing
+                if transcribing { spinner.startAnimating() } else { spinner.stopAnimating() }
+                time.isHidden = transcribing
+                bars.isHidden = transcribing
+            }
             setNeedsLayout()
         }
         let left = transcribing ? nil : DictationController.secondsLeft(elapsed: elapsed, limit: limit)
@@ -91,9 +154,14 @@ final class DictationRow: UIView {
             setNeedsLayout()
         }
         // The last seconds before the limit: orange, as the memo recorder's last ten (the controller's warning is felt).
-        let timeColor = left == nil ? ChatPalette.label2 : ChatPalette.orange
+        let baseColor = style == .composer ? ChatPalette.label : ChatPalette.label2
+        let timeColor = left == nil ? baseColor : ChatPalette.orange
         if time.textColor != timeColor { time.textColor = timeColor }
-        bars.setLevel(transcribing ? 0 : level)
+        if style == .composer {
+            liveWave.feed(level: transcribing ? 0 : level, levels: levels, running: !transcribing)
+        } else {
+            bars.setLevel(transcribing ? 0 : level)
+        }
         status.accessibilityLabel = DictationController.spoken(phase: phase, elapsed: elapsed, limit: limit)
         doneButton.isHidden = !showsDone
     }
@@ -103,6 +171,29 @@ final class DictationRow: UIView {
         let height = bounds.height
         cancelButton.frame = CGRect(x: 0, y: (height - 44) / 2, width: 44, height: 44)
         doneButton.isHidden = !showsDone
+        if style == .composer {
+            let trailing: CGFloat = doneButton.isHidden ? bounds.width - 12 : bounds.width - 44
+            doneButton.frame = CGRect(x: bounds.width - 44, y: (height - 44) / 2, width: 44, height: 44)
+            let pillH = max(36, min(height - 4, 36))
+            let statusW = max(0, trailing - 44)
+            status.frame = CGRect(x: 44, y: (height - pillH) / 2, width: statusW, height: pillH)
+            let mid = pillH / 2
+            if phase == .transcribing || phase == .starting {
+                let lead = CGRect(x: 10, y: mid - 10, width: 20, height: 20)
+                spinner.center = CGPoint(x: lead.midX, y: lead.midY)
+                let titleFit = title.sizeThatFits(CGSize(width: statusW, height: pillH))
+                title.frame = CGRect(x: lead.maxX + 8, y: 0, width: min(ceil(titleFit.width), max(0, statusW - (lead.maxX + 8))), height: pillH)
+            } else {
+                dot.frame = CGRect(x: 12, y: mid - 4, width: 8, height: 8)
+                let timerW = ceil(time.sizeThatFits(CGSize(width: 200, height: pillH)).width)
+                time.frame = CGRect(x: dot.frame.maxX + 8, y: 0, width: timerW, height: pillH)
+                let waveX = time.frame.maxX + 8
+                let waveH = max(24, min(34, height - 6))
+                liveWave.frame = CGRect(x: waveX, y: mid - waveH / 2, width: max(0, statusW - 6 - waveX), height: waveH)
+            }
+            accessibilityElements = doneButton.isHidden ? [cancelButton, status] : [cancelButton, status, doneButton]
+            return
+        }
         var trailing = bounds.width
         if !doneButton.isHidden {
             let fit = doneButton.sizeThatFits(CGSize(width: bounds.width, height: 44))
@@ -205,15 +296,16 @@ final class DictationBars: UIView {
     private weak var voice: ChatVoiceHost?
     private weak var chat: (any ChatVoiceTurns)?
     private lazy var row: DictationRow = {
-        let row = DictationRow()
-        row.onCancel = {
-            Haptics.play(.rigid)   // the recording thrown away, as a memo's cancel
-            DictationController.shared.cancel()
-        }
+        let row = DictationRow(style: .composer)
+        row.onCancel = { [weak self] in self?.requestCancel() }
         row.onDone = { DictationController.shared.done() }
         return row
     }()
     private var shown = false
+    /// Hold-to-dictate gesture state when started from the composer mic in Dictate mode (reuses `MemoGesture`).
+    private var holdState = MemoGestureState.idle
+    private var holdingKeyboardWasUp = false
+    private var confirmingDelete = false
 
     init(screen: ChatViewController, voice: ChatVoiceHost) {
         self.screen = screen
@@ -226,9 +318,12 @@ final class DictationBars: UIView {
     private var composer: ComposerView? { screen?.composer }
     /// A dictation records or transcribes for this chat's composer ([question-dictate] not one for its question card).
     var isActive: Bool { controller.isActive(in: chat, for: nil) }
+    /// Currently showing the hold-to-dictate overlay (so Live Words stops short of the red circle and lock).
+    var isHolding: Bool { holdState.phase == .holding }
 
     func install() {
         composer?.onStopDictation = { DictationController.shared.done() }
+        composer?.onSendDictation = { DictationController.shared.send() }
         composer?.onDictate = { [weak self] in self?.begin() }   // [composer-expand]
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(changed), name: DictationController.didChange, object: nil)
@@ -254,9 +349,126 @@ final class DictationBars: UIView {
             card.dictateIntoCard()
             return
         }
-        guard let chat, let voice, voice.isAvailable, voice.isOnScreen, let composer, !composer.memoActive else { return }
-        // The field's keyboard stays as it is; the words go in at the cursor when they arrive.
-        controller.start(in: chat) { [weak self] words in self?.type(words) }
+        guard let chat, let voice, voice.isAvailable, voice.isOnScreen, let composer, !composer.memoActive, !controller.isActive else { return }
+        startTake(chat: chat, held: false)
+    }
+
+    // MARK: Hold-to-dictate (composer mic when Mic Button = Dictate)
+
+    func micDown(a11y: Bool) {
+        if a11y { begin(); return }
+        guard let chat, let voice, voice.isAvailable, voice.isOnScreen, let composer, !composer.memoActive, !controller.isActive else { return }
+        holdingKeyboardWasUp = composer.textView.isFirstResponder
+        let (next, _) = MemoGesture.reduce(.idle, .down(at: CACurrentMediaTime() * 1000, width: Double(composer.bounds.width)),
+                                           sendOnRelease: MemoController.shared.sendOnRelease)
+        holdState = next
+        composer.mic.pressed = true
+        startTake(chat: chat, held: true)
+    }
+
+    func micMove(dx: CGFloat, dy: CGFloat) {
+        guard holdState.phase == .pressing || holdState.phase == .holding else { return }
+        let (next, effects) = MemoGesture.reduce(holdState, .move(dx: Double(dx), dy: Double(dy)),
+                                                 sendOnRelease: MemoController.shared.sendOnRelease)
+        holdState = next
+        if effects.contains(.haptic(.cancelArmed)) { Haptics.play(.light) }
+        if holdState.phase == .locked {
+            Haptics.play(.medium)
+            endHoldUI()
+            holdState = .idle
+            refresh()
+        } else if holdState.phase == .holding {
+            updateHoldUI()
+        }
+    }
+
+    func micUp() {
+        guard holdState.phase == .pressing || holdState.phase == .holding else { return }
+        let (next, effects) = MemoGesture.reduce(holdState, .up(at: CACurrentMediaTime() * 1000),
+                                                 sendOnRelease: MemoController.shared.sendOnRelease)
+        holdState = next
+        guard holdState.phase != .pressing else { return }
+        endHoldUI()
+        holdState = .idle
+        if effects.contains(.end(.cancel)) {
+            Haptics.play(.rigid)
+            controller.cancel()
+        } else if effects.contains(.end(.send)) {
+            Haptics.play(.light)
+            controller.send()
+        } else if effects.contains(.end(.review)) {
+            controller.done()
+        } else {
+            // Short tap (< 1 s): keep dictating hands-free in the unified row.
+            Haptics.play(.medium)
+            refresh()
+        }
+    }
+
+    func micCancel() {
+        guard holdState.phase == .pressing || holdState.phase == .holding else { return }
+        if holdState.phase == .pressing {
+            let (next, _) = MemoGesture.reduce(holdState, .pointerCancel, sendOnRelease: MemoController.shared.sendOnRelease)
+            holdState = next
+            return
+        }
+        endHoldUI()
+        holdState = .idle
+        // A system gesture/banner took the touch mid-hold: keep spoken words safely in the composer, never auto-send.
+        if controller.elapsed >= 1.0 || !controller.words.isEmpty {
+            controller.done()
+        } else {
+            controller.cancel()
+        }
+    }
+
+    private func startTake(chat: any ChatVoiceTurns, held: Bool) {
+        // The field's keyboard stays as it is; Stop (■) inserts at the cursor to edit, Send (↑) merges and sends.
+        controller.start(
+            in: chat,
+            onSend: { [weak self] words in self?.sendWords(words, wasHeld: held) },
+            onLimit: { [weak self] in self?.hitLimit() },
+            deliver: { [weak self] words in self?.type(words) }
+        )
+    }
+
+    private func hitLimit() {
+        if holdState.phase == .holding {
+            let armed = holdState.cancelArmed
+            endHoldUI()
+            holdState = .idle
+            if armed {
+                controller.cancel()
+            } else if MemoController.shared.sendOnRelease {
+                controller.send()
+            } else {
+                controller.done()
+            }
+        } else {
+            controller.done()
+        }
+    }
+
+    private func requestCancel() {
+        if controller.phase == .recording, controller.elapsed >= MemoGesture.deleteConfirmSeconds {
+            guard !confirmingDelete, let screen, screen.presentedViewController == nil else { return }
+            confirmingDelete = true
+            let length = DictationController.clock(controller.elapsed)
+            let alert = UIAlertController(title: "Delete This \(length) Dictation?", message: nil, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Keep Dictating", style: .cancel) { [weak self] _ in
+                self?.confirmingDelete = false
+            })
+            alert.addAction(UIAlertAction(title: "Delete", style: .destructive) { [weak self] _ in
+                self?.confirmingDelete = false
+                Haptics.play(.rigid)
+                DictationController.shared.cancel()
+            })
+            alert.view.accessibilityIdentifier = "dictation.confirm-delete"
+            screen.present(alert, animated: true)
+            return
+        }
+        Haptics.play(.rigid)   // the recording thrown away, as a memo's cancel
+        controller.cancel()
     }
 
     private func type(_ words: String) {
@@ -264,8 +476,44 @@ final class DictationBars: UIView {
         composer.insertDictation(words)
     }
 
+    private func sendWords(_ words: String, wasHeld: Bool) {
+        guard let composer, voice?.isOnScreen == true else { return }
+        let keyboardWasUp = wasHeld ? holdingKeyboardWasUp : composer.textView.isFirstResponder
+        composer.insertDictation(words, focus: false)
+        if !keyboardWasUp { composer.focusSuppressedUntil = CACurrentMediaTime() + 1.5 }
+        guard composer.primary == .send, !composer.editingQueued else { return }
+        if composer.memoChip != nil {
+            composer.onMemoSend?()
+        } else {
+            composer.submit()
+        }
+    }
+
+    private func updateHoldUI() {
+        guard let voice, let composer else { return }
+        if composer.recorderContent !== voice.holdRow { composer.recorderContent = voice.holdRow }
+        composer.dictationPrimaryHidden = true
+        composer.dictationBusy = false
+        composer.dictating = true
+        voice.holdRow.update(seconds: controller.elapsed, limit: controller.limit, dx: holdState.dx, armed: holdState.cancelArmed)
+        voice.overlay.move(dx: holdState.dx, dy: holdState.dy, lockNear: holdState.lockNear)
+        voice.overlay.setLevel(controller.level)
+    }
+
+    private func endHoldUI() {
+        voice?.overlay.hide()
+        composer?.dictationPrimaryHidden = false
+    }
+
     /// The chat left the screen, or a question dock took the composer's place: the audio is thrown away (§8).
-    func composerGone() { controller.cancel(in: chat) }
+    func composerGone() {
+        if holdState.phase != .idle {
+            endHoldUI()
+            composer?.mic.pressed = false
+            holdState = .idle
+        }
+        controller.cancel(in: chat)
+    }
 
     @objc private func changed() { refresh() }
 
@@ -273,16 +521,75 @@ final class DictationBars: UIView {
 
     @objc private func levelChanged() {
         guard shown else { return }
-        row.show(phase: controller.phase, elapsed: controller.elapsed, level: controller.level, limit: controller.limit)
+        if holdState.phase == .holding {
+            updateHoldUI()
+        } else {
+            row.show(phase: controller.phase, elapsed: controller.elapsed, level: controller.level, levels: controller.levels, limit: controller.limit)
+        }
     }
 
     private func refresh() {
         guard let composer, let voice else { return }
+        if !isActive {
+            if holdState.phase != .idle {
+                composer.mic.pressed = false
+                endHoldUI()
+                holdState = .idle
+            }
+            if shown {
+                shown = false
+                if composer.recorderContent === row || composer.recorderContent === voice.holdRow { composer.recorderContent = nil }
+                composer.dictating = false
+                composer.dictationBusy = false
+                composer.dictationPrimaryHidden = false
+                voice.dictationEnded()
+            }
+            voice.refreshWords()
+            return
+        }
+        if holdState.phase == .pressing, controller.phase == .recording {
+            composer.mic.pressed = false
+            let (next, effects) = MemoGesture.reduce(holdState, .started(at: CACurrentMediaTime() * 1000),
+                                                     sendOnRelease: MemoController.shared.sendOnRelease)
+            holdState = next
+            if effects.contains(.end(.cancel)) {
+                holdState = .idle
+                controller.cancel()
+                return
+            }
+            if holdState.phase == .locked {
+                Haptics.play(.medium)
+                holdState = .idle
+            } else if holdState.phase == .holding {
+                Haptics.play(.selection)
+                voice.overlay.show()
+                updateHoldUI()
+                voice.layout()
+                if !shown {
+                    shown = true
+                    voice.dictationShown()
+                }
+                voice.refreshWords()
+                return
+            }
+        }
+        if holdState.phase == .holding && controller.phase == .recording {
+            updateHoldUI()
+            voice.refreshWords()
+            return
+        }
+        if holdState.phase == .holding {
+            endHoldUI()
+            holdState = .idle
+        }
         // The row shows once the microphone records (never for a start that the permission prompt or a failure ends at
         // once), or as "Starting…" when the start takes a while.
         let mine = isActive && (controller.phase != .starting || controller.startingShown)
         if mine {
-            row.show(phase: controller.phase, elapsed: controller.elapsed, level: controller.level, limit: controller.limit)
+            composer.mic.pressed = false
+            composer.dictationPrimaryHidden = false
+            voice.overlay.hide()
+            row.show(phase: controller.phase, elapsed: controller.elapsed, level: controller.level, levels: controller.levels, limit: controller.limit)
             if composer.recorderContent !== row { composer.recorderContent = row }
             composer.dictationBusy = controller.phase == .transcribing
             composer.dictating = true
@@ -292,9 +599,11 @@ final class DictationBars: UIView {
             }
         } else if shown {
             shown = false
-            if composer.recorderContent === row { composer.recorderContent = nil }
+            endHoldUI()
+            if composer.recorderContent === row || composer.recorderContent === voice.holdRow { composer.recorderContent = nil }
             composer.dictating = false
             composer.dictationBusy = false
+            composer.dictationPrimaryHidden = false
             voice.dictationEnded()
         }
         voice.refreshWords()   // [live words] "Listening…" with the row, the words alone once it stops

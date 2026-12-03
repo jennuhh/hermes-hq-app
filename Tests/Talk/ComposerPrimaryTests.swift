@@ -8,9 +8,11 @@ import UIKit
 @Suite("Composer primary circle")
 struct ComposerPrimaryTests {
     private func pick(memoSend: Bool? = nil, enabled: Bool = true, preparing: Bool = false, hasText: Bool = false, attachments: Int = 0,
-                      memoChip: Bool = false, dictating: Bool = false, running: Bool = false, talk: Bool = true) -> ComposerView.Primary {
+                      memoChip: Bool = false, dictating: Bool = false, running: Bool = false, talk: Bool = true,
+                      editingQueued: Bool = false, allowsDeferredSend: Bool = false) -> ComposerView.Primary {
         ComposerView.choosePrimary(memoSend: memoSend, enabled: enabled, preparing: preparing, hasText: hasText, attachments: attachments,
-                                   memoChip: memoChip, dictating: dictating, running: running, talkAvailable: talk)
+                                   memoChip: memoChip, dictating: dictating, running: running, talkAvailable: talk,
+                                   editingQueued: editingQueued, allowsDeferredSend: allowsDeferredSend)
     }
 
     @Test func talkShowsOnlyWithNothingToSendAndNothingRunning() {
@@ -40,17 +42,53 @@ struct ComposerPrimaryTests {
         #expect(pick(preparing: true) == .talk)
     }
 
-    // Owner 2026-11-01: a picture in the tray, then Dictate: the circle was Send, and Send took the picture alone (the
-    // words weren't in the field yet). While a dictation runs, nothing in the field or the tray makes the circle Send.
-    @Test func dictationBeatsEverythingButAMemoTake() {
-        #expect(pick(attachments: 1, dictating: true) == .stopDictation)
-        #expect(pick(hasText: true, dictating: true, running: true) == .stopDictation)
-        #expect(pick(hasText: true, attachments: 2, memoChip: true, dictating: true) == .stopDictation)
-        #expect(pick(preparing: true, attachments: 1, dictating: true) == .stopDictation)
-        #expect(pick(dictating: true, running: true) == .stopDictation)
-        #expect(pick(dictating: true) == .stopDictation)
-        // The words typed in, the circle sends them with the picture.
-        #expect(pick(hasText: true, attachments: 1) == .send)
+    // Unified dictation row: primary circle is Send (↑) to finish and send immediately (matching hands-free Voice Memo),
+    // while red Stop (■) inside the dictation row inserts words to edit. Still holds off when offline/preparing, and
+    // stays Stop Dictation while editing a queued message.
+    @Test func dictationShowsSendWhenSendableAndHoldsOffWhenBlocked() {
+        #expect(pick(dictating: true) == .send)
+        #expect(pick(attachments: 1, dictating: true) == .send)
+        #expect(pick(hasText: true, dictating: true, running: true) == .send)
+        #expect(pick(hasText: true, attachments: 2, memoChip: true, dictating: true) == .send)
+        #expect(pick(dictating: true, running: true) == .send)
+        // Preparing attachments or offline without deferred send dims Send (Stop ■ in the row still stops into draft).
+        #expect(pick(preparing: true, attachments: 1, dictating: true) == .disabled)
+        #expect(pick(enabled: false, dictating: true) == .disabled)
+        #expect(pick(enabled: false, dictating: true, allowsDeferredSend: true) == .send)
+        #expect(pick(enabled: false, memoChip: true, dictating: true, allowsDeferredSend: true) == .disabled)
+        // Editing a queued message keeps Stop Dictation (✓) so words insert into the edit instead of sending.
+        #expect(pick(dictating: true, editingQueued: true) == .stopDictation)
+        // A memo take still decides first.
+        #expect(pick(memoSend: false, dictating: true) == .disabled)
+    }
+
+    @MainActor @Test func micModeControlsComposerMicAvailabilityAndLabels() {
+        let composer = ComposerView(frame: CGRect(x: 0, y: 0, width: 390, height: 100))
+        composer.micAvailable = true
+        composer.micMode = .memo
+        composer.layoutIfNeeded()
+        #expect(!composer.mic.isHidden)
+        #expect(composer.mic.accessibilityLabel == "Record Voice Memo")
+
+        composer.text = "Hello"
+        composer.layoutIfNeeded()
+        #expect(composer.mic.isHidden, "Voice Memo mode hides the mic while typing")
+
+        composer.micMode = .dictate
+        composer.layoutIfNeeded()
+        #expect(composer.mic.accessibilityLabel == "Dictate")
+        if !ComposerView.oneBox {
+            #expect(!composer.mic.isHidden, "Dictate mode keeps the mic in the two-row bar while typing")
+        }
+
+        // Hold-to-dictate hides the primary circle under the floating red circle.
+        composer.dictating = true
+        composer.dictationPrimaryHidden = true
+        #expect(composer.primaryView.alpha == 0)
+        #expect(!composer.primaryView.isUserInteractionEnabled)
+        composer.dictationPrimaryHidden = false
+        #expect(composer.primaryView.alpha == 1)
+        #expect(composer.primaryView.accessibilityLabel == "Send Dictation")
     }
 
     @Test func aRunningReplyBeatsTalk() {

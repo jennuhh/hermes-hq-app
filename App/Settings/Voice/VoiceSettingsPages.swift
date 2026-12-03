@@ -153,6 +153,7 @@ struct VoiceHintRow: View {
 
 struct VoiceConversationPage: View {
     let router: SettingsRouter
+    @State private var micButtonMode = MicButtonMode.chosen
     @State private var sendOnRelease = MemoController.shared.sendOnRelease
     @State private var engine = TalkController.chosenEngine
     @State private var liveWords = LiveWords.isOn   // [live words]
@@ -175,6 +176,14 @@ struct VoiceConversationPage: View {
     /// [words from Hermes] What the gateway's settings say about its live speech to text (nil: not read yet).
     private var hermesWordsOffered: Bool? {
         GatewayWordsWire.offered(config: router.gatewaySettings?.configStore?.config)
+    }
+
+    private var micButtonBinding: Binding<MicButtonMode> {
+        Binding(get: { micButtonMode }, set: { mode in
+            Haptics.play(.selection)
+            micButtonMode = mode
+            MicButtonMode.chosen = mode
+        })
     }
 
     private var wordsFromBinding: Binding<LiveWordsSource> {
@@ -334,7 +343,21 @@ struct VoiceConversationPage: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: WordFixes.changed)) { _ in wordFixes = WordFixes.all.count }
             Section {
-                SwitchRow(title: "Send Memo on Release", subtitle: VoiceSettingsCatalog.sendOnReleaseHint, isOn: Binding(
+                if DeviceWord.isMac {
+                    MacFormRow(label: VoiceSettingsCatalog.micButtonTitle) {
+                        MacPopUp(label: VoiceSettingsCatalog.micButtonTitle, selection: micButtonBinding, options: MicButtonMode.allCases) {
+                            VoiceSettingsCatalog.micButtonChoice($0)
+                        }
+                    }
+                    .accessibilityIdentifier("voice.settings.mic-button")
+                } else {
+                    Picker(VoiceSettingsCatalog.micButtonTitle, selection: micButtonBinding) {
+                        ForEach(MicButtonMode.allCases, id: \.self) { Text(VoiceSettingsCatalog.micButtonChoice($0)).tag($0) }
+                    }
+                    .hqMenuPicker()
+                    .accessibilityIdentifier("voice.settings.mic-button")
+                }
+                SwitchRow(title: VoiceSettingsCatalog.sendOnReleaseTitle, subtitle: VoiceSettingsCatalog.sendOnReleaseHint(mode: micButtonMode), isOn: Binding(
                     get: { sendOnRelease },
                     set: { on in
                         Haptics.play(.selection)
@@ -343,9 +366,9 @@ struct VoiceConversationPage: View {
                     }))
                     .accessibilityIdentifier("voice.settings.send-on-release")
             } header: { HQSectionLabel {
-                Text("Voice Memos")
+                Text("Microphone")
             } } footer: { HQSectionFooter {
-                Text(VoiceSettingsCatalog.memoNote(sendOnRelease: sendOnRelease))
+                Text(VoiceSettingsCatalog.micNote(mode: micButtonMode, sendOnRelease: sendOnRelease))
                     .accessibilityIdentifier("voice.settings.memo-note")
             } }
             Section {
@@ -363,6 +386,9 @@ struct VoiceConversationPage: View {
         .task { await router.gatewaySettings?.configStore?.load() }
         .onReceive(NotificationCenter.default.publisher(for: TalkController.engineChanged)) { _ in
             engine = TalkController.chosenEngine
+        }
+        .onReceive(NotificationCenter.default.publisher(for: MicButtonMode.didChange)) { _ in
+            micButtonMode = MicButtonMode.chosen
         }
         .accessibilityIdentifier("config-page.voice.conversation.list")
     }

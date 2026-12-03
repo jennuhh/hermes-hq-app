@@ -40,7 +40,7 @@ enum TalkDebugHooks {
     static let shots = ["starting", "listening", "still", "muted", "reconnecting", "transcribing", "thinking", "speaking", "lost",
                         "problem", "problem-raw", "paused-silence", "paused-interrupted", "paused-background", "paused-route", "stopped",
                         "stopped-denied", "intro", "info", "ended", "tip", "circle", "read-preparing", "read-speaking", "pill", "pill-problem", "pill-paused", "pill-stopped",
-                        "dictating", "dictation-transcribing", "dictation-empty", "dictation-failed", "dictation-denied",
+                        "dictating", "dictation-holding", "dictation-transcribing", "dictation-empty", "dictation-failed", "dictation-denied",
                         "settings-root", "settings-voice", "settings-conversation", "settings-stt", "settings-tts", "settings-eleven",
                         "diag", "diag-recording", "diag-recorded", "diag-played", "diag-transcribed", "diag-denied", "diag-busy",
                         "audio-preview", "audio-preview-playing"]
@@ -264,12 +264,18 @@ enum TalkDebugHooks {
             case "settings-conversation":
                 let conversation = page("conversation")
                 router.push([section, conversation].compactMap { $0 })
-                // The Live Words section sits below the fold: with -HQDebugSettingsScroll the page is scrolled there.
+                // The Live Words & Microphone sections sit below the fold: with -HQDebugSettingsScroll the page scrolls
+                // twice so lazy SwiftUI List sizing settles before reaching the bottom.
                 if defaults.object(forKey: "HQDebugSettingsScroll") != nil {
-                    after(1.5) {
+                    let wanted = CGFloat(defaults.double(forKey: "HQDebugSettingsScroll"))
+                    @MainActor func scrollNow() {
                         guard let view = conversation?.view, let list = firstScroll(in: view) else { return }
                         let most = max(0, list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)
-                        list.setContentOffset(CGPoint(x: 0, y: min(CGFloat(defaults.double(forKey: "HQDebugSettingsScroll")), most)), animated: false)
+                        list.setContentOffset(CGPoint(x: 0, y: min(wanted, most)), animated: false)
+                    }
+                    after(1.3) {
+                        scrollNow()
+                        after(0.35) { scrollNow() }
                     }
                 }
             case "settings-stt": router.push([section, page("transcription")].compactMap { $0 })
@@ -362,7 +368,7 @@ enum TalkDebugHooks {
         if shot.hasPrefix("dictat") {
             let scope = chat.voice.scope
             switch shot {
-            case "dictating", "dictation-transcribing":
+            case "dictating", "dictation-holding", "dictation-transcribing":
                 useFixtureMicrophone(permission: "granted", script: "")
                 DictationController.shared.holdsLeases = false
                 if shot == "dictation-transcribing" {
@@ -372,8 +378,13 @@ enum TalkDebugHooks {
                     }
                 }
                 after(delay) {
-                    chat.voice.dictation.begin()
-                    if shot == "dictation-transcribing" { after(1.6) { DictationController.shared.done() } }
+                    if shot == "dictation-holding" {
+                        chat.voice.dictation.micDown(a11y: false)
+                        after(0.5) { chat.voice.dictation.micMove(dx: -24, dy: -6) }
+                    } else {
+                        chat.voice.dictation.begin()
+                        if shot == "dictation-transcribing" { after(1.6) { DictationController.shared.done() } }
+                    }
                 }
             case "dictation-empty":
                 after(delay) { MemoController.shared.post(DictationController.noSpeech, scope: scope) }

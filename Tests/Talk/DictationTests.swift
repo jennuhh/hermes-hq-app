@@ -513,18 +513,145 @@ struct DictationTests {
         #expect(row.accessibilityElements?.count == 2)
     }
 
-    @Test func stopDictationWorksWhileTheChatReconnects() {
-        func pick(enabled: Bool, hasText: Bool = false, dictating: Bool, running: Bool = false) -> ComposerView.Primary {
-            ComposerView.choosePrimary(memoSend: nil, enabled: enabled, preparing: false, hasText: hasText, attachments: 0, memoChip: false,
-                                       dictating: dictating, running: running, talkAvailable: true)
+    @Test func theComposerRowMatchesLockedVoiceMemoAndStaysVisibleAtAXSizes() {
+        let row = DictationRow(style: .composer, frame: CGRect(x: 0, y: 0, width: 304, height: 44))
+        row.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        row.show(phase: .recording, elapsed: 12.4, level: 0.6, levels: [0.2, 0.5, 0.8])
+        row.layoutIfNeeded()
+        func find(_ id: String, in view: UIView) -> UIView? {
+            if view.accessibilityIdentifier == id { return view }
+            for sub in view.subviews { if let hit = find(id, in: sub) { return hit } }
+            return nil
         }
-        #expect(pick(enabled: false, dictating: true) == .stopDictation)
-        #expect(pick(enabled: false, dictating: true, running: true) == .stopDictation)
+        let status = find("dictation.status", in: row), done = find("dictation.done", in: row), cancel = find("dictation.cancel", in: row)
+        #expect(status?.accessibilityLabel == "Dictating, 0:12")
+        #expect(cancel?.frame.width == 44 && cancel?.frame.height == 44)
+        #expect(done?.isHidden == false, "Stop (■) stays visible at AX sizes because primary is Send (↑)")
+        #expect(done?.accessibilityLabel == "Stop Dictation")
+        #expect(done?.frame.width == 44 && done?.frame.height == 44)
+        #expect(row.accessibilityElements?.count == 3)
+
+        var tapped = ""
+        row.onCancel = { tapped += "cancel" }
+        row.onDone = { tapped += "stop" }
+        (cancel as? UIButton)?.sendActions(for: .touchUpInside)
+        (done as? UIButton)?.sendActions(for: .touchUpInside)
+        #expect(tapped == "cancelstop")
+
+        row.show(phase: .transcribing, elapsed: 12.4, level: 0)
+        row.layoutIfNeeded()
+        #expect(status?.accessibilityLabel == "Transcribing")
+        #expect(done?.isHidden == true)
+        #expect(row.accessibilityElements?.count == 2)
+    }
+
+    @Test func sendStopsAndCallsOnSendWithoutDeliveringToField() async {
+        let (dictation, _, seen) = make(result: .success("  Ship the fix  "))
+        var sent: [String] = []
+        dictation.start(in: FakeTalkChat(), onSend: { sent.append($0) }, deliver: { seen.words.append($0) })
+        #expect(await waitUntil { dictation.phase == .recording })
+        dictation.send()
+        #expect(await waitUntil { !dictation.isActive })
+        #expect(sent == ["Ship the fix"])
+        #expect(seen.words.isEmpty, "send() routes to onSend, not deliver")
+        #expect(seen.notices.isEmpty)
+
+        // Empty or failed transcription never triggers onSend.
+        let (emptyDictation, _, emptySeen) = make(result: .success("   "))
+        var emptySent: [String] = []
+        emptyDictation.start(in: FakeTalkChat(), onSend: { emptySent.append($0) }, deliver: { emptySeen.words.append($0) })
+        #expect(await waitUntil { emptyDictation.phase == .recording })
+        emptyDictation.send()
+        #expect(await waitUntil { emptySeen.notices.count == 1 })
+        #expect(emptySent.isEmpty && emptySeen.words.isEmpty)
+    }
+
+    @Test func localLiveWordsStartsImmediatelyEvenWhenGatewaySTTOff() async {
+        var config = TalkConfig()
+        config.sttEnabled = false
+        let (dictation, recorder, seen) = make(config: config)
+        var configLoads = 0
+        dictation.loadConfig = { _ in
+            configLoads += 1
+            return config
+        }
+        dictation.canListenLocally = { true }
+        dictation.tapsMicrophone = false
+        dictation.makeWords = { ScriptedLiveWords(script: "Instant local words", onText: $0) }
+
+        dictation.start(in: FakeTalkChat()) { seen.words.append($0) }
+        #expect(await waitUntil { dictation.phase == .recording })
+        #expect(configLoads == 0, "local Live Words skips initial gateway config round-trip")
+        #expect(recorder.began == 1)
+        #expect(await waitUntil(timeout: .seconds(3)) { dictation.words.whole.hasPrefix("Instant") })
+        dictation.done()
+        #expect(await waitUntil { !dictation.isActive })
+        #expect(seen.words == ["Instant local words"])
+        #expect(seen.notices.isEmpty)
+        #expect(configLoads == 0, "never needed gateway STT")
+
+        // If local Live Words hears nothing, finish() checks gateway STT and shows the notice cleanly.
+        let (fallback, _, fallbackSeen) = make(config: config)
+        var fallbackLoads = 0
+        fallback.loadConfig = { _ in
+            fallbackLoads += 1
+            return config
+        }
+        fallback.canListenLocally = { true }
+        fallback.tapsMicrophone = false
+        fallback.makeWords = { _ in CountingListener(words: "  ") }
+        fallback.start(in: FakeTalkChat()) { fallbackSeen.words.append($0) }
+        #expect(await waitUntil { fallback.phase == .recording })
+        #expect(fallbackLoads == 0)
+        fallback.done()
+        #expect(await waitUntil { fallbackSeen.notices.count == 1 })
+        #expect(fallbackLoads == 1)
+        #expect(fallbackSeen.notices[0].notice == DictationController.speechToTextOff)
+        #expect(fallbackSeen.transcribed.isEmpty)
+    }
+
+    @Test func callInterruptionPreservesAlreadyHeardLiveWordsWithoutSending() async {
+        let (dictation, recorder, seen) = make()
+        dictation.tapsMicrophone = false
+        dictation.makeWords = { ScriptedLiveWords(script: "Don't lose these words", onText: $0) }
+        var sent: [String] = []
+        dictation.start(in: FakeTalkChat(), onSend: { sent.append($0) }, deliver: { seen.words.append($0) })
+        #expect(await waitUntil { dictation.phase == .recording })
+        #expect(await waitUntil(timeout: .seconds(3)) { !dictation.words.whole.isEmpty })
+        let expected = dictation.words.whole.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: nil,
+                                        userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue])
+        #expect(await waitUntil { !dictation.isActive })
+        #expect(recorder.cancelled == 1)
+        #expect(seen.words == [expected], "already-heard Live Words go into the field instead of being discarded")
+        #expect(sent.isEmpty, "an interruption never auto-sends")
+        #expect(seen.notices.isEmpty)
+    }
+
+    @Test func recordingHoldsAndReleasesGatewayBackgroundSocket() async throws {
+        let (dictation, _, _) = make()
+        let chat = FakeTalkChat()
+        let client = try #require(chat.voiceClient as? FakeGatewayClient)
+        dictation.start(in: chat) { _ in }
+        #expect(await waitUntil { dictation.phase == .recording })
+        #expect(client.holds == [true], "active dictation holds the gateway socket through app switches")
+        dictation.cancel()
+        #expect(client.holds == [true, false], "closing releases the socket hold")
+    }
+
+    @Test func dictationPrimaryFollowsSendabilityWhileReconnecting() {
+        func pick(enabled: Bool, hasText: Bool = false, dictating: Bool, running: Bool = false,
+                  editingQueued: Bool = false, allowsDeferredSend: Bool = false) -> ComposerView.Primary {
+            ComposerView.choosePrimary(memoSend: nil, enabled: enabled, preparing: false, hasText: hasText, attachments: 0, memoChip: false,
+                                       dictating: dictating, running: running, talkAvailable: true,
+                                       editingQueued: editingQueued, allowsDeferredSend: allowsDeferredSend)
+        }
+        #expect(pick(enabled: false, dictating: true) == .disabled, "offline without deferred send dims Send; Stop ■ stays active in the row")
+        #expect(pick(enabled: false, dictating: true, allowsDeferredSend: true) == .send)
         #expect(pick(enabled: false, dictating: false) == .disabled)
-        // Words already in the field don't take the circle from the dictation (they go with its words, later).
-        #expect(pick(enabled: false, hasText: true, dictating: true) == .stopDictation)
-        #expect(pick(enabled: false, hasText: true, dictating: false) == .disabled)
-        #expect(pick(enabled: true, dictating: true, running: true) == .stopDictation)
+        #expect(pick(enabled: true, dictating: true, running: true) == .send)
+        #expect(pick(enabled: false, dictating: true, editingQueued: true) == .stopDictation)
     }
 
     // MARK: [live words] (docs/spec/3x-live-words.md §3.3)

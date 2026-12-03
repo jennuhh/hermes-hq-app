@@ -172,6 +172,15 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     let mic = MemoMicControl()
     /// Voice is wired for this chat (a live chat with an account).
     var micAvailable = false { didSet { if micAvailable != oldValue { updateMic(); setNeedsLayout() } } }
+    /// What the composer mic button starts (Voice Memo or Dictate).
+    var micMode: MicButtonMode = .memo {
+        didSet {
+            guard micMode != oldValue else { return }
+            mic.mode = micMode
+            updateMic()
+            setNeedsLayout()
+        }
+    }
     /// A take runs in this chat: the mic gives way to the recorder.
     var memoActive = false { didSet { if memoActive != oldValue { updateMic(); setNeedsLayout() } } }
     var memoPrimary: MemoPrimary = .normal { didSet { if memoPrimary != oldValue { updatePrimary(animated: true) } } }
@@ -188,11 +197,14 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// VoiceOver's "Voice options" action on Talk (the same menu, as a list).
     var onTalkOptions: (() -> Void)? { didSet { primaryButton.onOptions = onTalkOptions } }
     func refreshTalkMenu() { primaryButton.refreshVisibleMenu() }
-    /// A dictation records or transcribes: the circle is Stop Dictation (§8).
+    /// A dictation records or transcribes: the circle is Send (or Stop Dictation while editing a queued message).
     var dictating = false { didSet { if dictating != oldValue { updatePrimary(animated: true); updateMic() } } }
-    /// [talk] The words are being fetched: Stop Dictation has nothing left to stop, so it is dimmed (✕ still cancels).
+    /// [talk] The words are being fetched: Send is dimmed while transcribing (trash still cancels).
     var dictationBusy = false { didSet { if dictationBusy != oldValue { updatePrimary(animated: true) } } }
+    /// Hold-to-dictate hides the primary circle underneath the floating red circle (as held voice memos do).
+    var dictationPrimaryHidden = false { didSet { if dictationPrimaryHidden != oldValue { updatePrimary(animated: true) } } }
     var onStopDictation: (() -> Void)?
+    var onSendDictation: (() -> Void)?
     /// The primary circle (the Talk tip points at it).
     var primaryView: UIView { primaryButton }
 
@@ -477,20 +489,22 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     enum MicPlacement { case field, disc }
     /// A touch it is tracking, or a take starting or on screen, keeps it where it began.
     var micPlacement: MicPlacement {
-        if mic.isTracking || mic.pressed || memoActive { return mic.placement }
+        if mic.isTracking || mic.pressed || memoActive || dictating { return mic.placement }
         return barMode ? .disc : .field
     }
-    /// Only on an empty field with an empty tray (spec 1x-voice V5).
+    /// In Voice Memo mode, shown only on an empty composer with an empty tray (spec 1x-voice V5). In Dictate mode,
+    /// also stays in the two-row bar while typing or attaching so hold-to-dictate works everywhere.
     private var micShown: Bool {
-        micAvailable && !memoActive && !dictating && memoChip == nil && textView.text.isEmpty && attachmentCount == 0   // [talk] !dictating
-            && !editingQueued   // [composer] a memo isn't a queued message's new words
+        let roomForMode = (textView.text.isEmpty && attachmentCount == 0) || (micMode == .dictate && expanded)
+        return micAvailable && !memoActive && !dictating && memoChip == nil && roomForMode
+            && !editingQueued   // [composer] a memo or hold-to-dictate isn't a queued message's new words
     }
 
     /// The mic stays in place under a finger still holding it (hiding a tracking control would drop its touch); its
     /// glyph gives way to the recorder.
     func updateMic() {
         let shown = micShown
-        let holding = memoActive && mic.isTracking
+        let holding = (memoActive || dictating) && mic.isTracking
         // [perf] The row lays out again only when the mic comes or goes (its inset narrows the text), not per keystroke.
         let changed = mic.isHidden != !(shown || holding) || lastMicShown != shown
         lastMicShown = shown
@@ -560,12 +574,16 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         // [m9/ipad] A hardware keyboard's Return does what the Send button would do right now (never Stop).
         (textView as? ComposerTextView)?.onHardwareReturn = { [weak self] command in
             guard let self, self.primary == .send else { return }
+            if self.dictating {
+                self.primaryTapped()
+                return
+            }
             self.send(queue: SendWhileBusy.queues(command: command, chosen: SendWhileBusy.chosen))
         }
         // [m9/composer] Return in the empty field: the chat sends a waiting queue row (docs/spec/3x-composer.md §1.2).
-        // Never while dictation is being stopped or a memo holds the circle.
+        // Never while dictation is active or a memo holds the circle.
         (textView as? ComposerTextView)?.onHardwareReturnEmpty = { [weak self] in
-            guard let self, self.primary != .stopDictation, self.memoPrimary == .normal, self.memoChip == nil else { return }
+            guard let self, !self.dictating, self.primary != .stopDictation, self.memoPrimary == .normal, self.memoChip == nil else { return }
             self.onHardwareReturnEmpty?()
         }
         (textView as? ComposerTextView)?.hasMoreToSend = { [weak self] in (self?.attachmentCount ?? 0) > 0 || self?.memoChip != nil }
@@ -1299,11 +1317,11 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     }
 
     /// [talk] Dictated words go in at the cursor, with a space before them when the text there does not end in white
-    /// space, and the keyboard comes up (docs/spec/3x-talk.md §8).
-    func insertDictation(_ words: String) {
+    /// space. `focus` brings up the keyboard (false when sending immediately with the keyboard down).
+    func insertDictation(_ words: String, focus: Bool = true) {
         let result = Self.dictationInsert(into: textView.text ?? "", selection: textView.selectedRange, words: words)
         text = result.text
-        textView.becomeFirstResponder()
+        if focus { textView.becomeFirstResponder() }
         textView.selectedRange = NSRange(location: result.caret, length: 0)
     }
 
@@ -1343,21 +1361,26 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let dimTalk = DeviceWord.isMac && next == .disabled && !isEnabled && talkAvailable && !hasText && attachmentCount == 0 && memoChip == nil
             && memoSend == nil && !editingQueued && !dictating
         let drawn: Primary = dimTalk ? .talk : next
-        primaryButton.alpha = memoPrimary == .hidden ? 0 : busy || dimTalk ? 0.45 : 1
-        primaryButton.isUserInteractionEnabled = memoPrimary != .hidden && !busy && !dimTalk
+        let hidden = memoPrimary == .hidden || dictationPrimaryHidden
+        primaryButton.alpha = hidden ? 0 : busy || dimTalk ? 0.45 : 1
+        primaryButton.isUserInteractionEnabled = !hidden && !busy && !dimTalk
         defer {
             if busy || dimTalk { primaryButton.accessibilityTraits.insert(.notEnabled) } else { primaryButton.accessibilityTraits.remove(.notEnabled) }
         }
         // [composer] While a queued message is edited the circle is its Save (spec 3x-composer §15.5).
         defer {
             if memoSend == nil, drawn == .send || drawn == .disabled {
-                primaryButton.accessibilityLabel = editingQueued ? "Save" : "Send"
+                if dictating && drawn == .send {
+                    primaryButton.accessibilityLabel = "Send Dictation"
+                } else {
+                    primaryButton.accessibilityLabel = editingQueued ? "Save" : "Send"
+                }
             }
         }
         defer { if case .send = memoPrimary { primaryButton.accessibilityLabel = "Send Voice Memo" } }   // VOICE
         // A hold on Send while a reply runs picks Steer or Queue (owner 2026-10-31); typed text only, as only it steers.
         primaryButton.offersSendOptions = isEnabled && next == .send && isRunning && offersSteerQueue && hasText && attachmentCount == 0
-            && memoPrimary == .normal && memoChip == nil && !editingQueued
+            && memoPrimary == .normal && memoChip == nil && !editingQueued && !dictating
         let saveCheck = editingQueued && memoSend == nil && (drawn == .send || drawn == .disabled)
         guard next != primary || primaryButton.kind != drawn || primaryButton.showsSaveCheck != saveCheck else { return }
         primary = next
@@ -1372,10 +1395,14 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
                                           dictating: Bool, running: Bool, talkAvailable: Bool, editingQueued: Bool = false,
                                           allowsDeferredSend: Bool = false) -> Primary {
         if let memoSend { return (memoSend && !preparing) ? .send : .disabled }
-        // A dictation's Stop comes before Send: its words aren't in the field yet, so a Send now would go without them
-        // (owner 2026-11-01: with a picture in the tray the circle was Send, and only the picture went). It works even
-        // while the chat is reconnecting (§8).
-        if dictating { return .stopDictation }
+        // Dictation matches hands-free Voice Memo: the row's red Stop (■) inserts the words to edit, and the primary
+        // circle is Send (↑) to finish, merge with any text/attachments, and send immediately (unless editing a queued
+        // message, preparing attachments, or unable to send right now).
+        if dictating {
+            if editingQueued { return .stopDictation }
+            if preparing { return .disabled }
+            return (enabled || (allowsDeferredSend && !memoChip)) ? .send : .disabled
+        }
         // [composer] Editing a queued message: the circle is Save (off while blank), Stop waits behind it, and the
         // queue is the phone's own, so it saves offline too (docs/spec/3x-composer.md §15.5).
         if editingQueued { return hasText ? .send : .disabled }
@@ -1465,6 +1492,11 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     @objc private func primaryTapped() {
         switch primary {
         case .send:
+            if dictating {
+                Haptics.play(.light)
+                onSendDictation?()
+                return
+            }
             // VOICE: the recorder's Send, or a draft chip's (with the field's words).
             if memoPrimary != .normal || memoChip != nil {
                 Haptics.play(.light)

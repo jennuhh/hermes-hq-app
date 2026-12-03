@@ -35,7 +35,7 @@ enum VoiceDebugHooks {
     static func applyBeforeLaunch() {
         if defaults.bool(forKey: "HQDebugResetVoice") {
             for key in [MemoPlayer.speedKey, MemoTips.key(.nowHold), MemoTips.key(.holdToRecord), MemoController.sendOnReleaseKey,
-                        WordFixes.key] {   // [live words]
+                        MicButtonMode.settingKey, WordFixes.key] {   // [live words]
                 defaults.removeObject(forKey: key)
             }
             MemoPaths.purgeAll()
@@ -44,6 +44,9 @@ enum VoiceDebugHooks {
         if let path = defaults.string(forKey: "HQDebugLiveWordsFile"), !path.isEmpty { LiveWords.debugFile = URL(fileURLWithPath: path) }
         if defaults.object(forKey: "HQDebugSendOnRelease") != nil {
             MemoController.debugSendOnRelease = defaults.bool(forKey: "HQDebugSendOnRelease")
+        }
+        if let mode = defaults.string(forKey: "HQDebugMicButtonMode").flatMap(MicButtonMode.init(rawValue:)) {
+            MicButtonMode.debugOverride = mode
         }
         #if targetEnvironment(simulator)
         if let permission = defaults.string(forKey: "HQDebugMemoFixture"), ["granted", "undetermined", "denied"].contains(permission) {

@@ -27,7 +27,7 @@ nonisolated enum SyncedSettingKeys {
         // Sounds
         "hqn.completionSoundOn", "hqn.completionSoundVariant",
         // Voice
-        "hq.voice.sendOnRelease", "hq.voice.readRepliesAloud", "hq.voice.engine", "hq.voice.replyVoice", "hq.voice.memoSpeed",
+        "hq.voice.sendOnRelease", "hq.voice.micButtonMode", "hq.voice.readRepliesAloud", "hq.voice.engine", "hq.voice.replyVoice", "hq.voice.memoSpeed",
         "hq.voice.liveWords",
         // Tiles and pages
         "hq.artifactPins.view", "hq.artifactPins.gridNames", "pages.more.starmap.view", "capabilities.tools.sort",

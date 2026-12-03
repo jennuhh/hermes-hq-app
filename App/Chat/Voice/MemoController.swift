@@ -18,6 +18,8 @@ struct MemoTarget {
     let accountKey: String
     /// [words from Hermes] The chat's gateway for the take's live words (nil: this device's words only).
     var hermes: (@MainActor () -> GatewayWordsLink?)? = nil
+    /// Keeps the gateway socket alive across app switches while a locked memo records.
+    var holdBackground: (@MainActor (Bool) -> Void)? = nil
 }
 
 /// A notice on the memo card (spec §3.7): stays until closed, acted on, or its chat is left.
@@ -113,6 +115,8 @@ struct MemoNotice: Equatable {
     private var sendInterval: OSSignpostIntervalState?
     private var notices: [String: MemoNotice] = [:]
     private var keyboardWasUp = false
+    /// Whether this take holds the gateway socket open through background (locked hands-free recording).
+    private var backgroundHeld = false
     /// The phase the recorder showed last (an `ending` from `locked` keeps the locked row, disabled).
     private(set) var shownPhase: MemoPhase = .idle
     // [live words] (docs/spec/3x-live-words.md)
@@ -210,6 +214,7 @@ struct MemoNotice: Equatable {
         let (next, effects) = MemoGesture.reduce(state, input, sendOnRelease: sendOnRelease)
         state = next
         if next.phase != .ending { shownPhase = next.phase }
+        syncBackgroundHold()
         if next.phase == .idle && before.phase != .idle { settle() }
         // A finger's move (60–120 Hz) or the clock's tick within one phase only redraws the recorder's row and circle;
         // the screen re-lays out only when the phase changes.
@@ -238,7 +243,26 @@ struct MemoNotice: Equatable {
         levels = []
         levelSamples = 0
         level = 0
+        releaseBackgroundHold()
         dropWords()   // [live words]
+    }
+
+    private func syncBackgroundHold() {
+        let locked = state.phase == .locked
+        capture.continuesInBackground = locked
+        if locked, !backgroundHeld {
+            backgroundHeld = true
+            target?.holdBackground?(true)
+        } else if !locked, backgroundHeld {
+            releaseBackgroundHold()
+        }
+    }
+
+    private func releaseBackgroundHold() {
+        capture.continuesInBackground = false
+        guard backgroundHeld else { return }
+        backgroundHeld = false
+        target?.holdBackground?(false)
     }
 
     /// Where a take's draft and notices go: the chat's scope now (a new chat learns its stored id after touch-down),

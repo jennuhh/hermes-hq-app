@@ -20,7 +20,7 @@ final class TalkIntroSheet: UIViewController {
     }
 
     /// The sheet's rows, in order.
-    static func rows(_ form: Form, name: String, app: String, sendOnRelease: Bool) -> [Row] {
+    static func rows(_ form: Form, name: String, app: String, sendOnRelease: Bool, micMode: MicButtonMode = .memo) -> [Row] {
         var rows = [
             Row(symbol: "waveform", title: "Just talk", body: "Pause when you’re done, and \(name) answers out loud."),
             Row(symbol: "hand.raised.fill", title: "Interrupt anytime", body: "Start talking or \(DeviceWord.tap) Interrupt to cut in."),
@@ -33,9 +33,16 @@ final class TalkIntroSheet: UIViewController {
         guard form == .info else { return rows }
         // [mac] Stress test 2026-10-28 #27: a mouse clicks and holds (as the memo tips say).
         let hold = DeviceWord.isMac ? "Click and hold" : "Hold"
-        rows.append(Row(symbol: "mic", title: "Voice memos", body: sendOnRelease
-            ? "\(hold) the mic and talk, then let go to send. A quick \(DeviceWord.tap) records hands-free; \(DeviceWord.tap) Send when you’re done."
-            : "\(hold) the mic and talk; letting go stops it, so you can play it back before you send. A quick \(DeviceWord.tap) records hands-free."))
+        switch micMode {
+        case .memo:
+            rows.append(Row(symbol: "mic", title: "Voice memos", body: sendOnRelease
+                ? "\(hold) the mic and talk, then let go to send. A quick \(DeviceWord.tap) records hands-free and keeps going if you switch apps; \(DeviceWord.tap) Send when you’re done."
+                : "\(hold) the mic and talk; letting go stops it, so you can play it back before you send. A quick \(DeviceWord.tap) records hands-free and keeps going if you switch apps."))
+        case .dictate:
+            rows.append(Row(symbol: "mic", title: "Dictation", body: sendOnRelease
+                ? "\(hold) the mic and speak, then let go to send. A quick \(DeviceWord.tap) dictates hands-free and keeps going if you switch apps; \(DeviceWord.tap) Stop to edit or Send right away."
+                : "\(hold) the mic and speak; letting go puts your words in the message box to edit. A quick \(DeviceWord.tap) dictates hands-free and keeps going if you switch apps."))
+        }
         // "The conversation", not "voice": beside Voice memos, "voice" read as either (memos never pause).
         rows.append(Row(symbol: "pause.circle", title: "If a conversation pauses",
                         body: "A call, Siri or 2 minutes of silence pauses the conversation. \(DeviceWord.Tap) Resume in the message field; Copy Details shows what went wrong."))
@@ -112,7 +119,8 @@ final class TalkIntroSheet: UIViewController {
 
         // [glass-design] The rows on one solid card while the sheet sits on glass (the chat's bubbles smeared through
         // the words), with a hairline between them as grouped rows have; off the glass they stand on the page as before.
-        let rows = Self.rows(form, name: name, app: MemoNotice.appName, sendOnRelease: MemoController.shared.sendOnRelease)
+        let rows = Self.rows(form, name: name, app: MemoNotice.appName, sendOnRelease: MemoController.shared.sendOnRelease,
+                             micMode: MicButtonMode.chosen)
         let card = SheetGlassCard()
         card.verticalPadding = 4
         for (index, row) in rows.enumerated() {

@@ -263,7 +263,23 @@ nonisolated enum VoiceSettingsCatalog {
         }
     }
     static var engineNote: String { "GPT-Live needs an OpenAI key on the bot’s gateway; Grok Live needs the Hermes HQ add-on and your Grok login on the computer. If either can’t start, or the connection drops, Talk carries on with Standard. \(DeviceWord.onlyHere)" }
-    static let sendOnReleaseHint = "When this is off, letting go stops the recording so you can play it back before sending."
+    static let micButtonTitle = "Mic Button"
+    static func micButtonChoice(_ mode: MicButtonMode) -> String {
+        switch mode {
+        case .memo: "Voice Memo"
+        case .dictate: "Dictate"
+        }
+    }
+    static let sendOnReleaseTitle = "Send on Release"
+    static func sendOnReleaseHint(mode: MicButtonMode) -> String {
+        switch mode {
+        case .memo:
+            "When this is off, letting go stops the recording so you can play it back before sending."
+        case .dictate:
+            "When this is off, letting go puts your words in the message box so you can edit them before sending."
+        }
+    }
+    static let sendOnReleaseHint = sendOnReleaseHint(mode: .memo)
     // [live words] (docs/spec/3x-live-words.md §5)
     static let liveWordsTitle = "Words as You Speak"
     static let liveWordsHint = "Your words show while you record a voice memo, dictate or talk with a bot, and they’re what gets sent."
@@ -347,6 +363,22 @@ nonisolated enum VoiceSettingsCatalog {
             : "Voice memos: hold the mic to record, let go to play it back before you send. \(DeviceWord.Tap) it to record hands-free. Type by voice with the keyboard’s mic."
     }
 
+    static func micNote(mode: MicButtonMode, sendOnRelease: Bool) -> String {
+        switch mode {
+        case .memo:
+            return memoNote(sendOnRelease: sendOnRelease)
+        case .dictate:
+            if DeviceWord.isMac {
+                return sendOnRelease
+                    ? "Dictate: click and hold the mic to speak, let go to send. Click it to dictate hands-free. Record a voice memo anytime from\u{00A0}+."
+                    : "Dictate: click and hold the mic to speak, let go to edit your words in the message box before sending. Click it to dictate hands-free. Record a voice memo anytime from\u{00A0}+."
+            }
+            return sendOnRelease
+                ? "Dictate: hold the mic to speak, let go to send. \(DeviceWord.Tap) it to dictate hands-free. Record a voice memo anytime from\u{00A0}+."
+                : "Dictate: hold the mic to speak, let go to edit your words in the message box before sending. \(DeviceWord.Tap) it to dictate hands-free. Record a voice memo anytime from\u{00A0}+."
+        }
+    }
+
     /// The phone's own rows in Settings search; each opens its page.
     static let searchRows: [SettingsSearchEntry] = [
         .init(id: "app:read-replies", label: "Read Replies Aloud", context: "Text to Speech",
@@ -355,8 +387,10 @@ nonisolated enum VoiceSettingsCatalog {
               keywords: ["read aloud", "voice", "on-device voice", "computer voice", "tts", "speech"], target: .page("voice.speech")),
         .init(id: "app:voice-diagnostics", label: "Voice Diagnostics", context: "Voice Conversation",
               keywords: ["microphone test", "playback", "transcription", "audio report", "voice"], target: .page("voice.conversation")),
-        .init(id: "app:send-on-release", label: "Send Memo on Release", context: "Voice Conversation",
-              keywords: ["voice memo", "hold to record", "review", "mic"], target: .page("voice.conversation")),
+        .init(id: "app:mic-button", label: "Mic Button", context: "Voice Conversation",
+              keywords: ["voice memo", "dictate", "dictation", "microphone", "composer", "mic"], target: .page("voice.conversation")),
+        .init(id: "app:send-on-release", label: "Send on Release", context: "Voice Conversation",
+              keywords: ["send memo on release", "voice memo", "dictate", "hold to record", "review", "mic"], target: .page("voice.conversation")),
         .init(id: "app:how-voice-works", label: "How Voice Works", context: "Voice Conversation",
               keywords: ["talk", "voice conversation", "help", "memo"], target: .page("voice.conversation")),
     ]
