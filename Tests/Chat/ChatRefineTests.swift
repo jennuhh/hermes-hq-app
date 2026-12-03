@@ -262,4 +262,56 @@ import UIKit
         // User bubble after a card gets full speaker breathing room.
         #expect(rows[u1Idx].gapAbove == ChatMetrics.speakerGap)
     }
+
+    @Test func consecutiveUserBubblesStayEvenlySpacedAcrossZeroRowMessagesAndTimeGaps() throws {
+        // An empty/silent assistant row sealed between mid-turn user sends, or a >5 min (<30 min) gap with no
+        // centered timestamp header, must never split consecutive same-speaker bubbles into uneven gaps.
+        let silentAssistant = bot("a0", 15, [.reasoning("checking privately")])
+        let messages = [
+            me("u1", 0, "Check the test profile"),
+            me("u2", 10, "Fix it."),
+            silentAssistant,
+            me("u3", 20, "Confirm it works"),
+            me("u4", 10 * 60, "Follow up ten minutes later"),
+        ]
+        var inp = input(messages)
+        inp.activity.showReasoning = false
+        let full = ChatRowBuilder.build(inp)
+        let drawn = bubbles(full)
+        #expect(drawn.map(\.id) == ["u1", "u2", "u3", "u4"])
+        for entry in drawn.dropFirst() {
+            #expect(entry.row.gapAbove == ChatMetrics.runGap, "\(entry.id) had gap \(entry.row.gapAbove)")
+        }
+        // Range rebuilds and incremental ChatRowModel updates must match the full build.
+        let rangeRebuilt = ChatRowBuilder.build(inp, range: 0..<2) + ChatRowBuilder.build(inp, range: 2..<messages.count)
+        #expect(rangeRebuilt.map(\.id) == full.map(\.id))
+        #expect(rangeRebuilt.map(\.gapAbove) == full.map(\.gapAbove))
+        #expect(rangeRebuilt.map(\.variant) == full.map(\.variant))
+
+        var model = ChatRowModel()
+        model.rebuildAll(input(Array(messages.prefix(3))), syncMessages: 160, oldestShown: nil)
+        model.rebuildNewest(inp, touching: ["u3", "u4"])
+        let incremental = Array(model.allRows.reversed())
+        #expect(incremental.map(\.id) == full.map(\.id))
+        #expect(incremental.map(\.gapAbove) == full.map(\.gapAbove))
+        #expect(incremental.map(\.variant) == full.map(\.variant))
+    }
+
+    @Test func sendLiftNeverStartsAboveThePrecedingBubble() {
+        // A multiline message after composer shrink or a rapid back-to-back send carrying glideCarry > 0 can make
+        // the unclamped `source.maxY - (rest.minY + text.maxY) - growth` negative, which would lift the stand-in
+        // through the bubble directly above it.
+        let source = CGRect(x: 32, y: 612, width: 220, height: 48)
+        let rest = CGRect(x: 0, y: 534, width: 402, height: 70)
+        let text = CGRect(x: 100, y: 13, width: 260, height: 48)
+        let delta = ChatViewController.liftStartDelta(source: source, rest: rest, text: text, growth: 95)
+        #expect(delta.y == 0)
+
+        // Normal single-line send from the composer keeps its positive vertical travel.
+        let singleSource = CGRect(x: 32, y: 626, width: 80, height: 22)
+        let singleRest = CGRect(x: 0, y: 548, width: 402, height: 46)
+        let singleText = CGRect(x: 280, y: 13, width: 80, height: 22)
+        let singleDelta = ChatViewController.liftStartDelta(source: singleSource, rest: singleRest, text: singleText, growth: 46)
+        #expect(singleDelta.y > 0)
+    }
 }

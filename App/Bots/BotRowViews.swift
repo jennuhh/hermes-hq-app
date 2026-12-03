@@ -97,19 +97,23 @@ struct WorkingBadge: View {
     var body: some View {
         let dot = max(2, (height * 0.15).rounded())
         let gap = max(1, (height * 0.1).rounded())
-        Group {
-            if HQMotion.reduced {
-                HStack(spacing: gap) {
-                    ForEach(0..<3, id: \.self) { _ in Circle().fill(Color.hqOnTint).frame(width: dot, height: dot) }
+        // Keep the pure SwiftUI Circle as the layout root and draw the UIKit dot layers in an overlay: a direct
+        // UIViewRepresentable exports a zero firstTextBaseline, which pushes trailing HStacks down inside baseline-
+        // aligned rows such as SessionTitleLine.
+        Circle()
+            .fill(Color.hqTint)
+            .frame(width: height, height: height)
+            .overlay {
+                if HQMotion.reduced {
+                    HStack(spacing: gap) {
+                        ForEach(0..<3, id: \.self) { _ in Circle().fill(Color.hqOnTint).frame(width: dot, height: dot) }
+                    }
+                } else {
+                    WorkingBadgeDotsView(dot: dot, gap: gap)
                 }
-            } else {
-                WorkingBadgeDotsView(dot: dot, gap: gap)
             }
-        }
-        .frame(width: height, height: height)
-        .background(Circle().fill(Color.hqTint))
-        .background(Circle().fill(ring ?? Color.hqPage).padding(-2))
-        .accessibilityHidden(true)
+            .background(Circle().fill(ring ?? Color.hqPage).padding(-2))
+            .accessibilityHidden(true)
     }
 
     /// The chat's typing wave (`ChatWaitingCell.animate`): 30 % → 100 % over the first quarter, back by half, then rest.
@@ -129,6 +133,9 @@ private struct WorkingBadgeDotsView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> DotsLayerView { DotsLayerView(dot: dot, gap: gap) }
     func updateUIView(_ view: DotsLayerView, context: Context) { view.update(dot: dot, gap: gap) }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: DotsLayerView, context: Context) -> CGSize {
+        proposal.replacingUnspecifiedDimensions(by: CGSize(width: dot * 3 + gap * 2, height: dot))
+    }
 
     final class DotsLayerView: UIView {
         private var dot: CGFloat

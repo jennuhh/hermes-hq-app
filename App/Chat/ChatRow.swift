@@ -405,7 +405,10 @@ nonisolated enum ChatRowBuilder {
             guard made.at(contextStart).isEmpty else { break }
             contextStart -= 1
         }
-        let contextEnd = min(messages.count, upper + 1)
+        var contextEnd = min(messages.count, upper + 1)
+        for _ in 0..<120 where contextEnd < messages.count && made.at(contextEnd - 1).isEmpty {
+            contextEnd += 1
+        }
         // [updates] Runs of small rows between real rows: one centred line each. The context reaches back to the start of
         // a run it is in, so the row above the range is the one a full build draws there (its line, not nothing).
         let groups = UpdateGroups.plan(input, range: contextStart..<contextEnd, rows: made)
@@ -1399,16 +1402,21 @@ nonisolated enum ChatRowBuilder {
             guard case .bubble(var bubble) = rows[r].kind, let mi = position[rows[r].messageId] else { continue }
             let message = messages[mi]
             // Joins with the row above / below: an adjacent bubble on the same side in the same message or run.
-            if r > 0, case .bubble(let above) = rows[r - 1].kind, above.mine == bubble.mine,
-               let ai = position[rows[r - 1].messageId], ai == mi || (ai == mi - 1 && joins(messages[ai], message)) {
-                bubble.joinsAbove = true
+            // Adjacent visible rows in `rows` already skip zero-row messages (silent turns, hidden steps, sealed empty
+            // replies around steers), so we don't require consecutive raw message indices.
+            var sameSpeakerAbove = false
+            if r > 0, case .bubble(let above) = rows[r - 1].kind, above.mine == bubble.mine {
+                if above.sender?.key == bubble.sender?.key { sameSpeakerAbove = true }
+                if let ai = position[rows[r - 1].messageId], ai == mi || joins(messages[ai], message) {
+                    bubble.joinsAbove = true
+                }
             }
             if r + 1 < rows.count, case .bubble(let below) = rows[r + 1].kind, below.mine == bubble.mine,
-               let bi = position[rows[r + 1].messageId], bi == mi || (bi == mi + 1 && joins(message, messages[bi])) {
+               let bi = position[rows[r + 1].messageId], bi == mi || joins(message, messages[bi]) {
                 bubble.joinsBelow = true
             }
             // Tail and time: the last bubble of the run's last message.
-            let nextJoins = mi + 1 < messages.count && joins(message, messages[mi + 1])
+            let nextJoins = bubble.joinsBelow
             // [threads] A thread hung under this message ends the run: what follows it stands apart.
             let cutBelow = r + 1 < rows.count && ThreadRows.isThread(rows[r + 1])
             let isRunEnd = !nextJoins || cutBelow
@@ -1426,7 +1434,10 @@ nonisolated enum ChatRowBuilder {
                 bubble.bylineSender = bubble.byline == nil ? nil : ownFace
             }
             rows[r].kind = .bubble(bubble)
-            rows[r].gapAbove = bubble.joinsAbove ? ChatMetrics.runGap : ChatMetrics.turnGap
+            // Any two directly adjacent bubbles from the same speaker (with no header, reaction, or chrome between
+            // them) share one even gap instead of jumping between `runGap` and `turnGap` across 5-minute boundaries or
+            // zero-row messages.
+            rows[r].gapAbove = sameSpeakerAbove ? ChatMetrics.runGap : ChatMetrics.turnGap
             // [chat-refine] Straight under the other side's bubble: the change of speaker's own gap.
             if r > 0, case .bubble(let above) = rows[r - 1].kind, above.mine != bubble.mine { rows[r].gapAbove = ChatMetrics.speakerGap }
             var hasher = Hasher()

@@ -746,27 +746,32 @@ nonisolated enum ActivityRows {
             guard let ia = position[rows[a].messageId], let ib = position[rows[b].messageId] else { return false }
             if ia == ib { return true }
             let (lo, hi) = ia < ib ? (ia, ib) : (ib, ia)
-            return hi == lo + 1 && ChatRowBuilder.joins(messages[lo], messages[hi])
+            return ChatRowBuilder.joins(messages[lo], messages[hi])
+        }
+        func sameSender(_ a: Int, _ b: Int) -> Bool {
+            guard let ia = position[rows[a].messageId], let ib = position[rows[b].messageId] else { return false }
+            return messages[ia].sender?.key == messages[ib].sender?.key
         }
         var lastBubbleRow: [String: Int] = [:]
         for (r, row) in rows.enumerated() where row.bubbleSide != nil { lastBubbleRow[row.messageId] = r }
         for r in rows.indices {
             guard let side = rows[r].bubbleSide, !side, let mi = position[rows[r].messageId] else { continue }
+            let sameSpeakerAbove = r > 0 && rows[r - 1].bubbleSide == false && sameSender(r - 1, r)
             let joinsAbove = r > 0 && rows[r - 1].bubbleSide == false && sameRun(r - 1, r)
             let joinsBelow = r + 1 < rows.count && rows[r + 1].bubbleSide == false && sameRun(r, r + 1)
             let message = messages[mi]
-            let nextJoins = mi + 1 < messages.count && ChatRowBuilder.joins(message, messages[mi + 1])
-            let tail = !nextJoins && lastBubbleRow[message.id] == r
+            let tail = !joinsBelow && lastBubbleRow[message.id] == r
             switch rows[r].kind {
             case .bubble(var b):
-                guard b.joinsAbove != joinsAbove || b.joinsBelow != joinsBelow || b.tail != tail else { continue }
+                let gapChanged = sameSpeakerAbove && rows[r].gapAbove != ChatMetrics.runGap
+                guard b.joinsAbove != joinsAbove || b.joinsBelow != joinsBelow || b.tail != tail || gapChanged else { continue }
                 b.joinsAbove = joinsAbove
                 b.joinsBelow = joinsBelow
                 b.tail = tail
                 b.time = nil
                 b.spokenTime = tail ? message.timestamp : nil
                 rows[r].kind = .bubble(b)
-                rows[r].gapAbove = joinsAbove ? ChatMetrics.runGap : ChatMetrics.turnGap
+                if sameSpeakerAbove { rows[r].gapAbove = ChatMetrics.runGap }
                 var hasher = Hasher()
                 hasher.combine(b.joinsAbove); hasher.combine(b.joinsBelow); hasher.combine(b.tail)
                 hasher.combine(b.time); hasher.combine(b.pending); hasher.combine(b.expanded)
@@ -781,7 +786,7 @@ nonisolated enum ActivityRows {
                 t.tail = tail
                 t.time = nil
                 rows[r].kind = .activity(.toolBubble(t))
-                rows[r].gapAbove = joinsAbove ? ChatMetrics.runGap : ChatMetrics.turnGap
+                if sameSpeakerAbove { rows[r].gapAbove = ChatMetrics.runGap }
                 var hasher = Hasher()
                 hasher.combine(joinsAbove); hasher.combine(joinsBelow); hasher.combine(tail); hasher.combine(t.time)
                 rows[r].variant = hasher.finalize()

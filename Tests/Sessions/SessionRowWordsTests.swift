@@ -1,5 +1,7 @@
 import Foundation
+import SwiftUI
 import Testing
+import UIKit
 @testable import HermesHQNative
 
 /// [sessions-m9] The row's figures, second line and VoiceOver label (docs/spec/3x-sessions.md §9).
@@ -116,5 +118,70 @@ import Testing
         // An older cache file without the keys still loads.
         let old = try JSONDecoder().decode(SidebarSessionRow.self, from: Data(#"{"id":"a","profile":"p"}"#.utf8))
         #expect(old.inputTokens == nil && old.costUsd == 0)
+    }
+
+    @MainActor
+    @Test func pinnedWorkingRowAlignsWithIdlePinnedRowHeightAndBaseline() throws {
+        let prevRing = UserDefaults.standard.object(forKey: WorkingRing.key)
+        UserDefaults.standard.set(false, forKey: WorkingRing.key)
+        defer {
+            if let prevRing { UserDefaults.standard.set(prevRing, forKey: WorkingRing.key) }
+            else { UserDefaults.standard.removeObject(forKey: WorkingRing.key) }
+        }
+
+        func makeSession(working: Bool) -> SessionSummary {
+            var s = SessionSummary(id: working ? "w" : "i", profile: "default", title: "Garden plan",
+                                   preview: "Checking schedule", lastActive: Date(), source: nil,
+                                   unread: false, isRunning: working)
+            s.pinned = true
+            s.status = working ? .working : .idle
+            return s
+        }
+
+        func measure(working: Bool, detail: Set<SessionRowDetail> = [.time], compact: Bool = false) -> (size: CGSize, badgeMidY: CGFloat?) {
+            let row = SessionRowView(session: makeSession(working: working), ownerName: "Otto", ownerHead: nil,
+                                     time: "9:05 AM", detail: detail, compact: compact,
+                                     fresh: compact ? nil : .pinned, faces: true)
+            let host = UIHostingController(rootView: row)
+            host.safeAreaRegions = []
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 120))
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            host.view.frame = CGRect(x: 0, y: 0, width: 402, height: 120)
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            let size = host.sizeThatFits(in: CGSize(width: 402, height: CGFloat.greatestFiniteMagnitude))
+            host.view.frame = CGRect(x: 0, y: 0, width: 402, height: size.height)
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            func findDots(_ view: UIView) -> UIView? {
+                if String(describing: type(of: view)).contains("DotsLayerView") { return view }
+                for child in view.subviews { if let hit = findDots(child) { return hit } }
+                return nil
+            }
+            let badgeMidY = findDots(host.view).map { $0.convert($0.bounds, to: host.view).midY }
+            window.isHidden = true
+            return (size, badgeMidY)
+        }
+
+        let idle = measure(working: false)
+        let working = measure(working: true)
+        #expect(abs(working.size.height - idle.size.height) <= 1.0,
+                "working pinned row height (\(working.size.height)) should match idle (\(idle.size.height))")
+        let badgeMidY = try #require(working.badgeMidY, "expected live WorkingBadge dots view")
+        // The badge sits on the single title line (vertically centered in the row), never pushed down below the baseline.
+        let rowMidY = working.size.height / 2
+        #expect(abs(badgeMidY - rowMidY) <= 3.0,
+                "working badge midY (\(badgeMidY)) should align with row center (\(rowMidY))")
+
+        let idleNoTime = measure(working: false, detail: [.preview])
+        let workingNoTime = measure(working: true, detail: [.preview])
+        #expect(abs(workingNoTime.size.height - idleNoTime.size.height) <= 1.0,
+                "working pinned row without time (\(workingNoTime.size.height)) should match idle (\(idleNoTime.size.height))")
+
+        let idleCompact = measure(working: false, compact: true)
+        let workingCompact = measure(working: true, compact: true)
+        #expect(abs(workingCompact.size.height - idleCompact.size.height) <= 1.0,
+                "working compact row (\(workingCompact.size.height)) should match idle (\(idleCompact.size.height))")
     }
 }

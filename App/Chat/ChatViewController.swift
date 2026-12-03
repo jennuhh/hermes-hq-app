@@ -3319,6 +3319,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// flies above the composer (the field's glass would blur the real row) and hands over to the row at the end.
     private struct Lift {
         var rowId: String
+        var layoutKey: TextLayoutKey?
         var standIn: ChatBubbleCell
         /// The start minus the real row's live place when the lift began (screen points, the rows' rise included): the
         /// stand-in sits at the row's live place plus this × (1 − progress), so it lands exactly on the row wherever the
@@ -3336,6 +3337,14 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private var liftLink: CADisplayLink?
     static let liftDuration: CFTimeInterval = 0.34
     private static let liftCurve = UnitBezier(0.22, 0.8, 0.25, 1)
+
+    /// Starting offset from the lifting row's live top to its stand-in at progress 0. Clamping y ≥ 0 ensures a
+    /// multiline send (after the composer shrinks) or a back-to-back send with carry-over growth never lifts through
+    /// or touches the bubble directly above it.
+    static func liftStartDelta(source: CGRect, rest: CGRect, text: CGRect, growth: CGFloat) -> CGPoint {
+        CGPoint(x: source.minX - (rest.minX + text.minX),
+                y: max(0, source.maxY - (rest.minY + text.maxY) - growth))
+    }
 
     /// Starts the lift for the pending send if its bubble is in the table (called right after the apply that added
     /// it, with the content offset at the end). `growth`: how far the rows above moved up.
@@ -3361,7 +3370,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let rest = cell.contentView.convert(cell.contentView.bounds, to: view)
         let source = pending.source
         // `rest` is the row at the end (offset at its minimum); the lift starts with the rows `growth` lower.
-        let delta = CGPoint(x: source.minX - (rest.minX + text.minX), y: source.maxY - (rest.minY + text.maxY) - growth)
+        let delta = Self.liftStartDelta(source: source, rest: rest, text: text, growth: growth)
         let pad: CGFloat = 6
         var inBubble = text.offsetBy(dx: -b.frame.minX, dy: -b.frame.minY)
         if hasMedia {
@@ -3375,7 +3384,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let standIn = ChatBubbleCell.liftStandIn(rows[index], layout: layouts[index], width: rest.width, host: view, above: composer)
         cell.contentView.isHidden = true
         stopStreamGlide()
-        lift = Lift(rowId: rows[index].id, standIn: standIn, delta: delta, growth: growth, startInsets: startInsets)
+        lift = Lift(rowId: rows[index].id, layoutKey: layouts[index].key, standIn: standIn, delta: delta, growth: growth, startInsets: startInsets)
         ensureHeadroom(for: minOffset + growth)
         renderLift(progress: 0)
         let link = CADisplayLink(target: self, selector: #selector(liftStep(_:)))   // motion-ok: the lift is refused under Reduce Motion in the guard above
@@ -3403,6 +3412,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // The real row's live place (it moves with the offset), plus the share of the flight still to go.
         let live = cell.contentView.convert(cell.contentView.bounds, to: view)
         l.standIn.frame = CGRect(x: live.minX + l.delta.x * r, y: live.minY + l.delta.y * r, width: live.width, height: live.height)
+        if index < layouts.count, layouts[index].key != l.layoutKey {
+            lift?.layoutKey = layouts[index].key
+            l.standIn.contentView.frame = l.standIn.bounds
+            l.standIn.configure(rows[index], layout: layouts[index])
+        }
         let s = l.startInsets
         let open: CGFloat = -24
         l.standIn.setReveal(UIEdgeInsets(top: s.top + (open - s.top) * e, left: s.left + (open - s.left) * e,
