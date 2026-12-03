@@ -36,6 +36,8 @@ public sealed partial class WorkspaceBar : Grid
     private readonly ScrollViewer _scroll;
     private readonly StackPanel _strip;
     private readonly Button _addButton;
+    private readonly Button _pinTopButton;
+    private bool _pinned;
 
     private readonly List<TabPill> _pills = [];
     private readonly List<ProgressRing> _activeRings = [];
@@ -47,6 +49,7 @@ public sealed partial class WorkspaceBar : Grid
     public event Action? ForwardClicked;
     public event Action? ToggleListClicked;
     public event Action? NewChatClicked;
+    public event Action? PinTopClicked;
     public event Action<WorkspaceBarTab>? TabSelected;
     public event Action<string>? TabCloseRequested;
     public event Action<string>? CloseOthersRequested;
@@ -65,6 +68,7 @@ public sealed partial class WorkspaceBar : Grid
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // List toggle
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // Tab strip
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // + New Chat
+        ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Pin on Top
 
         _backButton = MakeIconButton("\uE72B", "Back", "Back (Alt+Left)", "workspace.back", () => BackClicked?.Invoke());
         _backButton.Margin = new Thickness(0, 0, 2, 0);
@@ -105,10 +109,22 @@ public sealed partial class WorkspaceBar : Grid
         Grid.SetColumn(_addButton, 4);
         Children.Add(_addButton);
 
+        _pinTopButton = MakeIconButton("\uE718", "Pin Window on Top", "Pin Window on Top (Ctrl+Shift+T)", "workspace.pinTop", () => PinTopClicked?.Invoke());
+        _pinTopButton.Margin = new Thickness(4, 0, 0, 0);
+        Grid.SetColumn(_pinTopButton, 5);
+        Children.Add(_pinTopButton);
+
         Loaded += (_, _) => Subscribe();
         Unloaded += (_, _) => Unsubscribe();
         Subscribe();
         Recolor();
+    }
+
+    public void SetPinned(bool pinned)
+    {
+        _pinned = pinned;
+        _pinTopButton.Foreground = ThemeBrushes.Get(pinned ? "AccentTextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
+        ToolTipService.SetToolTip(_pinTopButton, pinned ? "Unpin Window from Top (Ctrl+Shift+T)" : "Pin Window on Top (Ctrl+Shift+T)");
     }
 
     private void Subscribe()

@@ -261,8 +261,17 @@ internal sealed class ThinkingRowView
         });
     }
 
-    /// The bot's name the row speaks of (ChatViewModel.BotName).
-    private string BotName => _ctx.Session.Profile is { Length: > 0 } p && p != "default" ? char.ToUpperInvariant(p[0]) + p[1..] : "Hermes";
+    /// The bot's name the row speaks of (ChatViewModel.BotName): prefers the roster's DisplayName (e.g. Limen).
+    private string BotName
+    {
+        get
+        {
+            var profile = _ctx.Session.Profile is { Length: > 0 } p ? p : "default";
+            if (AppState.Client?.Bots?.FirstOrDefault(b => string.Equals(b.Name, profile, StringComparison.OrdinalIgnoreCase))?.DisplayName is { Length: > 0 } display)
+                return display;
+            return profile != "default" ? char.ToUpperInvariant(profile[0]) + profile[1..] : "Hermes";
+        }
+    }
 
     private void Refresh()
     {

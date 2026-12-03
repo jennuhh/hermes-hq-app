@@ -267,7 +267,9 @@ public static class TranscriptFeature
         var share = new MenuFlyoutItem { Text = MessageMenu.ShareWord, Icon = new FontIcon { Glyph = "" } };
         share.Click += (_, _) =>
         {
-            var botName = session.Profile is { Length: > 0 } p && p != "default" ? char.ToUpperInvariant(p[0]) + p[1..] : "Hermes";
+            var profile = session.Profile is { Length: > 0 } p ? p : "default";
+            var botName = AppState.Client?.Bots?.FirstOrDefault(b => string.Equals(b.Name, profile, StringComparison.OrdinalIgnoreCase))?.DisplayName is { Length: > 0 } d
+                ? d : (profile != "default" ? char.ToUpperInvariant(profile[0]) + profile[1..] : "Hermes");
             var messages = session.Messages;
             if (!messages.Any(m => m.Role is Role.User or Role.Assistant && m.Text.Trim().Length > 0)) return;
             MessageView.ShareText(MessageMenu.Transcript(messages, botName, session.Title), session.Title);

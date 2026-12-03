@@ -42,7 +42,16 @@ public sealed partial class ChatViewModel : Observable, IAsyncDisposable
     }
 
     /// The bot's name the transcript speaks of ("Hermes couldn't finish this reply").
-    public string BotName => Session.Profile is { Length: > 0 } p && p != "default" ? Capitalized(p) : "Hermes";
+    public string BotName
+    {
+        get
+        {
+            var profile = Session.Profile is { Length: > 0 } p ? p : "default";
+            if (Services.AppState.Client?.Bots?.FirstOrDefault(b => string.Equals(b.Name, profile, StringComparison.OrdinalIgnoreCase))?.DisplayName is { Length: > 0 } display)
+                return display;
+            return profile != "default" ? Capitalized(profile) : "Hermes";
+        }
+    }
 
     private static string Capitalized(string s) => char.ToUpperInvariant(s[0]) + s[1..];
 

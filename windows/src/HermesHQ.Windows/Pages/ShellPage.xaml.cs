@@ -72,6 +72,10 @@ public sealed partial class ShellPage : Page
         _workspaceBar.ForwardClicked += GoWorkspaceForward;
         _workspaceBar.ToggleListClicked += () => ToggleList();
         _workspaceBar.NewChatClicked += () => NewChat_Click(this, new RoutedEventArgs());
+        _workspaceBar.PinTopClicked += () =>
+        {
+            if (App.Window is { } win) _workspaceBar.SetPinned(win.ToggleAlwaysOnTop());
+        };
         _workspaceBar.TabSelected += ActivateWorkspaceBarTab;
         _workspaceBar.TabCloseRequested += CloseWorkspaceTab;
         _workspaceBar.CloseOthersRequested += CloseOtherWorkspaceTabs;
@@ -141,7 +145,7 @@ public sealed partial class ShellPage : Page
         {
             if (App.Window is { } win)
             {
-                PinTopButton.IsChecked = win.ToggleAlwaysOnTop();
+                _workspaceBar.SetPinned(win.ToggleAlwaysOnTop());
                 return true;
             }
             return false;
@@ -302,6 +306,12 @@ public sealed partial class ShellPage : Page
             ? new WorkspaceTabList()
             : WorkspaceTabList.Load(_client.AccountId, FilePreferences.Shared);
         OnConnection(_client.Rpc.State);
+        if (!Automation.Enabled && FilePreferences.Shared.Get("hqn.sidebar.toolsCollapsedInit") == null)
+        {
+            FilePreferences.Shared.Set("hqn.sidebar.toolsCollapsedInit", "1");
+            foreach (var key in new[] { "tools:workspace", "tools:monitor", "tools:integrations" })
+                _hub.Bots.SetCollapsed(key, true);
+        }
         ApplyWidth();
         RestyleShellSurface();
         Rebuild();
@@ -1355,11 +1365,6 @@ public sealed partial class ShellPage : Page
     {
         try { if (_hub != null) await _hub.RefreshAsync(); }
         catch (Exception ex) { AppLog.Error("shell", ex); }
-    }
-
-    private void PinTop_Click(object sender, RoutedEventArgs e)
-    {
-        if (App.Window is { } win) PinTopButton.IsChecked = win.ToggleAlwaysOnTop();
     }
 
     private void Settings_Click(object sender, RoutedEventArgs e) => SettingsWindows.Show();

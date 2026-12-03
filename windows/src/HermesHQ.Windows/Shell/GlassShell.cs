@@ -114,9 +114,34 @@ public static class GlassShell
     public static void StyleSidebar(Panel sidebar)
     {
         if (AppShutdown.Stopping) return;
-        sidebar.Background = IsTransparencyEffective
-            ? new SolidColorBrush(Colors.Transparent)
-            : ThemeBrushes.Get("HQSidebarPanelBrush");
+        if (IsTransparencyEffective)
+        {
+            sidebar.Background = new SolidColorBrush(Colors.Transparent);
+            return;
+        }
+        if (ThemeService.State.Skin.Id == "pastel-prism" && !ThemeService.State.DesktopLook && !ThemeService.SystemHighContrast)
+        {
+            var pastel = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(0.2, 1),
+            };
+            if (ThemeService.Dark)
+            {
+                pastel.GradientStops.Add(new GradientStop { Offset = 0.0, Color = ThemeService.ToColor(Rgba.Hex(0x211930)) });
+                pastel.GradientStops.Add(new GradientStop { Offset = 0.55, Color = ThemeService.ToColor(Rgba.Hex(0x181526)) });
+                pastel.GradientStops.Add(new GradientStop { Offset = 1.0, Color = ThemeService.ToColor(Rgba.Hex(0x151A28)) });
+            }
+            else
+            {
+                pastel.GradientStops.Add(new GradientStop { Offset = 0.0, Color = ThemeService.ToColor(Rgba.Hex(0xFCF0F7)) });
+                pastel.GradientStops.Add(new GradientStop { Offset = 0.5, Color = ThemeService.ToColor(Rgba.Hex(0xF3EEFC)) });
+                pastel.GradientStops.Add(new GradientStop { Offset = 1.0, Color = ThemeService.ToColor(Rgba.Hex(0xEDF6FB)) });
+            }
+            sidebar.Background = pastel;
+            return;
+        }
+        sidebar.Background = ThemeBrushes.Get("HQSidebarPanelBrush");
     }
 
     /// Unified subtly translucent surface brush for the floating content canvas (`MacGlassShell.canvasSurfaceColor`).

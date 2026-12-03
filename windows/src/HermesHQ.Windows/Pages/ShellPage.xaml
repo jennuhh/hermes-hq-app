@@ -59,11 +59,6 @@
                     </StackPanel>
                 </ContentControl>
                 <StackPanel x:Name="FootButtons" Grid.Column="2" Orientation="Horizontal" Spacing="2">
-                    <ToggleButton x:Name="PinTopButton" Background="Transparent" BorderThickness="0" Padding="6"
-                                  Click="PinTop_Click" ToolTipService.ToolTip="Pin Window on Top (Ctrl+Shift+T)"
-                                  AutomationProperties.Name="Pin Window on Top">
-                        <FontIcon Glyph="&#xE718;" FontSize="13" />
-                    </ToggleButton>
                     <Button x:Name="SettingsButton" Style="{StaticResource QuietButtonStyle}" Click="Settings_Click" ToolTipService.ToolTip="Settings (Ctrl+,)"
                             AutomationProperties.Name="Settings">
                         <FontIcon Glyph="&#xE713;" FontSize="14" />

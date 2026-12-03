@@ -363,7 +363,9 @@ internal static class SettingsPanes
             Kit.Section(ChatBubbles.SectionTitle, null,
                 Kit.Nav(GBubbles, ChatBubbles.Label, ChatBubbles.Value(state), () => Go(page, ChatBubbles.Target), ChatBubbles.RowId),
                 !state.DesktopLook ? Kit.Nav(GPalette, BackdropPrefs.Title, BackdropSummary(), () => Go(page, BackdropPrefs.Target), "settings.backgrounds") : null,
-                ThinkingBarControl()),
+                ThinkingBarControl(),
+                Kit.Toggle(null, "In-Chat Session Strip", "Shows a second row of recent chat tabs directly under the chat header.",
+                    Hermes.Core.Sessions.SessionStripRules.IsEnabled, on => Hermes.Core.Sessions.SessionStripRules.IsEnabled = on, "row:session-strip")),
             // [density] [working-ring] [chats-under] Bots & Sessions (AppearancePage `lists`): Density, BotChatsStyle, Working Ring.
             Kit.Section(WorkingRing.SectionTitle, DensityRow.ListsNote(state),
                 DensityRow.Shown(state) ? DensityControl(state) : null,
