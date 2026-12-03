@@ -110,6 +110,18 @@ public sealed partial class BotChatsLineView : Grid
 
     private void Redraw()
     {
+        try
+        {
+            RedrawCore();
+        }
+        catch (Exception ex)
+        {
+            Services.AppLog.Error("sidebar", ex);
+        }
+    }
+
+    private void RedrawCore()
+    {
         _canvas.Children.Clear();
         if (_style == BotChatsStyleKind.None) return;
 

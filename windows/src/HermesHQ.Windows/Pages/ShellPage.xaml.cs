@@ -449,15 +449,20 @@ public sealed partial class ShellPage : Page
     /// Settings › Appearance › Chats Under Bots connector style changed: redraw sidebar connectors immediately.
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _bannerTimer;
 
-    private static BotChatsChoice DefaultChatsUnderChoice() => ChatsUnderBotsRow.Current switch
+    private static BotChatsChoice DefaultChatsUnderChoice()
     {
-        ChatsUnderBotsChoice.Off => new BotChatsChoice(BotChatsMode.Off, 0),
-        ChatsUnderBotsChoice.One => new BotChatsChoice(BotChatsMode.Recent, 1),
-        ChatsUnderBotsChoice.Three => new BotChatsChoice(BotChatsMode.Recent, 3),
-        ChatsUnderBotsChoice.Five => new BotChatsChoice(BotChatsMode.Recent, 5),
-        ChatsUnderBotsChoice.All => new BotChatsChoice(BotChatsMode.Recent, 999),
-        _ => BotChatsChoice.Initial,
-    };
+        if (ChatsUnderBotsRow.Store?.Get(ChatsUnderBotsRow.Key) == null)
+            return BotChatsChoice.Initial;
+        return ChatsUnderBotsRow.Current switch
+        {
+            ChatsUnderBotsChoice.Off => new BotChatsChoice(BotChatsMode.Off, 0),
+            ChatsUnderBotsChoice.One => new BotChatsChoice(BotChatsMode.Recent, 1),
+            ChatsUnderBotsChoice.Three => new BotChatsChoice(BotChatsMode.Recent, 3),
+            ChatsUnderBotsChoice.Five => new BotChatsChoice(BotChatsMode.Recent, 5),
+            ChatsUnderBotsChoice.All => new BotChatsChoice(BotChatsMode.Recent, 999),
+            _ => BotChatsChoice.Initial,
+        };
+    }
 
     private void OnInAppBanner(string title, string body, Action onOpen)
     {
@@ -616,6 +621,7 @@ public sealed partial class ShellPage : Page
         var changedCount = 0;
         if (modeChanged || _sidebarRows.Count == 0)
         {
+            Sidebar.SelectedItem = null;
             _sidebarRows.Clear();
             foreach (var item in items) _sidebarRows.Add(MakeContainer(item, rail));
             changedCount = items.Count;
@@ -627,13 +633,18 @@ public sealed partial class ShellPage : Page
             {
                 if (_lastRowSignatures[i] != nextSigs[i])
                 {
+                    if (ReferenceEquals(Sidebar.SelectedItem, _sidebarRows[i]))
+                        Sidebar.SelectedItem = null;
                     _sidebarRows[i] = MakeContainer(items[i], rail);
                     changedCount++;
                 }
             }
             while (_sidebarRows.Count > items.Count)
             {
-                _sidebarRows.RemoveAt(_sidebarRows.Count - 1);
+                var lastIdx = _sidebarRows.Count - 1;
+                if (ReferenceEquals(Sidebar.SelectedItem, _sidebarRows[lastIdx]))
+                    Sidebar.SelectedItem = null;
+                _sidebarRows.RemoveAt(lastIdx);
                 changedCount++;
             }
             for (var i = _sidebarRows.Count; i < items.Count; i++)
