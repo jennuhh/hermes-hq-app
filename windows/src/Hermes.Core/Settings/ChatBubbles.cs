@@ -66,8 +66,8 @@ public static class ChatBubbles
     /// `ThemeState.bubbleCornerRange`.
     public static (int Min, int Max) Range => (ThemeState.MinCorners, ThemeState.MaxCorners);
 
-    /// `GlassBubbles.offered`: no Liquid Glass on Windows.
-    public static bool GlassOffered => false;
+    /// `GlassBubbles.offered`: Liquid Glass and Card bubbles are supported on Windows.
+    public static bool GlassOffered => true;
     /// [mac] `ThemeState.textBoxIsFixed`: this desktop keeps its own message box, as the Mac.
     public static bool TextBoxIsFixed => true;
 

@@ -88,13 +88,12 @@ public class ChatBubblesTests
     [Fact]
     public void NoLiquidGlassHereSoSolidAndTintedAsTheMacsNoGlassBranch()
     {
-        Assert.False(ChatBubbles.GlassOffered);
-        Assert.Equal([BubbleStyle.Solid, BubbleStyle.Tinted], ChatBubbles.Offered);
+        Assert.True(ChatBubbles.GlassOffered);
+        Assert.Equal([BubbleStyle.Solid, BubbleStyle.Glass, BubbleStyle.Tinted, BubbleStyle.Card], ChatBubbles.Offered);
         Assert.Equal(BubbleStyle.Solid, ChatBubbles.Shown(BubbleStyle.Solid));
         Assert.Equal(BubbleStyle.Tinted, ChatBubbles.Shown(BubbleStyle.Tinted));
-        // Glass (and Card, which needs it) read as Solid where they aren't offered.
-        Assert.Equal(BubbleStyle.Solid, ChatBubbles.Shown(BubbleStyle.Glass));
-        Assert.Equal(BubbleStyle.Solid, ChatBubbles.Shown(BubbleStyle.Card));
+        Assert.Equal(BubbleStyle.Glass, ChatBubbles.Shown(BubbleStyle.Glass));
+        Assert.Equal(BubbleStyle.Card, ChatBubbles.Shown(BubbleStyle.Card));
     }
 
     [Fact]
@@ -107,7 +106,7 @@ public class ChatBubblesTests
         Assert.Equal("Chats", ChatBubbles.SectionTitle);
         Assert.Equal("Solid", ChatBubbles.Value(ThemeState.Default));
         Assert.Equal("Tinted", ChatBubbles.Value(ThemeState.Default with { BubbleStyle = BubbleStyle.Tinted }));
-        Assert.Equal("Solid", ChatBubbles.Value(ThemeState.Default with { BubbleStyle = BubbleStyle.Glass }));
+        Assert.Equal("Glass", ChatBubbles.Value(ThemeState.Default with { BubbleStyle = BubbleStyle.Glass }));
         Assert.Equal("4 pt", ChatBubbles.Value(ThemeState.Default with { DesktopLook = true, BubbleStyle = BubbleStyle.Tinted }));
         Assert.Equal("9 pt", ChatBubbles.Value(ThemeState.Default with { DesktopLook = true, DesktopCorners = 9 }));
     }
@@ -156,7 +155,7 @@ public class ChatBubblesTests
         // Tinted with no Chat Background has no colours to take: solid.
         Assert.Equal(BubbleStyle.Solid, ChatBubbles.Drawn(ios with { BubbleStyle = BubbleStyle.Tinted }, hasChatBackground: false));
         Assert.Equal(BubbleStyle.Tinted, ChatBubbles.Drawn(ios with { BubbleStyle = BubbleStyle.Tinted }, hasChatBackground: true));
-        Assert.Equal(BubbleStyle.Solid, ChatBubbles.Drawn(ios with { BubbleStyle = BubbleStyle.Glass }, hasChatBackground: true));
+        Assert.Equal(BubbleStyle.Glass, ChatBubbles.Drawn(ios with { BubbleStyle = BubbleStyle.Glass }, hasChatBackground: true));
     }
 
     [Fact]
@@ -223,7 +222,7 @@ public class ChatBubblesTests
         var page = Body(panes, "private static FrameworkElement ChatBubblesPage()");
         Assert.Contains("ChatBubbles.ShowsStyle(state)", page);
         Assert.Contains("ChatBubbles.Footer(state, hasChatBackground", page);
-        Assert.Contains("ChatBubbles.TintedLabel", page);
+        Assert.Contains("ChatBubbles.TintedId", page);
         Assert.Contains("ThemeService.SetBubbleStyle(", page);
         Assert.Contains("ChatBubbles.PageId", page);
         var corners = Body(panes, "private static FrameworkElement BubbleCornersRow(ThemeState state)");
