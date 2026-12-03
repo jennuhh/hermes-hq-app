@@ -39,8 +39,11 @@ public sealed partial class GatewaySession
         try
         {
             await RenewIfDueAsync(ct);
+            var sentAccess = Account.Nous?.AccessToken;
             var answer = await RawBytesAsync(method, path, query, body, contentType, timeout, ct, transferClock);
-            if (answer.Status == 401 && path.Contains("/api/") && await RefreshAfter401Async(ct))
+            if (answer.Status == 401 && path.Contains("/api/") && Auth.GatewayRefusal.IsHermes(answer.Body)
+                && await RefreshAfter401Async(sentAccess, ct)
+                && (!IsNous || sentAccess == null || Account.Nous?.AccessToken != sentAccess))
                 answer = await RawBytesAsync(method, path, query, body, contentType, timeout, ct, transferClock);
             SaveCookiesIfChanged();
             return answer;

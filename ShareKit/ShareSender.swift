@@ -453,8 +453,9 @@ nonisolated final class ShareSender: NSObject, URLSessionTaskDelegate, @unchecke
         // 401/403 is the gateway being out of reach, and nothing is renewed against it.
         guard [401, 403].contains(response.statusCode), GatewayRefusal.isHermes(first) else { throw ShareFailure.gateway(response.statusCode) }
         try live()
-        if nous != nil {
+        if let sentAccess = nous?.accessToken {
             try await renewNous(force: true)
+            if nous?.accessToken == sentAccess { throw ShareFailure.gateway(503) }
         } else {
             guard let data = try keychain.read(), let saved = ShareAccounts.current(in: data), saved.key == account?.key,
                   !saved.cookies.isEmpty, !ShareAccounts.sameCookies(saved.cookies, persisted) else { throw ShareFailure.sessionEnded }
@@ -532,6 +533,13 @@ nonisolated final class ShareSender: NSObject, URLSessionTaskDelegate, @unchecke
             }
             ShareAuthTrail.record("had its pair refused (\(response.statusCode))")
             throw refused ? ShareFailure.sessionEnded : ShareFailure.gateway(response.statusCode)
+        }
+        if rotated.samePair(sent), rotated.expiresAt <= sent.expiresAt {
+            // Gateway returned a cached copy of the same pair (Hermes's refresh replay cache for a non-rotating OIDC
+            // refresh token). Keep `sent`'s original `obtainedAt`; after a 401 (`force`), fail transiently rather than
+            // retrying with the rejected bearer and falsely reporting `sessionEnded`.
+            if force { throw ShareFailure.gateway(503) }
+            return
         }
         nous = rotated
         renewedNous = true

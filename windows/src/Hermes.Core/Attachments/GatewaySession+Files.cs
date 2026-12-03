@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using Hermes.Core.Auth;
 using Hermes.Core.Net;
 
 namespace Hermes.Core.Net;
@@ -14,8 +15,11 @@ public sealed partial class GatewaySession
         string bodyFile, TimeSpan timeout, Action<long, long>? progress = null, CancellationToken ct = default)
     {
         await RenewIfDueAsync(ct);
+        var sentAccess = Account.Nous?.AccessToken;
         var answer = await RawUploadAsync(path, query, contentType, bodyFile, timeout, progress, ct);
-        if (answer.Status == 401 && await RefreshAfter401Async(ct))
+        if (answer.Status == 401 && Auth.GatewayRefusal.IsHermes(answer.Body)
+            && await RefreshAfter401Async(sentAccess, ct)
+            && (!IsNous || sentAccess == null || Account.Nous?.AccessToken != sentAccess))
             answer = await RawUploadAsync(path, query, contentType, bodyFile, timeout, progress, ct);
         SaveCookiesIfChanged();
         if (!answer.Ok) throw HttpError(answer);
@@ -28,8 +32,11 @@ public sealed partial class GatewaySession
         long ceiling, Action<long, long>? progress = null, CancellationToken ct = default)
     {
         await RenewIfDueAsync(ct);
+        var sentAccess = Account.Nous?.AccessToken;
         var (status, type, body, headers) = await RawDownloadAsync(path, query, file, ceiling, progress, ct);
-        if (status == 401 && await RefreshAfter401Async(ct))
+        if (status == 401 && Auth.GatewayRefusal.IsHermes(body)
+            && await RefreshAfter401Async(sentAccess, ct)
+            && (!IsNous || sentAccess == null || Account.Nous?.AccessToken != sentAccess))
             (status, type, body, headers) = await RawDownloadAsync(path, query, file, ceiling, progress, ct);
         SaveCookiesIfChanged();
         if (status is < 200 or >= 300) throw HttpError(new HttpAnswer(status, body, headers!));
@@ -38,8 +45,18 @@ public sealed partial class GatewaySession
 
     private async Task RenewIfDueAsync(CancellationToken ct)
     {
-        if (Account.Nous is { } n && n.NeedsRenewal(DateTimeOffset.UtcNow)) await RefreshAsync(n, ct);
-        else if (Account.Nous is { } m && m.RenewsAlongside(DateTimeOffset.UtcNow)) _ = RenewQuietly(m);
+        AdoptLatestInProcess();
+        if (Account.Nous is not { } n) return;
+        var now = _now();
+        if (n.IsDueOrExpired(now))
+        {
+            try { await RefreshAsync(n, ct); }
+            catch (GatewayException) when (!n.IsExpired(_now())) { }
+        }
+        else if (n.RenewsAlongside(now))
+        {
+            _ = RenewQuietly(n);
+        }
     }
 
     private void Decorate(HttpRequestMessage req)

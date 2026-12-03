@@ -431,11 +431,22 @@ public sealed class NousKeepAliveAndRenewalTests
         var now = DateTimeOffset.UtcNow;
         var renewals = new NousRenewals();
         var p0 = Pair(0, now, expiresIn: -10, obtainedAgo: 910);
-        // Misbehaving server echoes rt-0 back as its own successor.
-        _ = await renewals.RenewAsync("k", p0, _ => Task.FromResult<NousRenewals.Outcome>(new NousRenewals.Outcome.Tokens(p0)), (_, _) => true, () => now);
-        var latest = renewals.Latest(p0);
-        Assert.Equal("rt-0", latest.RefreshToken);
-        Assert.True(renewals.IsSpent(p0));
+        // Server echoes the exact same pair back (e.g. Hermes's replay cache for a non-rotating OIDC refresh token):
+        // returns Unchanged, Latest terminates cleanly, and the non-rotating RT is NOT poisoned as spent.
+        var echoed = await renewals.RenewAsync("k", p0, _ => Task.FromResult<NousRenewals.Outcome>(new NousRenewals.Outcome.Tokens(p0)), (_, _) => true, () => now);
+        Assert.IsType<NousRenewals.Outcome.Unchanged>(echoed);
+        Assert.Equal("rt-0", renewals.Latest(p0).RefreshToken);
+        Assert.False(renewals.IsSpent(p0));
+
+        // 2-hop rotation cycle (rt-0 -> rt-1 -> rt-0): Latest still terminates cleanly without infinite looping.
+        var p1 = Pair(1, now, expiresIn: -10, obtainedAgo: 910);
+        var p0New = new NousTokens("at-0-reissued", "rt-0", p0.ExpiresAt + 900, p0.UserId, p0.ObtainedAt);
+        _ = await renewals.RenewAsync("k", p0, _ => Task.FromResult<NousRenewals.Outcome>(new NousRenewals.Outcome.Tokens(p1)), (_, _) => true, () => now);
+        _ = await renewals.RenewAsync("k", p1, _ => Task.FromResult<NousRenewals.Outcome>(new NousRenewals.Outcome.Tokens(p0New)), (_, _) => true, () => now);
+        Assert.Equal("at-0-reissued", renewals.Latest(p0).AccessToken);
+        Assert.Equal("at-0-reissued", renewals.Latest(p1).AccessToken);
+        Assert.True(renewals.IsSpent(p1));
+        Assert.False(renewals.IsSpent(p0New));
     }
 
     // ------------------------------------------------------------------ H10: Expired rotated token
@@ -757,5 +768,320 @@ public sealed class NousKeepAliveAndRenewalTests
         Assert.Equal(1, refreshes);
         Assert.Equal("rt-2", SavedAccounts.FromJson(store.Read()).Find(idle.Key)?.Nous?.RefreshToken);
         Assert.Equal("rt-10", SavedAccounts.FromJson(store.Read()).Find(fresh.Key)?.Nous?.RefreshToken);
+    }
+
+    // ------------------------------------------------------------------ Non-rotating refresh tokens & replay-cache protection
+
+    [Fact]
+    public async Task NonRotatingRefreshTokenSurvivesThirtySequentialExpiries()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var epoch = 0;
+        var expiredEpoch = -1;
+        var refreshPosts = 0;
+
+        var handler = new StubHandler(async (req, ct) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path == "/auth/native/refresh")
+            {
+                var body = await req.Content!.ReadAsStringAsync(ct);
+                var rt = J.Parse(body).Str("refresh_token") ?? "";
+                if (rt != "rt-static")
+                    return Response(401, """{"error":"session_expired","detail":"invalid"}""");
+                Interlocked.Increment(ref refreshPosts);
+                var next = Interlocked.Increment(ref epoch);
+                return Response(200, new JsonObject
+                {
+                    ["access_token"] = $"at-{next}",
+                    ["refresh_token"] = "rt-static",
+                    ["user_id"] = "u1",
+                    ["provider"] = "nous",
+                    ["expires_at"] = now.ToUnixTimeMilliseconds() / 1000.0 + 300,
+                }.ToJsonString());
+            }
+            if (path is "/api/auth/ws-ticket" or "/api/sessions/s1")
+            {
+                var cur = Volatile.Read(ref epoch);
+                var auth = req.Headers.Authorization?.ToString() ?? "";
+                if (auth == $"Bearer at-{cur}" && cur != Volatile.Read(ref expiredEpoch))
+                {
+                    return path == "/api/auth/ws-ticket"
+                        ? Response(200, new JsonObject { ["ticket"] = $"tk-{cur}" }.ToJsonString())
+                        : Response(200, """{"id":"s1","last_active":100,"message_count":2}""");
+                }
+                return Response(401, """{"error":"session_expired","detail":"Unauthorized"}""");
+            }
+            return Response(404, """{"detail":"Not Found"}""");
+        });
+
+        var launchPair = new NousTokens("at-0", "rt-static", now.ToUnixTimeMilliseconds() / 1000.0 + 300, "u1",
+            now.ToUnixTimeMilliseconds() / 1000.0);
+        var launchAccount = SavedNous("https://sso.example.com", launchPair);
+        var store = StoreWith(launchAccount);
+        var renewals = new NousRenewals();
+
+        await using var active = new GatewaySession(GatewayAddress.Validated(launchAccount.Url), launchAccount, store, handler, renewals, () => now);
+        var ended = 0;
+        active.Ended += () => Interlocked.Increment(ref ended);
+
+        for (var step = 1; step <= 30; step++)
+        {
+            Volatile.Write(ref expiredEpoch, step - 1);
+            if (step % 2 == 1)
+            {
+                var ticket = await active.MintTicketAsync(TimeSpan.FromSeconds(5), CancellationToken.None);
+                Assert.Equal($"tk-{step}", ticket);
+            }
+            else
+            {
+                await using var probe = new GatewaySession(GatewayAddress.Validated(launchAccount.Url), launchAccount, store, handler, renewals, () => now);
+                var res = await probe.SendAsync(HttpMethod.Get, "/api/sessions/s1");
+                Assert.True(res.Ok, $"step {step} failed with {res.Status}");
+            }
+
+            Assert.Equal(0, ended);
+            var savedPair = SavedAccounts.FromJson(store.Read()).Find(launchAccount.Key)?.Nous;
+            Assert.NotNull(savedPair);
+            Assert.Equal($"at-{step}", savedPair!.AccessToken);
+            Assert.Equal("rt-static", savedPair.RefreshToken);
+            Assert.False(renewals.IsSpent(savedPair));
+        }
+
+        // Stale launch snapshot must walk straight to at-30 in memory without posting another refresh.
+        var postsBefore = Volatile.Read(ref refreshPosts);
+        Volatile.Write(ref expiredEpoch, -1);
+        await using var freshProbe = new GatewaySession(GatewayAddress.Validated(launchAccount.Url), launchAccount, store, handler, renewals, () => now);
+        var freshRes = await freshProbe.SendAsync(HttpMethod.Get, "/api/sessions/s1");
+        Assert.True(freshRes.Ok);
+        Assert.Equal(30, Volatile.Read(ref refreshPosts));
+        Assert.Equal(postsBefore, Volatile.Read(ref refreshPosts));
+        Assert.Equal("at-30", renewals.Latest(launchPair).AccessToken);
+    }
+
+    [Fact]
+    public async Task ReplayCacheUnchangedTokenAnd503NeverEndSessionInMintTicket()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var exp = now.ToUnixTimeMilliseconds() / 1000.0 + 300;
+        var mode = 0; // 0 = warm replay cache returning exact same at-1; 1 = 503 unreachable; 2 = fresh at-2
+        var ticketAuths = new List<string>();
+
+        var handler = new StubHandler((req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path == "/auth/native/refresh")
+            {
+                var m = Volatile.Read(ref mode);
+                if (m == 0)
+                {
+                    return Task.FromResult(Response(200, new JsonObject
+                    {
+                        ["access_token"] = "at-1",
+                        ["refresh_token"] = "rt-static",
+                        ["user_id"] = "u1",
+                        ["provider"] = "nous",
+                        ["expires_at"] = exp,
+                    }.ToJsonString()));
+                }
+                if (m == 1)
+                    return Task.FromResult(Response(503, """{"detail":"Auth provider unreachable"}"""));
+                return Task.FromResult(Response(200, new JsonObject
+                {
+                    ["access_token"] = "at-2",
+                    ["refresh_token"] = "rt-static",
+                    ["user_id"] = "u1",
+                    ["provider"] = "nous",
+                    ["expires_at"] = exp + 300,
+                }.ToJsonString()));
+            }
+            if (path == "/api/auth/ws-ticket")
+            {
+                var auth = req.Headers.Authorization?.ToString() ?? "";
+                lock (ticketAuths) ticketAuths.Add(auth);
+                if (auth == "Bearer at-2")
+                    return Task.FromResult(Response(200, """{"ticket":"tk-2"}"""));
+                return Task.FromResult(Response(401, """{"error":"session_expired","detail":"Unauthorized"}"""));
+            }
+            return Task.FromResult(Response(404, """{"detail":"Not Found"}"""));
+        });
+
+        var initial = new NousTokens("at-1", "rt-static", exp, "u1", now.ToUnixTimeMilliseconds() / 1000.0);
+        var account = SavedNous("https://sso.example.com", initial);
+        var store = StoreWith(account);
+        var renewals = new NousRenewals();
+
+        await using var session = new GatewaySession(GatewayAddress.Validated(account.Url), account, store, handler, renewals, () => now);
+        var ended = 0;
+        session.Ended += () => Interlocked.Increment(ref ended);
+
+        // 1. Warm replay cache returns same at-1 on 401 -> must NOT retry at-1, must NOT call EndSession!
+        var ex1 = await Assert.ThrowsAsync<GatewayException>(() => session.MintTicketAsync(TimeSpan.FromSeconds(5), CancellationToken.None));
+        Assert.NotEqual("session-ended", ex1.Code);
+        Assert.Equal(0, ended);
+        Assert.Equal("at-1", SavedAccounts.FromJson(store.Read()).Find(account.Key)?.Nous?.AccessToken);
+        Assert.Single(ticketAuths);
+
+        // 2. Transient 503 on /auth/native/refresh after 401 on ws-ticket -> must NOT call EndSession!
+        Volatile.Write(ref mode, 1);
+        var ex2 = await Assert.ThrowsAsync<GatewayException>(() => session.MintTicketAsync(TimeSpan.FromSeconds(5), CancellationToken.None));
+        Assert.NotEqual("session-ended", ex2.Code);
+        Assert.Equal(0, ended);
+        Assert.Equal("at-1", SavedAccounts.FromJson(store.Read()).Find(account.Key)?.Nous?.AccessToken);
+
+        // 3. Cache clears / provider recovers -> mints at-2 and succeeds!
+        Volatile.Write(ref mode, 2);
+        var ticket = await session.MintTicketAsync(TimeSpan.FromSeconds(5), CancellationToken.None);
+        Assert.Equal("tk-2", ticket);
+        Assert.Equal(0, ended);
+        Assert.Equal("at-2", SavedAccounts.FromJson(store.Read()).Find(account.Key)?.Nous?.AccessToken);
+    }
+
+    [Fact]
+    public async Task HybridStaticThenRotatingAndExternalNonRotatingAdoption()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var t = now.ToUnixTimeMilliseconds() / 1000.0;
+        var renewals = new NousRenewals();
+        var p0 = new NousTokens("at-0", "rt-A", t - 10, "u1", t - 310);
+        var p1 = new NousTokens("at-1", "rt-A", t - 10, "u1", t - 310);
+        var p2 = new NousTokens("at-2", "rt-B", t + 300, "u1", t);
+
+        _ = await renewals.RenewAsync("k", p0, _ => Task.FromResult<NousRenewals.Outcome>(new NousRenewals.Outcome.Tokens(p1)), (_, _) => true, () => now);
+        Assert.False(renewals.IsSpent(p1));
+        Assert.True(renewals.IsSuperseded(p0));
+        Assert.False(renewals.IsSuperseded(p1));
+
+        _ = await renewals.RenewAsync("k", p1, _ => Task.FromResult<NousRenewals.Outcome>(new NousRenewals.Outcome.Tokens(p2)), (_, _) => true, () => now);
+        Assert.True(renewals.IsSpent(p0));
+        Assert.True(renewals.IsSpent(p1));
+        Assert.False(renewals.IsSpent(p2));
+        Assert.Equal("at-2", renewals.Latest(p0).AccessToken);
+        Assert.Equal("rt-B", renewals.Latest(p0).RefreshToken);
+
+        // External process refreshes a non-rotating token in storage -> RotatedElsewhere adopts without walking backwards.
+        var extRenewals = new NousRenewals();
+        var s0 = new NousTokens("s-at-0", "s-rt-static", t - 10, "u1", t - 310);
+        var s1 = new NousTokens("s-at-1", "s-rt-static", t - 10, "u1", t - 310);
+        var s2 = new NousTokens("s-at-2-ext", "s-rt-static", t + 300, "u1", t);
+        var acct = SavedNous("https://sso2.example.com", s0);
+        var store = StoreWith(acct);
+
+        _ = await extRenewals.RenewAsync(acct.Key, s0, _ => Task.FromResult<NousRenewals.Outcome>(new NousRenewals.Outcome.Tokens(s1)),
+            (_, renewed) =>
+            {
+                var sv = SavedAccounts.FromJson(store.Read());
+                sv.Update(acct.Key, a => a with { Nous = renewed });
+                store.Write(sv.ToJson());
+                return true;
+            }, () => now);
+
+        // External process updates storage to s2 (same rt-static, newer at).
+        var updated = SavedAccounts.FromJson(store.Read());
+        updated.Update(acct.Key, a => a with { Nous = s2 });
+        store.Write(updated.ToJson());
+
+        var handler = new StubHandler((req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/auth/ws-ticket"
+                && req.Headers.Authorization?.ToString() == "Bearer s-at-2-ext")
+                return Task.FromResult(Response(200, """{"ticket":"tk-ext"}"""));
+            return Task.FromResult(Response(401, """{"error":"session_expired"}"""));
+        });
+        await using var session = new GatewaySession(GatewayAddress.Validated(acct.Url), acct, store, handler, extRenewals, () => now);
+        var ticket = await session.MintTicketAsync(TimeSpan.FromSeconds(5), CancellationToken.None);
+        Assert.Equal("tk-ext", ticket);
+        Assert.DoesNotContain("/auth/native/refresh", handler.Paths);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HighConcurrencyHammerStressBothNonRotatingAndRotating(bool rotatesRefreshToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var gate = new object();
+        var epoch = 0;
+        var expiredEpoch = -1;
+        var spent = new HashSet<string>(StringComparer.Ordinal);
+        var revoked = false;
+
+        var handler = new StubHandler(async (req, ct) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path == "/auth/native/refresh")
+            {
+                var body = await req.Content!.ReadAsStringAsync(ct);
+                var rt = J.Parse(body).Str("refresh_token") ?? "";
+                lock (gate)
+                {
+                    var expectedRT = rotatesRefreshToken ? $"rt-{epoch}" : "rt-static";
+                    if (revoked || (rotatesRefreshToken && spent.Contains(rt)) || rt != expectedRT)
+                    {
+                        revoked = true;
+                        return Response(401, """{"error":"session_expired","detail":"reused"}""");
+                    }
+                    if (rotatesRefreshToken) spent.Add(rt);
+                    epoch++;
+                    var nextRT = rotatesRefreshToken ? $"rt-{epoch}" : "rt-static";
+                    return Response(200, new JsonObject
+                    {
+                        ["access_token"] = $"at-{epoch}",
+                        ["refresh_token"] = nextRT,
+                        ["user_id"] = "u1",
+                        ["provider"] = "nous",
+                        ["expires_at"] = now.ToUnixTimeMilliseconds() / 1000.0 + 300,
+                    }.ToJsonString());
+                }
+            }
+            if (path == "/api/auth/ws-ticket")
+            {
+                var auth = req.Headers.Authorization?.ToString() ?? "";
+                lock (gate)
+                {
+                    if (revoked) return Response(401, """{"error":"session_expired"}""");
+                    if (auth == $"Bearer at-{epoch}" && epoch != expiredEpoch)
+                        return Response(200, new JsonObject { ["ticket"] = $"tk-{epoch}" }.ToJsonString());
+                    return Response(401, """{"error":"session_expired","detail":"Unauthorized"}""");
+                }
+            }
+            return Response(404, """{"detail":"Not Found"}""");
+        });
+
+        var initRT = rotatesRefreshToken ? "rt-0" : "rt-static";
+        var launchPair = new NousTokens("at-0", initRT, now.ToUnixTimeMilliseconds() / 1000.0 + 300, "u1",
+            now.ToUnixTimeMilliseconds() / 1000.0);
+        var launchAccount = SavedNous("https://hammer.example.com", launchPair);
+        var store = StoreWith(launchAccount);
+        var renewals = new NousRenewals();
+
+        await using var active = new GatewaySession(GatewayAddress.Validated(launchAccount.Url), launchAccount, store, handler, renewals, () => now);
+        var ended = 0;
+        active.Ended += () => Interlocked.Increment(ref ended);
+
+        for (var target = 1; target <= 25; target++)
+        {
+            lock (gate) expiredEpoch = target - 1;
+            var tasks = Enumerable.Range(0, 16).Select(async i =>
+            {
+                if (i % 2 == 0)
+                {
+                    return await active.MintTicketAsync(TimeSpan.FromSeconds(5), CancellationToken.None);
+                }
+                await using var probe = new GatewaySession(GatewayAddress.Validated(launchAccount.Url), launchAccount, store, handler, renewals, () => now);
+                return await probe.MintTicketAsync(TimeSpan.FromSeconds(5), CancellationToken.None);
+            }).ToArray();
+
+            var tickets = await Task.WhenAll(tasks);
+            Assert.All(tickets, tk => Assert.Equal($"tk-{target}", tk));
+            Assert.Equal(0, ended);
+            Assert.False(revoked);
+        }
+
+        var expectedFinalRT = rotatesRefreshToken ? "rt-25" : "rt-static";
+        var saved = SavedAccounts.FromJson(store.Read()).Find(launchAccount.Key)?.Nous;
+        Assert.NotNull(saved);
+        Assert.Equal("at-25", saved!.AccessToken);
+        Assert.Equal(expectedFinalRT, saved.RefreshToken);
     }
 }

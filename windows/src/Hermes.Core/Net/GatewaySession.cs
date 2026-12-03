@@ -24,21 +24,38 @@ public sealed class NousRenewals
     public abstract record Outcome
     {
         public sealed record Tokens(NousTokens Pair) : Outcome;
+        public sealed record Unchanged(NousTokens Pair) : Outcome;
         public sealed record Refused : Outcome;
         public sealed record Unavailable(int Status, TimeSpan? RetryAfter = null, bool Pending = false) : Outcome;
         public sealed record Failed(Exception Error) : Outcome;
     }
 
     private readonly record struct FlightKey(string AccountKey, string UserId, string RefreshToken);
+    private readonly record struct PairKey(string UserId, string AccessToken, string RefreshToken)
+    {
+        public PairKey(NousTokens tokens) : this(tokens.UserId, tokens.AccessToken, tokens.RefreshToken) { }
+    }
     private sealed record UnsavedRotation(NousTokens ExpectedInVault, NousTokens Renewed, Func<NousTokens, NousTokens, bool> Keep);
 
     private readonly object _gate = new();
     private readonly Dictionary<FlightKey, (Guid Id, Task<Outcome> Task)> _flights = [];
-    private readonly Dictionary<string, NousTokens> _successors = [];
+    /// Refresh tokens rotated away to a *different* refresh token (`renewed.RefreshToken != sent.RefreshToken`).
+    /// Non-rotating OIDC refresh tokens (`renewed.RefreshToken == sent.RefreshToken`) are never placed here so they
+    /// remain reusable across every subsequent renewal.
+    private readonly Dictionary<string, NousTokens> _spentRefreshTokens = [];
+    /// Pairs replaced by a newer pair in this run (both rotating and non-rotating refresh tokens), keyed by
+    /// `(userId, accessToken, refreshToken)` so stale snapshots advance without walking backwards over a newer pair
+    /// written by another process.
+    private readonly Dictionary<PairKey, NousTokens> _superseded = [];
     private readonly Dictionary<string, UnsavedRotation> _unsaved = [];
 
-    /// The newest pair this run has seen for `tokens`, walking the entire rotation chain with a cycle guard.
-    /// Never cap by a small hop count: a long-lived session exceeds 16 rotations and stopping early replays a spent token.
+    /// True when the gateway echoed the exact same pair without extending `ExpiresAt` (Hermes's replay cache for a
+    /// non-rotating refresh token).
+    public static bool IsUnchanged(NousTokens sent, NousTokens renewed) =>
+        renewed.SamePair(sent) && renewed.ExpiresAt <= sent.ExpiresAt;
+
+    /// The newest pair this run has seen for `tokens`, walking the entire rotation/renewal chain with a cycle guard.
+    /// Never cap by a small hop count: a long-lived session exceeds 16 renewals and stopping early replays a spent token.
     public NousTokens Latest(NousTokens tokens)
     {
         lock (_gate) return LatestLocked(tokens);
@@ -47,25 +64,54 @@ public sealed class NousRenewals
     private NousTokens LatestLocked(NousTokens tokens)
     {
         var current = tokens;
-        var seen = new HashSet<string>(StringComparer.Ordinal) { current.RefreshToken };
-        while (_successors.TryGetValue(current.RefreshToken, out var next))
+        var seen = new HashSet<PairKey> { new(current) };
+        while (true)
         {
+            NousTokens? next = null;
+            if (_superseded.TryGetValue(new PairKey(current), out var byPair))
+                next = byPair;
+            else if (!string.IsNullOrEmpty(current.RefreshToken)
+                     && _spentRefreshTokens.TryGetValue(current.RefreshToken, out var byRefresh))
+                next = byRefresh;
+            if (next == null || !seen.Add(new PairKey(next))) break;
             current = next;
-            if (!seen.Add(current.RefreshToken)) break;
         }
         return current;
     }
 
-    /// Whether this refresh token was already spent by a rotation in this run.
+    /// Whether this refresh token was already rotated away to a different refresh token in this run.
+    /// Always false for a non-rotating refresh token that stayed unchanged on refresh.
     public bool IsSpent(NousTokens tokens)
     {
-        lock (_gate) return _successors.ContainsKey(tokens.RefreshToken);
+        lock (_gate) return IsSpentLocked(tokens);
     }
 
-    /// Drops a pending unsaved rotation for `accountKey` (after explicit sign-out or fresh sign-in).
+    private bool IsSpentLocked(NousTokens tokens) =>
+        !string.IsNullOrEmpty(tokens.RefreshToken) && _spentRefreshTokens.ContainsKey(tokens.RefreshToken);
+
+    /// Whether this run has already replaced `tokens` with a newer pair (either rotating or non-rotating).
+    public bool IsSuperseded(NousTokens tokens)
+    {
+        lock (_gate) return !LatestLocked(tokens).SamePair(tokens);
+    }
+
+    /// Drops a pending unsaved rotation for `accountKey` (after explicit sign-out or removal).
     public void ForgetUnsaved(string accountKey)
     {
         lock (_gate) _unsaved.Remove(accountKey);
+    }
+
+    /// Drops pending unsaved rotations and any stale spent/superseded marks for a freshly signed-in pair (e.g. an OIDC
+    /// provider that re-issues the same static refresh token across sign-ins in the same process).
+    public void ForgetSignedIn(string accountKey, NousTokens? tokens = null)
+    {
+        lock (_gate)
+        {
+            _unsaved.Remove(accountKey);
+            if (tokens == null) return;
+            if (!string.IsNullOrEmpty(tokens.RefreshToken)) _spentRefreshTokens.Remove(tokens.RefreshToken);
+            _superseded.Remove(new PairKey(tokens));
+        }
     }
 
     /// Retries any rotated pairs that could not be written to `ITokenStore` when they landed.
@@ -121,8 +167,9 @@ public sealed class NousRenewals
             if (_flights.TryGetValue(flightKey, out var existing))
                 return existing.Task;
 
-            // Hard guard: never post a refresh token this process already spent (even if a successor cycle existed).
-            if (_successors.ContainsKey(tokens.RefreshToken))
+            // Hard guard: never post a rotating refresh token this process already rotated away (even if a cycle existed).
+            // Non-rotating OIDC refresh tokens are never in `_spentRefreshTokens`, so they always pass through.
+            if (IsSpentLocked(tokens))
                 return Task.FromResult<Outcome>(new Outcome.Tokens(live));
 
             // If an earlier rotation could not reach storage, storage still holds `priorUnsaved`, not `tokens`.
@@ -158,23 +205,40 @@ public sealed class NousRenewals
 
         if (outcome is Outcome.Tokens { Pair: var renewed } && renewed.UserId == sent.UserId)
         {
-            var expectedInVault = priorUnsaved ?? sent;
-            bool saved;
-            try { saved = keep(expectedInVault, renewed); }
-            catch (Exception) { saved = false; }
-
-            lock (_gate)
+            if (IsUnchanged(sent, renewed))
             {
-                _successors[sent.RefreshToken] = renewed;
-                if (saved)
+                outcome = new Outcome.Unchanged(sent);
+            }
+            else
+            {
+                var expectedInVault = priorUnsaved ?? sent;
+                bool saved;
+                try { saved = keep(expectedInVault, renewed); }
+                catch (Exception) { saved = false; }
+
+                lock (_gate)
                 {
-                    if (_unsaved.TryGetValue(accountKey, out var cur)
-                        && (cur.ExpectedInVault.SamePair(expectedInVault) || cur.Renewed.SamePair(sent)))
-                        _unsaved.Remove(accountKey);
-                }
-                else
-                {
-                    _unsaved[accountKey] = new UnsavedRotation(expectedInVault, renewed, keep);
+                    if (!renewed.SamePair(sent))
+                    {
+                        _superseded.Remove(new PairKey(renewed));
+                        _superseded[new PairKey(sent)] = renewed;
+                    }
+                    if (!string.IsNullOrEmpty(sent.RefreshToken) && renewed.RefreshToken != sent.RefreshToken)
+                    {
+                        _spentRefreshTokens[sent.RefreshToken] = renewed;
+                        if (!string.IsNullOrEmpty(renewed.RefreshToken))
+                            _spentRefreshTokens.Remove(renewed.RefreshToken);
+                    }
+                    if (saved)
+                    {
+                        if (_unsaved.TryGetValue(accountKey, out var cur)
+                            && (cur.ExpectedInVault.SamePair(expectedInVault) || cur.Renewed.SamePair(sent)))
+                            _unsaved.Remove(accountKey);
+                    }
+                    else
+                    {
+                        _unsaved[accountKey] = new UnsavedRotation(expectedInVault, renewed, keep);
+                    }
                 }
             }
         }
@@ -192,7 +256,8 @@ public sealed class NousRenewals
         lock (_gate)
         {
             _flights.Clear();
-            _successors.Clear();
+            _spentRefreshTokens.Clear();
+            _superseded.Clear();
             _unsaved.Clear();
         }
     }
@@ -354,7 +419,20 @@ public sealed partial class GatewaySession : IDisposable, IAsyncDisposable
             // [kept-session] Only a 401 Hermes wrote is worth a refresh: a proxy/Cloudflare wall says nothing about the session.
             if (answer.Status == 401 && refreshOn401 && path.Contains("/api/") && GatewayRefusal.IsHermes(answer.Body))
             {
-                if (await RefreshAfter401Async(sentAccess, ct)) answer = await RawAsync(method, path, query, body, timeout, ct);
+                if (await RefreshAfter401Async(sentAccess, ct))
+                {
+                    // Never retry a 401 with the exact bearer Hermes just rejected (e.g. rotated RT with cached AT):
+                    // retrying would 401 again and falsely end the session.
+                    if (IsNous && sentAccess != null && Account.Nous?.AccessToken == sentAccess)
+                        return new HttpAnswer(503, answer.Body, answer.Headers);
+                    answer = await RawAsync(method, path, query, body, timeout, ct);
+                }
+                else if (IsNous && Account.Nous is { } alive && alive.CanRenew())
+                {
+                    // Refresh failed transiently (503/429/proxy wall/replay-cache unchanged) without ending the
+                    // session: never return the raw 401 to callers like MintTicketAsync where it would trigger EndSession().
+                    return new HttpAnswer(503, answer.Body, answer.Headers);
+                }
             }
             ct.ThrowIfCancellationRequested();
             SaveCookiesIfChanged();
@@ -594,6 +672,11 @@ public sealed partial class GatewaySession : IDisposable, IAsyncDisposable
                         Account = Account with { Nous = renewed };
                         return true;
 
+                    case NousRenewals.Outcome.Unchanged { Pair: var current }:
+                        if (current.UserId == tokens.UserId && !current.SamePair(tokens))
+                            Account = Account with { Nous = current };
+                        return false;
+
                     case NousRenewals.Outcome.Refused:
                         if (raceAttempt == 0 && RotatedElsewhere(tokens) is { } raced)
                         {
@@ -800,7 +883,7 @@ public sealed partial class GatewaySession : IDisposable, IAsyncDisposable
                     var existing = saved.Accounts[idx];
                     // Never resurrect an explicitly signed-out entry or clobber a newer unrelated sign-in.
                     if (existing.Nous == null) return true;
-                    if (!existing.Nous.SamePair(expected) && !_renewals.IsSpent(existing.Nous))
+                    if (!existing.Nous.SamePair(expected) && !_renewals.IsSuperseded(existing.Nous))
                         return true;
                     saved.Accounts[idx] = existing with { Nous = renewed };
                 }
@@ -844,7 +927,7 @@ public sealed partial class GatewaySession : IDisposable, IAsyncDisposable
                     var existing = saved.Accounts[idx];
                     // H9 CAS: a stale session must never wipe a newer sign-in's Nous pair in storage.
                     if (expectedNous != null && existing.Nous != null
-                        && !existing.Nous.SamePair(expectedNous) && !_renewals.IsSpent(existing.Nous))
+                        && !existing.Nous.SamePair(expectedNous) && !_renewals.IsSuperseded(existing.Nous))
                         return;
                     saved.Accounts[idx] = existing.WithoutSession;
                 }
@@ -863,7 +946,7 @@ public sealed partial class GatewaySession : IDisposable, IAsyncDisposable
     {
         if (!IsNous) Account = Account with { Cookies = Jar.GetAllCookies().Select(FromCookie).ToList() };
         _savedCookieSignature = CookieSignature();
-        _renewals.ForgetUnsaved(Account.Key);
+        _renewals.ForgetSignedIn(Account.Key, Account.Nous);
         lock (StoreLocks.GetOrCreateValue(_store))
         {
             var saved = SavedAccounts.FromJson(_store.Read());

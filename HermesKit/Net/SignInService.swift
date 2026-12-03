@@ -120,8 +120,9 @@ import UIKit
             do { try await check.verify(budget: nil) }
             catch let failure as GatewayFailure where failure.isRejection { throw GatewayFailure.nousFailed }
             await check.close()
-            try await store.saveOffMain(await check.stored)
-            await NousRenewals.shared.forgetUnsaved(candidate.key)
+            let saved = await check.stored
+            try await store.saveOffMain(saved)
+            await NousRenewals.shared.forgetSignedIn(candidate.key, tokens: saved.nous)
             NousSheetLogin.finished()
             return adopt(store.storedCurrent ?? candidate, transport: transport, verified: true)
         } catch {

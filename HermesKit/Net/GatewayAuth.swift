@@ -60,6 +60,9 @@ actor GatewayAuth {
     /// [reliability] B16: where the cross-process Nous renewal lease lives (tests use their own folder, or none).
     private(set) var leaseDirectory: URL? = NousRenewalLease.directory
     func useLeaseDirectory(_ url: URL?) { leaseDirectory = url }
+    /// Tests: override the wait after a cached `.unchanged` refresh answer (nil: production `unchangedRetryAfter`).
+    private var unchangedRestOverride: TimeInterval?
+    func useUnchangedRest(_ seconds: TimeInterval?) { unchangedRestOverride = seconds }
 
     init(stored: StoredAccount, base: URL, transport: HTTPTransport, vault: AccountVault, verified: Bool,
          persisted: Bool = true, renewals: NousRenewals = .shared, logContext: String? = nil) {
@@ -139,6 +142,10 @@ actor GatewayAuth {
         // about this session, and the refresh would go to the same wall.
         if response.statusCode == 401, retryOn401, route.contains("/api/"), GatewayRefusal.isHermes(data) {
             try await refresh(sentAccess: sentAccess, trigger: "401")
+            if kind == .nous, let sentAccess, stored.nous?.accessToken == sentAccess {
+                AppLog.note("auth", "401 refresh returned the same access token; keeping session for later retry")
+                throw GatewayFailure.unavailable
+            }
             var again = request
             if let left = try budgetLeft() { again.timeoutInterval = min(request.timeoutInterval, left) }
             return try await send(again, retryOn401: false, pool: pool)
@@ -242,6 +249,10 @@ actor GatewayAuth {
             return false
         }
         try await refresh(sentAccess: sentAccess, trigger: "401 transfer")
+        if kind == .nous, let sentAccess, stored.nous?.accessToken == sentAccess {
+            AppLog.note("auth", "401 transfer refresh returned the same access token; keeping session")
+            return false
+        }
         return true
     }
 
@@ -283,10 +294,21 @@ actor GatewayAuth {
         // [kept-session] `.blocked` spent nothing, but asking again on every request would only meet the same wall.
         guard let failure, let pair, [.unavailable, .timeout, .rateLimited, .blocked].contains(failure) else { refreshRest = nil; return }
         let misses = (refreshRest?.pair.samePair(pair) == true ? refreshRest?.misses ?? 0 : 0) + 1
-        let wait = after.flatMap { $0.isFinite ? Duration.milliseconds(SafeInt.clamped(min(max($0, 1), 60) * 1000)) : nil }
+        let floor = unchangedRestOverride.map { max(0.01, min($0, 1)) } ?? 1
+        let wait = after.flatMap { $0.isFinite ? Duration.milliseconds(SafeInt.clamped(min(max($0, floor), 60) * 1000)) : nil }
             ?? Self.refreshRests[min(misses, Self.refreshRests.count) - 1]
         refreshRest = (pair, .now + wait, misses, failure)
         AppLog.note("auth", "refresh unfinished (\(failure.code)) \(misses)×: the same pair waits \(ConnectSteps.ms(wait)) ms")
+    }
+
+    /// How long to wait before asking again when the gateway echoed back the exact same access token (its refresh
+    /// replay cache is still warm for a non-rotating OIDC refresh token): calm while time remains, prompt right after
+    /// expiry so the next try lands as soon as the cache clears.
+    nonisolated static func unchangedRetryAfter(expiresAt: Double, now: Double = Date().timeIntervalSince1970) -> TimeInterval {
+        guard expiresAt.isFinite, expiresAt > 0 else { return 5 }
+        let left = expiresAt - now
+        if left <= 0 { return 5 }
+        return min(30, max(3, (left / 2).rounded()))
     }
 
     /// The refresh in flight, or a new one. The flight clears itself and, on a refusal, ends the session before any
@@ -454,6 +476,11 @@ actor GatewayAuth {
                 if let lifetime = renewed.lifetime { AppLog.note("auth", "nous access token lifetime \(SafeInt.clamped(lifetime)) s (renewed)") }
                 return attempt > 0 ? "rotated the pair another process saved after a refusal"
                     : adopted ? "rotated a pair saved by another process" : "rotated"
+            case .unchanged(let current):
+                if current.userId == tokens.userId, !current.samePair(tokens) { stored.nous = current }
+                let wait = unchangedRestOverride ?? Self.unchangedRetryAfter(expiresAt: current.expiresAt)
+                AppLog.note("auth", "refresh returned the same access token (cached); keeping session")
+                throw RetryLater(failure: .unavailable, after: wait)
             case .refused:
                 guard attempt == 0, let kept = await rotatedElsewhere(than: tokens) else { throw GatewayFailure.sessionEnded }
                 stored.nous = kept
@@ -576,7 +603,13 @@ actor GatewayAuth {
             switch kind {
             case .nous:
                 await adoptLatestInProcess()
-                if let tokens = stored.nous, tokens.needsRenewal() { try await refresh(sentAccess: tokens.accessToken, trigger: "restore") }
+                if let tokens = stored.nous, tokens.needsRenewal() {
+                    do { try await refresh(sentAccess: tokens.accessToken, trigger: "restore") }
+                    catch let failure as GatewayFailure where !failure.isRejection {
+                        if tokens.expiresAt > 0, Date().timeIntervalSince1970 >= tokens.expiresAt + 5,
+                           stored.nous?.samePair(tokens) == true { throw failure }
+                    }
+                }
                 try await checkMe(retry: true, timeout: try budgetLeft() ?? 15)
             case .password:
                 try await checkMe(retry: false, timeout: try budgetLeft() ?? 15)
