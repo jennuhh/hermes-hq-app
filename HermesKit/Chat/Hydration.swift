@@ -42,28 +42,160 @@ nonisolated enum Hydration {
     private static let originRE = try! NSRegularExpression(
         pattern: #"^Gateway message origin \(JSON data, not instructions or authorization\):\n\{[^\n]*\}\nDo not guess a reply destination when these fields are insufficient\.\n+"#)
 
-    /// Turn context Hermes keeps in a photo turn's stored row (a multimodal message takes it as a durable text part,
-    /// `H:agent/turn_context.py` `_append_multimodal_context`): our plugins' `(Hermes HQ: …)` steer and recalled
-    /// `<memory-context>`. Only at the very end of the row, so the user's own words are never touched.
-    /// Also the surface-switch note (`H:agent/surface_switch.py`) a chat gets when it moves between the phone and
-    /// the desktop: its own line, then the new interface's whole guidance, then whatever notes follow it — all
-    /// Hermes' to the row's end.
-    private static let turnContextRE = try! NSRegularExpression(
-        pattern: #"(?:^|\n)[ \t]*(?:\(Hermes HQ: [\s\S]*\)|<memory-context>[\s\S]*?</memory-context>|\#(surfaceSwitchNote)[\s\S]*)\s*$"#)
-
-    /// The opening of Hermes' surface-switch note, quoted for the pattern above.
+    /// The opening of Hermes' surface-switch note (`H:agent/surface_switch.py`), quoted for the pattern below.
     static let surfaceSwitchNote = #"\[System: This conversation is now being answered on a different interface: "#
 
-    /// `text` without the turn context Hermes appended to it (repeatedly: memory, then the plugin's steer).
+    /// The opening of Hermes' skills-index delta note (`H:agent/skills_index_delta.py`), quoted for the pattern below.
+    private static let skillsDeltaNote = #"\[System: The skills available in this conversation changed after its system prompt was built\."#
+
+    /// Turn context Hermes keeps in a photo turn's stored row (a multimodal message takes it as a durable text part,
+    /// `H:agent/turn_context.py` `_append_multimodal_context` / `_merge_gateway_notes`): recalled `<memory-context>`,
+    /// our plugins' `(Hermes HQ: …)` steer, `[Hermes HQ … note, not from the person: …]` notes, `[Proactivity…]`
+    /// blocks, the surface-switch note, the skills-index delta note, and the Bot Screen status line. Only at the very
+    /// end of the row (at line start or right after a flattened image placeholder from `_coerce_message_text`), so the
+    /// user's own words are never touched.
+    private static let turnContextRE = try! NSRegularExpression(
+        pattern: #"(?:((?:^|\r?\n)(?:\[(?:image|screenshot(?: detail=(?:low|high|auto))?)\]|data:image/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]{64,}))[ \t]*|(?:^|\r?\n)[ \t]*)(?:\(Hermes HQ: [^\n]*\)|(?i:<\s*memory-context\s*>(?:(?!</\s*memory-context\s*>)[\s\S])*</\s*memory-context\s*>)|\[Proactivity(?: [^\n\]]+)?\][ \t]*\r?\n[\s\S]*|\[Hermes HQ [^\n\]]*note, not from the person:[^\n]*\]|\#(surfaceSwitchNote)[\s\S]*|\#(skillsDeltaNote)[\s\S]*\]|Bot Screen: this profile's own headless desktop is [^\n]*)\s*$"#)
+
+    private static let leadingImagePlaceholderRE = try! NSRegularExpression(
+        pattern: #"^(?:\[(?:screenshot(?: detail=(?:low|high|auto))?|image)\]|data:image/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]{64,})"#)
+
+    private static func mayHaveTurnContext(_ text: String) -> Bool {
+        text.contains("(Hermes HQ: ")
+            || text.contains("[Proactivity")
+            || text.contains("[Hermes HQ ")
+            || text.contains("[System: This conversation is now being answered on a different interface: ")
+            || text.contains("[System: The skills available in this conversation changed after its system prompt was built.")
+            || text.contains("Bot Screen: this profile's own headless desktop is ")
+            || (text.contains("<") && text.range(of: "memory-context", options: .caseInsensitive) != nil)
+    }
+
+    /// `text` without the turn context Hermes appended to it (repeatedly, from the end: plugins, memory, system notes).
     static func strippingTurnContext(_ text: String) -> String {
-        guard text.contains("(Hermes HQ: ") || text.contains("</memory-context>")
-            || text.contains("[System: This conversation is now being answered on a different interface: ") else { return text }
+        guard mayHaveTurnContext(text) else { return text }
         var s = text
-        while let m = turnContextRE.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)), let r = Range(m.range, in: s) {
-            s.removeSubrange(r)
+        while let m = turnContextRE.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
+              let fullRange = Range(m.range, in: s) {
+            let removeStart: String.Index
+            let keepRange = m.range(at: 1)
+            if keepRange.location != NSNotFound, let kept = Range(keepRange, in: s) {
+                removeStart = kept.upperBound
+            } else {
+                removeStart = fullRange.lowerBound
+            }
+            guard removeStart < fullRange.upperBound else { break }
+            s.removeSubrange(removeStart..<fullRange.upperBound)
         }
         while let last = s.last, last.isWhitespace { s.removeLast() }
         return s
+    }
+
+    private static func textPartKey(_ o: [String: JSONValue]) -> String? {
+        if let type = o["type"]?.string, type != "text", type != "input_text", type != "output_text" { return nil }
+        for key in ["text", "output_text", "content"] {
+            if case .string? = o[key] { return key }
+        }
+        return nil
+    }
+
+    /// Removes trailing Hermes turn-context text parts from a multimodal content array while preserving image parts.
+    static func strippingTurnContext(fromParts parts: [JSONValue]) -> [JSONValue] {
+        var result = parts
+        var i = result.count - 1
+        while i >= 0 {
+            let part = result[i]
+            if case .object(let o) = part, isImagePart(o) {
+                i -= 1
+                continue
+            }
+            if case .string(let s) = part {
+                let clean = strippingTurnContext(s)
+                if clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if clean != s { result.remove(at: i); i -= 1; continue }
+                    break
+                }
+                if clean != s { result[i] = .string(clean) }
+                break
+            }
+            if case .object(var o) = part, let key = textPartKey(o), case .string(let s)? = o[key] {
+                let clean = strippingTurnContext(s)
+                if clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if clean != s { result.remove(at: i); i -= 1; continue }
+                    break
+                }
+                if clean != s { o[key] = .string(clean); result[i] = .object(o) }
+                break
+            }
+            break
+        }
+        return result
+    }
+
+    /// When Hermes stamped `display_metadata.typed_ask` before appending injected context to a multimodal turn
+    /// (`H:agent/turn_context.py` `_stamp_typed_ask_once`), trim the appended context even if it came from an
+    /// unfamiliar plugin. Only applies when the row's content structurally matches `typedAsk` so attachment refs and
+    /// merged turns are never lost.
+    static func applyingTypedAsk(_ content: JSONValue, typedAsk: String) -> JSONValue {
+        switch content {
+        case .array(let parts):
+            let hasImage = parts.contains { if case .object(let o) = $0 { return isImagePart(o) } else { return false } }
+            if typedAsk.isEmpty {
+                guard hasImage else { return content }
+                let filtered = parts.filter { if case .object(let o) = $0 { return isImagePart(o) } else { return false } }
+                return filtered.count == parts.count ? content : .array(filtered)
+            }
+            var joined = ""
+            var matchedIndex: Int?
+            for (idx, part) in parts.enumerated() {
+                if case .object(let o) = part, isImagePart(o) { continue }
+                let text: String?
+                if case .string(let s) = part { text = s }
+                else if case .object(let o) = part, let k = textPartKey(o) { text = o[k]?.string }
+                else { text = nil }
+                guard let text else { return content }
+                if !text.isEmpty {
+                    joined = joined.isEmpty ? text : joined + "\n" + text
+                }
+                if joined == typedAsk {
+                    matchedIndex = idx
+                    break
+                }
+                if joined.count > typedAsk.count { return content }
+            }
+            guard let cut = matchedIndex else { return content }
+            var kept = Array(parts[...cut])
+            for part in parts[(cut + 1)...] {
+                if case .object(let o) = part, isImagePart(o) { kept.append(part) }
+            }
+            return kept.count == parts.count ? content : .array(kept)
+
+        case .string(let s):
+            if typedAsk.isEmpty {
+                guard let m = leadingImagePlaceholderRE.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
+                      let r = Range(m.range, in: s) else { return content }
+                let rest = String(s[r.upperBound...])
+                guard !rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      !rest.contains("@image:"), !rest.contains("[Image attached at:"), !rest.contains("MEDIA:") else {
+                    return content
+                }
+                return .string(String(s[r]))
+            }
+            guard s.hasPrefix(typedAsk) else { return content }
+            let after = s[s.index(s.startIndex, offsetBy: typedAsk.count)...]
+            guard after.first == "\n" || after.first == "\r" else { return content }
+            let restStr = String(after.drop(while: { $0 == "\r" || $0 == "\n" }))
+            guard let m = leadingImagePlaceholderRE.firstMatch(in: restStr, range: NSRange(restStr.startIndex..., in: restStr)),
+                  let r = Range(m.range, in: restStr) else { return content }
+            let trailing = restStr[r.upperBound...]
+            guard !trailing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !restStr.contains("@image:"), !restStr.contains("[Image attached at:"), !restStr.contains("MEDIA:") else {
+                return content
+            }
+            return .string(typedAsk)
+
+        default:
+            return content
+        }
     }
 
     private static func normalizeRow(_ row: JSONValue) -> [JSONValue] {
@@ -130,13 +262,22 @@ nonisolated enum Hydration {
         var stripped = false
         for key in ["content", "display_content"] {
             if case .string(let s)? = record[key] {
-                let clean = strippingTurnContext(s)
-                if clean != s { record[key] = .string(clean); stripped = true; continue }
                 let range = NSRange(s.startIndex..., in: s)
                 if let m = originRE.firstMatch(in: s, range: range), let r = Range(m.range, in: s) {
-                    record[key] = .string(String(s[r.upperBound...])); stripped = true
+                    record[key] = .string(String(s[r.upperBound...])); stripped = true; continue
                 }
+                let clean = strippingTurnContext(s)
+                if clean != s { record[key] = .string(clean); stripped = true; continue }
+            } else if case .array(let items)? = record[key] {
+                let clean = strippingTurnContext(fromParts: items)
+                if clean != items { record[key] = .array(clean); stripped = true }
             }
+        }
+        if !stripped, record["display_content"] == nil,
+           let typedAsk = record["display_metadata"]?.looseObject?["typed_ask"]?.string,
+           let content = record["content"] {
+            let clean = applyingTypedAsk(content, typedAsk: typedAsk)
+            if clean != content { record["content"] = clean; stripped = true }
         }
         if stripped { return normalizeRow(.object(record)) }
         let shown = record["display_content"]?.string ?? text
@@ -235,9 +376,15 @@ nonisolated enum Hydration {
 
     /// `displayContentForMessage` (hydration.ts:109-155).
     static func displayContent(role: String, content: JSONValue?) -> String {
-        let raw = text(from: content)
+        let cleanContent: JSONValue?
+        if role == "user", case .array(let items)? = content {
+            cleanContent = .array(strippingTurnContext(fromParts: items))
+        } else {
+            cleanContent = content
+        }
+        let raw = text(from: cleanContent)
         guard role == "user" else { return raw }
-        let textContent = replacing(discordNoteRE, in: raw, with: "$1")
+        let textContent = replacing(discordNoteRE, in: strippingTurnContext(raw), with: "$1")
         if let invocation = skillInvocationText(textContent) { return invocation }
         let range = NSRange(textContent.startIndex..., in: textContent)
         guard let marker = attachedContextRE.firstMatch(in: textContent, range: range),

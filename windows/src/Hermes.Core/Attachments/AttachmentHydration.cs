@@ -95,8 +95,8 @@ public static partial class AttachmentHydration
             }
             kept.Add(line);
         }
-        // [screenshot] / [image] describe the same pictures (session_history.py:111-148).
-        if (images.Count > 0) kept.RemoveAll(l => l is "[screenshot]" or "[image]");
+        // [screenshot] / [screenshot detail=…] / [image] describe the same pictures (session_history.py:111-148).
+        if (images.Count > 0) kept.RemoveAll(IsImagePlaceholder);
         var cleaned = images.Count == 0 && mediaFiles.Count == 0 && imageRefs.Count == 0 ? raw : string.Join("\n", kept);
         var (refs, rest) = SplitLeadingRefs(cleaned);
         var files = new List<MessageAttachment>();
@@ -145,9 +145,13 @@ public static partial class AttachmentHydration
             }
         }
         else attachments.AddRange(decoded);
-        var text = lifted.Text is "[image]" or "[screenshot]" ? "" : lifted.Text;
+        var text = IsImagePlaceholder(lifted.Text) ? "" : lifted.Text;
         return lifted with { Text = text, Attachments = attachments };
     }
+
+    public static bool IsImagePlaceholder(string line) =>
+        line is "[screenshot]" or "[image]"
+            or "[screenshot detail=low]" or "[screenshot detail=high]" or "[screenshot detail=auto]";
 
     public static bool IsImagePart(JsonObject o)
     {

@@ -25,6 +25,11 @@ import Testing
         ]
         #expect(SessionLatestRules.latest(rows) == "the real answer")
         #expect(SessionLatestRules.latest([["id": 9, "role": "user", "content": [["type": "text", "text": "parts"]]]]) == "parts")
+        #expect(SessionLatestRules.latest([["id": 10, "role": "user", "content": [
+            ["type": "text", "text": "Check this receipt"],
+            ["type": "image_url", "image_url": ["url": "data:image/png;base64,AAAA"]],
+            ["type": "text", "text": "<memory-context>\n- tea\n</memory-context>\n\n[Proactivity]\nIf one obvious read-only check..."],
+        ]]]) == "Check this receipt")
         #expect(SessionLatestRules.latest([]) == nil)
     }
 

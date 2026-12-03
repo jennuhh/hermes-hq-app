@@ -367,6 +367,90 @@ public class AttachmentHistoryTests
     }
 
     [Fact]
+    public void HistoryFoldStripsMemoryProactivityAndPluginNotesFromPhotoRows()
+    {
+        var memory = "<memory-context>\n[System note: The following is recalled memory context, NOT new user input.]\n\n- prefers morning briefings\n</memory-context>";
+        var steer = "(Hermes HQ: if you use your browser and meet a sign-in, sign in yourself.)";
+        var proactivity = "[Proactivity]\nIf one obvious read-only check or draft would save the user a follow-up, do it now.\nStill open with this user (mention only if it helps; proactive_loop_resolve closes one):\n  * Task: Draft summary · a1b2c3 [id=lp_01]";
+        var tasksNote = "[Hermes HQ Tasks note, not from the person: Today is Mon. This chat is the Task \"Fix invoices\" (id t1). {\"steps\": [\"a\"]}]";
+        var appNote = "[Hermes HQ app note, not from the person: use clarify for questions.]";
+        var skillsNote = "[System: The skills available in this conversation changed after its system prompt was built.\nNow available:\n    - pdf: read PDFs]";
+        var pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+        // Flattened captionless photo with memory + browser steer + Proactivity.
+        var captionless = Row(1, "user",
+            $"What do you see in this image?\n\n[Image attached at: /tmp/a.jpg]\n[screenshot]\n{memory}\n\n{steer}\n\n{proactivity}");
+        // Reversed order + detail placeholder + captioned photo.
+        var captioned = Row(2, "user",
+            $"Check this receipt\n@image:/tmp/receipt.jpg\n[screenshot detail=high]\n{memory}\n\n{proactivity}\n\n{steer}");
+        // Multimodal JSON array content with trailing injected text part.
+        var arrayRow = Row(3, "user", new JsonArray
+        {
+            new JsonObject { ["type"] = "text", ["text"] = "What do you see in this image?\n@image:/tmp/a.jpg" },
+            new JsonObject { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = pixel } },
+            new JsonObject { ["type"] = "text", ["text"] = $"{memory}\n\n{steer}\n\n{proactivity}" },
+        });
+        // Image-only JSON array row with trailing context part.
+        var imageOnlyArray = Row(4, "user", new JsonArray
+        {
+            new JsonObject { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = pixel } },
+            new JsonObject { ["type"] = "text", ["text"] = $"{memory}\n\n{proactivity}" },
+        });
+        // Coerced `inline_images=false` string with `[image]` glued to `<memory-context>`.
+        var coerced = Row(5, "user",
+            $"What do you see in this image?\n@image:/tmp/a.jpg\n[image]{memory}\n\n{steer}\n\n{proactivity}");
+        // Space-joined bracketed Hermes HQ notes + skills delta note.
+        var pushNotes = Row(6, "user",
+            $"Look\n@image:/tmp/a.jpg\n[screenshot]\n{skillsNote}\n\n{appNote} {tasksNote}");
+        // Unfamiliar plugin note trimmed via `display_metadata.typed_ask`.
+        var typedAskRow = Row(7, "user",
+            "Check this\n@image:/tmp/a.jpg\n[screenshot]\n[ThirdPartyPlugin]\nExtra instructions.",
+            r => r["display_metadata"] = new JsonObject { ["typed_ask"] = "Check this\n@image:/tmp/a.jpg" });
+        var typedAskArray = Row(8, "user", new JsonArray
+        {
+            new JsonObject { ["type"] = "text", ["text"] = "Look here\n@image:/tmp/a.jpg" },
+            new JsonObject { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = pixel } },
+            new JsonObject { ["type"] = "text", ["text"] = "[ThirdPartyPlugin]\nExtra instructions." },
+        }, r => r["display_metadata"] = new JsonObject { ["typed_ask"] = "Look here\n@image:/tmp/a.jpg" });
+
+        var folded = HistoryFold.Fold([captionless, captioned, arrayRow, imageOnlyArray, coerced, pushNotes, typedAskRow, typedAskArray]);
+        Assert.Equal(AttachmentSender.DefaultQuestion, folded[0].Text);
+        Assert.Single(Atts(folded[0]));
+        Assert.Equal("Check this receipt", folded[1].Text);
+        Assert.Single(Atts(folded[1]));
+        Assert.Equal(AttachmentSender.DefaultQuestion, folded[2].Text);
+        Assert.Single(Atts(folded[2]));
+        Assert.Equal("", folded[3].Text);
+        Assert.Single(Atts(folded[3]));
+        Assert.Equal(AttachmentSender.DefaultQuestion, folded[4].Text);
+        Assert.Single(Atts(folded[4]));
+        Assert.Equal("Look", folded[5].Text);
+        Assert.Single(Atts(folded[5]));
+        Assert.Equal("Check this", folded[6].Text);
+        Assert.Single(Atts(folded[6]));
+        Assert.Equal("Look here", folded[7].Text);
+        Assert.Single(Atts(folded[7]));
+
+        // Genuine user prose and card-tap lines must never be stripped.
+        foreach (var prose in new[]
+        {
+            "Why does [Proactivity] appear here?",
+            "[Proactivity] is not turning off",
+            "[Hermes HQ shopping p-1a2b3c4d: buy]\nBuy the desk lamp",
+            "(Hermes HQ: browser note)\n\nCan you check this (please)?",
+            "[Hermes HQ app note, not from the person: quoted]\n\nHere is my question [with brackets]",
+            "<memory-context>\nexample\n</memory-context>\nWhy did you recall that?",
+        })
+        {
+            Assert.Equal(prose, HistoryFold.StrippingTurnContext(prose));
+        }
+
+        Assert.Equal(
+            "<memory-context>\nexample\n</memory-context>\nWhy did you recall that?",
+            HistoryFold.StrippingTurnContext("<memory-context>\nexample\n</memory-context>\nWhy did you recall that?\n<memory-context>\nrecalled\n</memory-context>"));
+    }
+
+    [Fact]
     public void LiveImageGenerateBecomesThePicture()
     {
         var t = new Transcript();

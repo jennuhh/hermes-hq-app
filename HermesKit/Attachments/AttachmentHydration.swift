@@ -78,8 +78,8 @@ nonisolated enum AttachmentHydration {
             kept.append(line)
         }
         if !images.isEmpty {
-            // `[screenshot]` / `[image]` describe the same pictures (session_history.py:111-148).
-            kept.removeAll { $0 == "[screenshot]" || $0 == "[image]" }
+            // `[screenshot]` / `[screenshot detail=…]` / `[image]` describe the same pictures (session_history.py:111-148).
+            kept.removeAll { isImagePlaceholder($0) }
         }
         let cleaned = images.isEmpty && mediaFiles.isEmpty && imageRefs.isEmpty ? raw : kept.joined(separator: "\n")
         let split = Hydration.splitLeadingAttachmentRefs(cleaned)
@@ -122,8 +122,13 @@ nonisolated enum AttachmentHydration {
         } else {
             lifted.attachments += decoded
         }
-        if lifted.text == "[image]" || lifted.text == "[screenshot]" { lifted.text = "" }
+        if isImagePlaceholder(Substring(lifted.text)) { lifted.text = "" }
         return lifted
+    }
+
+    static func isImagePlaceholder(_ line: Substring) -> Bool {
+        line == "[screenshot]" || line == "[image]"
+            || line == "[screenshot detail=low]" || line == "[screenshot detail=high]" || line == "[screenshot detail=auto]"
     }
 
     /// The image parts of a content array (`type` image_url / input_image / image, or an `image_url` key).
@@ -205,6 +210,6 @@ nonisolated extension Hydration {
     /// (both) all give the same key.
     static func userDisplayKey(_ text: String) -> String {
         // [phone-calls] A call result and its short bubble are one message (PhoneChatText.shown).
-        ChatText.flat(PhoneChatText.shown(AttachmentHydration.liftText(text).text))
+        ChatText.flat(PhoneChatText.shown(AttachmentHydration.liftText(Hydration.strippingTurnContext(text)).text))
     }
 }

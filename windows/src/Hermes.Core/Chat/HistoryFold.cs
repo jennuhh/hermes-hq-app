@@ -21,26 +21,152 @@ public static class HistoryFold
         RegexOptions.Compiled);
 
     private static readonly Regex TurnContextRe = new(
-        @"(?:^|\n)[ \t]*(?:\(Hermes HQ: [\s\S]*\)|<memory-context>[\s\S]*?</memory-context>|\[System: This conversation is now being answered on a different interface: [\s\S]*)\s*$",
+        @"(?:((?:^|\r?\n)(?:\[(?:image|screenshot(?: detail=(?:low|high|auto))?)\]|data:image/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]{64,}))[ \t]*|(?:^|\r?\n)[ \t]*)(?:\(Hermes HQ: [^\n]*\)|(?i:<\s*memory-context\s*>(?:(?!</\s*memory-context\s*>)[\s\S])*</\s*memory-context\s*>)|\[Proactivity(?: [^\n\]]+)?\][ \t]*\r?\n[\s\S]*|\[Hermes HQ [^\n\]]*note, not from the person:[^\n]*\]|\[System: This conversation is now being answered on a different interface: [\s\S]*|\[System: The skills available in this conversation changed after its system prompt was built\.[\s\S]*\]|Bot Screen: this profile's own headless desktop is [^\n]*)\s*$",
+        RegexOptions.Compiled);
+
+    private static readonly Regex LeadingImagePlaceholderRe = new(
+        @"^(?:\[(?:screenshot(?: detail=(?:low|high|auto))?|image)\]|data:image/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]{64,})",
         RegexOptions.Compiled);
 
     private static readonly Regex SubagentBatchRe = new(@"—\s*(\d+)\s+subagent", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    /// Removes trailing Hermes turn context (`(Hermes HQ: …)`, `<memory-context>`, surface-switch note).
+    private static bool MayHaveTurnContext(string text) =>
+        text.Contains("(Hermes HQ: ", StringComparison.Ordinal)
+        || text.Contains("[Proactivity", StringComparison.Ordinal)
+        || text.Contains("[Hermes HQ ", StringComparison.Ordinal)
+        || text.Contains("[System: This conversation is now being answered on a different interface: ", StringComparison.Ordinal)
+        || text.Contains("[System: The skills available in this conversation changed after its system prompt was built.", StringComparison.Ordinal)
+        || text.Contains("Bot Screen: this profile's own headless desktop is ", StringComparison.Ordinal)
+        || (text.Contains('<') && text.Contains("memory-context", StringComparison.OrdinalIgnoreCase));
+
+    /// Removes trailing Hermes turn context (memory recall, plugin notes, surface-switch / skills-delta / Bot Screen notes).
     public static string StrippingTurnContext(string text)
     {
-        if (!text.Contains("(Hermes HQ: ", StringComparison.Ordinal)
-            && !text.Contains("</memory-context>", StringComparison.Ordinal)
-            && !text.Contains("[System: This conversation is now being answered on a different interface: ", StringComparison.Ordinal))
-            return text;
+        if (!MayHaveTurnContext(text)) return text;
         var s = text;
         while (true)
         {
             var m = TurnContextRe.Match(s);
             if (!m.Success) break;
-            s = s.Remove(m.Index, m.Length);
+            var keep = m.Groups[1];
+            var removeStart = keep.Success ? keep.Index + keep.Length : m.Index;
+            var removeLen = (m.Index + m.Length) - removeStart;
+            if (removeLen <= 0) break;
+            s = s.Remove(removeStart, removeLen);
         }
         return s.TrimEnd();
+    }
+
+    private static string? TextPartKey(JsonObject o)
+    {
+        var type = o.Str("type");
+        if (type != null && type is not ("text" or "input_text" or "output_text")) return null;
+        foreach (var key in new[] { "text", "output_text", "content" })
+            if (o.Get(key) is JsonValue v && v.TryGetValue(out string? _)) return key;
+        return null;
+    }
+
+    /// Removes trailing Hermes turn-context text parts from a multimodal content array while preserving image parts.
+    public static bool StripTurnContextFromParts(JsonArray parts)
+    {
+        var changed = false;
+        for (var i = parts.Count - 1; i >= 0; i--)
+        {
+            var part = parts[i];
+            if (part is JsonObject img && AttachmentHydration.IsImagePart(img)) continue;
+            if (part is JsonValue sv && sv.TryGetValue(out string? s))
+            {
+                var clean = StrippingTurnContext(s);
+                if (string.IsNullOrWhiteSpace(clean))
+                {
+                    if (clean != s) { parts.RemoveAt(i); changed = true; continue; }
+                    break;
+                }
+                if (clean != s) { parts[i] = clean; changed = true; }
+                break;
+            }
+            if (part is JsonObject obj && TextPartKey(obj) is { } key
+                && obj.Get(key) is JsonValue tv && tv.TryGetValue(out string? ts))
+            {
+                var clean = StrippingTurnContext(ts);
+                if (string.IsNullOrWhiteSpace(clean))
+                {
+                    if (clean != ts) { parts.RemoveAt(i); changed = true; continue; }
+                    break;
+                }
+                if (clean != ts) { obj[key] = clean; changed = true; }
+                break;
+            }
+            break;
+        }
+        return changed;
+    }
+
+    /// Trims appended multimodal turn context using `display_metadata.typed_ask` when structurally verified.
+    public static JsonNode? ApplyingTypedAsk(JsonNode? content, string typedAsk)
+    {
+        if (content is JsonArray parts)
+        {
+            var hasImage = parts.OfType<JsonObject>().Any(AttachmentHydration.IsImagePart);
+            if (typedAsk.Length == 0)
+            {
+                if (!hasImage) return content;
+                var keptImages = new JsonArray();
+                foreach (var p in parts)
+                    if (p is JsonObject img && AttachmentHydration.IsImagePart(img)) keptImages.Add(img.DeepClone());
+                return keptImages.Count == parts.Count ? content : keptImages;
+            }
+            var joined = "";
+            int? matchedIndex = null;
+            for (var idx = 0; idx < parts.Count; idx++)
+            {
+                var p = parts[idx];
+                if (p is JsonObject img && AttachmentHydration.IsImagePart(img)) continue;
+                string? text = null;
+                if (p is JsonValue sv && sv.TryGetValue(out string? s)) text = s;
+                else if (p is JsonObject o && TextPartKey(o) is { } k && o.Get(k) is JsonValue kv && kv.TryGetValue(out string? ks)) text = ks;
+                if (text == null) return content;
+                if (text.Length > 0) joined = joined.Length == 0 ? text : joined + "\n" + text;
+                if (joined == typedAsk) { matchedIndex = idx; break; }
+                if (joined.Length > typedAsk.Length) return content;
+            }
+            if (matchedIndex is not { } cut) return content;
+            var kept = new JsonArray();
+            for (var idx = 0; idx <= cut; idx++) kept.Add(parts[idx]?.DeepClone());
+            for (var idx = cut + 1; idx < parts.Count; idx++)
+                if (parts[idx] is JsonObject img && AttachmentHydration.IsImagePart(img)) kept.Add(img.DeepClone());
+            return kept.Count == parts.Count ? content : kept;
+        }
+        if (content is JsonValue strVal && strVal.TryGetValue(out string? raw))
+        {
+            if (typedAsk.Length == 0)
+            {
+                var m = LeadingImagePlaceholderRe.Match(raw);
+                if (!m.Success) return content;
+                var rest = raw[(m.Index + m.Length)..];
+                if (string.IsNullOrWhiteSpace(rest)
+                    || rest.Contains("@image:", StringComparison.Ordinal)
+                    || rest.Contains("[Image attached at:", StringComparison.Ordinal)
+                    || rest.Contains("MEDIA:", StringComparison.Ordinal))
+                    return content;
+                return JsonValue.Create(m.Value);
+            }
+            if (!raw.StartsWith(typedAsk, StringComparison.Ordinal)) return content;
+            if (raw.Length <= typedAsk.Length) return content;
+            var nextChar = raw[typedAsk.Length];
+            if (nextChar is not ('\n' or '\r')) return content;
+            var restStr = raw[typedAsk.Length..].TrimStart('\r', '\n');
+            var pm = LeadingImagePlaceholderRe.Match(restStr);
+            if (!pm.Success) return content;
+            var trailing = restStr[(pm.Index + pm.Length)..];
+            if (string.IsNullOrWhiteSpace(trailing)
+                || restStr.Contains("@image:", StringComparison.Ordinal)
+                || restStr.Contains("[Image attached at:", StringComparison.Ordinal)
+                || restStr.Contains("MEDIA:", StringComparison.Ordinal))
+                return content;
+            return JsonValue.Create(typedAsk);
+        }
+        return content;
     }
 
     /// Removes a leading gateway routing-origin header from a message body.
@@ -119,9 +245,21 @@ public static class HistoryFold
             {
                 if (record.Get(key) is JsonValue jv && jv.TryGetValue(out string? s))
                 {
-                    var cleaned = StripOrigin(StrippingTurnContext(s));
+                    var cleaned = StrippingTurnContext(StripOrigin(s));
                     if (cleaned != s) record[key] = cleaned;
                 }
+                else if (record.Get(key) is JsonArray arr)
+                {
+                    StripTurnContextFromParts(arr);
+                }
+            }
+            if (record.Get("display_content") == null
+                && DisplayMeta(record)?.Get("typed_ask") is JsonValue tv
+                && tv.TryGetValue(out string? typedAsk))
+            {
+                var cur = record.Get("content");
+                var clean = ApplyingTypedAsk(cur, typedAsk);
+                if (!ReferenceEquals(clean, cur)) record["content"] = clean;
             }
         }
 
