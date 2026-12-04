@@ -280,7 +280,8 @@ public static class BrowserFeature
 
     private static BrowserScope ScopeForChat(ChatSession session)
     {
-        var bot = ListsHub.Current?.Bots.Bot(session.Profile);
+        var profile = string.IsNullOrEmpty(session.Profile) ? "default" : session.Profile;
+        var bot = ListsHub.Current?.Bots.Bot(profile);
         var title = bot?.Name ?? session.Title;
         var sessionIds = new List<string>();
         if (!string.IsNullOrEmpty(session.StoredId)) sessionIds.Add(session.StoredId);
@@ -298,9 +299,9 @@ public static class BrowserFeature
                 ownChats.Add(bot.OpenId);
             if (!string.IsNullOrEmpty(bot.RegistryId) && !ownChats.Contains(bot.RegistryId, StringComparer.Ordinal))
                 ownChats.Add(bot.RegistryId);
-            return new BrowserScope(session.Profile, title, ownChats: ownChats);
+            return new BrowserScope(profile, title, ownChats: ownChats);
         }
-        return new BrowserScope(session.Profile, title, sessionIds: sessionIds, chatOnly: true);
+        return new BrowserScope(profile, title, sessionIds: sessionIds, chatOnly: true);
     }
 
     private static string MainBotName() =>

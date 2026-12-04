@@ -157,6 +157,50 @@ public sealed class BrowserViewerChoiceCloudCardTests : IDisposable
     }
 
     [Fact]
+    public async Task ProjectChatViewerConnectsToBotsStandingBrowserInsteadOfSpinning()
+    {
+        var activitySocket = new FakeBrowserSocket();
+        var watchSocket = new FakeBrowserSocket();
+        var gw = new FakeBrowserGateway
+        {
+            OnJson = (_, path, _, _) =>
+            {
+                if (path.EndsWith("/health")) return Task.FromResult(ReadyHealth());
+                if (path.EndsWith("/bots"))
+                    return Task.FromResult(JsonNode.Parse("""{"schema":"dispatch-browser.bots.v1","bots":[{"profile":"ivy","status":"ready"}]}""")!);
+                throw new GatewayException("http", "404", 404);
+            },
+            OnSocket = (path, _) => Task.FromResult<IBrowserSocket>(path.EndsWith("/activity") ? activitySocket : watchSocket),
+        };
+        var service = new BrowserService(gw, new FakeMemoryStore());
+        var host = new FakeViewerHost();
+        var scope = new BrowserScope("ivy", "Ivy", sessionIds: ["project-chat"], chatOnly: true);
+        var viewer = new BrowserViewerController(service, scope, host);
+
+        var jpegB64 = Convert.ToBase64String(ScreenTestImage.Green64);
+        activitySocket.Enqueue($$"""
+            {"schema":"dispatch-browser.list.v3","browsers":[
+              {"id":"{{RowId}}","profile":"ivy","session_id":"bot-chat","session_ids":["bot-chat"],"url":"https://example.com","active":false,"control":"bot","agent_at":100}
+            ]}
+            """);
+        watchSocket.Enqueue("""{"type":"state","tabs":[{"id":"t1","title":"Site","url":"https://example.com"}],"tab":"t1","follow":true,"control":{"state":"bot","mine":false,"epoch":1}}""");
+        watchSocket.Enqueue($$"""{"type":"frame","seq":1,"tab":"t1","epoch":1,"width":64,"height":64,"image":"data:image/jpeg;base64,{{jpegB64}}"}""");
+
+        viewer.Load();
+        viewer.Appeared();
+        await WaitUntilAsync(() => viewer.Session?.RowId == RowId && viewer.State.Live);
+        Assert.Null(viewer.State.Empty);
+
+        viewer.TakeControl();
+        watchSocket.Enqueue("""{"type":"state","tabs":[{"id":"t1","title":"Site","url":"https://example.com"}],"tab":"t1","follow":true,"control":{"state":"person","mine":true,"epoch":2}}""");
+        await WaitUntilAsync(() => viewer.State.Mine);
+        Assert.Equal(BrowserViewerBarMode.Mine, viewer.State.Bar.Mode);
+
+        viewer.Close();
+        service.Shutdown();
+    }
+
+    [Fact]
     public async Task ViewerOffersPopupsUpdateOncePerVersionAndHandlesInstallPrecheck()
     {
         var activitySocket = new FakeBrowserSocket();

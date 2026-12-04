@@ -541,6 +541,8 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
     #if DEBUG
     /// Tests: the setup page ("checking", "ready", "missing", "update", "failed(…)").
     var debugSetup: String { "\(setup)" }
+    /// Tests: the browser row id the viewer is watching, or nil while no watch session is open.
+    var debugWatchingRowId: String? { session?.rowId }
     /// [browser-update] Screenshots: the next viewer shows the "Is Off" page without reading /health.
     static var debugOff = false
     #endif
@@ -655,7 +657,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
         updateOwnPoll()
     }
 
-    private var row: BrowserRow? { scope.row(in: service.activity.rows) }
+    private var row: BrowserRow? { scope.viewerRow(in: service.activity.rows) }
 
     private func rowsChanged() {
         let row = self.row

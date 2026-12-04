@@ -256,6 +256,16 @@ public sealed record BrowserScope
             (ids.Count == 0 || ids.Contains(row.SessionId) || row.SessionIds.Any(ids.Contains)));
     }
 
+    /// The browser Watch Browser opens: a browser matching this chat's sessions if one is listed, else the bot's own
+    /// browser (newest use first). A bot keeps one standing Chrome shared across its chats, so opening Watch Browser
+    /// from a project chat or side chat that hasn't browsed yet (or after another chat used Chrome) still shows the
+    /// bot's browser instead of waiting forever on "Opening …'s Browser".
+    public BrowserRow? ViewerRow(IEnumerable<BrowserRow> rows)
+    {
+        var list = rows as ICollection<BrowserRow> ?? rows.ToList();
+        return Row(list) ?? list.OrderByDescending(r => r.AgentAt).FirstOrDefault(row => row.Profile == Profile);
+    }
+
     /// The browser a chat's card speaks for: one this chat is driving now. Only the chat that used the browser last
     /// (`Driver`) counts. No ids: none (the viewer, not the card, shows "any browser of the bot").
     public BrowserRow? DrivenRow(IEnumerable<BrowserRow> rows)

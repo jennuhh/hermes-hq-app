@@ -645,7 +645,7 @@ final class AppModel: AppServices {
         }
         previewTabs.hasLiveWatchBrowser = { [weak self] screen in
             guard let self, let browser = self.browser else { return false }
-            return self.browserScope(for: screen.session).row(in: browser.activity.rows) != nil
+            return self.browserScope(for: screen.session).viewerRow(in: browser.activity.rows) != nil
         }
         previewTabs.openPasswordsSettings = { [weak self] presenter in
             guard let self else { return }

@@ -5,18 +5,20 @@ import UIKit
 // the Bots row menu's Watch Browser, and "Ask Hermes to Install It" (the main bot's chat with the request typed).
 
 extension AppModel {
-    /// The scope a chat's card and ⋯ item show: a bot's own chat any browser of that bot; another chat only its own.
-    /// The card matches the chat's sessions (a Bot Chat's `ownChats`, its earlier ones too) against the chat driving the
-    /// browser now (`BrowserScope.drivenRow`); the viewer keeps the wider match.
+    /// The scope a chat's card and Watch Browser use: the card matches only the chat driving the browser now
+    /// (`BrowserScope.drivenRow`, a Bot Chat's earlier `ownChats` included); the viewer prefers this chat's own
+    /// browser and falls back to the bot's browser (`BrowserScope.viewerRow`).
     func browserScope(for model: any ChatSessionModel) -> BrowserScope {
         let live = model as? LiveChatSession
-        let name = live?.botName ?? botStore?.bot(named: model.profile)?.name ?? model.title
-        let ids = [live?.storedSessionId, live?.runtimeSessionId].compactMap { $0 }.filter { !$0.isEmpty }
-        if live?.menus.isBotChat ?? false {
-            let own = botStore?.ownChatIds(model.profile) ?? []
-            return BrowserScope(profile: model.profile, title: name, ownChats: Array(Set(ids).union(own)).sorted())
+        let profile = model.profile.isEmpty ? "default" : model.profile
+        let name = live?.botName ?? botStore?.bot(named: profile)?.name ?? model.title
+        let ids = Array(Set([live?.storedSessionId, live?.resolvedStoredId, live?.pageSessionId, live?.runtimeSessionId]
+            .compactMap { $0 }.filter { !$0.isEmpty })).sorted()
+        if live?.isBotChat ?? false {
+            let own = botStore?.ownChatIds(profile) ?? []
+            return BrowserScope(profile: profile, title: name, ownChats: Array(Set(ids).union(own)).sorted())
         }
-        return BrowserScope(profile: model.profile, sessionIds: ids, title: name, chatOnly: true)
+        return BrowserScope(profile: profile, sessionIds: ids, title: name, chatOnly: true)
     }
 
     func openBrowser(_ scope: BrowserScope, from presenter: UIViewController) {
@@ -52,7 +54,8 @@ extension AppModel {
                 return true
             }
             #endif
-            return BrowserViewerController.isWatching(profile: screen.session.profile)
+            let profile = screen.session.profile.isEmpty ? "default" : screen.session.profile
+            return BrowserViewerController.isWatching(profile: profile)
         }
         screen.onToggleInAppBrowser = { [weak self, weak screen] in
             guard let self, let screen else { return }
@@ -69,7 +72,7 @@ extension AppModel {
         let model = screen.session
         let fallback = browserScope(for: model)
         // [presence] An ask notice about this bot is old news once its chat (and the card saying the same) is up.
-        PresenceNotice.shared.dismissAsk(about: model.profile)
+        PresenceNotice.shared.dismissAsk(about: fallback.profile)
         BrowserChatCard.install(on: screen, service: browser, scope: { [weak self, weak model] in
             guard let self, let model else { return fallback }
             return self.browserScope(for: model)

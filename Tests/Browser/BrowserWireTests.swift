@@ -61,6 +61,27 @@ struct BrowserWireTests {
         #expect(BrowserScope(profile: "wren", sessionIds: ["zz"], title: "Wren").row(in: [a, b]) == nil)
     }
 
+    /// A project chat or side chat (`chatOnly: true`) has no browser of its own until it calls a browser tool, yet
+    /// the bot's standing Chrome is already running. Watch Browser (`viewerRow`) prefers this chat's browser if one
+    /// matches, else falls back to the bot's browser (never another bot's), while the shelf card (`drivenRow`) stays off.
+    @Test func viewerRowFallsBackToTheBotsBrowserFromProjectChats() {
+        let standing = BrowserRow(id: id, profile: "wren", sessionId: "", sessionIds: [], agentAt: 0)
+        let botUsed = BrowserRow(id: id, profile: "wren", sessionId: "bot-chat", sessionIds: ["bot-chat"], agentAt: 20)
+        let own = BrowserRow(id: "abcdefabcdefabcdefabcdef", profile: "wren", sessionId: "project-chat", sessionIds: ["project-chat"], agentAt: 10)
+        let otherBot = BrowserRow(id: "111111111111111111111111", profile: "ivy", sessionId: "ivy-chat", agentAt: 30)
+
+        let project = BrowserScope(profile: "wren", sessionIds: ["project-chat"], title: "Wren", chatOnly: true)
+        let freshProject = BrowserScope(profile: "wren", sessionIds: [], title: "Wren", chatOnly: true)
+
+        #expect(project.viewerRow(in: [standing, otherBot])?.id == standing.id, "standing Chrome with no session ids yet")
+        #expect(project.viewerRow(in: [botUsed, otherBot])?.id == botUsed.id, "standing Chrome last used by Bot Chat")
+        #expect(freshProject.viewerRow(in: [standing, otherBot])?.id == standing.id, "brand-new project chat before first send")
+        #expect(project.viewerRow(in: [own, botUsed, otherBot])?.id == own.id, "prefers this chat's own browser when two exist")
+        #expect(project.viewerRow(in: [otherBot]) == nil, "never shows another bot's browser")
+        #expect(project.drivenRow(in: [standing, botUsed]) == nil, "shelf card stays off while another chat drives Chrome")
+        #expect(freshProject.drivenRow(in: [standing, botUsed]) == nil)
+    }
+
     /// The owner 2026-11-15: a bot browsing for its Bot Chat said "Browsing…" in every chat of that bot. Its one
     /// Chrome lists the last sixteen chats that used it; only the chat driving it now gets the card.
     @Test func theCardIsOnlyInTheChatDrivingTheBrowser() {

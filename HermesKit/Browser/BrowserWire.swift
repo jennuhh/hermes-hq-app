@@ -128,6 +128,15 @@ nonisolated struct BrowserScope: Sendable, Hashable {
         }
     }
 
+    /// The browser Watch Browser opens: a browser matching this chat's sessions if one is listed, else the bot's own
+    /// browser (newest use first). A bot keeps one standing Chrome shared across its chats, so opening Watch Browser
+    /// from a project chat or side chat that hasn't browsed yet (or after another chat used Chrome) still shows the
+    /// bot's browser instead of waiting forever on "Opening …'s Browser".
+    func viewerRow(in rows: [BrowserRow]) -> BrowserRow? {
+        if let matched = row(in: rows) { return matched }
+        return rows.sorted { $0.agentAt > $1.agentAt }.first { $0.profile == profile }
+    }
+
     /// The browser a chat's card speaks for: one this chat is driving now. The owner 2026-11-15: a bot browsing for
     /// its Bot Chat showed "Browsing…" on every chat of that bot. A bot has one Chrome, and the plugin's `session_ids`
     /// keeps the last sixteen chats that ever used it, so matching that history lit the card in every chat that had
