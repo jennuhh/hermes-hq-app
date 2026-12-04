@@ -74,10 +74,11 @@ import UserNotifications
     /// says whether this computer has a Chrome for it (the app can't see that before the install).
     /// [browser-update] `browserUpdate`: the browser plugin's update went in too (`push` false: only it did), so the
     /// one restart loads it, and it brings every other bot's copy up to date itself.
-    static func restartPrompt(browser: Bool = false, browserUpdate: Bool = false, push: Bool = true) -> String {
+    static func restartPrompt(browser: Bool = false, browserUpdate: Bool = false, push: Bool = true,
+                              browserTarget: String = BrowserAddOn.wantedVersion) -> String {
         let app = AppIdentity.current.displayName
         if browserUpdate {
-            let want = BrowserAddOn.wantedVersion
+            let want = browserTarget
             let lead = push
                 ? "\(whoAsks) It also uses its browser plugin, \(browserPlugin) (the \(browserPlugin) folder of the same repository), so I can watch a bot's browser live. \(app) has just installed both through Hermes's own plugin manager (plugins.manage), so they should show in hermes plugins list, \(browserPlugin) at version \(want) or newer."
                 : "\(browserWhoAsks) \(app) has just updated it to version \(want) through Hermes's own plugin manager (plugins.manage), for the main profile, so it should show in hermes plugins list."
@@ -193,9 +194,13 @@ import UserNotifications
     /// so the offer's own alert would only ask again (UX study #139). The Enable switch and the launch offer keep it.
     /// `needsIdeas`: the Ideas page's Update Add-on. An add-on the app otherwise calls current (0.9.32+) but without
     /// Ideas (before 0.9.39) is updated too; it used to say Up to Date and change nothing.
+    /// `requestedAddOn`: non-nil when the user explicitly tapped Update on an HQ add-on's own page in
+    /// Capabilities › Plugins. When the installed copy already meets this build's hardcoded floor, checks that
+    /// add-on's folder in `mrcharlesiv/hermes-hq-plugins` (via `AddOnChanges`) so newer published releases can still
+    /// be installed between app builds without false positives from unrelated monorepo commits.
     @discardableResult
     func check(model: AppModel, fromSettings: Bool, confirm: Bool = true, needsIdeas: Bool = false, browserSetup: Bool = false,
-               from presenter: UIViewController?) async -> Bool {
+               requestedAddOn: AddOnUpdate.AddOns? = nil, from presenter: UIViewController?) async -> Bool {
         guard PushRegistrar.available else { return false }
         let update = AddOnUpdate.shared
         // [addon-progress] A tap while an update (or the check before it, or the wait for the restart) is under way
@@ -237,6 +242,8 @@ import UserNotifications
         }
         let store = model.settingsHub.capabilitiesStore
         var state = answer.state, without: [Bot] = [], botsChecked = true
+        var pushTargetVersion: String? = nil
+        var browserTargetVersion: String? = nil
         if needsIdeas, state == .ready, !PushRegistrar.shared.taskIdeasServed { state = .outdated }
         // The main bot's copy is current: the other bots each need their own.
         if state == .ready {
@@ -253,7 +260,38 @@ import UserNotifications
         // [cloud-hosted] `browserSetup` (Settings › Browser Use Cloud › Set Up the Browser Add-on): a browser add-on that
         // isn't there goes in the way its update does. Never on its own: Hermes Cloud's first setup leaves it out.
         let browserAbsent = browserSetup && browserRead == .absent
-        let browserNeed = browserRead.need ?? (browserAbsent ? .outdated : nil)
+        var browserNeed = browserRead.need ?? (browserAbsent ? .outdated : nil)
+        // Explicit plugin-page Update on an HQ add-on that already satisfies this build's hardcoded floor: check that
+        // add-on's own folder on GitHub (never unrelated monorepo plugins) for a newer published release.
+        if let requestedAddOn {
+            if requestedAddOn != .browser, state == .ready {
+                var runningVersion = PushRegistrar.shared.lastPluginVersion
+                if runningVersion == nil, let store {
+                    runningVersion = try? await store.plugins("default").first { $0.name == PushPolicy.pluginName }?.version
+                }
+                let live = await Self.fetchLiveReleases(plugin: PushPolicy.pluginName)
+                if let newer = AddOnChanges.newerRelease(live: live, plugin: PushPolicy.pluginName, installed: runningVersion) {
+                    pushTargetVersion = newer
+                    state = .outdated
+                } else if let latest = AddOnChanges.newerRelease(live: live, plugin: PushPolicy.pluginName, installed: nil),
+                          let runningVersion, AddOnChanges.versionAtLeast(runningVersion, latest) {
+                    let check = await Self.botsWithoutCheck(store: store, bots: model.bots, fresh: true, minimum: latest)
+                    if !check.without.isEmpty {
+                        without = check.without
+                        botsChecked = check.complete
+                        pushTargetVersion = latest
+                        state = .outdated
+                    }
+                }
+            }
+            if requestedAddOn != .push, browserNeed == nil, browserRead == .current {
+                let live = await Self.fetchLiveReleases(plugin: Self.browserPlugin)
+                if let newer = AddOnChanges.newerRelease(live: live, plugin: Self.browserPlugin, installed: browserCheck.version) {
+                    browserTargetVersion = newer
+                    browserNeed = .outdated
+                }
+            }
+        }
         // [addon-reminder] The quiet reminder follows every answer, whether or not the alert shows. When a launch sweep
         // skipped or stopped reading the other bots' lists (opt-out or timeout), an existing `.bots` reminder stands.
         if let id = model.account?.id {
@@ -315,7 +353,9 @@ import UserNotifications
         update.work()
         update.step(.install, .active)
         // [browser-update] Only the browser add-on: its own install, restart and check.
-        guard pushWork else { return await updateBrowserOnly(model: model, bot: bot, store: store) }
+        guard pushWork else {
+            return await updateBrowserOnly(model: model, bot: bot, store: store, targetVersion: browserTargetVersion)
+        }
         // The app installs the plugin itself through Hermes's plugin manager; the bot is asked only for what the app
         // can't do (the web server's restart), or for the whole job when the manager isn't there to use.
         var text = Self.prompt, queueTitle = Self.queueTitle
@@ -324,7 +364,7 @@ import UserNotifications
         // [browser-update] The browser add-on's copy is counted last ("n of N" runs on into it).
         let extra = browserUpdate ? 1 : 0
         var installed = await Self.installDirectly(store: store, force: outdated, main: replacesMain, others: model.bots.map(\.id),
-                                                   needsIdeas: needsIdeas) { progress in
+                                                   needsIdeas: needsIdeas, minimumVersion: pushTargetVersion) { progress in
             switch progress {
             case .bot(let id, let index, let total): update.detail(.install, AddOnUpdate.installing(names[id] ?? id, index, of: total + extra))
             case .loading: update.detail(.install, AddOnUpdate.loading)
@@ -336,10 +376,11 @@ import UserNotifications
         // [browser-update] The browser add-on's update goes in with it, so the one restart loads both. Where the bot
         // does the notification add-on's whole job, its restart reloads the browser add-on too.
         var browserUpdated = false
+        let browserWant = Self.effectiveMinimum(BrowserAddOn.wantedVersion, target: browserTargetVersion)
         if browserUpdate, [.ready, .needsRestart, .unavailable].contains(installed) {
             let count = Self.installCount(main: replacesMain, bots: model.bots) + 1
             update.detail(.install, AddOnUpdate.installing(AddOnUpdate.browserCopy(bot.name), count, of: count))
-            switch await Self.updateBrowser(store: store) {
+            switch await Self.updateBrowser(store: store, minimumVersion: browserWant) {
             case .installed(let version):
                 browserUpdated = true
                 update.installed(browser: version)
@@ -358,7 +399,7 @@ import UserNotifications
             AppLog.note("push", "setup: newest add-on out \(have) < \(want), browser add-on updated, restart asked")
             if let id = model.account?.id { AddOnReminder.shared.noteNotOut(account: id, want: want) }
             update.only(.browser)
-            return await restartForBrowser(model: model, bot: bot, viaManager: true)
+            return await restartForBrowser(model: model, bot: bot, viaManager: true, targetVersion: browserTargetVersion)
         }
         switch installed {
         case .tooOld:
@@ -387,13 +428,14 @@ import UserNotifications
             return true
         case .needsRestart:
             AppLog.note("push", "setup: installed, restart asked\(browserUpdated ? " (browser add-on updated too)" : "")")
-            text = Self.restartPrompt(browser: browserIn, browserUpdate: browserUpdated)
+            text = Self.restartPrompt(browser: browserIn, browserUpdate: browserUpdated, browserTarget: browserWant)
             queueTitle = browserIn || browserUpdated ? Self.bothRestartTitle : Self.restartTitle
             update.step(.install, .done)
             // [manual-restart] The owner restarts Hermes themselves: no chat opens, the sheet says what's left.
             if update.byHand {
                 leaveRestart(PendingAsk(bot: bot, text: text, title: queueTitle, retryHint: "Try again from Settings › Notifications.",
-                                        account: model.account?.id, mainReplaced: replacesMain, push: true, browser: browserUpdated), model: model)
+                                        account: model.account?.id, mainReplaced: replacesMain, push: true, browser: browserUpdated,
+                                        pushTargetVersion: pushTargetVersion, browserTargetVersion: browserTargetVersion), model: model)
                 return true
             }
             update.step(.restart, .active, detail: AddOnUpdate.botRestarts(bot.name))
@@ -405,7 +447,7 @@ import UserNotifications
         // [addon-progress] The sheet stays over the chat as it opens (at half height the request shows above it).
         guard await ask(bot: bot, text: text, title: queueTitle, retryHint: "Try again from Settings › Notifications.") else { return false }
         watchForPlugin(name: bot.name, account: model.account?.id, model: model, mainReplaced: replacesMain && installed != .unavailable,
-                       browser: browserUpdated)
+                       browser: browserUpdated, pushTargetVersion: pushTargetVersion, browserTargetVersion: browserTargetVersion)
         return true
     }
 
@@ -421,6 +463,8 @@ import UserNotifications
         var mainReplaced: Bool
         var push: Bool
         var browser: Bool
+        var pushTargetVersion: String? = nil
+        var browserTargetVersion: String? = nil
     }
 
     private var pendingAsk: PendingAsk?
@@ -439,7 +483,9 @@ import UserNotifications
         update.end(.yours)
         update.show(from: nil)
         watchForPlugin(name: pending.bot.name, account: pending.account, model: model, mainReplaced: pending.mainReplaced,
-                       push: pending.push, browser: pending.browser, byHand: true, deadline: Date().addingTimeInterval(Self.byHandWatch))
+                       push: pending.push, browser: pending.browser, byHand: true,
+                       pushTargetVersion: pending.pushTargetVersion, browserTargetVersion: pending.browserTargetVersion,
+                       deadline: Date().addingTimeInterval(Self.byHandWatch))
     }
 
     /// "Ask <bot> Instead": the kept request goes to the main bot's chat, and the watch starts over as the bot's.
@@ -455,7 +501,8 @@ import UserNotifications
             // Not sent: the sheet says why, and the watch for the owner's own restart goes on.
             guard await self.ask(bot: pending.bot, text: pending.text, title: pending.title, retryHint: pending.retryHint) else { return }
             self.watchForPlugin(name: pending.bot.name, account: pending.account, model: self.pendingModel, mainReplaced: pending.mainReplaced,
-                                push: pending.push, browser: pending.browser)
+                                push: pending.push, browser: pending.browser,
+                                pushTargetVersion: pending.pushTargetVersion, browserTargetVersion: pending.browserTargetVersion)
         }
     }
 
@@ -524,7 +571,7 @@ import UserNotifications
 
     /// `plugins.manage` installs hermes-hq-browser over the main profile's copy (forced, switched on), then its version
     /// is read back. Only the main profile: once Hermes restarts, the add-on brings every other bot's copy up to date.
-    static func updateBrowser(store: CapabilitiesStore?) async -> BrowserInstall {
+    static func updateBrowser(store: CapabilitiesStore?, minimumVersion: String = BrowserAddOn.wantedVersion) async -> BrowserInstall {
         guard let store,
               let result = try? await store.plugin(.install(identifier: BrowserSetupPrompt.source, force: true, enable: true, ref: nil), profile: "default"),
               result.ok || result.name != nil, !result.consentRequired else {
@@ -537,7 +584,7 @@ import UserNotifications
             return .installed(nil)
         }
         AppLog.note("push", "setup: browser add-on \(version) installed")
-        let want = BrowserAddOn.wantedVersion
+        let want = minimumVersion
         return PushPolicy.versionAtLeast(version, want) ? .installed(version) : .notOut(have: version, want: want)
     }
 
@@ -549,10 +596,11 @@ import UserNotifications
 
     /// The browser add-on's update alone: installed, the restart asked of the main bot (or the whole update, where
     /// the manager can't be used), then watched for as the notification add-on's is.
-    private func updateBrowserOnly(model: AppModel, bot: Bot, store: CapabilitiesStore?) async -> Bool {
+    private func updateBrowserOnly(model: AppModel, bot: Bot, store: CapabilitiesStore?, targetVersion: String? = nil) async -> Bool {
         let update = AddOnUpdate.shared
+        let want = Self.effectiveMinimum(BrowserAddOn.wantedVersion, target: targetVersion)
         update.detail(.install, AddOnUpdate.installing(AddOnUpdate.browserCopy(bot.name), 1, of: 1))
-        switch await Self.updateBrowser(store: store) {
+        switch await Self.updateBrowser(store: store, minimumVersion: want) {
         case .notOut(let have, let want):
             AppLog.note("push", "setup: newest browser add-on out \(have) < \(want), no restart asked")
             update.installed(browser: have)
@@ -561,24 +609,26 @@ import UserNotifications
             return false
         case .installed(let version):
             update.installed(browser: version)
-            return await restartForBrowser(model: model, bot: bot, viaManager: true)
+            return await restartForBrowser(model: model, bot: bot, viaManager: true, targetVersion: targetVersion)
         case .unavailable:
-            return await restartForBrowser(model: model, bot: bot, viaManager: false)
+            return await restartForBrowser(model: model, bot: bot, viaManager: false, targetVersion: targetVersion)
         }
     }
 
     /// The browser add-on's restart (`viaManager`: it went in; otherwise the bot is asked to update it, restart and all).
-    private func restartForBrowser(model: AppModel, bot: Bot, viaManager: Bool) async -> Bool {
+    private func restartForBrowser(model: AppModel, bot: Bot, viaManager: Bool, targetVersion: String? = nil) async -> Bool {
         let update = AddOnUpdate.shared
+        let want = Self.effectiveMinimum(BrowserAddOn.wantedVersion, target: targetVersion)
         let text: String, title: String
         if viaManager {
             AppLog.note("push", "setup: browser add-on installed, restart asked")
-            text = Self.restartPrompt(browserUpdate: true, push: false)
+            text = Self.restartPrompt(browserUpdate: true, push: false, browserTarget: want)
             title = Self.browserRestartTitle
             update.step(.install, .done)
             if update.byHand {   // [manual-restart]
                 leaveRestart(PendingAsk(bot: bot, text: text, title: title, retryHint: "Try again from Settings.",
-                                        account: model.account?.id, mainReplaced: false, push: false, browser: true), model: model)
+                                        account: model.account?.id, mainReplaced: false, push: false, browser: true,
+                                        browserTargetVersion: targetVersion), model: model)
                 return true
             }
             update.step(.restart, .active, detail: AddOnUpdate.botRestarts(bot.name))
@@ -589,7 +639,8 @@ import UserNotifications
             update.detail(.install, AddOnUpdate.botInstalls(bot.name))
         }
         guard await ask(bot: bot, text: text, title: title, retryHint: "Try again from Settings.") else { return false }
-        watchForPlugin(name: bot.name, account: model.account?.id, model: model, mainReplaced: false, push: false, browser: true)
+        watchForPlugin(name: bot.name, account: model.account?.id, model: model, mainReplaced: false, push: false, browser: true,
+                       browserTargetVersion: targetVersion)
         return true
     }
 
@@ -632,19 +683,45 @@ import UserNotifications
         var complete: Bool
     }
 
-    /// The bots besides the main one whose own copy is missing, off or older than PushPolicy.everyBotVersion, in roster
+    /// The higher of `base` and an explicit newer `target` version (if valid).
+    nonisolated static func effectiveMinimum(_ base: String, target: String?) -> String {
+        guard let target, PushPolicy.versionAtLeast(target, base) else { return base }
+        return target
+    }
+
+    /// True when no explicit target version is required, or the live running add-on version meets `minimum`.
+    nonisolated static func pushVersionSatisfied(liveVersion: String?, minimum: String?) -> Bool {
+        guard let minimum else { return true }
+        guard let liveVersion else { return false }
+        return PushPolicy.versionAtLeast(liveVersion, minimum)
+    }
+
+    /// Reads a single HQ add-on's recent releases from GitHub (empty when offline or rate-limited). Used only on an
+    /// explicit user tap in Capabilities › Plugins so cold launches never hit the GitHub API.
+    private static func fetchLiveReleases(plugin: String) async -> [AddOnChanges.Change] {
+        guard let url = AddOnChanges.url(plugin: plugin) else { return [] }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return [] }
+        return AddOnChanges.parse(data, plugin: plugin, after: nil, limit: 25)
+    }
+
+    /// The bots besides the main one whose own copy is missing, off or older than `minimum`, in roster
     /// order. A bot whose list can't be read is left out (no offer on a guess).
     /// `fresh`: every list is asked for (Settings); otherwise a list kept by PluginListCache stands in for a bot known
     /// to have the add-on—and once the launch offer was already shown (`alreadyOffered`), for bots known to lack it too
     /// for `PluginListCache.keep` so cold launches don't re-query secondary bots on every open. Automatic checks opt-out
     /// skips the sweep, and a timeout stops it early so a slow backend's RPC pool isn't saturated.
     static func botsWithout(store: CapabilitiesStore?, bots: [Bot], fresh: Bool,
-                            alreadyOffered: Bool = false, defaults: UserDefaults = .standard) async -> [Bot] {
-        await botsWithoutCheck(store: store, bots: bots, fresh: fresh, alreadyOffered: alreadyOffered, defaults: defaults).without
+                            alreadyOffered: Bool = false, minimum: String = PushPolicy.everyBotVersion,
+                            defaults: UserDefaults = .standard) async -> [Bot] {
+        await botsWithoutCheck(store: store, bots: bots, fresh: fresh, alreadyOffered: alreadyOffered, minimum: minimum, defaults: defaults).without
     }
 
     static func botsWithoutCheck(store: CapabilitiesStore?, bots: [Bot], fresh: Bool,
-                                 alreadyOffered: Bool = false, defaults: UserDefaults = .standard) async -> BotsCheck {
+                                 alreadyOffered: Bool = false, minimum: String = PushPolicy.everyBotVersion,
+                                 defaults: UserDefaults = .standard) async -> BotsCheck {
         guard let store else { return BotsCheck(without: [], complete: false) }
         let account = store.client.account
         if !fresh, !PluginUpdateReminder.isAutomatic(account: account.id, defaults: defaults) {
@@ -660,7 +737,7 @@ import UserNotifications
         var complete = true
         let toRead = others.map(\.id).filter { id in
             guard !fresh, let entry = store.pluginLists.entry(account: account, profile: id) else { return true }
-            if PushPolicy.botHasPlugin(entry) { return false }
+            if PushPolicy.botHasPlugin(entry, minimum: minimum) { return false }
             if alreadyOffered {
                 lacking.insert(id)
                 return false
@@ -673,7 +750,7 @@ import UserNotifications
                 let result = await PluginUpdateFlow.readListsWithErrors(store: store, profiles: toRead, width: PluginUpdateFlow.foregroundListReadWidth)
                 for id in toRead {
                     if let list = result.lists[id] {
-                        if !PushPolicy.botHasPlugin(list) { lacking.insert(id) }
+                        if !PushPolicy.botHasPlugin(list, minimum: minimum) { lacking.insert(id) }
                     } else {
                         complete = false
                     }
@@ -688,7 +765,7 @@ import UserNotifications
                     }
                     do {
                         let list = try await store.plugins(id)
-                        if !PushPolicy.botHasPlugin(list) { lacking.insert(id) }
+                        if !PushPolicy.botHasPlugin(list, minimum: minimum) { lacking.insert(id) }
                     } catch {
                         complete = false
                         if QueryRetry.timedOut(error) {
@@ -715,9 +792,11 @@ import UserNotifications
     /// `main`: false when only the other bots need it (the main bot's copy is current and stays as it is).
     /// `progress`: each bot as its turn comes, the version once read, the wait for the routes (the update sheet).
     static func installDirectly(store: CapabilitiesStore?, force: Bool, main: Bool = true, others: [String] = [],
-                                needsIdeas: Bool = false, progress: (InstallProgress) -> Void = { _ in }) async -> DirectInstall {
+                                needsIdeas: Bool = false, minimumVersion: String? = nil,
+                                progress: (InstallProgress) -> Void = { _ in }) async -> DirectInstall {
         // [task-ideas] The Ideas page's update: every copy at Ideas' version, and Ideas answering before "ready".
-        let botMinimum = needsIdeas ? PushPolicy.ideasVersion : PushPolicy.everyBotVersion
+        let baseBotMinimum = needsIdeas ? PushPolicy.ideasVersion : PushPolicy.everyBotVersion
+        let botMinimum = effectiveMinimum(baseBotMinimum, target: minimumVersion)
         guard let store else { AppLog.note("push", "setup: no store"); return .unavailable }
         let listed: [PluginInfo]
         do { listed = try await store.plugins("default") } catch {
@@ -764,13 +843,16 @@ import UserNotifications
         if let probe, let copy = try? await store.plugins(probe).first(where: { $0.name == PushPolicy.pluginName }),
            PushPolicy.versionAtLeast(copy.version, "0") {
             progress(.version(copy.version))
-            var want = neededVersion(main: main)
+            var want = effectiveMinimum(neededVersion(main: main), target: minimumVersion)
             if needsIdeas, !PushPolicy.versionAtLeast(want, PushPolicy.ideasVersion) { want = PushPolicy.ideasVersion }
             if !PushPolicy.versionAtLeast(copy.version, want) { return .notOut(have: copy.version, want: want) }
         }
         progress(.loading)
         for _ in 0..<4 {
-            if await PushRegistrar.shared.pluginState().state == .ready, !needsIdeas || PushRegistrar.shared.taskIdeasServed {
+            let live = await PushRegistrar.shared.pluginState()
+            if live.state == .ready,
+               pushVersionSatisfied(liveVersion: PushRegistrar.shared.lastPluginVersion, minimum: minimumVersion),
+               !needsIdeas || PushRegistrar.shared.taskIdeasServed {
                 return added > 0 ? .needsRestart : .ready
             }
             try? await Task.sleep(for: .seconds(2))
@@ -819,11 +901,14 @@ import UserNotifications
     /// says to restart it, not to look in the bot's chat.
     func watchForPlugin(name: String, account: String? = nil, model: AppModel? = nil, mainReplaced: Bool = true,
                         push: Bool = true, browser: Bool = false, byHand: Bool = false,
+                        pushTargetVersion: String? = nil, browserTargetVersion: String? = nil,
                         deadline: Date = Date().addingTimeInterval(15 * 60)) {
         watch?.cancel()
         let update = AddOnUpdate.shared, token = UUID()
         watchToken = token
         update.watch(true)
+        let browserTarget = Self.effectiveMinimum(BrowserAddOn.wantedVersion, target: browserTargetVersion)
+        let botMinimum = Self.effectiveMinimum(PushPolicy.everyBotVersion, target: pushTargetVersion)
         watch = Task { @MainActor [weak self, weak model] in
             defer { if self?.watchToken == token { update.watch(false) } }
             let began = Date()
@@ -843,13 +928,15 @@ import UserNotifications
                 }
                 if !pushUp {
                     let answer = await PushRegistrar.shared.pluginState()
-                    guard answer.state == .ready, mainReplaced || dropped else { continue }
+                    guard answer.state == .ready,
+                          Self.pushVersionSatisfied(liveVersion: PushRegistrar.shared.lastPluginVersion, minimum: pushTargetVersion),
+                          mainReplaced || dropped else { continue }
                     pushUp = true
                 }
                 var health: JSONValue?
                 if browser {
                     guard let found = try? await model?.browser?.plugin(fresh: true), !found.legacy,
-                          BrowserAddOn.restarted(found.health) else { continue }
+                          BrowserAddOn.restarted(found.health, target: browserTarget) else { continue }
                     health = found.health
                 }
                 AppLog.note("push", "setup: add-on up after the restart\(browser ? (push ? " (both)" : " (browser)") : "")")
@@ -858,7 +945,7 @@ import UserNotifications
                 update.work()
                 if push {
                     update.step(.verify, .active, detail: AddOnUpdate.eachBot)
-                    let lacking = await Self.botsWithout(store: model?.settingsHub.capabilitiesStore, bots: model?.bots ?? [], fresh: true)
+                    let lacking = await Self.botsWithout(store: model?.settingsHub.capabilitiesStore, bots: model?.bots ?? [], fresh: true, minimum: botMinimum)
                     guard !Task.isCancelled else { return }
                     // [addon-reminder] Installed: the reminder keeps only the bots still without their own copy.
                     if let account { AddOnReminder.shared.report(account: account, state: .ready, without: lacking.map(\.name)) }
@@ -872,7 +959,7 @@ import UserNotifications
                     // [browser-update] Its /health, just read: this version or newer, installed, and nothing drifted.
                     update.step(.verify, .active, detail: AddOnUpdate.browserCheck)
                     update.installed(browser: BrowserAddOn.version(health))
-                    let on = BrowserAddOn.isOn(health)
+                    let on = BrowserAddOn.isOn(health, target: browserTarget)
                     if let account { AddOnReminder.shared.reportBrowser(account: account, need: on ? nil : BrowserAddOn.need(health)) }
                     if !on {
                         AppLog.note("push", "setup: browser add-on up but not on")
@@ -897,7 +984,7 @@ import UserNotifications
                 AppLog.note("push", "setup: browser add-on not up in time")
                 let title = "Browser Add-on Isn’t Updated Yet"
                 let reason = byHand ? AddOnUpdate.notRestartedReason
-                    : "Hermes’s browser add-on hasn’t come up at \(BrowserAddOn.wantedVersion). Check \(name)’s chat, or try again from Settings."
+                    : "Hermes’s browser add-on hasn’t come up at \(browserTarget). Check \(name)’s chat, or try again from Settings."
                 let shown = update.shownSheet != nil
                 update.end(.failed(title: title, reason: reason))
                 if !shown { FailureAlert.present(title: title, reason: reason, from: MainTabController.current, whole: true) }

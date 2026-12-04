@@ -338,14 +338,35 @@ final class PluginPageModel {
         }
     }
 
+    /// Which HQ add-on this plugin page represents when handled by `PushSetupOffer`, else nil.
+    nonisolated static func requestedAddOn(for pluginName: String) -> AddOnUpdate.AddOns? {
+        switch pluginName {
+        case PushPolicy.pluginName, PushSetupOffer.oldPlugin: .push
+        case PushSetupOffer.browserPlugin, "dispatch-browser": .browser
+        default: nil
+        }
+    }
+
+    /// Version label shown in the plugin page's Update button, never exposing a raw Git commit SHA.
+    nonisolated static func updateButtonVersionLabel(for plugin: PluginInfo) -> String {
+        if let target = plugin.newVersion, !AddOnChanges.isCommitSHA(target) { return target }
+        if AddOnChanges.isHQPlugin(plugin.name),
+           let known = AddOnChanges.defaultTargetVersion(for: plugin.name),
+           !AddOnChanges.versionAtLeast(plugin.version, known) { return known }
+        return "the Latest Version"
+    }
+
     /// [plugin-updates] The same update sheet the app's own add-on gets (AddOnUpdate, run by PluginUpdateFlow), for this
     /// bot's copy of this plugin: its steps, the question when the new version asks for more, and the restart. For the
     /// app's own add-ons (hermes-hq-push, hermes-hq-browser), opens the add-on update sheet directly so it shows their
     /// full changelog and updates properly instead of being filtered out.
     func update() {
         guard let app = (parent.services as? AppModel) ?? M2Wiring.model else { return }
-        if PluginUpdateReminder.ownAddOns.contains(name) {
-            Task { @MainActor in _ = await PushSetupOffer.shared.check(model: app, fromSettings: true, confirm: true, from: presenter) }
+        if let addOn = Self.requestedAddOn(for: name) {
+            Task { @MainActor in
+                _ = await PushSetupOffer.shared.check(model: app, fromSettings: true, confirm: true,
+                                                      requestedAddOn: addOn, from: presenter)
+            }
             return
         }
         PluginUpdateFlow.shared.run(model: app, only: .init(profile: profile, name: name), preferCached: true, from: presenter)
@@ -447,13 +468,7 @@ struct PluginPageView: View {
                             // [plugin-updates] While its update runs a tap brings the sheet back.
                             let isOwnAddOn = PluginUpdateReminder.ownAddOns.contains(plugin.name)
                             let updating = AddOnUpdate.shared.busy && (isOwnAddOn ? !AddOnUpdate.shared.pluginRun : AddOnUpdate.shared.pluginRun)
-                            let versionLabel: String = {
-                                if let target = plugin.newVersion, !AddOnChanges.isCommitSHA(target) { return target }
-                                if AddOnChanges.isHQPlugin(plugin.name),
-                                   let known = AddOnChanges.defaultTargetVersion(for: plugin.name),
-                                   !AddOnChanges.versionAtLeast(plugin.version, known) { return known }
-                                return plugin.newVersion ?? "the Latest Version"
-                            }()
+                            let versionLabel = PluginPageModel.updateButtonVersionLabel(for: plugin)
                             Button(updating ? "Updating…" : "Update to \(versionLabel)") { page.update() }
                                 .disabled(page.busy)
                                 .accessibilityIdentifier("plugin.update")
