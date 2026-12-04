@@ -104,7 +104,15 @@ import Testing
         let future = [AddOnChanges.Change(version: "0.9.95", line: "Adds brand new notification grouping")]
         let merged = AddOnChanges.merge(live: future, plugin: "hermes-hq-push", after: "0.9.89")
         #expect(merged.first == future[0])
-        #expect(merged.map(\.version).prefix(3) == ["0.9.95", "0.9.91", "0.9.90"])
+        #expect(merged.map(\.version).prefix(4) == ["0.9.95", "0.9.94", "0.9.93", "0.9.92"])
+
+        // newerRelease finds releases beyond hardcoded wantedVersion, ignores unrelated monorepo commits when up to date.
+        #expect(AddOnChanges.newerRelease(live: future, plugin: "hermes-hq-push", installed: "0.9.94") == "0.9.95")
+        #expect(AddOnChanges.newerRelease(live: [], plugin: "hermes-hq-push", installed: "0.9.94") == nil)
+        #expect(AddOnChanges.newerRelease(live: [], plugin: "hermes-hq-push", installed: "0.9.88") == "0.9.94")
+        #expect(AddOnChanges.newerRelease(live: [AddOnChanges.Change(version: "3.14.0", line: "New browser fix")],
+                                          plugin: "hermes-hq-browser", installed: "3.13.1") == "3.14.0")
+        #expect(AddOnChanges.newerRelease(live: [], plugin: "hermes-hq-browser", installed: "3.13.1") == nil)
     }
 
     @Test func bestTargetVersionReplacesCommitSHAAndFallsBackCleanly() {

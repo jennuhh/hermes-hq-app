@@ -595,8 +595,10 @@ nonisolated enum BrowserHealth {
 /// said site-a.example, a scheduled job's tab, while Watch Browser showed site-b.example).
 /// 3.9.0 (owner 2026-11-14) adds Browser Use Cloud: Bot Info › Browser's "In the Cloud" section needs it.
 /// 3.10.0 (owner 2026-11-14) adds "Use for All Bots": Settings › Browser Use Cloud's switch needs it.
+/// 3.13.1 (2026-11-27) adds hosted check (3.11.0), ordered drag samples (3.12.0), opt-in on-demand Chrome (3.13.0),
+/// and cleaner manual checkout fallback alongside hermes-hq-push 0.9.89's browser_ask_user alert (3.13.1).
 nonisolated enum BrowserAddOn {
-    static let wantedVersion = "3.10.0"
+    static let wantedVersion = "3.13.1"
 
     /// Why an installed browser add-on needs the update.
     enum Need: String, Codable, Sendable, Equatable {
@@ -620,14 +622,16 @@ nonisolated enum BrowserAddOn {
         String((health["version"]?.string ?? "").trimmingCharacters(in: .whitespaces).prefix(40))
     }
 
-    /// The update is on (the sheet's last step): this version or newer, installed, nothing missing and no drift.
-    static func isOn(_ health: JSONValue) -> Bool {
-        PushPolicy.versionAtLeast(version(health), wantedVersion) && health["installed"]?.bool == true
+    /// The update is on (the sheet's last step): `target` or newer, installed, nothing missing and no drift.
+    static func isOn(_ health: JSONValue, target: String = wantedVersion) -> Bool {
+        PushPolicy.versionAtLeast(version(health), target) && health["installed"]?.bool == true
             && (health["drift"]?.array ?? []).isEmpty
     }
 
-    /// Hermes restarted onto the new add-on: its /health answers at `wantedVersion` or newer.
-    static func restarted(_ health: JSONValue) -> Bool { PushPolicy.versionAtLeast(version(health), wantedVersion) }
+    /// Hermes restarted onto the new add-on: its /health answers at `target` or newer.
+    static func restarted(_ health: JSONValue, target: String = wantedVersion) -> Bool {
+        PushPolicy.versionAtLeast(version(health), target)
+    }
 }
 
 /// A bot's own Chrome as `/bots` lists it (plugin 3.3+).

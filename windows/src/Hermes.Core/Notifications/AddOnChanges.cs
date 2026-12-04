@@ -14,7 +14,7 @@ namespace Hermes.Core.Notifications;
 public static class AddOnChanges
 {
     public const string PushPluginName = "hermes-hq-push";
-    public const string PushWantedVersion = "0.9.74";
+    public const string PushWantedVersion = "0.9.94";
     public const string BrowserPluginName = "hermes-hq-browser";
     public const string ProactivePluginName = ProactivityBeta.PluginName;
     public const string DefaultRepo = "mrcharlesiv/hermes-hq-plugins";
@@ -388,6 +388,9 @@ public static class AddOnChanges
         {
             [PushPluginName] =
             [
+                new("0.9.94", "Moves 1Password Private vault logins to a shared Main vault when you tick the option"),
+                new("0.9.93", "Requires and verifies real product and hotel photos on interactive cards"),
+                new("0.9.92", "Delivers reply alerts for local Bot Chats and lets bots tick your task steps when asked"),
                 new("0.9.91", "Shows context before clarify question cards and replies in chat when asked to explain"),
                 new("0.9.90", "Lets other add-ons send suggestions directly to Tasks › Ideas"),
                 new("0.9.89", "Fixes vault login autofill on Hermes 0.23.4 and alerts when a bot asks for your browser"),

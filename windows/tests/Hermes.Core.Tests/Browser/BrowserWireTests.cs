@@ -299,7 +299,7 @@ public sealed class BrowserWireTests
     public void HealthSetupDriftAddOnVersionsAndPopupsOffer()
     {
         var ready = JsonNode.Parse("""
-            {"installed":true,"protocol":3,"version":"3.10.0","hosted":false,
+            {"installed":true,"protocol":3,"version":"3.13.1","hosted":false,
              "features":{"control":true,"choice":true,"cloud":true,"cloud_all":true,"dialogs":true,"hosted":true}}
             """)!;
         Assert.Equal(BrowserSetup.Ready, BrowserHealth.Setup(ready));
