@@ -895,9 +895,9 @@ internal static class ProactivityBetaPane
         {
             var focusBox = new TextBox
             {
-                Text = status?.FocusNote ?? "",
                 PlaceholderText = "Replies I owe people, anything with a date this week.",
                 AcceptsReturn = true,
+                Text = status?.FocusNote ?? "",
                 TextWrapping = TextWrapping.Wrap,
                 MinHeight = 76,
             };
@@ -912,9 +912,9 @@ internal static class ProactivityBetaPane
 
             var skipBox = new TextBox
             {
-                Text = status?.SkipNote ?? "",
                 PlaceholderText = "Family plans, passing ideas, routine updates.",
                 AcceptsReturn = true,
+                Text = status?.SkipNote ?? "",
                 TextWrapping = TextWrapping.Wrap,
                 MinHeight = 76,
             };
