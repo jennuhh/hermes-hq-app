@@ -36,6 +36,7 @@ struct QuickActionChoice: Identifiable {
         choice(.tasks, "Tasks List", "live checklist with check-off"),
         choice(.goal, "Goal Progress", "ring, pace, and next step"),
         choice(.needsYou, "Needs You", "approvals, waiting tasks, active bots"),
+        choice(.proactivity, "Proactivity", "check-ins, offered tasks & open items"),
         choice(.approvals, "Approvals & Questions", "one-tap Allow / Deny & answers"),
         choice(.activeRuns, "Active Now", "running bots & helpers"),
         choice(.inlineAsk, "Inline Ask", "ask a bot right on Favorites"),
@@ -135,7 +136,7 @@ struct QuickActionChoice: Identifiable {
             tile.wide = true
         }
         if kind == .needsYou || kind == .botCard || kind == .kanban || kind == .usage || kind == .jobCard
-            || kind == .approvals || kind == .activeRuns || kind == .inlineAsk || kind == .livePeek {
+            || kind == .approvals || kind == .activeRuns || kind == .inlineAsk || kind == .livePeek || kind == .proactivity {
             tile.wide = true
         }
         if kind == .groupChat, let room = (MainTabController.current?.services as? GroupServices)?.groupStore?.rows().first {
@@ -317,11 +318,12 @@ final class QuickActionDraft {
     let pagesChoices: [(id: String, title: String)]
     let pinChoices: [(id: String, name: String)]
     @ObservationIgnored let pictures: FavoriteTilePictures?
-    @ObservationIgnored let previewLive = FavoritesLiveModel()
+    @ObservationIgnored let previewLive: FavoritesLiveModel
 
-    init(tile: QuickTile, isNew: Bool, pictures: FavoriteTilePictures? = nil) {
+    init(tile: QuickTile, isNew: Bool, pictures: FavoriteTilePictures? = nil, liveModel: FavoritesLiveModel? = nil) {
         var tile = tile
         self.pictures = pictures
+        self.previewLive = liveModel ?? FavoritesLiveModel()
         if tile.known == .dashboardTile, tile.name == tile.pinName,
            let now = pictures?.source.pin(tile.pin).map({ pictures?.source.pins.name($0) ?? $0.name }) {
             tile.name = now
@@ -647,14 +649,14 @@ final class QuickActionDraft {
 }
 
 enum QuickActionSetup {
-    static func page(tile: QuickTile, isNew: Bool, pictures: FavoriteTilePictures? = nil,
+    static func page(tile: QuickTile, isNew: Bool, pictures: FavoriteTilePictures? = nil, liveModel: FavoritesLiveModel? = nil,
                      onSave: @escaping (QuickTile) -> Void) -> UIViewController {
-        QuickActionSetupHost(draft: QuickActionDraft(tile: tile, isNew: isNew, pictures: pictures), onSave: onSave)
+        QuickActionSetupHost(draft: QuickActionDraft(tile: tile, isNew: isNew, pictures: pictures, liveModel: liveModel), onSave: onSave)
     }
 
-    static func sheet(editing tile: QuickTile, pictures: FavoriteTilePictures? = nil,
+    static func sheet(editing tile: QuickTile, pictures: FavoriteTilePictures? = nil, liveModel: FavoritesLiveModel? = nil,
                       onSave: @escaping (QuickTile) -> Void) -> UINavigationController {
-        let host = QuickActionSetupHost(draft: QuickActionDraft(tile: tile, isNew: false, pictures: pictures), onSave: onSave)
+        let host = QuickActionSetupHost(draft: QuickActionDraft(tile: tile, isNew: false, pictures: pictures, liveModel: liveModel), onSave: onSave)
         let navigation = ChatSheet.wrap(host, title: "Edit Action", detents: [.large()])
         host.installCancel()
         SheetEditGuard.install(on: navigation)
@@ -793,6 +795,21 @@ struct QuickActionSetupView: View {
                 case .activeRuns: FavoriteActiveRunsCard(tile: draft.tile, model: draft.previewLive, size: size, onOpenBot: { _ in })
                 case .inlineAsk: FavoriteInlineAskCard(tile: draft.tile, model: draft.previewLive, size: size, dimmed: false, onOpenChat: { _ in })
                 case .livePeek: FavoriteLivePeekCard(tile: draft.tile, model: draft.previewLive, size: size, onOpenBrowser: { _ in }, onOpenScreen: { _ in })
+                case .proactivity:
+                    FavoriteProactivityCard(
+                        tile: draft.tile,
+                        model: draft.previewLive,
+                        size: size,
+                        dimmed: false,
+                        onOpenProactivity: { _ in },
+                        onOpenSettings: { _ in },
+                        onStartTask: { _, _ in },
+                        onCheckIn: { _ in },
+                        onTurnOn: { _ in }
+                    )
+                    .task(id: draft.bot) {
+                        draft.previewLive.ensureProactivityLoaded(for: draft.tile.bot)
+                    }
                 default: EmptyView()
                 }
             }
@@ -847,10 +864,11 @@ struct QuickActionSetupView: View {
     }
 
     @ViewBuilder private func details(_ kind: QuickTileKind) -> some View {
-        if kind.needsBot || kind == .addTask || kind == .filesFolder || kind == .livePeek {
+        if kind.needsBot || kind == .addTask || kind == .filesFolder || kind == .livePeek || kind == .proactivity {
             Section {
                 Picker("Bot", selection: $draft.bot) {
                     if kind == .livePeek { Text("Any Active Bot").tag("") }
+                    else if kind == .proactivity { Text("Default Bot").tag("") }
                     else if kind == .addTask || kind == .filesFolder { Text("None").tag("") }
                     ForEach(draft.bots, id: \.id) { bot in Text(bot.name).tag(bot.id) }
                 }

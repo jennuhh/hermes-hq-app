@@ -4,7 +4,9 @@
 
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
+import UIKit
 @testable import HermesHQNative
 
 @Suite struct FavoritesExpandedModelTests {
@@ -211,6 +213,350 @@ import Testing
         #expect(QuickTileRoute.make(activeRuns, world: world) == .activeRuns)
         #expect(QuickTileRoute.make(inlineAsk, world: world) == .inlineAsk(profile: "otto"))
         #expect(QuickTileRoute.make(peek, world: world) == .livePeek(profile: "otto"))
+    }
+
+    @Test @MainActor func proactivityLiveCardRoundTripRoutesLayoutAndPriority() throws {
+        let box = IntentsDefaults()
+        var list = QuickTileList()
+
+        let defaultPro = QuickTile(id: "t-pro-default", kind: .proactivity, size: .wide)
+        var scopedPro = QuickTile(id: "t-pro-otto", kind: .proactivity, name: "Otto Proactivity", size: .large)
+        scopedPro.bot = "otto"
+        scopedPro.botName = "Otto"
+
+        list.add(defaultPro)
+        list.add(scopedPro)
+
+        #expect(QuickTileStore.save(list, box.defaults))
+        let back = QuickTileStore.load(box.defaults)
+        #expect(back.tiles == list.tiles)
+        #expect(QuickTileKind.proactivity.isLiveCard && QuickTileKind.proactivity.isWidget)
+        #expect(!QuickTileKind.proactivity.needsBot)
+        #expect(!QuickTileKind.proactivity.supportsMini && !QuickTileKind.proactivity.supportsShort)
+        #expect(defaultPro.name == "Proactivity")
+        #expect(defaultPro.symbol == ProactivityBeta.symbol)
+        #expect(defaultPro.subtitle(botName: nil) == "check-ins")
+        #expect(scopedPro.subtitle(botName: "Otto") == "Otto")
+
+        let world = QuickTileWorld(bots: ["otto": "Otto"], currentGatewayId: "gw-1")
+        #expect(QuickTileRoute.make(defaultPro, world: world) == .proactivity(profile: nil))
+        #expect(QuickTileRoute.make(scopedPro, world: world) == .proactivity(profile: "otto"))
+        #expect(!QuickTileRules.isOtherGateway(defaultPro, world: world))
+        #expect(!QuickTileRules.isOtherGateway(scopedPro, world: world))
+
+        var missingBotPro = QuickTile(id: "t-pro-ivy", kind: .proactivity, size: .wide)
+        missingBotPro.bot = "ivy"
+        missingBotPro.botName = "Ivy"
+        #expect(QuickTileRules.missing(missingBotPro, world: world) == "Ivy isn’t on this gateway.")
+        #expect(QuickTileRules.isOtherGateway(missingBotPro, world: world))
+
+        // Uses list Wide height (224pt) and clean per-size row limits.
+        #expect(QuickTileLayout.usesListWideHeight(defaultPro))
+        #expect(!QuickTileLayout.usesCompactWideHeight(defaultPro))
+        #expect(FavoriteProactivityCard.visibleLimit(for: 6, size: .small) == 1)
+        #expect(FavoriteProactivityCard.visibleLimit(for: 6, size: .wide) == 3)
+        #expect(FavoriteProactivityCard.visibleLimit(for: 6, size: .large) == 5)
+        #expect(FavoriteProactivityCard.visibleLimit(for: 6, size: .tallCard) == 5)
+
+        // Prioritizes offered tasks -> waiting finds -> open loops.
+        let status = try ProactivityBeta.Status.parse(Data(#"{"enabled": true}"#.utf8))
+        let overview = ProactivityBeta.Overview(
+            status: status,
+            pendingTasks: [.init(id: "pt-1234567890", title: "Task 1", pitch: "Pitch", actionPrompt: "Do it", icon: "draft", category: "draft")],
+            waitingFinds: [.init(id: "f1", title: "Find 1", summary: "Sum", why: nil, category: "followup", tier: 2, deliveredTo: "page", saidAt: nil, hasDraft: false, createdAt: nil)],
+            openLoops: [.init(id: "l1", kind: "commitment", title: "Loop 1", detail: nil, owner: "user", counterparty: nil, priority: 1, dueAt: nil, updatedAt: nil)],
+            latestCheckIn: nil
+        )
+        let ordered = FavoriteProactivityCard.entries(from: overview)
+        #expect(ordered.map(\.id) == ["task:pt-1234567890", "find:f1", "loop:l1"])
+    }
+
+    @Test @MainActor func proactivityLiveCardRendersAllSizesAndStates() throws {
+        let model = FavoritesLiveModel()
+        model.debugOnlineOverride = true
+
+        let recentISO = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-600))
+        let activeJSON = """
+        {
+          "status": {
+            "version": "0.6.0-beta.7",
+            "beta": true,
+            "enabled": true,
+            "autonomy_mode": "prep",
+            "quiet_hours_active": false,
+            "timezone": "UTC",
+            "budgets": {"messages_used_24h": 1, "messages_limit_24h": 3},
+            "counts": {"pending_offers": 1, "waiting_offers": 1, "pending_tasks": 2, "open_loops": 2},
+            "last_check": {"at": "\(recentISO)"},
+            "inbox": {"goes_to": "chat", "to_chat": true},
+            "brief_job": "on",
+            "next_checkin": {"at": "2026-12-04T08:00:00+00:00", "slot": "morning"},
+            "settings": {"enabled": true, "morning_checkin": true, "checkin_time": "08:00", "quiet_start": "22:00", "quiet_end": "08:00"}
+          },
+          "deck_tasks": [
+            {
+              "card_id": "pt-1a2b3c4d5e",
+              "title": "Draft agenda for design review",
+              "pitch": "Summarize open decisions from yesterday's thread.",
+              "action_prompt": "Draft the agenda.",
+              "icon": "draft",
+              "category": "prepared_draft",
+              "source": "Calendar · Thu 10:00",
+              "status": "pending"
+            },
+            {
+              "card_id": "pt-2b3c4d5e6f",
+              "title": "Compare vendor shipping quotes",
+              "pitch": "Three replies arrived since Monday.",
+              "action_prompt": "Build a quick comparison table.",
+              "icon": "compare",
+              "category": "research",
+              "source": "Mail · 3 replies",
+              "status": "pending"
+            }
+          ],
+          "pending_offers": [
+            {
+              "id": "off-1",
+              "title": "Contract renewal due Friday",
+              "summary": "Review updated terms before auto-renewal.",
+              "why": "Deadline in 2 days",
+              "category": "deadline",
+              "tier": 2,
+              "delivered_to": "page"
+            }
+          ],
+          "loops": [
+            {
+              "id": "loop-1",
+              "kind": "commitment",
+              "title": "Send revised specs to team",
+              "owner": "user",
+              "status": "open",
+              "priority": 1,
+              "due_at": "2026-12-01T17:00:00Z"
+            },
+            {
+              "id": "loop-2",
+              "kind": "waiting_on",
+              "title": "Hardware estimate",
+              "counterparty": "Acme Co",
+              "owner": "user",
+              "status": "open",
+              "priority": 2
+            }
+          ]
+        }
+        """
+        let activeOverview = try ProactivityBeta.Overview.parse(Data(activeJSON.utf8))
+
+        let caughtUpJSON = """
+        {
+          "status": {
+            "version": "0.6.0-beta.7",
+            "enabled": true,
+            "autonomy_mode": "prep",
+            "quiet_hours_active": false,
+            "timezone": "UTC",
+            "budgets": {"messages_used_24h": 1, "messages_limit_24h": 3},
+            "counts": {"waiting_offers": 0, "pending_tasks": 0, "open_loops": 0},
+            "last_check": {"at": "\(recentISO)"},
+            "inbox": {"goes_to": "chat", "to_chat": true},
+            "brief_job": "on",
+            "next_checkin": {"at": "2026-12-04T08:00:00+00:00", "slot": "morning"},
+            "settings": {"enabled": true, "morning_checkin": true, "checkin_time": "08:00"}
+          },
+          "deck_tasks": [], "pending_offers": [], "loops": []
+        }
+        """
+        let caughtUpOverview = try ProactivityBeta.Overview.parse(Data(caughtUpJSON.utf8))
+
+        let quietJSON = """
+        {
+          "status": {
+            "version": "0.6.0-beta.7",
+            "enabled": true,
+            "autonomy_mode": "prep",
+            "quiet_hours_active": true,
+            "timezone": "UTC",
+            "budgets": {"messages_used_24h": 2, "messages_limit_24h": 3},
+            "counts": {"waiting_offers": 0, "pending_tasks": 0, "open_loops": 1},
+            "inbox": {"goes_to": "chat", "to_chat": true},
+            "brief_job": "on",
+            "next_checkin": {"at": "2026-12-04T08:00:00+00:00", "slot": "morning"},
+            "settings": {"enabled": true, "morning_checkin": true, "checkin_time": "08:00", "quiet_start": "22:00", "quiet_end": "08:00"}
+          },
+          "deck_tasks": [], "pending_offers": [],
+          "loops": [{"id": "loop-q", "kind": "followup", "title": "Confirm flight itinerary", "owner": "user", "status": "open", "priority": 2}]
+        }
+        """
+        let quietOverview = try ProactivityBeta.Overview.parse(Data(quietJSON.utf8))
+
+        let offOverview = try ProactivityBeta.Overview.parse(Data(#"{"status": {"enabled": false, "version": "0.6.0-beta.7"}}"#.utf8))
+
+        model.setProactivityPhaseForPreview(.ready(activeOverview), for: "default")
+        model.setProactivityPhaseForPreview(.ready(activeOverview), for: "otto")
+        model.setProactivityPhaseForPreview(.ready(caughtUpOverview), for: "ivy")
+        model.setProactivityPhaseForPreview(.ready(quietOverview), for: "wren")
+        model.setProactivityPhaseForPreview(.ready(offOverview), for: "herald")
+        model.setProactivityPhaseForPreview(.notInstalled, for: "juno")
+
+        func makeTile(_ id: String, name: String, bot: String?, size: QuickTileSize) -> QuickTile {
+            var t = QuickTile(id: id, kind: .proactivity, name: name, size: size)
+            t.bot = bot
+            t.botName = bot.map { $0.capitalized }
+            return t
+        }
+
+        func cardView(_ tile: QuickTile) -> some View {
+            FavoriteProactivityCard(
+                tile: tile, model: model, size: tile.effectiveSize, dimmed: false,
+                onOpenProactivity: { _ in }, onOpenSettings: { _ in }, onStartTask: { _, _ in },
+                onCheckIn: { _ in }, onTurnOn: { _ in }
+            )
+            .background(RoundedRectangle(cornerRadius: QuickTileCell.radius, style: .continuous).fill(Color(uiColor: HQPalette.card)))
+            .clipShape(RoundedRectangle(cornerRadius: QuickTileCell.radius, style: .continuous))
+        }
+
+        func render<V: View>(_ content: V, size: CGSize, style: UIUserInterfaceStyle) -> UIImage {
+            let host = UIHostingController(rootView: HQScaledRoot(content))
+            host.overrideUserInterfaceStyle = style
+            host.view.frame = CGRect(origin: .zero, size: size)
+            host.view.backgroundColor = HQPalette.paneGroupedPage
+            let win = UIWindow(frame: CGRect(origin: .zero, size: size))
+            win.overrideUserInterfaceStyle = style
+            win.rootViewController = host
+            win.makeKeyAndVisible()
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 3
+            return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+            }
+        }
+
+        let wideTile = makeTile("p-wide", name: "Proactivity", bot: "otto", size: .wide)
+        let smallActiveTile = makeTile("p-small-a", name: "Proactivity", bot: "otto", size: .small)
+        let smallClearTile = makeTile("p-small-c", name: "Proactivity", bot: "ivy", size: .small)
+        let largeTile = makeTile("p-large", name: "Proactivity", bot: "otto", size: .large)
+
+        let metrics = QuickTileLayout.Metrics(
+            width: 361, gap: 12, stacked: false, scale: 1,
+            actionTallHeight: 120, actionShortHeight: 60, miniHeight: 74, sectionHeight: 34, dashboardNameHeight: 20
+        )
+        let showcaseTiles = [wideTile, smallActiveTile, smallClearTile, largeTile]
+        let layout = QuickTileLayout.compute(showcaseTiles, metrics: metrics)
+
+        let showcaseView = ZStack(alignment: .topLeading) {
+            Color(uiColor: HQPalette.paneGroupedPage)
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Favorites")
+                    .font(Font.hq(.title2).weight(.bold))
+                    .foregroundStyle(Color.hqLabel)
+                    .padding(.top, 16)
+                ZStack(alignment: .topLeading) {
+                    ForEach(layout.placements, id: \.index) { p in
+                        cardView(showcaseTiles[p.index])
+                            .frame(width: p.frame.width, height: p.frame.height)
+                            .offset(x: p.frame.minX, y: p.frame.minY)
+                    }
+                }
+                .frame(width: 361, height: layout.totalHeight, alignment: .topLeading)
+            }
+            .padding(.horizontal, 16)
+        }
+        let showcaseSize = CGSize(width: 393, height: layout.totalHeight + 86)
+
+        let lightImg = render(showcaseView, size: showcaseSize, style: .light)
+        let darkImg = render(showcaseView, size: showcaseSize, style: .dark)
+        #expect(lightImg.size.width == 393 && darkImg.size.width == 393)
+
+        // Also render secondary states (All Caught Up, Quiet Hours, Off, Not Installed) + Gallery card.
+        let stateTiles = [
+            makeTile("s-clear", name: "Proactivity", bot: "ivy", size: .wide),
+            makeTile("s-quiet", name: "Proactivity", bot: "wren", size: .wide),
+            makeTile("s-off", name: "Proactivity", bot: "herald", size: .wide),
+            makeTile("s-missing", name: "Proactivity", bot: "juno", size: .wide),
+        ]
+        let stateLayout = QuickTileLayout.compute(stateTiles, metrics: metrics)
+        let statesView = ZStack(alignment: .topLeading) {
+            Color(uiColor: HQPalette.paneGroupedPage)
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Proactivity States")
+                    .font(Font.hq(.title2).weight(.bold))
+                    .foregroundStyle(Color.hqLabel)
+                    .padding(.top, 16)
+                ZStack(alignment: .topLeading) {
+                    ForEach(stateLayout.placements, id: \.index) { p in
+                        cardView(stateTiles[p.index])
+                            .frame(width: p.frame.width, height: p.frame.height)
+                            .offset(x: p.frame.minX, y: p.frame.minY)
+                    }
+                }
+                .frame(width: 361, height: stateLayout.totalHeight, alignment: .topLeading)
+            }
+            .padding(.horizontal, 16)
+        }
+        let statesSize = CGSize(width: 393, height: stateLayout.totalHeight + 86)
+        let statesDark = render(statesView, size: statesSize, style: .dark)
+        #expect(statesDark.size.width == 393)
+
+        if let outDir = ProcessInfo.processInfo.environment["HQN_RENDER_PROACTIVITY_SHOTS"], !outDir.isEmpty {
+            let dir = URL(fileURLWithPath: outDir)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try lightImg.pngData()?.write(to: dir.appendingPathComponent("proactivity-showcase-light.png"))
+            try darkImg.pngData()?.write(to: dir.appendingPathComponent("proactivity-showcase-dark.png"))
+            try statesDark.pngData()?.write(to: dir.appendingPathComponent("proactivity-states-dark.png"))
+
+            // Render actual Add to Favorites gallery sheet too!
+            let galleryNav = FavoriteGallerySheet.make(
+                liveModel: model,
+                pageId: FavoritePage.mainId,
+                choices: { [] },
+                tiles: [],
+                source: nil,
+                onAddTile: { _ in },
+                onApplyPreset: { _, _ in },
+                onCreateCustomTile: {}
+            )
+            let gSize = CGSize(width: 393, height: 740)
+            galleryNav.overrideUserInterfaceStyle = .dark
+            galleryNav.view.frame = CGRect(origin: .zero, size: gSize)
+            let gWin = UIWindow(frame: CGRect(origin: .zero, size: gSize))
+            gWin.overrideUserInterfaceStyle = .dark
+            gWin.rootViewController = galleryNav
+            gWin.makeKeyAndVisible()
+            galleryNav.view.setNeedsLayout()
+            galleryNav.view.layoutIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            let fmt = UIGraphicsImageRendererFormat()
+            fmt.scale = 3
+            let gImg = UIGraphicsImageRenderer(size: gSize, format: fmt).image { _ in
+                galleryNav.view.drawHierarchy(in: galleryNav.view.bounds, afterScreenUpdates: true)
+            }
+            try gImg.pngData()?.write(to: dir.appendingPathComponent("proactivity-gallery-dark.png"))
+
+            // Render Set Up sheet for Proactivity too!
+            let draft = QuickActionDraft(tile: wideTile, isNew: true, liveModel: model)
+            let setupHost = QuickActionSetupHost(draft: draft) { _ in }
+            let setupNav = ChatSheet.wrap(setupHost, title: "Set Up", detents: [.large()])
+            let sSize = CGSize(width: 393, height: 680)
+            setupNav.overrideUserInterfaceStyle = .dark
+            setupNav.view.frame = CGRect(origin: .zero, size: sSize)
+            let sWin = UIWindow(frame: CGRect(origin: .zero, size: sSize))
+            sWin.overrideUserInterfaceStyle = .dark
+            sWin.rootViewController = setupNav
+            sWin.makeKeyAndVisible()
+            setupNav.view.setNeedsLayout()
+            setupNav.view.layoutIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            let sImg = UIGraphicsImageRenderer(size: sSize, format: fmt).image { _ in
+                setupNav.view.drawHierarchy(in: setupNav.view.bounds, afterScreenUpdates: true)
+            }
+            try sImg.pngData()?.write(to: dir.appendingPathComponent("proactivity-setup-dark.png"))
+        }
     }
 }
 

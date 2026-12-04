@@ -154,7 +154,7 @@ import UIKit
         case .routine(let steps, let name):
             Task { await runRoutine(steps, tileId: tile.id, name: name, from: page, root: root, live: live, say: say) }
         default:
-            Task { await go(route, tile: tile, from: page, root: root, say: say) }
+            Task { await go(route, tile: tile, from: page, root: root, live: live, say: say) }
         }
     }
 
@@ -277,7 +277,7 @@ import UIKit
 
     /// A foreground route: the page's sheet goes first (the route's own clearing then has nothing to ask about).
     private static func go(_ route: QuickTileRoute, tile: QuickTile, from page: QuickActionsViewController,
-                           root: MainTabController?, say: @escaping (Said) -> Void) async {
+                           root: MainTabController?, live: FavoritesLiveModel? = nil, say: @escaping (Said) -> Void) async {
         // A page tile pushed on the page's own stack (the page is a tab or a More page): it opens there.
         if case .page(let id) = route, !page.inSheet {
             guard let row = row(id, root: root), let next = row.make() else { return say(.failed(missingPage(tile))) }
@@ -291,6 +291,15 @@ import UIKit
             await settled(navigation)
             tiles.loadViewIfNeeded()
             if !tiles.openTile(pinId: id) { say(.failed(missingTile(tile))) }
+            return
+        }
+        if case .proactivity(let profile) = route {
+            let resolved = FavoritesLiveModel.resolveProactivityProfile(requested: profile, bots: root?.services.bots ?? [])
+            if live?.proactivityPhase(for: resolved) == .notInstalled {
+                await openProactivitySettingsAsync(profile: resolved, from: page, root: root)
+            } else {
+                await openProactivityAsync(profile: resolved, from: page, root: root, live: live)
+            }
             return
         }
         if case .link(let url) = route {
@@ -402,9 +411,104 @@ import UIKit
                 MoreWorkspaceRoot.setChosen(path, account: accountId, profile: targetProfile)
             }
             if !openPage("files", root: root) { notice("Files isn’t available on this gateway.", root: root) }
-        case .link, .runJob, .sendInBackground, .quickAsk, .routine, .toggleSection, .unavailable:
+        case .proactivity, .link, .runJob, .sendInBackground, .quickAsk, .routine, .toggleSection, .unavailable:
             break
         }
+    }
+
+    /// Opens the Proactivity plugin page for `profile` (falling back to Settings › Proactivity when not installed).
+    static func openProactivity(profile: String, from page: QuickActionsViewController, live: FavoritesLiveModel? = nil) {
+        Task {
+            await openProactivityAsync(profile: profile, from: page, root: MainTabController.current, live: live)
+        }
+    }
+
+    /// Opens Settings › Proactivity (Beta) pre-selected to `profile`.
+    static func openProactivitySettings(profile: String, from page: QuickActionsViewController) {
+        Task {
+            await openProactivitySettingsAsync(profile: profile, from: page, root: MainTabController.current)
+        }
+    }
+
+    /// Starts a pending proactive task card directly from the Proactivity live card in that bot's chat.
+    static func startProactiveTask(_ task: ProactiveDeckCards.Task, profile: String,
+                                   from page: QuickActionsViewController, live: FavoritesLiveModel?) {
+        live?.markProactiveTaskStartedLocally(task.id, profile: profile)
+        let payload = ProactiveDeckCards.startMessage(task)
+        Task {
+            if page.inSheet { await close(page) }
+            await NewChatRouter.send(payload, display: task.title, queueBehindRunning: true, inBotChatOf: profile)
+        }
+    }
+
+    private static func proactivityWebController(profile: String, live: FavoritesLiveModel?) -> UIViewController? {
+        if let listed = PluginPagesMore.open(ProactivityBeta.pluginName, profile: profile) {
+            return listed
+        }
+        guard let live, case .ready = live.proactivityPhase(for: profile), let context = MorePages.context else { return nil }
+        let controller = PluginWebPageController(
+            page: ProactivityBeta.fallbackPage,
+            profile: profile,
+            botName: context.botName(profile),
+            client: context.client,
+            services: context.services as? AppModel
+        )
+        controller.navigationItem.largeTitleDisplayMode = .never
+        return controller
+    }
+
+    private static func openProactivityAsync(profile: String, from page: QuickActionsViewController,
+                                             root: MainTabController?, live: FavoritesLiveModel?) async {
+        if let controller = proactivityWebController(profile: profile, live: live) {
+            if !page.inSheet, let nav = page.navigationController {
+                nav.pushViewController(controller, animated: true)
+                return
+            }
+            if page.inSheet { await close(page) }
+            guard let root = root ?? MainTabController.current else { return }
+            if let more = root.pages?.more, let stack = more.navigationController, root.slotIndex(for: stack) != nil {
+                root.show(stack)
+                stack.popToRootViewController(animated: false)
+                stack.pushViewController(controller, animated: true)
+                return
+            }
+            if let nav = root.selectedViewController as? UINavigationController {
+                nav.pushViewController(controller, animated: true)
+                return
+            }
+            let nav = ChatSheet.wrap(controller, title: ProactivityBeta.pageLabel, detents: [.large()])
+            (FailureAlert.topmost(root) ?? root).present(nav, animated: true)
+            return
+        }
+        await openProactivitySettingsAsync(profile: profile, from: page, root: root)
+    }
+
+    private static func openProactivitySettingsAsync(profile: String, from page: QuickActionsViewController,
+                                                     root: MainTabController?) async {
+        if page.inSheet { await close(page) }
+        #if targetEnvironment(macCatalyst)
+        if MacSettingsWindow.open(section: .proactivity, rootOverride: { router in
+            ProactivityBetaPage.make(router: router, profile: profile)
+        }) { return }
+        #endif
+        guard let root = root ?? MainTabController.current else { return }
+        if !page.inSheet, let nav = page.navigationController {
+            let router = SettingsRouter(services: root.services, navigation: nav)
+            router.push(ProactivityBetaPage.make(router: router, profile: profile))
+            return
+        }
+        if let more = root.pages?.more, let stack = more.navigationController, root.slotIndex(for: stack) != nil {
+            root.show(stack)
+            stack.popToRootViewController(animated: false)
+            let router = SettingsRouter(services: root.services, navigation: stack)
+            router.push(ProactivityBetaPage.make(router: router, profile: profile))
+            return
+        }
+        let router = SettingsRouter(services: root.services, navigation: nil)
+        let settingsPage = ProactivityBetaPage.make(router: router, profile: profile)
+        let nav = ChatSheet.wrap(settingsPage, title: ProactivityBetaPage.title, detents: [.large()])
+        router.navigation = nav
+        (FailureAlert.topmost(root) ?? root).present(nav, animated: true)
     }
 
     /// Opens a bot's Watch Browser directly from a Live Peek card.

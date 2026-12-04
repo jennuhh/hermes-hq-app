@@ -1650,3 +1650,567 @@ struct FavoriteLivePeekCard: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
+
+// MARK: - 15. Live Proactivity Card
+
+struct FavoriteProactivityCard: View {
+    var tile: QuickTile
+    var model: FavoritesLiveModel
+    var size: QuickTileSize
+    var dimmed: Bool
+    var editing: Bool = false
+    var maxRowsOverride: Int? = nil
+    var onOpenProactivity: (String) -> Void
+    var onOpenSettings: (String) -> Void
+    var onStartTask: (String, ProactiveDeckCards.Task) -> Void
+    var onCheckIn: (String) -> Void
+    var onTurnOn: (String) -> Void
+
+    enum Entry: Identifiable {
+        case task(ProactiveDeckCards.Task)
+        case find(ProactivityBeta.Find)
+        case loop(ProactivityBeta.OpenLoop)
+
+        var id: String {
+            switch self {
+            case .task(let t): "task:\(t.id)"
+            case .find(let f): "find:\(f.id)"
+            case .loop(let l): "loop:\(l.id)"
+            }
+        }
+    }
+
+    static func visibleLimit(for total: Int, size: QuickTileSize) -> Int {
+        guard total > 0 else { return 0 }
+        switch size {
+        case .mini, .small: return 1
+        case .wide, .banner: return min(total, 3)
+        case .tallCard, .large, .extraLarge: return min(total, 5)
+        }
+    }
+
+    static func entries(from overview: ProactivityBeta.Overview) -> [Entry] {
+        var out: [Entry] = []
+        out.append(contentsOf: overview.pendingTasks.map(Entry.task))
+        out.append(contentsOf: overview.waitingFinds.map(Entry.find))
+        out.append(contentsOf: overview.openLoops.map(Entry.loop))
+        return out
+    }
+
+    private var isNarrow: Bool { size == .small || size == .tallCard }
+
+    var body: some View {
+        let _ = Theme.touch()
+        let profile = model.resolvedProactivityProfile(for: tile.bot)
+        let botName = model.botName(profile)
+        let phase = model.proactivityPhase(for: profile)
+        let busy = model.proactivityBusyProfiles.contains(profile)
+        let title = tile.name.isEmpty ? "Proactivity" : tile.name
+        let showBotDetail = !isNarrow && ((tile.bot?.isEmpty == false) || model.bots.filter { !$0.hidden }.count > 1)
+        let detail = showBotDetail ? botName : nil
+
+        VStack(alignment: .leading, spacing: 6) {
+            header(title: title, detail: detail, phase: phase, busy: busy)
+
+            switch phase {
+            case .loading:
+                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Checking Proactivity…")
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+
+            case .notInstalled:
+                Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Not installed")
+                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel)
+                    Text("Install Proactivity in Settings for morning check-ins and open items.")
+                        .font(Font.hq(.caption))
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                if size != .small && !dimmed {
+                    Button { onOpenSettings(profile) } label: {
+                        Label("Set Up Proactivity", systemImage: ProactivityBeta.symbol)
+                            .font(Font.hq(.caption).weight(.semibold))
+                            .foregroundStyle(Color.hqTintText)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.hqFill3))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+            case .failed(let message):
+                Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(model.isGatewayOnline ? "Couldn’t load" : "Offline")
+                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel)
+                    Text(model.isGatewayOnline ? message : "Connect to check Proactivity status.")
+                        .font(Font.hq(.caption))
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
+
+            case .ready(let overview):
+                if !overview.status.enabled {
+                    offBody(profile: profile, botName: botName, busy: busy)
+                } else if size == .small {
+                    smallReadyBody(overview: overview, busy: busy)
+                } else {
+                    expandedReadyBody(overview: overview, profile: profile, busy: busy)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .opacity(dimmed ? 0.4 : 1)
+        .allowsHitTesting(!editing)
+    }
+
+    @ViewBuilder
+    private func header(title: String, detail: String?, phase: FavoritesLiveModel.ProactivityPhase, busy: Bool) -> some View {
+        let tint: Color = {
+            guard case .ready(let overview) = phase, overview.status.enabled else { return Color.hqLabel2 }
+            if overview.status.checkingInNow || busy { return Color.hqTint }
+            if overview.status.quietHoursActive { return Color.hqLabel2 }
+            return Color.hqOrange
+        }()
+
+        LiveCardHeader(symbol: ProactivityBeta.symbol, tint: tint, title: title, detail: detail) {
+            if case .ready(let overview) = phase {
+                let status = overview.status
+                let waiting = max(status.waiting, overview.pendingTasks.count + overview.waitingFinds.count)
+                HStack(spacing: 6) {
+                    if !model.isGatewayOnline {
+                        Text("Cached")
+                            .font(Font.hq(.caption2).weight(.medium))
+                            .foregroundStyle(Color.hqLabel2)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.hqFill3))
+                    }
+                    if status.checkingInNow || busy {
+                        ProgressView().controlSize(.mini)
+                    } else if !status.enabled {
+                        Text("Off")
+                            .font(Font.hq(.caption2).weight(.semibold))
+                            .foregroundStyle(Color.hqLabel2)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.hqFill3))
+                    } else if waiting > 0 && size != .small {
+                        Text("\(waiting)")
+                            .font(Font.hq(.caption).weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.hqOrange)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.hqOrange.opacity(0.14)))
+                    } else if status.openLoops > 0 && size != .small {
+                        Text(isNarrow ? "\(status.openLoops)" : "\(status.openLoops) open")
+                            .font(Font.hq(.caption2).weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.hqLabel2)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.hqFill3))
+                    } else if status.quietHoursActive {
+                        Image(systemName: "moon.fill")
+                            .font(Font.hq(.caption2))
+                            .foregroundStyle(Color.hqLabel2)
+                            .accessibilityLabel("Quiet hours")
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func offBody(profile: String, botName: String, busy: Bool) -> some View {
+        Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Proactivity is off")
+                .font(Font.hq(.subheadline).weight(.semibold))
+                .foregroundStyle(Color.hqLabel)
+            Text("Nothing is read, noted, or sent for \(botName).")
+                .font(Font.hq(.caption))
+                .foregroundStyle(Color.hqLabel2)
+                .lineLimit(2)
+        }
+        Spacer(minLength: 0)
+        if size != .small && !dimmed {
+            Button { onTurnOn(profile) } label: {
+                Label(busy ? "Turning On…" : "Turn On", systemImage: ProactivityBeta.symbol)
+                    .font(Font.hq(.caption).weight(.semibold))
+                    .foregroundStyle(Color.hqOnTint)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.hqTint))
+            }
+            .buttonStyle(.plain)
+            .disabled(busy)
+        }
+    }
+
+    @ViewBuilder
+    private func smallReadyBody(overview: ProactivityBeta.Overview, busy: Bool) -> some View {
+        let status = overview.status
+        let waiting = max(status.waiting, overview.pendingTasks.count + overview.waitingFinds.count)
+        let items = Self.entries(from: overview)
+        let line = statusLine(status, busy: busy)
+
+        if waiting > 0 {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text("\(waiting)")
+                    .font(Font.hq(.title2).weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.hqOrange)
+                Text("waiting")
+                    .font(Font.hq(.caption))
+                    .foregroundStyle(Color.hqOrange)
+            }
+        } else if status.openLoops > 0 {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text("\(status.openLoops)")
+                    .font(Font.hq(.title2).weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.hqLabel)
+                Text("open")
+                    .font(Font.hq(.caption))
+                    .foregroundStyle(Color.hqLabel2)
+            }
+        } else {
+            HStack(spacing: 6) {
+                Image(systemName: status.checkingInNow || busy ? ProactivityBeta.symbol : "checkmark.circle.fill")
+                    .font(Font.hq(.subheadline))
+                    .foregroundStyle(status.checkingInNow || busy ? Color.hqTint : Color.hqGreen)
+                    .accessibilityHidden(true)
+                Text(status.checkingInNow || busy ? "Checking in…" : "All caught up")
+                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                    .lineLimit(1)
+            }
+        }
+
+        if let first = items.first {
+            Text(entryTitle(first))
+                .font(Font.hq(.caption).weight(.medium))
+                .foregroundStyle(Color.hqLabel)
+                .lineLimit(2)
+        }
+
+        Spacer(minLength: 0)
+
+        Text(line.text)
+            .font(Font.hq(.caption2))
+            .foregroundStyle(line.color)
+            .lineLimit(2)
+    }
+
+    @ViewBuilder
+    private func expandedReadyBody(overview: ProactivityBeta.Overview, profile: String, busy: Bool) -> some View {
+        let status = overview.status
+        let items = Self.entries(from: overview)
+        let baseLimit = Self.visibleLimit(for: items.count, size: size)
+        let limit = maxRowsOverride.map { min(baseLimit, $0) } ?? baseLimit
+        let line = statusLine(status, busy: busy)
+        let checking = status.checkingInNow || busy
+        let zone = ProactivityBeta.gatewayZone(status)
+        let showsStatStrip = size.rowSpan > 1 && !isNarrow
+
+        Text(line.text)
+            .font(Font.hq(.caption))
+            .foregroundStyle(line.color)
+            .lineLimit(1)
+
+        if showsStatStrip {
+            statStrip(overview: overview)
+        }
+
+        if items.isEmpty {
+            Spacer(minLength: 0)
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: checking ? ProactivityBeta.symbol : "checkmark.circle.fill")
+                    .font(Font.hq(.title3))
+                    .foregroundStyle(checking ? Color.hqTint : Color.hqGreen)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(checking ? "Checking in right now" : "All caught up")
+                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel)
+                    Text(emptyDetail(status: status, checking: checking))
+                        .font(Font.hq(.caption))
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(2)
+                }
+            }
+            Spacer(minLength: 0)
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(items.prefix(limit))) { entry in
+                    entryRow(entry, profile: profile, zone: zone)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+
+        let overflow = max(0, items.count - limit)
+        HStack(spacing: 8) {
+            if overflow > 0 {
+                Text("+\(overflow) more")
+                    .font(Font.hq(.caption))
+                    .foregroundStyle(Color.hqLabel2)
+                    .lineLimit(1)
+            } else if !showsStatStrip && !status.isObserveOnly {
+                Text("\(ProactivityBeta.messagesTodayWords(status)) today")
+                    .font(Font.hq(.caption2))
+                    .foregroundStyle(Color.hqLabel2)
+                    .lineLimit(1)
+            } else {
+                Text("Last looked \(ProactivityBeta.lastLookedWords(status.lastCheckAt))")
+                    .font(Font.hq(.caption2))
+                    .foregroundStyle(Color.hqLabel2)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if !dimmed {
+                Button { onCheckIn(profile) } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: ProactivityBeta.symbol)
+                            .font(Font.hq(.caption2).weight(.semibold))
+                        Text(checking ? "Checking…" : (isNarrow ? "Check In" : "Check In Now"))
+                            .font(Font.hq(.caption).weight(.semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(checking ? Color.hqLabel2 : Color.hqTintText)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Color.hqFill3))
+                }
+                .buttonStyle(.plain)
+                .disabled(checking)
+                .accessibilityLabel("Check In Now")
+            }
+        }
+    }
+
+    private func statStrip(overview: ProactivityBeta.Overview) -> some View {
+        let status = overview.status
+        let waiting = max(status.waiting, overview.pendingTasks.count + overview.waitingFinds.count)
+        let open = max(status.openLoops, overview.openLoops.count)
+        return HStack(spacing: 6) {
+            statPill("\(waiting) waiting", highlighted: waiting > 0)
+            statPill("\(open) open", highlighted: false)
+            if !status.isObserveOnly {
+                statPill("\(ProactivityBeta.messagesTodayWords(status)) sent", highlighted: false)
+            }
+        }
+    }
+
+    private func statPill(_ text: String, highlighted: Bool) -> some View {
+        Text(text)
+            .font(Font.hq(.caption2).weight(.semibold))
+            .monospacedDigit()
+            .foregroundStyle(highlighted ? Color.hqOrange : Color.hqLabel2)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(highlighted ? Color.hqOrange.opacity(0.14) : Color.hqFill3))
+            .lineLimit(1)
+    }
+
+    @ViewBuilder
+    private func entryRow(_ entry: Entry, profile: String, zone: TimeZone) -> some View {
+        switch entry {
+        case .task(let task):
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.hqOrange.opacity(0.16))
+                    .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
+                    .overlay {
+                        Image(systemName: ProactiveDeckCards.glyph(for: task.icon))
+                            .font(Font.hq(.caption2).weight(.semibold))
+                            .foregroundStyle(Color.hqOrange)
+                    }
+                    .accessibilityHidden(true)
+
+                Button { onOpenProactivity(profile) } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(task.title)
+                            .font(Font.hq(.footnote).weight(.semibold))
+                            .foregroundStyle(Color.hqLabel)
+                            .lineLimit(1)
+                        Text(task.source ?? task.pitch)
+                            .font(Font.hq(.caption2))
+                            .foregroundStyle(Color.hqLabel2)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if !dimmed {
+                    if !isNarrow {
+                        Button { model.hideProactiveTask(task.id, profile: profile) } label: {
+                            Image(systemName: "xmark")
+                                .font(Font.hq(.caption2).weight(.semibold))
+                                .foregroundStyle(Color.hqLabel3)
+                                .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
+                                .contentShape(Rectangle().inset(by: -4))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Hide \(task.title)")
+                    }
+                    Button { onStartTask(profile, task) } label: {
+                        Text("Start")
+                            .font(Font.hq(.caption2).weight(.semibold))
+                            .foregroundStyle(Color.hqOnTint)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(Color.hqTint))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Start \(task.title)")
+                }
+            }
+
+        case .find(let find):
+            let acting = model.proactivityActingItems.contains("find:\(find.id)")
+            HStack(spacing: 8) {
+                Image(systemName: find.symbol)
+                    .font(Font.hq(.footnote).weight(.semibold))
+                    .foregroundStyle(find.urgent ? Color.hqOrange : Color.hqTint)
+                    .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
+                    .accessibilityHidden(true)
+
+                Button { onOpenProactivity(profile) } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(find.title)
+                            .font(Font.hq(.footnote).weight(.semibold))
+                            .foregroundStyle(acting ? Color.hqLabel2 : Color.hqLabel)
+                            .strikethrough(acting, color: Color.hqLabel3)
+                            .lineLimit(1)
+                        Text(findSubtitle(find))
+                            .font(Font.hq(.caption2))
+                            .foregroundStyle(find.urgent ? Color.hqOrange : Color.hqLabel2)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if !find.hasDraft && !dimmed {
+                    Button { model.acceptProactiveFind(find.id, profile: profile) } label: {
+                        Image(systemName: acting ? "checkmark.circle.fill" : "checkmark.circle")
+                            .font(Font.hq(.callout))
+                            .foregroundStyle(acting ? Color.hqGreen : Color.hqLabel3)
+                            .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
+                            .contentShape(Rectangle().inset(by: -6))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(acting)
+                    .accessibilityLabel(find.isSaidInChat ? "Mark \(find.title) Helpful" : "Mark \(find.title) Done")
+                } else {
+                    Image(systemName: "chevron.right")
+                        .font(Font.hq(.caption2).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel3)
+                        .accessibilityHidden(true)
+                }
+            }
+
+        case .loop(let loop):
+            let acting = model.proactivityActingItems.contains("loop:\(loop.id)")
+            let overdue = loop.isOverdue()
+            HStack(spacing: 8) {
+                Button { model.resolveProactiveLoop(loop.id, profile: profile) } label: {
+                    Image(systemName: acting ? "checkmark.circle.fill" : "circle")
+                        .font(Font.hq(.callout))
+                        .foregroundStyle(acting ? Color.hqTint : (overdue ? Color.hqRed : Color.hqLabel3))
+                        .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
+                        .contentShape(Rectangle().inset(by: -6))
+                }
+                .buttonStyle(.plain)
+                .disabled(dimmed || acting)
+                .accessibilityLabel("Mark \(loop.title) Done")
+
+                Button { onOpenProactivity(profile) } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(loop.title)
+                            .font(Font.hq(.footnote).weight(.semibold))
+                            .foregroundStyle(acting ? Color.hqLabel2 : Color.hqLabel)
+                            .strikethrough(acting, color: Color.hqLabel3)
+                            .lineLimit(1)
+                        if let sub = loop.subtitle(zone: zone), !sub.isEmpty {
+                            Text(sub)
+                                .font(Font.hq(.caption2))
+                                .foregroundStyle(overdue ? Color.hqRed : Color.hqLabel2)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func entryTitle(_ entry: Entry) -> String {
+        switch entry {
+        case .task(let t): t.title
+        case .find(let f): f.title
+        case .loop(let l): l.title
+        }
+    }
+
+    private func findSubtitle(_ find: ProactivityBeta.Find) -> String {
+        if find.urgent { return "Time-sensitive" }
+        if find.isSaidInChat { return "Sent to chat" }
+        if let why = find.why, !why.isEmpty { return why }
+        if !find.summary.isEmpty { return find.summary }
+        return "Waiting for you"
+    }
+
+    private func emptyDetail(status: ProactivityBeta.Status, checking: Bool) -> String {
+        if checking { return "Looking across chats, tasks, and connected apps." }
+        if status.lastCheckAt != nil {
+            return "Last looked \(ProactivityBeta.lastLookedWords(status.lastCheckAt)). Nothing waiting on you."
+        }
+        return "Offered tasks, finds, and open items appear here."
+    }
+
+    private func statusLine(_ status: ProactivityBeta.Status, busy: Bool) -> (text: String, color: Color) {
+        if ProactivityBeta.scheduleTrouble(status) {
+            return ("Check-in couldn’t be scheduled", Color.hqOrange)
+        }
+        if status.checkingInNow || busy {
+            return ("Checking in now…", Color.hqTintText)
+        }
+        if status.isObserveOnly {
+            return ("Keeping track only", Color.hqLabel2)
+        }
+        let next = ProactivityBeta.nextCheckinSummary(status)
+        if status.quietHoursActive {
+            let until = "Quiet until \(ProactivityBeta.clockWords(status.quietEnd))"
+            if let next, !isNarrow { return ("\(until) · Next \(next)", Color.hqLabel2) }
+            return (until, Color.hqLabel2)
+        }
+        if let next {
+            return ("Next check-in \(next)", Color.hqLabel2)
+        }
+        return ("No check-in scheduled", Color.hqOrange)
+    }
+}

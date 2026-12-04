@@ -13,8 +13,8 @@ import UIKit
 enum ProactivityBetaPage {
     static let title = ProactivityBeta.pageLabel
 
-    static func make(router: SettingsRouter) -> UIViewController {
-        let model = ProactivityBetaModel(services: router.services)
+    static func make(router: SettingsRouter, profile: String? = nil) -> UIViewController {
+        let model = ProactivityBetaModel(services: router.services, initialProfile: profile)
         let page = SettingsPageController(title: title, ProactivityBetaView(model: model, router: router))
         page.view.accessibilityIdentifier = "settings.proactivity-beta-page"
         page.view.backgroundColor = HQPalette.page
@@ -59,10 +59,14 @@ final class ProactivityBetaModel {
     @ObservationIgnored private var feedbackSerial = 0
     @ObservationIgnored private var editSerial = 0
 
-    init(services: any AppServices) {
+    init(services: any AppServices, initialProfile: String? = nil) {
         self.services = services
         let bots = services.bots.filter { !$0.hidden }
-        self.profile = bots.first(where: { $0.id == "default" })?.id ?? bots.first?.id ?? "default"
+        if let initialProfile, !initialProfile.isEmpty, bots.contains(where: { $0.id == initialProfile }) {
+            self.profile = initialProfile
+        } else {
+            self.profile = bots.first(where: { $0.id == "default" })?.id ?? bots.first?.id ?? "default"
+        }
     }
 
     var botChoices: [(id: String, name: String)] {

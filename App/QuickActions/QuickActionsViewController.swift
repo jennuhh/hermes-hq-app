@@ -967,7 +967,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
 
         cell.accessibilityIdentifier = "quick-tile-\(tile.id)"
         let hasInlineControls = kind == .tasks || kind == .goal || kind == .needsYou || kind == .botCard || kind == .jobCard
-            || kind == .approvals || kind == .activeRuns || kind == .inlineAsk || kind == .livePeek
+            || kind == .approvals || kind == .activeRuns || kind == .inlineAsk || kind == .livePeek || kind == .proactivity
         cell.isAccessibilityElement = !(kind?.isLiveCard == true && !isEditing && hasInlineControls)
         cell.accessibilityLabel = isPicture(tile) ? "\(name), Dashboard tile" : "\(tile.name), \(subtitle)"
         cell.accessibilityValue = missing == nil ? dashboardHealthWords(tile) : "Unavailable"
@@ -1080,6 +1080,38 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
                     onOpenScreen: { [weak self] profile in
                         guard let self, !self.isEditing else { return }
                         QuickActionsRouter.openScreen(profile: profile, from: self)
+                    }
+                )
+            case .proactivity:
+                FavoriteProactivityCard(
+                    tile: tile,
+                    model: model,
+                    size: size,
+                    dimmed: missing,
+                    editing: isEditing,
+                    onOpenProactivity: { [weak self] profile in
+                        guard let self, !self.isEditing else { return }
+                        QuickActionsRouter.openProactivity(profile: profile, from: self, live: self.liveModel)
+                    },
+                    onOpenSettings: { [weak self] profile in
+                        guard let self, !self.isEditing else { return }
+                        QuickActionsRouter.openProactivitySettings(profile: profile, from: self)
+                    },
+                    onStartTask: { [weak self] profile, task in
+                        guard let self, !self.isEditing else { return }
+                        QuickActionsRouter.startProactiveTask(task, profile: profile, from: self, live: self.liveModel)
+                    },
+                    onCheckIn: { [weak self] profile in
+                        guard let self, !self.isEditing else { return }
+                        self.liveModel.checkInProactivity(profile: profile) { [weak self] ok, words in
+                            self?.say(ok ? .done(words) : .failed(words))
+                        }
+                    },
+                    onTurnOn: { [weak self] profile in
+                        guard let self, !self.isEditing else { return }
+                        self.liveModel.enableProactivity(profile: profile) { [weak self] ok, words in
+                            self?.say(ok ? .done(words) : .failed(words))
+                        }
                     }
                 )
             default:
@@ -1553,7 +1585,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
     func showSetup(editing id: String) {
         guard let tile = list.tiles.first(where: { $0.id == id }) else { return }
         let pictures = isPicture(tile) ? FavoriteTiles.store().map { FavoriteTilePictures(FavoriteTiles(store: $0)) } : nil
-        let setup = QuickActionSetup.sheet(editing: tile, pictures: pictures) { [weak self] saved in
+        let setup = QuickActionSetup.sheet(editing: tile, pictures: pictures, liveModel: liveModel) { [weak self] saved in
             self?.change { $0.replace(saved) }
         }
         present(setup, animated: true)

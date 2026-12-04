@@ -160,6 +160,179 @@ nonisolated enum ProactivityBeta {
         }
     }
 
+    /// One pending find from `GET /overview` (`pending_offers`), matching the plugin page's `sortFinds` split.
+    struct Find: Identifiable, Equatable, Sendable {
+        var id: String
+        var title: String
+        var summary: String
+        var why: String?
+        var category: String
+        var tier: Int
+        var deliveredTo: String?
+        var saidAt: Date?
+        var hasDraft: Bool
+        var createdAt: Date?
+
+        var urgent: Bool { tier >= 2 }
+        var isSaidInChat: Bool { deliveredTo == "chat" && saidAt != nil }
+
+        /// Matches `waiting_offers` on the gateway and `sortFinds().waiting` on the plugin page.
+        var isWaitingOnUser: Bool {
+            deliveredTo != "ideas" && deliveredTo != "checkin" && !(deliveredTo == "chat" && saidAt == nil)
+        }
+
+        var symbol: String {
+            switch category.lowercased() {
+            case "deadline", "calendar", "meeting_prep": return "calendar"
+            case "followup", "waiting_on", "stale_waiting": return "bubble.left.and.text.bubble.right"
+            case "prepared_draft", "draft": return "doc.text"
+            case "research", "compare": return "magnifyingglass"
+            default: return "lightbulb"
+            }
+        }
+
+        static func decode(_ value: JSONValue) -> Find? {
+            guard let id = RosterText.trimmed(value["id"]),
+                  let title = RosterText.trimmed(value["title"]) else { return nil }
+            let draft = RosterText.trimmed(value["draft_content"]) ?? ""
+            return Find(
+                id: id,
+                title: title,
+                summary: RosterText.trimmed(value["summary"]) ?? "",
+                why: RosterText.trimmed(value["why"]),
+                category: RosterText.trimmed(value["category"]) ?? "suggestion",
+                tier: value["tier"]?.int ?? 1,
+                deliveredTo: RosterText.trimmed(value["delivered_to"])?.lowercased(),
+                saidAt: ProactivityBeta.date(value["said_at"]),
+                hasDraft: !draft.isEmpty,
+                createdAt: ProactivityBeta.date(value["created_at"])
+            )
+        }
+    }
+
+    /// One open item tracked by Proactivity (`GET /overview` `loops` with `status == "open"`).
+    struct OpenLoop: Identifiable, Equatable, Sendable {
+        var id: String
+        var kind: String
+        var title: String
+        var detail: String?
+        var owner: String
+        var counterparty: String?
+        var priority: Int
+        var dueAt: Date?
+        var updatedAt: Date?
+
+        func isOverdue(now: Date = Date()) -> Bool {
+            dueAt.map { $0 < now } ?? false
+        }
+
+        func subtitle(now: Date = Date(), zone: TimeZone = .current, locale: Locale = .current) -> String? {
+            if let dueAt {
+                if dueAt < now { return "Overdue" }
+                return "Due \(ProactivityBeta.dayAndTime(dueAt, now: now, zone: zone, locale: locale))"
+            }
+            if let counterparty, !counterparty.isEmpty {
+                return kind == "waiting_on" ? "Waiting on \(counterparty)" : counterparty
+            }
+            switch kind.lowercased() {
+            case "waiting_on": return "Waiting on someone"
+            case "followup": return "Follow-up"
+            case "commitment": return owner == "bot" ? "Bot follow-up" : "Open promise"
+            default: return detail
+            }
+        }
+
+        static func decode(_ value: JSONValue) -> OpenLoop? {
+            guard RosterText.trimmed(value["status"])?.lowercased() ?? "open" == "open",
+                  let id = RosterText.trimmed(value["id"]),
+                  let title = RosterText.trimmed(value["title"]) else { return nil }
+            return OpenLoop(
+                id: id,
+                kind: RosterText.trimmed(value["kind"])?.lowercased() ?? "commitment",
+                title: title,
+                detail: RosterText.trimmed(value["detail"]),
+                owner: RosterText.trimmed(value["owner"])?.lowercased() ?? "user",
+                counterparty: RosterText.trimmed(value["counterparty"]),
+                priority: value["priority"]?.int ?? 2,
+                dueAt: ProactivityBeta.date(value["due_at"]),
+                updatedAt: ProactivityBeta.date(value["updated_at"])
+            )
+        }
+    }
+
+    /// One recent check-in entry from `GET /overview` (`checkins`).
+    struct CheckIn: Identifiable, Equatable, Sendable {
+        var id: String
+        var slot: String
+        var outcome: String
+        var startedAt: Date?
+        var finishedAt: Date?
+        var taskCount: Int
+
+        static func decode(_ value: JSONValue) -> CheckIn? {
+            guard let id = RosterText.trimmed(value["id"]) else { return nil }
+            return CheckIn(
+                id: id,
+                slot: RosterText.trimmed(value["slot"])?.lowercased() ?? "manual",
+                outcome: RosterText.trimmed(value["outcome"])?.lowercased() ?? "",
+                startedAt: ProactivityBeta.date(value["started_at"]),
+                finishedAt: ProactivityBeta.date(value["finished_at"]),
+                taskCount: value["card_ids"]?.array?.count ?? 0
+            )
+        }
+    }
+
+    /// Full live snapshot from `GET /overview` for the Favorites Proactivity live card.
+    struct Overview: Equatable, Sendable {
+        var status: Status
+        var pendingTasks: [ProactiveDeckCards.Task]
+        var waitingFinds: [Find]
+        var openLoops: [OpenLoop]
+        var latestCheckIn: CheckIn?
+
+        static func parse(_ data: Data) throws -> Overview {
+            let root = try JSONValue.parse(data)
+            return decode(root)
+        }
+
+        static func decode(_ root: JSONValue) -> Overview {
+            let status = Status.decode(root["status"] ?? root)
+            let pendingTasks: [ProactiveDeckCards.Task] = (root["deck_tasks"]?.array ?? []).compactMap { row in
+                guard RosterText.trimmed(row["status"])?.lowercased() == "pending",
+                      let id = RosterText.trimmed(row["card_id"]),
+                      ProactiveDeckCards.isCardId(id),
+                      let title = RosterText.trimmed(row["title"]) else { return nil }
+                let pitch = RosterText.trimmed(row["pitch"]) ?? ""
+                let plan = RosterText.trimmed(row["action_prompt"]) ?? ""
+                let icon = RosterText.trimmed(row["icon"])?.lowercased() ?? "lightbulb"
+                let category = RosterText.trimmed(row["category"])?.lowercased() ?? "prepared_draft"
+                return ProactiveDeckCards.Task(
+                    id: id,
+                    title: title,
+                    pitch: pitch,
+                    actionPrompt: plan.isEmpty ? "\(title). Context: \(pitch)" : plan,
+                    icon: icon,
+                    category: category,
+                    source: RosterText.trimmed(row["source"]),
+                    loopId: RosterText.trimmed(row["loop_id"])
+                )
+            }
+            let waitingFinds = (root["pending_offers"]?.array ?? [])
+                .compactMap(Find.decode)
+                .filter(\.isWaitingOnUser)
+                .sorted { $0.tier > $1.tier }
+            let openLoops = (root["loops"]?.array ?? []).compactMap(OpenLoop.decode)
+            let latestCheckIn = (root["checkins"]?.array ?? []).compactMap(CheckIn.decode).first
+            return Overview(
+                status: status,
+                pendingTasks: pendingTasks,
+                waitingFinds: waitingFinds,
+                openLoops: openLoops,
+                latestCheckIn: latestCheckIn
+            )
+        }
+    }
+
     /// Fallback page metadata when opening the plugin web page directly before a rescan lists it.
     static let fallbackPage = PluginDashboardPage(
         name: pluginName,
@@ -419,6 +592,11 @@ nonisolated enum ProactivityBetaAPI {
         return try ProactivityBeta.Status.parse(data)
     }
 
+    static func overview(_ client: any GatewayClient, profile: String) async throws -> ProactivityBeta.Overview {
+        let data = try await client.rest("GET", "\(ProactivityBeta.route)/overview", query: profileQuery(profile), body: nil)
+        return try ProactivityBeta.Overview.parse(data)
+    }
+
     static func patchSettings(_ client: any GatewayClient, profile: String, fields: [String: JSONValue]) async throws -> ProactivityBeta.Status {
         let encoded = try JSONValue.object(fields).encoded()
         let data = try await client.rest("PATCH", "\(ProactivityBeta.route)/settings", query: profileQuery(profile), body: encoded)
@@ -435,6 +613,18 @@ nonisolated enum ProactivityBetaAPI {
         let encoded = try JSONValue.object(["slot": .string("manual")]).encoded()
         let data = try await client.rest("POST", "\(ProactivityBeta.route)/checkin", query: profileQuery(profile), body: encoded)
         return try ProactivityBeta.CheckInResult.parse(data)
+    }
+
+    static func respondOffer(_ client: any GatewayClient, profile: String, offerId: String, action: String) async throws {
+        let encodedId = offerId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? offerId
+        let encoded = try JSONValue.object(["action": .string(action)]).encoded()
+        _ = try await client.rest("POST", "\(ProactivityBeta.route)/offers/\(encodedId)/respond", query: profileQuery(profile), body: encoded)
+    }
+
+    static func resolveLoop(_ client: any GatewayClient, profile: String, loopId: String) async throws {
+        let encodedId = loopId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? loopId
+        let encoded = try JSONValue.object(["status": .string("resolved")]).encoded()
+        _ = try await client.rest("PATCH", "\(ProactivityBeta.route)/loops/\(encodedId)", query: profileQuery(profile), body: encoded)
     }
 
     /// True when the gateway answered 404 on `/status` (plugin not installed, disabled, or routes not mounted yet).

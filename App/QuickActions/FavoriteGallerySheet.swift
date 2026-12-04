@@ -38,6 +38,7 @@ enum FavoriteGallerySheet {
 }
 
 private final class FavoriteGalleryHost: UIHostingController<HQScaledRoot<FavoriteGalleryView>> {
+    private let liveModel: FavoritesLiveModel
     private let pictures: FavoriteTilePictures?
     private let onAddTile: (QuickTile) -> Void
     private let onApplyPreset: ([QuickTile], Bool) -> Void
@@ -54,6 +55,7 @@ private final class FavoriteGalleryHost: UIHostingController<HQScaledRoot<Favori
         onApplyPreset: @escaping ([QuickTile], Bool) -> Void,
         onCreateCustomTile: @escaping () -> Void
     ) {
+        self.liveModel = liveModel
         self.pictures = pictures
         self.onAddTile = onAddTile
         self.onApplyPreset = onApplyPreset
@@ -103,7 +105,8 @@ private final class FavoriteGalleryHost: UIHostingController<HQScaledRoot<Favori
         let setup = QuickActionSetup.page(
             tile: choice.newTile(),
             isNew: true,
-            pictures: choice.kind == .dashboardTile ? pictures : nil
+            pictures: choice.kind == .dashboardTile ? pictures : nil,
+            liveModel: liveModel
         ) { [weak self] saved in
             PagesHaptics.success()
             self?.finishAdding(saved)
@@ -160,6 +163,8 @@ private struct FavoriteGalleryView: View {
                   choice: Self.makeChoice(.needsYou, "Needs You", "Waiting bots, tasks & jobs")),
             .init(id: "tasks", kind: .tasks, title: "Today’s Tasks", subtitle: "Live checklist with check-off", defaultSize: .wide,
                   choice: Self.makeChoice(.tasks, "Tasks List", "Today, Upcoming, or any list")),
+            .init(id: "proactivity", kind: .proactivity, title: "Proactivity", subtitle: "Check-ins, offered tasks & open items", defaultSize: .wide,
+                  choice: Self.makeChoice(.proactivity, "Proactivity", "Check-ins, offered tasks & open items")),
             .init(id: "approvals", kind: .approvals, title: "Approvals", subtitle: "One-tap Allow / Deny & questions", defaultSize: .wide,
                   choice: Self.makeChoice(.approvals, "Approvals & Questions", "Approve tools & answer bots inline")),
             .init(id: "inline-ask", kind: .inlineAsk, title: "Inline Ask", subtitle: "Ask a bot right on Favorites", defaultSize: .wide,
@@ -316,6 +321,7 @@ private struct FavoriteGalleryView: View {
         }
         .background(Color(uiColor: HQPalette.sheetPage))
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search widgets, tiles, actions & pages")
+        .task { liveModel.ensureProactivityLoaded(for: nil) }
     }
 
     private func galleryHeader(_ title: String, detail: String?) -> some View {
@@ -466,6 +472,19 @@ private struct FavoriteGalleryView: View {
             FavoriteInlineAskCard(tile: tile, model: liveModel, size: size, dimmed: false, onOpenChat: { _ in })
         case .livePeek:
             FavoriteLivePeekCard(tile: tile, model: liveModel, size: size, onOpenBrowser: { _ in }, onOpenScreen: { _ in })
+        case .proactivity:
+            FavoriteProactivityCard(
+                tile: tile,
+                model: liveModel,
+                size: size,
+                dimmed: false,
+                maxRowsOverride: 2,
+                onOpenProactivity: { _ in },
+                onOpenSettings: { _ in },
+                onStartTask: { _, _ in },
+                onCheckIn: { _ in },
+                onTurnOn: { _ in }
+            )
         default:
             EmptyView()
         }
