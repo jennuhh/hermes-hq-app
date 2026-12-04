@@ -460,7 +460,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
             let world = QuickActionsRouter.world()
             tiles = tiles.filter { !QuickTileRules.isOtherGateway($0, world: world) }
         }
-        return tiles
+        return QuickTileList.deduplicated(tiles).filter { $0.id != Self.addID }
     }
 
     func reload() {

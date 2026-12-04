@@ -138,10 +138,15 @@ enum FavoritePresetsSheet {
 }
 
 private final class FavoritePresetsHost: UIHostingController<HQScaledRoot<FavoritePresetsView>> {
+    private var finished = false
+
     init(pageId: String, onApply: @escaping ([QuickTile], Bool) -> Void) {
         weak var weakSelf: FavoritePresetsHost?
         let view = FavoritePresetsView { preset, replace in
-            guard let self = weakSelf else { return }
+            guard let self = weakSelf, !self.finished else { return }
+            self.finished = true
+            self.view.isUserInteractionEnabled = false
+            self.navigationController?.view.isUserInteractionEnabled = false
             let bot = MainTabController.current?.services.bots.first.map { (profile: $0.id, name: $0.name) }
             let goal = TasksHub.current?.goals.first { $0.state == .active }.map { (id: $0.id, title: $0.title) }
             let tiles = preset.tiles(bot: bot, goal: goal, pageId: pageId)

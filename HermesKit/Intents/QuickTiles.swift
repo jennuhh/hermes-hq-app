@@ -991,7 +991,29 @@ nonisolated struct QuickTileList: Equatable, Sendable {
         return count
     }
 
-    mutating func add(_ tile: QuickTile) { tiles.append(tile) }
+    /// Preserves order while keeping only the first tile for each `id`, preventing duplicate diffable snapshot IDs.
+    static func deduplicated(_ tiles: [QuickTile]) -> [QuickTile] {
+        var seen = Set<String>()
+        var out: [QuickTile] = []
+        out.reserveCapacity(tiles.count)
+        for tile in tiles where seen.insert(tile.id).inserted {
+            out.append(tile)
+        }
+        return out
+    }
+
+    static func deduplicatedPages(_ pages: [FavoritePage]) -> [FavoritePage] {
+        var seen = Set<String>()
+        return pages.filter { seen.insert($0.id).inserted }
+    }
+
+    mutating func add(_ tile: QuickTile) {
+        if let index = tiles.firstIndex(where: { $0.id == tile.id }) {
+            tiles[index] = tile
+        } else {
+            tiles.append(tile)
+        }
+    }
 
     mutating func replace(_ tile: QuickTile) {
         if let index = tiles.firstIndex(where: { $0.id == tile.id }) { tiles[index] = tile } else { tiles.append(tile) }
@@ -1188,22 +1210,37 @@ nonisolated enum QuickTileStore {
 
     static func decode(_ data: Data) -> QuickTileList? {
         guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data) else { return nil }
-        return QuickTileList(tiles: envelope.tiles.map(\.tile),
-                             seeded: envelope.seeded ?? !envelope.tiles.isEmpty,
-                             pages: envelope.pages ?? [])
+        let tiles = QuickTileList.deduplicated(envelope.tiles.map(\.tile))
+        let pages = QuickTileList.deduplicatedPages(envelope.pages ?? [])
+        return QuickTileList(tiles: tiles,
+                             seeded: envelope.seeded ?? !tiles.isEmpty,
+                             pages: pages)
     }
 
     static func encode(_ list: QuickTileList, version: Int = QuickTileStore.version) -> Data? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        let pages: [FavoritePage]? = list.pages.isEmpty ? nil : list.pages
+        let tiles = QuickTileList.deduplicated(list.tiles)
+        let dedupedPages = QuickTileList.deduplicatedPages(list.pages)
+        let pages: [FavoritePage]? = dedupedPages.isEmpty ? nil : dedupedPages
         return try? encoder.encode(Envelope(version: version, seeded: list.seeded,
-                                            tiles: list.tiles.map(Entry.init), pages: pages))
+                                            tiles: tiles.map(Entry.init), pages: pages))
     }
 
     static func load(_ defaults: UserDefaults = .standard) -> QuickTileList {
         guard let data = defaults.data(forKey: key) else { return QuickTileList() }
-        if let list = decode(data) { return list }
+        if let envelope = try? JSONDecoder().decode(Envelope.self, from: data) {
+            let rawTiles = envelope.tiles.map(\.tile)
+            let tiles = QuickTileList.deduplicated(rawTiles)
+            let rawPages = envelope.pages ?? []
+            let pages = QuickTileList.deduplicatedPages(rawPages)
+            let list = QuickTileList(tiles: tiles, seeded: envelope.seeded ?? !tiles.isEmpty, pages: pages)
+            if tiles.count != rawTiles.count || pages.count != rawPages.count,
+               let cleaned = encode(list, version: max(envelope.version, Self.version)) {
+                defaults.set(cleaned, forKey: key)
+            }
+            return list
+        }
         if defaults.data(forKey: unreadableKey) == nil { defaults.set(data, forKey: unreadableKey) }
         return QuickTileList(tiles: [], seeded: true)
     }
@@ -1212,6 +1249,8 @@ nonisolated enum QuickTileStore {
     @discardableResult
     static func save(_ list: QuickTileList, _ defaults: UserDefaults = .standard, notifySync: Bool = true) -> Bool {
         var list = list
+        list.tiles = QuickTileList.deduplicated(list.tiles)
+        list.pages = QuickTileList.deduplicatedPages(list.pages)
         list.seeded = true
         if let data = defaults.data(forKey: key), decode(data) == nil, defaults.data(forKey: unreadableKey) == nil {
             defaults.set(data, forKey: unreadableKey)

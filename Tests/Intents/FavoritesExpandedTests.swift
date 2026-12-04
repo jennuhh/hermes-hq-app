@@ -713,4 +713,52 @@ import UIKit
         let merged = QuickTileStore.load(box.defaults)
         #expect(Set(merged.tiles.map(\.id)) == Set(["custom-1", "local-2", "remote-2"]))
     }
+
+    @Test func adoptSyncedDeduplicatesCorruptedDuplicateTileIDs() throws {
+        let box = IntentsDefaults()
+        let sync = FavoritesSync(defaults: box.defaults)
+        let corrupted = try JSONValue.parse(Data("""
+        {
+          "tiles": [
+            {"id":"t1","kind":"memo","name":"Memo","symbol":"mic.fill","color":"red"},
+            {"id":"dup-pro","kind":"proactivity","name":"Proactivity","symbol":"sun.horizon","color":"orange","wide":true},
+            {"id":"dup-pro","kind":"proactivity","name":"Proactivity","symbol":"sun.horizon","color":"orange","wide":true}
+          ],
+          "pages": []
+        }
+        """.utf8))
+        sync.adoptSynced(corrupted, merge: .replace, base: nil)
+        #expect(QuickTileStore.load(box.defaults).tiles.map(\.id) == ["t1", "dup-pro"])
+
+        sync.adoptSynced(corrupted, merge: .firstContact, base: nil)
+        #expect(QuickTileStore.load(box.defaults).tiles.map(\.id) == ["t1", "dup-pro"])
+
+        sync.adoptSynced(corrupted, merge: .rebase, base: nil)
+        #expect(QuickTileStore.load(box.defaults).tiles.map(\.id) == ["t1", "dup-pro"])
+    }
+
+    @Test func favoritesViewControllerLoadsCleanlyWhenStoredListHadDuplicateIDs() {
+        let prior = UserDefaults.standard.data(forKey: QuickTileStore.key)
+        let priorPage = UserDefaults.standard.string(forKey: QuickTileStore.currentPageKey)
+        defer {
+            if let prior { UserDefaults.standard.set(prior, forKey: QuickTileStore.key) }
+            else { UserDefaults.standard.removeObject(forKey: QuickTileStore.key) }
+            if let priorPage { UserDefaults.standard.set(priorPage, forKey: QuickTileStore.currentPageKey) }
+            else { UserDefaults.standard.removeObject(forKey: QuickTileStore.currentPageKey) }
+        }
+        let corrupted = """
+        {"version":1,"seeded":true,"tiles":[
+          {"id":"t1","kind":"memo","name":"Memo","symbol":"mic.fill","color":"red"},
+          {"id":"dup-pro","kind":"proactivity","name":"Proactivity","symbol":"sun.horizon","color":"orange","wide":true},
+          {"id":"dup-pro","kind":"proactivity","name":"Proactivity","symbol":"sun.horizon","color":"orange","wide":true}
+        ]}
+        """
+        UserDefaults.standard.set(Data(corrupted.utf8), forKey: QuickTileStore.key)
+        UserDefaults.standard.set(FavoritePage.mainId, forKey: QuickTileStore.currentPageKey)
+
+        let vc = QuickActionsViewController(inSheet: true)
+        vc.loadViewIfNeeded()
+        vc.reload()
+        #expect(QuickTileStore.load().tiles.map(\.id) == ["t1", "dup-pro"])
+    }
 }

@@ -54,6 +54,7 @@ final class FavoritesSync: GatewaySynced {
             local.pages = Self.normalizedPages(ArtifactPins.merged(remotePages, local: local.pages, base: was.pages))
         }
 
+        local.tiles = QuickTileList.deduplicated(local.tiles)
         local.seeded = true
         QuickTileStore.save(local, defaults, notifySync: false)
     }

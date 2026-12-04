@@ -44,6 +44,7 @@ private final class FavoriteGalleryHost: UIHostingController<HQScaledRoot<Favori
     private let onApplyPreset: ([QuickTile], Bool) -> Void
     private let onCreateCustomTile: () -> Void
     private let pageId: String
+    private var finished = false
 
     init(
         liveModel: FavoritesLiveModel,
@@ -68,7 +69,6 @@ private final class FavoriteGalleryHost: UIHostingController<HQScaledRoot<Favori
             dashboardTiles: tiles,
             pictures: pictures,
             onQuickAdd: { tile in
-                PagesHaptics.success()
                 weakSelf?.finishAdding(tile)
             },
             onConfigure: { choice in
@@ -78,7 +78,11 @@ private final class FavoriteGalleryHost: UIHostingController<HQScaledRoot<Favori
                 weakSelf?.applyPreset(preset)
             },
             onCreateCustomTile: {
-                weakSelf?.dismiss(animated: true) {
+                guard let self = weakSelf, !self.finished else { return }
+                self.finished = true
+                self.view.isUserInteractionEnabled = false
+                self.navigationController?.view.isUserInteractionEnabled = false
+                self.dismiss(animated: true) {
                     onCreateCustomTile()
                 }
             }
@@ -95,12 +99,18 @@ private final class FavoriteGalleryHost: UIHostingController<HQScaledRoot<Favori
     @MainActor required dynamic init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     private func finishAdding(_ tile: QuickTile) {
+        guard !finished else { return }
+        finished = true
+        PagesHaptics.success()
+        view.isUserInteractionEnabled = false
+        navigationController?.view.isUserInteractionEnabled = false
         var stamped = tile
         if pageId != FavoritePage.mainId { stamped.pageId = pageId }
         dismiss(animated: true) { [onAddTile] in onAddTile(stamped) }
     }
 
     private func openSetup(for choice: QuickActionChoice) {
+        guard !finished else { return }
         PagesHaptics.selection()
         let setup = QuickActionSetup.page(
             tile: choice.newTile(),
@@ -108,17 +118,20 @@ private final class FavoriteGalleryHost: UIHostingController<HQScaledRoot<Favori
             pictures: choice.kind == .dashboardTile ? pictures : nil,
             liveModel: liveModel
         ) { [weak self] saved in
-            PagesHaptics.success()
             self?.finishAdding(saved)
         }
         navigationController?.pushViewController(setup, animated: true)
     }
 
     private func applyPreset(_ preset: FavoritePreset) {
+        guard !finished else { return }
+        finished = true
+        PagesHaptics.success()
+        view.isUserInteractionEnabled = false
+        navigationController?.view.isUserInteractionEnabled = false
         let bot = MainTabController.current?.services.bots.first.map { (profile: $0.id, name: $0.name) }
         let goal = TasksHub.current?.goals.first { $0.state == .active }.map { (id: $0.id, title: $0.title) }
         let tiles = preset.tiles(bot: bot, goal: goal, pageId: pageId)
-        PagesHaptics.success()
         dismiss(animated: true) { [onApplyPreset] in onApplyPreset(tiles, false) }
     }
 }

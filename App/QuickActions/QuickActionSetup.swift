@@ -216,13 +216,16 @@ final class QuickActionAddHost: UIHostingController<HQScaledRoot<QuickActionAddV
 
     private let onAdd: (QuickTile) -> Void
     private let pictures: FavoriteTilePictures?
+    private var finished = false
 
     @MainActor required dynamic init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     private func setUp(_ choice: QuickActionChoice) {
+        guard !finished else { return }
         PagesHaptics.selection()
         let setup = QuickActionSetup.page(tile: choice.newTile(), isNew: true, pictures: pictures) { [weak self] tile in
-            guard let self else { return }
+            guard let self, !self.finished else { return }
+            self.finished = true
             PagesHaptics.success()
             self.onAdd(tile)
             let sheet = self.navigationController ?? self
@@ -669,6 +672,7 @@ final class QuickActionSetupHost: UIHostingController<HQScaledRoot<QuickActionSe
     let draft: QuickActionDraft
     private let onSave: (QuickTile) -> Void
     private var saveItem: UIBarButtonItem!
+    private var didSave = false
 
     init(draft: QuickActionDraft, onSave: @escaping (QuickTile) -> Void) {
         self.draft = draft
@@ -688,7 +692,7 @@ final class QuickActionSetupHost: UIHostingController<HQScaledRoot<QuickActionSe
     var hasChanges: Bool { !draft.isNew && draft.hasChanges }
 
     override var keyCommands: [UIKeyCommand]? {
-        (super.keyCommands ?? []) + (draft.canSave ? [.save(draft.isNew ? "Add" : "Save", #selector(saveFromKeyboard))] : [])
+        (super.keyCommands ?? []) + (draft.canSave && !didSave ? [.save(draft.isNew ? "Add" : "Save", #selector(saveFromKeyboard))] : [])
     }
     override var canBecomeFirstResponder: Bool { true }
     @objc private func saveFromKeyboard() { save() }
@@ -718,12 +722,14 @@ final class QuickActionSetupHost: UIHostingController<HQScaledRoot<QuickActionSe
     }
 
     private func updateSave() {
-        saveItem.setProminentEnabled(draft.canSave)
+        saveItem.setProminentEnabled(draft.canSave && !didSave)
         if let navigation = navigationController { EditingGuard.refreshLock(navigation) }
     }
 
     private func save() {
-        guard draft.canSave else { return }
+        guard draft.canSave, !didSave else { return }
+        didSave = true
+        saveItem.isEnabled = false
         view.endEditing(true)
         let tile = draft.finished
         if draft.isNew {
