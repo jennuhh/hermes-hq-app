@@ -212,8 +212,10 @@ nonisolated enum SettingsSearch {
         ("device-access", "Device Access", ["device", "contacts", "calendar", "calendars", "reminders", "location", "health",
                                             "photos", "permissions", "what bots can use"]),
         ("proactivity-beta", "Proactivity (Beta)", ["proactive", "proactivity", "beta", "open loops", "daily brief", "follow up",
-                                                    "morning check-in", "check-in", "check in", "quiet hours", "open items",
-                                                    "daytime looks", "messages a day", "hermes-hq-proactive"]),
+                                                    "morning check-in", "midday check-in", "check-in", "check in", "quiet hours",
+                                                    "open items", "daytime looks", "messages a day", "extra messages", "pace",
+                                                    "watch for", "leave alone", "what it may read", "where it tells you",
+                                                    "how it speaks up", "connected apps", "hermes-hq-proactive"]),
     ].map { SettingsSearchEntry(id: "page:\($0.0)", label: $0.1, context: "", keywords: $0.2, target: .root($0.0), isPage: true) }
         + capabilitiesPages
 

@@ -44,9 +44,7 @@ import UIKit
     private var topFromWindow: NSLayoutConstraint?
     private var lastShadowBounds: CGRect = .zero
     private var lastShadowRadius: CGFloat = -1
-    /// [mac-crisp] 2026-12-04: the window's tab bar and a chat's chip row made the bars taller, and at 72 pt the field
-    /// sat over the chat's title, cutting its model line in half. 156 clears the title and the chip row.
-    private static func topRoom(_ height: CGFloat) -> CGFloat { max(156, (height * 0.1).rounded()) }
+    private static func topRoom(_ height: CGFloat) -> CGFloat { max(72, (height * 0.1).rounded()) }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()

@@ -107,13 +107,6 @@ final class MacWorkspaceBar: UIView {
         scroll.backgroundColor = .clear
         scroll.delaysContentTouches = false
         scroll.delegate = self
-        // [mac-crisp] The strip reaches into the titlebar band now that it sits on the window buttons' middle: the
-        // system then frosted it as a scroll view under a bar, blurring every tab. It is a bar, not content.
-        scroll.contentInsetAdjustmentBehavior = .never
-        scroll.topEdgeEffect.isHidden = true
-        scroll.bottomEdgeEffect.isHidden = true
-        scroll.leftEdgeEffect.isHidden = true
-        scroll.rightEdgeEffect.isHidden = true
         scrollHost.backgroundColor = .clear
         scrollHost.addSubview(scroll)
         scrollFade.startPoint = CGPoint(x: 0, y: 0.5)
@@ -169,14 +162,9 @@ final class MacWorkspaceBar: UIView {
             MainActor.assumeIsolated { self?.recolor() }
         }
 
-        // [mac-crisp] Buttons and tabs follow the window buttons' middle once the NSWindow is found.
-        NotificationCenter.default.addObserver(self, selector: #selector(chromeWindowAttached), name: MacGlassShell.didAttachWindow, object: nil)
-
         updateHistoryButtons()
         recolor()
     }
-
-    @objc private func chromeWindowAttached() { setNeedsLayout() }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
@@ -194,7 +182,6 @@ final class MacWorkspaceBar: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         sync()
-        setNeedsLayout()
     }
 
     override func layoutSubviews() {
@@ -202,7 +189,7 @@ final class MacWorkspaceBar: UIView {
         let h = bounds.height
         let chrome = MacSidebar.chrome
         let btnSize = min(h - 8, (34 * chrome).rounded())
-        let midY = MacGlassShell.chromeMidY(in: self, height: h)
+        let midY = h / 2
 
         var x: CGFloat = MacSpacing.md
         // [rail-top-bar] Search leads the bar while the sidebar is its rail (the open sidebar's header holds it).

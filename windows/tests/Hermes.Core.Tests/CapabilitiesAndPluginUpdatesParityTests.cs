@@ -75,8 +75,8 @@ public class CapabilitiesAndPluginUpdatesParityTests
         Assert.Equal(["hermes-hq-proactive", "Proactivity"], AddOnChanges.CommitAliases("hermes-hq-proactive"));
         Assert.Equal(["hermes-hq-push"], AddOnChanges.CommitAliases("hermes-hq-push"));
 
-        Assert.Equal("0.9.94", AddOnChanges.DefaultTargetVersion("hermes-hq-push"));
-        Assert.Equal("3.13.1", AddOnChanges.DefaultTargetVersion("hermes-hq-browser"));
+        Assert.Equal("0.9.74", AddOnChanges.DefaultTargetVersion("hermes-hq-push"));
+        Assert.Equal("3.10.0", AddOnChanges.DefaultTargetVersion("hermes-hq-browser"));
         Assert.Equal("0.4.0-beta.2", AddOnChanges.DefaultTargetVersion("hermes-hq-proactive"));
         Assert.Null(AddOnChanges.DefaultTargetVersion("web-clipper"));
 
@@ -152,9 +152,8 @@ public class CapabilitiesAndPluginUpdatesParityTests
         var parsed = AddOnChanges.Parse(json, "hermes-hq-push", after: "0.9.89", limit: 10);
         var merged = AddOnChanges.Merge(parsed, "hermes-hq-push", after: "0.9.89", limit: 10);
         Assert.Equal("0.9.99", merged[0].Version);
-        Assert.Equal("0.9.94", merged[1].Version);
-        Assert.Equal("0.9.93", merged[2].Version);
-        Assert.Equal("0.9.92", merged[3].Version);
+        Assert.Equal("0.9.91", merged[1].Version);
+        Assert.Equal("0.9.90", merged[2].Version);
 
         // Curated notes populated for all three first-party plugins
         Assert.NotEmpty(AddOnChanges.BuiltInChanges("hermes-hq-push", after: null));

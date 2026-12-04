@@ -1747,12 +1747,8 @@ final class PrimaryButton: UIControl {
         symbol.isHidden = kind != .talk
         if kind == .talk {
             glyph.path = nil
-            // [mac-ui-audit 2026-12-04] The Desktop Look's 28 pt circle on the Mac took the same 13 pt mark, a speck in
-            // the ink disc at 77 %: there it keeps the plain box's proportions (about half the circle), a weight up.
-            let deskMac = desk && !macTalk && DeviceWord.isMac
             let config = macTalk ? UIImage.SymbolConfiguration(pointSize: MacMessageBox.talkSymbol, weight: .bold)
-                : deskMac ? UIImage.SymbolConfiguration(pointSize: 15, weight: .bold)
-                : UIImage.SymbolConfiguration(pointSize: desk ? 13 : 17, weight: .semibold)
+                                 : UIImage.SymbolConfiguration(pointSize: desk ? 13 : 17, weight: .semibold)
             if let image = UIImage(systemName: "waveform", withConfiguration: config) {
                 let size = image.size
                 symbol.frame = CGRect(x: ((s - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(),

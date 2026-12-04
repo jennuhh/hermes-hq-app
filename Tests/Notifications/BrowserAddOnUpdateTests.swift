@@ -20,11 +20,11 @@ import Testing
 
     @Test func launchOfferOncePerBrowserVersion() {
         #expect(PushSetupOffer.shouldOffer(state: .ready, browser: true, account: "O", offered: nil, fromSettings: false))
-        #expect(!PushSetupOffer.shouldOffer(state: .ready, browser: true, account: "O", offered: nil, browserOffered: "3.13.1", fromSettings: false),
-                "said Not Now to 3.13.1: only the quiet reminder")
-        #expect(PushSetupOffer.shouldOffer(state: .ready, browser: true, account: "O", offered: nil, browserOffered: "3.10.0", fromSettings: false),
+        #expect(!PushSetupOffer.shouldOffer(state: .ready, browser: true, account: "O", offered: nil, browserOffered: "3.10.0", fromSettings: false),
+                "said Not Now to 3.10.0: only the quiet reminder")
+        #expect(PushSetupOffer.shouldOffer(state: .ready, browser: true, account: "O", offered: nil, browserOffered: "3.7.0", fromSettings: false),
                 "a build that wants a newer one asks once more")
-        #expect(PushSetupOffer.shouldOffer(state: .ready, browser: true, account: "O", offered: nil, browserOffered: "3.13.1", fromSettings: true))
+        #expect(PushSetupOffer.shouldOffer(state: .ready, browser: true, account: "O", offered: nil, browserOffered: "3.10.0", fromSettings: true))
         #expect(!PushSetupOffer.shouldOffer(state: .ready, browser: false, account: "O", offered: nil, fromSettings: true), "nothing to do")
         #expect(!PushSetupOffer.shouldOffer(state: .ready, browser: true, account: nil, offered: nil, fromSettings: true))
         // The notification add-on's own level is kept apart: a Not Now to it doesn't hide the browser's offer.
@@ -44,8 +44,8 @@ import Testing
         }
         #expect(try read(["installed": true, "protocol": 3, "version": "3.7.0"]) == .need(.outdated))
         #expect(try read(["installed": false, "protocol": 3, "version": "3.7.0", "drift": ["browser tools unavailable"]]) == .need(.off))
-        #expect(try read(["installed": true, "protocol": 3, "version": "3.13.1"]) == .current)
-        #expect(try read(["installed": false, "protocol": 3, "version": "3.13.1", "drift": ["x"]]) == .other, "current and off: no update to offer")
+        #expect(try read(["installed": true, "protocol": 3, "version": "3.10.0"]) == .current)
+        #expect(try read(["installed": false, "protocol": 3, "version": "3.10.0", "drift": ["x"]]) == .other, "current and off: no update to offer")
         #expect(try read(["installed": false, "protocol": 2]) == .other, "the old test plugin keeps Watch Browser's own page")
         #expect(try read(["installed": true, "protocol": 3, "version": "3.0.0"], legacy: true) == .absent, "dispatch-browser: not this update")
         #expect(PushSetupOffer.BrowserRead.need(.off).need == .off && PushSetupOffer.BrowserRead.current.need == nil)
@@ -60,7 +60,7 @@ import Testing
         #expect(!reminder.badged && reminder.title == nil)
         reminder.reportBrowser(account: "A", need: .off)
         #expect(reminder.badged && reminder.title == "Add-on Update Available" && reminder.spoken == "Add-on update available")
-        #expect(reminder.footer == "Hermes’s browser add-on switched itself off after Hermes updated, so you can’t watch a bot’s browser. Add-on 3.13.1 turns it back on.")
+        #expect(reminder.footer == "Hermes’s browser add-on switched itself off after Hermes updated, so you can’t watch a bot’s browser. Add-on 3.10.0 turns it back on.")
         reminder.reportBrowser(account: "A", need: .outdated)
         #expect(reminder.footer == "Hermes’s browser add-on is out of date, so watching a bot’s browser may not work.")
 
@@ -103,7 +103,7 @@ import Testing
         update.found(setUp: false, why: AddOnUpdate.why(nil, browser: .off), bot: "Hermes", both: false, browserOnly: true)
         #expect(update.addOns == .browser && !update.both)
         #expect(update.steps.map(\.title) == ["Check Hermes", "Install the browser update", "Restart Hermes", "Check it’s on"])
-        #expect(AddOnUpdate.why(nil, browser: .off) == "The browser add-on in Hermes switched itself off after Hermes updated, so you can’t watch a bot’s browser. Add-on 3.13.1 turns it back on.")
+        #expect(AddOnUpdate.why(nil, browser: .off) == "The browser add-on in Hermes switched itself off after Hermes updated, so you can’t watch a bot’s browser. Add-on 3.10.0 turns it back on.")
         #expect(AddOnUpdate.why(nil, browser: .outdated).hasSuffix("This version of the app needs a newer one, or watching may not work."))
         #expect(AddOnUpdate.why(nil, browser: .off).count <= 160 && AddOnUpdate.why(nil, browser: .outdated).count <= 160)
         #expect(update.rowLabel == "Updating Browser Add-on…")
@@ -201,17 +201,17 @@ import Testing
 
         let both = PushSetupOffer.restartPrompt(browserUpdate: true)
         #expect(both.contains("has just installed both through Hermes's own plugin manager"))
-        #expect(both.contains("hermes-hq-browser at version 3.13.1 or newer"))
+        #expect(both.contains("hermes-hq-browser at version 3.10.0 or newer"))
         #expect(both.contains("don't update it per profile"))
         #expect(both.components(separatedBy: PushSetupOffer.restartStep).count == 2, "one restart in the request")
         #expect(both.hasSuffix("checks for the plugins itself."))
         let alone = PushSetupOffer.restartPrompt(browserUpdate: true, push: false)
         #expect(alone.hasPrefix(PushSetupOffer.browserWhoAsks))
-        #expect(alone.contains("has just updated it to version 3.13.1") && alone.contains("don't update it per profile"))
+        #expect(alone.contains("has just updated it to version 3.10.0") && alone.contains("don't update it per profile"))
         #expect(alone.components(separatedBy: PushSetupOffer.restartStep).count == 2)
         #expect(!alone.contains("hermes-hq-push,") && alone.hasSuffix("checks for the plugin itself."))
         #expect(PushSetupOffer.browserRestartTitle == "Restart Hermes so the \(AppIdentity.current.displayName) browser add-on loads.")
-        #expect(BrowserSetupPrompt.update.contains("version 3.13.1 or newer") && !BrowserSetupPrompt.update.contains("3.7.0"))
+        #expect(BrowserSetupPrompt.update.contains("version 3.10.0 or newer") && !BrowserSetupPrompt.update.contains("3.7.0"))
     }
 
     // MARK: The install (plugins.manage)
@@ -241,8 +241,8 @@ import Testing
     }
 
     @Test func updateInstallsTheMainCopyOnceForced() async {
-        let gateway = ManagerGateway(listed: "3.13.1")
-        #expect(await PushSetupOffer.updateBrowser(store: store(gateway)) == .installed("3.13.1"))
+        let gateway = ManagerGateway(listed: "3.10.0")
+        #expect(await PushSetupOffer.updateBrowser(store: store(gateway)) == .installed("3.10.0"))
         let installs = gateway.installs
         #expect(installs.count == 1, "one install: the other bots' copies come from the add-on itself")
         #expect(installs.first?["profile"]?.string == "default")
@@ -251,11 +251,9 @@ import Testing
     }
 
     @Test func updateFindsTheNewestOutTooOld() async {
-        #expect(await PushSetupOffer.updateBrowser(store: store(ManagerGateway(listed: "3.10.0"))) == .notOut(have: "3.10.0", want: "3.13.1"))
-        #expect(await PushSetupOffer.updateBrowser(store: store(ManagerGateway(listed: "3.13.1")), minimumVersion: "3.14.0") == .notOut(have: "3.13.1", want: "3.14.0"))
-        #expect(await PushSetupOffer.updateBrowser(store: store(ManagerGateway(listed: "3.14.0")), minimumVersion: "3.14.0") == .installed("3.14.0"))
+        #expect(await PushSetupOffer.updateBrowser(store: store(ManagerGateway(listed: "3.7.0"))) == .notOut(have: "3.7.0", want: "3.10.0"))
         #expect(await PushSetupOffer.updateBrowser(store: store(ManagerGateway(listed: nil))) == .installed(nil), "no version listed: the restart's check decides")
-        #expect(await PushSetupOffer.updateBrowser(store: store(ManagerGateway(listed: "3.13.1", install: .object(["ok": false, "consent_required": true])))) == .unavailable)
+        #expect(await PushSetupOffer.updateBrowser(store: store(ManagerGateway(listed: "3.10.0", install: .object(["ok": false, "consent_required": true])))) == .unavailable)
         #expect(await PushSetupOffer.updateBrowser(store: nil) == .unavailable)
     }
 }

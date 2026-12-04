@@ -5719,10 +5719,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         }
         #if targetEnvironment(macCatalyst)
         updateTopBand()
-        // [mac-ui-audit] The side panel's rule follows the strip's line (`MacInspector.stripHeight`): the split lays out again.
-        var holder = parent
-        while let next = holder, !(next is RootSplitController) { holder = next.parent }
-        holder?.view.setNeedsLayout()
         #endif
     }
 

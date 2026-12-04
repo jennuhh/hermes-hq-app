@@ -677,9 +677,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     private let phoneCluster = UIView()
     private var allCount = -1
     private var phoneShowsAll = false
-    // [mac-crisp] The Mac's pills start on the replies' left edge (the row adds 4).
-    private lazy var scrollerToLeading = scroller.leadingAnchor.constraint(equalTo: view.leadingAnchor,
-                                                                          constant: tabs ? MacCanvas.readingLeading - 4 : 0)
+    private lazy var scrollerToLeading = scroller.leadingAnchor.constraint(equalTo: view.leadingAnchor)
     private lazy var scrollerToPinned = scroller.leadingAnchor.constraint(equalTo: leftRule.trailingAnchor, constant: 4)
     private lazy var scrollerToNew = scroller.trailingAnchor.constraint(equalTo: newChat.leadingAnchor, constant: -6)
     private lazy var scrollerToAll = tabs
@@ -1044,8 +1042,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         ]
         if tabs {
             constraints += [
-                // [mac-crisp] On the replies' left edge (24), not 8 pt from the card's edge.
-                pinnedSlot.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: MacCanvas.readingLeading),
+                pinnedSlot.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
                 pinnedSlot.topAnchor.constraint(equalTo: view.topAnchor),
                 pinnedSlot.bottomAnchor.constraint(equalTo: view.bottomAnchor),
                 leftRule.leadingAnchor.constraint(equalTo: pinnedSlot.trailingAnchor, constant: 8),
@@ -1273,8 +1270,6 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
             }
             fittedFor = -1
         }
-        // [mac-crisp] The tick parts the bot's chip from other chats: with none it stood alone after the chip.
-        if tabs { leftRule.isHidden = pinnedSlot.isHidden || entries.isEmpty }
         let onlyDetailChanged: Bool = {
             guard entries.count == shown.count else { return false }
             return zip(entries, shown).allSatisfy { a, b in

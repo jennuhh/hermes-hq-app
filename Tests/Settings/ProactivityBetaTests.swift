@@ -299,7 +299,7 @@ struct ProactivityBetaTests {
                       "Signal-Gated Idle Sweeps", "Unified Daily Brief", "Repetition Spotter", "Pending Offers", "Open Loops",
                       "24h Offer Budget", "Run Signal Check Now", "Hard safety fence", "calibration"]
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let files = ["App/Settings/ProactivityBetaPage.swift", "HermesKit/Plugins/ProactivityBeta.swift"]
+        let files = ["App/Settings/ProactivityBetaPage.swift", "App/Settings/ProactivitySubpages.swift", "HermesKit/Plugins/ProactivityBeta.swift"]
         for file in files {
             let text = try String(contentsOf: root.appendingPathComponent(file), encoding: .utf8)
             for phrase in banned { #expect(!text.contains(phrase), "\(file) says “\(phrase)”") }
@@ -363,11 +363,100 @@ struct ProactivityBetaTests {
 
     @Test func settingsSearchFindsProactivityBeta() {
         let entries = SettingsSearch.index(schema: [:])
-        for query in ["proactive", "proactivity", "open loops", "daily brief", "morning check-in", "quiet hours", "open items",
-                      "daytime looks"] {
+        for query in ["proactive", "proactivity", "open loops", "daily brief", "morning check-in", "midday check-in",
+                      "quiet hours", "open items", "daytime looks", "pace", "watch for", "leave alone",
+                      "what it may read", "where it tells you", "how it speaks up"] {
             let hits = SettingsSearch.results(query, in: entries)
             #expect(hits.contains { $0.target == .root("proactivity-beta") && $0.label == "Proactivity (Beta)" }, "\(query)")
         }
+    }
+
+    @Test func extendedSettingsDecodeAndOrganizedSummariesReadClearly() throws {
+        let json = """
+        {
+          "version": "0.6.0-beta.7",
+          "enabled": true,
+          "timezone": "America/Chicago",
+          "settings": {
+            "enabled": true,
+            "autonomy_mode": "full",
+            "morning_checkin": true,
+            "checkin_time": "07:30",
+            "checkin_days": "weekdays",
+            "morning_all_clear": false,
+            "midday_checkin": true,
+            "midday_time": "12:30",
+            "live_radar_hours": 2,
+            "scan_recent_chats": true,
+            "scout_tools_enabled": true,
+            "watch_all_bots": false,
+            "finds_go_to": "ideas",
+            "chat_lookup": false,
+            "focus_note": "Invoices and renewals",
+            "skip_note": "Family plans",
+            "in_turn_enabled": false,
+            "quiet_start": "22:00",
+            "quiet_end": "08:00"
+          }
+        }
+        """
+        var s = try Self.status(json)
+        #expect(s.hasMorningAllClear && s.morningAllClear == false)
+        #expect(s.hasSourcesSettings && s.scanRecentChats && s.scoutToolsEnabled)
+        #expect(s.hasWatchAllBots && s.watchAllBots == false)
+        #expect(s.hasFindsGoTo && s.findsGoTo == "ideas" && s.chatLookup == false)
+        #expect(s.hasGuidanceNotes && s.focusNote == "Invoices and renewals" && s.skipNote == "Family plans")
+        #expect(s.hasInTurnEnabled && s.inTurnEnabled == false)
+
+        // Pace detection & application.
+        #expect(ProactivityBeta.pace(for: s) == .attentive)
+        ProactivityBeta.Pace.light.apply(to: &s)
+        #expect(ProactivityBeta.pace(for: s) == .light)
+        ProactivityBeta.Pace.standard.apply(to: &s)
+        #expect(ProactivityBeta.pace(for: s) == .standard)
+        s.liveRadarHours = 4
+        #expect(ProactivityBeta.pace(for: s) == .custom)
+
+        // Summaries.
+        #expect(ProactivityBeta.morningSummary(s, locale: Self.us) == "7:30 AM · Weekdays")
+        #expect(ProactivityBeta.middaySummary(s, locale: Self.us) == "Off")
+        s.middayCheckin = true
+        #expect(ProactivityBeta.middaySummary(s, locale: Self.us) == "12:30 PM · Weekdays")
+        #expect(ProactivityBeta.quietHoursSummary(s, locale: Self.us) == "10:00 PM – 8:00 AM")
+        #expect(ProactivityBeta.clockZoneNote(s) == "Times use your gateway’s clock (America/Chicago).")
+
+        // Quiet hours window & overlap detection.
+        #expect(ProactivityBeta.isInQuietHours("22:00", quietStart: "22:00", quietEnd: "08:00") == true)
+        #expect(ProactivityBeta.isInQuietHours("07:30", quietStart: "22:00", quietEnd: "08:00") == true)
+        #expect(ProactivityBeta.isInQuietHours("08:00", quietStart: "22:00", quietEnd: "08:00") == false)
+        #expect(ProactivityBeta.isInQuietHours("12:30", quietStart: "22:00", quietEnd: "08:00") == false)
+        #expect(ProactivityBeta.isInQuietHours("03:00", quietStart: "01:00", quietEnd: "06:00") == true)
+        #expect(ProactivityBeta.isInQuietHours("08:00", quietStart: "08:00", quietEnd: "08:00") == false)
+        #expect(ProactivityBeta.quietOverlapNote(s, locale: Self.us)?.contains("7:30 AM") == true)
+        s.checkinTime = "08:00"
+        #expect(ProactivityBeta.quietOverlapNote(s, locale: Self.us) == nil)
+        s.checkinTime = "07:30"
+        s.autonomyMode = "observe"
+        #expect(ProactivityBeta.quietOverlapNote(s, locale: Self.us) == nil)
+
+        // Sources, Delivery, Guidance, Mode.
+        #expect(ProactivityBeta.sourcesSummary(s, isMainBot: true) == "2 of 3 on")
+        #expect(ProactivityBeta.sourcesSummary(s, isMainBot: false) == "All on")
+        #expect(ProactivityBeta.sourcesList(s, isMainBot: true) == "Your chats, Connected apps")
+        #expect(ProactivityBeta.placeWords("chat", botName: "Otto") == "In Otto’s Chat")
+        #expect(ProactivityBeta.placeWords("ideas") == "Tasks › Ideas")
+        #expect(ProactivityBeta.placeWords("page") == "Dashboard Only")
+        #expect(ProactivityBeta.guidanceSummary(s) == "Both set")
+        #expect(ProactivityBeta.appendStarter("Replies I owe people", to: "") == "Replies I owe people")
+        #expect(ProactivityBeta.appendStarter("Replies I owe people", to: "Invoices,") == "Invoices, Replies I owe people")
+        #expect(ProactivityBeta.appendStarter("invoices", to: "Invoices") == "Invoices")
+        #expect(ProactivityBeta.modeWords("observe") == "Keep Track Only")
+        #expect(ProactivityBeta.modeWords("prep") == "Check In & Speak Up")
+        #expect(ProactivityBeta.modeWords("full") == "Speak Up, Urgent First")
+
+        // Legacy payload keeps optional feature flags false.
+        let legacy = try Self.status(Self.legacyPayload)
+        #expect(!legacy.hasMorningAllClear && !legacy.hasSourcesSettings && !legacy.hasWatchAllBots && !legacy.hasFindsGoTo && !legacy.hasGuidanceNotes)
     }
 
     @Test func overviewDecodesTasksWaitingFindsOpenLoopsAndCheckIns() throws {
@@ -510,5 +599,15 @@ struct ProactivityBetaTests {
         #expect(client.log[1].body?["action"]?.string == "accept")
         #expect(client.log[2].method == "PATCH" && client.log[2].path == "/api/plugins/hermes-hq-proactive/loops/loop-1")
         #expect(client.log[2].body?["status"]?.string == "resolved")
+    }
+
+    /// The main page asks four questions, in this order; the Windows pane holds the same words.
+    @Test func mainPageSectionsAnswerOneQuestionEach() {
+        #expect(ProactivityBeta.SectionTitle.all == ["Today", "When It Checks In", "How It Reaches You", "What It Watches"])
+        #expect(Set(ProactivityBeta.SectionTitle.all).count == ProactivityBeta.SectionTitle.all.count)
+        #expect(ProactivityBeta.modeShortWords("observe") == "Track Only")
+        #expect(ProactivityBeta.modeShortWords("PREP") == "Speak Up")
+        #expect(ProactivityBeta.modeShortWords("full") == "Urgent First")
+        #expect(ProactivityBeta.modeShortWords("") == "Speak Up")
     }
 }

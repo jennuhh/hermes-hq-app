@@ -28,8 +28,6 @@ import UserNotifications
     private(set) var owner: String?
     /// Asked by Settings (`pluginState`) and the setup offer; the latest answer.
     private(set) var lastPluginState: PushPolicy.PluginState = .unknown
-    /// The latest `pluginVersion` reported by the signed-in gateway's `/status` route (nil until a 200 answer gives one).
-    private(set) var lastPluginVersion: String?
     /// [live-steps] The signed-in gateway's add-on pushes a reply's steps to its Lock Screen card (0.9.22's `liveSteps`).
     private(set) var liveStepsOffered = false
     /// [task-ideas] The last status read said the add-on serves Ideas (0.9.39+).
@@ -80,7 +78,7 @@ import UserNotifications
     func setOwner(_ owner: String?) {
         guard owner != self.owner else { return }
         self.owner = owner
-        epoch = UUID(); absentUntil = .distantPast; legacyStatus = false; lastPluginState = .unknown; lastPluginVersion = nil
+        epoch = UUID(); absentUntil = .distantPast; legacyStatus = false; lastPluginState = .unknown
         if let owner { ledger.adopt(owner); ledger.switchTo(owner); save() }
     }
 
@@ -221,7 +219,7 @@ import UserNotifications
             PushFaces.remove(account: owner)
         }
         owner = nil; epoch = UUID(); answers = PushAnswers(); ledger.clear(); save(); retry = !ledger.owed.isEmpty
-        lastPluginState = .unknown; lastPluginVersion = nil
+        lastPluginState = .unknown
     }
 
     /// What iOS allows (tests supply their own).
@@ -249,7 +247,6 @@ import UserNotifications
         let status = await probe(call, account: owner)
         guard epoch == admitted else { return }
         lastPluginState = PushPolicy.pluginState(status: status.status, body: status.body, legacy: legacyStatus)
-        lastPluginVersion = status.status == 200 ? (status.body?["pluginVersion"] as? String) : nil
         liveStepsOffered = status.status == 200 && PushPolicy.liveSteps(status.body)
         onStateChange?()
         guard status.status == 200 else {
@@ -298,7 +295,6 @@ import UserNotifications
         guard owner == self.owner else { return (.unknown, false, false) }
         let state = PushPolicy.pluginState(status: status.status, body: status.body, legacy: legacyStatus)
         lastPluginState = state
-        lastPluginVersion = status.status == 200 ? (status.body?["pluginVersion"] as? String) : nil
         liveStepsOffered = status.status == 200 && PushPolicy.liveSteps(status.body)
         taskIdeasServed = status.status == 200 && PushPolicy.taskIdeas(status.body)
         if state != .unknown { absentUntil = .distantPast }

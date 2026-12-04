@@ -340,19 +340,15 @@ final class MacFilesHeaderView: UIView {
         label.text = title
         label.accessibilityTraits = .header
         label.setContentHuggingPriority(.required, for: .horizontal)
-        // Align tool title to `MacCanvas.pageLeading` (UIKit starts bar items ~5.5 pt from the edge). [mac-ui-audit
-        // 2026-12-04] A fixed lead, not the stack's layout margins: the bar didn't honour those, and "Artifacts" stood
-        // 4.5 pt left of "Sessions" and "Jobs" (measured, 7 px apart).
-        let lead = UIView()
-        lead.isUserInteractionEnabled = false
-        lead.widthAnchor.constraint(equalToConstant: max(0, MacCanvas.pageLeading - 5.5)).isActive = true
-        let stack = UIStackView(arrangedSubviews: [lead, label] + (popUp.map { [$0] } ?? []))
+        let stack = UIStackView(arrangedSubviews: [label] + (popUp.map { [$0] } ?? []))
         stack.spacing = 12
-        stack.setCustomSpacing(0, after: lead)
         stack.alignment = .center
-        let item = UIBarButtonItem(customView: stack)
-        item.hidesSharedBackground = true   // words and a pop-up on the bar, not a glass button
-        return item
+        // Align tool title to `MacCanvas.pageLeading` (UIKit starts bar items ~10 pt from the edge).
+        stack.isLayoutMarginsRelativeArrangement = true
+        stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: max(0, MacCanvas.pageLeading - 10), bottom: 0, trailing: 0)
+        let lead = UIBarButtonItem(customView: stack)
+        lead.hidesSharedBackground = true   // words and a pop-up on the bar, not a glass button
+        return lead
     }
 
     static func popUp(identifier: String) -> UIButton {

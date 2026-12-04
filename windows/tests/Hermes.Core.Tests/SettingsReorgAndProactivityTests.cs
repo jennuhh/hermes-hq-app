@@ -131,7 +131,7 @@ public sealed class SettingsReorgAndProactivityTests
         Assert.Contains(SettingsSearch.Results("session strip", index), h => h.Target == "row:session-strip");
         Assert.Contains(SettingsSearch.Results("proactivity", index), h => h.Target == "proactivity-beta" && h.Label == ProactivityBeta.PageLabel);
         Assert.Contains(SettingsSearch.Results("open loops", index), h => h.Target == "proactivity-beta");
-        foreach (var q in new[] { "morning check-in", "quiet hours", "open items", "daytime looks", "daily brief", "proactive" })
+        foreach (var q in new[] { "morning check-in", "midday check-in", "quiet hours", "open items", "daytime looks", "daily brief", "proactive", "pace", "watch for", "leave alone", "what it may read", "where it tells you", "how it speaks up" })
             Assert.Contains(SettingsSearch.Results(q, index), h => h.Target == "proactivity-beta");
         Assert.Contains(SettingsSearch.Results("auxiliary models", index), h => h.Target == "auxiliary-models");
         Assert.Contains(SettingsSearch.Results("fallback models", index), h => h.Target == "models");
@@ -294,6 +294,88 @@ public sealed class SettingsReorgAndProactivityTests
         Assert.Equal("Weekdays", ProactivityBeta.DaysWords("weekdays"));
         Assert.Equal("Every 3 hours", ProactivityBeta.LooksWords(3));
         Assert.Equal("Off", ProactivityBeta.LooksWords(0));
+    }
+
+    [Fact]
+    public void ProactivityOrganizedSettingsAndQuietOverlapMatchApple()
+    {
+        const string extendedJson = """
+        {
+          "version": "0.6.0-beta.7",
+          "enabled": true,
+          "timezone": "America/Chicago",
+          "settings": {
+            "enabled": true,
+            "autonomy_mode": "full",
+            "morning_checkin": true,
+            "checkin_time": "07:30",
+            "checkin_days": "weekdays",
+            "morning_all_clear": false,
+            "midday_checkin": true,
+            "midday_time": "12:30",
+            "live_radar_hours": 2,
+            "scan_recent_chats": true,
+            "scout_tools_enabled": true,
+            "watch_all_bots": false,
+            "finds_go_to": "ideas",
+            "chat_lookup": false,
+            "focus_note": "Invoices and renewals",
+            "skip_note": "Family plans",
+            "in_turn_enabled": false,
+            "quiet_start": "22:00",
+            "quiet_end": "08:00"
+          }
+        }
+        """;
+        var s = ProactivityStatus.Parse(extendedJson);
+        Assert.True(s.HasMorningAllClear && !s.MorningAllClear);
+        Assert.True(s.HasSourcesSettings && s.ScanRecentChats && s.ScoutToolsEnabled);
+        Assert.True(s.HasWatchAllBots && !s.WatchAllBots);
+        Assert.True(s.HasFindsGoTo && s.FindsGoTo == "ideas" && !s.ChatLookup);
+        Assert.True(s.HasGuidanceNotes && s.FocusNote == "Invoices and renewals" && s.SkipNote == "Family plans");
+        Assert.True(s.HasInTurnEnabled && !s.InTurnEnabled);
+
+        Assert.Equal(ProactivityPace.Attentive, ProactivityBeta.PaceFor(s));
+        s = ProactivityBeta.ApplyPace(s, ProactivityPace.Light);
+        Assert.Equal(ProactivityPace.Light, ProactivityBeta.PaceFor(s));
+        s = ProactivityBeta.ApplyPace(s, ProactivityPace.Standard);
+        Assert.Equal(ProactivityPace.Standard, ProactivityBeta.PaceFor(s));
+        s = s with { LiveRadarHours = 4 };
+        Assert.Equal(ProactivityPace.Custom, ProactivityBeta.PaceFor(s));
+
+        Assert.Equal("7:30 AM · Weekdays", ProactivityBeta.MorningSummary(s, Us));
+        Assert.Equal("Off", ProactivityBeta.MiddaySummary(s, Us));
+        s = s with { MiddayCheckin = true };
+        Assert.Equal("12:30 PM · Weekdays", ProactivityBeta.MiddaySummary(s, Us));
+        Assert.Equal("10:00 PM – 8:00 AM", ProactivityBeta.QuietHoursSummary(s, Us));
+        Assert.Equal("Times use your gateway’s clock (America/Chicago).", ProactivityBeta.ClockZoneNote(s));
+
+        Assert.True(ProactivityBeta.IsInQuietHours("22:00", "22:00", "08:00"));
+        Assert.True(ProactivityBeta.IsInQuietHours("07:30", "22:00", "08:00"));
+        Assert.False(ProactivityBeta.IsInQuietHours("08:00", "22:00", "08:00"));
+        Assert.False(ProactivityBeta.IsInQuietHours("12:30", "22:00", "08:00"));
+        Assert.True(ProactivityBeta.IsInQuietHours("03:00", "01:00", "06:00"));
+        Assert.False(ProactivityBeta.IsInQuietHours("08:00", "08:00", "08:00"));
+        Assert.Contains("7:30 AM", ProactivityBeta.QuietOverlapNote(s, Us));
+        Assert.Null(ProactivityBeta.QuietOverlapNote(s with { CheckinTime = "08:00" }, Us));
+        Assert.Null(ProactivityBeta.QuietOverlapNote(s with { AutonomyMode = "observe" }, Us));
+
+        Assert.Equal("2 of 3 on", ProactivityBeta.SourcesSummary(s, isMainBot: true));
+        Assert.Equal("All on", ProactivityBeta.SourcesSummary(s, isMainBot: false));
+        Assert.Equal("Your chats, Connected apps", ProactivityBeta.SourcesList(s, isMainBot: true));
+        Assert.Equal("In Otto’s Chat", ProactivityBeta.PlaceWords("chat", "Otto"));
+        Assert.Equal("Tasks › Ideas", ProactivityBeta.PlaceWords("ideas"));
+        Assert.Equal("Dashboard Only", ProactivityBeta.PlaceWords("page"));
+        Assert.Equal("Both set", ProactivityBeta.GuidanceSummary(s));
+        Assert.Equal("Replies I owe people", ProactivityBeta.AppendStarter("Replies I owe people", ""));
+        Assert.Equal("Invoices, Replies I owe people", ProactivityBeta.AppendStarter("Replies I owe people", "Invoices,"));
+        Assert.Equal("Invoices", ProactivityBeta.AppendStarter("invoices", "Invoices"));
+        Assert.Equal("Keep Track Only", ProactivityBeta.ModeWords("observe"));
+        Assert.Equal("Check In & Speak Up", ProactivityBeta.ModeWords("prep"));
+        Assert.Equal("Speak Up, Urgent First", ProactivityBeta.ModeWords("full"));
+
+        var legacy = ProactivityStatus.Parse(ProactivityLegacyJson);
+        Assert.False(legacy.HasMorningAllClear || legacy.HasSourcesSettings || legacy.HasWatchAllBots || legacy.HasFindsGoTo || legacy.HasGuidanceNotes);
     }
 
     [Fact]
@@ -490,5 +572,15 @@ public sealed class SettingsReorgAndProactivityTests
         Assert.Contains("every 3 steps", MixtureRecord.AdviceLine(MixtureRecord.Presets(moa).Get("balanced")));
         var saved = await api.SetMoaAsync(MixtureRecord.Mirrored(moa));
         Assert.Equal("balanced", saved.Str("default_preset"));
+    }
+
+    [Fact]
+    public void ProactivityMainSectionsMatchApple()
+    {
+        Assert.Equal(["Today", "When It Checks In", "How It Reaches You", "What It Watches"], ProactivityBeta.SectionTitle.All);
+        Assert.Equal("Track Only", ProactivityBeta.ModeShortWords("observe"));
+        Assert.Equal("Speak Up", ProactivityBeta.ModeShortWords("PREP"));
+        Assert.Equal("Urgent First", ProactivityBeta.ModeShortWords("full"));
+        Assert.Equal("Speak Up", ProactivityBeta.ModeShortWords(""));
     }
 }

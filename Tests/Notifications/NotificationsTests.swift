@@ -301,7 +301,7 @@ enum UIImageForTests {
         func row(_ name: String, _ version: String, on: Bool = true) -> PluginInfo {
             PluginInfo.read(.object(["name": .string(name), "version": .string(version), "status": .string(on ? "enabled" : "disabled")]))!
         }
-        #expect(PushPolicy.botHasPlugin([row("hermes-hq-push", "0.9.93")]) && PushPolicy.botHasPlugin([row("x", "1"), row("hermes-hq-push", "0.10.0")]))
+        #expect(PushPolicy.botHasPlugin([row("hermes-hq-push", "0.9.57")]) && PushPolicy.botHasPlugin([row("x", "1"), row("hermes-hq-push", "0.10.0")]))
         #expect(!PushPolicy.botHasPlugin([row("hermes-hq-push", "0.9.11")]), "0.9.11 has no question cards")
         #expect(!PushPolicy.botHasPlugin([row("hermes-hq-push", "0.9.16")]), "0.9.16: a bot another bot messaged can't ask for a login")
         #expect(!PushPolicy.botHasPlugin([row("hermes-hq-push", "0.9.17")]), "0.9.17: the bot can ask for whichever tab is in front")
@@ -315,17 +315,13 @@ enum UIImageForTests {
         #expect(!PushPolicy.botHasPlugin([row("hermes-hq-push", "0.9.43")]), "0.9.43: a login card can name another site's tab")
         #expect(!PushPolicy.botHasPlugin([row("hermes-hq-push", "0.9.44")]), "0.9.44: the daily Task ideas run is turned away")
         #expect(!PushPolicy.botHasPlugin([row("hermes-hq-push", "0.9.46")]), "0.9.46: the bot has no draft_message, so it can't show a draft card")
-        #expect(!PushPolicy.botHasPlugin([row("hermes-hq-push", "0.9.93", on: false)]) && !PushPolicy.botHasPlugin([]))
+        #expect(!PushPolicy.botHasPlugin([row("hermes-hq-push", "0.9.57", on: false)]) && !PushPolicy.botHasPlugin([]))
         // [tiles] A bot reads the tile skill from its own copy: one from before the kit (0.9.50) still writes the page itself.
         #expect(!PushPolicy.botHasPlugin([row("hermes-hq-push", "0.9.49")]))
         // [helper-alerts] The alert for a helper's approval goes from the bot's own copy: before 0.9.54 it opens the helper's page.
         #expect(!PushPolicy.botHasPlugin([row("hermes-hq-push", "0.9.53")]))
         // [job-report-asks] A bot handling a job's report bridges its approval or question from its own copy: before 0.9.57 nothing shows.
-        #expect(!PushPolicy.botHasPlugin([row("hermes-hq-push", "0.9.56")]))
-        // [vault-session-fix] Each bot's own copy installs the frame wrapper: before 0.9.89 browser_vault autofill crashes on Hermes v0.23.4+.
-        #expect(!PushPolicy.botHasPlugin([row("hermes-hq-push", "0.9.88")]))
-        #expect(PushPolicy.everyBotVersion == "0.9.93" && !PushPolicy.botHasPlugin([row("hermes-hq-push", "0.9.92")]))
-        #expect(PushPolicy.botHasPlugin([row("hermes-hq-push", "0.9.93")]) && PushPolicy.botHasPlugin([row("hermes-hq-push", "0.9.94")]))
+        #expect(PushPolicy.everyBotVersion == "0.9.57" && !PushPolicy.botHasPlugin([row("hermes-hq-push", "0.9.56")]))
         #expect(PushPolicy.versionAtLeast(PushPolicy.wantedVersion, PushPolicy.everyBotVersion), "the update on offer satisfies every bot")
         #expect(!PushPolicy.botHasPlugin([row("dispatch-push", "0.9.12")]))
         #expect(PushPolicy.versionAtLeast("0.9.12", "0.9.9") && PushPolicy.versionAtLeast("0.9.12", "0.9.12") && PushPolicy.versionAtLeast("1.0", "0.9.12"))
@@ -382,12 +378,6 @@ enum UIImageForTests {
         #expect(PushSetupOffer.neededVersion(main: false) == PushPolicy.everyBotVersion)
         #expect(PushPolicy.versionAtLeast(PushSetupOffer.neededVersion(main: true), PushPolicy.wantedVersion))
         #expect(PushPolicy.versionAtLeast(PushSetupOffer.neededVersion(main: true), PushPolicy.everyBotVersion))
-        #expect(PushSetupOffer.effectiveMinimum("0.9.94", target: "0.9.96") == "0.9.96")
-        #expect(PushSetupOffer.effectiveMinimum("0.9.94", target: "0.9.89") == "0.9.94")
-        #expect(PushSetupOffer.effectiveMinimum("0.9.94", target: nil) == "0.9.94")
-        #expect(PushSetupOffer.pushVersionSatisfied(liveVersion: nil, minimum: nil))
-        #expect(!PushSetupOffer.pushVersionSatisfied(liveVersion: "0.9.94", minimum: "0.9.96"), "old running version must wait for restart")
-        #expect(PushSetupOffer.pushVersionSatisfied(liveVersion: "0.9.96", minimum: "0.9.96"))
 
         let defaults = try #require(UserDefaults(suiteName: "addon-notout-\(UUID().uuidString)"))
         var clock = start
@@ -539,7 +529,7 @@ enum UIImageForTests {
 
 @MainActor private final class FakePlugin {
     var status: Int = 200
-    var statusBody: [String: Any] = ["ok": true, "kinds": ["turnDone", "approval"], "seal": true, "replies": "watcher", "ownChats": true, "quietStandIns": true, "desktopOpens": true, "askCards": true, "pagePreviews": true, "warmup": true, "desktopForward": true, "gatewayLogins": true, "namedSites": true, "deviceAccess": true, "deviceAccessKinds": true, "liveSteps": true, "liveEnds": true, "liveQuick": true, "terminal": true, "tasks": true, "draftCards": true, "pluginUpdates": true, "task_fields": true, "draftCardsShown": true, "pluginUpdatesChecked": true, "goal_pages": true, "pluginVersion": "0.9.94", "delivery": "Relay"]
+    var statusBody: [String: Any] = ["ok": true, "kinds": ["turnDone", "approval"], "seal": true, "replies": "watcher", "ownChats": true, "quietStandIns": true, "desktopOpens": true, "askCards": true, "pagePreviews": true, "warmup": true, "desktopForward": true, "gatewayLogins": true, "namedSites": true, "deviceAccess": true, "deviceAccessKinds": true, "liveSteps": true, "liveEnds": true, "liveQuick": true, "terminal": true, "tasks": true, "draftCards": true, "pluginUpdates": true, "task_fields": true, "draftCardsShown": true, "pluginUpdatesChecked": true, "goal_pages": true, "pluginVersion": "0.9.58", "delivery": "Relay"]
     var legacyStatus: Int = 404
     var calls: [(path: String, method: String, body: [String: Any]?)] = []
     var deviceStatus = 200

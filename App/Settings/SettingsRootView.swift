@@ -2026,11 +2026,16 @@ extension SettingsRowLabel {
         "creditcard": ("creditcard.fill", Tile.green),
         "cloud": ("cloud.fill", Tile.sky),
         "sparkles": ("sparkles", Tile.purple),
-        // [proactivity-settings] Proactivity's sunrise, its page row, and its quiet-hours rows
+        // [proactivity-settings] Proactivity's sunrise, schedule, quiet-hours, sources, and behavior rows
         "sun.horizon": ("sun.horizon.fill", Tile.amber),
+        "sun.max": ("sun.max.fill", Tile.orange),
         "rectangle.stack": ("rectangle.stack.fill", Tile.blue),
         "moon": ("moon.fill", Tile.indigo),
         "sunrise": ("sunrise.fill", Tile.orange),
+        "doc.text.magnifyingglass": ("doc.text.magnifyingglass", Tile.teal),
+        "slider.horizontal.3": ("slider.horizontal.3", Tile.purple),
+        "checkmark.circle": ("checkmark.circle.fill", Tile.green),
+        "pause.circle": ("pause.circle.fill", Tile.amber),
         "point.3.connected.trianglepath.dotted": ("point.3.filled.connected.trianglepath.dotted", Tile.teal),
         "powerplug": ("powerplug.fill", Tile.teal),   // Capabilities › Connectors (Mac polish #90)
         "rectangle.split.3x1": ("rectangle.split.3x1.fill", Tile.amber),   // More's Kanban tile

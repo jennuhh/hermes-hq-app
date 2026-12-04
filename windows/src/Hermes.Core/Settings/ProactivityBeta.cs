@@ -16,6 +16,16 @@ public static class ProactivityBeta
     public const string PluginSource = "mrcharlesiv/hermes-hq-plugins/hermes-hq-proactive";
     public const string PageLabel = "Proactivity (Beta)";
     public const string Route = "/api/plugins/hermes-hq-proactive";
+
+    /// The main pane's section headers, one question each (Apple uses the same words).
+    public static class SectionTitle
+    {
+        public const string Today = "Today";
+        public const string When = "When It Checks In";
+        public const string Reach = "How It Reaches You";
+        public const string Watch = "What It Watches";
+        public static readonly string[] All = [Today, When, Reach, Watch];
+    }
     public const string FallbackVersion = "0.6.0-beta.3";
     public const string Description = "Keeps track of what's left open in your chats and checks in each morning.";
 
@@ -47,6 +57,179 @@ public static class ProactivityBeta
         foreach (var (value, title) in LookChoices) if (value == hours) return title;
         return $"Every {hours} hours";
     }
+
+    // ---------------------------------------------------------------- Organized Settings Summaries & Choices
+
+    public static readonly IReadOnlyList<ProactivityPace> PacePresets =
+        [ProactivityPace.Light, ProactivityPace.Standard, ProactivityPace.Attentive];
+
+    public static string PaceTitle(ProactivityPace pace) => pace switch
+    {
+        ProactivityPace.Light => "Light",
+        ProactivityPace.Standard => "Standard",
+        ProactivityPace.Attentive => "Attentive",
+        _ => "Custom",
+    };
+
+    public static string PaceDetail(ProactivityPace pace) => pace switch
+    {
+        ProactivityPace.Light => "One check-in each morning.",
+        ProactivityPace.Standard => "Morning check-in and quiet looks every 3 hours.",
+        ProactivityPace.Attentive => "Morning and midday check-ins, looks every 2 hours.",
+        _ => "Using your custom check-in schedule.",
+    };
+
+    public static JsonObject? PaceFields(ProactivityPace pace) => pace switch
+    {
+        ProactivityPace.Light => new JsonObject { ["morning_checkin"] = true, ["midday_checkin"] = false, ["live_radar_hours"] = 0 },
+        ProactivityPace.Standard => new JsonObject { ["morning_checkin"] = true, ["midday_checkin"] = false, ["live_radar_hours"] = 3 },
+        ProactivityPace.Attentive => new JsonObject { ["morning_checkin"] = true, ["midday_checkin"] = true, ["live_radar_hours"] = 2 },
+        _ => null,
+    };
+
+    public static ProactivityStatus ApplyPace(ProactivityStatus s, ProactivityPace pace) => pace switch
+    {
+        ProactivityPace.Light => s with { MorningCheckin = true, MiddayCheckin = false, LiveRadarHours = 0 },
+        ProactivityPace.Standard => s with { MorningCheckin = true, MiddayCheckin = false, LiveRadarHours = 3 },
+        ProactivityPace.Attentive => s with { MorningCheckin = true, MiddayCheckin = true, LiveRadarHours = 2 },
+        _ => s,
+    };
+
+    public static ProactivityPace PaceFor(ProactivityStatus s)
+    {
+        if (s.MorningCheckin && !s.MiddayCheckin && s.LiveRadarHours == 0) return ProactivityPace.Light;
+        if (s.MorningCheckin && !s.MiddayCheckin && s.LiveRadarHours == 3) return ProactivityPace.Standard;
+        if (s.MorningCheckin && s.MiddayCheckin && s.LiveRadarHours == 2) return ProactivityPace.Attentive;
+        return ProactivityPace.Custom;
+    }
+
+    public static string MorningSummary(ProactivityStatus s, CultureInfo? culture = null) =>
+        !s.MorningCheckin ? "Off" : $"{ClockWords(s.CheckinTime, culture)} · {(s.CheckinDays == "weekdays" ? "Weekdays" : "Daily")}";
+
+    public static string MiddaySummary(ProactivityStatus s, CultureInfo? culture = null) =>
+        !s.MiddayCheckin ? "Off" : $"{ClockWords(s.MiddayTime, culture)} · Weekdays";
+
+    public static string QuietHoursSummary(ProactivityStatus s, CultureInfo? culture = null) =>
+        $"{ClockWords(s.QuietStart, culture)} – {ClockWords(s.QuietEnd, culture)}";
+
+    /// True when `hhmm` falls inside the half-open quiet window `[quietStart, quietEnd)`.
+    public static bool IsInQuietHours(string hhmm, string quietStart, string quietEnd)
+    {
+        if (HourMinute(hhmm) is not { } tm || HourMinute(quietStart) is not { } sm || HourMinute(quietEnd) is not { } em)
+            return false;
+        var t = tm.Hour * 60 + tm.Minute;
+        var s = sm.Hour * 60 + sm.Minute;
+        var e = em.Hour * 60 + em.Minute;
+        if (s == e) return false;
+        return s < e ? (t >= s && t < e) : (t >= s || t < e);
+    }
+
+    public static string? QuietOverlapNote(ProactivityStatus s, CultureInfo? culture = null)
+    {
+        if (s.IsObserveOnly) return null;
+        var morningClash = s.MorningCheckin && IsInQuietHours(s.CheckinTime, s.QuietStart, s.QuietEnd);
+        var middayClash = s.MiddayCheckin && IsInQuietHours(s.MiddayTime, s.QuietStart, s.QuietEnd);
+        var window = QuietHoursSummary(s, culture);
+        if (morningClash && middayClash)
+            return $"Morning ({ClockWords(s.CheckinTime, culture)}) and midday ({ClockWords(s.MiddayTime, culture)}) check-ins fall during quiet hours ({window}).";
+        if (morningClash)
+            return $"Morning check-in ({ClockWords(s.CheckinTime, culture)}) falls during quiet hours ({window}).";
+        if (middayClash)
+            return $"Midday check-in ({ClockWords(s.MiddayTime, culture)}) falls during quiet hours ({window}).";
+        return null;
+    }
+
+    public static string ClockZoneNote(ProactivityStatus s) =>
+        !string.IsNullOrWhiteSpace(s.Timezone)
+            ? $"Times use your gateway’s clock ({s.Timezone})."
+            : "Times use your gateway’s clock.";
+
+    public static string SourcesSummary(ProactivityStatus s, bool isMainBot)
+    {
+        var includeBots = isMainBot && s.HasWatchAllBots;
+        var total = includeBots ? 3 : 2;
+        var active = (s.ScanRecentChats ? 1 : 0) + (s.ScoutToolsEnabled ? 1 : 0) + (includeBots && s.WatchAllBots ? 1 : 0);
+        if (active == 0) return "Off";
+        if (active == total) return "All on";
+        return $"{active} of {total} on";
+    }
+
+    public static string SourcesList(ProactivityStatus s, bool isMainBot)
+    {
+        var names = new List<string>();
+        if (s.ScanRecentChats) names.Add("Your chats");
+        if (s.ScoutToolsEnabled) names.Add("Connected apps");
+        if (isMainBot && s.HasWatchAllBots && s.WatchAllBots) names.Add("Other bots");
+        return names.Count == 0 ? "Not reading any sources" : string.Join(", ", names);
+    }
+
+    public static IReadOnlyList<ProactivityChoice> PlaceChoices(string botName) =>
+    [
+        new("chat", $"In {botName}’s Chat", "Messages you right in chat when something needs you."),
+        new("ideas", "Tasks › Ideas", "Saves cards in Tasks › Ideas to review on your own time."),
+        new("page", "Dashboard Only", "Nothing is sent. Check the Proactivity dashboard whenever you like."),
+    ];
+
+    public static string PlaceWords(string place, string? botName = null) => place.ToLowerInvariant() switch
+    {
+        "ideas" => "Tasks › Ideas",
+        "page" => "Dashboard Only",
+        _ => !string.IsNullOrWhiteSpace(botName) ? $"In {botName}’s Chat" : "Bot Chat",
+    };
+
+    public static readonly IReadOnlyList<string> WatchForStarters =
+        ["Replies I owe people", "Anything with a date this week", "Invoices and renewals"];
+
+    public static readonly IReadOnlyList<string> LeaveAloneStarters =
+        ["Family plans", "Passing ideas", "Routine updates"];
+
+    public static string GuidanceSummary(ProactivityStatus s)
+    {
+        var hasFocus = !string.IsNullOrWhiteSpace(s.FocusNote);
+        var hasSkip = !string.IsNullOrWhiteSpace(s.SkipNote);
+        if (hasFocus && hasSkip) return "Both set";
+        if (hasFocus) return "Watch for";
+        if (hasSkip) return "Leave alone";
+        return "Not set";
+    }
+
+    public static string GuidanceSubtitle(ProactivityStatus s, string botName)
+    {
+        if (!string.IsNullOrWhiteSpace(s.FocusNote)) return $"Watch for: {s.FocusNote}";
+        if (!string.IsNullOrWhiteSpace(s.SkipNote)) return $"Leave alone: {s.SkipNote}";
+        return $"Tell {botName} what to highlight or ignore";
+    }
+
+    public static string AppendStarter(string starter, string current)
+    {
+        var trimmed = (current ?? "").Trim();
+        if (trimmed.Length == 0) return starter;
+        if (trimmed.Contains(starter, StringComparison.OrdinalIgnoreCase)) return trimmed;
+        var clean = trimmed.TrimEnd(',', '.').Trim();
+        return clean.Length == 0 ? starter : $"{clean}, {starter}";
+    }
+
+    public static readonly IReadOnlyList<ProactivityChoice> ModeChoices =
+    [
+        new("observe", "Keep Track Only", "Notes what’s left open. No check-ins and no messages."),
+        new("prep", "Check In & Speak Up", "Posts check-ins and speaks up when something needs you."),
+        new("full", "Speak Up, Urgent First", "Same as above, and flags overdue items as time-sensitive."),
+    ];
+
+    public static string ModeWords(string mode)
+    {
+        var lower = (mode ?? "").ToLowerInvariant();
+        foreach (var c in ModeChoices) if (c.Value == lower) return c.Title;
+        return "Check In & Speak Up";
+    }
+
+    /// The mode in a word or two, for the main pane's row value (the full title is on the How It Speaks Up page).
+    public static string ModeShortWords(string mode) => (mode ?? "").ToLowerInvariant() switch
+    {
+        "observe" => "Track Only",
+        "full" => "Urgent First",
+        _ => "Speak Up",
+    };
 
     /// "08:00" → "8:00 AM" (or "08:00" in a 24-hour culture). Never shows the wire's "22:00".
     public static string ClockWords(string hhmm, CultureInfo? culture = null)
@@ -211,6 +394,10 @@ public static class ProactivityBeta
 
 public enum ProactivityTone { On, Quiet, Busy, Warn, Off }
 
+public enum ProactivityPace { Light, Standard, Attentive, Custom }
+
+public sealed record ProactivityChoice(string Value, string Title, string Detail);
+
 public sealed record ProactivityHeadline(string Words, ProactivityTone Tone);
 
 /// Live status payload from `GET /api/plugins/hermes-hq-proactive/status` (`ProactivityBeta.Status`). Every 0.6.0
@@ -254,7 +441,21 @@ public sealed record ProactivityStatus(
     bool HasNextCheckinField,
     DateTimeOffset? NextCheckinAt,
     string? NextCheckinSlot,
-    string? LastCheckinOutcome)
+    string? LastCheckinOutcome,
+    bool HasMorningAllClear = false,
+    bool MorningAllClear = true,
+    bool HasSourcesSettings = false,
+    bool ScanRecentChats = true,
+    bool HasWatchAllBots = false,
+    bool WatchAllBots = true,
+    bool HasFindsGoTo = false,
+    string FindsGoTo = "chat",
+    bool ChatLookup = true,
+    bool HasGuidanceNotes = false,
+    string FocusNote = "",
+    string SkipNote = "",
+    bool HasInTurnEnabled = false,
+    bool InTurnEnabled = true)
 {
     public int Waiting => WaitingOffers + PendingTasks;
     public bool CheckingInNow => string.Equals(LastCheckinOutcome, "running", StringComparison.OrdinalIgnoreCase);
@@ -280,7 +481,15 @@ public sealed record ProactivityStatus(
         var inboxGoesTo = inbox.Text("goes_to");
         var inboxToChat = inbox.Bool("to_chat") ?? (inboxGoesTo == null || inboxGoesTo == "chat");
         var hasNextField = root is JsonObject rootObj && rootObj.ContainsKey("next_checkin");
-        var hasSchedule = settings is JsonObject settingsObj && settingsObj.ContainsKey("morning_checkin");
+        var settingsObj = settings as JsonObject;
+        var hasSchedule = settingsObj?.ContainsKey("morning_checkin") == true;
+        var hasMorningAllClear = settingsObj?.ContainsKey("morning_all_clear") == true;
+        var hasSourcesSettings = settingsObj != null && (settingsObj.ContainsKey("scan_recent_chats") || settingsObj.ContainsKey("scout_tools_enabled"));
+        var hasWatchAllBots = settingsObj?.ContainsKey("watch_all_bots") == true;
+        var hasFindsGoTo = settingsObj?.ContainsKey("finds_go_to") == true;
+        var hasGuidanceNotes = settingsObj != null && (settingsObj.ContainsKey("focus_note") || settingsObj.ContainsKey("skip_note"));
+        var hasInTurnEnabled = settingsObj?.ContainsKey("in_turn_enabled") == true;
+        var findsGoTo = (settings.Text("finds_go_to") ?? inboxGoesTo ?? "chat").ToLowerInvariant();
         return new ProactivityStatus(
             Version: root.Text("version") ?? "0.1.0-beta.1",
             Beta: root.Bool("beta") ?? true,
@@ -320,7 +529,21 @@ public sealed record ProactivityStatus(
             HasNextCheckinField: hasNextField,
             NextCheckinAt: ProactivityBeta.Date(root.Get("next_checkin").Text("at")),
             NextCheckinSlot: root.Get("next_checkin").Text("slot"),
-            LastCheckinOutcome: root.Get("last_checkin").Text("outcome"));
+            LastCheckinOutcome: root.Get("last_checkin").Text("outcome"),
+            HasMorningAllClear: hasMorningAllClear,
+            MorningAllClear: settings.Bool("morning_all_clear") ?? true,
+            HasSourcesSettings: hasSourcesSettings,
+            ScanRecentChats: settings.Bool("scan_recent_chats") ?? true,
+            HasWatchAllBots: hasWatchAllBots,
+            WatchAllBots: settings.Bool("watch_all_bots") ?? true,
+            HasFindsGoTo: hasFindsGoTo,
+            FindsGoTo: findsGoTo,
+            ChatLookup: settings.Bool("chat_lookup") ?? true,
+            HasGuidanceNotes: hasGuidanceNotes,
+            FocusNote: settings.Text("focus_note") ?? "",
+            SkipNote: settings.Text("skip_note") ?? "",
+            HasInTurnEnabled: hasInTurnEnabled,
+            InTurnEnabled: settings.Bool("in_turn_enabled") ?? true);
     }
 }
 

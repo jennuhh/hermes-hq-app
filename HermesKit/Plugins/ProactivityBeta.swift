@@ -17,6 +17,15 @@ nonisolated enum ProactivityBeta {
     /// The SF Symbol for Proactivity everywhere in Settings (a sunrise: it checks in each morning).
     static let symbol = "sun.horizon"
 
+    /// The main page's section headers, one question each (the Windows pane uses the same words).
+    enum SectionTitle {
+        static let today = "Today"
+        static let when = "When It Checks In"
+        static let reach = "How It Reaches You"
+        static let watch = "What It Watches"
+        static let all = [today, when, reach, watch]
+    }
+
     struct Status: Equatable, Sendable {
         var version: String
         var beta: Bool
@@ -41,6 +50,20 @@ nonisolated enum ProactivityBeta {
         /// 0 (off), 2, 3 or 4.
         var liveRadarHours: Int
         var scoutToolsEnabled: Bool
+        var hasMorningAllClear: Bool = false
+        var morningAllClear: Bool = true
+        var hasSourcesSettings: Bool = false
+        var scanRecentChats: Bool = true
+        var hasWatchAllBots: Bool = false
+        var watchAllBots: Bool = true
+        var hasFindsGoTo: Bool = false
+        var findsGoTo: String = "chat"
+        var chatLookup: Bool = true
+        var hasGuidanceNotes: Bool = false
+        var focusNote: String = ""
+        var skipNote: String = ""
+        var hasInTurnEnabled: Bool = false
+        var inTurnEnabled: Bool = true
         var messagesUsed24h: Int
         var messagesLimit24h: Int
         var offersUsed24h: Int
@@ -97,7 +120,32 @@ nonisolated enum ProactivityBeta {
             let hasNextField: Bool
             if case .object(let dict) = root { hasNextField = dict["next_checkin"] != nil } else { hasNextField = false }
             let hasSchedule: Bool
-            if case .object(let dict)? = settings { hasSchedule = dict["morning_checkin"] != nil } else { hasSchedule = false }
+            let hasMorningAllClear: Bool
+            let hasSourcesSettings: Bool
+            let hasWatchAllBots: Bool
+            let hasFindsGoTo: Bool
+            let hasGuidanceNotes: Bool
+            let hasInTurnEnabled: Bool
+            if case .object(let dict)? = settings {
+                hasSchedule = dict["morning_checkin"] != nil
+                hasMorningAllClear = dict["morning_all_clear"] != nil
+                hasSourcesSettings = dict["scan_recent_chats"] != nil || dict["scout_tools_enabled"] != nil
+                hasWatchAllBots = dict["watch_all_bots"] != nil
+                hasFindsGoTo = dict["finds_go_to"] != nil
+                hasGuidanceNotes = dict["focus_note"] != nil || dict["skip_note"] != nil
+                hasInTurnEnabled = dict["in_turn_enabled"] != nil
+            } else {
+                hasSchedule = false
+                hasMorningAllClear = false
+                hasSourcesSettings = false
+                hasWatchAllBots = false
+                hasFindsGoTo = false
+                hasGuidanceNotes = false
+                hasInTurnEnabled = false
+            }
+            let findsGoTo = (RosterText.trimmed(settings?["finds_go_to"]) ?? inboxGoesTo ?? "chat").lowercased()
+            let focusNote = RosterText.trimmed(settings?["focus_note"]) ?? ""
+            let skipNote = RosterText.trimmed(settings?["skip_note"]) ?? ""
             let nextAtRaw = RosterText.trimmed(root["next_checkin"]?["at"])
             return Status(
                 version: RosterText.trimmed(root["version"]) ?? "0.1.0-beta.1",
@@ -117,6 +165,20 @@ nonisolated enum ProactivityBeta {
                 middayTime: RosterText.trimmed(settings?["midday_time"]) ?? "13:00",
                 liveRadarHours: settings?["live_radar_hours"]?.int ?? 0,
                 scoutToolsEnabled: settings?["scout_tools_enabled"]?.bool ?? true,
+                hasMorningAllClear: hasMorningAllClear,
+                morningAllClear: settings?["morning_all_clear"]?.bool ?? true,
+                hasSourcesSettings: hasSourcesSettings,
+                scanRecentChats: settings?["scan_recent_chats"]?.bool ?? true,
+                hasWatchAllBots: hasWatchAllBots,
+                watchAllBots: settings?["watch_all_bots"]?.bool ?? true,
+                hasFindsGoTo: hasFindsGoTo,
+                findsGoTo: findsGoTo,
+                chatLookup: settings?["chat_lookup"]?.bool ?? true,
+                hasGuidanceNotes: hasGuidanceNotes,
+                focusNote: focusNote,
+                skipNote: skipNote,
+                hasInTurnEnabled: hasInTurnEnabled,
+                inTurnEnabled: settings?["in_turn_enabled"]?.bool ?? true,
                 messagesUsed24h: budgets?["messages_used_24h"]?.int ?? offersUsed,
                 messagesLimit24h: budgets?["messages_limit_24h"]?.int ?? settings?["daily_message_budget"]?.int ?? rawOffersLimit ?? 1,
                 offersUsed24h: offersUsed,
@@ -544,6 +606,225 @@ nonisolated enum ProactivityBeta {
 
     static func looksWords(_ hours: Int) -> String {
         lookChoices.first { $0.value == hours }?.title ?? "Every \(hours) hours"
+    }
+
+    // MARK: - Organized Settings Summaries & Choices
+
+    /// Quick schedule presets matching the plugin's Light / Standard / Attentive cadence options.
+    enum Pace: String, CaseIterable, Hashable, Sendable {
+        case light
+        case standard
+        case attentive
+        case custom
+
+        static let presets: [Pace] = [.light, .standard, .attentive]
+
+        var title: String {
+            switch self {
+            case .light: return "Light"
+            case .standard: return "Standard"
+            case .attentive: return "Attentive"
+            case .custom: return "Custom"
+            }
+        }
+
+        var detail: String {
+            switch self {
+            case .light: return "One check-in each morning."
+            case .standard: return "Morning check-in and quiet looks every 3 hours."
+            case .attentive: return "Morning and midday check-ins, looks every 2 hours."
+            case .custom: return "Using your custom check-in schedule."
+            }
+        }
+
+        var fields: [String: JSONValue]? {
+            switch self {
+            case .light:
+                return ["morning_checkin": .bool(true), "midday_checkin": .bool(false), "live_radar_hours": .number(0)]
+            case .standard:
+                return ["morning_checkin": .bool(true), "midday_checkin": .bool(false), "live_radar_hours": .number(3)]
+            case .attentive:
+                return ["morning_checkin": .bool(true), "midday_checkin": .bool(true), "live_radar_hours": .number(2)]
+            case .custom:
+                return nil
+            }
+        }
+
+        func apply(to status: inout Status) {
+            switch self {
+            case .light:
+                status.morningCheckin = true
+                status.middayCheckin = false
+                status.liveRadarHours = 0
+            case .standard:
+                status.morningCheckin = true
+                status.middayCheckin = false
+                status.liveRadarHours = 3
+            case .attentive:
+                status.morningCheckin = true
+                status.middayCheckin = true
+                status.liveRadarHours = 2
+            case .custom:
+                break
+            }
+        }
+    }
+
+    static func pace(for status: Status) -> Pace {
+        if status.morningCheckin && !status.middayCheckin && status.liveRadarHours == 0 { return .light }
+        if status.morningCheckin && !status.middayCheckin && status.liveRadarHours == 3 { return .standard }
+        if status.morningCheckin && status.middayCheckin && status.liveRadarHours == 2 { return .attentive }
+        return .custom
+    }
+
+    struct Choice: Equatable, Hashable, Sendable {
+        var value: String
+        var title: String
+        var detail: String
+    }
+
+    static func morningSummary(_ status: Status, locale: Locale = .current) -> String {
+        guard status.morningCheckin else { return "Off" }
+        let cadence = status.checkinDays == "weekdays" ? "Weekdays" : "Daily"
+        return "\(clockWords(status.checkinTime, locale: locale)) · \(cadence)"
+    }
+
+    static func middaySummary(_ status: Status, locale: Locale = .current) -> String {
+        guard status.middayCheckin else { return "Off" }
+        return "\(clockWords(status.middayTime, locale: locale)) · Weekdays"
+    }
+
+    static func quietHoursSummary(_ status: Status, locale: Locale = .current) -> String {
+        "\(clockWords(status.quietStart, locale: locale)) – \(clockWords(status.quietEnd, locale: locale))"
+    }
+
+    /// True when `hhmm` falls inside the half-open quiet window `[quietStart, quietEnd)`. Handles overnight windows
+    /// like `22:00`–`08:00` as well as same-day windows. Exact `quietEnd` is outside quiet hours.
+    static func isInQuietHours(_ hhmm: String, quietStart: String, quietEnd: String) -> Bool {
+        guard let (th, tm) = hourMinute(hhmm),
+              let (sh, sm) = hourMinute(quietStart),
+              let (eh, em) = hourMinute(quietEnd) else { return false }
+        let t = th * 60 + tm
+        let s = sh * 60 + sm
+        let e = eh * 60 + em
+        guard s != e else { return false }
+        return s < e ? (t >= s && t < e) : (t >= s || t < e)
+    }
+
+    /// Plain-English warning when an enabled check-in time falls inside quiet hours, else `nil`.
+    static func quietOverlapNote(_ status: Status, locale: Locale = .current) -> String? {
+        guard !status.isObserveOnly else { return nil }
+        let morningClash = status.morningCheckin && isInQuietHours(status.checkinTime, quietStart: status.quietStart, quietEnd: status.quietEnd)
+        let middayClash = status.middayCheckin && isInQuietHours(status.middayTime, quietStart: status.quietStart, quietEnd: status.quietEnd)
+        let window = quietHoursSummary(status, locale: locale)
+        if morningClash && middayClash {
+            return "Morning (\(clockWords(status.checkinTime, locale: locale))) and midday (\(clockWords(status.middayTime, locale: locale))) check-ins fall during quiet hours (\(window))."
+        }
+        if morningClash {
+            return "Morning check-in (\(clockWords(status.checkinTime, locale: locale))) falls during quiet hours (\(window))."
+        }
+        if middayClash {
+            return "Midday check-in (\(clockWords(status.middayTime, locale: locale))) falls during quiet hours (\(window))."
+        }
+        return nil
+    }
+
+    static func clockZoneNote(_ status: Status) -> String {
+        if let tz = status.timezone, !tz.isEmpty {
+            return "Times use your gateway’s clock (\(tz))."
+        }
+        return "Times use your gateway’s clock."
+    }
+
+    static func sourcesSummary(_ status: Status, isMainBot: Bool) -> String {
+        let includeBots = isMainBot && status.hasWatchAllBots
+        let total = includeBots ? 3 : 2
+        let active = (status.scanRecentChats ? 1 : 0)
+            + (status.scoutToolsEnabled ? 1 : 0)
+            + (includeBots && status.watchAllBots ? 1 : 0)
+        if active == 0 { return "Off" }
+        if active == total { return "All on" }
+        return "\(active) of \(total) on"
+    }
+
+    static func sourcesList(_ status: Status, isMainBot: Bool) -> String {
+        var names: [String] = []
+        if status.scanRecentChats { names.append("Your chats") }
+        if status.scoutToolsEnabled { names.append("Connected apps") }
+        if isMainBot && status.hasWatchAllBots && status.watchAllBots { names.append("Other bots") }
+        return names.isEmpty ? "Not reading any sources" : names.joined(separator: ", ")
+    }
+
+    static func placeChoices(botName: String) -> [Choice] {
+        [
+            Choice(value: "chat", title: "In \(botName)’s Chat", detail: "Messages you right in chat when something needs you."),
+            Choice(value: "ideas", title: "Tasks › Ideas", detail: "Saves cards in Tasks › Ideas to review on your own time."),
+            Choice(value: "page", title: "Dashboard Only", detail: "Nothing is sent. Check the Proactivity dashboard whenever you like."),
+        ]
+    }
+
+    static func placeWords(_ place: String, botName: String? = nil) -> String {
+        switch place.lowercased() {
+        case "ideas": return "Tasks › Ideas"
+        case "page": return "Dashboard Only"
+        default:
+            if let botName, !botName.isEmpty { return "In \(botName)’s Chat" }
+            return "Bot Chat"
+        }
+    }
+
+    static let watchForStarters: [String] = [
+        "Replies I owe people",
+        "Anything with a date this week",
+        "Invoices and renewals",
+    ]
+
+    static let leaveAloneStarters: [String] = [
+        "Family plans",
+        "Passing ideas",
+        "Routine updates",
+    ]
+
+    static func guidanceSummary(_ status: Status) -> String {
+        let hasFocus = !status.focusNote.isEmpty
+        let hasSkip = !status.skipNote.isEmpty
+        if hasFocus && hasSkip { return "Both set" }
+        if hasFocus { return "Watch for" }
+        if hasSkip { return "Leave alone" }
+        return "Not set"
+    }
+
+    static func guidanceSubtitle(_ status: Status, botName: String) -> String {
+        if !status.focusNote.isEmpty { return "Watch for: \(status.focusNote)" }
+        if !status.skipNote.isEmpty { return "Leave alone: \(status.skipNote)" }
+        return "Tell \(botName) what to highlight or ignore"
+    }
+
+    static func appendStarter(_ starter: String, to current: String) -> String {
+        let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return starter }
+        if trimmed.localizedCaseInsensitiveContains(starter) { return trimmed }
+        let clean = trimmed.hasSuffix(",") || trimmed.hasSuffix(".") ? String(trimmed.dropLast()).trimmingCharacters(in: .whitespaces) : trimmed
+        return clean.isEmpty ? starter : "\(clean), \(starter)"
+    }
+
+    static let modeChoices: [Choice] = [
+        Choice(value: "observe", title: "Keep Track Only", detail: "Notes what’s left open. No check-ins and no messages."),
+        Choice(value: "prep", title: "Check In & Speak Up", detail: "Posts check-ins and speaks up when something needs you."),
+        Choice(value: "full", title: "Speak Up, Urgent First", detail: "Same as above, and flags overdue items as time-sensitive."),
+    ]
+
+    static func modeWords(_ mode: String) -> String {
+        modeChoices.first { $0.value == mode.lowercased() }?.title ?? "Check In & Speak Up"
+    }
+
+    /// The mode in a word or two, for the main page's row value (the full title is on the How It Speaks Up page).
+    static func modeShortWords(_ mode: String) -> String {
+        switch mode.lowercased() {
+        case "observe": return "Track Only"
+        case "full": return "Urgent First"
+        default: return "Speak Up"
+        }
     }
 
     /// Extracts an explicit UTC offset ("+02:00", "-06:00", "Z") from an ISO 8601 timestamp string.

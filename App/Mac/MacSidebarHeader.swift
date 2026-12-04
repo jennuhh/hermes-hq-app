@@ -25,8 +25,6 @@ final class MacSidebarHeader: UIView {
 
         addSubview(searchButton)
         addSubview(composeButton)
-        // [mac-crisp] Follow the window buttons' middle once the NSWindow is found.
-        NotificationCenter.default.addObserver(self, selector: #selector(chromeWindowAttached), name: MacGlassShell.didAttachWindow, object: nil)
 
         let drag = UIPanGestureRecognizer(target: self, action: #selector(handleDrag(_:)))
         drag.delegate = self
@@ -38,20 +36,13 @@ final class MacSidebarHeader: UIView {
         recolor()
     }
 
-    @objc private func chromeWindowAttached() { setNeedsLayout() }
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        setNeedsLayout()
-    }
-
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         let topH = MacGlassShell.topBarHeight
         let btnSize = min(topH - 8, (34 * MacSidebar.chrome).rounded())
-        let midY = MacGlassShell.chromeMidY(in: self, height: topH)
+        let midY = topH / 2
         let inset = MacSidebar.inset
 
         let composeX = bounds.width - inset - btnSize

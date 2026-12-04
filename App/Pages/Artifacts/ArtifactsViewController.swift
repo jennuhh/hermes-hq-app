@@ -3494,10 +3494,7 @@ final class ArtifactFilterBar: UIView {
         strip?.removeFromSuperview()
         strip = nil
         stripHost = nil
-        // [mac-ui-audit 2026-12-04] The Mac draws the strip in both looks: on the see-through card iOS 26's segmented
-        // control drew its chosen pill near black (#070B12 on a #2A2C30 track; the pill is a backdrop, and behind a
-        // half-clear card it finds nothing), so "All" looked sunk in rather than chosen.
-        if Theme.isDesktop || DeviceWord.isMac {
+        if Theme.isDesktop {
             stripChoice.index = selected
             let host = UIHostingController(rootView: ArtifactFilterStrip(titles: Self.titles, choice: stripChoice) { [weak self] index in
                 guard let self else { return }
