@@ -42,6 +42,15 @@ final class TileWidgetWriter {
     private var stale: Set<String>? = nil
     private var passTask: Task<Void, Never>?
     private var again = false
+    /// [battery] Preserves whether a queued pass actually requested off-screen WebKit drawing so metadata-only
+    /// updates (`schedule(drawing: false)`) never escalate into full WKWebView render passes.
+    private var againDrawing = false
+    /// [battery] Tracks whether the app actually entered background so Control Center / Notification Center
+    /// dismissals don't mark all widgets stale on `didBecomeActive`.
+    private var wentBackground = false
+    /// [battery] Last bot-id→name signature seen from `SessionStrip.listChanged` so 250 ms tool-step updates
+    /// don't churn Keychain / WidgetCenter on every step.
+    private var lastBotsSignature = ""
     /// When each spec was last drawn this run (`<tile>|<family>|<w>x<h>`).
     private var drawn: [String: Date] = [:]
     /// [tiles-v2] Last `<sha256>|<themeSignature>` drawn for each spec key so unchanged HTML + theme skips re-encoding.
@@ -76,6 +85,9 @@ final class TileWidgetWriter {
         passTask?.cancel()
         passTask = nil
         again = false
+        againDrawing = false
+        wentBackground = false
+        lastBotsSignature = ""
         self.account = account
         pins = ArtifactPins.of(accountId: account.id)
         self.bots = bots
@@ -89,13 +101,20 @@ final class TileWidgetWriter {
             MainActor.assumeIsolated { self?.schedule() }
         })
         observers.append(center.addObserver(forName: SessionStrip.listChanged, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.schedule(drawing: false) }   // a bot renamed: the index's bot names
+            MainActor.assumeIsolated { self?.botsNamesMayHaveChanged() }   // a bot renamed: the index's bot names
         })
         observers.append(center.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.themeChanged() }
         })
+        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.wentBackground = true }
+        })
         observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.pageMayHaveChanged(nil) }
+            MainActor.assumeIsolated {
+                guard let self, self.wentBackground else { return }
+                self.wentBackground = false
+                self.pageMayHaveChanged(nil)
+            }
         })
         observers.append(center.addObserver(forName: TileUpdates.ran, object: nil, queue: .main) { [weak self] note in
             let id = note.object as? String
@@ -121,6 +140,9 @@ final class TileWidgetWriter {
         passTask?.cancel()
         passTask = nil
         again = false
+        againDrawing = false
+        wentBackground = false
+        lastBotsSignature = ""
         account = nil
         pins = nil
         asked = []
@@ -183,17 +205,34 @@ final class TileWidgetWriter {
         schedule(drawing: true)
     }
 
+    /// [battery] Only schedules an index-only pass when bot ids or display names actually changed.
+    private func botsNamesMayHaveChanged() {
+        let sig = bots().map { "\($0.id)\u{1f}\($0.name)" }.joined(separator: "\u{1e}")
+        guard sig != lastBotsSignature else { return }
+        lastBotsSignature = sig
+        schedule(drawing: false)
+    }
+
     /// One pass soon (several asks in a moment make one).
     private func schedule(drawing: Bool = true) {
         guard Self.enabled, account != nil else { return }
-        if passTask != nil { again = true; return }
+        if passTask != nil {
+            again = true
+            if drawing { againDrawing = true }
+            return
+        }
         passTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(600))
             guard let self, !Task.isCancelled, self.account != nil else { return }
-            await self.pass(drawing: drawing)
+            await self.pass(drawing: drawing, remoteBackground: false)
             guard !Task.isCancelled, self.account != nil else { return }
             self.passTask = nil
-            if self.again { self.again = false; self.schedule() }
+            if self.again {
+                let nextDrawing = self.againDrawing
+                self.again = false
+                self.againDrawing = false
+                self.schedule(drawing: nextDrawing)
+            }
         }
     }
 
@@ -205,11 +244,13 @@ final class TileWidgetWriter {
         guard Self.enabled, account != nil else { return false }
         passTask?.cancel()
         passTask = nil
+        again = false
+        againDrawing = false
         stale = nil
         drawn = [:]
-        drawnHashes = [:]
+        if drawing { drawnHashes = [:] }
         remoteSnapshotUnsupported = false   // every placed picture read again, even one drawn a minute ago
-        return await pass(drawing: drawing)
+        return await pass(drawing: drawing, remoteBackground: !drawing)
     }
 
     // MARK: The pass
@@ -226,7 +267,7 @@ final class TileWidgetWriter {
     /// Writes the index, draws what is wanted and stale, removes what isn't wanted; reloads the widgets once if any byte
     /// changed. Returns whether it did.
     @discardableResult
-    private func pass(drawing: Bool) async -> Bool {
+    private func pass(drawing: Bool, remoteBackground: Bool = false) async -> Bool {
         guard let account, let pins else { return false }
         let index = Self.index(pins: pins, bots: bots(), account: account, scheme: AppIdentity.current.urlScheme,
                                tint: Self.tints())
@@ -235,6 +276,7 @@ final class TileWidgetWriter {
         guard isStillCurrent(account) else { return false }
         writtenAccount = index.account
         let sizes = Self.fallbackSizes(), now = Date(), askedSnapshot = asked
+        let powerSaving = PowerState.shared.saving
         let prep: (changed: Bool, live: [TilePictureSpec], specs: [TilePictureSpec], aheadOnly: Set<TilePictureSpec>, existingPictures: Set<String>) = await Self.onIO {
             var changed = false
             if prevWrittenAccount != index.account, let kept = TileWidgetStore.loadIndex(), kept.account != index.account {
@@ -244,10 +286,20 @@ final class TileWidgetWriter {
                 changed = TileWidgetStore.saveIndex(index) || changed
             }
             let wants = TileWidgetStore.wants()
+            // [battery] When the system confirms zero Tile widgets are placed, none were requested via Add to Home
+            // Screen…, and no recent wants exist, keep the index current but skip rendering up to 72 off-screen
+            // WKWebView snapshots + Keychain writes (the Widget Gallery shows its built-in `.sample` preview).
+            let hasActiveWidgets = (placed == nil) || (placed?.isEmpty == false) || !wants.isEmpty || !askedSnapshot.isEmpty
+            guard hasActiveWidgets else {
+                let existingPictures = Set(WidgetVault.accounts(service: TileWidgetStore.pictureService))
+                return (changed, [], [], [], existingPictures)
+            }
             let live = TileWidgetPlan.wanted(index: index, wants: wants, placed: placed, asked: askedSnapshot, fallback: sizes, now: now)
-            // [tile-widgets] Every tile's three sizes are kept too, so one picked in Edit Widget shows at once.
+            // [battery] Cap ahead pre-renders when saving power / warm (0) or on phone (4 instead of 12) to avoid
+            // saturating WebKit and Keychain with 72 off-screen snapshots.
+            let aheadLimit = powerSaving ? 0 : min(4, TileWidgetPlan.aheadTiles)
             let specs = TileWidgetPlan.wanted(index: index, wants: wants, placed: placed, asked: askedSnapshot,
-                                              ahead: TileWidgetPlan.aheadTiles, fallback: sizes, now: now)
+                                              ahead: aheadLimit, fallback: sizes, now: now)
             let aheadOnly = TileWidgetPlan.aheadOnly(all: specs, live: live)
             changed = TileWidgetStore.keepPictures(specs) || changed
             let existingPictures = Set(WidgetVault.accounts(service: TileWidgetStore.pictureService))
@@ -275,6 +327,16 @@ final class TileWidgetWriter {
                 let key = Self.specKey(spec)
                 let hadBoth = existingPictures.contains(TileWidgetStore.pictureAccount(spec.tile, spec.family, dark: false))
                     && existingPictures.contains(TileWidgetStore.pictureAccount(spec.tile, spec.family, dark: true))
+                // [battery] Check HTML content hash BEFORE spinning up WKWebView + JPEG compression so unchanged
+                // tiles skip both Light and Dark renders.
+                if hadBoth, let expected = drawnHashes[key] {
+                    let currentHash = await PageSnapshots.shared.freshenAndHash(path: path, name: pin.label, context: context)
+                    guard isStillCurrent(account) else { return false }
+                    if let currentHash, expected == "\(currentHash)|\(themeSig)" {
+                        drawn[key] = Date()
+                        continue
+                    }
+                }
                 var unchangedSkip = false
                 for dark in [false, true] {
                     guard isStillCurrent(account) else { return false }
@@ -302,7 +364,7 @@ final class TileWidgetWriter {
                 }
                 drawn[key] = Date()
             }
-        } else if !remoteSnapshotUnsupported, let client = JobsStore.current?.client, client.account.id == account.id {
+        } else if remoteBackground, !remoteSnapshotUnsupported, let client = JobsStore.current?.client, client.account.id == account.id {
             // [tiles-v2] Background refresh path (1x-pages.md §5.8 rule 10): fetch gateway/add-on pre-rendered widget
             // JPEGs for placed widgets with zero WKWebView work. Short-circuits on 404/501 for older gateways.
             let scale = Int(max(1, min(3, (UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.scale }.first ?? 3).rounded())))

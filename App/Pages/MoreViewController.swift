@@ -11,6 +11,11 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
     private var dataSource: UICollectionViewDiffableDataSource<String, String>!
     /// [morepages] More search behind the bar's magnifier (docs/spec/3x-morepages.md §18): App/Pages/More/MoreSearchUI.swift.
     private var searchUI: MoreSearchUI?
+    private var notificationTokens: [NSObjectProtocol] = []
+
+    isolated deinit {
+        notificationTokens.forEach(NotificationCenter.default.removeObserver)
+    }
     /// ⌘F on More, and ⌘K (Open Quickly) from anywhere: the bar's search opened with the caret in it.
     func openSearchFromKeyboard() { searchUI?.capsule?.openSearch() }
     /// [mac] Open Quickly's finder and opener (`MacOpenQuickly`): More's own search, so a result opens as it does here.
@@ -204,7 +209,7 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
     /// The rest of `viewDidLoad`: what reloads the list, the search, and [mac] the bar's hairline.
     private func installObservers() {
         // [capabilities] issue counts change while More is on screen: reconfigure in place (no scroll jump).
-        NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
+        notificationTokens.append(NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {                       // [desktoplook2] rows, glyphs and the outline follow the look
                 guard let self else { return }
                 self.reload()
@@ -213,13 +218,13 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
                 self.updateEdgeLine()   // [mac] Stress test 2026-10-28 round 6
                 #endif
             }
-        }
-        NotificationCenter.default.addObserver(forName: ServerIssues.didChange, object: nil, queue: .main) { [weak self] _ in
+        })
+        notificationTokens.append(NotificationCenter.default.addObserver(forName: ServerIssues.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reload() }
-        }
-        NotificationCenter.default.addObserver(forName: AddOnReminder.didChange, object: nil, queue: .main) { [weak self] _ in
+        })
+        notificationTokens.append(NotificationCenter.default.addObserver(forName: AddOnReminder.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reload() }   // [addon-reminder] Settings' badge
-        }
+        })
         reload()
         searchUI = MoreSearchUI(host: self, sections: sections)   // [morepages] §18
         #if targetEnvironment(macCatalyst)

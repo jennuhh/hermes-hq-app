@@ -366,6 +366,7 @@ final class ChatPlaceholderView: UIView {
         move.duration = 1.4
         move.repeatCount = .infinity
         move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        move.preferredFrameRateRange = HQMotion.pulseFrameRate
         shimmer.add(move, forKey: "shimmer")
     }
 

@@ -67,7 +67,12 @@ final class TalkVisualView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { apply(animated: false) }     // layer animations do not survive leaving the window
+        if window != nil {
+            apply(animated: false)     // layer animations do not survive leaving the window
+        } else {
+            for dot in dots { dot.removeAnimation(forKey: "pulse") }
+            spinner.stopAnimating()
+        }
     }
 
     func set(_ mode: Mode) {
@@ -144,14 +149,15 @@ final class TalkVisualView: UIView {
         for (index, dot) in dots.enumerated() {
             dot.removeAnimation(forKey: "pulse")
             dot.opacity = 0.9
-            // Still under Reduce Motion (§6.1).
-            guard mode == .dots, !HQMotion.reduced else { continue }
+            // Still under Reduce Motion (§6.1), or while detached / hidden / backgrounded.
+            guard mode == .dots, !HQMotion.reduced, window != nil, !isHidden, AppVisibility.shared.isVisible else { continue }
             let pulse = CAKeyframeAnimation(keyPath: "opacity")
             pulse.values = [0.3, 1, 0.3, 0.3]
             pulse.keyTimes = [0, 0.25, 0.5, 1]
             pulse.duration = 1.2
             pulse.beginTime = CACurrentMediaTime() + Double(index) * 0.2
             pulse.repeatCount = .infinity
+            pulse.preferredFrameRateRange = HQMotion.pulseFrameRate
             dot.add(pulse, forKey: "pulse")
         }
         setNeedsLayout()

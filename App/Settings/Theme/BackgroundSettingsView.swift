@@ -659,8 +659,19 @@ private struct BackdropTilePicture: View {
     static let shared = BackdropThumbs()
     private(set) var made: [BackdropPicture: UIImage] = [:]
     @ObservationIgnored private var making: Set<BackdropPicture> = []
+    @ObservationIgnored private var pending: [BackdropPicture] = []
+    @ObservationIgnored private var runningWorkers = 0
+    @ObservationIgnored private var memoryObserver: NSObjectProtocol?
+    /// Cap concurrent procedural wallpaper renders so opening Wallpaper settings doesn't peg all CPU cores at once.
+    private static let maxConcurrent = 2
     /// 9:16, about a tile's size in pixels on a 3× screen.
     private static let size = (width: 240, height: 426)
+
+    init() {
+        memoryObserver = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.made.removeAll() }
+        }
+    }
 
     func image(_ preset: BackdropPreset, traits: UITraitCollection) -> UIImage? {
         load(BackdropPicture(kind: .preset(preset, dark: traits.userInterfaceStyle == .dark, accent: BackdropPicture.accent(preset, traits),
@@ -675,18 +686,29 @@ private struct BackdropTilePicture: View {
         if let image = made[picture] { return image }
         guard !making.contains(picture) else { return nil }
         making.insert(picture)
-        Task {
-            let image = await Task.detached(priority: .userInitiated) { picture.make() }.value
-            making.remove(picture)
-            if let image {
-                if case .color = picture.kind {
-                    let oldColors = made.keys.filter { if case .color = $0.kind { true } else { false } }
-                    if oldColors.count > 8 { oldColors.forEach { made[$0] = nil } }
+        pending.append(picture)
+        drain()
+        return nil
+    }
+
+    private func drain() {
+        while runningWorkers < Self.maxConcurrent, !pending.isEmpty {
+            let picture = pending.removeFirst()
+            runningWorkers += 1
+            Task {
+                let image = await Task.detached(priority: .utility) { picture.make() }.value
+                runningWorkers -= 1
+                making.remove(picture)
+                if let image {
+                    if case .color = picture.kind {
+                        let oldColors = made.keys.filter { if case .color = $0.kind { true } else { false } }
+                        if oldColors.count > 8 { oldColors.forEach { made[$0] = nil } }
+                    }
+                    made[picture] = image
                 }
-                made[picture] = image
+                drain()
             }
         }
-        return nil
     }
 }
 

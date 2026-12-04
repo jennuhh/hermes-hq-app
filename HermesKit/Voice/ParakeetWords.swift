@@ -71,13 +71,12 @@ nonisolated protocol ParakeetHearing: Sendable {
     /// Serializes model loads and cache removals so rapid off/on toggles never run two Core ML loads at once.
     private static var loadTask: Task<Void, Never>?
     private static var deleteTask: Task<Void, Never>?
-    #if targetEnvironment(macCatalyst)
-    /// [battery] Unload the 470 MB Core ML model after idle inactivity or window occlusion on Mac.
+    /// [battery] Unload the 470 MB Core ML model after idle inactivity (both iOS and Mac) or window occlusion (Mac).
     private static var idleUnloadTask: Task<Void, Never>?
     private static var visibilityObserver: NSObjectProtocol?
     private static var activeListeners = 0
-    nonisolated static let macIdleUnloadDelay: Duration = .seconds(300)
-    #endif
+    nonisolated static let idleUnloadDelay: Duration = .seconds(300)
+    nonisolated static let macIdleUnloadDelay: Duration = idleUnloadDelay
 
     /// Whether a chat opening should load the model: the mic was used lately, and memory wasn't just short.
     nonisolated static func loadsOnOpen(lastUsed: Date?, letGo: Date?, now: Date = Date()) -> Bool {
@@ -135,6 +134,8 @@ nonisolated protocol ParakeetHearing: Sendable {
             // a ~800 MB Core ML model into ANE/GPU memory on every chat open.
             return
             #else
+            // Skip eager chat-open preload under Low Power Mode or thermal stress; an explicit voice tap still loads it.
+            guard !PowerState.shared.saving else { return }
             guard loadsOnOpen(lastUsed: UserDefaults.standard.object(forKey: usedKey) as? Date, letGo: letGoAt) else { return }
             #endif
         }
@@ -189,8 +190,8 @@ nonisolated protocol ParakeetHearing: Sendable {
                 set(.ready)
                 #if targetEnvironment(macCatalyst)
                 ensureMacVisibilityObserver()
-                scheduleMacIdleUnload()
                 #endif
+                scheduleIdleUnload()
             } catch {
                 guard isOn, !Task.isCancelled, generation == loadGeneration else { return }
                 set(.unavailable("model didn’t load (\((error as NSError).domain) \((error as NSError).code))"))
@@ -234,19 +235,15 @@ nonisolated protocol ParakeetHearing: Sendable {
             prepare(.use)   // not here yet (never asked for, or let go): this take gets Apple's engine, the next the model
             return nil
         }
-        #if targetEnvironment(macCatalyst)
         activeListeners += 1
         idleUnloadTask?.cancel()
         idleUnloadTask = nil
         return ParakeetLiveWords(hearing: hearing, onText: onText, onDone: {
             Task { @MainActor in
                 activeListeners = max(0, activeListeners - 1)
-                scheduleMacIdleUnload()
+                scheduleIdleUnload()
             }
         })
-        #else
-        return ParakeetLiveWords(hearing: hearing, onText: onText)
-        #endif
     }
 
     #if targetEnvironment(macCatalyst)
@@ -255,32 +252,32 @@ nonisolated protocol ParakeetHearing: Sendable {
         visibilityObserver = NotificationCenter.default.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 if AppVisibility.shared.isOccludedOrAway, activeListeners == 0 {
-                    unloadMacIdle(reason: "occluded")
+                    unloadIdle(reason: "mac occluded")
                 }
             }
         }
     }
+    #endif
 
-    private static func scheduleMacIdleUnload() {
+    private static func scheduleIdleUnload() {
         idleUnloadTask?.cancel()
         guard hearing != nil, readiness == .ready, activeListeners == 0 else { idleUnloadTask = nil; return }
         idleUnloadTask = Task {
-            try? await Task.sleep(for: macIdleUnloadDelay, tolerance: .seconds(30))
+            try? await Task.sleep(for: idleUnloadDelay, tolerance: .seconds(30))
             guard !Task.isCancelled, activeListeners == 0 else { return }
-            unloadMacIdle(reason: "idle")
+            unloadIdle(reason: "idle")
         }
     }
 
-    private static func unloadMacIdle(reason: String) {
+    private static func unloadIdle(reason: String) {
         idleUnloadTask?.cancel()
         idleUnloadTask = nil
         guard hearing != nil, readiness == .ready else { return }
         hearing = nil
         loadGeneration += 1
-        AppLog.note("voice", "more accurate words let go (mac \(reason))")
+        AppLog.note("voice", "more accurate words let go (\(reason))")
         set(.unknown)
     }
-    #endif
 
     /// The switch: off lets the model go and deletes its download; on gets it again.
     static func setOn(_ on: Bool) {
@@ -375,11 +372,9 @@ nonisolated protocol ParakeetHearing: Sendable {
         loadTask?.cancel()
         loadTask = nil
         deleteTask = nil
-        #if targetEnvironment(macCatalyst)
         idleUnloadTask?.cancel()
         idleUnloadTask = nil
         activeListeners = 0
-        #endif
         debugLoader = nil
         debugModelsExist = nil
         debugMeteredNetwork = nil
@@ -448,11 +443,17 @@ nonisolated enum ParakeetCut {
 
 /// One take heard by the model, again and again as it grows (the header says how).
 nonisolated final class ParakeetLiveWords: LiveWordsListening, @unchecked Sendable {
+    /// Minimum RMS amplitude for newly arrived audio to trigger an intermediate `.peek` Core ML inference pass.
+    /// Silent stretches skip redundant `.peek` passes over up to 14 s of audio while `finish()` still runs `.last`.
+    static let silenceRMSFloor: Float = 0.004
+
     private struct State {
         /// The sound not settled yet.
         var samples: [Float] = []
         /// How much of `samples` the last pass heard.
         var heard = 0
+        /// True when any newly fed chunk since the last `.peek` exceeded `silenceRMSFloor`.
+        var heardSignalSincePeek = false
         var text = LiveWordsText()
         var closed = false, cancelled = false, failed = false
     }
@@ -485,12 +486,26 @@ nonisolated final class ParakeetLiveWords: LiveWordsListening, @unchecked Sendab
 
     func feed(_ samples: UnsafeBufferPointer<Int16>) {
         guard !samples.isEmpty else { return }
+        var sumSquares: Float = 0
+        for sample in samples {
+            let f = Float(sample) / 32_768
+            sumSquares += f * f
+        }
+        let rms = sqrt(sumSquares / Float(samples.count))
+        let hasSignal = rms >= Self.silenceRMSFloor
         let shouldWake = state.withLock { s -> Bool in
             guard !s.closed, !s.failed else { return false }
             s.samples.reserveCapacity(s.samples.count + samples.count)
             for sample in samples { s.samples.append(Float(sample) / 32_768) }
-            return s.samples.count > ParakeetCut.limit
-                || (s.samples.count >= ParakeetCut.least && s.samples.count - s.heard >= ParakeetCut.step)
+            if hasSignal { s.heardSignalSincePeek = true }
+            if s.samples.count > ParakeetCut.limit { return true }
+            guard s.samples.count >= ParakeetCut.least, s.samples.count - s.heard >= ParakeetCut.step else { return false }
+            if !s.heardSignalSincePeek {
+                // Skip redundant intermediate Core ML `.peek` over pure silence; `.settle` and final `.last` still run.
+                s.heard = s.samples.count
+                return false
+            }
+            return true
         }
         if shouldWake { wake.yield(()) }
     }
@@ -520,10 +535,15 @@ nonisolated final class ParakeetLiveWords: LiveWordsListening, @unchecked Sendab
 
     private func next() -> Pass? {
         state.withLock { s -> Pass? in
-            if s.samples.count > ParakeetCut.limit { return .settle(s.samples) }
+            if s.samples.count > ParakeetCut.limit {
+                s.heardSignalSincePeek = false
+                return .settle(s.samples)
+            }
             if s.closed { return .last(s.samples) }
             guard s.samples.count >= ParakeetCut.least, s.samples.count - s.heard >= ParakeetCut.step else { return nil }
             s.heard = s.samples.count
+            guard s.heardSignalSincePeek else { return nil }
+            s.heardSignalSincePeek = false
             return .peek(s.samples)
         }
     }

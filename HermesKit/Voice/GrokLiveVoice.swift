@@ -107,7 +107,6 @@ import Foundation
         }
         guard !finished else { throw CancellationError() }
         started = true
-        startLevels()
         audioStarted = true
         deliverStartedIfReady()
         AppLog.note("voice", "grok-live start steps: session \(issuedMs) ms, socket \(openMs - issuedMs) ms, "
@@ -288,6 +287,7 @@ import Foundation
                 speakerLevel = audio.play(pcm)
                 lastPlaying = CACurrentMediaTime()
                 setSpeaking(true)
+                if levelTimer == nil { startLevels() }
             case .flushPlayback:
                 stages.flushes += 1
                 let interruptedSpeech = speaking || calls.responseInFlight || (audio?.isPlaying == true)
@@ -307,9 +307,8 @@ import Foundation
     }
 
     private func heard(_ pcm: Data, level: Double) {
-        guard !finished else { return }
-        onMicLevel?(level)
-        guard !muted else { return }
+        guard !finished, !muted else { return }
+        if AppVisibility.shared.isVisible { onMicLevel?(level) }
         guard calls.ready else { stages.held += 1; return }
         if stages.sent == 0 { AppLog.note("voice", "grok-live first microphone audio sent at \(AppLog.ms(since: began)) ms") }
         stages.sent += 1
@@ -363,17 +362,27 @@ import Foundation
     // MARK: Speaking
 
     private func startLevels() {
+        guard levelTimer == nil else { return }
         let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.pollPlayback() } }
+        timer.tolerance = 0.03
         RunLoop.main.add(timer, forMode: .common)
         levelTimer = timer
     }
 
     private func pollPlayback() {
-        guard let audio, !finished else { return }
+        guard let audio, !finished else {
+            levelTimer?.invalidate()
+            levelTimer = nil
+            return
+        }
         let now = CACurrentMediaTime()
-        if audio.isPlaying { lastPlaying = now } else { speakerLevel *= 0.5 }
+        if audio.isPlaying { lastPlaying = now } else { speakerLevel = speakerLevel < 0.005 ? 0 : speakerLevel * 0.5 }
         setSpeaking(now - lastPlaying < Self.speakingHangover)
         unstick(audio, now: now)
+        if !audio.isPlaying && !speaking && !audio.isStalled && speakerLevel == 0 {
+            levelTimer?.invalidate()
+            levelTimer = nil
+        }
     }
 
     /// The voice is queued and none of it is playing: the player is reset and given it again; still nothing after that,

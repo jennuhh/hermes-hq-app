@@ -216,6 +216,10 @@ actor ComposioClient {
     private let session: URLSession
     private let base: URL
 
+    /// Shared ephemeral session (no cookies, no cache, no redirects) so instances never leak un-invalidated
+    /// `URLSession` + `NoRedirects` delegate retain cycles and connection pools.
+    private static let sharedSession: URLSession = makeSession()
+
     static func makeSession(protocols: [AnyClass]? = nil) -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
@@ -229,7 +233,7 @@ actor ComposioClient {
 
     init(keys: ComposioKeychain = ComposioKeychain(), session: URLSession? = nil, base: URL = ComposioClient.base) {
         self.keys = keys
-        self.session = session ?? Self.makeSession()
+        self.session = session ?? Self.sharedSession
         self.base = base
     }
 

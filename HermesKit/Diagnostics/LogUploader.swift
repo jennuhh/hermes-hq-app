@@ -39,6 +39,7 @@
 // longer stall the window (it did for 2 s on a Mac returning to the app). `files` first, then `lock`, never the reverse.
 
 import Foundation
+import Synchronization
 import UIKit
 
 nonisolated final class LogUploader: @unchecked Sendable {
@@ -80,9 +81,13 @@ nonisolated final class LogUploader: @unchecked Sendable {
     /// `directory`: where the outbox lives (tests); the diagnostic log's own folder otherwise.
     init(directory: URL? = nil) {
         customDirectory = directory
+        Self.reloadEnabledFromDefaults()
         if directory != nil {
             owner = ((try? String(contentsOf: ownerFile, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         } else {
+            NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: nil) { _ in
+                Self.reloadEnabledFromDefaults()
+            }
             // #349: avoid synchronous `open()` on the main thread during cold launch.
             queue.async { [self] in
                 files.lock(); defer { files.unlock() }
@@ -93,13 +98,29 @@ nonisolated final class LogUploader: @unchecked Sendable {
     }
 
     static let enabledKey = "hqn.perfLog.enabled"
+    /// [battery] Cached mirror of `UserDefaults.standard` so hot-path logging doesn't read UserDefaults per event.
+    private static let enabledCache = Mutex<Bool?>(nil)
 
     /// Send Performance Logs to Your Computer (default on).
-    static var isEnabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+    static var isEnabled: Bool {
+        enabledCache.withLock { cached in
+            if let cached { return cached }
+            let val = UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
+            cached = val
+            return val
+        }
+    }
+
+    /// Refreshes the cached enabled flag after external `UserDefaults` changes (tests / launch arguments).
+    static func reloadEnabledFromDefaults() {
+        let val = UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
+        enabledCache.withLock { $0 = val }
+    }
 
     /// The Settings switch. Off deletes what was waiting to be sent; on sends the next batch soon.
     func setEnabled(_ on: Bool) {
         UserDefaults.standard.set(on, forKey: Self.enabledKey)
+        Self.enabledCache.withLock { $0 = on }
         if on {
             kick("enabled")
         } else {

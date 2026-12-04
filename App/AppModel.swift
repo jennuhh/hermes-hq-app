@@ -176,10 +176,18 @@ final class AppModel: AppServices {
             MainActor.assumeIsolated { self?.macVisibilityChanged() }
         }
         #endif
+        powerObserver = NotificationCenter.default.addObserver(forName: PowerState.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.client?.setPowerSaving(PowerState.shared.saving)
+            }
+        }
     }
+
+    private var powerObserver: NSObjectProtocol?
 
     isolated deinit {
         if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver) }
+        if let powerObserver { NotificationCenter.default.removeObserver(powerObserver) }
     }
 
     #if targetEnvironment(macCatalyst)
@@ -794,6 +802,9 @@ final class AppModel: AppServices {
         updateListVisibility()
         bots.start()
         sessions.start()
+        if PowerState.shared.saving {
+            client.setPowerSaving(true)
+        }
         if macOccluded {
             client.setMacOccluded(true)
             bots.appDidEnterBackground()
@@ -944,11 +955,13 @@ final class AppModel: AppServices {
     }
 
     func appDidEnterBackground() {
-        // [diagnostics] §14: the upload on leaving the app has its own named background time, given back when the
-        // upload ends or after 20 s, whichever is first (and by iOS's own expiry before that).
-        let upload = BackgroundTime.begin("Hermes HQ performance log")
-        LogUploader.shared.kick("background", force: true) { Task { @MainActor in upload.end() } }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { upload.end() }
+        // [diagnostics] §14: only claim a background task when performance logging is enabled and actually has bytes
+        // waiting to upload — avoids holding the app awake for up to 20 s on every switch away when nothing is queued.
+        if LogUploader.isEnabled && LogUploader.shared.pendingBytes > 0 {
+            let upload = BackgroundTime.begin("Hermes HQ performance log")
+            LogUploader.shared.kick("background", force: true) { Task { @MainActor in upload.end() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { upload.end() }
+        }
         client?.appDidEnterBackground()
         botStore?.appDidEnterBackground()
         sessionStore?.appDidEnterBackground()

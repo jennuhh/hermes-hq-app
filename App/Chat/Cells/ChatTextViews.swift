@@ -277,7 +277,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
         layer.shadowOpacity = 0.08
         layer.shadowOffset = CGSize(width: 0, height: 10)
         layer.shadowRadius = 14
-        guard !HQMotion.reduced else { layer.removeAnimation(forKey: "glow"); return }
+        guard !HQMotion.decorativeStill, AppVisibility.shared.isVisible else { layer.removeAnimation(forKey: "glow"); return }
         if Self.entered.insert(key).inserted {
             let rise = CABasicAnimation(keyPath: "transform.translation.y")   // HQMotion.reduced checked above
             rise.fromValue = 6
@@ -298,15 +298,16 @@ final class BlockView: UIView, UIScrollViewDelegate {
             a.toValue = to
             return a
         }
+        // Keep shadowRadius constant (14 pt) so Core Animation reuses the cached shadow blur mask instead of
+        // re-rasterizing a Gaussian blur every frame while pulsing border color & shadow opacity at 30 Hz.
         let glow = CAAnimationGroup()
         glow.animations = [step("borderColor", ring.withAlphaComponent(0.06).cgColor, ring.withAlphaComponent(0.12).cgColor),
-                           step("shadowOpacity", 0.05, 0.1),
-                           step("shadowOffset", CGSize(width: 0, height: 8), CGSize(width: 0, height: 12)),
-                           step("shadowRadius", 12, 16)]
+                           step("shadowOpacity", 0.05, 0.1)]
         glow.duration = 1.8
         glow.autoreverses = true
         glow.repeatCount = .infinity
         glow.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        glow.preferredFrameRateRange = HQMotion.pulseFrameRate
         glow.beginTime = CACurrentMediaTime() + 0.18
         glow.fillMode = .backwards
         layer.add(glow, forKey: "glow")

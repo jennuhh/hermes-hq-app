@@ -68,6 +68,9 @@ final class TasksWidgetWriter {
     private static let ioQueue = DispatchQueue(label: "ai.hermes.hq.tasks-widget-io", qos: .utility)
     /// Tasks ticked on a widget whose save is on its way: shown ticked where they stood (as the page's `ticking`).
     private var ticking: [String: TodoTask] = [:]
+    /// [battery] Deduplicates `SessionStrip.listChanged` so 250 ms tool-step pushes don't rebuild 24 widget frames
+    /// and read every Keychain view when bot names haven't changed.
+    private var lastBotsSignature = ""
 
     // MARK: Signed in and out
 
@@ -89,7 +92,7 @@ final class TasksWidgetWriter {
             MainActor.assumeIsolated { self?.scheduleWrite() }   // TasksHub reads the list then; the observation writes again
         })
         observers.append(center.addObserver(forName: SessionStrip.listChanged, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.scheduleWrite() }   // a bot renamed: its name on rows and headings
+            MainActor.assumeIsolated { self?.botsNamesMayHaveChanged() }   // a bot renamed: its name on rows and headings
         })
         scheduleWrite()
     }
@@ -130,6 +133,14 @@ final class TasksWidgetWriter {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
         watched = nil
+        lastBotsSignature = ""
+    }
+
+    private func botsNamesMayHaveChanged() {
+        let sig = bots().map { "\($0.id)\u{1f}\($0.name)" }.joined(separator: "\u{1e}")
+        guard sig != lastBotsSignature else { return }
+        lastBotsSignature = sig
+        scheduleWrite()
     }
 
     nonisolated static func reload() { WidgetCenter.shared.reloadTimelines(ofKind: kind) }

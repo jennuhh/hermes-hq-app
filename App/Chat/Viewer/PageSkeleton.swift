@@ -83,7 +83,7 @@ final class PageSkeletonView: UIView {
 
     private func sweep() {
         light.removeAnimation(forKey: "sweep")
-        guard !HQMotion.reduced, window != nil, alpha > 0 || pending != nil else { return }
+        guard !HQMotion.decorativeStill, AppVisibility.shared.isVisible, window != nil, alpha > 0 || pending != nil else { return }
         // The gradient's bright band crosses from the left edge to the right while the mask (the bars) stays put.
         let move = CABasicAnimation(keyPath: "locations")
         move.fromValue = [0.0, 0.17, 0.33]
@@ -91,6 +91,7 @@ final class PageSkeletonView: UIView {
         move.duration = 1.8
         move.repeatCount = .infinity
         move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        move.preferredFrameRateRange = HQMotion.pulseFrameRate
         light.add(move, forKey: "sweep")
     }
 

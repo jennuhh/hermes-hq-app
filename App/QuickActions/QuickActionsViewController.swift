@@ -499,21 +499,39 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
         }
     }
 
-    /// Reconfigures only tiles whose visual state depends on `liveModel` (live cards, badgeable page tiles, avatars, running tiles).
+    /// Tracks each live card's last `missing` state so `reconfigureLiveCells()` skips live cards whose SwiftUI bodies
+    /// already update directly via `@Observable liveModel.tick` (avoids tearing down `UIHostingConfiguration` + Charts).
+    private var liveCardMissing: [String: Bool] = [:]
+    private var liveReconfigurePending = false
+
+    /// Reconfigures only tiles whose visual state depends on `liveModel` (badgeable page tiles, avatars, running tiles,
+    /// or live cards whose unavailable/dimmed state actually flipped). Live cards update in-place via `@Observable`.
     private func reconfigureLiveCells() {
-        guard isViewLoaded, view.window != nil, !moving else { return }
-        var snapshot = dataSource.snapshot()
-        let liveIDs = snapshot.itemIdentifiers.filter { id in
-            guard let tile = list.tiles.first(where: { $0.id == id }) else { return false }
-            if tile.known?.isLiveCard == true { return true }
-            if tile.known == .page { return true }
-            if tile.showAvatar == true { return true }
-            if liveModel.runningTiles.contains(id) || liveModel.feedbackByTile[id] != nil { return true }
-            return false
+        guard isViewLoaded, view.window != nil, !moving, !liveReconfigurePending else { return }
+        liveReconfigurePending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.liveReconfigurePending = false
+            guard self.isViewLoaded, self.view.window != nil, !self.moving else { return }
+            var snapshot = self.dataSource.snapshot()
+            let world = QuickActionsRouter.world()
+            let liveIDs = snapshot.itemIdentifiers.filter { id in
+                guard let tile = self.list.tiles.first(where: { $0.id == id }) else { return false }
+                if tile.known?.isLiveCard == true {
+                    let isMissing = QuickTileRules.missing(tile, world: world) != nil
+                    let prev = self.liveCardMissing[id]
+                    self.liveCardMissing[id] = isMissing
+                    return prev != nil && prev != isMissing
+                }
+                if tile.known == .page { return true }
+                if tile.showAvatar == true { return true }
+                if self.liveModel.runningTiles.contains(id) || self.liveModel.feedbackByTile[id] != nil { return true }
+                return false
+            }
+            guard !liveIDs.isEmpty else { return }
+            snapshot.reconfigureItems(liveIDs)
+            self.dataSource.apply(snapshot, animatingDifferences: false)
         }
-        guard !liveIDs.isEmpty else { return }
-        snapshot.reconfigureItems(liveIDs)
-        dataSource.apply(snapshot, animatingDifferences: false)
     }
 
     override func updateContentUnavailableConfiguration(using state: UIContentUnavailableConfigurationState) {
@@ -936,6 +954,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
         if isPicture(tile) {
             name = configureDashboardTile(cell, tile, missing: missing != nil)
         } else if let kind, kind.isLiveCard {
+            liveCardMissing[tile.id] = (missing != nil)
             configureLiveCard(cell, tile, kind: kind, missing: missing != nil)
         } else if tile.effectiveSize == .mini && !stacked {
             let botAvatar: (profile: String, head: JSONValue?)? = (tile.showAvatar == true && tile.bot != nil)
@@ -1718,6 +1737,7 @@ final class QuickTileCell: UICollectionViewCell {
         wiggle.repeatCount = .infinity
         wiggle.isAdditive = true
         wiggle.timeOffset = Double.random(in: 0...0.2)
+        wiggle.preferredFrameRateRange = HQMotion.pulseFrameRate
         layer.add(wiggle, forKey: "wiggle")
     }
 

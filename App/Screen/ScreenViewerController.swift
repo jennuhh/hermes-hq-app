@@ -739,9 +739,10 @@ final class ScreenViewerController: UIViewController {
         })
     }
 
-    /// The display stays on while a live picture is on view: the iPhone's idle timer, the Mac's display sleep.
+    /// The display stays on while a live picture is on view: reference-counted through `KeepAwake` so it never
+    /// overwrites or sticks `UIApplication.isIdleTimerDisabled` across voice/reply holds, plus Mac display sleep.
     private func keepAwake(_ on: Bool) {
-        UIApplication.shared.isIdleTimerDisabled = on
+        if on { KeepAwake.hold(.screen) } else { KeepAwake.release(.screen) }
         #if targetEnvironment(macCatalyst)
         if on, awake == nil {
             awake = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .userInitiated],

@@ -21,9 +21,23 @@ import WebKit
 @MainActor
 final class LiveTiles: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     /// Live web views at once (each is a web content process' worth of memory).
-    static let limit = 8
+    /// [battery] iPhone keeps a tighter WebContent budget (3 active, 0 warm across tab switches) to prevent
+    /// dual-pool WebKit process bloat and thermal throttling.
+    static var limit: Int {
+        #if targetEnvironment(macCatalyst)
+        8
+        #else
+        UIDevice.current.userInterfaceIdiom == .phone ? 3 : 6
+        #endif
+    }
     /// [tiles-v2] Live views kept warm across tab switches (released on backgrounding or memory pressure).
-    static let warmLimit = 4
+    static var warmLimit: Int {
+        #if targetEnvironment(macCatalyst)
+        4
+        #else
+        UIDevice.current.userInterfaceIdiom == .phone ? 0 : 2
+        #endif
+    }
 
     private struct Live {
         let web: WKWebView
@@ -72,13 +86,11 @@ final class LiveTiles: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         lifecycleObservers.append(center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.dropAll() }
         })
-        #if targetEnvironment(macCatalyst)
         lifecycleObservers.append(center.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 if AppVisibility.shared.isOccludedOrAway { self?.dropAll() }
             }
         })
-        #endif
     }
 
     isolated deinit {

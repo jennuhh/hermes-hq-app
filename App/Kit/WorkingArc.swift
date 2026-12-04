@@ -159,6 +159,7 @@ final class WorkingArcView: UIView {
         lap.duration = Self.lap
         lap.repeatCount = .infinity
         lap.isRemovedOnCompletion = false
+        lap.preferredFrameRateRange = HQMotion.pulseFrameRate
         travel.position = lap.fromValue as! CGPoint
         travel.add(lap, forKey: Self.key)
     }

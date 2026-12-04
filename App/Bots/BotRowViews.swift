@@ -217,6 +217,7 @@ private struct WorkingBadgeDotsView: UIViewRepresentable {
                 anim.duration = 1.2
                 anim.repeatCount = .infinity
                 anim.beginTime = now - cycle + Double(i) * 0.2
+                anim.preferredFrameRateRange = HQMotion.pulseFrameRate
                 d.add(anim, forKey: "wave")
             }
         }

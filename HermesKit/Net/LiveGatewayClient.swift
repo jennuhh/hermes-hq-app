@@ -201,6 +201,12 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
         commands.yield(.setMacOccluded(occluded))
     }
 
+    /// [battery] Low Power Mode or thermal stress (iOS & Mac): stretches heartbeat & post-ready reconnect backoff.
+    func setPowerSaving(_ saving: Bool) {
+        guard !closed.value else { return }
+        commands.yield(.setPowerSaving(saving))
+    }
+
     /// Begins the UIKit background task at once (when called on the main thread, as from a scene or app delegate), then
     /// gives the socket 25 s before it closes with 1001.
     func appDidEnterBackground() {

@@ -920,6 +920,11 @@ final class HeadView: UIView {
                                eyeColor: HeadRenderer.color(layout.eyeColor))
     }
 
+    /// Preferred frame rate for animated bot faces: 60 Hz when cool, 30 Hz when warm or saving power (never 120 Hz).
+    private static var actFrameRate: CAFrameRateRange {
+        PowerState.shared.isWarmOrSaving ? HQMotion.pulseFrameRate : HQMotion.smoothFrameRate
+    }
+
     /// 60 Hz C² quintic keyframe animation on `layer`: starts at exact `u = 0` (`beginLocal`) with zero start jerk and
     /// hands off at `u = 1` matching position, velocity, and acceleration identically to the live track underneath.
     private func addSmoothTransition(_ layer: CALayer, keyPath: String, key: String, beginLocal: CFTimeInterval,
@@ -932,6 +937,7 @@ final class HeadView: UIView {
         anim.beginTime = beginLocal
         anim.fillMode = .backwards
         anim.isRemovedOnCompletion = true
+        anim.preferredFrameRateRange = Self.actFrameRate
         layer.add(anim, forKey: key)
     }
 
@@ -1118,6 +1124,7 @@ final class HeadView: UIView {
             animation.duration = duration
             animation.beginTime = localTime(begin + offset, on: flareMask)
             animation.isRemovedOnCompletion = false
+            animation.preferredFrameRateRange = Self.actFrameRate
             if act.once { animation.fillMode = .forwards } else { animation.repeatCount = .infinity }
         }
         if images.count == 1 {
@@ -1130,6 +1137,7 @@ final class HeadView: UIView {
             faces.duration = period
             faces.beginTime = localTime(begin, on: bodyLayer)
             faces.isRemovedOnCompletion = false
+            faces.preferredFrameRateRange = HQMotion.pulseFrameRate
             if act.once { faces.fillMode = .forwards } else { faces.repeatCount = .infinity }
             bodyLayer.add(faces, forKey: "act")
         }
@@ -1291,6 +1299,7 @@ final class HeadView: UIView {
         animation.duration = period
         animation.beginTime = beginLocal
         animation.isRemovedOnCompletion = false
+        animation.preferredFrameRateRange = Self.actFrameRate
         if once { animation.fillMode = .forwards } else { animation.repeatCount = .infinity }
     }
 
@@ -2477,6 +2486,7 @@ final class HeadView: UIView {
             sway.duration = 2.6
             sway.repeatCount = .infinity
             sway.beginTime = now - phase
+            sway.preferredFrameRateRange = HQMotion.pulseFrameRate
             mover.add(sway, forKey: "work")
             guard record.theme == "robot" else { return }
             // The look is in the face's own units, which the robot's visor scales by k.
@@ -2490,6 +2500,7 @@ final class HeadView: UIView {
             look.duration = 2.6
             look.repeatCount = .infinity
             look.beginTime = now - phase
+            look.preferredFrameRateRange = HQMotion.pulseFrameRate
             eyesLayer.add(look, forKey: "look")
         case "pixel":
             // dh-bob: up 24 units and back in two held steps a second.
@@ -2500,6 +2511,7 @@ final class HeadView: UIView {
             bob.duration = 1
             bob.repeatCount = .infinity
             bob.beginTime = now - phase
+            bob.preferredFrameRateRange = HQMotion.pulseFrameRate
             mover.add(bob, forKey: "work")
         default:
             break

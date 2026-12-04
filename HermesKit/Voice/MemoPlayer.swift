@@ -129,8 +129,12 @@ nonisolated enum MemoLoadFailures {
         post(path)
         Task { [weak self] in
             var ready = true
-            do { try await AudioSessionCoordinator.shared.acquire(.memoPlayback) } catch { ready = false }
-            guard let self, self.startGeneration == generation, self.state == .playing, self.player === player else { return }
+            var grant: Int?
+            do { grant = try await AudioSessionCoordinator.shared.acquire(.memoPlayback) } catch { ready = false }
+            guard let self, self.startGeneration == generation, self.state == .playing, self.player === player else {
+                if let grant { AudioSessionCoordinator.shared.releaseAbandoned(.memoPlayback, grant: grant) }
+                return
+            }
             player.rate = Float(self.speed)
             if !ready || !player.play() { self.startFailed() }
         }

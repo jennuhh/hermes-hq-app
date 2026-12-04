@@ -885,13 +885,13 @@ enum TabIcons {
         return spinner
     }
 
-    /// The running icon as one animated image (120 frames, one turn a second; one still frame with Reduce Motion or on Mac, where `TabIconView` rotates its ring on the GPU).
+    /// The running icon as one animated image (24 frames, one turn a second; one still frame with Reduce Motion or on Mac, where `TabIconView` rotates its ring on the GPU).
     static func jobsRunning(pointSize: CGFloat, weight: UIImage.SymbolWeight = .regular, systemBar: Bool = false) -> UIImage {
         let spinner = jobsSpinner(pointSize: pointSize, weight: weight, systemBar: systemBar)
         #if targetEnvironment(macCatalyst)
         let count = 1
         #else
-        let count = HQMotion.reduced ? 1 : 120
+        let count = HQMotion.reduced ? 1 : 24
         #endif
         let frames = (0..<count).map { step in
             UIGraphicsImageRenderer(size: spinner.still.size).image { context in

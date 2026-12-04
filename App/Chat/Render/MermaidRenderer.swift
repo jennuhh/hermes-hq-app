@@ -94,6 +94,28 @@ nonisolated enum MermaidRenderer {
     }
 
     private static let cacheLock = OSAllocatedUnfairLock(initialState: [CacheKey: UIImage]())
+    private static let trimRegistered = OSAllocatedUnfairLock(initialState: false)
+
+    /// [battery] Clears cached Mermaid bitmaps on memory warning or background trim (previously unbounded across
+    /// memory pressure because `cacheLock` was never registered with `MemoryTrim`).
+    @discardableResult
+    static func clearCache() -> Int {
+        cacheLock.withLock { map in
+            let count = map.count
+            map.removeAll(keepingCapacity: false)
+            return count
+        }
+    }
+
+    private static func ensureTrimRegistered() {
+        let needs = trimRegistered.withLock { done -> Bool in
+            guard !done else { return false }
+            done = true
+            return true
+        }
+        guard needs else { return }
+        MemoryTrim.register("mermaid-bitmaps") { _ in clearCache() }
+    }
 
     /// The most pixels one diagram picture may hold (about 64 MB of bitmap): a very wide or long diagram is drawn
     /// at a lower scale rather than failing to allocate.
@@ -120,8 +142,9 @@ nonisolated enum MermaidRenderer {
         let image = renderer.image { ctx in
             draw(diagram: diagram, in: CGRect(x: 0, y: 0, width: w, height: h), palette: pal, cg: ctx.cgContext)
         }
+        ensureTrimRegistered()
         cacheLock.withLock { map in
-            if map.count > 64 { map.removeAll(keepingCapacity: true) }
+            if map.count > 24 { map.removeAll(keepingCapacity: true) }
             map[key] = image
         }
         return image

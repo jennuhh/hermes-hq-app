@@ -38,14 +38,22 @@ import Foundation
     private var rosterMissingSince: Date?
     private var wanted = false
     private var loop: Task<Void, Never>?
+    private var pokeTimer: Task<Void, Never>?
+    private var lastReadAt: Date?
     private var idleTicks = 0
+    private var workingTicks = 0
+    /// Minimum spacing between `poke()`-triggered reads so rapid `sessions.changed` bursts don't storm the gateway.
+    var pokeCooldown: TimeInterval = 2.0
     private var missingSince: [String: Date] = [:]
     /// Ids whose turn this app saw end, with when: a read that went out before then still names them, and is not believed.
     private var endedAt: [String: Date] = [:]
 
     init(client: any GatewayClient) { self.client = client }
 
-    isolated deinit { loop?.cancel() }
+    isolated deinit {
+        loop?.cancel()
+        pokeTimer?.cancel()
+    }
 
     /// A list is on screen with the app in front (true), or not: the reads start at once, or stop. What was read is
     /// kept meanwhile and read again as soon as it is wanted again.
@@ -54,15 +62,41 @@ import Foundation
         wanted = on
         loop?.cancel()
         loop = nil
+        pokeTimer?.cancel()
+        pokeTimer = nil
         idleTicks = 0
+        workingTicks = 0
         guard on else { return }
         startLoop()
     }
 
-    /// [battery] Wake the loop immediately when `sessions.changed` arrives while idling at `idleInterval`.
+    /// [battery] Wake the loop when `sessions.changed` arrives while idling at `idleInterval`, coalescing bursts to at
+    /// most one read per `pokeCooldown` so multi-bot activity doesn't flood `sessions/working` + N `subagent.roster` RPCs.
     func poke() {
         guard wanted else { return }
+        let cooldown = interval >= .seconds(1) ? pokeCooldown : 0
+        if cooldown > 0, let last = lastReadAt {
+            let elapsed = now().timeIntervalSince(last)
+            if elapsed >= 0 && elapsed < cooldown {
+                guard pokeTimer == nil else { return }
+                let remaining = cooldown - elapsed
+                pokeTimer = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(remaining))
+                    guard !Task.isCancelled, let self, self.wanted else { return }
+                    self.pokeTimer = nil
+                    self.restartLoopNow()
+                }
+                return
+            }
+        }
+        restartLoopNow()
+    }
+
+    private func restartLoopNow() {
+        pokeTimer?.cancel()
+        pokeTimer = nil
         idleTicks = 0
+        workingTicks = 0
         loop?.cancel()
         loop = nil
         startLoop()
@@ -73,12 +107,18 @@ import Foundation
             while !Task.isCancelled {
                 guard let self, self.wanted else { return }
                 let idle = self.storedIds.isEmpty && self.backgroundIds.isEmpty
-                // When idle, poll per-bot `subagent.roster` every 3rd cycle (~90 s) instead of every 5 s × N bots.
-                let includeRoster = !idle || (self.idleTicks % 3 == 0)
+                // Poll per-bot `subagent.roster` every 3rd tick (~15 s working / ~90 s idle) instead of every 5 s × N bots.
+                let includeRoster = idle ? (self.idleTicks % 3 == 0) : (self.workingTicks % 3 == 0)
                 await self.readOnce(includeRoster: includeRoster)
                 guard !Task.isCancelled else { return }
                 let nowIdle = self.storedIds.isEmpty && self.backgroundIds.isEmpty
-                self.idleTicks = nowIdle ? self.idleTicks + 1 : 0
+                if nowIdle {
+                    self.idleTicks += 1
+                    self.workingTicks = 0
+                } else {
+                    self.idleTicks = 0
+                    self.workingTicks += 1
+                }
                 let baseWait = (nowIdle && self.interval >= .seconds(1)) ? max(self.interval, self.idleInterval) : self.interval
                 await PowerPolls.wait(baseWait, floor: .zero)
             }
@@ -96,6 +136,8 @@ import Foundation
         wanted = false
         loop?.cancel()
         loop = nil
+        pokeTimer?.cancel()
+        pokeTimer = nil
         backgroundBy = [:]
         if !storedIds.isEmpty || !backgroundIds.isEmpty { storedIds = []; backgroundIds = []; onChange?() }
     }
@@ -149,6 +191,7 @@ import Foundation
 
     private func readOnce(includeRoster: Bool) async {
         let started = now()
+        lastReadAt = started
         async let ledger = read(Self.ledgerPath)
         async let serve = read(Self.servePath)
         async let roster: Void = includeRoster ? readRoster() : ()

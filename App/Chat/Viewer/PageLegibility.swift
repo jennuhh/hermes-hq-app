@@ -196,7 +196,7 @@ enum PageLegibility {
       var to=css(lift(laid,back,had<FLOOR?goal(ink,back):GOAL));set(el,prop,to);
       if(prop==='color')EDGES.forEach(function(p){if(cs.getPropertyValue(p)===raw)set(el,p,to)})}
     function run(){
-      clearTimeout(timer);timer=0;if(!document.body)return;
+      clearTimeout(timer);timer=0;if(!document.body||document.hidden)return;
       var t0=performance.now(),held=hold();undo();media=null;shapes=new Map();clips=new Map();
       var seen=new Map(),done=new Set(),n=0,walk=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),node;
       charts(seen);
@@ -204,15 +204,16 @@ enum PageLegibility {
         if(!el||done.has(el)||!/\S/.test(node.nodeValue)||SKIP.test(el.tagName))continue;
         done.add(el);n++;check(el,seen)}
       document.querySelectorAll('input,textarea,select').forEach(function(el){if(n++<MOST)check(el,seen)});
-      void document.body.offsetWidth;release(held);   // the inks are in before those transitions run again
+      if(held.length){void document.body.offsetWidth;release(held)}   // the inks are in before those transitions run again
       if(watch)watch.takeRecords();
-      gap=Math.max(200,Math.min(5000,(performance.now()-t0)*25));last=Date.now()}
+      gap=Math.max(500,Math.min(5000,(performance.now()-t0)*25));last=Date.now()}
     // At once on a change (before it is painted: no dark words flash), then no sooner than `gap` after the last run.
-    function soon(){var wait=last+gap-Date.now();clearTimeout(timer);if(wait<=0)run();else timer=setTimeout(run,wait)}
+    function soon(){if(document.hidden)return;var wait=last+gap-Date.now();clearTimeout(timer);if(wait<=0)run();else timer=setTimeout(run,wait)}
     function start(){run();if(watch||!document.body)return;watch=new MutationObserver(soon);
-      watch.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,
+      watch.observe(document.documentElement,{subtree:true,childList:true,attributes:true,
         attributeFilter:['class','style','hidden','open','fill','stroke']});
-      ['pointerover','pointerout','focusin','focusout'].forEach(function(e){document.addEventListener(e,soon,true)})}
+      document.addEventListener('visibilitychange',function(){if(!document.hidden)soon()});
+      ['focusin','focusout'].forEach(function(e){document.addEventListener(e,soon,true)})}
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
     window.addEventListener('load',run);
     window.__hqLegible={run:run,setGround:function(g){GROUND=g;memo={};run()},count:function(){return mine.length},wait:function(){return gap}};

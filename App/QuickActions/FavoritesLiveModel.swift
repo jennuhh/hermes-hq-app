@@ -1140,7 +1140,7 @@ final class FavoritesLiveModel {
         proactivityCheckinPollTasks[profile] = Task { [weak self] in
             defer { self?.proactivityCheckinPollTasks.removeValue(forKey: profile) }
             for _ in 0..<36 {
-                try? await Task.sleep(for: .seconds(5))
+                await PowerPolls.wait(.seconds(5), floor: .zero)
                 guard !Task.isCancelled, let self, self.visible, self.lastAccountId == accountId else { return }
                 await self.loadProactivity(profile: profile, force: true)
                 if case .ready(let overview) = self.proactivityByProfile[profile], !overview.status.checkingInNow {

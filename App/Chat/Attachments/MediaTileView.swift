@@ -423,7 +423,7 @@ final class MediaTileView: UIView {
 
     private func startShimmer() {
         accessibilityLabel = "Rendering image"
-        guard !HQMotion.reduced else { return }
+        guard !HQMotion.decorativeStill, AppVisibility.shared.isVisible else { return }
         let base = ChatPalette.fill3.resolvedColor(with: traitCollection)
         let light = ChatPalette.fill1.resolvedColor(with: traitCollection)
         shimmer.colors = [base.cgColor, light.cgColor, base.cgColor]
@@ -437,6 +437,7 @@ final class MediaTileView: UIView {
         move.toValue = [1, 1.5, 2]
         move.duration = 1.6
         move.repeatCount = .infinity
+        move.preferredFrameRateRange = HQMotion.pulseFrameRate
         shimmer.add(move, forKey: "shimmer")
     }
 

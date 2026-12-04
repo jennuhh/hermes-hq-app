@@ -171,7 +171,7 @@ extension BotStore {
         let gap = readGap(timing.readLearnGap, atMost: timing.readLearnGapMax)
         let wait = readLearntAt.map { max(.zero, gap - (ContinuousClock.now - $0)) } ?? .zero
         readLearnTask = Task { [weak self] in
-            try? await Task.sleep(for: wait)
+            try? await Task.sleep(for: wait, tolerance: PowerPolls.tolerance(for: wait))
             guard let self, !Task.isCancelled else { return }
             self.readLearnTask = nil
             self.learnReads(sweeps: true)
@@ -193,7 +193,7 @@ extension BotStore {
             // as Unread made elsewhere is found even when nothing else changes afterwards. Off screen it waits for
             // the roster read on the way back.
             readSweepTask = Task { [weak self] in
-                try? await Task.sleep(until: last + every, clock: .continuous)
+                try? await Task.sleep(until: last + every, tolerance: PowerPolls.tolerance(for: every), clock: .continuous)
                 guard let self, !Task.isCancelled else { return }
                 self.readSweepTask = nil
                 if self.isAppActive { self.learnReads(sweeps: true, gap: gap) } else { self.readSweptAt = nil }
@@ -219,9 +219,13 @@ extension BotStore {
         Set(profiles.filter { sharesReads($0) != nil && (device.unread.isMarked($0) || device.unread.held($0.name) != nil) }.map(\.name))
     }
 
-    /// A gap between reads, doubled for each round in a row that brought nothing new (`readQuietRounds`).
+    /// A gap between reads, doubled for each round in a row that brought nothing new (`readQuietRounds`),
+    /// and stretched 3× while saving power on real (≥ 1 s) cadences.
     func readGap(_ base: Duration, atMost most: Duration) -> Duration {
-        min(base * (1 << min(readQuietRounds, 8)), max(base, most))
+        let factor = (base >= .seconds(1) && PowerState.shared.saving) ? PowerPolls.saverFactor : 1
+        let stretchedBase = base * factor
+        let stretchedMost = max(stretchedBase, most * factor)
+        return min(stretchedBase * (1 << min(readQuietRounds, 8)), stretchedMost)
     }
 
     /// The round of reads now out has all answered: one more quiet round, or none when it brought a change.

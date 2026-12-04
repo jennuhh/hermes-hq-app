@@ -186,10 +186,17 @@ import Foundation
     }
 
     /// Waits `delay`, cut short by `cameBack` with a single cancellable sleep (no 250 ms polling).
+    /// Suspends while backgrounded/occluded so a disconnected shell never spins an 8 s reconnect timer in the background.
     private func pause(_ delay: Duration) async {
         guard !dialNow, !Task.isCancelled else { dialNow = false; return }
+        if AppVisibility.shared.isOccludedOrAway {
+            await PowerPolls.waitUntilVisible()
+            guard !Task.isCancelled, !closed else { return }
+            if dialNow { dialNow = false; return }
+        }
+        let effective = (delay >= .seconds(1) && PowerState.shared.saving) ? min(delay * 2, .seconds(30)) : delay
         let sleep = Task<Void, Never> {
-            _ = try? await Task.sleep(for: delay, tolerance: PowerPolls.tolerance(for: delay))
+            _ = try? await Task.sleep(for: effective, tolerance: PowerPolls.tolerance(for: effective))
         }
         pauseSleep = sleep
         await withTaskCancellationHandler {

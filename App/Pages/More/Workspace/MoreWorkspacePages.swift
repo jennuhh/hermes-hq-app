@@ -254,7 +254,12 @@ final class MoreWorkspaceController: UITableViewController {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    deinit { load?.cancel(); opening?.cancel() }
+    private var tableThemeObserver: NSObjectProtocol?
+
+    isolated deinit {
+        load?.cancel(); opening?.cancel()
+        if let tableThemeObserver { NotificationCenter.default.removeObserver(tableThemeObserver) }
+    }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
@@ -529,7 +534,8 @@ final class MoreWorkspaceController: UITableViewController {
         tableView.sectionHeaderTopPadding = 0
         tableView.rowHeight = MacFilesTable.rowHeight
         tableHeader.onCrumb = { [weak self] path in self?.browse(path) }
-        NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
+        if let tableThemeObserver { NotificationCenter.default.removeObserver(tableThemeObserver) }
+        tableThemeObserver = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.tableView.rowHeight = MacFilesTable.rowHeight

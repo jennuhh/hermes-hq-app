@@ -13,7 +13,18 @@ import UIKit   // [diagnostics] only for the became-active notification's name
 
     /// Tests and the DEBUG launch argument `-HQDebugPowerSaving YES|NO` set this; nil reads the phone.
     var override: Bool? { didSet { if oldValue != override { publish() } } }
+    /// Tests may override thermal state independently to exercise `.fair` early-throttle paths.
+    var thermalOverride: ProcessInfo.ThermalState?
     private(set) var saving = false
+
+    /// Low Power Mode, or a phone that is already warming up (`.fair`, `.serious`, or `.critical`).
+    /// Used by frame-rate caps and streaming layout throttles to step down gently before `.serious` thermal throttling.
+    var isWarmOrSaving: Bool {
+        if let thermalOverride { return saving || Self.warmOrSaving(lowPower: false, thermal: thermalOverride) }
+        if let override { return override }
+        guard !observers.isEmpty else { return false }
+        return saving || ProcessInfo.processInfo.thermalState == .fair
+    }
     private var observers: [NSObjectProtocol] = []
     private var listeners: [UUID: @MainActor () -> Void] = [:]
 
@@ -52,6 +63,11 @@ import UIKit   // [diagnostics] only for the became-active notification's name
     /// [diagnostics] The rule itself: Low Power Mode, or a phone that is hot (serious or critical).
     nonisolated static func saving(lowPower: Bool, thermal: ProcessInfo.ThermalState) -> Bool {
         lowPower || thermal == .serious || thermal == .critical
+    }
+
+    /// Low Power Mode, or any elevated thermal state (`.fair`, `.serious`, `.critical`).
+    nonisolated static func warmOrSaving(lowPower: Bool, thermal: ProcessInfo.ThermalState) -> Bool {
+        saving(lowPower: lowPower, thermal: thermal) || thermal == .fair
     }
 
     /// [diagnostics] What the `power` log event carries: both readings, in the web shell's words.

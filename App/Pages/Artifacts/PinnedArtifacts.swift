@@ -509,7 +509,14 @@ final class PinPictures {
 
     /// Pre-warms up to 12 locally cached page tiles in the opposite light/dark mode at background priority so
     /// switching appearance hits an already-warm snapshot.
+    /// [battery] Skipped on iPhone (and whenever saving power) to avoid spinning up off-screen WKWebViews for an
+    /// appearance mode the user isn't viewing.
     func prewarmOppositeMode(_ pins: [ArtifactPin], traits: UITraitCollection, shape: (ArtifactPin) -> PageSnapshots.Shape) {
+        #if !targetEnvironment(macCatalyst)
+        if UIDevice.current.userInterfaceIdiom == .phone || PowerState.shared.saving { return }
+        #else
+        if PowerState.shared.saving { return }
+        #endif
         guard ThemeTable.current.forcedDark == nil else { return }
         let opposite = Self.oppositeTraits(traits)
         let oppThemeKey = HTMLPageSheet.themeKey(opposite)
@@ -595,15 +602,36 @@ final class PinPictures {
         pin.id + "|" + themeKey + "|" + shape.key
     }
 
+    private static let edgeColorCache = NSMapTable<UIImage, UIColor>.weakToStrongObjects()
+    private static let edgeColorNone = UIColor.clear
+
     /// The picture's top-left pixel: the page's own background, around a chart fitted whole.
+    /// [battery] Crops a 1×1 corner and caches per UIImage instead of redrawing the entire full-resolution bitmap
+    /// on the main thread during every SwiftUI body pass.
     static func edgeColor(_ image: UIImage) -> UIColor? {
-        guard let cg = image.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        if let cached = edgeColorCache.object(forKey: image) {
+            return cached === edgeColorNone ? nil : cached
+        }
+        guard let cg = image.cgImage, cg.width > 0, cg.height > 0,
+              let corner = cg.cropping(to: CGRect(x: 0, y: 0, width: 1, height: 1)),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else {
+            edgeColorCache.setObject(edgeColorNone, forKey: image)
+            return nil
+        }
         var px = [UInt8](repeating: 0, count: 4)
         guard let ctx = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.draw(cg, in: CGRect(x: 0, y: 1 - CGFloat(cg.height), width: CGFloat(cg.width), height: CGFloat(cg.height)))
-        guard px[3] > 200 else { return nil }
-        return UIColor(red: CGFloat(px[0]) / 255, green: CGFloat(px[1]) / 255, blue: CGFloat(px[2]) / 255, alpha: 1)
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            edgeColorCache.setObject(edgeColorNone, forKey: image)
+            return nil
+        }
+        ctx.draw(corner, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard px[3] > 200 else {
+            edgeColorCache.setObject(edgeColorNone, forKey: image)
+            return nil
+        }
+        let color = UIColor(red: CGFloat(px[0]) / 255, green: CGFloat(px[1]) / 255, blue: CGFloat(px[2]) / 255, alpha: 1)
+        edgeColorCache.setObject(color, forKey: image)
+        return color
     }
 }
 

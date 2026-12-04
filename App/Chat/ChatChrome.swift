@@ -887,6 +887,7 @@ final class ChatStatusPill: UIView {
             a.repeatCount = .infinity
             a.beginTime = now + Double(i) * 0.2
             a.fillMode = .backwards
+            a.preferredFrameRateRange = HQMotion.pulseFrameRate
             d.layer.add(a, forKey: "dot")
         }
     }

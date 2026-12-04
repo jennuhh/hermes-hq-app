@@ -56,6 +56,8 @@ actor GatewayConnection {
         /// [battery] Mac Catalyst window occlusion / hide / away state: stretches heartbeat and reconnect backoff while
         /// keeping the main socket open so macOS local notifications still arrive.
         case setMacOccluded(Bool)
+        /// [battery] Low Power Mode or thermal stress (iOS & Mac): stretches heartbeat and post-ready reconnect cadence.
+        case setPowerSaving(Bool)
         case shutdown
     }
 
@@ -169,6 +171,7 @@ actor GatewayConnection {
     private var backgrounded = false
     private var backgroundClosed = false
     private var macOccluded = false
+    private var powerSaving = false
     /// [talk-background] A conversation holds the socket open through the background (`Command.holdOpen`).
     private var held = false
     private var lastActivation: ContinuousClock.Instant?
@@ -224,6 +227,8 @@ actor GatewayConnection {
             if !activity.isAway, !activity.sessions.isEmpty { sendAggregatedActivity() }
         case .setMacOccluded(let occluded):
             setMacOccluded(occluded)
+        case .setPowerSaving(let saving):
+            setPowerSaving(saving)
         case .shutdown: shutdown()
         }
     }
@@ -237,6 +242,14 @@ actor GatewayConnection {
         } else if !occluded, socket == nil, retryTask != nil, !backgroundClosed {
             // Returning to view while waiting out a stretched occluded reconnect backoff: dial promptly.
             reconnectNow(forced: false)
+        }
+    }
+
+    private func setPowerSaving(_ saving: Bool) {
+        guard powerSaving != saving else { return }
+        powerSaving = saving
+        if socketReady {
+            startLiveness(epoch: socketEpoch)
         }
     }
 
@@ -679,9 +692,9 @@ actor GatewayConnection {
         // [offline] §3.6: before the first ready the wait is the offline screen's ladder (3, 6, 12, 24, 30 s, no jitter),
         // so the countdown shown is this timer and not a second clock.
         var delay = everReady ? backoff.delay(attempt: attempt - 1) : RetryLadder.wait(attempt: attempt - 1)
-        // [battery] When the Mac app is occluded/hidden/away and the gateway is down, stretch reconnect attempts up to
-        // 5 minutes instead of re-dialing every 30 s all day; returning to view dials immediately.
-        if macOccluded {
+        // [battery] When occluded on Mac, or when saving power/hot on iOS after initial connect, stretch reconnect
+        // backoff up to 5 minutes instead of re-dialing every 30 s and keeping the cellular/Wi-Fi radio hot.
+        if macOccluded || (powerSaving && everReady) {
             delay = min(300, max(delay * 4, 60))
         }
         // The same oversized frame again right away: wait the full cap so it can never loop tightly.
@@ -1037,12 +1050,14 @@ actor GatewayConnection {
         }
     }
 
+    private var relaxedCadence: Bool { macOccluded || powerSaving }
+
     private var effectiveHeartbeatInterval: Duration {
-        macOccluded ? max(timing.heartbeatInterval, .seconds(45)) : timing.heartbeatInterval
+        relaxedCadence ? max(timing.heartbeatInterval, .seconds(45)) : timing.heartbeatInterval
     }
 
     private var effectiveHeartbeatSilence: Duration {
-        macOccluded ? max(timing.heartbeatSilence, .seconds(120)) : timing.heartbeatSilence
+        relaxedCadence ? max(timing.heartbeatSilence, .seconds(120)) : timing.heartbeatSilence
     }
 
     /// [battery] Exact time until the next heartbeat, silence timeout, or stream liveness check. Returns nil when
@@ -1057,11 +1072,10 @@ actor GatewayConnection {
         if heartbeat {
             let silence = lastInbound.duration(to: now)
             consider(effectiveHeartbeatSilence - silence)
-            if let sent = lastHeartbeatSent {
-                consider(effectiveHeartbeatInterval - sent.duration(to: now))
-            } else {
-                consider(effectiveHeartbeatInterval)
-            }
+            // Skip redundant pings while inbound traffic is actively arriving: wait `effectiveHeartbeatInterval`
+            // from the latest of `lastInbound` and `lastHeartbeatSent`.
+            let lastActivity = lastHeartbeatSent.map { max($0, lastInbound) } ?? lastInbound
+            consider(effectiveHeartbeatInterval - lastActivity.duration(to: now))
         }
         if !streaming.isEmpty {
             let silence = lastInbound.duration(to: now)
@@ -1107,7 +1121,8 @@ actor GatewayConnection {
                 invalidate(.socketDead)
                 return false
             }
-            if lastHeartbeatSent.map({ $0.duration(to: now) >= effectiveHeartbeatInterval }) ?? true {
+            let lastActivity = lastHeartbeatSent.map { max($0, lastInbound) } ?? lastInbound
+            if lastActivity.duration(to: now) >= effectiveHeartbeatInterval {
                 if heartbeatsOutstanding.count >= 8 { heartbeatsOutstanding.removeAll() }
                 heartbeatSeq += 1
                 let id = "heartbeat-\(heartbeatSeq)"

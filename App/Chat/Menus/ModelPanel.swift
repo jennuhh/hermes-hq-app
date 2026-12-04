@@ -1558,6 +1558,7 @@ final class ThinkingBar: UIControl {
         lit.path = line.cgPath
         knob.bounds = CGRect(x: 0, y: 0, width: Self.knobSide, height: Self.knobSide)
         knob.layer.cornerRadius = Self.knobSide / 2
+        knob.layer.shadowPath = UIBezierPath(ovalIn: knob.bounds).cgPath
         comets.origin = CGPoint(x: shape.from, y: shape.barY)
         comets.lineWidth = Self.lineWidth
         draw()
@@ -1889,7 +1890,7 @@ final class ThinkingBar: UIControl {
         // Under Reduce Motion the clock still runs while a finger holds the bar, for the drive's beat (felt, not seen).
         guard !HQMotion.reduced || (dragging && rev != nil), link == nil, window != nil else { return }
         let link = CADisplayLink(target: BarLinkProxy(self), selector: #selector(BarLinkProxy.tick(_:)))   // motion-ok: guarded by HQMotion.reduced above
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.preferredFrameRateRange = HQMotion.interactiveFrameRate
         link.add(to: .main, forMode: .common)
         self.link = link
     }

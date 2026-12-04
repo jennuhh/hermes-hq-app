@@ -416,7 +416,7 @@ final class TileUpdates {
                 // redrawing the instant the run completes.
                 var sawRunning = false
                 for _ in 0..<45 {
-                    try? await Task.sleep(for: .seconds(4))
+                    await PowerPolls.wait(.seconds(4), floor: .zero)
                     guard !Task.isCancelled, let self else { return }
                     let (latest, known) = await self.lookup(pin, accountId: accountId, client: client, fresh: 0)
                     guard known, let latest else { continue }

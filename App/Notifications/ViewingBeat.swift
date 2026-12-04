@@ -17,8 +17,13 @@ import CoreGraphics
     /// Something changed (a chat came or went, the app came to the front or left it): say so now.
     func poke() {
         watchFront()
-        if timer == nil, Self.inFront, !AppVisibility.shared.isUserAway {
-            let timer = Timer(timeInterval: ViewingRules.beat, repeats: true) { [weak self] _ in
+        let desiredInterval: TimeInterval = PowerState.shared.saving ? min(ViewingRules.ttl - 10, ViewingRules.beat * 1.75) : ViewingRules.beat
+        if let existing = timer, abs(existing.timeInterval - desiredInterval) > 0.5 {
+            existing.invalidate()
+            timer = nil
+        }
+        if timer == nil, Self.inFront, !AppVisibility.shared.isOccludedOrAway {
+            let timer = Timer(timeInterval: desiredInterval, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.tick() }
             }
             timer.tolerance = 5
@@ -55,15 +60,15 @@ import CoreGraphics
         for observer in frontObservers { NotificationCenter.default.removeObserver(observer) }
     }
 
-    /// [mac] Another app coming to the front, or screen lock/sleep/occlusion, is not a scene change there.
+    /// Stops/re-arms the heartbeat across visibility (iOS background / Mac occlusion) and power-state transitions.
     private func watchFront() {
-        #if targetEnvironment(macCatalyst)
         guard !watching else { return }
         watching = true
-        frontObservers.append(NotificationCenter.default.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.poke() }
-        })
-        #endif
+        for name in [AppVisibility.didChange, PowerState.changed] {
+            frontObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.poke() }
+            })
+        }
     }
 
     private var idle: TimeInterval? {
@@ -83,7 +88,7 @@ import CoreGraphics
         let step = ViewingRules.step(shown: shown, reported: reported)
         guard step != .nothing else {
             // Nothing on show and nothing to take back: the timer rests until the next poke.
-            if chat() == nil || !Self.inFront || AppVisibility.shared.isUserAway {
+            if chat() == nil || !Self.inFront || AppVisibility.shared.isOccludedOrAway {
                 timer?.invalidate()
                 timer = nil
             }

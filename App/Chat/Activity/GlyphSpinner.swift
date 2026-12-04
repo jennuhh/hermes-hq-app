@@ -249,7 +249,7 @@ enum Shimmer {
     static func set(_ on: Bool, on view: UIView, font: UIFont? = nil, contentToken: Int? = nil) {
         let dark = view.traitCollection.userInterfaceStyle == .dark
         let glow = view.layer.sublayers?.first { $0.name == name }
-        guard on, !HQMotion.reduced, view.bounds.width > 0, view.bounds.height > 0 else {
+        guard on, !HQMotion.decorativeStill, AppVisibility.shared.isVisible, view.bounds.width > 0, view.bounds.height > 0 else {
             if view.layer.mask?.name == name { view.layer.mask = nil }
             glow?.removeFromSuperlayer()
             return
@@ -317,6 +317,7 @@ enum Shimmer {
         lap.repeatCount = .infinity
         lap.timeOffset = fmod(CACurrentMediaTime(), pass + rest)
         lap.isRemovedOnCompletion = false
+        lap.preferredFrameRateRange = HQMotion.pulseFrameRate
         layer.add(lap, forKey: name)
         return layer
     }

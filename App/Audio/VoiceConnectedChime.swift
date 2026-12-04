@@ -10,7 +10,9 @@ nonisolated enum VoiceConnectedChime {
 
     static func play() {
         AudioWork.later {
-            guard let url = Bundle.main.url(forResource: "voice-connected", withExtension: "wav") else { return }
+            // Never reactivate an audio session if the conversation already ended before this chime ran.
+            guard AudioSessionCoordinator.isConversationHeld,
+                  let url = Bundle.main.url(forResource: "voice-connected", withExtension: "wav") else { return }
             player?.delegate = nil
             player?.stop()
             let made = try? AVAudioPlayer(contentsOf: url)

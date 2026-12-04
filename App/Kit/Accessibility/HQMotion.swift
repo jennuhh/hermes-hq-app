@@ -32,6 +32,20 @@ enum HQMotion {
     /// A site that loops also listens for `PowerState.changed`, so it starts again when saving ends.
     static var decorativeStill: Bool { reduced || PowerState.shared.saving }
 
+    /// Capped frame rate for slow decorative/status pulses, shimmers, working arcs, and glows on ProMotion displays
+    /// so subtle opacity/gradient loops never hold an iPhone Pro panel at 120 Hz.
+    nonisolated static let pulseFrameRate = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
+
+    /// Capped frame rate for smooth animations (animated bot heads, tab badge settling, warm glides) without 120 Hz.
+    nonisolated static let smoothFrameRate = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+
+    /// Frame rate for interactive scroll glides: 60 Hz when the device is warm/saving/unfocused, 120 Hz only when cool & active.
+    static var interactiveFrameRate: CAFrameRateRange {
+        (PowerState.shared.isWarmOrSaving || AppVisibility.shared.isUnfocusedVisible)
+            ? smoothFrameRate
+            : CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+    }
+
     /// Runs `changes` with the spring given; under Reduce Motion runs `reduced` (default: the same changes) at once,
     /// or in a 0.2 s cross-fade of `fading` when a view is given.
     static func spring(duration: TimeInterval = 0.4, damping: CGFloat = 0.82, velocity: CGFloat = 0, delay: TimeInterval = 0,
@@ -109,5 +123,23 @@ extension UIView {
         layer.add(fade, forKey: "hqFade")
         UIView.performWithoutAnimation { alpha = 0 }
         CATransaction.commit()
+    }
+}
+
+/// Weak target proxy for `CADisplayLink` so display links never retain their owning view or controller and
+/// automatically invalidate themselves if the owner deallocates.
+final class HQDisplayLinkProxy: NSObject {
+    private let onTick: @MainActor (CADisplayLink) -> Void
+
+    init<Owner: AnyObject>(owner: Owner, _ handler: @escaping @MainActor (Owner, CADisplayLink) -> Void) {
+        self.onTick = { [weak owner] link in
+            guard let owner else { link.invalidate(); return }
+            handler(owner, link)
+        }
+        super.init()
+    }
+
+    @objc func tick(_ link: CADisplayLink) {
+        MainActor.assumeIsolated { onTick(link) }
     }
 }

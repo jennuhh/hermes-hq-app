@@ -401,7 +401,7 @@ final class KanbanStore {
         }
         guard timing.pingEvery > .zero else { return }
         while !Task.isCancelled, generation == eventsGeneration, eventsSocket === socket {
-            try? await Task.sleep(for: timing.pingEvery)
+            await PowerPolls.wait(timing.pingEvery, floor: .zero)
             guard !Task.isCancelled, generation == eventsGeneration, eventsSocket === socket else { return }
             let ok = await socket.ping(timeout: timing.pingTimeout)
             guard !Task.isCancelled, generation == eventsGeneration, eventsSocket === socket else { return }

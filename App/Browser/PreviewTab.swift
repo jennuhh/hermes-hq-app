@@ -38,6 +38,7 @@ import WebKit
     private var screens: [WeakScreen] = []
     /// The browser controller belonging to each chat screen.
     private var tabs: [ObjectIdentifier: PreviewTabController] = [:]
+    private var lifecycleObservers: [NSObjectProtocol] = []
 
     private struct WeakScreen { weak var screen: ChatViewController? }
 
@@ -52,14 +53,43 @@ import WebKit
                 self.receive(event)
             }
         }
+        let center = NotificationCenter.default
+        // [battery] Reclaim hidden in-app browser WebViews on memory warning and iOS backgrounding so dismissed
+        // browser sheets don't keep up to 8 WebContent helper processes alive indefinitely.
+        lifecycleObservers.append(center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.trimHiddenTabs(aggressive: true) }
+        })
+        lifecycleObservers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.trimHiddenTabs(aggressive: !DeviceWord.isMac) }
+        })
+    }
+
+    isolated deinit {
+        lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
     func shutdown() {
         eventsTask?.cancel()
         eventsTask = nil
-        for tab in tabs.values { tab.close() }
+        lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
+        lifecycleObservers = []
+        for tab in tabs.values { tab.teardownAllTabs() }
         tabs = [:]
         screens = []
+    }
+
+    /// Drops dismissed/off-screen `PreviewTabController` WebViews (and trims inactive tabs on visible controllers
+    /// under memory pressure) so iOS doesn't accumulate WebKit helper processes across chats.
+    private func trimHiddenTabs(aggressive: Bool) {
+        pruneDeadTabs()
+        for (key, controller) in Array(tabs) {
+            if !controller.isVisibleAnywhere {
+                controller.teardownAllTabs()
+                tabs.removeValue(forKey: key)
+            } else if aggressive {
+                controller.trimInactiveTabs()
+            }
+        }
     }
 
     /// Each chat screen as it opens (`installBrowser(on:)`).
@@ -445,7 +475,13 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
     /// One store for every bot's tab (Desktop's `persist:hermes-preview`): sign-ins on these pages are kept.
     private static let storeID = UUID(uuidString: "6E1F3A52-8C2D-4B7E-9A41-2D5C0B7F4E19")!
-    private static let maxTabs = 8
+    private static var maxTabs: Int {
+        #if targetEnvironment(macCatalyst)
+        8
+        #else
+        UIDevice.current.userInterfaceIdiom == .phone ? 4 : 6
+        #endif
+    }
     private static var chromeLine: UIColor {
         #if targetEnvironment(macCatalyst)
         HQPalette.paneLine
@@ -613,6 +649,25 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             tab.webView.pauseAllMediaPlayback()
             tab.webView.setAllMediaPlaybackSuspended(true)
         }
+    }
+
+    /// [battery] Releases non-active background tabs while keeping the currently viewed tab intact.
+    func trimInactiveTabs() {
+        for i in tabs.indices.reversed() where i != selectedIndex {
+            removeTabView(at: i)
+        }
+        rebuildTabStrip()
+        syncChrome()
+    }
+
+    /// [battery] Releases all WKWebView instances when the browser controller is reclaimed off-screen or shut down.
+    func teardownAllTabs() {
+        agentBannerTimer?.invalidate()
+        agentBannerTimer = nil
+        for i in tabs.indices.reversed() {
+            removeTabView(at: i)
+        }
+        close()
     }
 
     private func syncMediaSuspension() {

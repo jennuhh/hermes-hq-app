@@ -47,7 +47,12 @@ import ActivityKit
 }
 
 @MainActor final class LiveActivityCenter {
-    static let shared = LiveActivityCenter(driver: LiveActivityCenter.systemDriver(), steps: PushRegistrar.shared)
+    /// Minimum spacing between step-text-only ActivityKit updates so rapid tool steps don't saturate ActivityKit
+    /// and Apple Watch Smart Stack Bluetooth sync. Phase/count changes and ends always flush immediately.
+    nonisolated static let defaultStepUpdateInterval: TimeInterval = 3.0
+
+    static let shared = LiveActivityCenter(driver: LiveActivityCenter.systemDriver(), steps: PushRegistrar.shared,
+                                           stepUpdateInterval: LiveActivityCenter.defaultStepUpdateInterval)
 
     /// `-HQDebugLiveReset YES` (Debug builds): a UI test starts from the defaults (on, grouped), whatever an earlier test left.
     private static let debugReset: Void = {
@@ -102,11 +107,20 @@ import ActivityKit
     private var chats: [LiveBot] { lastBots + lastSideChats }
     private var leftoversCleared = false
     private weak var jobs: JobsStore?
+    private let stepUpdateInterval: TimeInterval
+    private var lastSubjectUpdate: [LiveActivitySubject: (at: Date, phase: LiveActivityContent.Phase)] = [:]
+    private var deferredSubjectUpdate: [LiveActivitySubject: LiveActivityContent] = [:]
+    private var subjectFlushTasks: [LiveActivitySubject: Task<Void, Never>] = [:]
+    private var lastGroupUpdate: (at: Date, activeCount: Int, totalCount: Int)?
+    private var deferredGroupUpdate: LiveGroupedContent?
+    private var groupFlushTask: Task<Void, Never>?
 
     init(driver: any LiveActivityDriver, enabled: Bool = LiveActivityCenter.isOn,
-         grouped: Bool = LiveActivityCenter.isGrouped, steps: (any LiveStepsRelay)? = nil) {
+         grouped: Bool = LiveActivityCenter.isGrouped, steps: (any LiveStepsRelay)? = nil,
+         stepUpdateInterval: TimeInterval = 0) {
         self.driver = driver
         self.steps = steps
+        self.stepUpdateInterval = stepUpdateInterval
         planner = LiveActivityPlanner(enabled: enabled, available: driver.isOffered, grouped: grouped)
         #if DEBUG
         let seconds = UserDefaults.standard.double(forKey: "HQDebugLiveThreshold")   // a launch argument is a string; this reads it
@@ -258,18 +272,102 @@ import ActivityKit
 
     // MARK: Commands
 
+    private func clearThrottle(for subject: LiveActivitySubject) {
+        subjectFlushTasks.removeValue(forKey: subject)?.cancel()
+        deferredSubjectUpdate.removeValue(forKey: subject)
+        lastSubjectUpdate.removeValue(forKey: subject)
+    }
+
+    private func clearGroupThrottle() {
+        groupFlushTask?.cancel()
+        groupFlushTask = nil
+        deferredGroupUpdate = nil
+        lastGroupUpdate = nil
+    }
+
+    private func sendUpdate(_ subject: LiveActivitySubject, _ content: LiveActivityContent) {
+        let t = now()
+        guard stepUpdateInterval > 0,
+              let last = lastSubjectUpdate[subject],
+              last.phase == content.phase else {
+            subjectFlushTasks.removeValue(forKey: subject)?.cancel()
+            deferredSubjectUpdate.removeValue(forKey: subject)
+            lastSubjectUpdate[subject] = (t, content.phase)
+            driver.update(subject, content)
+            return
+        }
+        let elapsed = t.timeIntervalSince(last.at)
+        if elapsed >= stepUpdateInterval || elapsed < 0 {
+            subjectFlushTasks.removeValue(forKey: subject)?.cancel()
+            deferredSubjectUpdate.removeValue(forKey: subject)
+            lastSubjectUpdate[subject] = (t, content.phase)
+            driver.update(subject, content)
+            return
+        }
+        deferredSubjectUpdate[subject] = content
+        guard subjectFlushTasks[subject] == nil else { return }
+        let wait = stepUpdateInterval - elapsed
+        subjectFlushTasks[subject] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled, let self else { return }
+            self.subjectFlushTasks.removeValue(forKey: subject)
+            guard let pending = self.deferredSubjectUpdate.removeValue(forKey: subject) else { return }
+            self.lastSubjectUpdate[subject] = (self.now(), pending.phase)
+            self.driver.update(subject, pending)
+        }
+    }
+
+    private func sendGroupUpdate(_ content: LiveGroupedContent) {
+        let t = now()
+        guard stepUpdateInterval > 0,
+              let last = lastGroupUpdate,
+              last.activeCount == content.activeCount,
+              last.totalCount == content.totalCount else {
+            groupFlushTask?.cancel()
+            groupFlushTask = nil
+            deferredGroupUpdate = nil
+            lastGroupUpdate = (t, content.activeCount, content.totalCount)
+            driver.updateGroup(content)
+            return
+        }
+        let elapsed = t.timeIntervalSince(last.at)
+        if elapsed >= stepUpdateInterval || elapsed < 0 {
+            groupFlushTask?.cancel()
+            groupFlushTask = nil
+            deferredGroupUpdate = nil
+            lastGroupUpdate = (t, content.activeCount, content.totalCount)
+            driver.updateGroup(content)
+            return
+        }
+        deferredGroupUpdate = content
+        guard groupFlushTask == nil else { return }
+        let wait = stepUpdateInterval - elapsed
+        groupFlushTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled, let self else { return }
+            self.groupFlushTask = nil
+            guard let pending = self.deferredGroupUpdate else { return }
+            self.deferredGroupUpdate = nil
+            self.lastGroupUpdate = (self.now(), pending.activeCount, pending.totalCount)
+            self.driver.updateGroup(pending)
+        }
+    }
+
     private func run(_ commands: [LiveActivityCommand]) {
         for command in commands {
             switch command {
             case .start(let start):
+                clearThrottle(for: start.subject)
                 if driver.start(start) {
+                    lastSubjectUpdate[start.subject] = (now(), start.content.phase)
                     AppLog.note("live", "start \(start.subject.kind.rawValue)")
                 } else {
                     planner.startFailed(start.subject)
                 }
             case .update(let subject, let content):
-                driver.update(subject, content)
+                sendUpdate(subject, content)
             case .end(let subject, let content, let dismissal):
+                clearThrottle(for: subject)
                 AppLog.note("live", "end \(subject.kind.rawValue) \(content?.phase.rawValue ?? "removed")")
                 if let activity = handedOver.removeValue(forKey: subject), let steps {
                     Task { await steps.withdrawSteps(activity) }      // [live-steps] the add-on stops pushing to it
@@ -279,14 +377,17 @@ import ActivityKit
                 #endif
                 driver.end(subject, content, dismissal)
             case .startGroup(let content):
+                clearGroupThrottle()
                 if driver.startGroup(content) {
+                    lastGroupUpdate = (now(), content.activeCount, content.totalCount)
                     AppLog.note("live", "start group (\(content.activeCount) active, \(content.totalCount) total)")
                 } else {
                     planner.groupStartFailed()
                 }
             case .updateGroup(let content):
-                driver.updateGroup(content)
+                sendGroupUpdate(content)
             case .endGroup(let content, let dismissal):
+                clearGroupThrottle()
                 AppLog.note("live", "end group (\(content?.summary ?? "removed"))")
                 driver.endGroup(content, dismissal)
             }

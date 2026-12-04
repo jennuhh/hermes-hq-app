@@ -3464,6 +3464,11 @@ final class ArtifactFilterBar: UIView {
     private var strip: UIView?
     private var stripHost: UIViewController?
     private let stripChoice = ArtifactFilterChoice()
+    private var themeObserver: NSObjectProtocol?
+
+    isolated deinit {
+        if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
+    }
 
     init(changed: @escaping (Int) -> Void) {
         self.changed = changed
@@ -3481,7 +3486,7 @@ final class ArtifactFilterBar: UIView {
             // Rebuilt on every size change: the titles' font is read when the segments are made.
             if previous.preferredContentSizeCategory != bar.traitCollection.preferredContentSizeCategory { bar.build() }
         }
-        NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
+        themeObserver = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.build() }
         }
     }

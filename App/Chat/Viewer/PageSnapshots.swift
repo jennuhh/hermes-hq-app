@@ -96,7 +96,8 @@ import WebKit
         #if targetEnvironment(macCatalyst)
         4
         #else
-        3
+        if PowerState.shared.saving { return 1 }
+        return UIDevice.current.userInterfaceIdiom == .phone ? 2 : 3
         #endif
     }
 
@@ -150,13 +151,11 @@ import WebKit
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.dropWarmWebs() }
         }
-        #if targetEnvironment(macCatalyst)
         center.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 if AppVisibility.shared.isOccludedOrAway { self?.dropWarmWebs() }
             }
         }
-        #endif
         center.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.cancelStaleThemeRequests() }
         }
@@ -221,6 +220,26 @@ import WebKit
     /// [tiles-v2] Last SHA-256 content hash seen for `path` in `context`.
     func lastHash(path: String, context: MediaContext) -> String? {
         fileHashes[Self.headKey(path, context)]
+    }
+
+    /// [battery] Fetches the page file once per generation and hashes it off `@MainActor` so callers like
+    /// `TileWidgetWriter` can skip off-screen `WKWebView` rendering entirely when HTML bytes are unchanged.
+    func freshenAndHash(path: String, name: String, context: MediaContext) async -> String? {
+        let hk = Self.headKey(path, context)
+        let rk = Self.readKey(path, context)
+        let gen = generations[context] ?? 0
+        let url: URL?
+        if freshReadAt[rk] == gen, let local = Self.cachedLocalFile(path: path, name: name, context: context) {
+            url = local
+        } else {
+            let readResult = await Self.read(path: path, name: name, context: context, headKey: hk, into: self)
+            if readResult.fromNetwork { freshReadAt[rk] = gen }
+            url = readResult.url
+        }
+        guard let url else { return nil }
+        let hash = await Task.detached(priority: .utility) { Self.contentHash(of: url) }.value
+        if let hash { fileHashes[hk] = hash }
+        return hash
     }
 
     /// A chat's turn ended: its pages may have changed.
@@ -419,7 +438,8 @@ import WebKit
             if readResult.fromNetwork { self.freshReadAt[rk] = gen }
             // [tiles-v2] Content-hash gating: if the exact HTML bytes were already rendered at this look + shape,
             // return immediately without touching WebKit.
-            let hash = Self.contentHash(of: url)
+            let hash = await Task.detached(priority: .utility) { Self.contentHash(of: url) }.value
+            guard self.waiting[k] != nil else { return }
             if let hash { self.fileHashes[hk] = hash }
             let contentKey = hash.map { "\($0)|\(theme)|\(shape.key)" }
             if let contentKey, let hit = self.contentCache.object(forKey: contentKey as NSString) {

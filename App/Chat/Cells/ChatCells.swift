@@ -207,6 +207,7 @@ class ChatBaseCell: UITableViewCell {
         pulse.autoreverses = true
         pulse.repeatCount = .infinity
         pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        pulse.preferredFrameRateRange = HQMotion.pulseFrameRate
         bar.layer.add(pulse, forKey: "pulse")
     }
 
@@ -808,6 +809,9 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         // from before today says its day too ("Yesterday 9:14 AM"), so a message reached by swiping is placed in time.
         bubble.accessibilityValue = spec.pending ? "Sending" : (spec.time ?? spec.spokenTime).map(Self.spokenWhen) ?? b.timeText
         // [transcript] "Message actions" opens the hold menu's items for VoiceOver (docs/spec/3x-transcript.md §9.2, L366).
+        // [perf] Skip walking every attributed block for file links on every streaming frame unless VoiceOver is active;
+        // once the reply settles (`spec.streaming == false`), file actions are populated normally.
+        let files = (spec.streaming && !HQAccessibility.voiceOver) ? [] : fileActions(b)
         bubble.accessibilityCustomActions = (b.showMoreFrame == nil ? [] : [
             UIAccessibilityCustomAction(name: "Show More") { [weak self] _ in self?.showMoreTapped(); return true },
         ]) + (!b.mine && delegate?.chatCellCanReply(rowId: row.id) == true ? [
@@ -816,7 +820,7 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
                 self.delegate?.chatCellReply(rowId: self.rowId)
                 return true
             },
-        ] : []) + fileActions(b) + [messageActionsAction()]
+        ] : []) + files + [messageActionsAction()]
         // [attachments] one element per photo and file, then the words (spec §7.3)
         let controls = blockViews.filter { !$0.isHidden }.flatMap(\.accessibleControls)
         if mediaView.hasContent || !controls.isEmpty {
@@ -2658,6 +2662,7 @@ final class ChatWaitingCell: ChatBaseCell {
             wave.repeatCount = .infinity
             wave.timeOffset = fmod(CACurrentMediaTime() - Double(index) * 0.2 + period, period)
             wave.isRemovedOnCompletion = false
+            wave.preferredFrameRateRange = HQMotion.pulseFrameRate
             dot.layer.add(wave, forKey: "typing")
         }
     }
@@ -2758,6 +2763,7 @@ final class ChatActionsCell: ChatBaseCell {
             pulse.duration = 0.7
             pulse.autoreverses = true
             pulse.repeatCount = .infinity
+            pulse.preferredFrameRateRange = HQMotion.pulseFrameRate
             readButton.layer.add(pulse, forKey: "pulse")
         }
     }

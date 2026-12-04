@@ -336,8 +336,9 @@ nonisolated struct VoiceRouteRead: Sendable, Equatable {
         if AudioSessionCoordinator.shared.owner == .speech { TalkSpeaker.shared.stop() }
         let silent = EngineSpeechOutput.silent.withLock { $0 }
         work = Task { [weak self] in
+            var grant: Int?
             do {
-                try await AudioSessionCoordinator.shared.acquire(.speech)
+                grant = try await AudioSessionCoordinator.shared.acquire(.speech)
                 let made: UncheckedTestPlayer = try await AudioWork.run {
                     let player = try AVAudioPlayer(contentsOf: url)
                     if silent { player.volume = 0 }
@@ -345,7 +346,7 @@ nonisolated struct VoiceRouteRead: Sendable, Equatable {
                     return UncheckedTestPlayer(player)
                 }
                 guard let self, self.test == id, self.running == .playing else {
-                    AudioSessionCoordinator.shared.release(.speech)
+                    if let grant { AudioSessionCoordinator.shared.releaseAbandoned(.speech, grant: grant) }
                     return
                 }
                 let player = made.value
@@ -360,8 +361,8 @@ nonisolated struct VoiceRouteRead: Sendable, Equatable {
                 if !started { self.playEnded(seconds: 0, ok: false, id: id) }
                 self.refresh()
             } catch {
+                if let grant { AudioSessionCoordinator.shared.releaseAbandoned(.speech, grant: grant) }
                 guard let self, self.test == id, self.running == .playing else { return }
-                AudioSessionCoordinator.shared.release(.speech)
                 self.running = nil
                 let reason = (error as? VoiceFailure)?.reason ?? TalkEngineCapture.describe(error)
                 self.status = .playFailed(reason)

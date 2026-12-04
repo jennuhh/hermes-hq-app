@@ -342,6 +342,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private var throttledApply: Timer?
     private var trimTimer: Timer?
     private var revealing = false
+    /// False while covered by another screen or switched away to another tab; defers streaming table layouts until return.
+    private var viewOnScreen = true
+    private var deferredApplyWhileHidden = false
 
     // MARK: Scrolling state
 
@@ -1686,7 +1689,12 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         ChatPerf.mark("chat.viewWillAppear")
         claimLandsNext()   // [notify] a kept screen, shown again for a tapped alert
         applyChatColour()   // [bot-colour] the face may have changed while this chat was covered
+        viewOnScreen = true
         if attached { activity.setAttached(true) }     // [activity] uncovered by a pop: this chat's polls run again
+        if deferredApplyWhileHidden {
+            deferredApplyWhileHidden = false
+            requestApply(urgent: true)
+        }
         if isMovingToParent { fadeBottomBarWithTabBar(appearing: true) }
     }
 
@@ -1823,6 +1831,16 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         if isMovingFromParent || isBeingDismissed || navigationController == nil || navigationController?.isBeingDismissed == true {
             detach()
             MainTrail.set("chatRows", nil)                // [diagnostics] build 292
+        } else {
+            // Covered by a pushed view or switched to another tab: stop live display links and pause activity polls
+            // until `viewWillAppear` brings this chat back on screen.
+            viewOnScreen = false
+            endLift()
+            stopGlide()
+            stopStreamGlide()
+            throttledApply?.invalidate()
+            throttledApply = nil
+            activity.setAttached(false)
         }
     }
 
@@ -2905,6 +2923,27 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// thread first (or right here when they are small), then applied in one batch with no animation.
     /// `urgent`: the reader is waiting for it (a reveal, a toggle); otherwise a big table deep in history takes
     /// newest-end updates at most five times a second (the held position doesn't move either way).
+    /// Adaptive streaming layout interval based on the pending row's UTF-8 byte cost and device thermal/power state
+    /// to avoid quadratic Markdown+TextKit re-parsing on long streaming replies.
+    nonisolated static func streamApplyInterval(cost: Int, warmOrSaving: Bool) -> TimeInterval {
+        if warmOrSaving { return cost > 5_000 ? 0.2 : 0.14 }
+        if cost > 5_000 { return 0.15 }
+        if cost > 1_500 { return 0.09 }
+        return 0.05
+    }
+
+    private func scheduleThrottledApply(after wait: TimeInterval) {
+        guard throttledApply == nil else { return }
+        let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.throttledApply = nil
+                self?.requestApply(urgent: true)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        throttledApply = timer
+    }
+
     private func requestApply(urgent: Bool = false) {
         guard isViewLoaded else {
             // Before the view exists (changes between init and viewDidLoad): just take the rows.
@@ -2912,20 +2951,15 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             layouts = rows.map { TextLayout.layout($0, width: layoutWidth, style: style, keep: true) }
             return
         }
+        if !viewOnScreen && didAppear && !urgent && !syncApply {
+            deferredApplyWhileHidden = true
+            return
+        }
         if layoutInFlight { return }   // the measure in flight applies when it lands
         if !urgent && !following && rows.count > Self.heavyTableRows {
             let wait = lastApplyTime + 0.2 - CACurrentMediaTime()
             if wait > 0 {
-                if throttledApply == nil {
-                    let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in
-                        MainActor.assumeIsolated {
-                            self?.throttledApply = nil
-                            self?.requestApply(urgent: true)
-                        }
-                    }
-                    RunLoop.main.add(timer, forMode: .common)
-                    throttledApply = timer
-                }
+                scheduleThrottledApply(after: wait)
                 return
             }
         }
@@ -2943,6 +2977,14 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             if TextLayout.cached(row, width: layoutWidth, style: style) == nil {
                 missing.append(row)
                 cost += Self.measureCost(row)
+            }
+        }
+        if !urgent && !syncApply && session.isRunning && !missing.isEmpty {
+            let interval = Self.streamApplyInterval(cost: cost, warmOrSaving: PowerState.shared.isWarmOrSaving)
+            let wait = lastApplyTime + interval - CACurrentMediaTime()
+            if wait > 0 {
+                scheduleThrottledApply(after: wait)
+                return
             }
         }
         if missing.isEmpty || (cost < 1200 && missing.count <= 4) || syncApply {
@@ -2975,7 +3017,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                     let d = ChatRowDiff.make(old: self.rows, new: measured.value)
                     if !d.isEmpty { self.apply(d, shown: measured.value) }
                 }
-                self.requestApply(urgent: true)
+                self.requestApply(urgent: !self.session.isRunning)
                 if self.rows.isEmpty { self.updatePlaceholder(animated: true); self.pushIfWaiting() }
             }
         }
@@ -3234,7 +3276,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// mid-glide carries on from where the text is.
     private func startStreamGlide(carry: CGFloat, growth: CGFloat) {
         let total = carry + growth
-        guard total > 0.5, total <= 280, !HQMotion.reduced, !AppVisibility.shared.isOccludedOrAway else { stopStreamGlide(); return }
+        guard total > 0.5, total <= 280, !HQMotion.reduced, !PowerState.shared.saving, viewOnScreen, !AppVisibility.shared.isOccludedOrAway else { stopStreamGlide(); return }
         streamTarget = nil
         if growth > 0.5 {
             streamDuration = total <= 44 ? 0.2 : total <= 110 ? 0.32 : 0.42
@@ -3245,10 +3287,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         ensureHeadroom(for: minOffset + total)
         tableView.contentOffset.y = minOffset + total
         if streamLink == nil {
-            let link = CADisplayLink(target: self, selector: #selector(streamStep(_:)))   // motion-ok: the glide is refused under Reduce Motion in the guard above
-            link.preferredFrameRateRange = AppVisibility.shared.isUnfocusedVisible
-                ? CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
-                : CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            let proxy = HQDisplayLinkProxy(owner: self) { vc, link in vc.streamStep(link) }
+            let link = CADisplayLink(target: proxy, selector: #selector(HQDisplayLinkProxy.tick(_:)))   // motion-ok: the glide is refused under Reduce Motion in the guard above
+            link.preferredFrameRateRange = HQMotion.interactiveFrameRate
             link.add(to: .main, forMode: .common)
             streamLink = link
         }
@@ -3280,7 +3321,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// timing for that distance (spec 06 §5.4: growth up to 280 pt glides).
     private func startHoldGlide(from start: CGFloat, to hold: CGFloat) {
         let distance = start - hold
-        guard distance > 0.5, distance <= 280, !HQMotion.reduced, !AppVisibility.shared.isOccludedOrAway else {
+        guard distance > 0.5, distance <= 280, !HQMotion.reduced, !PowerState.shared.saving, viewOnScreen, !AppVisibility.shared.isOccludedOrAway else {
             stopStreamGlide()
             tableView.contentOffset.y = hold
             return
@@ -3293,10 +3334,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         ensureHeadroom(for: start)
         tableView.contentOffset.y = start
         if streamLink == nil {
-            let link = CADisplayLink(target: self, selector: #selector(streamStep(_:)))   // motion-ok: the glide is refused under Reduce Motion in the guard above
-            link.preferredFrameRateRange = AppVisibility.shared.isUnfocusedVisible
-                ? CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
-                : CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            let proxy = HQDisplayLinkProxy(owner: self) { vc, link in vc.streamStep(link) }
+            let link = CADisplayLink(target: proxy, selector: #selector(HQDisplayLinkProxy.tick(_:)))   // motion-ok: the glide is refused under Reduce Motion in the guard above
+            link.preferredFrameRateRange = HQMotion.interactiveFrameRate
             link.add(to: .main, forMode: .common)
             streamLink = link
         }
@@ -3387,8 +3427,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         lift = Lift(rowId: rows[index].id, layoutKey: layouts[index].key, standIn: standIn, delta: delta, growth: growth, startInsets: startInsets)
         ensureHeadroom(for: minOffset + growth)
         renderLift(progress: 0)
-        let link = CADisplayLink(target: self, selector: #selector(liftStep(_:)))   // motion-ok: the lift is refused under Reduce Motion in the guard above
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        let proxy = HQDisplayLinkProxy(owner: self) { vc, link in vc.liftStep(link) }
+        let link = CADisplayLink(target: proxy, selector: #selector(HQDisplayLinkProxy.tick(_:)))   // motion-ok: the lift is refused under Reduce Motion in the guard above
+        link.preferredFrameRateRange = HQMotion.interactiveFrameRate
         link.add(to: .main, forMode: .common)
         liftLink = link
         updateJumpButton()
@@ -4330,8 +4371,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         if tableView.contentOffset.y - minOffset > cut { tableView.contentOffset.y = minOffset + cut }
         glideStart = (GlideClock.started(), tableView.contentOffset.y)
         glideLink?.invalidate()
-        let link = CADisplayLink(target: self, selector: #selector(glideStep(_:)))   // motion-ok: Reduce Motion returned above (at the end at once)
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        let proxy = HQDisplayLinkProxy(owner: self) { vc, link in vc.glideStep(link) }
+        let link = CADisplayLink(target: proxy, selector: #selector(HQDisplayLinkProxy.tick(_:)))   // motion-ok: Reduce Motion returned above (at the end at once)
+        link.preferredFrameRateRange = HQMotion.interactiveFrameRate
         link.add(to: .main, forMode: .common)
         glideLink = link
         following = true

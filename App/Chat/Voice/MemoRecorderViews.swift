@@ -26,6 +26,7 @@ enum MemoRecorderStyle {
         pulse.autoreverses = true
         pulse.repeatCount = .infinity
         pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        pulse.preferredFrameRateRange = HQMotion.pulseFrameRate
         layer.add(pulse, forKey: "pulse")
     }
 
@@ -427,7 +428,12 @@ final class MemoLockedRow: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil && !reviewing { MemoRecorderStyle.pulse(dot.layer) }
+        if window == nil {
+            stopReviewLink()
+            dot.layer.removeAnimation(forKey: "pulse")
+        } else if !reviewing {
+            MemoRecorderStyle.pulse(dot.layer)
+        }
     }
 
     /// VoiceOver: the pill's status ("Recording, 0:04"), read when focused, never announced (a spoken time would end up
@@ -490,15 +496,16 @@ final class MemoLockedRow: UIView {
         trash.isEnabled = !ending
         trash.alpha = ending ? 0.4 : 1
         reviewFile = file
-        if playing && window != nil { startReviewLink() } else { stopReviewLink() }
+        if playing && window != nil && AppVisibility.shared.isVisible { startReviewLink() } else { stopReviewLink() }
         accessibilityLabel = "Voice memo to review"
         accessibilityElements = [trash, play, status]
         setNeedsLayout()
     }
 
     private func startReviewLink() {
-        guard reviewLink == nil else { return }
-        let link = CADisplayLink(target: self, selector: #selector(reviewTick))   // motion-ok: a readout (playback position), not a move
+        guard reviewLink == nil, AppVisibility.shared.isVisible else { return }
+        let proxy = HQDisplayLinkProxy(owner: self) { row, _ in row.reviewTick() }
+        let link = CADisplayLink(target: proxy, selector: #selector(HQDisplayLinkProxy.tick(_:)))   // motion-ok: a readout (playback position), not a move
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 30)
         link.add(to: .main, forMode: .common)
         reviewLink = link
@@ -509,8 +516,8 @@ final class MemoLockedRow: UIView {
         reviewLink = nil
     }
 
-    @objc private func reviewTick() {
-        guard reviewing, let reviewFile, window != nil else { stopReviewLink(); return }
+    private func reviewTick() {
+        guard reviewing, let reviewFile, window != nil, AppVisibility.shared.isVisible else { stopReviewLink(); return }
         showReview(file: reviewFile, ending: false)
     }
 

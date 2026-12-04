@@ -465,6 +465,7 @@ final class MemoBubbleView: UIView {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(playerChanged(_:)), name: MemoPlayer.didChange, object: nil)
         center.addObserver(self, selector: #selector(shapesChanged(_:)), name: MemoShapeStore.didChange, object: nil)
+        center.addObserver(self, selector: #selector(visibilityChanged), name: AppVisibility.didChange, object: nil)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: MemoBubbleView, _) in
             view.updatePlayback()
         }
@@ -633,7 +634,7 @@ final class MemoBubbleView: UIView {
         speedButton.isHidden = !showSpeed
         speedLabel.text = Self.speedLabel(speed)
         speedButton.accessibilityLabel = "Playback speed \(Self.speedLabel(speed)). Change"
-        if playing && window != nil { startLink() } else { stopLink() }
+        if playing && window != nil && AppVisibility.shared.isVisible { startLink() } else { stopLink() }
         updateTime()
     }
 
@@ -656,8 +657,9 @@ final class MemoBubbleView: UIView {
     }
 
     private func startLink() {
-        guard link == nil else { return }
-        let link = CADisplayLink(target: self, selector: #selector(tick)) // motion-ok: the playback time readout, not decoration
+        guard link == nil, AppVisibility.shared.isVisible else { return }
+        let proxy = HQDisplayLinkProxy(owner: self) { view, _ in view.tick() }
+        let link = CADisplayLink(target: proxy, selector: #selector(HQDisplayLinkProxy.tick(_:))) // motion-ok: the playback time readout, not decoration
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
         link.add(to: .main, forMode: .common)
         self.link = link
@@ -668,7 +670,12 @@ final class MemoBubbleView: UIView {
         link = nil
     }
 
-    @objc private func tick() { updateTime() }
+    private func tick() { updateTime() }
+
+    @objc private func visibilityChanged() {
+        guard isLive else { stopLink(); return }
+        if AppVisibility.shared.isVisible { updatePlayback() } else { stopLink() }
+    }
 
     @objc private func playerChanged(_ note: Notification) {
         guard isLive else { return }

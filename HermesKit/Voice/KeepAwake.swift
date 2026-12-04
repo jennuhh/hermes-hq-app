@@ -8,7 +8,7 @@ import UIKit
 enum KeepAwake {
     /// The String is the chat's scope.
     enum Owner: Hashable, Sendable {
-        case memo(String), dictation, conversation, turn(String), diagnostics
+        case memo(String), dictation, conversation, turn(String), diagnostics, screen
         var name: String {
             switch self {
             case .memo: "voice memo"
@@ -16,6 +16,7 @@ enum KeepAwake {
             case .conversation: "conversation"
             case .turn: "reply"
             case .diagnostics: "diagnostics"
+            case .screen: "screen viewer"
             }
         }
     }

@@ -424,9 +424,20 @@ import UIKit
         let capture = conversation.capture
         capture.onLevel = { [weak self, weak conversation] level in
             guard let self, let conversation, self.live === conversation else { return }
+            if conversation.state.muted {
+                if conversation.level != 0 {
+                    conversation.level = 0
+                    if AppVisibility.shared.isVisible {
+                        NotificationCenter.default.post(name: Self.levelChanged, object: self)
+                    }
+                }
+                return
+            }
             conversation.level = level
             self.send(.level(level))
-            NotificationCenter.default.post(name: Self.levelChanged, object: self)
+            if AppVisibility.shared.isVisible {
+                NotificationCenter.default.post(name: Self.levelChanged, object: self)
+            }
         }
         capture.onTakeEnded = { [weak self, weak conversation] take in
             guard let self, let conversation, self.live === conversation else {
@@ -743,6 +754,7 @@ import UIKit
         chat.voiceHold = false
         ticker?.invalidate()
         ticker = nil
+        mutedInBackgroundSince = nil
         conversation.session = nil
         if speaker.owner == .conversation { speaker.stop() }
         KeepAwake.release(.conversation)
@@ -909,17 +921,42 @@ import UIKit
         if live != nil { VoiceEvents.note("conversation goes on with the app away") }
     }
 
+    /// Safety cap for a muted voice conversation left idle in the background (10 minutes) so forgotten muted
+    /// sessions cannot hold the microphone/audio engine and WebSocket awake indefinitely in a pocket.
+    nonisolated static let backgroundMutedLimit: TimeInterval = 600
+    private var mutedInBackgroundSince: TimeInterval?
+
     private func startTicker() {
         ticker?.invalidate()
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.send(.tick)
                 // A question that came while the chat's screen was away changes nothing the chat reports.
-                if let self, let live = self.live { self.checkQuestion(live) }
+                if let self, let live = self.live {
+                    self.checkQuestion(live)
+                    self.checkBackgroundMutedLimit(live)
+                }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
         ticker = timer
+    }
+
+    private func checkBackgroundMutedLimit(_ live: Conversation) {
+        guard !isOnScreen(), live.state.muted, live.state.status == .listening else {
+            mutedInBackgroundSince = nil
+            return
+        }
+        let t = now()
+        if let since = mutedInBackgroundSince {
+            if t - since >= Self.backgroundMutedLimit {
+                mutedInBackgroundSince = nil
+                VoiceEvents.note("conversation paused after remaining muted in background for \(Int(Self.backgroundMutedLimit / 60)) min")
+                interrupted(.silence, detail: "muted in background")
+            }
+        } else {
+            mutedInBackgroundSince = t
+        }
     }
 
     private func publish(force: Bool) {

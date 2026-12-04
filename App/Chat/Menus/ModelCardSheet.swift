@@ -171,7 +171,10 @@ final class ThinkingCard: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard window != nil, !HQMotion.decorativeStill else { return }
+        guard window != nil, !HQMotion.decorativeStill, AppVisibility.shared.isVisible else {
+            for star in stars { star.removeAnimation(forKey: "twinkle") }
+            return
+        }
         for (i, star) in stars.enumerated() where star.animation(forKey: "twinkle") == nil {
             let twinkle = CABasicAnimation(keyPath: "opacity")   // motion-ok: decoration, guarded by decorativeStill above
             twinkle.fromValue = 1
@@ -181,6 +184,7 @@ final class ThinkingCard: UIView {
             twinkle.autoreverses = true
             twinkle.repeatCount = .infinity
             twinkle.isRemovedOnCompletion = false
+            twinkle.preferredFrameRateRange = HQMotion.pulseFrameRate
             star.add(twinkle, forKey: "twinkle")
         }
     }

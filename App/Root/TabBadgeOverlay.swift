@@ -193,6 +193,7 @@ final class TabBadgeOverlay: UIView {
     private var calm = 0
     private var touching = false
     private var lastBoundsSize: CGSize = .zero
+    private var visibilityObserver: NSObjectProtocol?
 
     /// Visible badge frames by tab index (for unit tests).
     var badgeFramesForTests: [Int: CGRect] {
@@ -215,14 +216,41 @@ final class TabBadgeOverlay: UIView {
         let watch = TouchWatch(target: nil, action: nil)
         watch.onTouch = { [weak self] down in self?.touched(down) }
         bar.addGestureRecognizer(watch)
+        visibilityObserver = NotificationCenter.default.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if !AppVisibility.shared.isVisible {
+                    self.touching = false
+                    self.stopWaiting()
+                }
+            }
+        }
+    }
+
+    isolated deinit {
+        stopWaiting()
+        if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver) }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     override func didMoveToSuperview() {
         super.didMoveToSuperview()
-        if superview == nil { stopWaiting() }
+        if superview == nil {
+            touching = false
+            stopWaiting()
+        }
         refresh()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            touching = false
+            stopWaiting()
+        } else {
+            refresh()
+        }
     }
 
     override func layoutSubviews() {
@@ -377,9 +405,11 @@ final class TabBadgeOverlay: UIView {
 
     private func startWaiting() {
         calm = 0
-        guard wait == nil, window != nil, bar?.isHidden == false else { return }
+        guard wait == nil, window != nil, bar?.isHidden == false, AppVisibility.shared.isVisible else { return }
         // motion-ok: moves nothing; it only notices when iOS's own bar animation has finished
-        let link = CADisplayLink(target: self, selector: #selector(step(_:)))
+        let proxy = HQDisplayLinkProxy(owner: self) { overlay, link in overlay.step(link) }
+        let link = CADisplayLink(target: proxy, selector: #selector(HQDisplayLinkProxy.tick(_:)))
+        link.preferredFrameRateRange = HQMotion.smoothFrameRate
         link.add(to: .main, forMode: .common)
         wait = link
         waitStart = CACurrentMediaTime()
@@ -392,7 +422,12 @@ final class TabBadgeOverlay: UIView {
 
     /// At rest for a few frames in a row (or, with no finger down, after 3 s whatever is still moving, such as the
     /// Jobs ring): find the tabs afresh (the picked tab or the order may have changed) and measure.
-    @objc private func step(_ link: CADisplayLink) {
+    private func step(_ link: CADisplayLink) {
+        guard window != nil, bar?.isHidden == false, AppVisibility.shared.isVisible else {
+            touching = false
+            stopWaiting()
+            return
+        }
         if touching { waitStart = link.timestamp; calm = 0; return }
         calm = atRest() ? calm + 1 : 0
         guard calm >= 3 || link.timestamp - waitStart > 3 else { return }
@@ -449,6 +484,11 @@ private final class TouchWatch: UIGestureRecognizer {
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lifted(event) }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lifted(event) }
+
+    override func reset() {
+        super.reset()
+        onTouch?(false)
+    }
 
     private func lifted(_ event: UIEvent) {
         let left = event.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled } ?? []
