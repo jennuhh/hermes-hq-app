@@ -248,7 +248,7 @@ final class MacInspector: UIViewController {
     var bandBottom: CGFloat = 0 {
         didSet {
             guard isViewLoaded, bandBottom != oldValue else { return }
-            bandHeight.constant = bandBottom
+            bandHeight.constant = bandBottom + (bandBottom > 0 ? stripHeight : 0)
             placeRule()
         }
     }
@@ -258,9 +258,20 @@ final class MacInspector: UIViewController {
     private let rule = UIView()
     private lazy var ruleUnderTabs = rule.topAnchor.constraint(equalTo: tabsRow.bottomAnchor, constant: 10)
     private lazy var ruleOnBar = rule.topAnchor.constraint(equalTo: view.topAnchor, constant: 0)   // just under the bar, where its line is drawn
+    /// [mac-ui-audit 2026-12-04] Owner picked "option 1": with the chat's row of chips showing under its bar, the rule
+    /// runs on from the strip's own line under that row (`stripHeight` below the bar), so the window's top has one
+    /// line, not two at two heights. The tabs' underline stays under the tabs (`placeTabUnderline`).
+    var stripHeight: CGFloat = 0 {
+        didSet {
+            guard isViewLoaded, stripHeight != oldValue else { return }
+            bandHeight.constant = bandBottom + (bandBottom > 0 ? stripHeight : 0)   // the Desktop Look's band runs on with the strip's frost
+            placeRule()
+            view.setNeedsLayout()
+        }
+    }
     private func placeRule() {
         let onBar = bandBottom > 0
-        ruleOnBar.constant = bandBottom
+        ruleOnBar.constant = bandBottom + (onBar ? stripHeight : 0)
         if !onBar { ruleOnBar.isActive = false }
         ruleUnderTabs.isActive = !onBar
         ruleOnBar.isActive = onBar
@@ -410,7 +421,7 @@ final class MacInspector: UIViewController {
         bandFrost.frame = band.bounds
         bandFrost.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         band.addSubview(bandFrost)
-        bandHeight.constant = bandBottom
+        bandHeight.constant = bandBottom + (bandBottom > 0 ? stripHeight : 0)
         // [inspector] Owner 2026-11-09: a rule under the tabs, so the tab's rows start under a line, not under air.
         rule.backgroundColor = HQPalette.paneLine
         rule.isUserInteractionEnabled = false
@@ -473,7 +484,8 @@ final class MacInspector: UIViewController {
         tabUnderline.isHidden = tabs.isHidden
         guard !tabs.isHidden, let target = tabs.underlineFrame(in: view) else { return }
         let height: CGFloat = 2
-        let frame = CGRect(x: target.minX, y: rule.frame.minY - height, width: target.width, height: height)
+        let foot = bandBottom > 0 && stripHeight > 0 ? bandBottom : rule.frame.minY
+        let frame = CGRect(x: target.minX, y: foot - height, width: target.width, height: height)
         guard frame.width > 0, rule.frame.minY > 0 else { return }
         if animated && tabUnderline.frame.width > 0 && !HQMotion.reduced {
             UIView.animate(withDuration: HQMotion.quick, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
@@ -855,7 +867,9 @@ private final class NativeInspectorTabs: UIView {
     init(titles: [String]) {
         super.init(frame: .zero)
         stack.axis = .horizontal
-        stack.distribution = .fillEqually
+        // [mac-crisp] Equal gaps between the words, first and last on the panel's margins: equal-width cells left
+        // wide gaps around "Info" and "Steps" and almost none around "Helpers" and "Chats".
+        stack.distribution = .equalSpacing
         stack.alignment = .fill
         stack.spacing = 0
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -874,6 +888,7 @@ private final class NativeInspectorTabs: UIView {
             button.titleLabel?.adjustsFontSizeToFitWidth = true
             button.titleLabel?.minimumScaleFactor = 0.85
             button.contentHorizontalAlignment = .center
+            button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 6)
             button.accessibilityLabel = title
             button.addAction(UIAction { [weak self] _ in
                 guard let self else { return }
@@ -901,7 +916,7 @@ private final class NativeInspectorTabs: UIView {
         guard button.bounds.width > 0 else { return nil }
         let rect = button.convert(button.bounds, to: target)
         let titleWidth = button.titleLabel?.intrinsicContentSize.width ?? rect.width
-        let width = min(max(0, rect.width - 10), max(titleWidth + 18, 40))
+        let width = min(rect.width, max(titleWidth + 12, 32))
         return CGRect(x: rect.midX - width / 2, y: 0, width: width, height: 2)
     }
 
@@ -944,7 +959,9 @@ private struct InspectorTabStrip: View {
     var body: some View {
         DesktopSegmentStrip(options: MacInspector.Tab.allCases.map { ($0.title, $0.rawValue) },
                             selection: Binding(get: { choice.index }, set: { choice.index = $0; picked($0) }),
-                            wholeLabels: false)
+                            // [mac-crisp] Whole labels with room each side: shared equal cells squeezed "Helpers"
+                            // against its borders (and could shrink it below the others' size).
+                            wholeLabels: true)
             .accessibilityElement(children: .contain)
     }
 }

@@ -638,6 +638,7 @@ final class RootSplitController: UIViewController {
         let bar = detail.navigationBar
         let barBottom = bar.isHidden || bar.window == nil ? 0 : max(0, bar.convert(bar.bounds, to: macCanvas).maxY - frame.minY)
         inspector.bandBottom = barBottom
+        inspector.stripHeight = barBottom > 0 ? ((detail.topViewController as? ChatViewController)?.visibleSessionStripHeight ?? 0) : 0
         // Keep inspector tabs optically centered with the navigation bar's top 44 pt button row inside `macCanvas`.
         let barFrame = bar.convert(bar.bounds, to: macCanvas)
         inspector.barMiddle = bar.isHidden || bar.window == nil ? 0 : max(0, barFrame.minY + min(barFrame.height, 44) / 2 - frame.minY)
