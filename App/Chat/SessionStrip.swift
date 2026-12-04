@@ -960,6 +960,14 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         let host: UIView = tabs ? view : phoneCluster
         scroller.showsHorizontalScrollIndicator = false
         scroller.alwaysBounceHorizontal = tabs
+        // [mac-idiom freeze, build 1499] The strip sits inside the chat's top safe-area inset (the chat sets
+        // `additionalSafeAreaInsets.top` to the strip's height), so with automatic adjustment its scroller took that
+        // whole height as a top inset. Under the Mac idiom the overlay scrollers then flipped its content size between
+        // 0 and the row's height on every layout pass, and the window never finished laying out (the app froze on
+        // opening a chat). It only ever scrolls sideways: no inset adjustment, no vertical scroller.
+        scroller.contentInsetAdjustmentBehavior = .never
+        scroller.showsVerticalScrollIndicator = false
+        scroller.alwaysBounceVertical = false
         scroller.clipsToBounds = true
         scroller.translatesAutoresizingMaskIntoConstraints = false
         scroller.panGestureRecognizer.addTarget(self, action: #selector(scrolledByPerson))
