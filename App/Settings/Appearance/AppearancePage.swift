@@ -444,6 +444,17 @@ private struct LookModePicker: View {
     var desktop: Bool
     var pick: (Bool) -> Void
 
+    /// The card behind each look's picture. [mac-ui-audit 2026-12-04] On the Mac's see-through card the grouped page
+    /// drew two solid near-black slabs over the glass: there it is a faint lit sheet, as the rows' cards are.
+    static let cardFill = UIColor { @Sendable traits in
+        #if targetEnvironment(macCatalyst)
+        if MacGlassShell.clearCanvas(traits) {
+            return traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.06) : UIColor(white: 1, alpha: 0.55)
+        }
+        #endif
+        return HQPalette.groupedPage.resolvedColor(with: traits)
+    }
+
     var body: some View {
         HStack(spacing: 10) {
             card(title: "Native", isDesktop: false, selected: !desktop)
@@ -505,7 +516,7 @@ private struct LookModePicker: View {
             }
             .padding(9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(uiColor: HQPalette.groupedPage), in: RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .background(Color(uiColor: Self.cardFill), in: RoundedRectangle(cornerRadius: corner, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous)
                 .strokeBorder(selected ? Color.hqTintText : Color.hqStroke, lineWidth: selected ? 2 : HQShape.hairline))
             .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))

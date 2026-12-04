@@ -139,6 +139,17 @@ enum MacGlassShell {
         return (avgMidY, max(84, maxX))
     }
 
+    /// [mac-crisp] The vertical middle the top chrome's buttons and tabs share, in `view`'s points: the window buttons'
+    /// own middle (measured, not `topBarHeight / 2`, which sat about 2 screen pt below them), clamped inside `height`.
+    /// Before the NSWindow is found it is `height / 2`; views relayout on `didAttachWindow`.
+    static func chromeMidY(in view: UIView, height: CGFloat) -> CGFloat {
+        guard let window = view.window, nsWindow(for: window) != nil else { return height / 2 }
+        let metrics = trafficLightsMetrics(in: window)
+        let local = view.convert(CGPoint(x: 0, y: metrics.midY), from: window).y
+        guard local.isFinite else { return height / 2 }
+        return min(max(local, height * 0.3), height * 0.7)
+    }
+
     /// Starts a native macOS window drag using AppKit's `performWindowDragWithEvent:` and the current mouse event.
     static func beginWindowDrag(for window: UIWindow?) {
         guard let window, let nsWindow = nsWindow(for: window),
@@ -215,6 +226,7 @@ enum MacGlassShell {
         if clearCanvas(traits) {
             // [mac-inside-glass] Owner 2026-12-01 ("I think I like A. Let's try it."): the card half clear, the
             // desktop's colour through it, each reply on a frosted card of its own (`replyFrostColor`).
+            if set.state.desktopLook { return base.withAlphaComponent(dark ? 0.60 : 0.66) }
             return base.withAlphaComponent(dark ? 0.50 : 0.56)
         }
         if set.groupedPageIsSystem {
@@ -226,14 +238,17 @@ enum MacGlassShell {
         return base.withAlphaComponent(dark ? 0.78 : 0.84)
     }
 
-    /// [mac-inside-glass] Whether the card is the half-clear one: Window Transparency on, the plain look (no skin, not
-    /// the Hermes Look, whose replies are words straight on the page) and replies in bubbles (with Reply Bubbles off
-    /// the words would stand on the desktop's colour with nothing behind them).
+    /// [mac-inside-glass] Whether the card is the half-clear one: Window Transparency on, no skin, and either the
+    /// Hermes Look (its words sit on a slightly firmer card) or replies in bubbles (with Reply Bubbles off in the
+    /// plain look the words would stand on the desktop's colour with nothing behind them).
     nonisolated static func clearCanvas(_ traits: UITraitCollection) -> Bool {
         guard isTransparencyEnabled else { return false }
         if traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast { return false }
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
-        return set.groupedPageIsSystem && !set.state.desktopLook && !set.state.appliedPlainReplies
+        // [mac-ui-audit 2026-12-04] Owner: the Hermes look is "all see-through, like Native" too. Its replies are
+        // plain words, so its card keeps a little more body (`canvasSurfaceColor`).
+        let noSkin = set.state.skinID == SkinCatalog.defaultID || set.state.skinID == SkinCatalog.iosID
+        return noSkin && (set.state.desktopLook || !set.state.appliedPlainReplies)
     }
 
     /// [mac-inside-glass] A reply's frosted card on the half-clear canvas: the canvas's own tone, most of the way

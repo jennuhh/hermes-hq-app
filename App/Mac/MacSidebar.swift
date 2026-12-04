@@ -231,6 +231,13 @@ final class MacSidebar: UIView {
         return (drawn, size * scale)
     }
     private static let opticalScale: [String: CGFloat] = ["bubble.left.and.bubble.right": 0.88, "rectangle.3.group": 0.9]
+    /// [mac-ui-audit 2026-12-04] The weight a row's symbol is drawn at. Jobs' calendar (its grid of dots) and Artifacts'
+    /// two framed pictures carry far more ink than the outlines beside them at the same size, so at 77 % they read as
+    /// bold; a step lighter evens them with Sessions, Favorites and Files.
+    static func rowIconWeight(_ image: UIImage?) -> UIImage.SymbolWeight {
+        TabIcons.symbolName(of: image).map { lighterIcons.contains($0) } == true ? .light : .regular
+    }
+    private static let lighterIcons: Set<String> = ["calendar.badge.clock", "photo.on.rectangle"]
     /// The rows' own edge from the strip's (where a selected row's pill starts). [breathing-room] 12 (`MacCanvas
     /// .selectionInset`), was 10: the pill stood 8 pt from the window's edge on the screen.
     static let inset: CGFloat = MacCanvas.selectionInset
@@ -2666,7 +2673,7 @@ private final class Row: UIControl {
         // Always, as the Desktop Look bar does: the idle Jobs icon is a drawn image whose stand-in here is the plain
         // `calendar.badge.clock` symbol, so a test on the tab's own image left it at the default size, a size jump
         // from the running icon's still (stress test 2026-10-31). Drawn glyphs ignore the configuration.
-        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: drawn.pointSize, weight: .regular)
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: drawn.pointSize, weight: MacSidebar.rowIconWeight(drawn.image))
         label.font = MacSidebar.font(MacSidebar.placeSize)   // the rows are made again when UI Scale changes (`rebuild`)
         label.text = item.title
         count.font = MacSidebar.font(MacSidebar.sized(15, MacSidebar.scheme.count))
