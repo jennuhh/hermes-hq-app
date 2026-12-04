@@ -48,9 +48,9 @@ struct QuickSetupRunView: View {
             GuideSteps(steps: copy.steps2)
             GuideNote(text: copy.note2)
             GuideDisclosure(title: copy.troubleTitle, id: id + ".trouble") {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: dp(14)) {
                     ForEach(Array(copy.trouble.enumerated()), id: \.offset) { index, item in
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: dp(3)) {
                             Text(item.problem).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("\(id).trouble.\(index)")

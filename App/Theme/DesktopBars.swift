@@ -466,7 +466,7 @@ extension UIBarButtonItem {
             // screen in both looks: the literal 13 is × 1.3 in the Desktop Look but × 1.15 in the primary look, where
             // the segments (the inspector's Info | Steps | Files | Helpers, Preview | Source) came out at 11.5 pt,
             // smaller than the same control in the look the owner uses least (2026-11-16).
-            let size = 13 * 1.3 / max(ThemeState.macBase(desktopLook: Theme.isDesktop), 0.01)
+            let size = 13 * 1.3 * MacIdiom.design / max(ThemeState.macBase(desktopLook: Theme.isDesktop), 0.01)   // [mac-idiom] 13 pt on the screen in both idioms
             attributes[.font] = HQFont.system(ofSize: size, weight: .regular)
             if Theme.isDesktop {
                 let current = attributes[.foregroundColor] as? UIColor

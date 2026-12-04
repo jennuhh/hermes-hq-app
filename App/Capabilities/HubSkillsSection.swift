@@ -13,16 +13,16 @@ struct HubSection: View {
             let results = model.shownHub
             Section {
                 if model.hubSearching {
-                    HStack(spacing: 10) {
+                    HStack(spacing: dp(10)) {
                         ProgressView()
                         Text("Searching the Skills Hub…").foregroundStyle(Color.hqLabel2)
                     }
-                    .padding(.vertical, 3)
+                    .padding(.vertical, dp(3))
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("skills.hub.searching")
                 } else if let results {
                     if results.isEmpty {
-                        Text("No matching skills found in the hub.").foregroundStyle(Color.hqLabel2).padding(.vertical, 3)
+                        Text("No matching skills found in the hub.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(3))
                             .accessibilityIdentifier("skills.hub.none")
                     }
                     ForEach(results) { skill in
@@ -65,16 +65,16 @@ struct HubSkillRow: View {
     let install: () -> Void
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: Theme.isDesktop ? 3 : 1) {
+        HStack(alignment: .center, spacing: dp(16)) {
+            VStack(alignment: .leading, spacing: Theme.isDesktop ? dp(3) : dp(1)) {
                 Text(DisplayName.title(skill.name)).font(Font.hq(.body).weight(SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)
                 if !skill.description.isEmpty {
                     Text(skill.description).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                         .lineLimit(typeSize.isAccessibilitySize ? nil : Density.compact ? 1 : 2)   // [ui-sizing] Compact: one line
                 }
-                HStack(spacing: 6) {
+                HStack(spacing: dp(6)) {
                     Text(skill.trustWord).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(trustTint)
-                        .padding(.horizontal, 7).padding(.vertical, 1)
+                        .padding(.horizontal, dp(7)).padding(.vertical, 1)
                         .background(trustTint.opacity(0.14), in: Capsule())
                     Text(([skill.sourceWord] + (skill.repo.map { [$0] } ?? [])).joined(separator: " · "))
                         .font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
@@ -87,7 +87,7 @@ struct HubSkillRow: View {
                 Label("Installed", systemImage: "checkmark").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                     .accessibilityIdentifier("skill-hub-installed-\(skill.name)")
             } else if installing {
-                ProgressView().frame(minWidth: 52)
+                ProgressView().frame(minWidth: dp(52))
                     .accessibilityLabel("Installing \(skill.name)")
             } else if !readOnly {
                 Button("Get", action: install)
@@ -97,7 +97,7 @@ struct HubSkillRow: View {
                     .accessibilityIdentifier("skill-hub-get-\(skill.name)")
             }
         }
-        .padding(.vertical, Theme.isDesktop ? 3 : 0) // [compact] iOS look: the list row's own inset only
+        .padding(.vertical, Theme.isDesktop ? dp(3) : 0) // [compact] iOS look: the list row's own inset only
     }
 
     /// Community stands out (orange); trusted and built-in read as plain.

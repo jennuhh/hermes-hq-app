@@ -138,7 +138,7 @@ final class AddToGroupModel {
         sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         if let popover = sheet.popoverPresentationController {
             popover.sourceView = host.view
-            popover.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.maxY - 80, width: 0, height: 0)
+            popover.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.maxY - dp(80), width: 0, height: 0)
         }
         host.present(sheet, animated: true)
     }
@@ -243,7 +243,7 @@ struct AddToGroupView: View {
                     .foregroundStyle(Color.hqLabel2)
                     .fixedSize(horizontal: false, vertical: true)
                     .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                    .listRowInsets(EdgeInsets(top: 0, leading: dp(4), bottom: 0, trailing: dp(4)))
                     .hqDesktopBareRow()   // [macpass-chat r4] no box round the line in the Desktop Look
             }
             .listSectionSpacing(.compact)
@@ -304,9 +304,9 @@ struct AddToGroupView: View {
     @ViewBuilder private func roomRow(_ row: AddToGroupModel.Row) -> some View {
         let state = GroupJoinRules.state(member: row.member, count: row.count)
         let busy = model.busy.contains(row.id)
-        HStack(spacing: 12) {
-            GroupAvatar(image: row.image, faces: row.faces, size: 40)
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: dp(12)) {
+            GroupAvatar(image: row.image, faces: row.faces, size: dp(40))
+            VStack(alignment: .leading, spacing: dp(2)) {
                 Text(row.name).foregroundStyle(Color.hqLabel)
                 Text(GroupJoinRules.subtitle(member: row.member, count: row.count))
                     .font(Font.hq(.subheadline))
@@ -323,6 +323,6 @@ struct AddToGroupView: View {
                     .accessibilityIdentifier("add-to-group.switch.\(row.name)")
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
     }
 }

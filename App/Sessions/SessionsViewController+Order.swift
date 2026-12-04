@@ -180,7 +180,7 @@ extension SessionsViewController: UICollectionViewDragDelegate, UICollectionView
     func collectionView(_ collectionView: UICollectionView, dragPreviewParametersForItemAt indexPath: IndexPath) -> UIDragPreviewParameters? {
         guard let cell = collectionView.cellForItem(at: indexPath) else { return nil }
         let parameters = UIDragPreviewParameters()
-        parameters.visiblePath = UIBezierPath(roundedRect: cell.bounds.insetBy(dx: 6, dy: 2), cornerRadius: 14)   // as the Bots rows
+        parameters.visiblePath = UIBezierPath(roundedRect: cell.bounds.insetBy(dx: dp(6), dy: dp(2)), cornerRadius: dp(14))   // as the Bots rows
         return parameters
     }
 

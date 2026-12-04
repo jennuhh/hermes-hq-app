@@ -3,7 +3,7 @@ import UIKit
 /// A minimized question still owns the dock slot, but leaves the transcript room to read. This is presentation
 /// only: the agent keeps waiting, and only Send or Skip resolves the request. Matches the composer's row placement.
 final class QuestionResumeView: UIView, ComposerRowDock {
-    private let button = UIButton(type: .system)
+    private let button = UIButton(type: .system).hqPad()
     private var count = 1
     var onTap: (() -> Void)?
 
@@ -19,7 +19,7 @@ final class QuestionResumeView: UIView, ComposerRowDock {
             button.bottomAnchor.constraint(equalTo: bottomAnchor),
             button.leadingAnchor.constraint(equalTo: leadingAnchor),
             button.trailingAnchor.constraint(equalTo: trailingAnchor),
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
         ])
         applyLook()
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitPreferredContentSizeCategory.self]) {
@@ -46,7 +46,7 @@ final class QuestionResumeView: UIView, ComposerRowDock {
         c.baseForegroundColor = ChatPalette.label
         if Theme.isDesktop { c.baseBackgroundColor = ChatPalette.elevated }
         c.cornerStyle = .capsule
-        c.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
+        c.contentInsets = NSDirectionalEdgeInsets(top: dp(12), leading: dp(16), bottom: dp(12), trailing: dp(16))
         c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
             var a = a; a.font = HQFont.preferred(.body); return a
         }

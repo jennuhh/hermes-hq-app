@@ -194,7 +194,7 @@ nonisolated struct ChatCarouselMetrics: Sendable, Equatable {
         self.metrics = metrics
         #if targetEnvironment(macCatalyst)
         let size: CGFloat = 32
-        let inset: CGFloat = 8
+        let inset: CGFloat = dp(8)
         let y = round(stripFrame.minY + yCenter - size / 2)
         previousButton?.frame = CGRect(x: stripFrame.minX + inset, y: y, width: size, height: size)
         nextButton?.frame = CGRect(x: stripFrame.maxX - inset - size, y: y, width: size, height: size)
@@ -251,20 +251,20 @@ nonisolated struct ChatCarouselMetrics: Sendable, Equatable {
         var config = UIButton.Configuration.plain()
         config.image = UIImage(
             systemName: forward ? "chevron.right" : "chevron.left",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(13), weight: .semibold)
         )
         config.baseForegroundColor = ChatPalette.label
         config.contentInsets = .zero
         let button = UIButton(configuration: config, primaryAction: UIAction { _ in
             Haptics.play(.selection)
             action()
-        })
+        }).hqPad()
         button.layer.cornerRadius = Theme.isDesktop ? HQShape.desktopRadius(.control) : 16
         button.layer.cornerCurve = .continuous
         button.layer.shadowColor = UIColor.black.cgColor
         button.layer.shadowOpacity = Theme.isDesktop ? 0 : 0.18
         button.layer.shadowRadius = 6
-        button.layer.shadowOffset = CGSize(width: 0, height: 2)
+        button.layer.shadowOffset = CGSize(width: 0, height: dp(2))
         button.accessibilityLabel = forward ? "Next \(itemNoun)" : "Previous \(itemNoun)"
         button.accessibilityIdentifier = identifier
         button.toolTip = button.accessibilityLabel

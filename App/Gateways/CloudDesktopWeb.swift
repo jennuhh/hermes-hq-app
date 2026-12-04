@@ -235,13 +235,13 @@ final class CloudDesktopWebController: UIViewController, WKNavigationDelegate, W
         messageBody.numberOfLines = 0
         var again = UIButton.Configuration.hqPush()
         again.title = "Try Again"
-        let button = UIButton(configuration: again, primaryAction: UIAction { [weak self] _ in self?.load() })
+        let button = UIButton(configuration: again, primaryAction: UIAction { [weak self] _ in self?.load() }).hqPad()
         button.accessibilityIdentifier = "cloud-desktop.retry"
         message.axis = .vertical
-        message.spacing = 10
+        message.spacing = dp(10)
         message.alignment = .center
         [messageTitle, messageBody, button].forEach(message.addArrangedSubview)
-        message.setCustomSpacing(18, after: messageBody)
+        message.setCustomSpacing(dp(18), after: messageBody)
         message.translatesAutoresizingMaskIntoConstraints = false
         message.isHidden = true
         view.addSubview(message)
@@ -255,8 +255,8 @@ final class CloudDesktopWebController: UIViewController, WKNavigationDelegate, W
             progress.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             progress.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             message.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
-            message.leadingAnchor.constraint(equalTo: view.readableContentGuide.leadingAnchor, constant: 16),
-            message.trailingAnchor.constraint(equalTo: view.readableContentGuide.trailingAnchor, constant: -16),
+            message.leadingAnchor.constraint(equalTo: view.readableContentGuide.leadingAnchor, constant: dp(16)),
+            message.trailingAnchor.constraint(equalTo: view.readableContentGuide.trailingAnchor, constant: -dp(16)),
         ])
 
         observers.append(web.observe(\.estimatedProgress) { [weak self] web, _ in

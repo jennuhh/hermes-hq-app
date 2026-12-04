@@ -71,7 +71,38 @@ nonisolated enum HQFont {
 
     /// Dynamic Type's ratio (the web's `--ios-s`): body at this size over body at the default size.
     static func dynamicRatio(_ traits: UITraitCollection?) -> CGFloat {
-        UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize / 17
+        // [mac-idiom] The Mac idiom's text styles are the Mac's (body 13) and it has no Dynamic Type: 1.
+        if ThemeState.macIdiom { return 1 }
+        return UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize / 17
+    }
+
+    /// [mac-idiom] The iPad's text style sizes and weights (iOS's Large, the default), which the rest of the app
+    /// was tuned on. Under the Mac idiom `preferredFont` answers the Mac's own (body 13), so the iOS look makes its
+    /// fonts from these instead and UI Scale (× 0.77 there, `ThemeState.macBase`) puts them on the same screen sizes.
+    static func iPadStyle(_ style: UIFont.TextStyle) -> (size: CGFloat, weight: UIFont.Weight) {
+        switch style {
+        case .extraLargeTitle: (36, .bold)
+        case .extraLargeTitle2: (28, .bold)
+        case .largeTitle: (34, .regular)
+        case .title1: (28, .regular)
+        case .title2: (22, .regular)
+        case .title3: (20, .regular)
+        case .headline: (17, .semibold)
+        case .body: (17, .regular)
+        case .callout: (16, .regular)
+        case .subheadline: (15, .regular)
+        case .footnote: (13, .regular)
+        case .caption1: (12, .regular)
+        case .caption2: (11, .regular)
+        default: (17, .regular)
+        }
+    }
+
+    /// The system font for a text style: iOS's own, or under the Mac idiom the iPad's size for it.
+    static func systemPreferred(_ style: UIFont.TextStyle, compatibleWith traits: UITraitCollection?) -> UIFont {
+        guard ThemeState.macIdiom else { return UIFont.preferredFont(forTextStyle: style, compatibleWith: traits) }
+        let spec = iPadStyle(style)
+        return UIFont.systemFont(ofSize: spec.size, weight: spec.weight)
     }
 
     /// Dynamic Type × UI Scale, capped (§7 DECISION).
@@ -93,7 +124,7 @@ nonisolated enum HQFont {
     /// under about 10 pt"). Captions take Footnote's style rather than a fixed size, so they still follow the text size.
     /// 15 since 2026-11-16 (11.5 pt on the Mac's screen, the Mac's own small text): at 10 pt times, counts and
     /// captions were "so tiny … that it's hard to see" (owner).
-    static let macSmallest: CGFloat = 15
+    static let macSmallest: CGFloat = 15 * MacIdiom.design   // [mac-idiom] design points: 11.5 pt on the screen
 
     static func legibleStyle(_ style: UIFont.TextStyle) -> UIFont.TextStyle {
         #if targetEnvironment(macCatalyst)
@@ -161,7 +192,7 @@ nonisolated enum HQFont {
     private static func buildPreferred(_ style: UIFont.TextStyle, compatibleWith traits: UITraitCollection?) -> UIFont {
         let state = ThemeTable.current.state
         guard state.desktopLook else {
-            let font = UIFont.preferredFont(forTextStyle: legibleStyle(style), compatibleWith: traits)
+            let font = systemPreferred(legibleStyle(style), compatibleWith: traits)
             // UI Scale in the iOS look too: the Mac's text size, and [density] on the iPhone and iPad on top of iOS's.
             let factor = iosFactor(traits, state: state)
             let scaled = factor == 1 ? font.pointSize : (font.pointSize * factor * 2).rounded() / 2
@@ -179,7 +210,7 @@ nonisolated enum HQFont {
 
     /// [page-tabs] What a UISegmentedControl draws its titles in when none is set: 13 pt, the chosen one semibold (the
     /// widest). Neither UI Scale nor the text size changes it, so segments are measured in it as drawn.
-    static let segmentedDefault = UIFont.systemFont(ofSize: 13, weight: .semibold)   // a11y-font-ok: measures iOS's own segments
+    static let segmentedDefault = UIFont.systemFont(ofSize: dp(13), weight: .semibold)   // a11y-font-ok: measures iOS's own segments
 
     /// `UIFont.systemFont(ofSize:weight:)` when the look is off; × UI Scale in the skin's typeface when it is on.
     static func system(ofSize size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
@@ -366,6 +397,40 @@ extension Font {
     }
 }
 
+/// [mac-idiom] SwiftUI's Label sets its title 5 pt closer to its icon under the Mac idiom than the iPad idiom did (on the
+/// screen): every hosted page (`HQScaledRoot`) puts the 5 back. The inner Label takes the automatic style, so a toolbar
+/// or menu still picks icon or title as it would. Nothing on the iPhone and iPad.
+struct HQMacLabelGap: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Label { configuration.title.padding(.leading, 5) } icon: { configuration.icon }
+            .labelStyle(.automatic)
+    }
+
+    struct Applied: ViewModifier {
+        func body(content: Content) -> some View {
+            if MacIdiom.on { content.labelStyle(HQMacLabelGap()) } else { content }
+        }
+    }
+}
+
+/// [mac-idiom] A SwiftUI Menu as the iPad idiom drew it: its own label, as given, that opens the menu. Under the Mac
+/// idiom a Menu became an AppKit pop-up button that drew the label's words inside its own bezel and chevron ("◇ Install
+/// To ⌄" for a row that reads "Install To … Hermes ◇"). Nothing on the iPhone and iPad.
+struct HQPadMenuStyle: MenuStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Menu(configuration)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+    }
+
+    struct Applied: ViewModifier {
+        func body(content: Content) -> some View {
+            if MacIdiom.on { content.menuStyle(HQPadMenuStyle()) } else { content }
+        }
+    }
+}
+
 /// [mac] The root of a hosted SwiftUI page. Text that names no font of its own (a Form row's label) is the system's
 /// body, which carries no UI Scale, the Mac's text size: such rows came out smaller than the scaled text beside them
 /// (stress test 2026-10-28: Settings and More pages at 150 %). On the Mac the page's default font is the scaled body;
@@ -385,7 +450,7 @@ struct HQScaledRoot<Content: View>: View {
 
     var body: some View {
         #if targetEnvironment(macCatalyst)
-        content.font(.hq(.body)).modifier(SoftEdgeOnlyScrolled(on: softEdgeOnlyScrolled))
+        content.font(.hq(.body)).modifier(SoftEdgeOnlyScrolled(on: softEdgeOnlyScrolled)).modifier(HQMacLabelGap.Applied()).modifier(HQPadMenuStyle.Applied())
         #else
         // [ui-sizing 2026-11-09] The iPhone and iPad too, now that UI Scale reaches the iOS look there: at 150 % a row's
         // own title stayed 17 pt under a 25 pt subtitle (Providers, Bot Info, Settings), and in the Desktop Look it was
@@ -407,13 +472,21 @@ extension UIListContentConfiguration {
     /// above them (stress test 2026-10-28). Scaled like the rest of the text; [density] on the iPhone and iPad too
     /// since UI Scale reaches the iOS look there (capped as `HQFont.iosFactor`). Fonts a row sets afterwards (`HQFont`)
     /// are already scaled.
+    /// [mac-idiom] A list cell's own font is the Mac's (body 13 pt) under the Mac idiom, but UI Scale here carries the
+    /// 77 % design factor, so start from the iPad's size for the same text style (body 17 pt), as `HQFont` does.
+    private static func iPadPointSize(_ font: UIFont) -> CGFloat {
+        guard ThemeState.macIdiom,
+              let style = font.fontDescriptor.object(forKey: .textStyle) as? String else { return font.pointSize }
+        return HQFont.iPadStyle(UIFont.TextStyle(rawValue: style)).size
+    }
+
     func hqScaled() -> UIListContentConfiguration {
         let scale = HQFont.iosFactor(nil)
         guard scale != 1 else { return self }
         var copy = self
         let text = copy.textProperties.font, secondary = copy.secondaryTextProperties.font
-        copy.textProperties.font = text.withSize(MacTypeSteps.whole((text.pointSize * scale * 2).rounded() / 2))
-        copy.secondaryTextProperties.font = secondary.withSize(MacTypeSteps.whole((secondary.pointSize * scale * 2).rounded() / 2))
+        copy.textProperties.font = text.withSize(MacTypeSteps.whole((Self.iPadPointSize(text) * scale * 2).rounded() / 2))
+        copy.secondaryTextProperties.font = secondary.withSize(MacTypeSteps.whole((Self.iPadPointSize(secondary) * scale * 2).rounded() / 2))
         return copy
     }
 }
@@ -434,8 +507,17 @@ extension UIContentUnavailableConfiguration {
         copy.secondaryTextProperties.color = HQPalette.label2
         copy.imageProperties.tintColor = HQPalette.label2
         copy.imageProperties.maximumSize = CGSize(width: 0, height: MacType.emptySymbolHeight)   // [mac] Stress test 2026-10-28 round 9: one symbol height
-        copy.imageToTextPadding = 14
-        copy.textToSecondaryTextPadding = 6
+        copy.imageToTextPadding = dp(14)
+        copy.textToSecondaryTextPadding = dp(6)
+        // [mac-idiom] The system's own room in design points too: its margins and the gaps between the words and the
+        // buttons are points, drawn at 100 % under the Mac idiom where the iPad idiom drew them at 77 %.
+        if MacIdiom.on {
+            let m = copy.directionalLayoutMargins
+            copy.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(m.top), leading: dp(m.leading), bottom: dp(m.bottom),
+                                                                    trailing: dp(m.trailing))
+            copy.textToButtonPadding = dp(copy.textToButtonPadding)
+            copy.buttonToSecondaryButtonPadding = dp(copy.buttonToSecondaryButtonPadding)
+        }
         copy.directionalLayoutMargins.bottom += 2 * MacInset.emptyLift
         return copy
         #else

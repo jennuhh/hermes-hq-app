@@ -1,7 +1,7 @@
 import UIKit
 
 /// [mac-pages] Owner 2026-11-16: "If you click an HTML file, you can't enlarge it because it's too small to actually be
-/// able to fully utilize and see." The Mac draws this app at 77 %, so a page's 16 px words came out at 12 pt on the
+/// able to fully utilize and see." The iPad idiom drew this app at 77 % on the Mac, so a page.s 16 px words came out at 12 pt on the
 /// screen, smaller than in any browser, with no way to enlarge them. 100 % is the page's real size (a browser's), and
 /// − / + in the bar (⌘− / ⌘+ / ⌘0 while the page has the keys) step through a browser's zoom levels. One level for
 /// every page, kept between launches.
@@ -39,7 +39,8 @@ import UIKit
 
     static func canChange(by: Int) -> Bool { by == 0 ? percent != 100 : step(by: by) != nil }
 
-    /// What the page is drawn grown by: the level over the Mac's 77 %; 1 elsewhere.
+    /// What the page is drawn grown by: the level over the window.s own scale (`MacTypeSteps.catalyst`: 1 under the Mac
+    /// idiom, 0.77 in the iPad idiom); 1 elsewhere.
     static var scale: CGFloat {
         #if targetEnvironment(macCatalyst)
         CGFloat(percent) / 100 / MacTypeSteps.catalyst

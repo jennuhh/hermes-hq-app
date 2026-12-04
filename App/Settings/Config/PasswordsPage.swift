@@ -205,7 +205,7 @@ struct PasswordsPageView: View {
 
     /// One line: the kind's tile, the name, then who (or where) in grey.
     private func row(_ item: VaultItem, symbol: String) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: dp(12)) {
             SettingsRowLabel(title: item.label, systemImage: symbol)
                 .lineLimit(1)
                 .layoutPriority(1)
@@ -249,7 +249,7 @@ struct PasswordsPageView: View {
         if model.loaded, !model.sources.isEmpty {
             Section {
                 ForEach(model.sources) { source in
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: dp(6)) {
                         // Stress test 2026-10-28 #87 (both): the subtitle says what the switch does and what locked means.
                         // [macpass-settings r3] A slow gateway left the switch where it was, with nothing to show the
                         // click took, for up to 30 s: it now moves at once and says so until the gateway answers (and
@@ -271,7 +271,7 @@ struct PasswordsPageView: View {
                         if source.enabled, source.installed, allow {
                             if onePassword.connected {
                                 if onePassword.ours {
-                                    HStack(spacing: 16) {
+                                    HStack(spacing: dp(16)) {
                                         // The vaults the key reads, and the Private vault's logins (moved to Main on a tick).
                                         Button("Change Vaults…") { openAllow(source) }
                                             .accessibilityIdentifier("onepassword.change")
@@ -281,7 +281,7 @@ struct PasswordsPageView: View {
                                     .buttonStyle(.borderless)
                                 }
                             } else {
-                                HStack(spacing: 16) {
+                                HStack(spacing: dp(16)) {
                                     Button("Allow in 1Password…") { openAllow(source) }
                                         .accessibilityIdentifier("onepassword.allow-row")
                                     if source.unlocked {

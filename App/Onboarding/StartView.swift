@@ -22,7 +22,7 @@ struct StartView: View {
         let copy = OnboardingCopy.Start.self
         GuidePage(id: "onboarding.start", heading: copy.heading) {
             GuideParagraph(copy.lead)
-            VStack(spacing: 10) {
+            VStack(spacing: dp(10)) {
                 ForEach(copy.choices, id: \.id) { choice in
                     GuideChoiceRow(symbol: choice.symbol, title: choice.title, text: choice.text, id: "onboarding.start." + choice.id) {
                         if choice.id == copy.localID { fill(copy.localAddress) } else { go(choice.step) }
@@ -59,7 +59,7 @@ struct GetHermesView: View {
         let copy = OnboardingCopy.GetHermes.self
         GuidePage(id: "onboarding.get-hermes", heading: copy.heading, error: links.error) {
             GuideParagraph(copy.lead)
-            VStack(spacing: 10) {
+            VStack(spacing: dp(10)) {
                 if let cloud {
                     GuideChoiceRow(symbol: OnboardingCopy.Cloud.symbol, title: copy.cloudTitle, text: copy.cloudText,
                                    id: "onboarding.get-hermes.cloud", action: cloud)

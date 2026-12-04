@@ -34,12 +34,12 @@ extension ChatViewController {
         // [ipad] In two panes it hangs off its line, pointing at it.
         let cell = tableView.visibleCells.compactMap { $0 as? ChatToolCell }.first { $0.rowId == lineId }
         // `bar: false`: the line it points at already says its name and count.
-        PanePopover.hangNext(on: cell?.groupAnchor, from: self, size: CGSize(width: 420, height: 560), bar: false)
+        PanePopover.hangNext(on: cell?.groupAnchor, from: self, size: CGSize(width: dp(420), height: dp(560)), bar: false)
         let sheet = ChatSheet.wrap(page, title: opened.title)
         if sheet.modalPresentationStyle == .popover, let popover = sheet.popoverPresentationController {
             // Never over the chat's title or the message box: it keeps between them.
-            popover.popoverLayoutMargins = UIEdgeInsets(top: view.safeAreaInsets.top + 6, left: 10,
-                                                        bottom: max(view.safeAreaInsets.bottom, view.bounds.maxY - composer.frame.minY) + 6,
+            popover.popoverLayoutMargins = UIEdgeInsets(top: view.safeAreaInsets.top + dp(6), left: dp(10),
+                                                        bottom: max(view.safeAreaInsets.bottom, view.bounds.maxY - composer.frame.minY) + dp(6),
                                                         right: 10)
         }
         present(sheet, animated: true)

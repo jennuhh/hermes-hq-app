@@ -36,17 +36,17 @@ struct GoalShelfView: View {
             heading
             if !folded {
                 if stacked {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: dp(8)) {
                         ForEach(GoalShelf.drawn(cards, stacked: true)) { card in
                             GoalShelfCardView(card: card, width: nil, look: look) { open(card.id) }
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
+                    .padding(.horizontal, dp(16))
+                    .padding(.top, dp(4))
                     // Its touch reaches 10 pt above its words: 14 keeps it off the card above.
                     allButton
-                        .padding(.horizontal, 20)
-                        .padding(.top, 14)
+                        .padding(.horizontal, dp(20))
+                        .padding(.top, dp(14))
                 } else if DeviceWord.isMac {
                     // [mac-tasks-calm] Owner 2026-11-22 ("this feels SO busy on Mac"): on the Mac a goal is a slim row
                     // like a task's (its ring where a task's circle is, the name, how far along), not a half-width card
@@ -59,22 +59,22 @@ struct GoalShelfView: View {
                     .accessibilityIdentifier("goals.shelf.cards")
                 } else {
                     ScrollView(.horizontal) {
-                        HStack(alignment: .top, spacing: 10) {
+                        HStack(alignment: .top, spacing: dp(10)) {
                             ForEach(cards) { card in
                                 GoalShelfCardView(card: card, width: cardWidth, look: look) { open(card.id) }
                             }
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, dp(16))
+                        .padding(.vertical, dp(2))
                     }
                     .scrollIndicators(.hidden)
                     .scrollClipDisabled()
-                    .padding(.top, 4)
+                    .padding(.top, dp(4))
                     .accessibilityIdentifier("goals.shelf.cards")
                 }
             }
         }
-        .padding(.bottom, folded ? 0 : 4)
+        .padding(.bottom, folded ? 0 : dp(4))
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("goals.shelf")
@@ -86,14 +86,14 @@ struct GoalShelfView: View {
 
     /// "Goals" (a button that folds and opens the shelf; "Goals 3" folded) and "All 3 ›" at its end.
     private var heading: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
             Button(action: toggle) {
                 TodoGroupHeaderView.Words(title: "Goals", detail: nil, count: GoalShelf.headingCount(cards.count, folded: folded))
-                    .padding(.top, 16).padding(.bottom, 4).padding(.trailing, 12)
+                    .padding(.top, dp(16)).padding(.bottom, dp(4)).padding(.trailing, dp(12))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.top, -16).padding(.bottom, -4)
+            .padding(.top, -dp(16)).padding(.bottom, -dp(4))
             .accessibilityLabel("Goals")
             .accessibilityValue(GoalShelf.headingValue(cards.count, folded: folded))
             .accessibilityHint(folded ? "Shows your goals" : "Folds your goals to this line")
@@ -102,25 +102,25 @@ struct GoalShelfView: View {
             Spacer(minLength: 8)
             if !stacked || folded { allButton }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 16)
-        .padding(.bottom, 4)
+        .padding(.horizontal, dp(20))
+        .padding(.top, dp(16))
+        .padding(.bottom, dp(4))
     }
 
     private var allButton: some View {
         Button(action: all) {
-            HStack(spacing: 3) {
+            HStack(spacing: dp(3)) {
                 Text(GoalShelf.allWords(cards.count))
                 Image(systemName: "chevron.right").font(Font.hq(.caption).weight(.semibold)).accessibilityHidden(true)
             }
             .font(Font.hq(.footnote))   // board 1: smaller than the heading, as a group's date is
             .monospacedDigit()
             .foregroundStyle(Color.hqLabel2)
-            .padding(.vertical, 10).padding(.leading, 12)
+            .padding(.vertical, dp(10)).padding(.leading, dp(12))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.vertical, -10)
+        .padding(.vertical, -dp(10))
         .accessibilityLabel("All Goals")
         .accessibilityValue("\(cards.count)")
         .accessibilityHint("Opens the Goals view")
@@ -145,9 +145,9 @@ struct GoalShelfCardView: View {
         let shape = RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : 14, style: .continuous)
         let wraps = typeSize.isAccessibilitySize
         Button(action: open) {
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: dp(7)) {
                 // At the accessibility sizes the ring stands over the words, so the name has the card's whole width.
-                let layout = wraps ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
+                let layout = wraps ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(8))) : AnyLayout(HStackLayout(alignment: .center, spacing: dp(10)))
                 layout {
                     GoalRing(fraction: card.fraction, color: card.color, size: ringSize)
                     VStack(alignment: .leading, spacing: 1) {
@@ -178,8 +178,8 @@ struct GoalShelfCardView: View {
                     .fixedSize(horizontal: false, vertical: wraps)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 11)
+            .padding(.horizontal, dp(12))
+            .padding(.vertical, dp(11))
             .frame(width: width, alignment: .leading)
             .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
             .background {
@@ -222,13 +222,13 @@ struct GoalShelfRowView: View {
     var body: some View {
         let lead = min(30, HQFont.scaled(textCircle)).rounded()
         Button(action: open) {
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .center, spacing: dp(12)) {
                 GoalRing(fraction: card.fraction, color: card.color, size: (lead * 0.82).rounded())
                     .frame(width: lead, height: lead)
                 // How far along shows whole beside the whole name, or not at all (in the narrow column a lone "…"
                 // stood where it was cut); the name is cut only when it alone is too long.
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: dp(8)) {
                         name.fixedSize()
                         Spacer(minLength: 0)
                         Text(card.stall ?? card.line)
@@ -242,13 +242,13 @@ struct GoalShelfRowView: View {
             }
             #if targetEnvironment(macCatalyst)
             .padding(.horizontal, max(0, 20 - MacSelection.insets.leading))
-            .padding(.vertical, 7)
+            .padding(.vertical, dp(7))
             .contentShape(Rectangle())
             .hqPointerFill(RoundedRectangle(cornerRadius: MacSelection.radius, style: .continuous))
             .padding(.horizontal, MacSelection.insets.leading)
             #else
-            .padding(.horizontal, 20)
-            .padding(.vertical, 7)
+            .padding(.horizontal, dp(20))
+            .padding(.vertical, dp(7))
             .contentShape(Rectangle())
             #endif
         }

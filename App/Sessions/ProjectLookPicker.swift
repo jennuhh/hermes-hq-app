@@ -56,7 +56,7 @@ struct ProjectLookMark: View {
     }
 
     private static func renderEmoji(_ emoji: String, color: UIColor?) -> UIImage {
-        let side: CGFloat = 22
+        let side: CGFloat = dp(22)
         let format = UIGraphicsImageRendererFormat.default()
         format.opaque = false
         let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { ctx in
@@ -87,7 +87,7 @@ struct ProjectLookPreview: View {
 
     var body: some View {
         let colour = look.color.map { Color(uiColor: SessionsOrganizer.uiColor($0)) }
-        VStack(spacing: 8) {
+        VStack(spacing: dp(8)) {
             ZStack {
                 RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous)
                     .fill(colour.map { $0.opacity(look.emoji != nil ? 0.24 : 0.16) } ?? Color.hqFill3)
@@ -114,7 +114,7 @@ struct ProjectLookPreview: View {
             .accessibilityHidden(true)
 
             // Live pill preview matching the Sessions rail.
-            HStack(spacing: 6) {
+            HStack(spacing: dp(6)) {
                 ProjectLookMark(look: look, size: 15, defaultFilled: false)
                 Text(displayName)
                     .font(Font.hq(.subheadline).weight(.semibold))
@@ -122,7 +122,7 @@ struct ProjectLookPreview: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, dp(12))
             .frame(minHeight: HQFont.scaled(30))
             .background(Capsule().fill(Color(uiColor: HQPalette.sheetCard)))
             .overlay {
@@ -130,7 +130,7 @@ struct ProjectLookPreview: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 2)
+        .padding(.vertical, dp(2))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Preview: \(displayName), \(look.summaryLabel)")
         .accessibilityIdentifier("project.look.preview")
@@ -159,14 +159,14 @@ struct ProjectLookColorSwatches: View {
         } label: {
             ZStack {
                 if let index {
-                    Circle().fill(Color(uiColor: SessionsOrganizer.uiColor(index))).frame(width: 28, height: 28)
+                    Circle().fill(Color(uiColor: SessionsOrganizer.uiColor(index))).frame(width: dp(28), height: dp(28))
                 } else {
-                    Circle().strokeBorder(Color.hqLabel3, lineWidth: 1.5).frame(width: 28, height: 28)
+                    Circle().strokeBorder(Color.hqLabel3, lineWidth: dp(1.5)).frame(width: dp(28), height: dp(28))
                     Image(systemName: "slash.circle").font(Font.hq(.body)).foregroundStyle(Color.hqLabel2)
                 }
-                if picked { Circle().strokeBorder(Color.hqTint, lineWidth: 2).frame(width: 36, height: 36) }
+                if picked { Circle().strokeBorder(Color.hqTint, lineWidth: dp(2)).frame(width: dp(36), height: dp(36)) }
             }
-            .frame(width: 44, height: 44)
+            .frame(width: dp(44), height: dp(44))
             .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
@@ -201,20 +201,20 @@ struct ProjectLookPickerView: View {
         List { Group {
             Section {
                 ProjectLookPreview(name: projectName, look: look)
-                    .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
+                    .listRowInsets(EdgeInsets(top: dp(2), leading: dp(16), bottom: dp(2), trailing: dp(16)))
                     .listRowBackground(Color.clear)
                     .hqDesktopBareRow()
             }
 
             Section {
                 ProjectLookColorSwatches(color: Binding(get: { look.color }, set: { look.color = $0 }))
-                    .padding(.vertical, 2)
+                    .padding(.vertical, dp(2))
             } header: { HQSectionLabel { Text("Color") } }
 
             Section {
                 HQSegmentedPicker("Icon Style", options: [("Emoji", IconStyle.emoji), ("Symbols", IconStyle.symbols)], selection: $style)
                     .accessibilityIdentifier("project.look.style")
-                    .padding(.vertical, 2)
+                    .padding(.vertical, dp(2))
 
                 if style == .emoji {
                     customEmojiRow
@@ -256,13 +256,13 @@ struct ProjectLookPickerView: View {
     }
 
     private var customEmojiRow: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: dp(8)) {
             Text("Custom").foregroundStyle(Color.hqLabel)
             Spacer(minLength: 12)
             TextField("Emoji", text: $emojiText, prompt: Text("Type emoji"))
                 .multilineTextAlignment(.trailing)
                 .autocorrectionDisabled()
-                .frame(maxWidth: 140)
+                .frame(maxWidth: dp(140))
                 .accessibilityIdentifier("sessions.projectSettings.emoji")
                 .onChange(of: emojiText) { was, typed in
                     let one = ProjectLook.oneEmoji(typed, replacing: was) ?? ""
@@ -281,7 +281,7 @@ struct ProjectLookPickerView: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(Font.hq(.body))
                         .foregroundStyle(Color.hqLabel3)
-                        .frame(width: 30, height: 36)
+                        .frame(width: dp(30), height: dp(36))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
@@ -295,7 +295,7 @@ struct ProjectLookPickerView: View {
                 Image(systemName: "face.smiling")
                     .font(Font.hq(.body))
                     .foregroundStyle(Color.hqLabel2)
-                    .frame(width: 30, height: 32)
+                    .frame(width: dp(30), height: dp(32))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
@@ -307,7 +307,7 @@ struct ProjectLookPickerView: View {
     }
 
     private var emojiGrid: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: HQFont.scaled(44)), spacing: 8)], spacing: 8) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: HQFont.scaled(44)), spacing: dp(8))], spacing: dp(8)) {
             ForEach(Array(ProjectLook.emojis.enumerated()), id: \.offset) { index, item in
                 let chosen = look.emoji == item
                 Button {
@@ -324,12 +324,12 @@ struct ProjectLookPickerView: View {
                     Text(item)
                         .font(Font.hqSystem(size: HQFont.scaled(22)))
                         .frame(width: HQFont.scaled(44), height: HQFont.scaled(44))
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous)
                             .fill(chosen ? accentColor.opacity(0.22) : Color.hqFill3))
                         .overlay {
                             if chosen {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(accentColor, lineWidth: 2)
+                                RoundedRectangle(cornerRadius: dp(10), style: .continuous)
+                                    .strokeBorder(accentColor, lineWidth: dp(2))
                             }
                         }
                         .contentShape(Rectangle())
@@ -340,11 +340,11 @@ struct ProjectLookPickerView: View {
                 .accessibilityIdentifier("project.look.emoji.\(index)")
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, dp(6))
     }
 
     private var symbolGrid: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: HQFont.scaled(44)), spacing: 8)], spacing: 8) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: HQFont.scaled(44)), spacing: dp(8))], spacing: dp(8)) {
             ForEach(ProjectLook.symbols, id: \.name) { item in
                 let chosen = look.symbol == item.name
                 let glyphColor: Color = chosen ? .white : (look.color.map { Color(uiColor: SessionsOrganizer.uiColor($0)) } ?? Color.hqLabel)
@@ -362,7 +362,7 @@ struct ProjectLookPickerView: View {
                         .font(Font.hq(.title3).weight(.medium))
                         .foregroundStyle(glyphColor)
                         .frame(width: HQFont.scaled(44), height: HQFont.scaled(44))
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous)
                             .fill(chosen ? accentColor : Color.hqFill3))
                         .contentShape(Rectangle())
                 }
@@ -372,7 +372,7 @@ struct ProjectLookPickerView: View {
                 .accessibilityIdentifier("project.look.symbol.\(item.name)")
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, dp(6))
     }
 }
 

@@ -11,11 +11,12 @@ nonisolated enum HQShape {
     /// matching phone-ui-desktop.css:59-66 at 4 pt: inline 2, control/tile 3, card/bubble/field/capsule/group 4, sheet 8).
     static func desktopRadius(_ role: Role, base: CGFloat = CGFloat(ThemeTable.desktopRadius)) -> CGFloat {
         let r = max(0, base)
+        // [mac-idiom] In design points: the corners were tuned on the iPad idiom's 77 %.
         switch role {
-        case .inline: return (r * 0.5).rounded()
-        case .control, .tile: return (r * 0.75).rounded()
-        case .card, .bubble, .field, .capsule, .group: return r
-        case .sheet: return r == 0 ? 0 : (r <= 4 ? r * 2 : min(28, r + 4))
+        case .inline: return dp((r * 0.5).rounded())
+        case .control, .tile: return dp((r * 0.75).rounded())
+        case .card, .bubble, .field, .capsule, .group: return dp(r)
+        case .sheet: return dp(r == 0 ? 0 : (r <= 4 ? r * 2 : min(28, r + 4)))
         }
     }
 
@@ -25,14 +26,14 @@ nonisolated enum HQShape {
     }
 
     /// List and sheet gutter: 20 pt in the Desktop Look (phone-ui-desktop.css:349-351).
-    static func gutter(_ standard: CGFloat) -> CGFloat { ThemeTable.current.state.desktopLook ? 20 : standard }
+    static func gutter(_ standard: CGFloat) -> CGFloat { ThemeTable.current.state.desktopLook ? dp(20) : standard }
 
     /// A 1 pt line: on the Mac, on whole screen pixels (`line`). iPhone and iPad: 1.
     static var hairline: CGFloat { line(1) }
 
     // MARK: Lines on whole pixels
 
-    // [Mac AAA 2026-11-16] Feel list D33. The Mac draws the iPad layout at 77 %, so a line given in the app's points
+    // [Mac AAA 2026-11-16] Feel list D33. The iPad idiom drew the layout at 77 %, so a line given in the app's points
     // lands between pixels: an iPhone hairline (1 / displayScale) came out at 0.39 px on a 1× display and 0.77 px on a
     // Retina one, a 1 pt line at 0.77 / 1.54 px; side by side they read as blurred and uneven. These two are the one
     // way to size a line: `pixel` is the thinnest sharp line (exactly one screen pixel), `line` any other width snapped
@@ -54,7 +55,8 @@ nonisolated enum HQShape {
         #if targetEnvironment(macCatalyst)
         guard points > 0 else { return 0 }
         let perPoint = MacTypeSteps.catalyst * macBacking
-        return max(1, (points * perPoint).rounded()) / perPoint
+        // [mac-idiom] `points` in design points (× 0.77 under the Mac idiom): the same pixels as in the iPad idiom.
+        return max(1, (points * MacIdiom.design * perPoint).rounded()) / perPoint
         #else
         return points
         #endif

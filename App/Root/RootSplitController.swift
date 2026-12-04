@@ -24,9 +24,9 @@ final class RootSplitController: UIViewController {
     #if targetEnvironment(macCatalyst)
     /// [mac] The list pane is wider on the Mac to start with (the Mac draws the app at 77 %, so the iPad's 375 pt was
     /// 289 pt on its screen), and the line between the panes drags it wider or narrower; the width is remembered.
-    static let listWidthKey = "HQListPaneWidth"
+    static let listWidthKey = MacSavedWidth.key("HQListPaneWidth")
     static let listHiddenKey = "HQMacListHidden"
-    static let boardPanelWidthKey = "HQMacKanbanPanelWidth"
+    static let boardPanelWidthKey = MacSavedWidth.key("HQMacKanbanPanelWidth")
     private let grip = UIView()
     private var gripHovered = false
     private var dragStart: CGFloat = 0
@@ -36,13 +36,15 @@ final class RootSplitController: UIViewController {
     /// [mac] Stress test 2026-10-28 #63: below this window width (a laptop's ~1000 pt window is 1299 here) a 440 pt
     /// list left the chat the smallest share, so the list starts at the narrowest (320) there, and a drag in a window
     /// that narrow is kept apart from the wide one's (`narrowListWidthKey`).
-    static let narrowWindow: CGFloat = 1400
-    static let narrowListWidthKey = "HQListPaneWidthNarrow"
+    static let narrowWindow: CGFloat = MacIdiom.pt(1400)
+    static let narrowListWidthKey = MacSavedWidth.key("HQListPaneWidthNarrow")
+    /// [mac-tools] A task's panel beside Kanban's board: its narrowest and widest.
+    static let boardNarrowest = MacIdiom.pt(400), boardWidest = MacIdiom.pt(640)
     private func preferredSidebar(window: CGFloat) -> CGFloat? {
         if let dragWidth { return dragWidth }
         let narrow = window < Self.narrowWindow
         let saved = UserDefaults.standard.double(forKey: narrow ? Self.narrowListWidthKey : Self.listWidthKey)
-        return saved > 0 ? saved : narrow ? PaneLayout.narrowSidebar : 440
+        return saved > 0 ? saved : narrow ? PaneLayout.narrowSidebar : MacIdiom.pt(440)   // [mac-idiom] window points (MacSavedWidth)
     }
     /// [mac] The tabs, down the window's leading edge (App/Mac/MacSidebar.swift); the panes share what is left.
     private(set) lazy var macSidebar = MacSidebar(tabs: tabs)
@@ -145,7 +147,7 @@ final class RootSplitController: UIViewController {
         macCanvasShadow.backgroundColor = .clear
         macCanvasShadow.isOpaque = false
         macCanvasShadow.layer.shadowColor = UIColor.black.cgColor
-        macCanvasShadow.layer.shadowOffset = CGSize(width: 0, height: 2)
+        macCanvasShadow.layer.shadowOffset = CGSize(width: 0, height: dp(2))
         macCanvasShadow.layer.shadowRadius = 12
         view.addSubview(macCanvasShadow)
         macCanvas.autoresizingMask = []
@@ -353,7 +355,7 @@ final class RootSplitController: UIViewController {
             width = inspector.activeChosenWidth
         }
         while width > MacInspector.narrowest, !PaneLayout.inspectorFits(panes: panes, inspector: width, listFolded: listFolded) {
-            width = max(MacInspector.narrowest, width - 10)
+            width = max(MacInspector.narrowest, width - dp(10))
         }
         // [mac-ui-issues] Owner 2026-11-09: in a narrow window (the list folded away) the panel kept the width it was
         // dragged to and the chat was left about half the room. The chat keeps at least 60 % there (44 % beside a
@@ -641,7 +643,7 @@ final class RootSplitController: UIViewController {
         inspector.stripHeight = barBottom > 0 ? ((detail.topViewController as? ChatViewController)?.visibleSessionStripHeight ?? 0) : 0
         // Keep inspector tabs optically centered with the navigation bar's top 44 pt button row inside `macCanvas`.
         let barFrame = bar.convert(bar.bounds, to: macCanvas)
-        inspector.barMiddle = bar.isHidden || bar.window == nil ? 0 : max(0, barFrame.minY + min(barFrame.height, 44) / 2 - frame.minY)
+        inspector.barMiddle = bar.isHidden || bar.window == nil ? 0 : max(0, barFrame.minY + min(barFrame.height, dp(44)) / 2 - frame.minY)
     }
 
     /// [mac] Where Watch Browser and Watch Screen go (`PaneViewer`): the right pane, or the list's place in one pane.
@@ -659,7 +661,7 @@ final class RootSplitController: UIViewController {
             let moved = (pan as? MacGripPan)?.travel(in: macCanvas).x ?? pan.translation(in: macCanvas).x
             if draggingBoardPanel {
                 let delta = rtl ? moved : -moved
-                boardDragWidth = max(400, min(640, dragStart + delta))
+                boardDragWidth = max(Self.boardNarrowest, min(Self.boardWidest, dragStart + delta))
             } else {
                 dragWidth = dragStart + (rtl ? -moved : moved)
             }
@@ -674,11 +676,11 @@ final class RootSplitController: UIViewController {
             if wasBoard {
                 let asked = dragStart + (rtl ? moved : -moved)
                 boardDragWidth = nil
-                if pan.state == .ended, asked <= 400 - MacPaneDivider.collapseOvershoot {
+                if pan.state == .ended, asked <= Self.boardNarrowest - MacPaneDivider.collapseOvershoot {
                     closeDetail(animated: true)
                     return
                 }
-                let finalWidth = max(400, min(640, detail.view.frame.width))
+                let finalWidth = max(Self.boardNarrowest, min(Self.boardWidest, detail.view.frame.width))
                 UserDefaults.standard.set(Double(finalWidth), forKey: Self.boardPanelWidthKey)
                 view.setNeedsLayout()
             } else {
@@ -1024,7 +1026,7 @@ final class RootSplitController: UIViewController {
     private var settingsTakesList: Bool {
         guard isViewLoaded, tabs.pages?.isMore(tabs.selectedViewController) == true,
               detail.viewControllers.first is SettingsRootController else { return false }
-        return Self.panesSize(windowRect.size).width >= 820
+        return Self.panesSize(windowRect.size).width >= dp(820)
     }
 
     /// [mac] Tester 2026-11-08 (a tester): a plugin page (Radar, Memory Wiki…) is a web page made for a browser window, but
@@ -1070,9 +1072,9 @@ final class RootSplitController: UIViewController {
         #if targetEnvironment(macCatalyst)
         let saved = UserDefaults.standard.double(forKey: Self.boardPanelWidthKey)
         let preferred = boardDragWidth ?? (saved > 0 ? CGFloat(saved) : (panes * 0.34).rounded())
-        let maxAllowed = min(640, panes - 460)
-        guard maxAllowed >= 400 else { return nil }
-        return min(maxAllowed, max(400, preferred.rounded()))
+        let maxAllowed = min(Self.boardWidest, panes - MacIdiom.pt(460))
+        guard maxAllowed >= Self.boardNarrowest else { return nil }
+        return min(maxAllowed, max(Self.boardNarrowest, preferred.rounded()))
         #else
         let panel = min(520, max(400, (panes * 0.34).rounded()))
         return panes - panel >= 460 ? panel : nil
@@ -1529,7 +1531,7 @@ final class RootSplitController: UIViewController {
         // Where the system last said the keyboard ends up (`keysFrame`), in the window: only a docked keyboard that is
         // up says anything about the guide.
         let keys = window.convert(keysFrame, from: window.screen.coordinateSpace)
-        guard keys.height > 100, keys.maxY >= window.bounds.maxY - 1, keys.minY < window.bounds.maxY - 100 else { return false }
+        guard keys.height > 100, keys.maxY >= window.bounds.maxY - 1, keys.minY < window.bounds.maxY - dp(100) else { return false }
         return abs(view.convert(own, to: window).minY - keys.minY) > 2
     }
 
@@ -1595,7 +1597,7 @@ final class RootSplitController: UIViewController {
     private func replaySnapshotResizes() {
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.setDebugSize(width: 420, height: nil) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.setDebugSize(width: dp(420), height: nil) }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self?.setDebugSize(width: nil, height: nil) }
             }
         }

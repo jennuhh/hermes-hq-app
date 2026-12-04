@@ -68,7 +68,7 @@ import UniformTypeIdentifiers
         case .notDetermined:
             // Request camera permission cleanly before opening the inline live viewfinder on iPhone.
             if InlineCameraLogic.shouldUseInlineCamera(isMac: DeviceWord.isMac,
-                                                       isPad: UIDevice.current.userInterfaceIdiom == .pad,
+                                                       isPad: UIDevice.current.userInterfaceIdiom.hqPadLike,
                                                        hasCamera: true) {
                 Task { @MainActor [weak self] in
                     let granted = await AVCaptureDevice.requestAccess(for: .video)
@@ -85,7 +85,7 @@ import UniformTypeIdentifiers
             break
         }
         if InlineCameraLogic.shouldUseInlineCamera(isMac: DeviceWord.isMac,
-                                                   isPad: UIDevice.current.userInterfaceIdiom == .pad,
+                                                   isPad: UIDevice.current.userInterfaceIdiom.hqPadLike,
                                                    hasCamera: true) {
             presentInlineCamera()
         } else {

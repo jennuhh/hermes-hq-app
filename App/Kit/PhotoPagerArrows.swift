@@ -44,7 +44,7 @@ extension UIKeyCommand {
             config.background.backgroundColor = UIColor(white: 1, alpha: 0.18)
             config.cornerStyle = Theme.isDesktop ? .fixed : .capsule
             config.background.cornerRadius = MacPush.shapeRadius
-            config.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14)
+            config.contentInsets = NSDirectionalEdgeInsets(top: dp(5), leading: dp(14), bottom: dp(5), trailing: dp(14))
             button.configuration = config
             button.sizeToFit()
             PointerEffects.outline(button) { [weak button] in
@@ -72,7 +72,7 @@ extension UIKeyCommand {
                                    withConfiguration: UIImage.SymbolConfiguration(textStyle: .body, scale: .large))
             if !Theme.isDesktop { config.cornerStyle = .capsule }
             config.contentInsets = .zero
-            let button = UIButton(configuration: config, primaryAction: UIAction { _ in onStep(forward) })
+            let button = UIButton(configuration: config, primaryAction: UIAction { _ in onStep(forward) }).hqPad()
             button.accessibilityLabel = forward ? "Next Photo" : "Previous Photo"
             button.accessibilityIdentifier = "\(identifier).\(forward ? "next" : "previous")"
             button.toolTip = forward ? "Next Photo (→)" : "Previous Photo (←)"
@@ -80,11 +80,11 @@ extension UIKeyCommand {
             view.addSubview(button)
             let guide = view.safeAreaLayoutGuide
             NSLayoutConstraint.activate([
-                button.widthAnchor.constraint(equalToConstant: 44),
-                button.heightAnchor.constraint(equalToConstant: 44),
+                button.widthAnchor.constraint(equalToConstant: dp(44)),
+                button.heightAnchor.constraint(equalToConstant: dp(44)),
                 button.centerYAnchor.constraint(equalTo: guide.centerYAnchor),
-                forward ? button.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -16)
-                        : button.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16),
+                forward ? button.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -dp(16))
+                        : button.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: dp(16)),
             ])
             PointerEffects.outline(button) { [weak button] in
                 guard let button else { return nil }

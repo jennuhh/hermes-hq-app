@@ -75,7 +75,7 @@ final class TalkIntroSheet: UIViewController {
         // [Mac AAA 2026-11-16] The Mac ignores detents: the page sheet kept the system's size, and How Voice Works ran
         // past it with Done cut off by the sheet's foot. A form sheet as tall as its words (`viewDidLayoutSubviews`).
         sheet.modalPresentationStyle = .formSheet
-        sheet.preferredContentSize = CGSize(width: 620, height: 600)
+        sheet.preferredContentSize = CGSize(width: dp(620), height: dp(600))
         #endif
         sheet.sheetPresentationController?.hqGlassTrait()   // [glass-design] the rows go on a card while it sits on glass
         presenter.present(sheet, animated: true)
@@ -115,7 +115,7 @@ final class TalkIntroSheet: UIViewController {
         title.accessibilityTraits = .header
         title.accessibilityIdentifier = "talk.intro.title"
         stack.addArrangedSubview(title)
-        stack.setCustomSpacing(12, after: title)
+        stack.setCustomSpacing(dp(12), after: title)
 
         // [glass-design] The rows on one solid card while the sheet sits on glass (the chat's bubbles smeared through
         // the words), with a hairline between them as grouped rows have; off the glass they stand on the page as before.
@@ -143,7 +143,7 @@ final class TalkIntroSheet: UIViewController {
             card.content.addArrangedSubview(rowView(row))
         }
         stack.addArrangedSubview(card)
-        stack.setCustomSpacing(16, after: card)
+        stack.setCustomSpacing(dp(16), after: card)
 
         if form == .intro {
             var start = UIButton.Configuration.borderedProminent()
@@ -156,16 +156,16 @@ final class TalkIntroSheet: UIViewController {
                 outgoing.font = HQFont.preferred(.headline)
                 return outgoing
             }
-            let startButton = UIButton(configuration: start, primaryAction: UIAction { [weak self] _ in self?.start() })
+            let startButton = UIButton(configuration: start, primaryAction: UIAction { [weak self] _ in self?.start() }).hqPad()
             startButton.accessibilityIdentifier = "talk.intro.start"
-            startButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
+            startButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(50)).isActive = true
             stack.addArrangedSubview(startButton)
-            stack.setCustomSpacing(4, after: startButton)
+            stack.setCustomSpacing(dp(4), after: startButton)
             var later = UIButton.Configuration.plain()
             later.title = "Not Now"
-            let laterButton = UIButton(configuration: later, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+            let laterButton = UIButton(configuration: later, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) }).hqPad()
             laterButton.accessibilityIdentifier = "talk.intro.not-now"
-            laterButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            laterButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
             stack.addArrangedSubview(laterButton)
         } else {
             var done = UIButton.Configuration.borderedProminent()
@@ -173,20 +173,20 @@ final class TalkIntroSheet: UIViewController {
             if Theme.inkIcons != nil { done.baseForegroundColor = HQPalette.onTint }   // [paper-ink] ivory accent in dark
             done.cornerStyle = .capsule
             done.buttonSize = .large
-            let doneButton = UIButton(configuration: done, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+            let doneButton = UIButton(configuration: done, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) }).hqPad()
             doneButton.accessibilityIdentifier = "talk.intro.done"
-            doneButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
+            doneButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(50)).isActive = true
             stack.addArrangedSubview(doneButton)
         }
 
-        let leading = stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 24)
-        let trailing = scroll.frameLayoutGuide.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: 24)
+        let leading = stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: dp(24))
+        let trailing = scroll.frameLayoutGuide.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: dp(24))
         NSLayoutConstraint.activate([
             scroll.topAnchor.constraint(equalTo: view.topAnchor),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 28),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: dp(28)),
             leading, trailing,
             stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -Self.foot),
         ])
@@ -206,7 +206,7 @@ final class TalkIntroSheet: UIViewController {
     }
 
     /// Room under the last button: on the Mac as much as beside it (the sheet is sized to its words there).
-    private static var foot: CGFloat { DeviceWord.isMac ? 24 : 12 }
+    private static var foot: CGFloat { DeviceWord.isMac ? dp(24) : 12 }
 
     #if targetEnvironment(macCatalyst)
     override func viewDidLayoutSubviews() {
@@ -216,7 +216,7 @@ final class TalkIntroSheet: UIViewController {
         let fitted = stack.systemLayoutSizeFitting(CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
                                                    withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
         let room = (presentingViewController?.view.window?.bounds.height ?? 800) - 120
-        let want = CGSize(width: 620, height: min(room, ceil(fitted + 28 + Self.foot)))
+        let want = CGSize(width: dp(620), height: min(room, ceil(fitted + 28 + Self.foot)))
         if abs(preferredContentSize.height - want.height) > 0.5 { preferredContentSize = want }
     }
     #endif
@@ -243,11 +243,11 @@ final class TalkIntroSheet: UIViewController {
     }
 
     private func rowView(_ row: Row) -> UIView {
-        let glyph = UIImageView(image: UIImage(systemName: row.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .medium)))
+        let glyph = UIImageView(image: UIImage(systemName: row.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(22), weight: .medium)))
         glyph.tintColor = ChatPalette.tint   // built before the sheet is on screen: its own tint is still iOS's blue
         glyph.contentMode = .center
         glyph.translatesAutoresizingMaskIntoConstraints = false
-        glyph.widthAnchor.constraint(equalToConstant: 36).isActive = true
+        glyph.widthAnchor.constraint(equalToConstant: dp(36)).isActive = true
         let title = UILabel()
         title.text = row.title
         title.font = HQFont.preferred(.headline)
@@ -262,13 +262,13 @@ final class TalkIntroSheet: UIViewController {
         body.numberOfLines = 0
         let text = UIStackView(arrangedSubviews: [title, body])
         text.axis = .vertical
-        text.spacing = 2
+        text.spacing = dp(2)
         let line = UIStackView(arrangedSubviews: [glyph, text])
         line.axis = .horizontal
         line.alignment = .center
-        line.spacing = 14
+        line.spacing = dp(14)
         line.isLayoutMarginsRelativeArrangement = true
-        line.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0)
+        line.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(12), leading: 0, bottom: dp(12), trailing: 0)
         // One VoiceOver element reading "title. body".
         line.isAccessibilityElement = true
         line.accessibilityLabel = "\(row.title). \(row.body)"

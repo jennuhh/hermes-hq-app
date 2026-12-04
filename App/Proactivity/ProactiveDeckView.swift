@@ -29,15 +29,15 @@ nonisolated struct ProactiveDeckGeometry: @unchecked Sendable {
 }
 
 nonisolated enum ProactiveDeckLayout {
-    static let side: CGFloat = 16
-    static let maxCardWidth: CGFloat = 460
-    static let padH: CGFloat = 18
-    static let padV: CGFloat = 18
-    static let iconBox: CGFloat = 38
-    static let buttonHeight: CGFloat = 46
-    static let buttonGap: CGFloat = 10
+    static let side: CGFloat = MacIdiom.pt(16)
+    static let maxCardWidth: CGFloat = MacIdiom.pt(460)
+    static let padH: CGFloat = MacIdiom.pt(18)
+    static let padV: CGFloat = MacIdiom.pt(18)
+    static let iconBox: CGFloat = MacIdiom.pt(38)
+    static let buttonHeight: CGFloat = MacIdiom.pt(46)
+    static let buttonGap: CGFloat = MacIdiom.pt(10)
     /// Between a card's pitch and its source caption.
-    static let sourceGap: CGFloat = 6
+    static let sourceGap: CGFloat = MacIdiom.pt(6)
 
     static func make(_ row: ProactiveDeckRow, gap: CGFloat, width: CGFloat, category: UIContentSizeCategory) -> RowLayout {
         let g = geometry(row, gap: gap, width: width, category: category)
@@ -70,14 +70,14 @@ nonisolated enum ProactiveDeckLayout {
         let settledFont = PromptFonts.font(.footnote, category, weight: .medium, cap: 20)
 
         let cardW = min(maxCardWidth, max(220, width - 2 * side))
-        let top = gap + 4
+        let top = gap + dp(4)
 
         // All cards handled: compact single-line settled pill.
         if row.pendingTasks.isEmpty {
-            let pillH = max(32, ceil(settledFont.lineHeight) + 14)
+            let pillH = max(32, ceil(settledFont.lineHeight) + MacIdiom.pt(14))
             let settledText = settledLabel(for: row)
             let measured = TextKitLayout(PromptLayout.text(settledText, settledFont, ChatPalette.label2), width: cardW - 44)
-            let pillW = min(cardW, ceil(measured.size.width) + 42)
+            let pillW = min(cardW, ceil(measured.size.width) + dp(42))
             let settledFrame = CGRect(x: side, y: top, width: pillW, height: pillH)
             return ProactiveDeckGeometry(
                 introFrame: .zero,
@@ -92,13 +92,13 @@ nonisolated enum ProactiveDeckLayout {
                 sourceFont: sourceFont,
                 settledFrame: settledFrame,
                 settledFont: settledFont,
-                totalHeight: settledFrame.maxY + 6
+                totalHeight: settledFrame.maxY + dp(6)
             )
         }
 
         // Intro bubble pill ("Tasks I could help with:")
-        let introPadH: CGFloat = 14
-        let introPadV: CGFloat = 9
+        let introPadH: CGFloat = dp(14)
+        let introPadV: CGFloat = dp(9)
         let introMeasured = TextKitLayout(PromptLayout.text(row.deck.intro, introFont, ChatPalette.label), width: cardW - 2 * introPadH)
         let introW = min(cardW, ceil(introMeasured.size.width) + 2 * introPadH)
         let introH = ceil(introMeasured.size.height) + 2 * introPadV
@@ -111,12 +111,12 @@ nonisolated enum ProactiveDeckLayout {
             let (tLayout, _) = PromptLayout.clamped(PromptLayout.text(task.title, titleFont, ChatPalette.label), width: innerW, maxLines: 2)
             let (pLayout, _) = PromptLayout.clamped(PromptLayout.text(task.pitch, pitchFont, ChatPalette.label2), width: innerW, maxLines: 5)
             let caption = task.source == nil ? 0 : sourceGap + sourceHeight(sourceFont)
-            let h = padV + iconBox + 14 + ceil(tLayout.size.height) + 8 + ceil(pLayout.size.height) + caption + 20 + buttonHeight + padV
+            let h = padV + iconBox + 14 + ceil(tLayout.size.height) + dp(8) + ceil(pLayout.size.height) + caption + 20 + buttonHeight + padV
             maxContentH = max(maxContentH, h)
         }
         let cardH = max(210, maxContentH)
         let peek: CGFloat = row.pendingTasks.count >= 3 ? 12 : (row.pendingTasks.count == 2 ? 7 : 0)
-        let deckFrame = CGRect(x: side, y: introFrame.maxY + 10, width: cardW, height: cardH + peek)
+        let deckFrame = CGRect(x: side, y: introFrame.maxY + dp(10), width: cardW, height: cardH + peek)
 
         return ProactiveDeckGeometry(
             introFrame: introFrame,
@@ -131,7 +131,7 @@ nonisolated enum ProactiveDeckLayout {
             sourceFont: sourceFont,
             settledFrame: nil,
             settledFont: settledFont,
-            totalHeight: deckFrame.maxY + 14
+            totalHeight: deckFrame.maxY + dp(14)
         )
     }
 
@@ -179,7 +179,7 @@ nonisolated enum ProactiveDeckLayout {
     }
 
     /// Far enough, or fast enough, to count.
-    nonisolated static let swipeDistance: CGFloat = 88
+    nonisolated static let swipeDistance: CGFloat = MacIdiom.pt(88)
     nonisolated static let swipeSpeed: CGFloat = 550
 
     /// A pan's outcome. Only a pan that ENDED under the finger can start or hide a card: one the system cancelled
@@ -232,8 +232,8 @@ nonisolated enum ProactiveDeckLayout {
     private let titleLabel = UILabel()
     private let pitchLabel = UILabel()
     private let sourceLabel = UILabel()
-    private let hideButton = UIButton(type: .system)
-    private let startButton = UIButton(type: .system)
+    private let hideButton = UIButton(type: .system).hqPad()
+    private let startButton = UIButton(type: .system).hqPad()
 
     // Swipe feedback overlay (green Start / muted Hide)
     private let swipeOverlay = UIView()
@@ -387,14 +387,14 @@ nonisolated enum ProactiveDeckLayout {
 
             let hasStarted = !row.startedTasks.isEmpty
             let symName = hasStarted ? "checkmark.circle.fill" : "eye.slash"
-            let cfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+            let cfg = UIImage.SymbolConfiguration(pointSize: MacIdiom.half(15), weight: .semibold)
             settledIcon.image = UIImage(systemName: symName, withConfiguration: cfg)
             settledIcon.tintColor = hasStarted ? .systemGreen : ChatPalette.label3
-            settledIcon.frame = CGRect(x: 12, y: (settledRect.height - 18) / 2, width: 18, height: 18)
+            settledIcon.frame = CGRect(x: dp(12), y: (settledRect.height - dp(18)) / 2, width: dp(18), height: dp(18))
 
             settledLabel.font = g.settledFont
             settledLabel.text = ProactiveDeckLayout.settledLabel(for: row)
-            settledLabel.frame = CGRect(x: 36, y: 0, width: max(20, settledRect.width - 48), height: settledRect.height)
+            settledLabel.frame = CGRect(x: dp(36), y: 0, width: max(20, settledRect.width - dp(48)), height: settledRect.height)
 
             applyColors()
             accessibilityElements = [settledPill]
@@ -412,7 +412,7 @@ nonisolated enum ProactiveDeckLayout {
         introPill.layer.cornerRadius = Theme.isDesktop ? HQShape.radius(8, .card) : min(18, g.introFrame.height / 2)
         introLabel.font = g.introFont
         introLabel.text = row.deck.intro
-        introLabel.frame = introPill.bounds.insetBy(dx: 14, dy: 8)
+        introLabel.frame = introPill.bounds.insetBy(dx: dp(14), dy: dp(8))
 
         // Deck container & peeking stack
         deckHost.frame = g.deckFrame
@@ -424,11 +424,11 @@ nonisolated enum ProactiveDeckLayout {
         backCard2.isHidden = remaining < 3
         backCard1.isHidden = remaining < 2
         if remaining >= 3 {
-            backCard2.frame = CGRect(x: 16, y: 12, width: w - 32, height: h)
+            backCard2.frame = CGRect(x: dp(16), y: dp(12), width: w - 32, height: h)
             backCard2.layer.cornerRadius = cardRadius
         }
         if remaining >= 2 {
-            backCard1.frame = CGRect(x: 8, y: 7, width: w - 16, height: h)
+            backCard1.frame = CGRect(x: dp(8), y: dp(7), width: w - 16, height: h)
             backCard1.layer.cornerRadius = cardRadius
         }
 
@@ -444,9 +444,9 @@ nonisolated enum ProactiveDeckLayout {
         let box = ProactiveDeckLayout.iconBox
         iconBadge.frame = CGRect(x: padH, y: padV, width: box, height: box)
         iconBadge.layer.cornerRadius = Theme.isDesktop ? 6 : 11
-        let symCfg = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
+        let symCfg = UIImage.SymbolConfiguration(pointSize: MacIdiom.half(18), weight: .semibold)
         iconGlyph.image = UIImage(systemName: ProactiveDeckCards.glyph(for: top.icon), withConfiguration: symCfg)
-        iconGlyph.frame = iconBadge.bounds.insetBy(dx: 8, dy: 8)
+        iconGlyph.frame = iconBadge.bounds.insetBy(dx: dp(8), dy: dp(8))
 
         // Subtle deck counter ("1 of 3")
         if remaining > 1 {
@@ -454,7 +454,7 @@ nonisolated enum ProactiveDeckLayout {
             countLabel.font = g.countFont
             let handled = row.deck.tasks.count - remaining
             countLabel.text = "\(handled + 1) of \(row.deck.tasks.count)"
-            countLabel.frame = CGRect(x: w - padH - 80, y: padV + (box - 20) / 2, width: 80, height: 20)
+            countLabel.frame = CGRect(x: w - padH - 80, y: padV + (box - 20) / 2, width: dp(80), height: dp(20))
         } else {
             countLabel.isHidden = true
         }
@@ -463,12 +463,12 @@ nonisolated enum ProactiveDeckLayout {
         titleLabel.font = g.titleFont
         titleLabel.text = top.title
         let titleY = padV + box + 14
-        let titleSize = titleLabel.sizeThatFits(CGSize(width: innerW, height: 80))
+        let titleSize = titleLabel.sizeThatFits(CGSize(width: innerW, height: dp(80)))
         titleLabel.frame = CGRect(x: padH, y: titleY, width: innerW, height: ceil(titleSize.height))
 
         pitchLabel.font = g.pitchFont
         pitchLabel.text = top.pitch
-        let pitchY = titleLabel.frame.maxY + 8
+        let pitchY = titleLabel.frame.maxY + dp(8)
         let btnY = h - padV - ProactiveDeckLayout.buttonHeight
         let sourceH = top.source == nil ? 0 : ProactiveDeckLayout.sourceHeight(g.sourceFont)
         let maxPitchH = max(24, btnY - pitchY - 14 - (top.source == nil ? 0 : sourceH + ProactiveDeckLayout.sourceGap))
@@ -491,10 +491,10 @@ nonisolated enum ProactiveDeckLayout {
         // Swipe overlay layout
         swipeOverlay.frame = frontCard.bounds
         swipeOverlay.layer.cornerRadius = cardRadius
-        swipeIconCircle.frame = CGRect(x: 20, y: 20, width: 42, height: 42)
-        swipeIconCircle.layer.cornerRadius = 21
-        swipeIconView.frame = swipeIconCircle.bounds.insetBy(dx: 10, dy: 10)
-        swipeTextLabel.frame = CGRect(x: 22, y: swipeIconCircle.frame.maxY + 10, width: 120, height: 24)
+        swipeIconCircle.frame = CGRect(x: dp(20), y: dp(20), width: dp(42), height: dp(42))
+        swipeIconCircle.layer.cornerRadius = dp(21)
+        swipeIconView.frame = swipeIconCircle.bounds.insetBy(dx: dp(10), dy: dp(10))
+        swipeTextLabel.frame = CGRect(x: dp(22), y: swipeIconCircle.frame.maxY + dp(10), width: dp(120), height: dp(24))
 
         applyColors()
 
@@ -560,7 +560,7 @@ nonisolated enum ProactiveDeckLayout {
             frontCard.layer.shadowColor = (isDark ? UIColor.black : UIColor(hex: 0x1F2328)).cgColor
             frontCard.layer.shadowOpacity = isDark ? 0.36 : 0.11
             frontCard.layer.shadowRadius = 14
-            frontCard.layer.shadowOffset = CGSize(width: 0, height: 6)
+            frontCard.layer.shadowOffset = CGSize(width: 0, height: dp(6))
             frontCard.layer.shadowPath = UIBezierPath(roundedRect: frontCard.bounds, cornerRadius: cardRadius).cgPath
         } else {
             frontCard.layer.shadowOpacity = 0
@@ -584,7 +584,7 @@ nonisolated enum ProactiveDeckLayout {
             iconBadge.layer.shadowColor = amber.cgColor
             iconBadge.layer.shadowOpacity = isDark ? 0.34 : 0.42
             iconBadge.layer.shadowRadius = 7
-            iconBadge.layer.shadowOffset = CGSize(width: 0, height: 3)
+            iconBadge.layer.shadowOffset = CGSize(width: 0, height: dp(3))
             iconBadge.layer.shadowPath = UIBezierPath(roundedRect: iconBadge.bounds, cornerRadius: badgeRadius).cgPath
         } else {
             iconBadge.layer.shadowOpacity = 0
@@ -654,23 +654,23 @@ nonisolated enum ProactiveDeckLayout {
         if start {
             swipeOverlay.backgroundColor = UIColor.systemGreen.withAlphaComponent(0.24)
             swipeIconCircle.backgroundColor = UIColor.systemGreen
-            swipeIconCircle.frame = CGRect(x: 20, y: 20, width: 42, height: 42)
-            swipeIconView.image = UIImage(systemName: "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .bold))
+            swipeIconCircle.frame = CGRect(x: dp(20), y: dp(20), width: dp(42), height: dp(42))
+            swipeIconView.image = UIImage(systemName: "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(17), weight: .bold))
             swipeIconView.tintColor = .white
             swipeTextLabel.text = "Start"
             swipeTextLabel.textAlignment = .left
             swipeTextLabel.textColor = UIColor.systemGreen.resolvedColor(with: traitCollection)
-            swipeTextLabel.frame = CGRect(x: 22, y: swipeIconCircle.frame.maxY + 10, width: 120, height: 24)
+            swipeTextLabel.frame = CGRect(x: dp(22), y: swipeIconCircle.frame.maxY + dp(10), width: dp(120), height: dp(24))
         } else {
             swipeOverlay.backgroundColor = ChatPalette.fill3.withAlphaComponent(0.85)
             swipeIconCircle.backgroundColor = ChatPalette.label3
-            swipeIconCircle.frame = CGRect(x: max(20, w - 62), y: 20, width: 42, height: 42)
-            swipeIconView.image = UIImage(systemName: "eye.slash.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .bold))
+            swipeIconCircle.frame = CGRect(x: max(20, w - 62), y: dp(20), width: dp(42), height: dp(42))
+            swipeIconView.image = UIImage(systemName: "eye.slash.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(16), weight: .bold))
             swipeIconView.tintColor = ChatPalette.page
             swipeTextLabel.text = "Hide"
             swipeTextLabel.textAlignment = .right
             swipeTextLabel.textColor = ChatPalette.label2
-            swipeTextLabel.frame = CGRect(x: max(20, w - 142), y: swipeIconCircle.frame.maxY + 10, width: 120, height: 24)
+            swipeTextLabel.frame = CGRect(x: max(20, w - 142), y: swipeIconCircle.frame.maxY + dp(10), width: dp(120), height: dp(24))
         }
         swipeOverlay.alpha = min(1.0, progress * 1.15)
     }

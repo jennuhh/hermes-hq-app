@@ -68,8 +68,8 @@ struct PinCardView: View {
                 .overlay { if let working { TileChangingVeil(words: working) } }
                 .clipped()
             .overlay(alignment: .bottom) { Rectangle().fill(Color.hqStroke).frame(height: HQShape.line(0.5)) }
-            .overlay(alignment: .topTrailing) { TileHealthMark(health: health).padding(8) }
-            HStack(spacing: 8) {
+            .overlay(alignment: .topTrailing) { TileHealthMark(health: health).padding(dp(8)) }
+            HStack(spacing: dp(8)) {
                 // At the accessibility sizes the name has the row (the picture above says what it is).
                 if !typeSize.isAccessibilitySize {
                     // Mac polish #46: a picture that's gone wears the broken mark here too, in grey, not the blue photo.
@@ -88,12 +88,12 @@ struct PinCardView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 UIMenuButton(menu: menu, label: "Actions for \(pin.name)")
-                    .frame(width: 44, height: 44)   // [ui-sizing] every other ⋯ is 44 × 44 (was 32 × 36)
-                    .padding(.vertical, -4)
+                    .frame(width: dp(44), height: dp(44))   // [ui-sizing] every other ⋯ is 44 × 44 (was 32 × 36)
+                    .padding(.vertical, -dp(4))
             }
-            .padding(.leading, 12)
-            .padding(.trailing, 2)
-            .padding(.vertical, typeSize.isAccessibilitySize ? 10 : 7)
+            .padding(.leading, dp(12))
+            .padding(.trailing, dp(2))
+            .padding(.vertical, typeSize.isAccessibilitySize ? dp(10) : dp(7))
             .fixedSize(horizontal: false, vertical: true)
         }
         .background(Color(uiColor: ProjectPageHeader.fill))
@@ -192,19 +192,19 @@ struct PinTileView: View {
     static var radius: CGFloat { HQShape.radius(26, .card) }
 
     /// The handle's box in the tile's bottom-right corner (the page starts a resize from a touch inside it).
-    static let handleBox: CGFloat = 44
+    static let handleBox: CGFloat = MacIdiom.pt(44)
 
     /// The name's line under the tile (the layout keeps this much room under every row of tiles): Caption 1, growing
     /// with the text to 17 pt.
     /// Owner 2026-11-17 (Mac calls Q14): on the Mac the body's size (15 pt on the screen, as the rows beside it), not
     /// Caption 1 (about 12 pt there); the room under each row of tiles follows (`nameHeight`).
     static var nameFont: UIFont { DeviceWord.isMac ? MacType.row : HQFont.style(.caption1, cap: 17) }
-    static var nameHeight: CGFloat { ceil(nameFont.lineHeight) + 5 }
+    static var nameHeight: CGFloat { ceil(nameFont.lineHeight) + MacIdiom.pt(5) }
 
     var body: some View {
         let radius = Self.radius
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        VStack(spacing: 5) {
+        VStack(spacing: dp(5)) {
             Rectangle()
                 .fill(picture.flatMap { fills ? nil : PinPictures.edgeColor($0) }.map { Color(uiColor: $0) } ?? Color(uiColor: ProjectPageHeader.fill))
                 .overlay {
@@ -217,7 +217,7 @@ struct PinTileView: View {
                     } else if busy {
                         ProgressView()
                     } else {
-                        VStack(spacing: 8) {
+                        VStack(spacing: dp(8)) {
                             Image(systemName: failed ? PinCardView.goneGlyph(pin) : PinCardView.glyph(pin)).hqSymbolFont(26, weight: .light, cap: 40)
                                 .foregroundStyle(failed ? Color.hqLabel3 : Color.hqTint)
                             if !showsName && (failed || !pin.isPage && pin.kind != .image) {
@@ -226,7 +226,7 @@ struct PinTileView: View {
                                     .foregroundStyle(Color.hqLabel)
                                     .multilineTextAlignment(.center)
                                     .lineLimit(3).truncationMode(.middle)
-                                    .padding(.horizontal, 10)
+                                    .padding(.horizontal, dp(10))
                             }
                         }
                     }
@@ -244,15 +244,15 @@ struct PinTileView: View {
                     if editing, let unpin {
                         Button(action: unpin) {
                             Image(systemName: "minus")
-                                .font(.system(size: 13, weight: .bold))   // a11y-font-ok: sized to its 26 pt disc, as Home Screen's badge
+                                .font(.system(size: dp(13), weight: .bold))   // a11y-font-ok: sized to its 26 pt disc, as Home Screen's badge
                                 .foregroundStyle(Color.hqLabel)
-                                .frame(width: 26, height: 26)
+                                .frame(width: dp(26), height: dp(26))
                                 .hqTileMark(Circle())
                                 .overlay { Circle().strokeBorder(Color.hqStroke, lineWidth: HQShape.line(0.5)) }
-                                .frame(width: 44, height: 44)
+                                .frame(width: dp(44), height: dp(44))
                                 .contentShape(Rectangle())
                         }
-                        .offset(x: -16, y: -16)   // on the corner, as Home Screen's, off the tile's content
+                        .offset(x: -dp(16), y: -16)   // on the corner, as Home Screen's, off the tile's content
                         .buttonStyle(.plain)
                         .hqIconLabel("Unpin \(pin.name)")
                         .accessibilityIdentifier("pin.unpin-badge")
@@ -260,7 +260,7 @@ struct PinTileView: View {
                     }
                 }
                 .overlay(alignment: .topTrailing) {
-                    if !editing { TileHealthMark(health: health).padding(7) }
+                    if !editing { TileHealthMark(health: health).padding(dp(7)) }
                 }
                 .overlay(alignment: .bottomTrailing) {
                     if editing {
@@ -270,12 +270,12 @@ struct PinTileView: View {
                             .transition(.opacity)
                     } else if liveCapped {
                         Image(systemName: "bolt.slash.fill")
-                            .font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : .system(size: 10, weight: .semibold))   // a11y-font-ok: compact status badge
+                            .font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : .system(size: dp(10), weight: .semibold))   // a11y-font-ok: compact status badge
                             .foregroundStyle(Color.hqLabel2)
                             .frame(width: TileHealthMark.badge, height: TileHealthMark.badge)
                             .hqTileMark(Circle())
                             .overlay { Circle().strokeBorder(Color.hqStroke, lineWidth: HQShape.line(0.5)) }
-                            .padding(7)
+                            .padding(dp(7))
                             .accessibilityHidden(true)
                     }
                 }
@@ -288,7 +288,7 @@ struct PinTileView: View {
                     .foregroundStyle(Color.hqLabel2)
                     .lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: .infinity)
-                    .frame(height: Self.nameHeight - 5)
+                    .frame(height: Self.nameHeight - dp(5))
             }
         }
         .contentShape(Rectangle())
@@ -331,17 +331,17 @@ extension View {
 private struct ResizeHandleMark: View {
     var body: some View {
         ZStack {
-            Color.clear.frame(width: 28, height: 28).hqTileMark(Circle())
+            Color.clear.frame(width: dp(28), height: dp(28)).hqTileMark(Circle())
                 .overlay { Circle().strokeBorder(Color.hqStroke, lineWidth: HQShape.line(0.5)) }
             Path { path in
                 path.move(to: CGPoint(x: 18, y: 8))
-                path.addQuadCurve(to: CGPoint(x: 8, y: 18), control: CGPoint(x: 18, y: 18))
+                path.addQuadCurve(to: CGPoint(x: dp(8), y: dp(18)), control: CGPoint(x: dp(18), y: dp(18)))
             }
-            .stroke(Color.hqLabel, style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
-            .frame(width: 26, height: 26)
+            .stroke(Color.hqLabel, style: StrokeStyle(lineWidth: dp(2.6), lineCap: .round))
+            .frame(width: dp(26), height: dp(26))
             .offset(x: -1, y: -1)
         }
-        .padding([.trailing, .bottom], 4)
+        .padding([.trailing, .bottom], dp(4))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
     }
 }
@@ -811,7 +811,7 @@ enum PinActions {
                 let across = CGFloat(filledCols), down = CGFloat(filledRows)
                 UIColor.black.setFill()
                 UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: across * cell + (across - 1) * gap,
-                                                 height: down * cell + (down - 1) * gap), cornerRadius: 2).fill()
+                                                 height: down * cell + (down - 1) * gap), cornerRadius: dp(2)).fill()
             }
         }
         return image.withRenderingMode(.alwaysTemplate)

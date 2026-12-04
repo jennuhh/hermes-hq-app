@@ -177,7 +177,7 @@ final class DetailPlaceholderViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(listLaidOut), name: MacSidebar.neighbourMayChange, object: nil)
         #endif
 
-        symbol.image = UIImage(systemName: "sidebar.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 44, weight: .regular))
+        symbol.image = UIImage(systemName: "sidebar.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(44), weight: .regular))
         symbol.tintColor = HQPalette.label3
         symbol.contentMode = .scaleAspectFit
 
@@ -199,8 +199,8 @@ final class DetailPlaceholderViewController: UIViewController {
         [symbol, heading, detail].forEach(stack.addArrangedSubview)
         stack.axis = .vertical
         stack.alignment = .center
-        stack.spacing = 6
-        stack.setCustomSpacing(14, after: symbol)
+        stack.spacing = dp(6)
+        stack.setCustomSpacing(dp(14), after: symbol)
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.isAccessibilityElement = true
         stack.accessibilityLabel = listIsEmpty ? "Nothing Selected" : "Nothing Selected. Choose an item from the list."
@@ -223,8 +223,8 @@ final class DetailPlaceholderViewController: UIViewController {
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
             centre,
-            stack.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 24),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -24),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: dp(24)),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -dp(24)),
         ])
         if DeviceWord.isMac {
             // [Mac AAA 2026-11-17] At 150 % in a laptop window "Nothing Open" stood one syllable a line ("Noth / ing /
@@ -233,7 +233,7 @@ final class DetailPlaceholderViewController: UIViewController {
             // room it has, up to the empty states' one measure (`MacInset.emptyMeasure`), and the words wrap in it,
             // centred, at whole words.
             stack.alignment = .fill
-            let wide = stack.widthAnchor.constraint(equalTo: view.safeAreaLayoutGuide.widthAnchor, constant: -48)
+            let wide = stack.widthAnchor.constraint(equalTo: view.safeAreaLayoutGuide.widthAnchor, constant: -dp(48))
             wide.priority = .defaultHigh
             measure.isActive = true
             wide.isActive = true

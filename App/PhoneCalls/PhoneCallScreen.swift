@@ -63,7 +63,7 @@ struct PhoneCallScreen: View {
     var body: some View {
         Group {
             if let call = controller.call(id) {
-                VStack(spacing: 8) {
+                VStack(spacing: dp(8)) {
                     let activeTitle = call.name ?? phoneShown(call.to)
                     let activeSubtitle = call.name == nil ? nil : phoneShown(call.to)
                     PhoneScreenHeader(title: call.active ? activeTitle : "Call summary",
@@ -86,7 +86,7 @@ struct PhoneCallScreen: View {
                             }
                         } label: {
                             Image(systemName: "ellipsis").font(Font(HQFont.scaled(17, weight: .semibold, like: .headline, cap: 17)))
-                                .frame(width: 44, height: 44)
+                                .frame(width: dp(44), height: dp(44))
                                 .background(Color.phoneCardFill, in: .circle)
                         }
                         .accessibilityLabel("Call options")
@@ -113,7 +113,7 @@ struct PhoneCallScreen: View {
                 .onAppear { controller.sheetAppeared(call.sessionID) }
                 .onDisappear { controller.sheetDisappeared(call.sessionID) }
             } else {
-                VStack(spacing: 16) {
+                VStack(spacing: dp(16)) {
                     PhoneScreenHeader(title: "Call summary", close: close)
                     Text("This call is no longer in your history.").foregroundStyle(Color.hqLabel2)
                     Spacer()
@@ -124,12 +124,12 @@ struct PhoneCallScreen: View {
     }
 
     private func ringing(_ call: PhoneCallRecord) -> some View {
-        VStack(spacing: 10) {
+        VStack(spacing: dp(10)) {
             GeometryReader { viewport in
                 ScrollView {
-                    VStack(spacing: 8) {
+                    VStack(spacing: dp(8)) {
                         goal(call)
-                        VStack(spacing: 14) {
+                        VStack(spacing: dp(14)) {
                             PhoneRingingMark()
                             Text(call.statusText).font(Font.hq(.title).weight(.bold))
                                 .accessibilityIdentifier("phone.call.status")
@@ -146,36 +146,36 @@ struct PhoneCallScreen: View {
                                 .multilineTextAlignment(.center)
                             }
                         }
-                        .padding(.vertical, 20)
+                        .padding(.vertical, dp(20))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                     .frame(minHeight: viewport.size.height)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, dp(16))
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
             issue(call)
             Button("Cancel call", role: .destructive) { run(.hangUp) }
-                .buttonStyle(PhoneActionStyle(fill: .hqRed, ink: Color(uiColor: PhoneCardColors.onRed), radius: 16, minHeight: 50))
+                .buttonStyle(PhoneActionStyle(fill: .hqRed, ink: Color(uiColor: PhoneCardColors.onRed), radius: 16, minHeight: dp(50)))
                 .disabled(call.state == .ending)
-                .padding(.bottom, 6)
-                .padding(.horizontal, 16)
+                .padding(.bottom, dp(6))
+                .padding(.horizontal, dp(16))
         }
     }
 
     private func live(_ call: PhoneCallRecord) -> some View {
         GeometryReader { viewport in
-            VStack(spacing: 8) {
+            VStack(spacing: dp(8)) {
                 if typeSize.isAccessibilitySize {
                     ScrollViewReader { scroll in
                         ScrollView {
-                            VStack(spacing: 8) {
+                            VStack(spacing: dp(8)) {
                                 status(call)
                                 if call.question == nil && editing == nil { goal(call) }
                                 PhoneConversation(lines: call.shownLines, catchingUp: call.question == nil,
                                                   botName: call.botName, calleeName: call.name,
                                                   callingOwner: call.callingOwner == true)
-                                    .frame(height: 300)
+                                    .frame(height: dp(300))
                                     .opacity(call.question == nil ? 1 : 0.55)
                                 if let question = call.question {
                                     questionCard(question, call: call).id(Field.answer)
@@ -199,12 +199,12 @@ struct PhoneCallScreen: View {
                                       botName: call.botName, calleeName: call.name,
                                       callingOwner: call.callingOwner == true)
                         .opacity(call.question == nil ? 1 : 0.55)
-                        .frame(minHeight: 40)
+                        .frame(minHeight: dp(40))
                     if let question = call.question {
                         ScrollView {
                             questionCard(question, call: call)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 5)
+                                .padding(.horizontal, dp(12))
+                                .padding(.vertical, dp(5))
                                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { questionHeight = $0 }
                         }
                         .scrollBounceBehavior(.basedOnSize)
@@ -233,9 +233,9 @@ struct PhoneCallScreen: View {
 
     private func status(_ call: PhoneCallRecord) -> some View {
         let waiting = call.question != nil && call.state != .ending
-        return HStack(spacing: 12) {
-            PhoneMarkView(mark: waiting ? .warning : .phone, size: 38)
-            VStack(alignment: .leading, spacing: 3) {
+        return HStack(spacing: dp(12)) {
+            PhoneMarkView(mark: waiting ? .warning : .phone, size: dp(38))
+            VStack(alignment: .leading, spacing: dp(3)) {
                 Text(waiting ? "Waiting on you" : call.statusText)
                     .font(Font.hq(.headline)).accessibilityIdentifier("phone.call.status")
                 Text(waiting ? "They are holding" : call.recorded ? "Recorded" : "Not recorded")
@@ -257,9 +257,9 @@ struct PhoneCallScreen: View {
                 }
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 12)
+        .padding(.horizontal, dp(14)).padding(.vertical, dp(12))
         .phoneCard(radius: 18)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, dp(16))
     }
 
     private func goal(_ call: PhoneCallRecord) -> some View {
@@ -267,22 +267,22 @@ struct PhoneCallScreen: View {
             .font(Font.hq(.footnote))
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 12).padding(.vertical, 8)
+            .padding(.horizontal, dp(12)).padding(.vertical, dp(8))
             .background(Color.hqFill3, in: .rect(cornerRadius: HQShape.radius(12, .card)))
             .accessibilityIdentifier("phone.call.goal")
-            .padding(.horizontal, call.state == .calling ? 0 : 16)
+            .padding(.horizontal, call.state == .calling ? 0 : dp(16))
     }
 
     private func questionCard(_ question: PhoneTranscript.Question, call: PhoneCallRecord) -> some View {
         let sending = call.sendingAnswer != nil
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize.isAccessibilitySize ? 1 : 2)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: dp(8)), count: typeSize.isAccessibilitySize ? 1 : 2)
         let asker = call.botName.flatMap { $0.isEmpty ? nil : $0 } ?? "The assistant"
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: dp(8)) {
             Text("\(asker.uppercased()) ASKS YOU").font(Font.hq(.caption).weight(.bold)).foregroundStyle(Color.hqOrange)
             Text(question.text).font(Font.hq(.title3).weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("phone.question")
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: dp(8)) {
                 ForEach(question.choices, id: \.self) { choice in
                     if choice == question.choices.first {
                         choiceButton(choice, question: question).accessibilityFocused($firstChoice)
@@ -292,35 +292,35 @@ struct PhoneCallScreen: View {
                 }
             }
             .disabled(sending)
-            HStack(spacing: 8) {
+            HStack(spacing: dp(8)) {
                 TextField("Type a different answer", text: $answer,
                           prompt: Text("Type a different answer…").foregroundStyle(Color.hqLabel2))
                     .font(Font.hq(.subheadline))
                     .focused($editing, equals: .answer)
                     .submitLabel(.send)
                     .onSubmit { run(.answer(question, answer)) }
-                    .frame(minHeight: 44).contentShape(.rect)
+                    .frame(minHeight: dp(44)).contentShape(.rect)
                     .accessibilityIdentifier("phone.answer")
                 if !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Button("Send answer", systemImage: "arrow.up.circle.fill") { run(.answer(question, answer)) }
-                        .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                        .labelStyle(.iconOnly).frame(minWidth: dp(44), minHeight: dp(44))
                 }
             }
-            .padding(.horizontal, 12).frame(minHeight: 44)
-            .background(Color.hqGroupedPage, in: .rect(cornerRadius: 12))
+            .padding(.horizontal, dp(12)).frame(minHeight: dp(44))
+            .background(Color.hqGroupedPage, in: .rect(cornerRadius: dp(12)))
             .disabled(sending)
             .overlay {
                 if sending {
-                    HStack(spacing: 8) { ProgressView(); Text("Sending…") }
+                    HStack(spacing: dp(8)) { ProgressView(); Text("Sending…") }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color.hqGroupedPage, in: .rect(cornerRadius: 12))
+                        .background(Color.hqGroupedPage, in: .rect(cornerRadius: dp(12)))
                 }
             }
         }
-        .padding(14).phoneCard(radius: 22)
-        .overlay { RoundedRectangle(cornerRadius: HQShape.radius(22, .card)).strokeBorder(Color(uiColor: PhoneCardColors.attention), lineWidth: 2).allowsHitTesting(false) }
+        .padding(dp(14)).phoneCard(radius: 22)
+        .overlay { RoundedRectangle(cornerRadius: HQShape.radius(22, .card)).strokeBorder(Color(uiColor: PhoneCardColors.attention), lineWidth: dp(2)).allowsHitTesting(false) }
         .shadow(color: Color(uiColor: PhoneCardColors.attention).opacity(0.22), radius: 12, y: 5)
-        .padding(.horizontal, typeSize.isAccessibilitySize ? 12 : 0)
+        .padding(.horizontal, typeSize.isAccessibilitySize ? dp(12) : 0)
     }
 
     private func choiceButton(_ choice: String, question: PhoneTranscript.Question) -> some View {
@@ -334,23 +334,23 @@ struct PhoneCallScreen: View {
             if hangUpGuard.armed {
                 hangUpQuestion(call)
             } else {
-                HStack(spacing: 10) {
-                    HStack(spacing: 6) {
+                HStack(spacing: dp(10)) {
+                    HStack(spacing: dp(6)) {
                         TextField("Tell the assistant", text: $message,
                                   prompt: Text("Tell \(targetName)…").foregroundStyle(Color.hqLabel2))
                             .font(Font.hq(.subheadline))
                             .focused($editing, equals: .message)
                             .submitLabel(.send)
                             .onSubmit { run(.tell(message)) }
-                            .frame(minHeight: 44).contentShape(.rect)
+                            .frame(minHeight: dp(44)).contentShape(.rect)
                             .accessibilityIdentifier("phone.tell")
                         if !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             Button("Send", systemImage: "arrow.up.circle.fill") { run(.tell(message)) }
-                                .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                                .labelStyle(.iconOnly).frame(minWidth: dp(44), minHeight: dp(44))
                                 .accessibilityIdentifier("phone.tell.send")
                         }
                     }
-                    .padding(.horizontal, 15).frame(minHeight: 44)
+                    .padding(.horizontal, dp(15)).frame(minHeight: dp(44))
                     .background(Color.phoneCardFill, in: .capsule)
                     .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
                     .disabled(call.state == .ending || call.sendingMessage)
@@ -358,7 +358,7 @@ struct PhoneCallScreen: View {
                         .labelStyle(.iconOnly)
                         .font(Font(HQFont.scaled(22, weight: .semibold, like: .title3, cap: 22)))
                         .foregroundStyle(Color(uiColor: PhoneCardColors.onRed))
-                        .frame(width: 54, height: 54)
+                        .frame(width: dp(54), height: dp(54))
                         .background(Color.hqRed, in: .circle)
                         .shadow(color: Color.hqRed.opacity(0.35), radius: 8, y: 4)
                         .buttonStyle(.plain)
@@ -368,8 +368,8 @@ struct PhoneCallScreen: View {
             }
         }
         .animation(HQMotion.swiftUI(.easeInOut(duration: HQMotion.quick)), value: hangUpGuard.armed)
-        .padding(.horizontal, 12)
-        .padding(.bottom, 6)
+        .padding(.horizontal, dp(12))
+        .padding(.bottom, dp(6))
         .onDisappear { disarmHangUp() }
     }
 
@@ -377,7 +377,7 @@ struct PhoneCallScreen: View {
     /// that spot never ends the call. At the largest text sizes the words sit above the answers.
     private func hangUpQuestion(_ call: PhoneCallRecord) -> some View {
         let big = typeSize.isAccessibilitySize
-        let layout = big ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+        let layout = big ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(8))) : AnyLayout(HStackLayout(spacing: dp(10)))
         let end = Button("End call", role: .destructive) {
             guard hangUpGuard.confirm() else { return }
             hangUpDisarmTask?.cancel()
@@ -387,7 +387,7 @@ struct PhoneCallScreen: View {
         .font(Font.hq(.subheadline).weight(.semibold))
         .lineLimit(1).minimumScaleFactor(0.7)
         .foregroundStyle(Color(uiColor: PhoneCardColors.onRed))
-        .padding(.horizontal, 16).frame(maxWidth: big ? .infinity : nil, minHeight: 44)
+        .padding(.horizontal, dp(16)).frame(maxWidth: big ? .infinity : nil, minHeight: dp(44))
         .background(Color.hqRed, in: .capsule)
         .contentShape(.capsule)
         .buttonStyle(.plain)
@@ -401,7 +401,7 @@ struct PhoneCallScreen: View {
         .font(Font.hq(.subheadline).weight(.medium))
         .lineLimit(1).minimumScaleFactor(0.7)
         .foregroundStyle(Color.hqLabel)
-        .padding(.horizontal, 14).frame(maxWidth: big ? .infinity : nil, minHeight: 44)
+        .padding(.horizontal, dp(14)).frame(maxWidth: big ? .infinity : nil, minHeight: dp(44))
         .background(Color.hqFill3, in: .capsule)
         .contentShape(.capsule)
         .buttonStyle(.plain)
@@ -414,12 +414,12 @@ struct PhoneCallScreen: View {
                 .accessibilityIdentifier("phone.hangup.prompt")
             if !big { Spacer(minLength: 4) }
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) { end; keep }
-                VStack(spacing: 8) { end; keep }
+                HStack(spacing: dp(10)) { end; keep }
+                VStack(spacing: dp(8)) { end; keep }
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, big ? 12 : 6)
-        .background(Color.phoneCardFill, in: .rect(cornerRadius: big ? 22 : 29))
+        .padding(.horizontal, dp(14)).padding(.vertical, big ? dp(12) : dp(6))
+        .background(Color.phoneCardFill, in: .rect(cornerRadius: big ? dp(22) : dp(29)))
         .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
         .transition(.opacity)
     }
@@ -456,11 +456,11 @@ struct PhoneCallScreen: View {
                     else { Task { await controller.refresh(id) } }
                 }
                 .font(Font.hq(.footnote).weight(.semibold))
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(minWidth: dp(44), minHeight: dp(44))
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, dp(12))
             .phoneCard(radius: 14)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, dp(16))
         }
     }
 
@@ -507,10 +507,10 @@ private struct PhoneRingingMark: View {
 
     var body: some View {
         ZStack {
-            Circle().fill(Color.hqGreen.opacity(0.12)).frame(width: 150, height: 150)
-            Circle().fill(Color.hqGreen.opacity(0.19)).frame(width: 132, height: 132)
+            Circle().fill(Color.hqGreen.opacity(0.12)).frame(width: dp(150), height: dp(150))
+            Circle().fill(Color.hqGreen.opacity(0.19)).frame(width: dp(132), height: dp(132))
                 .scaleEffect(pulse && !reduceMotion ? 1.1 : 0.95)
-            PhoneMarkView(mark: .phone, size: 74)
+            PhoneMarkView(mark: .phone, size: dp(74))
         }
         .accessibilityHidden(true)
         .task(id: reduceMotion) {
@@ -534,24 +534,24 @@ struct PhoneConversation: View {
     var body: some View {
         GeometryReader { viewport in
             ScrollView {
-                LazyVStack(spacing: 8) {
+                LazyVStack(spacing: dp(8)) {
                     ForEach(lines) { line in
-                        bubble(line, width: viewport.size.width - 32)
+                        bubble(line, width: viewport.size.width - dp(32))
                     }
                     if catchingUp {
-                        HStack(spacing: 6) {
+                        HStack(spacing: dp(6)) {
                             ProgressView().controlSize(.mini).accessibilityHidden(true)
                             Text(lines.isEmpty ? "Connected, waiting for the first words…" : "catching up, a few seconds behind")
                                 .accessibilityIdentifier("phone.lag-note")
                         }
                         .font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                        .padding(.top, lines.isEmpty ? 28 : 0)
+                        .padding(.top, lines.isEmpty ? dp(28) : 0)
                     } else if readOnly && lines.isEmpty {
                         Text("Nothing was said.").foregroundStyle(Color.hqLabel2)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 4)
+                .padding(.horizontal, dp(16))
+                .padding(.vertical, dp(4))
             }
             .defaultScrollAnchor(readOnly ? .top : .bottom, for: .initialOffset)
             .defaultScrollAnchor(readOnly ? .top : .bottom, for: .alignment)
@@ -579,9 +579,9 @@ struct PhoneConversation: View {
                         following = true
                         withAnimation(HQMotion.swiftUI(.easeInOut(duration: HQMotion.move))) { position.scrollTo(edge: .bottom) }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .hqBorderedButtonStyle(prominent: true)
                     .controlSize(.large)
-                    .padding(4)
+                    .padding(dp(4))
                 }
             }
         }
@@ -592,16 +592,16 @@ struct PhoneConversation: View {
         let assistant = line.speaker == .assistant
         let speaker = PhoneCallPresentation.speaker(line, botName: botName, calleeName: calleeName, callingOwner: callingOwner)
         let alignment: HorizontalAlignment = owner ? .center : assistant ? .trailing : .leading
-        return VStack(alignment: alignment, spacing: 3) {
+        return VStack(alignment: alignment, spacing: dp(3)) {
             if !owner {
-                Text(speaker).font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel2).padding(.horizontal, 6)
+                Text(speaker).font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel2).padding(.horizontal, dp(6))
             }
             Text(owner ? "\(speaker): \(line.text)" : line.text)
                 .font(Font.hq(owner ? .footnote : .subheadline))
                 .foregroundStyle(assistant ? Color(uiColor: PhoneCardColors.onAccent) : Color.hqLabel)
-                .padding(.horizontal, 13).padding(.vertical, 9)
+                .padding(.horizontal, dp(13)).padding(.vertical, dp(9))
                 .background(owner ? Color.hqFill3 : assistant ? Color.hqTint : Color.phoneCardFill,
-                            in: .rect(cornerRadius: HQShape.radius(owner ? 12 : 18, .card)))
+                            in: .rect(cornerRadius: HQShape.radius(owner ? dp(12) : dp(18), .card)))
         }
         .frame(maxWidth: max(0, width) * (typeSize.isAccessibilitySize ? 0.98 : 0.78),
                alignment: Alignment(horizontal: alignment, vertical: .center))
@@ -619,7 +619,7 @@ private struct PhoneCallSummary: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 10) {
+            VStack(spacing: dp(10)) {
                 hero
                 if !call.purpose.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     card("GOAL") {
@@ -630,11 +630,11 @@ private struct PhoneCallSummary: View {
                 if call.settled {
                     let finished = call.outcome == .finished
                     card(finished ? "WHAT HAPPENED" : "WHY") {
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: dp(6)) {
                             Text(finished ? PhoneCallPresentation.whatHappened(call) : PhoneCallPresentation.reason(call))
                                 .accessibilityIdentifier(finished ? "phone.call.summary" : "phone.call.voicemail-note")
                             if finished && call.summary == nil && call.summaryFinished == false {
-                                HStack(spacing: 6) {
+                                HStack(spacing: dp(6)) {
                                     ProgressView().controlSize(.mini).accessibilityHidden(true)
                                     Text("Generating summary…")
                                 }
@@ -647,7 +647,7 @@ private struct PhoneCallSummary: View {
                     let preview = Array(call.shownLines.suffix(4))
                     Button { action(.transcript) } label: {
                         card(call.shownLines.count > preview.count ? "RECENT CONVERSATION" : "CONVERSATION") {
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: dp(6)) {
                                 ForEach(preview) { line in
                                     let who = PhoneCallPresentation.speaker(line, botName: call.botName, calleeName: call.name,
                                                                             callingOwner: call.callingOwner == true)
@@ -659,7 +659,7 @@ private struct PhoneCallSummary: View {
                                     Text("View all \(call.shownLines.count) messages")
                                         .font(Font.hq(.footnote).weight(.semibold))
                                         .foregroundStyle(Color.hqTintText)
-                                        .padding(.top, 2)
+                                        .padding(.top, dp(2))
                                 }
                             }
                         }
@@ -669,14 +669,14 @@ private struct PhoneCallSummary: View {
                 }
                 if !call.asked.isEmpty {
                     card("YOU WERE ASKED") {
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: dp(6)) {
                             ForEach(Array(call.asked.enumerated()), id: \.offset) { _, pair in
                                 Text(pair.question) + Text(" → " + (pair.answer ?? "Unanswered")).foregroundStyle(Color.hqLabel2)
                             }
                         }
                     }
                 }
-                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: dp(8))) : AnyLayout(HStackLayout(spacing: dp(8)))
                 layout {
                     ForEach(PhoneCallPresentation.actions(call), id: \.self) { item in
                         if item == .share {
@@ -691,10 +691,10 @@ private struct PhoneCallSummary: View {
                     }
                 }
                 card(nil) {
-                    VStack(spacing: 8) {
+                    VStack(spacing: dp(8)) {
                         ForEach(PhoneCallPresentation.facts(call, sendsResults: sendsResults)) { fact in
                             let layout = typeSize.isAccessibilitySize
-                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(3))) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
                             layout {
                                 Text(fact.id).frame(maxWidth: .infinity, alignment: .leading)
                                 Text(fact.value).foregroundStyle(Color.hqLabel2)
@@ -709,17 +709,17 @@ private struct PhoneCallSummary: View {
                         .accessibilityIdentifier("phone.call.end-note")
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
-            .padding(.bottom, 16)
+            .padding(.horizontal, dp(16))
+            .padding(.top, dp(4))
+            .padding(.bottom, dp(16))
         }
         .accessibilityIdentifier("phone.summary")
     }
 
     private var hero: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: dp(8)) {
             ZStack {
-                PhoneMarkView(mark: .outcome(call.outcome), size: 54).opacity(call.settled ? 1 : 0)
+                PhoneMarkView(mark: .outcome(call.outcome), size: dp(54)).opacity(call.settled ? 1 : 0)
                 if !call.settled { ProgressView().accessibilityLabel("Checking how the call ended") }
             }
             Text(PhoneCallPresentation.title(call.outcome, duration: call.duration))
@@ -728,18 +728,18 @@ private struct PhoneCallSummary: View {
                 .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
         }
         .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-        .padding(18).frame(maxWidth: .infinity, minHeight: 145)
+        .padding(dp(18)).frame(maxWidth: .infinity, minHeight: dp(145))
         .phoneCard(radius: 22)
     }
 
     private func card<Content: View>(_ title: String?, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: dp(6)) {
             if let title {
                 Text(title).font(Font.hq(.caption).weight(.bold)).foregroundStyle(Color.hqLabel2)
                     .accessibilityAddTraits(.isHeader)
             }
             content().font(Font.hq(.subheadline)).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(14).frame(maxWidth: .infinity, alignment: .leading).phoneCard(radius: 18)
+        .padding(dp(14)).frame(maxWidth: .infinity, alignment: .leading).phoneCard(radius: 18)
     }
 }

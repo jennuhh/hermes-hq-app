@@ -23,8 +23,8 @@ final class QuestionDictationView: UIView {
     var onResize: (() -> Void)?
     private(set) var heardShown = false
     /// Inside the field: where typed words start, and above the words.
-    static let inset = UIEdgeInsets(top: 8, left: 8, bottom: 0, right: 8)
-    static let gap: CGFloat = 2
+    static let inset = UIEdgeInsets(top: dp(8), left: dp(8), bottom: 0, right: dp(8))
+    static let gap: CGFloat = MacIdiom.half(2)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -62,7 +62,7 @@ final class QuestionDictationView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        row.frame = CGRect(x: 0, y: bounds.height - 44, width: bounds.width, height: 44)
+        row.frame = CGRect(x: 0, y: bounds.height - 44, width: bounds.width, height: dp(44))
         if heardShown {
             heardView.frame = CGRect(x: Self.inset.left, y: Self.inset.top, width: wordsWidth, height: heardView.height(for: wordsWidth))
         }

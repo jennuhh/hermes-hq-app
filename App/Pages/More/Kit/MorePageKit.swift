@@ -126,7 +126,7 @@ struct MoreErrorState: View {
             Text(reason).hqMacFont(MacType.emptyBodyFont)   // [mac] Stress test 2026-10-28 #52
                 // [macpass r4 tools] The reason ran edge to edge of a wide page (12 pt from the sidebar at 900 wide):
                 // a readable measure, as the title above it.
-                .frame(maxWidth: 440)
+                .frame(maxWidth: dp(440))
         } actions: {
             Button("Try Again", action: retry)
                 .hqEmptyActionButtonStyle()   // [mac] Stress test 2026-10-28 #55 (round 6): the plain push button on the Mac
@@ -215,7 +215,7 @@ struct UnavailableTitle: View {
 
     var body: some View {
         if stacked {
-            VStack(spacing: 12) {
+            VStack(spacing: dp(12)) {
                 Image(systemName: systemImage)
                     .hqMacFont(MacType.emptySymbolFont)
                     .foregroundStyle(Color.hqLabel2)
@@ -262,7 +262,7 @@ struct MoreBotPicker: View {
     /// card. On the Mac every kind is the form's one row height (`MacForm.rowHeight`) with the list's own row insets;
     /// the card has the list's card corners.
     static var macHeight: CGFloat { MacForm.rowHeight }
-    static let macCardRadius: CGFloat = 20
+    static let macCardRadius: CGFloat = MacIdiom.pt(20)
 
     var body: some View {
         if DeviceWord.isMac {
@@ -279,7 +279,7 @@ struct MoreBotPicker: View {
         // bordered pop-up in the form's control column, mid-row; Files' label took the table cell's smaller font. Now
         // every kind is the label in body text and the bordered pop-up (`MacPopUp`) at the trailing edge, the same
         // inset from the row's edge.
-        let line = HStack(spacing: 12) {
+        let line = HStack(spacing: dp(12)) {
             label
             Spacer(minLength: 8)
             MacPopUp(label: title, selection: $selection, options: bots.map(\.id)) { id in
@@ -309,26 +309,26 @@ struct MoreBotPicker: View {
     }
 
     /// [mac] Stress test 2026-10-28 round 8: the card's and the table row's sides, a List row's own inset.
-    static let macSide: CGFloat = 20
+    static let macSide: CGFloat = MacIdiom.pt(20)
 
     @ViewBuilder private var phoneBody: some View {
         if row {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 label
                 Spacer(minLength: 8)
                 picker.labelsHidden()
             }
             .accessibilityElement(children: .contain)
         } else if card {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 label
                 Spacer(minLength: 8)
                 picker.labelsHidden()
             }
-            .padding(.leading, 16)
-            .padding(.trailing, 6)
-            .padding(.vertical, 6)
-            .frame(minHeight: 52)
+            .padding(.leading, dp(16))
+            .padding(.trailing, dp(6))
+            .padding(.vertical, dp(6))
+            .frame(minHeight: dp(52))
             // A List row's own card (hqGroupedCard is the page's grey in light, so the card vanished: UX study #94);
             // in the Desktop Look the flat outlined box its lists draw.
             .background(Theme.isDesktop ? Color.hqPage : Color(uiColor: HQPalette.card),
@@ -359,9 +359,9 @@ struct MoreBotPicker: View {
     }
 
     private var label: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: dp(12)) {
             if let bot = bots.first(where: { $0.id == selection }) {
-                HeadImage(raw: bot.head, profile: bot.id, size: 28)
+                HeadImage(raw: bot.head, profile: bot.id, size: dp(28))
             }
             Text(title).foregroundStyle(Color.hqLabel)
         }
@@ -390,10 +390,10 @@ struct MoreStatusLine: View {
     var color: Color
     /// UX study #12: Bot Info's dot (a Caption 2 circle.fill, growing with the text but never past 14 pt; the Desktop
     /// Look's fixed Caption 2), so the dots match across pages.
-    @ScaledMetric(relativeTo: .caption2) private var dotPoint: CGFloat = 11
+    @ScaledMetric(relativeTo: .caption2) private var dotPoint: CGFloat = dp(11)
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
             Image(systemName: "circle.fill")
                 .font(Theme.isDesktop ? Font.hq(.caption2) : Font.system(size: min(dotPoint, 14)))
                 .foregroundStyle(color)

@@ -46,7 +46,7 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
     /// The tabs, over the screens, once there are two.
     private let strip = TerminalTabStrip()
     private var stripHeight: NSLayoutConstraint?
-    private let notice = UIContentUnavailableView(configuration: .empty())
+    private let notice = HQStackedEmptyStateView(configuration: .empty())
     private let banner = UILabel()
     private var bannerBacking: UIVisualEffectView?
     private var started = false
@@ -59,7 +59,7 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
     /// The keyboard was asked for (the ⌨ button) and hasn't been put away since.
     private var keyboardOpen = false
     /// ⌨ at the screen's bottom corner while the keyboard is away.
-    private let keyboardButton = UIButton(type: .system)
+    private let keyboardButton = UIButton(type: .system).hqPad()
     /// Where the screens stop: the keyboard's top, else the safe area's bottom.
     private let textBottom = UILayoutGuide()
     private var keyboardOverlap: NSLayoutConstraint?
@@ -69,7 +69,7 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
     private var switching = false
     /// Audit 09-2: over everything on the panel while the app isn't in front (the app switcher's picture), as the
     /// Screen's picture hides, and once the app has been away with the lock on, until Face ID again.
-    private let cover = UIContentUnavailableView(configuration: .empty())
+    private let cover = HQStackedEmptyStateView(configuration: .empty())
     /// The app isn't in front (Control Centre, the app switcher, Face ID's own sheet).
     private var covered = false
     /// The app went away with the lock on: the shells stay hidden, and take no keys, until Face ID again.
@@ -229,12 +229,12 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
             strip.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             strip.topAnchor.constraint(equalTo: panel.topAnchor),
             stripHeight,
-            pill.topAnchor.constraint(equalTo: strip.bottomAnchor, constant: 10),
+            pill.topAnchor.constraint(equalTo: strip.bottomAnchor, constant: dp(10)),
             pill.centerXAnchor.constraint(equalTo: panel.centerXAnchor),
-            banner.leadingAnchor.constraint(equalTo: pill.contentView.leadingAnchor, constant: 14),
-            banner.trailingAnchor.constraint(equalTo: pill.contentView.trailingAnchor, constant: -14),
-            banner.topAnchor.constraint(equalTo: pill.contentView.topAnchor, constant: 7),
-            banner.bottomAnchor.constraint(equalTo: pill.contentView.bottomAnchor, constant: -7),
+            banner.leadingAnchor.constraint(equalTo: pill.contentView.leadingAnchor, constant: dp(14)),
+            banner.trailingAnchor.constraint(equalTo: pill.contentView.trailingAnchor, constant: -dp(14)),
+            banner.topAnchor.constraint(equalTo: pill.contentView.topAnchor, constant: dp(7)),
+            banner.bottomAnchor.constraint(equalTo: pill.contentView.bottomAnchor, constant: -dp(7)),
         ])
 
         installMenu()
@@ -316,7 +316,7 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
         panel.insertSubview(screen, at: 0)
         // [macpass-tools] Mac full pass 2026-11-14: the phone's 6 / 4 pt put the text 5 px from the pane's edge and the
         // prompt 3 px over the window's foot. On the Mac the text has Terminal's margin all round.
-        let side: CGFloat = DeviceWord.isMac ? 12 : 6, end: CGFloat = DeviceWord.isMac ? 10 : 4
+        let side: CGFloat = DeviceWord.isMac ? dp(12) : 6, end: CGFloat = DeviceWord.isMac ? dp(10) : 4
         NSLayoutConstraint.activate([
             screen.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: side),
             screen.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -side),
@@ -881,9 +881,9 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
             config = .glass()
             config.cornerStyle = .capsule
         }
-        config.image = UIImage(systemName: "keyboard", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium))
+        config.image = UIImage(systemName: "keyboard", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(17), weight: .medium))
         config.baseForegroundColor = .white
-        config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12)
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(12), leading: dp(12), bottom: dp(12), trailing: dp(12))
         keyboardButton.configuration = config
         keyboardButton.translatesAutoresizingMaskIntoConstraints = false
         keyboardButton.accessibilityLabel = "Show Keyboard"
@@ -892,10 +892,10 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
         keyboardButton.addAction(UIAction { [weak self] _ in self?.showKeyboard() }, for: .primaryActionTriggered)
         panel.addSubview(keyboardButton)
         NSLayoutConstraint.activate([
-            keyboardButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
-            keyboardButton.bottomAnchor.constraint(equalTo: textBottom.topAnchor, constant: -12),
-            keyboardButton.widthAnchor.constraint(equalToConstant: 48),
-            keyboardButton.heightAnchor.constraint(equalToConstant: 48),
+            keyboardButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -dp(12)),
+            keyboardButton.bottomAnchor.constraint(equalTo: textBottom.topAnchor, constant: -dp(12)),
+            keyboardButton.widthAnchor.constraint(equalToConstant: dp(48)),
+            keyboardButton.heightAnchor.constraint(equalToConstant: dp(48)),
         ])
     }
 
@@ -1024,7 +1024,7 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
             #if targetEnvironment(macCatalyst)
             // [mac] Audit 2026-11-02 #6: a card's words across the whole right pane ran one line 1000 pt wide; they wrap
             // at about a dialog's width, as the consent card's paragraph has to be read.
-            let side = max(20, (panel.bounds.width - 520) / 2)
+            let side = max(20, (panel.bounds.width - dp(520)) / 2)
             config.directionalLayoutMargins.leading = side
             config.directionalLayoutMargins.trailing = side
             noticeWidth = panel.bounds.width
@@ -1664,7 +1664,7 @@ final class TerminalTextController: UIViewController {
         textView.text = text
         textView.font = TerminalSettings.font()
         textView.backgroundColor = .clear
-        textView.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 24, right: 12)
+        textView.textContainerInset = UIEdgeInsets(top: dp(12), left: dp(12), bottom: dp(24), right: dp(12))
         textView.accessibilityIdentifier = "terminal.text"
         view.addSubview(textView)
         NSLayoutConstraint.activate([

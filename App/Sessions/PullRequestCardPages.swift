@@ -37,10 +37,10 @@ struct PullRequestRunsPage: View {
     }
 
     @ViewBuilder private func runRow(_ run: SessionPRChecks.Run) -> some View {
-        let content = HStack(alignment: run.summary == nil ? .center : .firstTextBaseline, spacing: 10) {
+        let content = HStack(alignment: run.summary == nil ? .center : .firstTextBaseline, spacing: dp(10)) {
             PullRequestCheckMark(state: run.state)
                 .frame(width: HQFont.scaled(14))
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: dp(2)) {
                 Text(run.name)
                     .font(Font.hq(.body))
                     .foregroundStyle(Color.hqLabel)
@@ -143,15 +143,15 @@ private struct InteractivePullRequestDiffView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: dp(8)) {
                 Text(verbatim: path)
                     .font(Font.hq(.footnote).monospaced())
                     .foregroundStyle(Color.hqLabel2)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, DeviceWord.isMac ? 16 : 20)
+                    .padding(.horizontal, DeviceWord.isMac ? dp(16) : 20)
 
                 if let botName, onComment != nil {
-                    HStack(spacing: 6) {
+                    HStack(spacing: dp(6)) {
                         Image(systemName: "hand.tap")
                             .font(Font.hq(.caption))
                             .foregroundStyle(Color.hqTintText)
@@ -160,7 +160,7 @@ private struct InteractivePullRequestDiffView: View {
                             .font(Font.hq(.caption))
                             .foregroundStyle(Color.hqLabel2)
                     }
-                    .padding(.horizontal, DeviceWord.isMac ? 16 : 20)
+                    .padding(.horizontal, DeviceWord.isMac ? dp(16) : 20)
                 }
 
                 VStack(spacing: 0) {
@@ -171,12 +171,12 @@ private struct InteractivePullRequestDiffView: View {
                 .background(Color.hqGroupedCard)
                 .clipShape(RoundedRectangle(cornerRadius: HQShape.radius(12, .control), style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: HQShape.radius(12, .control), style: .continuous).strokeBorder(Color.hqStroke.opacity(0.6), lineWidth: 0.5))
-                .padding(.horizontal, DeviceWord.isMac ? 16 : 14)
+                .padding(.horizontal, DeviceWord.isMac ? dp(16) : 14)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("step.diff")
             }
-            .padding(.top, 12)
-            .padding(.bottom, 28)
+            .padding(.top, dp(12))
+            .padding(.bottom, dp(28))
         }
         .accessibilityIdentifier("prcard.diffPage")
     }
@@ -198,11 +198,11 @@ private struct InteractivePullRequestDiffView: View {
         }
 
         VStack(alignment: .leading, spacing: 0) {
-            let content = HStack(alignment: .top, spacing: 8) {
+            let content = HStack(alignment: .top, spacing: dp(8)) {
                 Text(verbatim: line.number.map(String.init) ?? "···")
                     .font(Font.hqSystem(.caption2, design: .monospaced))
                     .foregroundStyle(Color.hqLabel3)
-                    .frame(minWidth: 28, alignment: .trailing)
+                    .frame(minWidth: dp(28), alignment: .trailing)
                 Text(verbatim: line.text)
                     .font(Font.hqSystem(.caption, design: .monospaced))
                     .foregroundStyle(textColor)
@@ -212,12 +212,12 @@ private struct InteractivePullRequestDiffView: View {
                     Image(systemName: isSelected ? "bubble.left.fill" : "plus.bubble")
                         .hqSymbolFont(11, cap: 18)
                         .foregroundStyle(isSelected ? Color.hqTint : Color.hqLabel3.opacity(0.6))
-                        .padding(.top, 2)
+                        .padding(.top, dp(2))
                         .accessibilityHidden(true)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, dp(10))
+            .padding(.vertical, dp(6))
             .background(isSelected ? Color.hqTint.opacity(0.16) : rowBg)
             .contentShape(Rectangle())
 
@@ -241,8 +241,8 @@ private struct InteractivePullRequestDiffView: View {
 
             if isSelected, let lineNum = line.number, let onComment {
                 let targetBot = botName ?? "Bot"
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(8)) {
+                    HStack(spacing: dp(6)) {
                         Text(verbatim: "\(fileName):\(lineNum)")
                             .font(Font.hq(.caption2).monospaced().weight(.semibold))
                             .foregroundStyle(Color.hqTintText)
@@ -256,9 +256,9 @@ private struct InteractivePullRequestDiffView: View {
 
                     TextField("Ask \(targetBot) about this line…", text: $draftNote, axis: .vertical)
                         .font(Font.hq(.subheadline))
-                        .padding(9)
-                        .background(Color.hqPage, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.hqTint.opacity(0.45), lineWidth: 1))
+                        .padding(dp(9))
+                        .background(Color.hqPage, in: RoundedRectangle(cornerRadius: dp(9), style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: dp(9), style: .continuous).strokeBorder(Color.hqTint.opacity(0.45), lineWidth: 1))
                         .accessibilityIdentifier("prcard.diffComment.field")
 
                     HStack {
@@ -275,8 +275,8 @@ private struct InteractivePullRequestDiffView: View {
                             Label("Send to \(targetBot)", systemImage: "paperplane.fill")
                                 .font(Font.hq(.caption).weight(.bold))
                                 .foregroundStyle(Color.hqOnTint)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
+                                .padding(.horizontal, dp(12))
+                                .padding(.vertical, dp(7))
                                 .background(trimmed.isEmpty ? Color.hqLabel3 : Color.hqTint, in: Capsule())
                         }
                         .buttonStyle(.plain)
@@ -284,9 +284,9 @@ private struct InteractivePullRequestDiffView: View {
                         .accessibilityIdentifier("prcard.diffComment.send")
                     }
                 }
-                .padding(10)
+                .padding(dp(10))
                 .background(Color.hqTint.opacity(0.08))
-                .overlay(alignment: .leading) { Rectangle().fill(Color.hqTint).frame(width: 3) }
+                .overlay(alignment: .leading) { Rectangle().fill(Color.hqTint).frame(width: dp(3)) }
                 .accessibilityIdentifier("prcard.diffComment")
             }
         }

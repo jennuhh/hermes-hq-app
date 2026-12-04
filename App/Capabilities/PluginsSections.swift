@@ -21,7 +21,7 @@ struct PluginsSections: View {
                         Text(model.readOnly ? "\(model.botName) has no plugins." : "None yet. Pick one below to add it.")
                             .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                             .fixedSize(horizontal: false, vertical: true)
-                            .padding(.vertical, 4)
+                            .padding(.vertical, dp(4))
                             .accessibilityIdentifier("plugins.empty")
                         if !model.readOnly {
                             Button {
@@ -51,9 +51,9 @@ struct PluginsSections: View {
                             .accessibilityIdentifier("plugins.notice")
                     }
                     if plugins.isEmpty {
-                        Text("No plugins for \(model.botName).").foregroundStyle(Color.hqLabel2).padding(.vertical, 12)
+                        Text("No plugins for \(model.botName).").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12))
                     } else if shown.isEmpty {
-                        Text("No Results for “\(model.query)”").foregroundStyle(Color.hqLabel2).padding(.vertical, 12)
+                        Text("No Results for “\(model.query)”").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12))
                     }
                     ForEach(shown) { plugin in
                         PluginRow(plugin: plugin, busy: model.pluginBusy.contains(plugin.name), readOnly: model.readOnly,
@@ -84,14 +84,14 @@ struct PluginsSections: View {
         } else if model.pluginsUnavailable {
             Section {
                 Text("This gateway’s Hermes is too old to manage plugins here. Update Hermes on \(HostWord.updateTarget).")
-                    .foregroundStyle(Color.hqLabel2).padding(.vertical, 12)
+                    .foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12))
                     .accessibilityIdentifier("plugins.too-old")
                 HermesUpdateButton()
             }
         } else if let error = model.pluginsError {
             LoadErrorSection(title: "Couldn’t Load Plugins", reason: error) { Task { await model.reloadPlugins() } }
         } else if !model.isConnected {
-            Section { Text("Waiting for your gateway…").foregroundStyle(Color.hqLabel2).padding(.vertical, 12) }
+            Section { Text("Waiting for your gateway…").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12)) }
         } else {
             Section { ForEach(0..<3, id: \.self) { _ in SkeletonLine() } }
         }
@@ -125,7 +125,7 @@ struct PluginsSections: View {
         let _ = model.kanbanTick
         let on = model.kanbanShown
         return Toggle(isOn: Binding(get: { on }, set: { model.setKanbanShown($0) })) {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: dp(3)) {
                 Text("Show in Hermes HQ").foregroundStyle(Color.hqLabel)
                 Text(on ? "A task board your bots work from. It’s the Kanban tab." : "A task board your bots work from. Turn it on to add a Kanban tab.")
                     .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
@@ -133,7 +133,7 @@ struct PluginsSections: View {
         }
         .accessibilityLabel("Show Kanban in Hermes HQ")
         .accessibilityIdentifier("plugin-kanban-show")
-        .padding(.vertical, 3)
+        .padding(.vertical, dp(3))
     }
 }
 
@@ -150,10 +150,10 @@ struct PluginRow: View {
     var openPage: (PluginDashboardPage) -> Void = { _ in }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: dp(12)) {
             Button(action: open) {
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: dp(8)) {
+                    VStack(alignment: .leading, spacing: dp(3)) {
                         Text("\(Text(plugin.title).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel))\(Text(plugin.version.isEmpty ? "" : "  \(plugin.version)").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2))")
                         if !plugin.description.isEmpty {
                             Text(plugin.description).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
@@ -197,7 +197,7 @@ struct PluginRow: View {
                     .accessibilityIdentifier("plugin-switch-\(key)")
             }
         }
-        .padding(.vertical, Theme.isDesktop ? 3 : 0) // [compact] iOS look: the list row's own inset only
+        .padding(.vertical, Theme.isDesktop ? dp(3) : 0) // [compact] iOS look: the list row's own inset only
     }
 }
 
@@ -430,14 +430,14 @@ struct PluginPageView: View {
         List {
             if let plugin = page.plugin {
                 Section {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: dp(6)) {
                         if !plugin.description.isEmpty {
                             Text(plugin.description).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                         }
                         if !plugin.version.isEmpty { Text("Version \(plugin.version)").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2) }
                         if let source = plugin.sourceWords { Text(source).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2) }
                     }
-                    .padding(.vertical, 3)
+                    .padding(.vertical, dp(3))
                     if let key = plugin.key, !page.readOnly {
                         Toggle("On for \(page.bot)", isOn: Binding(get: { plugin.enabled }, set: { page.parent.setPlugin(plugin, enabled: $0) }))
                             .disabled(page.parent.pluginBusy.contains(plugin.name))
@@ -450,7 +450,7 @@ struct PluginPageView: View {
                     Section {
                         Button { PluginPagesSection.open(shown, model: page.parent, router: router) } label: {
                             Text("Open \(shown.label)").font(Font.hq(.body).weight(.semibold))
-                                .frame(maxWidth: .infinity, minHeight: 34)
+                                .frame(maxWidth: .infinity, minHeight: dp(34))
                         }
                         .hqGlassProminentButtonStyle()
                         .accessibilityIdentifier("plugin.open-page")
@@ -481,7 +481,7 @@ struct PluginPageView: View {
                 }
                 if !plugin.schema.isEmpty { settings(plugin) }
             } else {
-                Section { Text("This plugin isn’t on \(page.bot) any more.").foregroundStyle(Color.hqLabel2).padding(.vertical, 12) }
+                Section { Text("This plugin isn’t on \(page.bot) any more.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12)) }
             }
         }
         .hqGroupedPage()   // [desktoplook] the page follows the skin
@@ -513,7 +513,7 @@ struct PluginPageView: View {
 
     @ViewBuilder private func fieldRow(_ field: PluginField, editable: Bool) -> some View {
         let id = "plugin.settings.\(field.key)"
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: dp(6)) {
             switch field.type {
             case "boolean":
                 Toggle(isOn: Binding(get: { page.bools[field.key] ?? false }, set: { page.bools[field.key] = $0 })) { label(field) }
@@ -540,7 +540,7 @@ struct PluginPageView: View {
             case "json":
                 label(field)
                 TextEditor(text: Binding(get: { page.texts[field.key] ?? "" }, set: { page.texts[field.key] = $0 }))
-                    .font(Font.hq(.footnote).monospaced()).frame(minHeight: 80, maxHeight: 220)
+                    .font(Font.hq(.footnote).monospaced()).frame(minHeight: dp(80), maxHeight: dp(220))
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .disabled(!editable).accessibilityIdentifier(id)
             case "string", "number":
@@ -560,7 +560,7 @@ struct PluginPageView: View {
                 .filter { !$0.isEmpty }.joined(separator: " ")
             if !caption.isEmpty { Text(caption).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true) }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, dp(3))
     }
 
     private func label(_ field: PluginField) -> some View {
@@ -739,7 +739,7 @@ struct PluginInstallView: View {
                 Button {
                     state.ask()
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: dp(8)) {
                         if state.installing { ProgressView() }
                         Text(state.installing ? "Installing…" : "Install")
                     }

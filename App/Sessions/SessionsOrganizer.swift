@@ -370,7 +370,7 @@ extension AppModel: SessionsServices {}
         }
         // [ipad-polish] Two panes: a pop-over off the compose button, as tall as its rows.
         PanePopover.hangNext(on: host.composeAnchor?.bar, rect: host.composeAnchor?.rect, arrow: .up, from: host,
-                             size: CGSize(width: 400, height: 640), bar: false)
+                             size: CGSize(width: dp(400), height: dp(640)), bar: false)
         let sheet = ChatSheet.wrap(page, title: "New Chat", detents: [fit, .large()])
         box.sheet = sheet
         host.present(sheet, animated: true)
@@ -939,7 +939,7 @@ struct ChooseBotView: View {
                     Button { pick(bot) } label: {
                         // [ui-sizing 2026-11-09] A name-only row: a 32 pt face in a 44 pt row (× UI Scale), not the Bots
                         // list's 50 pt face in a 58 pt row; four bots filled the half sheet on a 375 pt phone.
-                        HStack(spacing: 12) {
+                        HStack(spacing: dp(12)) {
                             HeadImage(raw: bot.head, profile: bot.id, size: HQFont.scaled(32), working: false)
                             Text(bot.name).foregroundStyle(Color.hqLabel)
                             Spacer(minLength: 0)
@@ -1002,7 +1002,7 @@ struct NewChatSheetView: View {
     /// The bot pills' room inside their card (owner 2026-11-22: 2pt left them pressed against the card's sides). The
     /// same 8 all round, so the pills sit centred with an even rim; on the phone it is the strip's content inset, so a
     /// scrolled pill still slides out under the card's edge.
-    private static let pillInset = EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8)
+    private static let pillInset = EdgeInsets(top: dp(8), leading: dp(8), bottom: dp(8), trailing: dp(8))
 
     private var botName: String { bots.first { $0.id == bot }?.name ?? "Hermes" }
 
@@ -1023,7 +1023,7 @@ struct NewChatSheetView: View {
 
     private var newProjectRow: some View {
         Button { start(bot, Self.newProjectTag) } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 Image(systemName: "folder.badge.plus").frame(width: HQFont.scaled(24))
                 Text("New Project…")
                 Spacer(minLength: 0)
@@ -1062,7 +1062,7 @@ struct NewChatSheetView: View {
                     // Mac pass 2026-11-14: a plain mouse wheel can't move a sideways strip, so a bot past the sheet's
                     // edge (Finance, cut in half with five bots) was out of reach without a trackpad. On the Mac the
                     // pills wrap to another line, as the job editor's faces do (FEEL-LIST #32).
-                    PagesFlowLayout(spacing: 8, lineSpacing: 8) { botPills }
+                    PagesFlowLayout(spacing: dp(8), lineSpacing: 8) { botPills }
                         .padding(Self.pillInset)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .listRowInsets(EdgeInsets())
@@ -1071,7 +1071,7 @@ struct NewChatSheetView: View {
                 } else {
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal) {
-                            HStack(spacing: 8) { botPills }
+                            HStack(spacing: dp(8)) { botPills }
                                 .padding(Self.pillInset)
                         }
                         .scrollIndicators(.hidden)
@@ -1083,7 +1083,7 @@ struct NewChatSheetView: View {
                 }
             } header: { HQSectionLabel { Text("Bot") } }
             let allRow = Button { showAll(bot) } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     Image(systemName: "folder").foregroundStyle(Color.hqLabel3).frame(width: HQFont.scaled(24))
                     Text(Self.allTitle(projects)).foregroundStyle(Color.hqLabel2)
                     Spacer(minLength: 8)
@@ -1129,8 +1129,8 @@ struct NewChatSheetView: View {
             .hqProminentButtonStyle()
             .buttonBorderShape(.capsule)
             .padding(.horizontal, ListGutter.side)
-            .padding(.top, 8)
-            .padding(.bottom, 6)
+            .padding(.top, dp(8))
+            .padding(.bottom, dp(6))
             .accessibilityLabel("Start Chat with \(botName)")
             .accessibilityIdentifier("new-chat-start")
         }
@@ -1148,7 +1148,7 @@ private struct NewChatProjectRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 ProjectLookMark(look: look, size: 17, defaultFilled: false)
                     .frame(width: HQFont.scaled(24))
                 // A long name is cut in the middle, so two that start alike ("acme-platform-…-web", "…-api") still
@@ -1160,11 +1160,11 @@ private struct NewChatProjectRow: View {
                     Text("Last used")
                         .font(Font.hq(.caption2).weight(.semibold))
                         .foregroundStyle(Color.hqTintText)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(Color.hqTint.opacity(0.16), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .padding(.horizontal, dp(8)).padding(.vertical, dp(3))
+                        .background(Color.hqTint.opacity(0.16), in: RoundedRectangle(cornerRadius: dp(7), style: .continuous))
                 }
             }
-            .padding(.vertical, lines > 1 ? 6 : 0)
+            .padding(.vertical, lines > 1 ? dp(6) : 0)
             .frame(minHeight: HQFont.scaled(44))
             .frame(height: lines > 1 ? nil : HQFont.scaled(44))
             .contentShape(Rectangle())
@@ -1199,7 +1199,7 @@ struct NewChatAllProjectsView: View {
     var body: some View {
         List {
             Section {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     Image(systemName: "magnifyingglass").foregroundStyle(Color.hqLabel2)
                     TextField(mixed ? "Search projects and folders" : "Search projects", text: $query)
                         .textInputAutocapitalization(.never)

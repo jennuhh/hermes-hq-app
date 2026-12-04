@@ -84,14 +84,14 @@ struct PhoneSettingsView: View {
             if let notice { Section { Text(notice).foregroundStyle(Color.hqLabel2).accessibilityIdentifier("phone.settings.notice") } }
             if setup == nil {
                 Section {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: dp(6)) {
                         Text("1. In portal.samplehost.com, add credit and buy an active phone number.")
                         Text("2. Create an API key under Keys & Credentials and paste it above.")
                         Text("3. Hermes HQ sets up your Voice API connection and AI Assistant right here — then start calls from any chat via ⋯ › Phone Call or by asking your bot to call.")
                     }
                     .font(Font.hq(.footnote))
                     .foregroundStyle(Color.hqLabel2)
-                    .padding(.vertical, 2)
+                    .padding(.vertical, dp(2))
                     NavigationLink("Setup & how to use guide") {
                         PhoneGuideView().navigationTitle("Setup & how to use")
                     }

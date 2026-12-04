@@ -124,14 +124,14 @@ struct ConnectorsSections: View {
                          : "No connectors yet. Add one below.")
                         .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.vertical, 4)
+                        .padding(.vertical, dp(4))
                         .accessibilityIdentifier("connectors.none")
                 } header: { HQSectionLabel { Text("Connected") } }
             }
         } else if let error = model.serversError {
             LoadErrorSection(title: "Couldn’t Load Connectors", reason: error) { Task { await model.reloadServers() } }
         } else if !model.isConnected {
-            Section { Text("Waiting for your gateway…").foregroundStyle(Color.hqLabel2).padding(.vertical, 12) }
+            Section { Text("Waiting for your gateway…").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12)) }
         } else {
             Section { ForEach(0..<3, id: \.self) { _ in SkeletonLine() } } header: { HQSectionLabel { Text("Connected") } }
         }
@@ -143,22 +143,22 @@ struct ConnectorsSections: View {
         let columns = typeSize.isAccessibilitySize ? 2 : typeSize >= .xLarge ? 3 : 4
         if model.catalog == nil, model.isConnected {
             Section {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 12) {
-                    ForEach(0..<8, id: \.self) { _ in RoundedRectangle(cornerRadius: 12).fill(Color.hqFill3).frame(height: 70).accessibilityHidden(true) }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: dp(8)), count: columns), spacing: dp(12)) {
+                    ForEach(0..<8, id: \.self) { _ in RoundedRectangle(cornerRadius: dp(12)).fill(Color.hqFill3).frame(height: dp(70)).accessibilityHidden(true) }
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, dp(6))
             } header: { HQSectionLabel { Text("Popular") } }
         } else if !model.catalogPopular.isEmpty {
             Section {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: columns), spacing: 12) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: dp(8), alignment: .top), count: columns), spacing: dp(12)) {
                     ForEach(model.catalogPopular) { entry in
                         Button { open(entry) } label: {
-                            VStack(spacing: 6) {
+                            VStack(spacing: dp(6)) {
                                 CatalogLogo(entry: entry, size: 44)
                                 Text(entry.title).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel).multilineTextAlignment(.center)
                                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                             }
-                            .frame(maxWidth: .infinity, minHeight: 70)
+                            .frame(maxWidth: .infinity, minHeight: dp(70))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -166,7 +166,7 @@ struct ConnectorsSections: View {
                         .accessibilityIdentifier("catalog-tile-\(entry.name)")
                     }
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, dp(6))
                 let all = model.catalogAvailable.count
                 if all > model.catalogPopular.count {
                     Button { router.push(CatalogBrowseController(model: model, router: router)) } label: {
@@ -189,7 +189,7 @@ struct ConnectorsSections: View {
         if model.catalog != nil, !all.isEmpty {
             Section {
                 if shown.isEmpty {
-                    Text("No app matches “\(query)”.").foregroundStyle(Color.hqLabel2).padding(.vertical, 4)
+                    Text("No app matches “\(query)”.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(4))
                 }
                 ForEach(shown) { entry in
                     CatalogRow(entry: entry) { open(entry) }
@@ -228,16 +228,16 @@ struct ConnectorWayRow: View {
     var symbol: String
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: dp(12)) {
             ConnectorSymbolTile(name: title, symbol: symbol, size: 34)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: dp(2)) {
                 Text(title).font(Font.hq(.body).weight(SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)   // [mac] regular on the Mac, as Skills' names (Mac polish #95)
                 Text(detail).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             SettingsChevron()
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, dp(3))
         .contentShape(Rectangle())
     }
 }
@@ -280,11 +280,11 @@ struct CatalogRow: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 CatalogLogo(entry: entry, size: 34)
                 // [connectors-ux] the names semibold as every other row on Connectors, and the description without the
                 // name it often repeats ("GitLab: issues, …")
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: dp(2)) {
                     Text(entry.title).font(Font.hq(.body).weight(SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)   // [mac] regular on the Mac, as Skills' names (Mac polish #95)
                     let words = entry.shortDescription
                     if !words.isEmpty {
@@ -294,7 +294,7 @@ struct CatalogRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 SettingsChevron()
             }
-            .padding(.vertical, 3)
+            .padding(.vertical, dp(3))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -346,7 +346,7 @@ struct CatalogBrowseView: View {
             Section {
                 if shown.isEmpty {
                     Text(all.isEmpty ? "Every app here is installed for \(model.botName)." : "No app matches “\(state.query)”.")
-                        .foregroundStyle(Color.hqLabel2).padding(.vertical, 4)
+                        .foregroundStyle(Color.hqLabel2).padding(.vertical, dp(4))
                 }
                 ForEach(shown) { entry in
                     CatalogRow(entry: entry) { router.push(CatalogAppController(model: model, entry: entry, router: router)) }
@@ -713,7 +713,7 @@ struct CatalogAppView: View {
     private var keysSection: some View {
         Section {
             ForEach(entry.requiredEnv, id: \.name) { key in
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(key.prompt).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                         .fixedSize(horizontal: false, vertical: true)
                     let value = Binding(get: { page.values[key.name] ?? "" }, set: { page.values[key.name] = $0 })
@@ -731,7 +731,7 @@ struct CatalogAppView: View {
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("catalog-key-\(key.name)")
                 }
-                .padding(.vertical, 3)
+                .padding(.vertical, dp(3))
             }
         } header: { HQSectionLabel { Text(entry.requiredEnv.count == 1 ? "Key" : "Keys") } } footer: { HQSectionFooter {
             Text("Saved in \(page.parent.botName)’s settings on \(HostWord.phrase), never on this \(DeviceWord.name).")
@@ -740,14 +740,14 @@ struct CatalogAppView: View {
 
     private var installSection: some View {
         Section {
-            VStack(spacing: 10) {
+            VStack(spacing: dp(10)) {
                 Button { page.install(router: router) } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: dp(8)) {
                         if page.installing { ProgressView().tint(Color.hqOnTint) }
                         Text(page.installing ? (entry.needsBuild ? "Installing… (this can take a few minutes)" : "Installing…") : "Install for \(page.parent.botName)")
                             .font(Font.hq(.body).weight(.semibold))
                     }
-                    .frame(maxWidth: .infinity, minHeight: 34)
+                    .frame(maxWidth: .infinity, minHeight: dp(34))
                 }
                 .hqGlassProminentButtonStyle()
                 .disabled(!page.canInstall)
@@ -762,7 +762,7 @@ struct CatalogAppView: View {
                         .foregroundStyle(Color.hqLabel2).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, dp(4))
             .listRowBackground(Color.clear)
         }
     }
@@ -796,11 +796,11 @@ struct CatalogAppView: View {
     }
 
     private func detail(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: dp(3)) {
             Text(label).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
             Text(value).foregroundStyle(Color.hqLabel).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, dp(3))
         .accessibilityElement(children: .combine)
     }
 }

@@ -54,14 +54,14 @@ struct ManagedAppsSection: View {
             case .tooOld:
                 ManagedEmptyRow(title: "Managed apps need a newer Hermes.", detail: ConnectorFailure.tooOldWords, id: "managed.too-old")
             case .failed(let reason):
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: dp(8)) {
                     Text("Couldn’t reach the managed apps.").font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
                     Text("\(reason) Your other connectors are unaffected; nothing was turned off.").font(Font.hq(.subheadline))
                         .foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
-                    Button("Try Again") { managed.load(force: true) }.hqBorderedButtonStyle().padding(.top, 2)
+                    Button("Try Again") { managed.load(force: true) }.hqBorderedButtonStyle().padding(.top, dp(2))
                         .accessibilityIdentifier("managed.retry")
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, dp(6))
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("managed.failed")
             case .ready:
@@ -83,7 +83,7 @@ struct ManagedAppsSection: View {
         let shown = query.isEmpty ? ManagedJoin.mine(apps) : apps.filter { $0.matches(query) }
         if query.isEmpty, shown.isEmpty {
             Text("No apps connected yet. Connect Gmail, GitHub, Slack and more through Nous.")
-                .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).padding(.vertical, 4)
+                .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).padding(.vertical, dp(4))
                 .fixedSize(horizontal: false, vertical: true)
         }
         ForEach(Array(shown.prefix(query.isEmpty ? 50 : 8))) { app in
@@ -92,7 +92,7 @@ struct ManagedAppsSection: View {
             }
         }
         if !query.isEmpty, shown.isEmpty {
-            Text("No managed app matches “\(query)”.").foregroundStyle(Color.hqLabel2).padding(.vertical, 4)
+            Text("No managed app matches “\(query)”.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(4))
         }
         if !apps.isEmpty {
             Button {
@@ -113,11 +113,11 @@ struct ManagedEmptyRow: View {
     let id: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             Text(title).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
             Text(detail).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, dp(6))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(id)
     }
@@ -133,11 +133,11 @@ struct ManagedAppRow: View {
     let open: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: dp(12)) {
             Button(action: open) {
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     ManagedLogo(app: app, size: 34)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text(app.name).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
                         if showDescription, !app.description.isEmpty, app.state == .available {
                             Text(app.description).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(2)
@@ -160,7 +160,7 @@ struct ManagedAppRow: View {
             .accessibilityIdentifier("managed-row-\(app.slug)")
             if let connect, app.state == .available {
                 if busy {
-                    ProgressView().frame(minWidth: 52).accessibilityLabel("Connecting \(app.name)")
+                    ProgressView().frame(minWidth: dp(52)).accessibilityLabel("Connecting \(app.name)")
                 } else {
                     Button("Connect", action: connect)
                         .hqRowActionButtonStyle()
@@ -170,7 +170,7 @@ struct ManagedAppRow: View {
                 }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, dp(2))
     }
 }
 

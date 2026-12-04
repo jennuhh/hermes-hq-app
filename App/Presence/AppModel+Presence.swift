@@ -151,7 +151,7 @@ extension AppModel {
             } label: {
                 HStack {
                     Label {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: dp(2)) {
                             Text("Watch Screen").foregroundStyle(Color.hqLabel)
                             Text("See its desktop live").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                         }

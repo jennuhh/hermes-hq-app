@@ -520,7 +520,7 @@ struct VoiceDiagnosticsView: View {
     var body: some View {
         List { Group {
             Section {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: dp(14)) {
                     Text(Self.intro)
                         .font(Font.hq(.subheadline))
                         .foregroundStyle(Color.hqLabel2)
@@ -530,7 +530,7 @@ struct VoiceDiagnosticsView: View {
                 }
                 .hqRowPadding(4)   // [mac] Stress test 2026-10-28 round 9: the list's one room on the Mac
                 // The list's own row inset, so the block lines up with the section labels and rows below.
-                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+                .listRowInsets(EdgeInsets(top: 0, leading: dp(20), bottom: 0, trailing: dp(20)))
                 .listRowBackground(Color.clear)
                 .hqDesktopBareRow()
             }
@@ -545,10 +545,10 @@ struct VoiceDiagnosticsView: View {
                         .foregroundStyle(Color.hqLabel2)
                         .accessibilityIdentifier("voice.diag.events.none")
                 } else {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: dp(8)) {
                         ForEach(Array(model.events.enumerated()), id: \.offset) { _, event in eventLine(event) }
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, dp(6))
                     .accessibilityIdentifier("voice.diag.events")
                 }
             } header: { HQSectionLabel {
@@ -560,7 +560,7 @@ struct VoiceDiagnosticsView: View {
                 Button(action: model.copy) {
                     Text(model.copied ? "Copied" : "Copy Report")
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 2)
+                        .padding(.vertical, dp(2))
                 }
                 .accessibilityIdentifier("voice.diag.copy")
             }
@@ -580,9 +580,9 @@ struct VoiceDiagnosticsView: View {
         let transcribe = testButton(VoiceTestButtons.transcribeTitle(model.running), id: "voice.diag.transcribe",
                                     enabled: model.canTranscribe, action: model.transcribe)
         if typeSize.isAccessibilitySize {
-            VStack(spacing: 10) { record; play; transcribe }
+            VStack(spacing: dp(10)) { record; play; transcribe }
         } else {
-            HStack(spacing: 8) { record; play; transcribe }
+            HStack(spacing: dp(8)) { record; play; transcribe }
         }
     }
 
@@ -592,7 +592,7 @@ struct VoiceDiagnosticsView: View {
                 .font(Font.hq(.subheadline).weight(.semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-                .frame(maxWidth: .infinity, minHeight: 30)
+                .frame(maxWidth: .infinity, minHeight: dp(30))
         }
         .hqGlassButtonStyle()
         .disabled(!enabled)
@@ -614,9 +614,9 @@ struct VoiceDiagnosticsView: View {
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier("voice.diag.open-settings")
             if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 8) { text; open }
+                VStack(alignment: .leading, spacing: dp(8)) { text; open }
             } else {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                     text
                     Spacer(minLength: 0)
                     open
@@ -632,26 +632,26 @@ struct VoiceDiagnosticsView: View {
     private func factRow(_ row: VoiceReport.Row) -> some View {
         Group {
             if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(row.name).foregroundStyle(Color.hqLabel)
                     Text(row.value).foregroundStyle(Color.hqLabel2)
                 }
             } else {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                     Text(row.name).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
                     Text(row.value).foregroundStyle(Color.hqLabel2).multilineTextAlignment(.trailing)
                 }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, dp(2))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(row.name)
         .accessibilityValue(row.value)
     }
 
     private func eventLine(_ event: VoiceEvent) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
             Text(VoiceReport.time(event.at))
                 .font(Font.hq(.footnote).monospacedDigit())
                 .foregroundStyle(Color.hqLabel2)

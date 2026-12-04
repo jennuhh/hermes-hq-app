@@ -23,13 +23,13 @@ struct UsageDashboard: View {
     }
 
     /// The page is drawn at 77 % on the Mac: about 740 pt of window.
-    static let wideAt: CGFloat = 960
+    static let wideAt: CGFloat = MacIdiom.pt(960)
 
     private static let dayFormat = Date.FormatStyle.dateTime.month(.abbreviated).day()
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: dp(16)) {
                 headline
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { headlineHeight = $0 })
                 if usage.isEmpty {
@@ -37,7 +37,7 @@ struct UsageDashboard: View {
                     // [Mac AAA 2026-11-16] The state stood 48 pt under the headline, 240 pt higher than every other
                     // page's: it now has the room down to as far from the foot as it starts from the top, so its middle
                     // is the page's, lifted as every state is (`hqMacEmptyPlacement`).
-                    let above = MacInset.top(otherwise: 18) + headlineHeight + 16
+                    let above = MacInset.top(otherwise: 18) + headlineHeight + MacIdiom.pt(16)
                     ContentUnavailableView {
                         UnavailableTitle("No Usage Yet", systemImage: "chart.bar")
                     } description: {
@@ -50,7 +50,7 @@ struct UsageDashboard: View {
                 } else {
                     tiles
                     if !usage.daily.isEmpty { chartCard }
-                    HStack(alignment: .top, spacing: 16) {
+                    HStack(alignment: .top, spacing: dp(16)) {
                         if !usage.models.isEmpty { modelsCard }
                         if !usage.skills.isEmpty { skillsCard }
                     }
@@ -61,7 +61,7 @@ struct UsageDashboard: View {
             // stand ~15 px in.
             .padding(.leading, DeviceWord.isMac ? MacInset.side : 24)
             .padding(.trailing, DeviceWord.isMac ? MacInset.side + ScrollBarLane.listTrailing : 24)
-            .padding(.top, MacInset.top(otherwise: 18)).padding(.bottom, 28)
+            .padding(.top, MacInset.top(otherwise: 18)).padding(.bottom, dp(28))
         }
         .background(Color.hqGroupedPage)
         .refreshable { await model.read() }
@@ -71,13 +71,13 @@ struct UsageDashboard: View {
     // MARK: The headline
 
     private var headline: some View {
-        HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .center, spacing: dp(14)) {
+            VStack(alignment: .leading, spacing: dp(2)) {
                 Text("Last \(model.shownDays) Days").font(Font.hq(.title2).weight(.hqBold)).foregroundStyle(Color.hqLabel)
                     .accessibilityAddTraits(.isHeader)
                 Text("Every bot on this gateway, together.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 if model.refreshFailed {
-                    HStack(spacing: 10) {
+                    HStack(spacing: dp(10)) {
                         Text(model.refreshFailedText).font(Font.hq(.footnote)).foregroundStyle(Color.hqOrange)
                         Button("Try Again") { model.retry() }.hqMacBordered().fixedSize()
                     }
@@ -88,13 +88,13 @@ struct UsageDashboard: View {
             if model.busy { ProgressView().controlSize(.small) }
             HQSegmentedPicker("Period", options: [7, 30, 90].map { (title: "\($0) Days", value: $0) }, selection: $model.days, ticks: false)   // `days` ticks as it changes
                 .labelsHidden()
-            .frame(width: 330)
+            .frame(width: dp(330))
             // [macpass r4 tools] On the Mac the normal look's segments are radio buttons with no selected state:
             // VoiceOver could not tell which period is on show. The group says it.
             .accessibilityValue("\(model.days) Days")
             .accessibilityIdentifier("more-usage.period")
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
     }
 
     // MARK: The tiles
@@ -103,7 +103,7 @@ struct UsageDashboard: View {
         let days = max(1, usage.daily.isEmpty ? usage.periodDays : usage.daily.count)
         let input = usage.daily.reduce(0) { $0 + $1.input }, output = usage.daily.reduce(0) { $0 + $1.output }
         let peak = usage.daily.max { $0.tokens < $1.tokens }.flatMap { $0.tokens > 0 ? $0 : nil }
-        return HStack(spacing: 16) {
+        return HStack(spacing: dp(16)) {
             MacDashTile(title: "Tokens", value: UsageFormat.compact(usage.tokens),
                         note: input + output > 0 ? "\(UsageFormat.compact(input)) read · \(UsageFormat.compact(output)) written" : nil)
                 .accessibilityIdentifier("more-usage.tile.tokens")
@@ -128,7 +128,7 @@ struct UsageDashboard: View {
                     Text("\(day.date.formatted(Self.dayFormat)) · \(UsageFormat.compact(day.tokens)) tokens · \(UsageFormat.sessions(day.sessions))")
                         .foregroundStyle(Color.hqLabel).monospacedDigit()
                 } else if metric == .tokens {
-                    HStack(spacing: 14) {
+                    HStack(spacing: dp(14)) {
                         key("Read", Color.hqTint)
                         key("Written", Color.hqTint.opacity(0.45))
                     }
@@ -137,17 +137,17 @@ struct UsageDashboard: View {
             .font(Font.hq(.footnote))
             HQSegmentedPicker("Show", options: Metric.allCases.map { (title: $0.rawValue, value: $0) }, selection: $metric)
                 .labelsHidden()
-            .frame(width: 220)
+            .frame(width: dp(220))
             .accessibilityIdentifier("more-usage.metric")
         } content: {
             UsageDashChart(report: usage, metric: metric, hovered: $hovered)
-                .frame(height: 320)
+                .frame(height: dp(320))
         }
     }
 
     private func key(_ word: String, _ color: Color) -> some View {
-        HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 10, height: 10)
+        HStack(spacing: dp(6)) {
+            RoundedRectangle(cornerRadius: dp(2)).fill(color).frame(width: dp(10), height: dp(10))
             Text(word).foregroundStyle(Color.hqLabel2)
         }
         .accessibilityElement(children: .combine)
@@ -162,7 +162,7 @@ struct UsageDashboard: View {
         return MacDashCard(title: "By Model") {
             Text("\(usage.models.count) \(usage.models.count == 1 ? "model" : "models")").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
         } content: {
-            VStack(spacing: 14) {
+            VStack(spacing: dp(14)) {
                 ForEach(rows) { row in
                     let percent = Int((Double(row.tokens) / Double(all) * 100).rounded())
                     share(name: row.id, value: UsageFormat.compact(row.tokens), part: Double(row.tokens) / Double(top),
@@ -180,7 +180,7 @@ struct UsageDashboard: View {
         return MacDashCard(title: "Top Skills") {
             Text("by how often bots used them").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
         } content: {
-            VStack(spacing: 14) {
+            VStack(spacing: dp(14)) {
                 ForEach(rows) { row in
                     share(name: row.id, value: UsageFormat.actions(row.count), part: Double(row.count) / Double(top), note: nil)
                 }
@@ -190,13 +190,13 @@ struct UsageDashboard: View {
 
     /// One row of a share list: its name and number, a bar as long as its share of the largest, a line under it.
     private func share(name: String, value: String, part: Double, note: String?) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
+        VStack(alignment: .leading, spacing: dp(6)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                 Text(name).font(Font.hq(.body)).foregroundStyle(Color.hqLabel).lineLimit(1)
                 Spacer(minLength: 8)
                 Text(value).font(Font.hq(.body)).foregroundStyle(Color.hqLabel).monospacedDigit()
             }
-            Capsule().fill(Color(uiColor: HQPalette.separator)).frame(height: 6)
+            Capsule().fill(Color(uiColor: HQPalette.separator)).frame(height: dp(6))
                 .overlay(alignment: .leading) {
                     GeometryReader { box in
                         Capsule().fill(Color.hqTint).frame(width: max(6, box.size.width * min(1, max(0, part))))

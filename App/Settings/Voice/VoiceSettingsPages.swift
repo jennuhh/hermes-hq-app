@@ -133,8 +133,8 @@ struct VoiceHintRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .center, spacing: 16) {
-                VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .center, spacing: dp(16)) {
+                VStack(alignment: .leading, spacing: dp(3)) {
                     Text(title).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                     Text(hint).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
                 }
@@ -227,7 +227,7 @@ struct VoiceConversationPage: View {
                     } label: {
                         HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : 16) {   // [mac] Stress test 2026-10-28 #51 (round 6): the radio on the first line, not centred on the hint; round 7: the one radio gap
                             HQRadioMark(selected: shownEngine == choice)   // [mac] Stress test 2026-10-28 #51: a leading radio on the Mac
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: dp(3)) {
                                 Text(VoiceSettingsCatalog.engineTitle(choice)).foregroundStyle(Color.hqLabel)
                                 Text(VoiceSettingsCatalog.engineHint(choice)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -476,7 +476,7 @@ struct VoiceFieldsPage: View {
                     Text("These Text to Speech settings are \(SettingsWords.possessive(botName)) own.")
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.vertical, 2)
+                        .padding(.vertical, dp(2))
                         .accessibilityIdentifier("voice.settings.bot-scope")
                 }
             }
@@ -487,7 +487,7 @@ struct VoiceFieldsPage: View {
                 Section {
                     Text("Connect to your gateway to change these settings.")
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, dp(6))
                         .accessibilityIdentifier("voice.settings.no-gateway")
                 }
             }
@@ -711,8 +711,8 @@ struct WordFixesPage: View {
         List { Group {
             Section {
                 ForEach(fixes, id: \.heard) { fix in
-                    HStack(alignment: .center, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .center, spacing: dp(12)) {
+                        VStack(alignment: .leading, spacing: dp(3)) {
                             Text(fix.meant).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                             Text(VoiceSettingsCatalog.wordFixHeard(fix.heard)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                                 .fixedSize(horizontal: false, vertical: true)

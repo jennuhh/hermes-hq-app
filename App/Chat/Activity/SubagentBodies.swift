@@ -19,7 +19,7 @@ final class SubagentsBody: UIView, UITextFieldDelegate, ShelfMeasuredBody {
     var layoutRevision: Int { revision.value }
 
     /// The card is wide enough for the list and the page side by side.
-    static let wideWidth: CGFloat = 600
+    static let wideWidth: CGFloat = MacIdiom.pt(600)
 
     private let stack = UIStackView()
     private let list = UIStackView()
@@ -50,15 +50,15 @@ final class SubagentsBody: UIView, UITextFieldDelegate, ShelfMeasuredBody {
         addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: panel ? 0 : 6),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: panel ? 0 : -6),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: panel ? 0 : dp(6)),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: panel ? 0 : dp(-6)),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(8)),
         ])
         list.axis = .vertical
         list.spacing = panel ? 0 : 2
         split.axis = .horizontal
         split.alignment = .top
-        split.spacing = 10
+        split.spacing = dp(10)
         divider.backgroundColor = ChatPalette.separator
         divider.translatesAutoresizingMaskIntoConstraints = false
         // [mac-audit #12] Owner 2026-11-02: a pixel of the window's own display, kept right when the window moves to
@@ -317,7 +317,7 @@ final class SubagentRowView: ShelfRowControl {
     private let title = ShelfText.label(ShelfText.footnoteBold)
     private let subtitle = ShelfText.label(ShelfText.footnote, color: ChatPalette.label2, lines: 1)
     private let timer = UILabel()
-    private let chevron = UIImageView(image: SubagentLook.image("chevron.right", size: 12))
+    private let chevron = UIImageView(image: SubagentLook.image("chevron.right", size: dp(12)))
     private var child: SubagentProgress?
     private var picked = false
     private var chevronWidth: NSLayoutConstraint!
@@ -370,28 +370,28 @@ final class SubagentRowView: ShelfRowControl {
         }
         let timerW = ceil(("00:00" as NSString).size(withAttributes: [.font: timer.font!]).width)
         timerWidth = timer.widthAnchor.constraint(equalToConstant: timerW)
-        chevronWidth = chevron.widthAnchor.constraint(equalToConstant: 10)
+        chevronWidth = chevron.widthAnchor.constraint(equalToConstant: dp(10))
         let side: CGFloat = panel ? InspectorLook.margin : 10
         NSLayoutConstraint.activate([
             heightAnchor.constraint(greaterThanOrEqualToConstant: panel ? 40 : 44),
             spinner.leadingAnchor.constraint(equalTo: leadingAnchor, constant: side),
             spinner.firstBaselineAnchor.constraint(equalTo: title.firstBaselineAnchor),
-            spinner.widthAnchor.constraint(equalToConstant: 16),
+            spinner.widthAnchor.constraint(equalToConstant: dp(16)),
             mark.centerXAnchor.constraint(equalTo: spinner.centerXAnchor),
             mark.centerYAnchor.constraint(equalTo: title.firstBaselineAnchor, constant: -ShelfText.footnote.capHeight / 2),
-            title.leadingAnchor.constraint(equalTo: spinner.trailingAnchor, constant: 10),
-            title.topAnchor.constraint(equalTo: topAnchor, constant: panel ? 8 : 12),
-            title.trailingAnchor.constraint(equalTo: timer.leadingAnchor, constant: -8),
-            timer.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -6),
+            title.leadingAnchor.constraint(equalTo: spinner.trailingAnchor, constant: dp(10)),
+            title.topAnchor.constraint(equalTo: topAnchor, constant: panel ? dp(8) : dp(12)),
+            title.trailingAnchor.constraint(equalTo: timer.leadingAnchor, constant: -dp(8)),
+            timer.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -dp(6)),
             timer.firstBaselineAnchor.constraint(equalTo: title.firstBaselineAnchor),
             timerWidth,
             chevron.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -side),
             chevron.centerYAnchor.constraint(equalTo: centerYAnchor),
             chevronWidth,
             subtitle.leadingAnchor.constraint(equalTo: title.leadingAnchor),
-            subtitle.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -6),
-            subtitle.topAnchor.constraint(equalTo: title.bottomAnchor, constant: panel ? 1 : 3),
-            subtitle.bottomAnchor.constraint(equalTo: bottomAnchor, constant: panel ? -8 : -12),
+            subtitle.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -dp(6)),
+            subtitle.topAnchor.constraint(equalTo: title.bottomAnchor, constant: panel ? dp(1) : dp(3)),
+            subtitle.bottomAnchor.constraint(equalTo: bottomAnchor, constant: panel ? dp(-8) : dp(-12)),
         ])
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -420,7 +420,7 @@ final class SubagentRowView: ShelfRowControl {
             mark.isHidden = true
         }
         chevron.isHidden = !drillIn
-        chevronWidth.constant = drillIn ? 10 : 0
+        chevronWidth.constant = drillIn ? dp(10) : 0
         tick(now: now)
         accessibilityLabel = "\(child.goal), \(SubagentLook.word(child.status))"
         accessibilityValue = line
@@ -443,7 +443,7 @@ final class SubagentRowView: ShelfRowControl {
 
 /// "‹ All helpers · 2 running" at the top of a helper's page on the phone.
 final class SubagentBackRow: ShelfRowControl {
-    private let icon = UIImageView(image: SubagentLook.image("chevron.left", size: 13))
+    private let icon = UIImageView(image: SubagentLook.image("chevron.left", size: dp(13)))
     private let words = ShelfText.label(ShelfText.footnoteBold, color: ChatPalette.tint, lines: 1)
 
     override init(frame: CGRect) {
@@ -457,11 +457,11 @@ final class SubagentBackRow: ShelfRowControl {
             addSubview(v)
         }
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(10)),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            words.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
-            words.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+            words.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: dp(6)),
+            words.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -dp(10)),
             words.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         isAccessibilityElement = true
@@ -484,9 +484,9 @@ final class SubagentBackRow: ShelfRowControl {
 /// The page: goal and status, result, steps, files, output, then the Steer row while it runs.
 final class SubagentDetailView: UIView {
     let field = UITextField()
-    let send = UIButton(type: .custom)
-    let stop = UIButton(type: .custom)
-    let outputToggle = UIButton(type: .system)
+    let send = UIButton(type: .custom).hqPad()
+    let stop = UIButton(type: .custom).hqPad()
+    let outputToggle = UIButton(type: .system).hqPad()
     private let goal = ShelfText.label(ShelfText.subheadline)
     private let status = ShelfText.label(ShelfText.footnote, lines: ShelfText.isLarge ? 0 : 1)
     private let timer = UILabel()
@@ -518,14 +518,14 @@ final class SubagentDetailView: UIView {
         super.init(frame: frame)
         let column = UIStackView()
         column.axis = .vertical
-        column.spacing = 6
+        column.spacing = dp(6)
         column.translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
         NSLayoutConstraint.activate([
-            column.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            column.topAnchor.constraint(equalTo: topAnchor, constant: dp(4)),
+            column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(10)),
+            column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(10)),
+            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(4)),
         ])
         // Goal, then "● Running · model · 3 tools · 1.2k tok" with the running time on the right.
         goal.font = HQFont.face(ofSize: ShelfText.subheadline.pointSize, weight: .semibold)
@@ -536,25 +536,25 @@ final class SubagentDetailView: UIView {
         timer.setContentHuggingPriority(.required, for: .horizontal)
         timer.setContentCompressionResistancePriority(.required, for: .horizontal)
         let statusRow = UIStackView(arrangedSubviews: [status, timer])
-        statusRow.spacing = 8
+        statusRow.spacing = dp(8)
         statusRow.alignment = .firstBaseline
         column.addArrangedSubview(goal)
         column.addArrangedSubview(statusRow)
-        column.setCustomSpacing(12, after: statusRow)
+        column.setCustomSpacing(dp(12), after: statusRow)
         // The result, once it finished.
         resultBox.backgroundColor = ChatPalette.fill4
-        resultBox.layer.cornerRadius = 10
+        resultBox.layer.cornerRadius = dp(10)
         resultBox.layer.cornerCurve = .continuous
         resultText.translatesAutoresizingMaskIntoConstraints = false
         resultBox.addSubview(resultText)
         NSLayoutConstraint.activate([
-            resultText.topAnchor.constraint(equalTo: resultBox.topAnchor, constant: 10),
-            resultText.leadingAnchor.constraint(equalTo: resultBox.leadingAnchor, constant: 12),
-            resultText.trailingAnchor.constraint(equalTo: resultBox.trailingAnchor, constant: -12),
-            resultText.bottomAnchor.constraint(equalTo: resultBox.bottomAnchor, constant: -10),
+            resultText.topAnchor.constraint(equalTo: resultBox.topAnchor, constant: dp(10)),
+            resultText.leadingAnchor.constraint(equalTo: resultBox.leadingAnchor, constant: dp(12)),
+            resultText.trailingAnchor.constraint(equalTo: resultBox.trailingAnchor, constant: -dp(12)),
+            resultText.bottomAnchor.constraint(equalTo: resultBox.bottomAnchor, constant: -dp(10)),
         ])
         column.addArrangedSubview(resultBox)
-        column.setCustomSpacing(14, after: resultBox)
+        column.setCustomSpacing(dp(14), after: resultBox)
         // Steps, files, output.
         steps.axis = .vertical
         steps.spacing = 0
@@ -562,20 +562,20 @@ final class SubagentDetailView: UIView {
         files.spacing = 0
         for (header, body) in [(stepsHeader, steps as UIView), (filesHeader, files)] {
             column.addArrangedSubview(header)
-            column.setCustomSpacing(2, after: header)
+            column.setCustomSpacing(dp(2), after: header)
             column.addArrangedSubview(body)
-            column.setCustomSpacing(14, after: body)
+            column.setCustomSpacing(dp(14), after: body)
         }
         outputBox.backgroundColor = ChatPalette.fill4
-        outputBox.layer.cornerRadius = 10
+        outputBox.layer.cornerRadius = dp(10)
         outputBox.layer.cornerCurve = .continuous
         output.translatesAutoresizingMaskIntoConstraints = false
         outputBox.addSubview(output)
         NSLayoutConstraint.activate([
-            output.topAnchor.constraint(equalTo: outputBox.topAnchor, constant: 10),
-            output.leadingAnchor.constraint(equalTo: outputBox.leadingAnchor, constant: 12),
-            output.trailingAnchor.constraint(equalTo: outputBox.trailingAnchor, constant: -12),
-            output.bottomAnchor.constraint(equalTo: outputBox.bottomAnchor, constant: -10),
+            output.topAnchor.constraint(equalTo: outputBox.topAnchor, constant: dp(10)),
+            output.leadingAnchor.constraint(equalTo: outputBox.leadingAnchor, constant: dp(12)),
+            output.trailingAnchor.constraint(equalTo: outputBox.trailingAnchor, constant: -dp(12)),
+            output.bottomAnchor.constraint(equalTo: outputBox.bottomAnchor, constant: -dp(10)),
         ])
         output.lineBreakMode = .byCharWrapping
         outputToggle.titleLabel?.font = ShelfText.footnoteBold
@@ -583,14 +583,14 @@ final class SubagentDetailView: UIView {
         outputToggle.contentHorizontalAlignment = .leading
         outputToggle.tintColor = ChatPalette.tint
         outputToggle.accessibilityIdentifier = "chat.subagent.output-toggle"
-        outputToggle.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true
+        outputToggle.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(32)).isActive = true
         truncatedNote.text = "Showing the latest 16 KB"
         let outputColumn = UIStackView(arrangedSubviews: [outputHeader, truncatedNote, outputBox, outputToggle])
         outputColumn.axis = .vertical
-        outputColumn.spacing = 4
-        outputColumn.setCustomSpacing(6, after: truncatedNote)
+        outputColumn.spacing = dp(4)
+        outputColumn.setCustomSpacing(dp(6), after: truncatedNote)
         column.addArrangedSubview(outputColumn)
-        column.setCustomSpacing(12, after: outputColumn)
+        column.setCustomSpacing(dp(12), after: outputColumn)
         // The Steer box (owner, 2026-10-29: the old grey capsule with ↑ and ■ beside it "looks pretty lame"): one
         // composer-style box, a steer mark at its start, the round ↑ inside its end; its outline takes the tint while you
         // type. Stop is a small red pill on the status line, out of the way of Send.
@@ -600,20 +600,20 @@ final class SubagentDetailView: UIView {
         field.textColor = ChatPalette.label
         field.tintColor = ChatPalette.tint
         field.backgroundColor = ChatPalette.fill4
-        field.layer.cornerRadius = 22
+        field.layer.cornerRadius = dp(22)
         field.layer.cornerCurve = .continuous
         field.layer.borderWidth = HQShape.hairline
         field.clearButtonMode = .never
         let steerMark = UIImageView(image: SubagentLook.image("arrow.turn.down.right", size: HQFont.symbolSize(13, like: .body, cap: 20)))
         steerMark.tintColor = ChatPalette.label2
         steerMark.contentMode = .center
-        steerMark.frame = CGRect(x: 0, y: 0, width: 40, height: 44)
-        let leading = UIView(frame: CGRect(x: 0, y: 0, width: 40, height: 44))
+        steerMark.frame = CGRect(x: 0, y: 0, width: dp(40), height: dp(44))
+        let leading = UIView(frame: CGRect(x: 0, y: 0, width: dp(40), height: dp(44)))
         leading.addSubview(steerMark)
         field.leftView = leading
         field.leftViewMode = .always
-        let trailing = UIView(frame: CGRect(x: 0, y: 0, width: 46, height: 44))
-        send.frame = CGRect(x: 6, y: 6, width: 32, height: 32)
+        let trailing = UIView(frame: CGRect(x: 0, y: 0, width: dp(46), height: dp(44)))
+        send.frame = CGRect(x: dp(6), y: dp(6), width: dp(32), height: dp(32))
         trailing.addSubview(send)
         field.rightView = trailing
         field.rightViewMode = .always
@@ -621,21 +621,21 @@ final class SubagentDetailView: UIView {
         field.accessibilityLabel = "Steer this helper…"
         field.accessibilityIdentifier = "chat.subagent.steer-field"
         field.addAction(UIAction { [weak self] _ in self?.refreshFocus() }, for: [.editingDidBegin, .editingDidEnd])
-        send.layer.cornerRadius = 16
-        send.setImage(SubagentLook.image("arrow.up", size: 14, weight: .bold), for: .normal)
+        send.layer.cornerRadius = dp(16)
+        send.setImage(SubagentLook.image("arrow.up", size: dp(14), weight: .bold), for: .normal)
         send.accessibilityLabel = "Steer"
         send.accessibilityIdentifier = "chat.subagent.steer"
         var stopLook = UIButton.Configuration.tinted()
         stopLook.baseForegroundColor = ChatPalette.red
         stopLook.baseBackgroundColor = ChatPalette.red
-        stopLook.image = SubagentLook.image("stop.fill", size: 9, weight: .bold)
+        stopLook.image = SubagentLook.image("stop.fill", size: dp(9), weight: .bold)
         stopLook.imagePadding = 5
         stopLook.title = "Stop"
         // One line always: a configuration's title wraps to the width the button has, so a first pass at a narrow
         // width left "Stop" one letter to a line in a tall thin box (Mac UI check 2026-11-13).
         stopLook.titleLineBreakMode = .byClipping
         stopLook.cornerStyle = .capsule
-        stopLook.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 10, bottom: 5, trailing: 11)
+        stopLook.contentInsets = NSDirectionalEdgeInsets(top: dp(5), leading: dp(10), bottom: dp(5), trailing: dp(11))
         stopLook.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
             var a = a; a.font = ShelfText.footnoteBold; return a
         }
@@ -648,16 +648,16 @@ final class SubagentDetailView: UIView {
         statusRow.alignment = .center
         steerRow.addArrangedSubview(field)
         steerRow.axis = .horizontal
-        field.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        field.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
         refreshFocus()
         // Right under the status, in reach while it runs (at the foot it went out of sight in the capped card).
         let at = column.arrangedSubviews.firstIndex(of: statusRow)! + 1
         column.insertArrangedSubview(steerRow, at: at)
         feedback.accessibilityIdentifier = "chat.subagent.feedback"
         column.insertArrangedSubview(feedback, at: at + 1)
-        column.setCustomSpacing(8, after: statusRow)
-        column.setCustomSpacing(12, after: steerRow)
-        column.setCustomSpacing(12, after: feedback)
+        column.setCustomSpacing(dp(8), after: statusRow)
+        column.setCustomSpacing(dp(12), after: steerRow)
+        column.setCustomSpacing(dp(12), after: feedback)
         refreshSend()
     }
 
@@ -681,7 +681,7 @@ final class SubagentDetailView: UIView {
             let style: UIButton.Configuration.CornerStyle = flat ? .fixed : .capsule
             if c.cornerStyle != style {
                 c.cornerStyle = style
-                c.background.cornerRadius = 4
+                c.background.cornerRadius = dp(4)
                 stop.configuration = c
             }
         }
@@ -812,16 +812,16 @@ final class SubagentStepRow: UIView {
         let timeW = ceil(("00:00" as NSString).size(withAttributes: [.font: time.font!]).width)
         NSLayoutConstraint.activate([
             icon.leadingAnchor.constraint(equalTo: leadingAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 18),
+            icon.widthAnchor.constraint(equalToConstant: dp(18)),
             icon.centerYAnchor.constraint(equalTo: text.firstBaselineAnchor, constant: -ShelfText.footnote.capHeight / 2),
             rail.centerXAnchor.constraint(equalTo: icon.centerXAnchor),
             rail.widthAnchor.constraint(equalToConstant: HQShape.hairline),
-            rail.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: 3),
+            rail.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: dp(3)),
             rail.bottomAnchor.constraint(equalTo: bottomAnchor),
-            text.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
-            text.topAnchor.constraint(equalTo: topAnchor, constant: 5),
-            text.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5),
-            text.trailingAnchor.constraint(equalTo: time.leadingAnchor, constant: -8),
+            text.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: dp(8)),
+            text.topAnchor.constraint(equalTo: topAnchor, constant: dp(5)),
+            text.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(5)),
+            text.trailingAnchor.constraint(equalTo: time.leadingAnchor, constant: -dp(8)),
             time.trailingAnchor.constraint(equalTo: trailingAnchor),
             time.firstBaselineAnchor.constraint(equalTo: text.firstBaselineAnchor),
             time.widthAnchor.constraint(equalToConstant: timeW),
@@ -862,12 +862,12 @@ final class SubagentFileRow: UIView {
         for v: UIView in [icon, text] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
             icon.leadingAnchor.constraint(equalTo: leadingAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 18),
+            icon.widthAnchor.constraint(equalToConstant: dp(18)),
             icon.centerYAnchor.constraint(equalTo: text.centerYAnchor),
-            text.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            text.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: dp(8)),
             text.trailingAnchor.constraint(equalTo: trailingAnchor),
-            text.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            text.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            text.topAnchor.constraint(equalTo: topAnchor, constant: dp(4)),
+            text.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(4)),
         ])
         isAccessibilityElement = true
     }

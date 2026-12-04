@@ -135,10 +135,10 @@ struct ImportSessionsView: View {
                 }
             }
             Section {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(6)) {
                     Text(ForeignSessions.subtitle)
                         .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel)
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                         Image(systemName: "desktopcomputer").accessibilityHidden(true)
                         Text(ForeignSessions.readingFrom(store.host))
                             .accessibilityIdentifier("import-sessions.host")
@@ -146,11 +146,11 @@ struct ImportSessionsView: View {
                     .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 4)
+                .padding(.vertical, dp(4))
                 .listRowBackground(Color.clear)
                 // In from the card edge to the cards' text (UX study #93: flush, the first letter was clipped).
                 // [mac] Stress test 2026-10-28 #53: at the page's side inset, where the cards' text starts.
-                .listRowInsets(EdgeInsets(top: 0, leading: DeviceWord.isMac ? MacInset.side : 16, bottom: 10,
+                .listRowInsets(EdgeInsets(top: 0, leading: DeviceWord.isMac ? MacInset.side : 16, bottom: dp(10),
                                           trailing: DeviceWord.isMac ? MacInset.side : 16))
                 // The intro is text standing on the page in both looks, on every device (on iPhone Desktop Look,
                 // leaving this row unmarked boxed both the intro and the bare segments row under it).
@@ -178,7 +178,7 @@ struct ImportSessionsView: View {
         case .loading:
             Section {
                 MoreSkeleton(rows: 5, label: ForeignSessions.scanning) { store.reload() }
-                    .frame(height: 360)
+                    .frame(height: dp(360))
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                     .hqDesktopBareRow()
@@ -188,7 +188,7 @@ struct ImportSessionsView: View {
         case .failed(let help, let reason):
             Section {
                 MoreErrorState(title: ForeignSessions.scanErrorTitle, reason: help, page: "Import Sessions") { store.reload() }
-                    .hqListedEmptyState(minHeight: 320, above: 250)   // [mac] Stress test 2026-10-28 #9: centred in the room left, no box
+                    .hqListedEmptyState(minHeight: dp(320), above: 250)   // [mac] Stress test 2026-10-28 #9: centred in the room left, no box
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                     .hqDesktopBareRow()
@@ -201,7 +201,7 @@ struct ImportSessionsView: View {
                     MoreEmptyState(symbol: store.searching ? "magnifyingglass" : "tray",
                                    title: store.searching ? ForeignSessions.noMatchesTitle : ForeignSessions.emptyTitle,
                                    text: store.searching ? ForeignSessions.noMatchesText : ForeignSessions.emptyText)
-                        .hqListedEmptyState(minHeight: 280, above: 250)   // [mac] Stress test 2026-10-28 #9
+                        .hqListedEmptyState(minHeight: dp(280), above: 250)   // [mac] Stress test 2026-10-28 #9
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets())
                         .hqDesktopBareRow()
@@ -224,7 +224,7 @@ struct ImportSessionsView: View {
             if store.hasMore {
                 Section {
                     Button { store.loadMore() } label: {
-                        HStack(spacing: 10) {
+                        HStack(spacing: dp(10)) {
                             Text(ForeignSessions.loadMore).foregroundStyle(Color.hqTintText)
                             Spacer(minLength: 8)
                             if store.loadingMore { ProgressView() }
@@ -257,8 +257,8 @@ struct ImportSessionRow: View {
     var showSource: Bool
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(alignment: .top, spacing: dp(10)) {
+            VStack(alignment: .leading, spacing: dp(3)) {
                 Text(ForeignSessions.title(session))
                     .font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                     .lineLimit(3)
@@ -273,13 +273,13 @@ struct ImportSessionRow: View {
             }
             Spacer(minLength: 4)
             SettingsChevron()
-                .padding(.top, 4)
+                .padding(.top, dp(4))
         }
         // [mac-ten] Owner 2026-11-11 ("weird UI issues"; 2026-11-08: "too much wasted space"): the phone's 12 pt
         // above and under the words, on top of the list's own row insets, left about 35 pt of card between one
         // conversation's last line and the next one's title, so four and a half fitted a window. The list's insets
         // are the Mac's room.
-        .padding(.vertical, DeviceWord.isMac ? 2 : 12)
+        .padding(.vertical, DeviceWord.isMac ? dp(2) : dp(12))
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(ForeignSessions.spoken(session))
@@ -354,13 +354,13 @@ final class ImportPreviewModel {
                 var look = UIButton.Configuration.borderedProminent()
                 look.baseBackgroundColor = HQPalette.tint
                 look.baseForegroundColor = HQPalette.onTint   // [paper-ink]
-                let button = UIButton(configuration: look, primaryAction: UIAction { [weak self] _ in self?.act() })
+                let button = UIButton(configuration: look, primaryAction: UIAction { [weak self] _ in self?.act() }).hqPad()
                 button.accessibilityIdentifier = "import-sessions.import"
                 // One width that holds the longest words: in the Desktop Look the bar never re-measured it, and "Open in
                 // Hermes" wrapped in an "Import"-wide pill.
                 let sizes = ["Importing…", "Open in Hermes", "Import"].map { words -> CGSize in
                     button.configuration?.title = words
-                    return button.sizeThatFits(CGSize(width: 1000, height: 100))
+                    return button.sizeThatFits(CGSize(width: dp(1000), height: dp(100)))
                 }
                 button.frame = CGRect(x: 0, y: 0, width: ceil(sizes.map(\.width).max() ?? 0) + 4,
                                       height: ceil(sizes.map(\.height).max() ?? 0))
@@ -460,13 +460,13 @@ struct ImportPreviewView: View {
             MoreErrorState(title: ForeignSessions.previewErrorTitle, reason: "\(ForeignSessions.previewErrorText)\n\(reason)") { model.load() }
         case .loaded(let preview):
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: dp(14)) {
                     header(preview)
                     if preview.messages.isEmpty {
                         Text(ForeignSessions.emptyPreview)
                             .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                             .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.vertical, 24)
+                            .padding(.vertical, dp(24))
                             .accessibilityIdentifier("import-sessions.preview.empty")
                     }
                     ForEach(Array(preview.messages.enumerated()), id: \.offset) { _, turn in
@@ -474,9 +474,9 @@ struct ImportPreviewView: View {
                     }
                     footer
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 32)
+                .padding(.horizontal, dp(16))
+                .padding(.top, dp(8))
+                .padding(.bottom, dp(32))
             }
             .hqMacForm()
             .background(Color.hqGroupedPage)
@@ -485,7 +485,7 @@ struct ImportPreviewView: View {
     }
 
     @ViewBuilder private func header(_ preview: ForeignPreview) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: dp(6)) {
             Text(ForeignSessions.title(model.session))
                 .font(Font.hq(.title3).weight(.semibold)).foregroundStyle(Color.hqLabel)
                 .accessibilityAddTraits(.isHeader)
@@ -502,12 +502,12 @@ struct ImportPreviewView: View {
     }
 
     private func notice(_ text: String, symbol: String, identifier: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
             Image(systemName: symbol).foregroundStyle(Color.hqLabel2).accessibilityHidden(true)
             Text(text).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
         }
-        .padding(.vertical, 12)
-        .padding(.horizontal, 12)
+        .padding(.vertical, dp(12))
+        .padding(.horizontal, dp(12))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(uiColor: HQPalette.lifted), in: RoundedRectangle(cornerRadius: HQShape.radius(12, .card), style: .continuous))
         .accessibilityElement(children: .combine)
@@ -515,7 +515,7 @@ struct ImportPreviewView: View {
     }
 
     @ViewBuilder private var footer: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: dp(6)) {
             if model.importedId == nil {
                 Text(ForeignSessions.copyNotice)
                     .accessibilityIdentifier("import-sessions.preview.footnote")
@@ -531,7 +531,7 @@ struct ImportPreviewView: View {
         }
         .font(Font.hq(.footnote))
         .foregroundStyle(Color.hqLabel2)
-        .padding(.top, 6)
+        .padding(.top, dp(6))
     }
 }
 
@@ -542,15 +542,15 @@ struct ImportTurnBubble: View {
 
     var body: some View {
         let mine = turn.isUser
-        VStack(alignment: mine ? .trailing : .leading, spacing: 4) {
+        VStack(alignment: mine ? .trailing : .leading, spacing: dp(4)) {
             Text(ForeignSessions.speaker(turn, label: label))
                 .font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, dp(6))
             Text(Self.styled(turn))
                 .font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
                 .textSelection(.enabled)
-                .padding(.vertical, 10)
-                .padding(.horizontal, 14)
+                .padding(.vertical, dp(10))
+                .padding(.horizontal, dp(14))
                 .background(mine ? Color.hqTint.opacity(0.16) : Color(uiColor: HQPalette.lifted),
                             in: RoundedRectangle(cornerRadius: HQShape.radius(18, .card), style: .continuous))
         }

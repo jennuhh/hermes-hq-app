@@ -20,10 +20,10 @@ import UIKit
         // most of the window empty. On the Mac it's as tall as the window allows, at the same width (owner 2026-10-23).
         if navigation.modalPresentationStyle == .formSheet, let window = presentingWindow(presenter) {
             let tall = macTallHeight(window)
-            navigation.preferredContentSize = CGSize(width: 620, height: min(tall, fixed ?? tall))
+            navigation.preferredContentSize = CGSize(width: dp(620), height: min(tall, fixed ?? tall))
             // [macpass-popups r3] Bot Info in a 900 x 600 window opened 581 px tall, 9 px from the window's top: its
             // bar stood past the tall size (`MacSheetFit.keepUnder`).
-            MacSheetFit.keepUnder(navigation, set: min(tall, fixed ?? tall), tall: tall, floor: 320)
+            MacSheetFit.keepUnder(navigation, set: min(tall, fixed ?? tall), tall: tall, floor: dp(320))
             if let fixed { MacSheetEdges.asked(navigation, height: fixed) }   // what it grows back to in a bigger window
             if fixed == nil { MacSheetFit.attach(to: navigation, tall: tall) }
         }
@@ -35,8 +35,8 @@ import UIKit
         // half height keep the system's card.
         if navigation.modalPresentationStyle == .formSheet, detents.allSatisfy({ $0.identifier == .large }),
            let window = presentingWindow(presenter) {
-            let tall = max(650, min(window.bounds.height - 140, 1000))
-            navigation.preferredContentSize = CGSize(width: 620, height: tall)
+            let tall = max(650, min(window.bounds.height - dp(140), 1000))
+            navigation.preferredContentSize = CGSize(width: dp(620), height: tall)
             MacSheetFit.attach(to: navigation, tall: tall)
         }
         #endif
@@ -49,7 +49,7 @@ import UIKit
         #if targetEnvironment(macCatalyst)
         guard let window = presentingWindow(presenter) else { return }
         controller.modalPresentationStyle = .formSheet
-        controller.preferredContentSize = CGSize(width: 620, height: macTallHeight(window))
+        controller.preferredContentSize = CGSize(width: dp(620), height: macTallHeight(window))
         #endif
     }
 
@@ -76,14 +76,14 @@ import UIKit
 
     /// The page size in a window this size (`macPage`).
     static func macPageSize(_ room: CGSize, width: CGFloat = 960) -> CGSize {
-        CGSize(width: max(620, min(width, 960, room.width - 160)),
-               height: min(room.height - 80, max(480, min(room.height - 180, 1100))))
+        CGSize(width: max(dp(620), min(dp(width), dp(960), room.width - dp(160))),
+               height: min(room.height - dp(80), max(dp(480), min(room.height - dp(180), dp(1100)))))
     }
 
     /// [macpass-popups r3] A sheet's height in a window `room` pt tall (`macTallHeight`). [macpass-chat r5] 60 pt of the
     /// window stay clear above and below at every size: in a window under 820 pt (900 x 600) the 700 pt floor left 40,
     /// and Bot Info's top ran up against the window's top edge (18 px from it).
-    static func macTallHeight(room: CGFloat) -> CGFloat { max(320, min(room - 120, 1100)) }
+    static func macTallHeight(room: CGFloat) -> CGFloat { max(dp(320), min(room - dp(120), dp(1100))) }
     #endif
 
     static func inTwoPanes(_ presenter: UIViewController?) -> Bool { twoPanes(presenter) }
@@ -98,7 +98,7 @@ import UIKit
         macPage(navigation, width: width, from: presenter)
         #else
         guard navigation.modalPresentationStyle == .formSheet, let window = presentingWindow(presenter) else { return }
-        let wide = max(620, min(width, window.bounds.width - 80))
+        let wide = max(dp(620), min(dp(width), window.bounds.width - dp(80)))
         MacSheetFit.widen(navigation, to: wide)
         navigation.preferredContentSize.width = wide
         #endif
@@ -125,14 +125,14 @@ import UIKit
     private var watch: NSKeyValueObservation?
     private var tall: CGFloat
     /// The narrowest it is: a sheet's 620, or a pop-over's own width (`PanePopover`).
-    private var wide: CGFloat = 620
+    private var wide: CGFloat = dp(620)
     /// The shortest it is: a sheet's 320, less for a pop-over of a few rows.
-    private var floor: CGFloat = 320
+    private var floor: CGFloat = dp(320)
     private var height: CGFloat = 0
     private var tries = 0
     private var settle: DispatchWorkItem?
 
-    static func attach(to navigation: UINavigationController, tall: CGFloat, wide: CGFloat = 620, floor: CGFloat = 320) {
+    static func attach(to navigation: UINavigationController, tall: CGFloat, wide: CGFloat = dp(620), floor: CGFloat = dp(320)) {
         let fit = MacSheetFit(navigation, tall: tall)
         fit.wide = wide
         fit.floor = floor
@@ -263,7 +263,7 @@ import UIKit
         // page's 420, whatever the bare list's few points of padding add up to.
         let notice = navigation.topViewController?.contentUnavailableConfiguration != nil
         // An empty page's notice: 420 in a sheet, 280 in a pop-over (its `floor` is lower), where 420 was mostly air.
-        let wanted = content > 0 && !notice ? content + scroll.adjustedContentInset.top + scroll.adjustedContentInset.bottom : (floor < 320 ? 280 : 420)
+        let wanted = content > 0 && !notice ? content + scroll.adjustedContentInset.top + scroll.adjustedContentInset.bottom : (floor < dp(320) ? dp(280) : dp(420))
         // Stress test 2026-10-28 #71, #74, #80: only growing kept the height of whatever showed while the page loaded
         // (Commands' skeleton rows, Prices' "Looking up list prices…"), so a settled page sat over 60 to 190 pt of empty
         // sheet, a different amount in each look. Settled, the sheet now follows its page both ways; only while
@@ -344,16 +344,16 @@ import UIKit
     /// grows out of the button and covers the bar). `arrow`: which way it may point (down: above the message box).
     static func hangNext(on anchor: (any UIPopoverPresentationControllerSourceItem)?, rect: CGRect? = nil,
                          arrow: UIPopoverArrowDirection = .any, from presenter: UIViewController?,
-                         size: CGSize = CGSize(width: 360, height: 520), bar: Bool = true) {
+                         size: CGSize = CGSize(width: dp(360), height: dp(520)), bar: Bool = true) {
         #if !targetEnvironment(macCatalyst)
         var twoPanes = SheetStyle.inTwoPanes(presenter)
         #if DEBUG
         // `-HQDebugPanePopover YES`: as in two panes, for a demo chat (`-HQDemoChat`), which has no tabs to ask.
-        if UserDefaults.standard.bool(forKey: "HQDebugPanePopover"), UIDevice.current.userInterfaceIdiom == .pad { twoPanes = true }
+        if UserDefaults.standard.bool(forKey: "HQDebugPanePopover"), UIDevice.current.userInterfaceIdiom.hqPadLike { twoPanes = true }
         #endif
         guard let anchor, twoPanes, presenter?.presentedViewController == nil else { return }
         if let view = anchor as? UIView, view.window == nil || view.isHidden || view.alpha < 0.05 { return }
-        let tall = min(size.height, max(320, (presenter?.viewIfLoaded?.window?.bounds.height ?? 800) - 160))
+        let tall = min(size.height, max(dp(320), (presenter?.viewIfLoaded?.window?.bounds.height ?? 800) - dp(160)))
         next = (anchor, rect, arrow, CGSize(width: size.width, height: tall), bar)
         // Only the sheet made in this same turn: a caller that then makes none must not hang someone else's.
         DispatchQueue.main.async { next = nil }
@@ -392,7 +392,7 @@ import UIKit
             navigation.setNavigationBarHidden(true, animated: false)
             navigation.additionalSafeAreaInsets.top = 8   // the first row clear of the pop-over's rounded corner
         }
-        MacSheetFit.attach(to: navigation, tall: asked.size.height, wide: asked.size.width, floor: 120)
+        MacSheetFit.attach(to: navigation, tall: asked.size.height, wide: asked.size.width, floor: dp(120))
         // A pop-over closes with a tap outside it: its ✕ or Cancel would be a second way on the same page.
         if let item = navigation.viewControllers.first?.navigationItem, let close = item.leftBarButtonItem,
            ["sheet.close", "sheet.cancel"].contains(close.accessibilityIdentifier ?? "") {
@@ -473,14 +473,14 @@ final class MacCloseItem: UIBarButtonItem {
         var config = UIButton.Configuration.plain()
         config.title = word
         config.baseForegroundColor = HQPalette.label
-        config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8)
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(8), bottom: dp(4), trailing: dp(8))
         let font = Self.font(semibold: semibold)
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var copy = attributes
             copy.font = font
             return copy
         }
-        let button = MacCloseButton(configuration: config)
+        let button = MacCloseButton(configuration: config).hqPad()
         // [mac] Stress test 2026-10-28 round 6: a sheet's bar inherits the dimmed tint mode, and a configuration button
         // draws its title at about a quarter opacity there whatever its foreground (measured: label 255,255,255@0.25).
         // Pinned to normal, so Done reads as a live button.
@@ -767,7 +767,7 @@ struct ChatLeadEnvironmentKey: EnvironmentKey {
            container.bounds.height > 0 {
             // Below full height. [glass-design] Measured from the status bar, not as a fifth of the screen: How Voice
             // Works' fitted height starts at 17 % and is glass there (full height starts about 10 pt under the bar).
-            glass = frame.minY > container.safeAreaInsets.top + 40
+            glass = frame.minY > container.safeAreaInsets.top + dp(40)
         }
         // Reading an override that was never set traps, so ask first.
         let now = page.traitOverrides.contains(GlassSheetTrait.self) && page.traitOverrides[GlassSheetTrait.self]
@@ -839,9 +839,9 @@ extension UISheetPresentationController {
 @MainActor enum MacSheetEdges {
     /// The sides: measured on the Mac, cards, fields and the bar's Cancel / Done sit at this + 16 pt, so 10 pt puts all
     /// of them 26 pt in = 20 px on screen, one line (they sat at 16 px, Cancel / Done at 13 px).
-    static let side: CGFloat = 10
+    static let side: CGFloat = MacIdiom.pt(10)
     /// The foot: the last row clear of the sheet's rounded bottom edge.
-    static let foot: CGFloat = 8
+    static let foot: CGFloat = MacIdiom.pt(8)
     private static let fullBleedKey = malloc(1)!
     private static let appliedKey = malloc(1)!
     private static let module = String(String(reflecting: MacSheetEdges.self).prefix { $0 != "." })
@@ -961,7 +961,7 @@ extension UISheetPresentationController {
         let tall = SheetStyle.macTallHeight(room: room.height)
         if let navigation = page as? UINavigationController, MacSheetFit.windowChanged(navigation, tall: tall) { return }
         let wasPage = abs(size.width - SheetStyle.macPageSize(last).width) < 1 && abs(size.height - SheetStyle.macPageSize(last).height) < 1
-            && size.width > 620
+            && size.width > dp(620)
         if wasPage {
             let next = SheetStyle.macPageSize(room)
             if page.preferredContentSize != next { page.preferredContentSize = next }
@@ -971,7 +971,7 @@ extension UISheetPresentationController {
             // A sheet of a set height (Bot Info): that height, the bar on top, never past the window's tall size.
             let set = min(asked, tall)
             page.preferredContentSize = CGSize(width: size.width, height: set)
-            if let navigation = page as? UINavigationController { MacSheetFit.keepUnder(navigation, set: set, tall: tall, floor: 320) }
+            if let navigation = page as? UINavigationController { MacSheetFit.keepUnder(navigation, set: set, tall: tall, floor: dp(320)) }
             return
         }
         // The size the page asked for: the one it opened at, or one it set since (not one set here).
@@ -979,7 +979,7 @@ extension UISheetPresentationController {
         if let ours = (objc_getAssociatedObject(page, setKey) as? NSValue)?.cgSizeValue, ours != size { wanted = size }
         if objc_getAssociatedObject(page, setKey) == nil, size != wanted { wanted = size }
         objc_setAssociatedObject(page, openedKey, NSValue(cgSize: wanted), .OBJC_ASSOCIATION_RETAIN)
-        let next = CGSize(width: min(wanted.width, max(320, room.width - 80)), height: min(wanted.height, max(240, room.height - 80)))
+        let next = CGSize(width: min(wanted.width, max(320, room.width - dp(80))), height: min(wanted.height, max(240, room.height - dp(80))))
         objc_setAssociatedObject(page, setKey, NSValue(cgSize: next), .OBJC_ASSOCIATION_RETAIN)
         guard abs(next.width - size.width) > 0.5 || abs(next.height - size.height) > 0.5 else { return }
         page.preferredContentSize = next

@@ -28,16 +28,16 @@ import UIKit
 enum GlassSheetKit {
     /// A sheet card's corners: iOS 26's inset-grouped card (measured 26 pt on Choose a Bot), so a hand-made card
     /// (How Voice Works, a prompt's explanation) has the corners of the rows beside it.
-    static let cardRadius: CGFloat = 26
+    static let cardRadius: CGFloat = MacIdiom.pt(26)
     /// Words inside a hand-made card, from its edge (the grouped rows' 16 pt).
-    static let cardPadding: CGFloat = 16
+    static let cardPadding: CGFloat = MacIdiom.pt(16)
     /// An action's least height (a touch target), and its words' inset.
-    static let actionHeight: CGFloat = 44
-    static let actionInsets = NSDirectionalEdgeInsets(top: 11, leading: 20, bottom: 11, trailing: 20)
+    static let actionHeight: CGFloat = MacIdiom.pt(44)
+    static let actionInsets = NSDirectionalEdgeInsets(top: dp(11), leading: dp(20), bottom: dp(11), trailing: dp(20))
     /// The empty state's measures (UIKit and SwiftUI alike).
     static let emptySymbolSize: CGFloat = 40
     static let emptySymbolGap: CGFloat = 12, emptyLineGap: CGFloat = 6, emptyButtonGap: CGFloat = 20, emptyButtonsGap: CGFloat = 10
-    static let emptySide: CGFloat = 32
+    static let emptySide: CGFloat = MacIdiom.pt(32)
 
     /// The pieces of rule 1–4 are drawn: the iOS look off the Mac (the Desktop Look and the Mac keep their own).
     @MainActor static var designed: Bool { !Theme.isDesktop && !DeviceWord.isMac }
@@ -255,7 +255,7 @@ extension UISearchBar {
                     made.bottomAnchor.constraint(equalTo: field.bottomAnchor),
                 ])
             }
-            setPositionAdjustment(UIOffset(horizontal: SearchFieldCapsule.inset + 4, vertical: 0), for: .search)
+            setPositionAdjustment(UIOffset(horizontal: SearchFieldCapsule.inset + dp(4), vertical: 0), for: .search)
             setPositionAdjustment(UIOffset(horizontal: -SearchFieldCapsule.inset, vertical: 0), for: .clear)
             searchTextPositionAdjustment = UIOffset(horizontal: SearchFieldCapsule.inset, vertical: 0)
             if let words = placeholder {
@@ -276,7 +276,7 @@ extension UISearchBar {
 /// [glass-design] The solid capsule a sheet's search field draws on the glass: the card colour, rounded to its height,
 /// kept `inset` in from the field's ends as the field resizes.
 final class SearchFieldCapsule: UIView {
-    static let inset: CGFloat = 4
+    static let inset: CGFloat = MacIdiom.half(4)
 
     init() {
         super.init(frame: .zero)
@@ -456,7 +456,7 @@ extension UITableViewCell {
             if stroke.path != nil { stroke.path = nil }
             return
         }
-        let visible = list.bounds.insetBy(dx: 0, dy: -400)
+        let visible = list.bounds.insetBy(dx: 0, dy: -dp(400))
         let path = UIBezierPath()
         for section in sections(of: list) where section.card && section.box.intersects(visible) && section.box.height > 1 {
             path.append(Self.outline(section.box.insetBy(dx: 0.5, dy: 0.5), radius: max(0, radius - 0.5)))

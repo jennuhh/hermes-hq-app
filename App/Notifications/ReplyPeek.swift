@@ -89,10 +89,10 @@ struct PeekAlert {
     }
 
     private func layout(_ peek: PeekView, in window: UIWindow) {
-        let inset: CGFloat = 12
+        let inset: CGFloat = dp(12)
         let width = min(window.bounds.width - inset * 2 - window.safeAreaInsets.left - window.safeAreaInsets.right, Self.widest)
         // Apple's banner spot: just under the status bar and the Dynamic Island.
-        let y = window.safeAreaInsets.top + 2
+        let y = window.safeAreaInsets.top + dp(2)
         // [a11y] The capsule grows with its (capped) text: the web's is fixed, native follows the text size.
         let height = max(Self.height, peek.fittingHeight(width: width))
         peek.shape(height: height)
@@ -212,7 +212,7 @@ struct PeekAlert {
             chat.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
             let heading = UIStackView(arrangedSubviews: [name, chat])
             heading.axis = .horizontal
-            heading.spacing = 6
+            heading.spacing = dp(6)
             heading.alignment = .firstBaseline
             line.font = ReplyPeek.mac ? HQFont.scaled(15, like: .subheadline, cap: 24) : HQFont.scaled(15, like: .subheadline, cap: 22)
             line.adjustsFontForContentSizeCategory = true   // [a11y] follows a live text-size change
@@ -240,7 +240,7 @@ struct PeekAlert {
                                        withConfiguration: UIImage.SymbolConfiguration(textStyle: .body, scale: .medium))
                 config.baseForegroundColor = .tertiaryLabel   // system-ink-ok: on the system's untinted glass
                 config.contentInsets = .zero
-                let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onDismiss?() })
+                let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onDismiss?() }).hqPad()
                 button.accessibilityIdentifier = "reply-peek.close"
                 button.toolTip = "Dismiss"
                 button.setContentHuggingPriority(.required, for: .horizontal)
@@ -291,7 +291,7 @@ struct PeekAlert {
             let text = max(40, width - Self.lead - trail - beside)
             line.preferredMaxLayoutWidth = text
             let heading = ceil(max(name.font.lineHeight, chat.isHidden ? 0 : chat.font.lineHeight))
-            let body = line.isHidden ? 0 : ceil(line.sizeThatFits(CGSize(width: text, height: .greatestFiniteMagnitude)).height) + 2
+            let body = line.isHidden ? 0 : ceil(line.sizeThatFits(CGSize(width: text, height: .greatestFiniteMagnitude)).height) + dp(2)
             return max(Self.faceSize, heading + body) + Self.pad * 2
         }
 

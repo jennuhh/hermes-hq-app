@@ -1704,7 +1704,7 @@ final class AppModel: AppServices {
         let info = { [weak self, weak screen, weak model] in
             guard let self, let screen, let model else { return }
             // [sessions-m9] Session Info: the stored row comes from the Sessions store; Profile reads as the bot's name.
-            PanePopover.hangNext(on: screen.navigationItem.titleView, arrow: .up, from: screen, size: CGSize(width: 340, height: 680), bar: false)   // [ipad-polish] under the title in two panes
+            PanePopover.hangNext(on: screen.navigationItem.titleView, arrow: .up, from: screen, size: CGSize(width: dp(340), height: dp(680)), bar: false)   // [ipad-polish] under the title in two panes
             screen.present(ChatInfoSheet.make(model: model, account: self.account,
                                               modelName: self.botStore?.profile(named: model.profile)?.model,
                                               store: self.sessionStore,

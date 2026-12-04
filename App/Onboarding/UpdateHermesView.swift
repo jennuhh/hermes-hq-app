@@ -79,15 +79,15 @@ import UIKit
 
 struct UpdateHermesView: View {
     let model: UpdateHermesModel
-    @ScaledMetric(relativeTo: .body) private var height: CGFloat = 34
+    @ScaledMetric(relativeTo: .body) private var height: CGFloat = dp(34)
 
     var body: some View {
         GeometryReader { proxy in
             ScrollView {
                 content
-                    .frame(maxWidth: 440)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 32)
+                    .frame(maxWidth: dp(440))
+                    .padding(.horizontal, dp(24))
+                    .padding(.vertical, dp(32))
                     .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
         }
@@ -100,7 +100,7 @@ struct UpdateHermesView: View {
 
     private var content: some View {
         VStack(spacing: 0) {
-            WornAppIcon(side: 72)
+            WornAppIcon(side: dp(72))
             Text(OutdatedCopy.title)
                 .font(Font.hq(.title2).weight(.hqBold))
                 .foregroundStyle(Color.hqLabel)
@@ -108,7 +108,7 @@ struct UpdateHermesView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("update-hermes.title")
-                .padding(.top, 20)
+                .padding(.top, dp(20))
             Text(model.recovery)
                 .font(Font.hq(.body))
                 .foregroundStyle(Color.hqLabel2)
@@ -116,8 +116,8 @@ struct UpdateHermesView: View {
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("update-hermes.recovery")
-                .padding(.top, 12)
-            VStack(alignment: .leading, spacing: 3) {
+                .padding(.top, dp(12))
+            VStack(alignment: .leading, spacing: dp(3)) {
                 Text(model.name).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                     .accessibilityIdentifier("update-hermes.name")
                 Text(model.release).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
@@ -125,11 +125,11 @@ struct UpdateHermesView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 14)
-            .padding(.horizontal, 16)
+            .padding(.vertical, dp(14))
+            .padding(.horizontal, dp(16))
             .background(RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous).fill(Color(uiColor: HQPalette.groupedCard)))
-            .padding(.top, 24)
-            VStack(spacing: 12) {
+            .padding(.top, dp(24))
+            VStack(spacing: dp(12)) {
                 if model.canUpdateHere {
                     // [update-flow] The same sheet as Command Center's: names the gateway, waits for its bots, confirms.
                     Button(action: model.updateHermes) {
@@ -159,8 +159,8 @@ struct UpdateHermesView: View {
             }
             .controlSize(.large)
             .disabled(model.busy)
-            .padding(.top, 24)
-            HStack(spacing: 8) {
+            .padding(.top, dp(24))
+            HStack(spacing: dp(8)) {
                 if model.busy { ProgressView().controlSize(.small) }
                 Text(model.status)
                     .font(Font.hq(.footnote))
@@ -169,10 +169,10 @@ struct UpdateHermesView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("update-hermes.status")
             }
-            .frame(minHeight: 24)
+            .frame(minHeight: dp(24))
             .opacity(model.status.isEmpty ? 0 : 1)
             .accessibilityHidden(model.status.isEmpty)
-            .padding(.top, 16)
+            .padding(.top, dp(16))
         }
         .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.fade), fades: true), value: model.phase)
     }

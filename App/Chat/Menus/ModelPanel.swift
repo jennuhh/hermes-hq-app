@@ -123,9 +123,9 @@ final class ModelPanelView: UIView {
     private var busy = false
 
     // [ui-sizing 2026-11-09] 16 pt in from the edge and 12 between blocks (were 20 and 16): the bulkiest card in the chat.
-    private static let pad: CGFloat = 16
-    private static let blockGap: CGFloat = 12
-    static let radius: CGFloat = 34
+    private static let pad: CGFloat = MacIdiom.pt(16)
+    private static let blockGap: CGFloat = MacIdiom.pt(12)
+    static let radius: CGFloat = MacIdiom.pt(34)
 
     // MARK: Presenting
 
@@ -557,8 +557,8 @@ final class ModelPanelView: UIView {
 
     /// The card's resting frame, sized to its content and kept between the safe top and `floorY`.
     private func restingFrame() -> CGRect {
-        let width = min(bounds.width - 24, 440)
-        let top = safeAreaInsets.top + 12
+        let width = min(bounds.width - dp(24), 440)
+        let top = safeAreaInsets.top + dp(12)
         let room = max(120, floorY - top)
         let height = layoutContent(width: width)
         let shown = min(height, room)
@@ -573,7 +573,7 @@ final class ModelPanelView: UIView {
         if style == .sheet { return layoutSheet(width: width) }
         let pad = Self.pad
         let inner = width - 2 * pad
-        var y: CGFloat = pad + 2
+        var y: CGFloat = pad + dp(2)
 
         // The model, across the card. Any name fits: the name takes up to three lines before it shrinks, and the maker
         // two (a provider's name can be a sentence), three at the accessibility sizes. The tag rides beside the name in
@@ -582,11 +582,11 @@ final class ModelPanelView: UIView {
         // The bot's face at the top corner; the name and maker take the width beside it, and the name ends in the
         // Switch Model chevrons.
         let faceSide = PanelFace.side
-        let textW = max(0, inner - faceSide - 12)
-        let chevronW = ceil(switchChevrons.intrinsicContentSize.width) + 2   // the symbol at its text size
+        let textW = max(0, inner - faceSide - dp(12))
+        let chevronW = ceil(switchChevrons.intrinsicContentSize.width) + dp(2)   // the symbol at its text size
         let nameRoom = max(0, textW - chevronW - 6)
-        let tagSize = state.tag == nil ? .zero : tagPill.sizeThatFits(CGSize(width: nameRoom / 2, height: 22))
-        let besidePill = max(0, nameRoom - tagSize.width - 8)
+        let tagSize = state.tag == nil ? .zero : tagPill.sizeThatFits(CGSize(width: nameRoom / 2, height: dp(22)))
+        let besidePill = max(0, nameRoom - tagSize.width - dp(8))
         var pillShown = false
         if state.tag != nil, besidePill > 0 {   // no room at all beside the pill: the tag goes inline
             nameLabel.attributedText = nameText(tagInline: false)
@@ -610,18 +610,18 @@ final class ModelPanelView: UIView {
         if !makerLabel.fit(width: textW).comfortable { makerLabel.text = ModelNames.shortProviderName(state.provider) }
         let makerH = makerLabel.fittedHeight(width: textW)
         nameLabel.frame = CGRect(x: pad, y: y, width: max(0, nameW), height: nameH)
-        tagPill.frame = CGRect(x: nameLabel.frame.maxX + 8, y: (y + (nameH - tagSize.height) / 2).rounded(),
+        tagPill.frame = CGRect(x: nameLabel.frame.maxX + dp(8), y: (y + (nameH - tagSize.height) / 2).rounded(),
                                width: tagSize.width, height: tagSize.height)
-        makerLabel.frame = CGRect(x: pad, y: y + nameH + 3, width: textW, height: makerH)   // [ui-sizing] 3 pt under the name (was 1)
+        makerLabel.frame = CGRect(x: pad, y: y + nameH + dp(3), width: textW, height: makerH)   // [ui-sizing] 3 pt under the name (was 1)
         // The chevrons on the name's first line, after the name (or its tag).
         let lineH = ceil(Self.font(.title2, .hqBold).lineHeight)
-        let chevronX = (pillShown ? tagPill.frame.maxX : nameLabel.frame.maxX) + 6
+        let chevronX = (pillShown ? tagPill.frame.maxX : nameLabel.frame.maxX) + dp(6)
         switchChevrons.frame = CGRect(x: chevronX, y: y, width: chevronW, height: min(nameH, lineH))
         switchSpinner.center = CGPoint(x: switchChevrons.frame.midX, y: switchChevrons.frame.midY)
         // The button takes the name and maker and the room beside them, up to the face.
-        switchButton.frame = CGRect(x: pad - 8, y: y - 6, width: textW + 14, height: max(44, nameH + 3 + makerH + 12))
+        switchButton.frame = CGRect(x: pad - dp(8), y: y - 6, width: textW + 14, height: max(44, nameH + dp(3) + makerH + 12))
         face.frame = CGRect(x: pad + inner - faceSide, y: y - 2, width: faceSide, height: faceSide)
-        y += max(nameH + 3 + makerH, faceSide - 2) + Self.blockGap
+        y += max(nameH + dp(3) + makerH, faceSide - dp(2)) + Self.blockGap
         if !offlineLabel.isHidden {
             offlineLabel.maxLines = 2
             let h = offlineLabel.fittedHeight(width: inner)
@@ -667,9 +667,9 @@ final class ModelPanelView: UIView {
         face.frame = CGRect(x: width - pad - side, y: y, width: side, height: side)
         // The name sits in the middle, between the disc and the face, ending in the Switch Model chevrons; its tag
         // follows it in lighter words (no room for a pill there). Two lines before it shrinks.
-        let textX = pad + side + 10
+        let textX = pad + side + dp(10)
         let textW = max(0, width - 2 * textX)
-        let chevronW = ceil(switchChevrons.intrinsicContentSize.width) + 2
+        let chevronW = ceil(switchChevrons.intrinsicContentSize.width) + dp(2)
         tagPill.isHidden = true
         nameLabel.attributedText = nameText(tagInline: true)
         nameLabel.maxLines = Self.accessibilityType ? 3 : 2
@@ -680,15 +680,15 @@ final class ModelPanelView: UIView {
         if makerLabel.text != state.provider { makerLabel.text = state.provider }
         if !makerLabel.fit(width: textW).comfortable { makerLabel.text = ModelNames.shortProviderName(state.provider) }
         let makerH = makerLabel.fittedHeight(width: textW)
-        let wordsH = nameH + 2 + makerH
+        let wordsH = nameH + dp(2) + makerH
         let top = y + max(0, ((side - wordsH) / 2).rounded())
         let nameX = ((width - nameW - 6 - chevronW) / 2).rounded()
         nameLabel.frame = CGRect(x: nameX, y: top, width: nameW, height: nameH)
         let lineH = ceil(Self.font(nameStyle, .hqBold).lineHeight)
         switchChevrons.frame = CGRect(x: nameX + nameW + 6, y: top, width: chevronW, height: min(nameH, lineH))
         switchSpinner.center = CGPoint(x: switchChevrons.frame.midX, y: switchChevrons.frame.midY)
-        makerLabel.frame = CGRect(x: textX, y: top + nameH + 2, width: textW, height: makerH)
-        switchButton.frame = CGRect(x: textX - 4, y: y - 4, width: textW + 8, height: max(side, wordsH) + 8)
+        makerLabel.frame = CGRect(x: textX, y: top + nameH + dp(2), width: textW, height: makerH)
+        switchButton.frame = CGRect(x: textX - 4, y: y - 4, width: textW + 8, height: max(side, wordsH) + dp(8))
         y += max(side, wordsH) + Self.blockGap
         if !offlineLabel.isHidden {
             offlineLabel.maxLines = 2
@@ -1089,8 +1089,8 @@ extension ModelPanelView {
                                         allModels: { nil }, closed: { _ in })
         adjust(&actions)
         let panel = ModelPanelView(actions: actions, chip: ModelChip(), state: state, floor: floor, face: (nil, "default"))
-        panel.frame = CGRect(x: 0, y: 0, width: hostWidth, height: 4000)
-        panel.layoutContent(width: min(hostWidth - 24, 440))
+        panel.frame = CGRect(x: 0, y: 0, width: hostWidth, height: dp(4000))
+        panel.layoutContent(width: min(hostWidth - dp(24), 440))
         for view in panel.content.subviews { view.layoutIfNeeded() }
         return (panel, panel.content)
     }
@@ -1103,7 +1103,7 @@ extension ModelPanelView {
                                         allModels: { nil }, closed: { _ in })
         adjust(&actions)
         let panel = ModelPanelView(actions: actions, chip: ModelChip(), state: state, floor: 0, face: (nil, "default"), style: .sheet)
-        panel.frame = CGRect(x: 0, y: 0, width: width, height: 900)
+        panel.frame = CGRect(x: 0, y: 0, width: width, height: dp(900))
         let height = panel.layoutContent(width: width)
         for view in panel.content.subviews { view.layoutIfNeeded() }
         return (panel, height)
@@ -1226,7 +1226,7 @@ private final class PanelScrollView: UIScrollView {
 /// auxiliary models live (owner 2026-11-01: the panel and Bot Info "need to work together … we're not overlapping
 /// things"); the panel holds this chat's.
 final class PanelFace: UIControl {
-    static let side: CGFloat = 48   // [ui-sizing] was 60, a quarter of the card's width on a 375 pt phone
+    static let side: CGFloat = MacIdiom.pt(48)   // [ui-sizing] was 60, a quarter of the card's width on a 375 pt phone
 
     private let face: HeadView
     /// Holds the face; its layer's speed is how fast the face thinks.
@@ -1405,9 +1405,9 @@ final class ThinkingBar: UIControl {
 
     /// The bar 22 pt thick (owner 2026-10-31: "I also want the effort selector bar to be wider"), the knob 34 and the
     /// level dots 6, as on the ring before it.
-    private static let lineWidth: CGFloat = 22
-    private static let knobSide: CGFloat = 34
-    private static let dotSide: CGFloat = 6
+    private static let lineWidth: CGFloat = MacIdiom.pt(22)
+    private static let knobSide: CGFloat = MacIdiom.pt(34)
+    private static let dotSide: CGFloat = MacIdiom.pt(6)
 
     override init(frame: CGRect) {
         fill = Theme.isDesktop ? nil : drive.makeFill()
@@ -2127,7 +2127,7 @@ final class PillLabel: UIView {
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
         let text = label.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: size.height))
-        return CGSize(width: ceil(text.width) + 16, height: ceil(label.font.lineHeight) + 6)
+        return CGSize(width: ceil(text.width) + dp(16), height: ceil(label.font.lineHeight) + MacIdiom.pt(6))
     }
 
     override func layoutSubviews() {
@@ -2263,12 +2263,12 @@ final class FactColumn: UIControl {
     var leadsTo: String? { didSet { if leadsTo != oldValue { relabel() } } }
     private let valueLabel = FitLabel()
     private let captionLabel = FitLabel()
-    private static let inset = UIEdgeInsets(top: 10, left: 6, bottom: 11, right: 6)
+    private static let inset = UIEdgeInsets(top: dp(10), left: dp(6), bottom: dp(11), right: dp(6))
     /// [session-context] Owner 2026-11-20, on the tiles under the Context card: "taking up Way too much space". On the
     /// sheet a tile is one line in the Context card's grammar, what it is leading and its value trailing ("Price ...
     /// Included ›"), 44 pt tall; it stacks as before only when the two won't sit side by side (a long price, the
     /// accessibility sizes, the Status dot).
-    private static let rowInset = UIEdgeInsets(top: 11, left: 14, bottom: 11, right: 14)
+    private static let rowInset = UIEdgeInsets(top: dp(11), left: dp(14), bottom: dp(11), right: dp(14))
     private var stackedValue = NSAttributedString(), stackedCaption = NSAttributedString()
     private var rowValue = NSAttributedString(), rowCaption = NSAttributedString()
     private var inRow = false
@@ -2360,7 +2360,7 @@ final class FactColumn: UIControl {
     func fitsRow(width: CGFloat) -> Bool {
         guard tile, dot.isHidden, !ModelPanelView.accessibilityType, !(fact?.value ?? "").isEmpty else { return false }
         let room = width - Self.rowInset.left - Self.rowInset.right
-        return ceil(rowCaption.size().width) + 12 + ceil(rowValue.size().width) <= room
+        return ceil(rowCaption.size().width) + dp(12) + ceil(rowValue.size().width) <= room
     }
 
     private func show(row: Bool, force: Bool = false) {
@@ -2413,10 +2413,10 @@ final class FactColumn: UIControl {
         captionLabel.frame = CGRect(x: inset.left, y: top + valueH + 1, width: width, height: captionH)
         guard !dot.isHidden else { return }
         // The dot leads the word, the two centred together (the word gives up the dot's room).
-        let wordW = min(width - 14, ceil(valueLabel.fittedWidth(width: width - 14)))
+        let wordW = min(width - dp(14), ceil(valueLabel.fittedWidth(width: width - dp(14))))
         let x = inset.left + ((width - wordW - 14) / 2).rounded()
-        dot.frame = CGRect(x: x, y: (top + valueH / 2 - 4).rounded(), width: 8, height: 8)
-        dot.layer.cornerRadius = 4
+        dot.frame = CGRect(x: x, y: (top + valueH / 2 - 4).rounded(), width: dp(8), height: dp(8))
+        dot.layer.cornerRadius = dp(4)
         valueLabel.frame = CGRect(x: x + 14, y: top, width: wordW, height: valueH)
     }
 }
@@ -2441,9 +2441,9 @@ final class ContextCard: UIControl {
     private let figureLabel = FitLabel()
     private let track = UIView()
     private let bar = UIView()
-    private static let barHeight: CGFloat = 6
+    private static let barHeight: CGFloat = MacIdiom.pt(6)
 
-    private var inset: UIEdgeInsets { onSheet ? ThinkingCard.inset : UIEdgeInsets(top: 11, left: 14, bottom: 13, right: 14) }
+    private var inset: UIEdgeInsets { onSheet ? ThinkingCard.inset : UIEdgeInsets(top: dp(11), left: dp(14), bottom: dp(13), right: dp(14)) }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -2519,7 +2519,7 @@ final class ContextCard: UIControl {
         let rowH = max(titleH, figureH)
         m.title = CGRect(x: inset.left, y: inset.top + ((rowH - titleH) / 2).rounded(), width: titleW, height: titleH)
         m.figure = CGRect(x: width - inset.right - room, y: inset.top + ((rowH - figureH) / 2).rounded(), width: room, height: figureH)
-        var y = inset.top + rowH + 10
+        var y = inset.top + rowH + dp(10)
         m.track = CGRect(x: inset.left, y: y, width: inner, height: Self.barHeight)
         y += Self.barHeight
         m.height = ceil(y + inset.bottom)
@@ -2548,6 +2548,7 @@ final class TitleSwitch: UIButton {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        hqPad()   // [mac-idiom] the app draws this button itself
         PointerEffects.surface(self, radius: 8)   // [mac] Feel list B: lit under the pointer, deeper while pressed
     }
 
@@ -2600,8 +2601,8 @@ final class PanelRow: UIButton {
     private let chevrons: UIImageView?
     private let toggle: UISwitch?
     private var symbol: String
-    private static let inset = UIEdgeInsets(top: 11, left: 14, bottom: 11, right: 14)
-    private static let iconWidth: CGFloat = 26
+    private static let inset = UIEdgeInsets(top: dp(11), left: dp(14), bottom: dp(11), right: dp(14))
+    private static let iconWidth: CGFloat = MacIdiom.pt(26)
 
     init(symbol: String, name: String, end: End) {
         self.symbol = symbol
@@ -2610,6 +2611,7 @@ final class PanelRow: UIButton {
         chevrons = end == .menu ? UIImageView(image: UIImage(systemName: "chevron.up.chevron.down")) : nil
         toggle = end == .toggle ? UISwitch() : nil
         super.init(frame: .zero)
+        hqPad()   // [mac-idiom] the app draws this button itself
         PointerEffects.surface(self)   // [mac] Feel list B: lit under the pointer, deeper while pressed
         icon.contentMode = .center
         nameWords.text = name
@@ -2692,8 +2694,8 @@ final class PanelRow: UIButton {
 
     private func plan(width: CGFloat) -> Plan {
         let inset = Self.inset
-        let x = inset.left + Self.iconWidth + 12
-        let endRoom = endWidth > 0 ? endWidth + 8 : 0
+        let x = inset.left + Self.iconWidth + dp(12)
+        let endRoom = endWidth > 0 ? endWidth + dp(8) : 0
         let room = max(0, width - x - inset.right - endRoom)
         let showsValue = !switchShown && !(valueWords.text ?? "").isEmpty
         let hasNote = !(noteWords.text ?? "").isEmpty
@@ -2704,7 +2706,7 @@ final class PanelRow: UIButton {
         let nameW: CGFloat, besideRoom: CGFloat
         if hasNote && showsValue {
             besideRoom = min(ceil(valueWords.fittedWidth(width: room)), room / 2)
-            nameW = max(0, room - besideRoom - 12)
+            nameW = max(0, room - besideRoom - dp(12))
         } else {
             nameW = min(room, ceil(nameWords.fittedWidth(width: room)))
             besideRoom = max(0, room - nameW - 12)
@@ -2854,7 +2856,7 @@ class BackedGlassCard: UIVisualEffectView {
     /// Inside the glass's edge by a point, so no corner of the backing shows past the glass's own rounding.
     private func syncBacking() {
         guard backing.superview != nil else { return }
-        backing.bounds = CGRect(origin: .zero, size: CGSize(width: max(0, bounds.width - 2), height: max(0, bounds.height - 2)))
+        backing.bounds = CGRect(origin: .zero, size: CGSize(width: max(0, bounds.width - dp(2)), height: max(0, bounds.height - dp(2))))
         backing.center = center
         backing.layer.cornerRadius = max(0, min(ModelPanelView.radius, bounds.height / 2) - 1)
     }

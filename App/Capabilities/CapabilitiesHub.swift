@@ -139,7 +139,7 @@ struct CapabilitiesHubView: View {
             Button {
                 PluginUpdateFlow.shared.run(model: app, from: router.presenter)
             } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     SettingsRowLabel(title: busy ? update.rowLabel : SettingsSearch.checkPluginUpdatesLabel,
                                      systemImage: "arrow.down.circle")
                     Spacer(minLength: 16)

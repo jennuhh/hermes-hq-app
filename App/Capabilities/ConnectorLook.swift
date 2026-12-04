@@ -58,11 +58,11 @@ struct ConnectorStatusLine: View {
     var words: String
     var tone: ConnectorTone
     /// The dot grows with the words, up to 10 pt.
-    @ScaledMetric(relativeTo: .subheadline) private var side: CGFloat = 7
+    @ScaledMetric(relativeTo: .subheadline) private var side: CGFloat = dp(7)
 
     var body: some View {
         let dot = min(side, 10)
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
             Circle().fill(tone.dot).frame(width: dot, height: dot)
                 // centred on the first line's lowercase letters, not sitting on its baseline
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] + dot * 0.32 }
@@ -81,7 +81,7 @@ struct ConnectorStateBadge: View {
     var body: some View {
         let tint = tone == .quiet || tone == .busy ? Color.hqLabel2 : tone.dot
         Text(words).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(tint)
-            .padding(.horizontal, 8).padding(.vertical, 2)
+            .padding(.horizontal, dp(8)).padding(.vertical, dp(2))
             .background(tint.opacity(0.14), in: Capsule())
     }
 }
@@ -101,17 +101,17 @@ struct ConnectorHeader<Logo: View>: View {
         Section {
             // One row: what it does sits under the name and logo, not in a row of its own under a rule that started
             // at the name.
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: dp(10)) {
+                HStack(alignment: .center, spacing: dp(14)) {
                     logo()
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: dp(5)) {
                         Text(title).font(Font.hq(.title3).weight(.hqBold)).foregroundStyle(Color.hqLabel)
                             .fixedSize(horizontal: false, vertical: true)
                         if state != nil || kind != nil {
                             // A long kind goes under the badge rather than squeezing it.
                             ViewThatFits(in: .horizontal) {
-                                HStack(spacing: 6) { badge; kindText }
-                                VStack(alignment: .leading, spacing: 4) { badge; kindText }
+                                HStack(spacing: dp(6)) { badge; kindText }
+                                VStack(alignment: .leading, spacing: dp(4)) { badge; kindText }
                             }
                         }
                     }
@@ -122,7 +122,7 @@ struct ConnectorHeader<Logo: View>: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, dp(6))
         }
     }
 

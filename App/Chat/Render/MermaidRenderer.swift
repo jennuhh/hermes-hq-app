@@ -595,7 +595,7 @@ nonisolated enum MermaidRenderer {
             para.alignment = .center
             para.lineBreakMode = .byWordWrapping
             let attrs: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: palette.textColor, .paragraphStyle: para]
-            let inset = frame.insetBy(dx: labelInset + (node.shape == .diamond ? 10 : 0), dy: 4)
+            let inset = frame.insetBy(dx: labelInset + (node.shape == .diamond ? dp(10) : 0), dy: 4)
             let measured = (node.label as NSString).boundingRect(with: CGSize(width: inset.width, height: .greatestFiniteMagnitude),
                                                                  options: [.usesLineFragmentOrigin, .usesFontLeading],
                                                                  attributes: attrs, context: nil)
@@ -609,7 +609,7 @@ nonisolated enum MermaidRenderer {
 
     /// How many arches sit side by side before they share a lane again, and the gap between lanes.
     static let archTiers = 6
-    static let archStep: CGFloat = 14
+    static let archStep: CGFloat = MacIdiom.pt(14)
 
     /// A node's arrow to itself: a small loop off its side (its top, in a sideways chart), with the words beside it.
     private static func drawSelfLoop(_ edge: MermaidDiagram.FlowEdge, at r: CGRect, horizontal: Bool, palette: Palette,

@@ -231,7 +231,7 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
             guard let self, let row = self.rows[key] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
                 JobRowView(row: row, open: { [weak self] in self.map { $0.collectionView.pressRow(at: $0.dataSource.indexPath(for: .job(key))) } })
-            }
+            }.hqMargins()
             .margins(.all, 0)
             cell.accessibilityIdentifier = "job-row-\(key)"
             cell.configurationUpdateHandler = { cell, state in
@@ -245,7 +245,7 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
             }
         }
         let completedCell = UICollectionView.CellRegistration<SoftCardListCell, Int> { cell, _, count in
-            cell.contentConfiguration = UIHostingConfiguration { ShowCompletedRowView(count: count) }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { ShowCompletedRowView(count: count) }.hqMargins().margins(.all, 0)
             cell.accessibilityIdentifier = "jobs.show-completed"
             cell.configurationUpdateHandler = { cell, state in
                 #if targetEnvironment(macCatalyst)
@@ -263,11 +263,11 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
             }
         }
         let countCell = UICollectionView.CellRegistration<SoftCardListCell, String> { cell, _, text in
-            cell.contentConfiguration = UIHostingConfiguration { PageCountView(text: text) }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { PageCountView(text: text) }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let skeletonCell = UICollectionView.CellRegistration<SoftCardListCell, Int> { cell, _, _ in
-            cell.contentConfiguration = UIHostingConfiguration { PageSkeletonRow() }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { PageSkeletonRow() }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let slowCell = UICollectionView.CellRegistration<SoftCardListCell, Item> { [weak self] cell, _, _ in
@@ -278,17 +278,17 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
                     self.reload(animated: false)
                     Task { await self.store.refresh() }
                 }, identifier: "jobs.slow")
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let emptyCell = UICollectionView.CellRegistration<SoftCardListCell, String> { cell, _, text in
-            cell.contentConfiguration = UIHostingConfiguration { JobsEmptyNoteView(text: text) }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { JobsEmptyNoteView(text: text) }.hqMargins().margins(.all, 0)
             cell.accessibilityIdentifier = "jobs.empty"
             cell.backgroundConfiguration = .clear()
         }
         let blueprintCell = UICollectionView.CellRegistration<SoftCardListCell, String> { [weak self] cell, _, key in
             guard let self, let blueprint = self.blueprintRows[key] else { return }
-            cell.contentConfiguration = UIHostingConfiguration { BlueprintRowView(blueprint: blueprint) }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { BlueprintRowView(blueprint: blueprint) }.hqMargins().margins(.all, 0)
             cell.accessibilityIdentifier = "blueprint-row-\(key)"
             cell.configurationUpdateHandler = { cell, state in
                 #if targetEnvironment(macCatalyst)
@@ -464,7 +464,7 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
         let onCard = BackdropCards.on(self)
         header.contentConfiguration = UIHostingConfiguration {
             JobsPlainHeaderView(title: "Blueprints", count: blueprintRows.count, onCard: onCard)
-        }.margins(.all, 0)
+        }.hqMargins().margins(.all, 0)
         header.backgroundConfiguration = .clear()
         header.accessibilityIdentifier = "jobs.section.Blueprints"
     }
@@ -497,7 +497,7 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
         let onCard = BackdropCards.on(self)
         header.contentConfiguration = UIHostingConfiguration {
             JobSectionHeaderView(section: section, count: count, open: open, toggle: toggle, onCard: onCard)
-        }.margins(.all, 0)
+        }.hqMargins().margins(.all, 0)
         header.backgroundConfiguration = .clear()
         header.accessibilityIdentifier = "jobs.section.\(section.rawValue)"
     }

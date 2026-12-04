@@ -797,8 +797,8 @@ struct SubagentsView: View {
         } label: {
             HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : 12) {
                 HQRadioMark(selected: selected)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(3)) {
+                    HStack(spacing: dp(6)) {
                         Text(title)
                             .font(Font.hq(.body))
                             .foregroundStyle(available ? Color.hqLabel : Color.hqLabel2)
@@ -835,13 +835,13 @@ struct SubagentsView: View {
         Text(title)
             .font(Font.hq(.caption2).weight(.semibold))
             .foregroundStyle(foreground)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
+            .padding(.horizontal, dp(7))
+            .padding(.vertical, dp(2))
             .background(Capsule().fill(fill))
     }
 
     private func blockedNoticeRow(_ reason: String, in state: DelegationRoutingState) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             Label("Active Backend Unavailable", systemImage: "exclamationmark.triangle.fill")
                 .font(Font.hq(.subheadline).weight(.semibold))
                 .foregroundStyle(Color.hqOrange)
@@ -851,7 +851,7 @@ struct SubagentsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             if !routing.readOnly {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: dp(8)) {
                         if DelegationMode.isPluginMode(state.configured) {
                             pluginPrimaryActionButton
                         }
@@ -862,7 +862,7 @@ struct SubagentsView: View {
                         .hqMacFormButton()
                         .accessibilityIdentifier("subagents.backend.switch-default")
                     }
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: dp(8)) {
                         if DelegationMode.isPluginMode(state.configured) {
                             pluginPrimaryActionButton
                         }
@@ -876,17 +876,17 @@ struct SubagentsView: View {
                 }
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, dp(6))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("subagents.backend.blocked")
     }
 
     @ViewBuilder
     private func pluginSetupRow(in state: DelegationRoutingState) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             switch routing.pluginState {
             case .loading:
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     ProgressView().controlSize(.small)
                     Text("Checking Advanced Delegation plugin…")
                         .font(Font.hq(.footnote))
@@ -916,7 +916,7 @@ struct SubagentsView: View {
                     .foregroundStyle(Color.hqLabel2)
                     .fixedSize(horizontal: false, vertical: true)
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: dp(8)) {
                         if routing.canAskRestart {
                             pluginPrimaryActionButton
                         }
@@ -928,7 +928,7 @@ struct SubagentsView: View {
                         .disabled(routing.pluginBusy)
                         .accessibilityIdentifier("subagents.plugin.check-again")
                     }
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: dp(8)) {
                         if routing.canAskRestart {
                             pluginPrimaryActionButton
                         }
@@ -945,7 +945,7 @@ struct SubagentsView: View {
                 EmptyView()
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, dp(6))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("subagents.plugin.setup")
     }
@@ -958,7 +958,7 @@ struct SubagentsView: View {
                 Haptics.play(.light)
                 Task { _ = await routing.installAdvancedDelegation() }
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: dp(6)) {
                     if routing.pluginBusy { ProgressView().controlSize(.small) }
                     Text(routing.pluginBusy ? "Installing…" : "Install Advanced Delegation")
                 }
@@ -971,7 +971,7 @@ struct SubagentsView: View {
                 Haptics.play(.light)
                 Task { _ = await routing.enableAdvancedDelegation(key: key) }
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: dp(6)) {
                     if routing.pluginBusy { ProgressView().controlSize(.small) }
                     Text(routing.pluginBusy ? "Turning On…" : "Turn On Advanced Delegation")
                 }
@@ -984,7 +984,7 @@ struct SubagentsView: View {
                 Haptics.play(.light)
                 Task { await routing.askToRestart(botLabel: profileDisplayName) }
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: dp(6)) {
                     if routing.pluginBusy { ProgressView().controlSize(.small) }
                     Text(routing.pluginBusy ? "Asking…" : "Ask \(routing.mainBotName) to Restart Hermes")
                 }
@@ -1118,9 +1118,9 @@ struct SubagentsView: View {
         return Button {
             openRouteEditor(route: route, state: routing.state ?? DelegationRoutingState())
         } label: {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
+            HStack(alignment: .center, spacing: dp(12)) {
+                VStack(alignment: .leading, spacing: dp(3)) {
+                    HStack(spacing: dp(6)) {
                         Text(route.name)
                             .font(Font.hq(.body).monospaced().weight(.medium))
                             .foregroundStyle(Color.hqLabel)
@@ -1279,7 +1279,7 @@ struct SubagentsView: View {
                         Haptics.play(.selection)
                         Task { _ = await routing.usePreset(name) }
                     } label: {
-                        HStack(spacing: 8) {
+                        HStack(spacing: dp(8)) {
                             Text(name)
                                 .font(Font.hq(.body).monospaced())
                                 .foregroundStyle(Color.hqLabel)
@@ -1448,7 +1448,7 @@ struct SubagentsView: View {
 
     private func inactiveSubagentModelSection(_ state: DelegationRoutingState) -> some View {
         Section {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: dp(8)) {
                 Label("Subagent Model & Provider Inactive", systemImage: "info.circle")
                     .font(Font.hq(.subheadline).weight(.semibold))
                     .foregroundStyle(Color.hqLabel)
@@ -1465,7 +1465,7 @@ struct SubagentsView: View {
                     .accessibilityIdentifier("subagents.inactive-model.use-default")
                 }
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, dp(6))
             .id(Self.inactiveModelAnchor)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("subagents.inactive-model")
@@ -1492,9 +1492,9 @@ private struct ProfileRouteRow: View {
     private var enabled: Bool { entry != nil }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             Toggle(isOn: Binding(get: { enabled }, set: { onToggle($0) })) {
-                HStack(spacing: 6) {
+                HStack(spacing: dp(6)) {
                     Text(missing ? "\(name) (missing)" : name)
                         .font(Font.hq(.body))
                         .foregroundStyle(missing ? Color.hqLabel2 : Color.hqLabel)
@@ -1502,8 +1502,8 @@ private struct ProfileRouteRow: View {
                         Text("Default")
                             .font(Font.hq(.caption2).weight(.semibold))
                             .foregroundStyle(Color.hqTintText)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, dp(7))
+                            .padding(.vertical, dp(2))
                             .background(Capsule().fill(Color.hqTint.opacity(0.14)))
                     }
                 }
@@ -1783,7 +1783,7 @@ struct ModelRouteEditorView: View {
             ForEach(Array(draft.fallbackProviders.enumerated()), id: \.offset) { index, entry in
                 HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center) {
                     Text("\(index + 1).").foregroundStyle(Color.hqLabel2).monospacedDigit()
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text(catalog.modelName(entry.provider, entry.model)).foregroundStyle(Color.hqLabel)
                         Text(entry.provider.isEmpty ? entry.baseURL : catalog.providerName(entry.provider))
                             .font(Font.hq(.footnote))
@@ -1942,7 +1942,7 @@ struct ModelRouteEditorView: View {
             }
             .accessibilityIdentifier(id)
         } else {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(label)
                     .font(Font.hq(.caption))
                     .foregroundStyle(Color.hqLabel2)

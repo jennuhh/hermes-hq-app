@@ -173,7 +173,7 @@ struct LiveVoiceRow: View {
             } label: {
                 HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : 16) {
                     HQRadioMark(selected: selected)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text(voice.name).foregroundStyle(Color.hqLabel)
                         Text(voice.feel).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     }
@@ -191,10 +191,10 @@ struct LiveVoiceRow: View {
                 samples.toggle(engine, voice.id)
             } label: {
                 Image(systemName: isPlaying ? "stop.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 26))   // a11y-font-ok: a glyph sized to its fixed 44 pt button
+                    .font(.system(size: dp(26)))   // a11y-font-ok: a glyph sized to its fixed 44 pt button
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(Color.hqTint)
-                    .frame(width: 44, height: 44)
+                    .frame(width: dp(44), height: dp(44))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

@@ -142,7 +142,7 @@ struct ModelPricesView: View {
             // At the top: the list can be long, and the reason some prices are missing should be seen first.
             if model.fallbackFailed && !model.fallbackBusy && !sections.isEmpty {
                 Section {
-                    HStack(spacing: 10) {
+                    HStack(spacing: dp(10)) {
                         Text("List prices couldn’t be reached.").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                         Spacer(minLength: 8)
                         Button("Try Again") { model.retryFallback() }.hqBorderedButtonStyle()
@@ -152,7 +152,7 @@ struct ModelPricesView: View {
             }
             if model.fallbackBusy {
                 Section {
-                    HStack(spacing: 10) {
+                    HStack(spacing: dp(10)) {
                         ProgressView().controlSize(.small)
                         Text("Looking up list prices…").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     }
@@ -182,21 +182,21 @@ struct ModelPricesView: View {
         switch model.load {
         case .loading:
             Section {
-                HStack(spacing: 10) {
+                HStack(spacing: dp(10)) {
                     ProgressView().controlSize(.small)
                     Text("Loading models…").foregroundStyle(Color.hqLabel2)
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, dp(4))
                 .accessibilityIdentifier("prices.loading")
             }
         case .failed(let reason):
             Section {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: dp(8)) {
                     Text("Couldn’t load the models.").foregroundStyle(Color.hqLabel)
                     Text(reason).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     Button("Try Again") { model.retry() }.hqBorderedButtonStyle()
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, dp(4))
                 .accessibilityIdentifier("prices.failed")
             }
         case .ready:
@@ -218,8 +218,8 @@ struct PriceRowView: View {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
+            VStack(alignment: .leading, spacing: dp(3)) {
                 Text(row.name).foregroundStyle(Color.hqLabel).lineLimit(2)
                 // Mac polish #68: "No price listed" in the second grey too; the faintest (about 2.1:1 in the iOS look) is
                 // for glyphs and dividers, not words.
@@ -239,7 +239,7 @@ struct PriceRowView: View {
                 }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, dp(2))
         .contextMenu {
             Button { copy(row.model) } label: { Label("Copy Model ID", systemImage: "doc.on.doc") }
             if row.priced { Button { copy("\(row.name): \(row.detail)") } label: { Label("Copy Price", systemImage: "dollarsign.circle") } }
@@ -265,8 +265,8 @@ private struct PricesMacSearchPlacement: ViewModifier {
                 .safeAreaInset(edge: .top, spacing: 0) {
                     PricesMacSearch(text: $text)
                         .padding(.horizontal, MacInset.side)
-                        .padding(.top, 8)
-                        .padding(.bottom, 4)
+                        .padding(.top, dp(8))
+                        .padding(.bottom, dp(4))
                         .background(Color.hqGroupedPage)   // solid-ok: the Desktop Look has no glass
                 }
         } else if DeviceWord.isMac {
@@ -277,8 +277,8 @@ private struct PricesMacSearchPlacement: ViewModifier {
                 .safeAreaBar(edge: .top, spacing: 0) {
                     PricesMacSearch(text: $text)
                         .padding(.horizontal, MacInset.side)
-                        .padding(.top, 8)
-                        .padding(.bottom, 4)
+                        .padding(.top, dp(8))
+                        .padding(.bottom, dp(4))
                 }
         } else {
             content
@@ -292,7 +292,7 @@ struct PricesMacSearch: View {
     @Binding var text: String
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: dp(6)) {
             Image(systemName: "magnifyingglass").foregroundStyle(Color.hqLabel2).accessibilityHidden(true)
             // Mac polish #69: the hint words in the second grey, as the bar's search fields (not the system's faint one).
             TextField("Search Models", text: $text, prompt: Text("Search Models").foregroundStyle(Color.hqLabel2))
@@ -311,7 +311,7 @@ struct PricesMacSearch: View {
         }
         .font(Font.hq(.body))
         .modifier(PricesMacSearchBox())
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
     }
 }
 
@@ -322,14 +322,14 @@ private struct PricesMacSearchBox: ViewModifier {
         let _ = Theme.touch()
         if Theme.isDesktop {
             content
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.hqGroupedCard))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
+                .padding(.horizontal, dp(8))
+                .padding(.vertical, dp(5))
+                .background(RoundedRectangle(cornerRadius: dp(6), style: .continuous).fill(Color.hqGroupedCard))
+                .overlay(RoundedRectangle(cornerRadius: dp(6), style: .continuous).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
         } else {
             content
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.horizontal, dp(12))
+                .padding(.vertical, dp(8))
                 .hqGlassEffect(in: Capsule())
         }
     }

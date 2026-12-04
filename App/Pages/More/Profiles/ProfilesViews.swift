@@ -77,10 +77,10 @@ struct ProfilesListView: View {
                 Section {
                     ForEach(rows) { row in
                         ProfileRowView(model: model, row: row)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 6))
+                            .listRowInsets(EdgeInsets(top: 0, leading: dp(16), bottom: 0, trailing: dp(6)))
                     }
                 } footer: { HQSectionFooter {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: dp(6)) {
                         // Owner 2026-11-17 (Mac calls Q5): no "5 profiles" under the list on the Mac (the iPhone keeps it).
                         if !searching, !DeviceWord.isMac {
                             Text(ProfileName.count(model.rows.count)).accessibilityIdentifier("profiles.count")
@@ -123,18 +123,18 @@ struct ProfileRowView: View {
                 // edge, a 30 pt face, 8 pt above and below. A name and words too long to share the line (and every
                 // row at the larger text sizes) keep the two-line row.
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: dp(12)) {
                         HeadImage(raw: model.bot(row)?.head, profile: row.name, size: HQFont.scaled(30))
                             .accessibilityHidden(true)
                         Text(title).font(Font.hq(.body)).foregroundStyle(Color.hqLabel).lineLimit(1).fixedSize()
                         Spacer(minLength: 12)
                         Text(subtitle).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(1).fixedSize()
                     }
-                    .padding(.vertical, 8)
-                    HStack(spacing: 12) {
-                        HeadImage(raw: model.bot(row)?.head, profile: row.name, size: 40)
+                    .padding(.vertical, dp(8))
+                    HStack(spacing: dp(12)) {
+                        HeadImage(raw: model.bot(row)?.head, profile: row.name, size: dp(40))
                             .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: dp(3)) {
                             Text(title)
                                 .font(Font.hq(.body))
                                 .foregroundStyle(Color.hqLabel)
@@ -149,7 +149,7 @@ struct ProfileRowView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .multilineTextAlignment(.leading)
                     }
-                    .padding(.vertical, 12)
+                    .padding(.vertical, dp(12))
                 }
                 .contentShape(Rectangle())
             }
@@ -163,7 +163,7 @@ struct ProfileRowView: View {
             // rows and a chevron only on the one bot that can't be renamed or deleted. Rename and Delete move to a
             // long press and a swipe, as on Bots and Sessions; the default bot's menu simply leaves them out.
             SettingsChevron()   // [mac] Stress test 2026-10-31: the Mac's one quiet chevron (it drew iOS's here)
-                .frame(width: 44, height: 44)
+                .frame(width: dp(44), height: dp(44))
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if model.canChange(row) {
@@ -205,15 +205,15 @@ struct ProfileDetailView: View {
         let row = state.row
         List { Group {
             Section {
-                HStack(spacing: 14) {
-                    HeadImage(raw: model.bot(row)?.head, profile: row.name, size: 56)
+                HStack(spacing: dp(14)) {
+                    HeadImage(raw: model.bot(row)?.head, profile: row.name, size: dp(56))
                         .accessibilityHidden(true)
                     Text(model.title(row))
                         .font(Font.hq(.title3).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.vertical, 8)
+                .padding(.vertical, dp(8))
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isHeader)
             }
@@ -222,7 +222,7 @@ struct ProfileDetailView: View {
                 // Tester batch 3: the profile's own default model, changed here (Settings › Model is the default's).
                 if model.canChangeModel(row) {
                     ValueRow(title: "Default Model", value: model.modelValue(row)) { model.openDefaultModel(row, from: state.host) }
-                        .padding(.vertical, DeviceWord.isMac ? 0 : 6)   // [macpass-settings2] ValueRow has the Mac form's row height
+                        .padding(.vertical, DeviceWord.isMac ? 0 : dp(6))   // [macpass-settings2] ValueRow has the Mac form's row height
                         .accessibilityIdentifier("profiles.detail.model")
                         .disabled(model.modelChange.switching != nil)
                     // Tester 2026-10-30: this profile's own, not only the default's under Settings › Model.
@@ -277,7 +277,7 @@ struct ProfileDetailView: View {
                 // [macpass-settings2] On the Mac, push buttons under the form (as Bot Info's Duplicate Bot and Delete Bot),
                 // not a card of blue and red link rows.
                 Section {
-                    HStack(spacing: 8) {
+                    HStack(spacing: dp(8)) {
                         Button(renaming ? "Renaming…" : "Rename Bot…") { model.rename(row, state: state, from: state.host) }
                             .buttonStyle(MacPushButtonStyle(kind: .plain))
                             .accessibilityIdentifier("profiles.detail.rename")
@@ -332,12 +332,12 @@ struct ProfileDetailView: View {
 
     private func fact(_ label: String, _ value: String, id: String) -> some View {
         ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                 Text(label).foregroundStyle(Color.hqLabel)
                 Spacer(minLength: 12)
                 Text(value).foregroundStyle(Color.hqLabel2).lineLimit(1)
             }
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: dp(3)) {
                 Text(label).foregroundStyle(Color.hqLabel)
                 Text(value).foregroundStyle(Color.hqLabel2)
             }
@@ -360,7 +360,7 @@ struct ProfileDetailView: View {
 
     /// The folder: its path under the label, wrapping (a large text size must not cut the profile's own name); hold to copy.
     private func folder(_ path: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: dp(3)) {
             Text("Folder").foregroundStyle(Color.hqLabel)
             Text(path)
                 .font(Font.hq(.footnote).monospaced())
@@ -371,7 +371,7 @@ struct ProfileDetailView: View {
         }
         .font(Font.hq(.body))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 6)
+        .padding(.vertical, dp(6))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Folder, \(path)")
         .accessibilityIdentifier("profiles.detail.fact.folder")

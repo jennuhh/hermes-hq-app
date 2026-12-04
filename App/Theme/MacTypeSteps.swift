@@ -9,8 +9,9 @@
 import UIKit
 
 nonisolated enum MacTypeSteps {
-    /// Catalyst's iPad idiom draws the window at 77 %.
-    static let catalyst: CGFloat = 0.77
+    /// Screen points per window point: Catalyst's iPad idiom drew the window at 77 %; [mac-idiom] the Mac idiom draws it
+    /// at 100 %.
+    static let catalyst: CGFloat = ThemeState.macIdiom ? 1 : 0.77
 
     /// The trial is on: Debug, Mac, `-HQTypeSteps snapped`.
     static let on: Bool = {

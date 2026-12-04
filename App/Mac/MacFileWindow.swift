@@ -387,19 +387,19 @@ final class FileSceneDelegate: UIResponder, UIWindowSceneDelegate {
         windowScene.title = title   // the Window menu and Mission Control name it
         windowScene.titlebar?.titleVisibility = .hidden
         windowScene.titlebar?.toolbar = nil
-        windowScene.sizeRestrictions?.minimumSize = CGSize(width: 520, height: 420)
+        windowScene.sizeRestrictions?.minimumSize = CGSize(width: dp(520), height: dp(420))
         // Big enough to read a sheet's columns: the main window's size less a little (at least 900 × 680, at most
         // 1,400 × 1,000 screen points), just down and right of it, inside the screen's visible part.
         if let main = MainTabController.current?.view.window?.windowScene?.effectiveGeometry.systemFrame {
             let visible = MacSettingsWindow.visibleScreen(around: main)
-            let width = min(max(main.width - 80, 900), 1400), height = min(max(main.height - 60, 680), 1000)
+            let width = min(max(main.width - dp(80), 900), 1400), height = min(max(main.height - dp(60), 680), 1000)
             // [mac-feel D29] A second file never opens exactly over the first (it hid it whole, as if the click had
             // swapped the file): each one sits a step down and right of the file windows already there.
             var taken = MacFileWindow.scenes.filter { $0 !== windowScene }.map(\.effectiveGeometry.systemFrame.origin)
             #if DEBUG
             if UserDefaults.standard.bool(forKey: "HQDebugFileWindowsStack") { taken = [] }   // the old placing, for a "before" picture
             #endif
-            let frame = WindowFit.cascaded(CGRect(x: main.minX + 40, y: main.minY + 30, width: width, height: height), taken: taken, visible: visible)
+            let frame = WindowFit.cascaded(CGRect(x: main.minX + dp(40), y: main.minY + dp(30), width: width, height: height), taken: taken, visible: visible)
             // [macpass tools 2026-11-14] Asked for a moment after the window is up, not while it connects: asked then
             // (or on the next turn of the run loop, or when the scene turns active, both tried), the Mac put the window
             // at the screen's left edge and kept its page laid out for the old size, 146 points too high, so the bar

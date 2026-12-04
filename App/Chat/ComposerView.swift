@@ -248,9 +248,9 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// [ui-sizing 2026-11-09] At least 44, and room for the chip's title over its status: a fixed 44 held them
     /// touching at 100 % and clipped them from about 125 % (UI Scale or a larger text size).
     static var memoChipHeight: CGFloat {
-        max(44, ceil(HQFont.preferred(.subheadline).lineHeight + HQFont.preferred(.caption1).lineHeight) + 10)
+        max(44, ceil(HQFont.preferred(.subheadline).lineHeight + HQFont.preferred(.caption1).lineHeight) + MacIdiom.pt(10))
     }
-    private var chipExtra: CGFloat { memoChip == nil ? 0 : Self.memoChipHeight + 8 }
+    private var chipExtra: CGFloat { memoChip == nil ? 0 : Self.memoChipHeight + dp(8) }
     /// The recorder's row, inside the field's glass (the field keeps its height; the text view goes invisible).
     var recorderContent: UIView? {
         didSet {
@@ -402,7 +402,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         // [live words] From the row's own bottom, never the field's last frame: the screen asks while the bar is growing
         // to two rows, before the field has moved, and the recorder's circle drew 22 pt above its row.
         let y = bounds.height - ChatMetrics.control / 2 - toolbarPad
-        if Self.oneBox { return CGPoint(x: primaryButton.frame.midX - 36, y: y) }
+        if Self.oneBox { return CGPoint(x: primaryButton.frame.midX - dp(36), y: y) }
         let p = primaryButton.frame
         switch micPlacement {
         case .disc: return CGPoint(x: p.minX - barScaled(22), y: y)   // its disc 8 pt before the circle
@@ -450,18 +450,18 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// in the Mac's one box the model's name sits at the box's trailing end, before the mic (or the circle), and opens
     /// the same model panel as the iPhone's bubble. Not while the recorder or a draft memo has the box.
     private var macBoxChip: Bool { DeviceWord.isMac && Self.oneBox && recorderContent == nil && memoChip == nil }
-    private static let macChipHeight: CGFloat = 28
+    private static let macChipHeight: CGFloat = MacIdiom.pt(28)
     /// The Mac chip's width in a field `fieldW` wide (0 when it doesn't show or has no room).
     private func macChipWidth(fieldW: CGFloat) -> CGFloat {
         guard macBoxChip, modelChip.title != nil, !recorderTakesRow, !leadingHeld else { return 0 }
         // [macpass-chat r4] The chip leaves the text room for a whole "Message" (a long model name in a 900 pt window
         // cut the placeholder to "Mes…"): it narrows to what is left, and steps aside when that is under 56 pt.
         let font = textView.font ?? HQFont.preferred(.body)
-        let word = ceil(("Message" as NSString).size(withAttributes: [.font: font]).width) + 4
-        let left = fieldW - 2 * ChatMetrics.fieldPadH - micInset - 10 - word
-        let w = modelChip.fittedWidth(in: min(240, fieldW * 0.4, max(0, left)), height: Self.macChipHeight)
+        let word = ceil(("Message" as NSString).size(withAttributes: [.font: font]).width) + dp(4)
+        let left = fieldW - 2 * ChatMetrics.fieldPadH - micInset - dp(10) - word
+        let w = modelChip.fittedWidth(in: min(dp(240), fieldW * 0.4, max(0, left)), height: Self.macChipHeight)
         // [Mac AAA 2026-11-16] Never narrower than its words at full size: it steps aside instead (⋯ › Model stays).
-        return w >= max(56, modelChip.fullSizeWidth()) ? w : 0
+        return w >= max(dp(56), modelChip.fullSizeWidth()) ? w : 0
     }
 
     /// Reads the title again (after a switch, and each time the bar grows to two rows). A bubble on screen eases to
@@ -769,7 +769,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             probe.textContainer.lineFragmentPadding = 0
             probe.isScrollEnabled = false
             probe.text = "Message"
-            oneLineFit = (key, ceil(probe.sizeThatFits(CGSize(width: 400, height: CGFloat.greatestFiniteMagnitude)).height))
+            oneLineFit = (key, ceil(probe.sizeThatFits(CGSize(width: dp(400), height: CGFloat.greatestFiniteMagnitude)).height))
         }
         return max(0, min(3, (oneLineFit?.height ?? 0) - ChatMetrics.control))
     }
@@ -993,7 +993,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         if desktop {
             flatten(field)
             let trim = boxTrim
-            let box = CGRect(x: side - boxOutset, y: rowTop - 3 + trim, width: bounds.width - 2 * side + 2 * boxOutset, height: fieldHeight + 6 - trim)
+            let box = CGRect(x: side - boxOutset, y: rowTop - dp(3) + trim, width: bounds.width - 2 * side + 2 * boxOutset, height: fieldHeight + dp(6) - trim)
             desktopBox.frame = box
             let plainBox = Self.macPlainBox
             let fill = plainBox ? MacMessageBox.fill : ChatPalette.editor
@@ -1099,7 +1099,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     }
 
     /// [desktoplook] VOICE: the text view's trailing inset grows by 20 pt while the mic shows.
-    private var micInset: CGFloat { micShown ? 20 : 0 }
+    private var micInset: CGFloat { micShown ? dp(20) : 0 }
 
     /// [desktoplook] The primary slot moves 4 pt in so its smaller circle sits as far from the box's edge as ☰ does.
     private var primaryInset: CGFloat { Self.oneBox ? 4 : 0 }
@@ -1131,7 +1131,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let padH = ChatMetrics.fieldPadH
         guard barMode else {
             let chip = macChipWidth(fieldW: fieldW)
-            return (padH, max(0, fieldW - 2 * padH - micInset - (chip > 0 ? chip + 10 : 0)))
+            return (padH, max(0, fieldW - 2 * padH - micInset - (chip > 0 ? chip + dp(10) : 0)))
         }
         // [composer-expand] Two rows: the text has the whole top row, in line with the + disc's edge.
         if expanded { return (barScaled(16), max(0, fieldW - 2 * barScaled(16))) }
@@ -1610,12 +1610,12 @@ final class PrimaryButton: UIControl {
 
     /// A 48 pt hit box around the 44 pt slot.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        bounds.insetBy(dx: -2, dy: -2).contains(point)
+        bounds.insetBy(dx: -dp(2), dy: -dp(2)).contains(point)
     }
 
     /// [talk] Accessibility is told the size that takes the touch (44 pt), not the drawn circle's 40 (stress round 1).
     override var accessibilityFrame: CGRect {
-        get { UIAccessibility.convertToScreenCoordinates(bounds.insetBy(dx: -2, dy: -2), in: self) }
+        get { UIAccessibility.convertToScreenCoordinates(bounds.insetBy(dx: -dp(2), dy: -dp(2)), in: self) }
         set { super.accessibilityFrame = newValue }
     }
 
@@ -1751,8 +1751,8 @@ final class PrimaryButton: UIControl {
             // the ink disc at 77 %: there it keeps the plain box's proportions (about half the circle), a weight up.
             let deskMac = desk && !macTalk && DeviceWord.isMac
             let config = macTalk ? UIImage.SymbolConfiguration(pointSize: MacMessageBox.talkSymbol, weight: .bold)
-                : deskMac ? UIImage.SymbolConfiguration(pointSize: 15, weight: .bold)
-                : UIImage.SymbolConfiguration(pointSize: desk ? 13 : 17, weight: .semibold)
+                : deskMac ? UIImage.SymbolConfiguration(pointSize: MacIdiom.half(15), weight: .bold)
+                : UIImage.SymbolConfiguration(pointSize: MacIdiom.half(desk ? 13 : 17), weight: .semibold)
             if let image = UIImage(systemName: "waveform", withConfiguration: config) {
                 let size = image.size
                 symbol.frame = CGRect(x: ((s - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(),

@@ -555,14 +555,14 @@ final class BotInfoController: UIHostingController<HQScaledRoot<BotInfoView>> {
         let swap = { [self] in
             if folded {
                 let bot = model.bot
-                let host = UIHostingController(rootView: HStack(spacing: 8) {
+                let host = UIHostingController(rootView: HStack(spacing: dp(8)) {
                     BotAvatar(bot: bot, size: HQFont.scaled(26), tile: true, presence: false)
                     Text(bot.name).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel).lineLimit(1)
                 }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader))
                 host.view.backgroundColor = .clear
                 // Measured first: handed to the bar unsized, it was given the face's width and the name was cut away.
                 let room = max(120, (view.window?.bounds.width ?? 375) - 180)
-                let size = host.sizeThatFits(in: CGSize(width: room, height: 44))
+                let size = host.sizeThatFits(in: CGSize(width: room, height: dp(44)))
                 host.view.frame = CGRect(x: 0, y: 0, width: min(room, ceil(size.width)), height: max(28, ceil(size.height)))
                 host.view.translatesAutoresizingMaskIntoConstraints = true
                 navigationItem.titleView = host.view
@@ -641,7 +641,7 @@ struct BotInfoView: View {
         let bot = model.bot
         List {
             Section {
-                VStack(spacing: Theme.isDesktop ? 10 : 8) {
+                VStack(spacing: Theme.isDesktop ? dp(10) : dp(8)) {
                     // [botslist] The head with the list's status badge (parity §3 L213, `info-sheet.tsx:142-155`).
                     // [compact] 80 pt (was 96): the header filled half the sheet (owner 2026-10-17).
                     BotInfoFace(model: model, size: Theme.isDesktop ? 96 : 80)
@@ -662,10 +662,10 @@ struct BotInfoView: View {
                     }
                     BotInfoStatusLine(model: model)
                     BotInfoTiles(model: model)
-                        .padding(.top, 6)
+                        .padding(.top, dp(6))
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.bottom, 4)
+                .padding(.bottom, dp(4))
                 .listRowBackground(Color.clear)
             }
             .listSectionSpacing(.compact)
@@ -676,7 +676,7 @@ struct BotInfoView: View {
                     .opacity(model.headerFolded ? 0 : 1)   // [ui-sizing] the pinned copy stands in for it
                     .accessibilityHidden(model.headerFolded)
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { tabsTop = $0; refold() }
-                    .hqSegmentRow(otherwise: EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
+                    .hqSegmentRow(otherwise: EdgeInsets(top: 0, leading: 0, bottom: dp(4), trailing: 0))
             }
             .listSectionSpacing(.compact)
 
@@ -702,8 +702,8 @@ struct BotInfoView: View {
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { barBottom = $0; refold() }
                 if model.headerFolded {
                     tabsStrip
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 8)
+                        .padding(.horizontal, dp(16))
+                        .padding(.bottom, dp(8))
                         .background(Color.hqGroupedPage)
                 }
             }
@@ -730,7 +730,7 @@ struct BotInfoFace: View {
             .overlay(alignment: .bottomTrailing) {
                 // Not over the face's own badge (attention, waking, working, computer): that corner is the status's.
                 if model.online, !Self.hasBadge(bot) {
-                    EditFaceBadge(height: BotAvatar.badgeSize(size) + 4).offset(x: 4, y: 4)
+                    EditFaceBadge(height: BotAvatar.badgeSize(size) + 4).offset(x: dp(4), y: 4)
                 }
             }
             .contentShape(Rectangle())
@@ -777,7 +777,7 @@ struct EditFaceBadge: View {
             .foregroundStyle(Color.hqOnTint)   // [paper-ink]
             .frame(width: height, height: height)
             .background(Circle().fill(Color.hqTint))
-            .background(Circle().fill(Color.hqGroupedPage).padding(-2))
+            .background(Circle().fill(Color.hqGroupedPage).padding(-dp(2)))
             .accessibilityHidden(true)
     }
 }
@@ -929,13 +929,13 @@ struct BotInfoStatusLine: View {
     @Bindable var model: BotInfoModel
     /// The dot's size: Caption 2 (11 pt at the default size), growing with the text but never past 14 pt, as the
     /// gateway card's dot, so it isn't a blot at accessibility sizes (UX study #12).
-    @ScaledMetric(relativeTo: .caption2) private var dotPoint: CGFloat = 11
+    @ScaledMetric(relativeTo: .caption2) private var dotPoint: CGFloat = dp(11)
 
     var body: some View {
         let bot = model.bot
         if let status = BotList.infoStatus(bot) {
             let colour = status.tone == .tint ? Color.hqTint : status.tone == .attention ? Color.hqOrange : Color.hqLabel2
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                 // The dot sits in the words (a small type size, so it grows with the text and wraps with the first
                 // line at the largest sizes instead of floating beside the block); the text is the dot's own tone.
                 Text("\(Text(Image(systemName: "circle.fill")).font(dotFont))\u{00A0}\(status.text)")
@@ -949,11 +949,11 @@ struct BotInfoStatusLine: View {
                     Text("·").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel3).accessibilityHidden(true)
                     Button { model.screen() } label: {
                         // A 44 pt target (UX study #169) that doesn't make the line taller when Watch comes and goes.
-                        Text("Watch").padding(.vertical, 13).contentShape(Rectangle())
+                        Text("Watch").padding(.vertical, dp(13)).contentShape(Rectangle())
                     }
                         .font(Font.hq(.footnote).weight(.semibold))
                         .buttonStyle(.borderless)
-                        .padding(.vertical, -13)
+                        .padding(.vertical, -dp(13))
                         .accessibilityIdentifier("bot-info.watch")
                         .accessibilityHint("Shows what it is doing on its computer.")
                 }
@@ -976,7 +976,7 @@ struct BotInfoAbout: View {
     private var cut: Bool { fullHeight > foldedHeight + 1 }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             Text("About").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).accessibilityAddTraits(.isHeader)
             Text(text)
                 .foregroundStyle(Color.hqLabel)
@@ -1002,14 +1002,14 @@ struct BotInfoAbout: View {
                     Button(expanded ? "Less" : "More") { Haptics.play(.selection); expanded.toggle() }
                         .font(Font.hq(.footnote).weight(.semibold))
                         .buttonStyle(.borderless)
-                        .frame(minHeight: 44)
+                        .frame(minHeight: dp(44))
                         .contentShape(Rectangle())
                         .accessibilityIdentifier("bot-info.about.toggle")
                         .accessibilityHint("Shows the whole description.")
                 }
             }
         }
-        .padding(.vertical, Theme.isDesktop ? 12 : 2)   // [compact] iOS look: the List row pads it already
+        .padding(.vertical, Theme.isDesktop ? dp(12) : dp(2))   // [compact] iOS look: the List row pads it already
     }
 }
 
@@ -1144,13 +1144,13 @@ struct BotInfoConversations: View {
     /// Duplicate Bot in both looks and dims when disabled), with an optional plain subtitle under it.
     private func action(_ title: String, detail: String? = nil, id: String, run: @escaping () -> Void) -> some View {
         Button(action: run) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: dp(2)) {
                 Text(title)
                 if let detail {
                     Text(detail).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 }
             }
-            .padding(.vertical, detail == nil ? 0 : 4)
+            .padding(.vertical, detail == nil ? 0 : dp(4))
         }
         .accessibilityIdentifier(id)
     }
@@ -1159,12 +1159,12 @@ struct BotInfoConversations: View {
     /// side the title was cut to a word or two ([botinfo-chats] "Visa forms" read "Visa for…" at AX-L).
     @ViewBuilder private func recentLabel(_ session: SessionSummary) -> some View {
         if typeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: dp(2)) {
                 Text(session.title).foregroundStyle(Color.hqLabel).lineLimit(2)
                 Text(ListTime.string(session.lastActive)).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
             }
         } else {
-            HStack(spacing: 8) {
+            HStack(spacing: dp(8)) {
                 Text(session.title).foregroundStyle(Color.hqLabel).lineLimit(1)
                 Spacer(minLength: 8)
                 Text(ListTime.string(session.lastActive)).foregroundStyle(Color.hqLabel2).lineLimit(1).fixedSize()

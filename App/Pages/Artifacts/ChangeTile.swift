@@ -151,7 +151,7 @@ struct ChangeTileView: View {
         Form {
             Section {
                 ChangeTileHeader(model: model)
-                    .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 16))
+                    .listRowInsets(EdgeInsets(top: dp(10), leading: dp(12), bottom: dp(10), trailing: dp(16)))
             }
             Section {
                 TextField(model.mode.placeholder, text: $model.what, axis: .vertical)
@@ -161,7 +161,7 @@ struct ChangeTileView: View {
                     .accessibilityIdentifier("tile.change.field")
             } header: { HQSectionLabel { Text(model.mode.promptHeader) } }
             Section {
-                PagesFlowLayout(spacing: 6, lineSpacing: 6) {
+                PagesFlowLayout(spacing: dp(6), lineSpacing: 6) {
                     ForEach(TileChangeWords.quick, id: \.words) { change in
                         ChangeTileChip(label: change.label, words: change.words, symbol: change.symbol,
                                        on: TileChangeWords.contains(model.what, change.words)) {
@@ -169,8 +169,8 @@ struct ChangeTileView: View {
                         }
                     }
                 }
-                .padding(.vertical, 4)
-                .listRowInsets(EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10))
+                .padding(.vertical, dp(4))
+                .listRowInsets(EdgeInsets(top: dp(4), leading: dp(10), bottom: dp(4), trailing: dp(10)))
             } header: { HQSectionLabel { Text("Quick Changes") } } footer: { HQSectionFooter {
                 Text(model.mode.footer(model.bot.name))
             } }
@@ -187,7 +187,7 @@ private struct ChangeTileHeader: View {
     var body: some View {
         let width = HQFont.scaled(96), height = HQFont.scaled(72)
         let shape = RoundedRectangle(cornerRadius: HQShape.radius(10, .card), style: .continuous)
-        HStack(spacing: 12) {
+        HStack(spacing: dp(12)) {
             Rectangle()
                 .fill(model.picture.flatMap(PinPictures.edgeColor).map { Color(uiColor: $0) } ?? Color.hqFill3)
                 .overlay {
@@ -202,12 +202,12 @@ private struct ChangeTileHeader: View {
                 .clipShape(shape)
                 .overlay { shape.strokeBorder(Color.hqStroke, lineWidth: HQShape.line(Theme.isDesktop ? 1 : 0.5)) }
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(model.name)
                     .font(Font.hq(.subheadline).weight(.semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(2)
-                HStack(spacing: 6) {
+                HStack(spacing: dp(6)) {
                     HeadImage(raw: model.bot.head, profile: model.bot.id, size: HQFont.scaled(18))
                         .frame(width: HQFont.scaled(18), height: HQFont.scaled(18))
                         .allowsHitTesting(false)
@@ -218,7 +218,7 @@ private struct ChangeTileHeader: View {
                         .lineLimit(1)
                 }
                 if let status = model.status, let first = status.first {
-                    HStack(spacing: 6) {
+                    HStack(spacing: dp(6)) {
                         Image(systemName: "clock").hqSymbolFont(12, cap: 18)
                             .frame(width: HQFont.scaled(18))
                         Text(first.uppercased() + status.dropFirst()).lineLimit(1)
@@ -244,15 +244,15 @@ private struct ChangeTileChip: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: dp(5)) {
                 Image(systemName: on ? "checkmark" : (UIImage(systemName: symbol) != nil ? symbol : "sparkles"))
                     .hqSymbolFont(11, weight: .semibold, cap: 18)
                 Text(label).lineLimit(2).multilineTextAlignment(.leading)
             }
             .font(Font.hq(.footnote).weight(on && !DeviceWord.isMac ? .semibold : .medium))   // [type] Mac: the tick and tint show it
             .foregroundStyle(on ? Color.hqTintText : Color.hqLabel)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, dp(10))
+            .padding(.vertical, dp(6))
             .background(Capsule().fill(on ? Color.hqTint.opacity(0.16) : Color.hqFill3))
             .overlay { Capsule().strokeBorder(on ? Color.hqTint.opacity(0.5) : Color.clear, lineWidth: HQShape.hairline) }
             .contentShape(Capsule())
@@ -275,21 +275,21 @@ struct TileChangingVeil: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             Color.hqPage.opacity(0.35)
-            HStack(spacing: 6) {
+            HStack(spacing: dp(6)) {
                 ProgressView().controlSize(.mini)
                 Text(words)
                     .font(Font.hq(.caption).weight(.semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .padding(.horizontal, dp(10))
+            .padding(.vertical, dp(5))
             .hqTileMark(Capsule())   // [Mac AAA 2026-11-17] its own tone over any picture
             .overlay { Capsule().strokeBorder(Color.hqStroke, lineWidth: HQShape.line(0.5)) }
-            .padding(8)
+            .padding(dp(8))
         }
         .overlay {
-            Rectangle().strokeBorder(Color.hqTint.opacity(bright ? 0.85 : 0.35), lineWidth: 2)
+            Rectangle().strokeBorder(Color.hqTint.opacity(bright ? 0.85 : 0.35), lineWidth: dp(2))
         }
         .allowsHitTesting(false)
         .onAppear {
@@ -307,7 +307,7 @@ struct TileChangedRing: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Rectangle().strokeBorder(Color.hqTint, lineWidth: 3)
+        Rectangle().strokeBorder(Color.hqTint, lineWidth: dp(3))
             .opacity(faded ? 0 : 1)
             .allowsHitTesting(false)
             .onAppear {

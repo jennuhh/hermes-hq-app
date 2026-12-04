@@ -10,7 +10,7 @@ struct WhereView: View {
     var body: some View {
         GuidePage(id: "onboarding.where", heading: OnboardingCopy.Where.heading) {
             GuideParagraph(OnboardingCopy.Where.lead)
-            VStack(spacing: 10) {
+            VStack(spacing: dp(10)) {
                 ForEach(OnboardingCopy.Where.choices, id: \.id) { choice in
                     GuideChoiceRow(symbol: choice.symbol, title: choice.title, text: choice.text, id: "onboarding.where." + choice.id) {
                         go(choice.step)

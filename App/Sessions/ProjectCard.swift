@@ -29,9 +29,9 @@ enum ProjectCardSlice {
 
 @MainActor enum ProjectCard {
     /// The card stands this far in from the list's edges.
-    static let inset: CGFloat = 12
+    static let inset: CGFloat = MacIdiom.pt(12)
     /// Space above and below each card (the "Projects" caption has its own).
-    static let gap: CGFloat = 12
+    static let gap: CGFloat = MacIdiom.pt(12)
     /// Space between two closed projects: none, they are rows on the page 44 pt apart, as Pinned's.
     static let rowGap: CGFloat = 0
     static var radius: CGFloat {
@@ -60,7 +60,7 @@ enum ProjectCardSlice {
     static var fresh = false
     /// [card-gutters] The least room between a title and its time in a card's or Recent's row (it was 8: a long title
     /// read as running into its time).
-    static let titleGap: CGFloat = 12
+    static let titleGap: CGFloat = MacIdiom.pt(12)
     /// [soft-cards] Owner 2026-11-13 (a screenshot of Sessions): on a soft card the chats stand `side` in from the list's
     /// edge and the projects did not, so a project's folder stood 10 pt left of the faces over and under it. On a card
     /// the projects, and the chats inside an open one, keep the same column as every other chat.
@@ -69,7 +69,7 @@ enum ProjectCardSlice {
     static var gutter: CGFloat { ListGutter.side }
     /// The line's centre: the middle of the face column.
     static var lineX: CGFloat { lead + column / 2 }
-    static let lineWidth: CGFloat = 2
+    static let lineWidth: CGFloat = MacIdiom.half(2)
     /// The text's trailing edge inside the card. [card-gutters] On a soft card, as far in from the card's right edge as
     /// the captions and the folders are from its left (20 pt): the times, the ⋯ and See All end on one edge.
     static var trailing: CGFloat { soft ? gutter + BackdropCards.side : gutter + 6 }
@@ -87,9 +87,9 @@ enum ProjectCardSlice {
     /// Where a row's face (and its node on the line) is centred, from the row's top.
     static var nodeY: CGFloat { rowPad + face / 2 }
     /// An open card's header and New Chat stand this much further in from the card's rounded ends.
-    static let cardTop: CGFloat = 4
+    static let cardTop: CGFloat = MacIdiom.half(4)
     /// The line stops this far short of a face, so it reads as passing behind it.
-    static let lineClearance: CGFloat = 3
+    static let lineClearance: CGFloat = MacIdiom.half(3)
 
     /// [soft-cards] Sessions stands on soft cards (Theme › App Background › Soft Cards, the app's picture showing): the
     /// projects share one soft card, and an open project draws no card of its own on it (its line holds its chats).
@@ -547,7 +547,7 @@ struct ProjectCardFill: View {
                 .overlay { if highlight { shape.fill(Color.hqTint.opacity(0.12)) } }
                 .overlay {
                     if highlight {
-                        shape.strokeBorder(Color.hqTint.opacity(0.55), lineWidth: 1.5)
+                        shape.strokeBorder(Color.hqTint.opacity(0.55), lineWidth: dp(1.5))
                     } else if fills, let edge = ProjectCard.edge {
                         shape.strokeBorder(Color(uiColor: edge), lineWidth: HQShape.hairline)
                     }
@@ -795,11 +795,11 @@ struct ProjectCardHeader: View {
     }
 
     /// [mac] How much of a project's name a narrow list keeps before it lets the count and then the time go.
-    @ScaledMetric(relativeTo: .callout) private var keep: CGFloat = 120
+    @ScaledMetric(relativeTo: .callout) private var keep: CGFloat = dp(120)
 
     /// The name, its count, the caret and the trailing pieces; `count` and `time` false leave those out.
     private func line(count showCount: Bool, time showTime: Bool) -> some View {
-        HStack(alignment: .center, spacing: 6) {
+        HStack(alignment: .center, spacing: dp(6)) {
             // The count on the name's baseline, so the smaller grey number reads as the name's. [project-unfold]
             // Each piece its own gap before it, so the count's is gone with it while open.
             HStack(alignment: .firstTextBaseline, spacing: 0) {
@@ -818,7 +818,7 @@ struct ProjectCardHeader: View {
                         .scaleEffect(0.8)
                         .foregroundStyle(Color.hqLabel3)
                         .fixedSize()
-                        .padding(.leading, 6)
+                        .padding(.leading, dp(6))
                         .accessibilityHidden(true)
                 }
                 // Owner, 2026-11-01: "I want the count next to the project name and the time on the far right",
@@ -872,7 +872,7 @@ struct ProjectCardHeader: View {
             // [projects-tidy] Bare, the glyph starts on the column's leading edge (an emoji or a box stays centred).
             .frame(width: ProjectCard.slim ? ProjectCard.column : bare ? Self.quietColumn : boxSize, height: boxSize,
                    alignment: bare && look.emoji == nil && !backed ? .leading : .center)
-            .background(RoundedRectangle(cornerRadius: desk ? 6 : 8, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: desk ? dp(6) : dp(8), style: .continuous)
                 .fill(backed ? (colour ?? .clear).opacity(look.emoji != nil ? 0.32 : 0.20)
                              : Color(uiColor: carded && !ProjectCard.soft ? ProjectCard.box : ProjectCard.boxOnPage))
                 .frame(width: backed && ProjectCard.slim ? boxSize : nil, height: backed && bare ? Self.quietColumn : nil)
@@ -903,7 +903,7 @@ struct ProjectCardHeader: View {
                 }
             } else {
                 if showTime { time }
-                if menuSpot { menuSpotView.padding(.leading, 8) }
+                if menuSpot { menuSpotView.padding(.leading, dp(8)) }
             }
         }
     }
@@ -925,7 +925,7 @@ struct ProjectCardHeader: View {
     /// open card's, as its chats' times); its 44 pt touch reaches past it on both sides.
     private var menuSpotView: some View {
         Color.clear
-            .frame(width: desk ? 16 : 18, height: boxSize)
+            .frame(width: desk ? dp(16) : dp(18), height: boxSize)
             .anchorPreference(key: HeaderMenuSpot.self, value: .bounds) { !hoverMenu || over ? $0 : nil }
             .accessibilityHidden(true)
     }
@@ -1028,8 +1028,8 @@ struct ProjectCountBadge: View {
             .font(Font.hq(.caption).weight(.semibold))
             .monospacedDigit()
             .foregroundStyle(Color.hqOnTint)
-            .padding(.horizontal, 7)
-            .frame(minWidth: 20, minHeight: 20)
+            .padding(.horizontal, dp(7))
+            .frame(minWidth: dp(20), minHeight: dp(20))
             .background(Capsule().fill(Color.hqTint))
             .accessibilityHidden(true)
     }
@@ -1038,9 +1038,9 @@ struct ProjectCountBadge: View {
 /// Three dots in the tint, the middle one breathing: a bot is at work in a closed project.
 private struct WorkingDots: View {
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: dp(3)) {
             ForEach(0..<3, id: \.self) { index in
-                Circle().fill(Color.hqTint).frame(width: 5, height: 5).opacity([0.4, 0.7, 1][index])
+                Circle().fill(Color.hqTint).frame(width: dp(5), height: dp(5)).opacity([0.4, 0.7, 1][index])
             }
         }
         .accessibilityHidden(true)
@@ -1074,7 +1074,7 @@ struct ProjectNewChatRow: View {
                     .font(.system(size: ring * 0.5, weight: .medium))     // a11y-font-ok: sized to the node, as the faces
                     .foregroundStyle(Color.hqTint)
                     .frame(width: ring, height: ring)
-                    .overlay(Circle().strokeBorder(Color.hqTint, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2.5])))
+                    .overlay(Circle().strokeBorder(Color.hqTint, style: StrokeStyle(lineWidth: dp(1.5), dash: [3, 2.5])))
                     .frame(width: ProjectCard.column)
                 Text("New Chat")
                     .font(desk || Density.compact ? Font.hq(.callout) : Font.hq(.body))   // [ui-sizing] Compact too
@@ -1116,7 +1116,7 @@ struct ProjectNewChatRow: View {
                 Button { onOther() } label: { Label("Other Bots…", systemImage: "person.2") }
             }
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: dp(5)) {
                 HeadImage(raw: picked.head, profile: picked.profile, size: HQFont.scaled(desk ? 14 : 16))
                 Text(picked.name)
                     .lineLimit(1)
@@ -1125,19 +1125,19 @@ struct ProjectNewChatRow: View {
             }
             .font(Font.hq(desk ? .footnote : .subheadline))
             .foregroundStyle(Color.hqLabel2)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
+            .padding(.horizontal, dp(8))
+            .padding(.vertical, dp(5))
             .background(Capsule().fill(Color.hqLabel2.opacity(0.12)))
             // The whole height of the row, so a tap beside the capsule isn't taken as New Chat.
             .frame(maxHeight: .infinity)
-            .padding(.leading, 12)
+            .padding(.leading, dp(12))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .menuOrder(.fixed)
         // The name 4 pt in from the times above it, so the capsule keeps clear of the card's edge. [card-gutters] On a
         // soft card the times stand further in: the capsule ends on their edge.
-        .padding(.trailing, ProjectCard.soft ? ProjectCard.cellTrailing : ProjectCard.cellTrailing - 4)
+        .padding(.trailing, ProjectCard.soft ? ProjectCard.cellTrailing : ProjectCard.cellTrailing - dp(4))
         .accessibilityLabel("Bot for New Chat")
         .accessibilityValue(picked.name)
         .accessibilityIdentifier("sessions.project.newChatBot")
@@ -1154,8 +1154,8 @@ struct ProjectShowMoreRow: View {
     var body: some View {
         HStack(spacing: ProjectCard.columnGap) {
             Circle()
-                .strokeBorder(Color(uiColor: ProjectCard.line), lineWidth: 2)
-                .frame(width: 10, height: 10)
+                .strokeBorder(Color(uiColor: ProjectCard.line), lineWidth: dp(2))
+                .frame(width: dp(10), height: dp(10))
                 .frame(width: ProjectCard.column)
             Text(more > 0 ? "Show \(more) More" : "Show Less")   // Owner 2026-11-17 (Mac calls Q12): was "Show More (X)"
                 .font(Font.hq(desk ? .footnote : .subheadline).weight(.medium))

@@ -78,7 +78,7 @@ struct ProjectFolderPickerView: View {
     @State var browser: ProjectFolderBrowser
     var choose: (String) -> Void
 
-    private static let rowInsets = EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
+    private static let rowInsets = EdgeInsets(top: 0, leading: dp(16), bottom: 0, trailing: dp(16))
 
     var body: some View {
         List {
@@ -138,10 +138,10 @@ struct ProjectFolderPickerView: View {
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: HQFont.scaled(30))
             }
-            .buttonStyle(.borderedProminent)
+            .hqBorderedButtonStyle(prominent: true)
             .tint(Color.hqTint)
             .disabled(browser.path == nil || browser.phase != .listed)
-            .padding(.horizontal, 16).padding(.vertical, 10)
+            .padding(.horizontal, dp(16)).padding(.vertical, dp(10))
             .accessibilityIdentifier("project-folder-use")
         }
         .task { await browser.start() }
@@ -154,7 +154,7 @@ struct ProjectFolderPickerView: View {
 
     private func row(icon: String, title: String, tint: Color, chevron: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 Image(systemName: icon).foregroundStyle(Color.hqLabel2).frame(width: HQFont.scaled(24))
                 Text(title).foregroundStyle(tint).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)

@@ -14,7 +14,7 @@ struct ProactivitySectionFooter<Standing: View>: View {
     @ViewBuilder var standing: () -> Standing
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: dp(6)) {
             standing()
             if let feedback = model.feedback, feedback.place == place {
                 HQSectionFooter {
@@ -46,12 +46,12 @@ struct ProactivityNavRow: View {
     var body: some View {
         Button(action: action) {
             let stacked = typeSize >= .xxxLarge && value != nil
-            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(4))) : AnyLayout(HStackLayout(spacing: dp(8)))
             layout {
                 SettingsRowLabel(title: title, systemImage: systemImage, subtitle: subtitle)
                     .layoutPriority(1)
                 if !stacked { Spacer(minLength: 8) }
-                HStack(spacing: 4) {
+                HStack(spacing: dp(4)) {
                     if let value {
                         Text(value)
                             .font(Font.hq(.subheadline))
@@ -91,7 +91,7 @@ struct ProactivityChoiceRow<Value: Hashable>: View {
             set(next)
         })
         if DeviceWord.isMac {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                 SettingsRowLabel(title: label, systemImage: symbol, subtitle: subtitle)
                 Spacer(minLength: 16)
                 MacPopUp(label: label, selection: binding, options: options, title: title)
@@ -134,9 +134,9 @@ struct ProactivityRadioRow: View {
             action()
         } label: {
             HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center,
-                   spacing: DeviceWord.isMac ? MacForm.radioGap : 16) {
+                   spacing: DeviceWord.isMac ? MacForm.radioGap : dp(16)) {
                 HQRadioMark(selected: selected)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: dp(3)) {
                     Text(title).foregroundStyle(Color.hqLabel)
                     Text(detail)
                         .font(Font.hq(.footnote))
@@ -269,7 +269,7 @@ struct ProactivityMorningPage: View {
                         HQSectionLabel { Text("Timing") }
                     } footer: {
                         ProactivitySectionFooter(model: model, place: .schedule) {
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: dp(6)) {
                                 if clash {
                                     HQSectionFooter {
                                         Label {
@@ -344,7 +344,7 @@ struct ProactivityMiddayPage: View {
                         HQSectionLabel { Text("Timing") }
                     } footer: {
                         ProactivitySectionFooter(model: model, place: .schedule) {
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: dp(6)) {
                                 if clash {
                                     HQSectionFooter {
                                         Label {
@@ -405,7 +405,7 @@ struct ProactivityQuietHoursPage: View {
                     HQSectionLabel { Text("Quiet Window") }
                 } footer: {
                     ProactivitySectionFooter(model: model, place: .schedule) {
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: dp(6)) {
                             if status.quietHoursActive {
                                 HQSectionFooter {
                                     Label {
@@ -719,22 +719,22 @@ struct ProactivityGuidancePage: View {
     }
 
     private func starterStrip(starters: [String], current: String, onTap: @escaping (String) -> Void) -> some View {
-        ProactivityWrapLayout(spacing: 8) {
+        ProactivityWrapLayout(spacing: dp(8)) {
             ForEach(starters, id: \.self) { starter in
                 let added = current.localizedCaseInsensitiveContains(starter)
                 Button {
                     Haptics.play(.selection)
                     onTap(starter)
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: dp(4)) {
                         Image(systemName: added ? "checkmark" : "plus")
                             .font(Font.hq(.caption2).weight(.semibold))
                         Text(starter)
                             .font(Font.hq(.footnote).weight(.medium))
                     }
                     .foregroundStyle(added ? Color.hqLabel2 : Color.hqTintText)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, dp(10))
+                    .padding(.vertical, dp(6))
                     .background(
                         Capsule().fill(added ? Color.hqFill3.opacity(0.6) : Color.hqFill3)
                     )
@@ -743,7 +743,7 @@ struct ProactivityGuidancePage: View {
                 .disabled(added)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
     }
 }
 

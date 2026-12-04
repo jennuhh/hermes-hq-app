@@ -98,16 +98,16 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
             content.secondaryTextProperties.numberOfLines = 2
             content.textToSecondaryTextVerticalPadding = 2
             content.image = self.tile(kind, item)
-            content.imageProperties.maximumSize = CGSize(width: 29, height: 29)
+            content.imageProperties.maximumSize = CGSize(width: dp(29), height: dp(29))
             if Theme.inkIcons == .plain, kind == .goTo || kind == .settings || kind == .actions {
                 // [paper-icons] As More's own rows in an ink skin: the glyph alone in the theme's text.
-                content.image = MoreViewController.glyph(self.row(kind, item), configuration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular))
-                content.imageProperties.reservedLayoutSize = CGSize(width: 29, height: 29)
+                content.image = MoreViewController.glyph(self.row(kind, item), configuration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(18), weight: .regular))
+                content.imageProperties.reservedLayoutSize = CGSize(width: dp(29), height: dp(29))
                 content.imageProperties.tintColor = HQPalette.label
             }
-            content.imageToTextPadding = 14
+            content.imageToTextPadding = dp(14)
             // A row whose text can wrap: 12 pt above and below.
-            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: content.directionalLayoutMargins.leading,
+            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(12), leading: content.directionalLayoutMargins.leading,
                                                                        bottom: 12, trailing: content.directionalLayoutMargins.trailing)
             cell.contentConfiguration = content
             cell.accessories = kind == .actions ? [] : [.hqDisclosure()]   // [mac] Stress test 2026-10-28 #51 (round 6): the quiet Mac chevron

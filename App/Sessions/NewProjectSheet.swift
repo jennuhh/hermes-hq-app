@@ -140,7 +140,7 @@ struct NewProjectSheetView: View {
         List { Group {
             Section {
                 ProjectLookPreview(name: draft.name, look: draft.look)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    .listRowInsets(EdgeInsets(top: dp(6), leading: dp(16), bottom: dp(6), trailing: dp(16)))
                     .listRowBackground(Color.clear)
                     .hqDesktopBareRow()
             }
@@ -162,7 +162,7 @@ struct NewProjectSheetView: View {
                     .accessibilityIdentifier("project.folder")
 
                 Button(action: onChooseFolder) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: dp(10)) {
                         Image(systemName: "folder")
                             .foregroundStyle(Color.hqTintText)
                         Text("Choose Folder…")
@@ -184,14 +184,14 @@ struct NewProjectSheetView: View {
 
             Section {
                 Button(action: onChooseLook) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: dp(12)) {
                         ZStack {
                             RoundedRectangle(cornerRadius: HQShape.radius(10, .control), style: .continuous)
                                 .fill(colour.map { $0.opacity(draft.look.emoji != nil ? 0.24 : 0.16) } ?? Color.hqFill3)
                                 .frame(width: HQFont.scaled(36), height: HQFont.scaled(36))
                             ProjectLookMark(look: draft.look, size: 19, defaultFilled: false)
                         }
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: dp(2)) {
                             Text("Icon & Color")
                                 .font(Font.hq(.body).weight(.medium))
                                 .foregroundStyle(Color.hqLabel)
@@ -203,7 +203,7 @@ struct NewProjectSheetView: View {
                         Spacer(minLength: 8)
                         SettingsChevron()
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, dp(2))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -212,7 +212,7 @@ struct NewProjectSheetView: View {
                 .accessibilityIdentifier("project.new.look")
 
                 ProjectLookColorSwatches(color: $draft.look.color, identifierPrefix: "project.new.color")
-                    .padding(.vertical, 2)
+                    .padding(.vertical, dp(2))
             } header: {
                 HQSectionLabel { Text("Look (Optional)") }
             }

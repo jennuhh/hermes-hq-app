@@ -89,7 +89,7 @@ struct JobEditorView: View {
         #if targetEnvironment(macCatalyst)
         Theme.isDesktop ? 20 : 16
         #else
-        Theme.isDesktop || pageWidth >= 414 ? 20 : 16
+        Theme.isDesktop || pageWidth >= dp(414) ? dp(20) : dp(16)
         #endif
     }
     /// The cards' section margins. [Mac full pass 2026-11-14] A Mac sheet's page sits a little further in
@@ -110,7 +110,7 @@ struct JobEditorView: View {
 
     private func failureSection(_ failure: String) -> some View {
         Section {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Label("Couldn’t save the job", systemImage: "exclamationmark.triangle.fill")
                     .font(Font.hq(.subheadline).weight(.semibold))
                 Text(failure)
@@ -118,7 +118,7 @@ struct JobEditorView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(Color.hqRed)
-            .padding(.vertical, 4)
+            .padding(.vertical, dp(4))
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("job.editor.failure")
@@ -138,10 +138,10 @@ struct JobEditorView: View {
                 model.chooseProfile(bot.id)
             } label: {
                 let shape = RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : 20, style: .continuous)
-                VStack(spacing: 6) {
-                    HeadImage(raw: head(bot.id), profile: bot.id, size: 44)
-                        .frame(width: 44, height: 44)
-                        .padding(3)
+                VStack(spacing: dp(6)) {
+                    HeadImage(raw: head(bot.id), profile: bot.id, size: dp(44))
+                        .frame(width: dp(44), height: dp(44))
+                        .padding(dp(3))
                     // The largest sizes: one line that shrinks, never a name broken mid-word.
                     Text(bot.name)
                         .font(Font.hq(.caption).weight(chosen && !DeviceWord.isMac ? .semibold : .regular))   // [type] Mac: the tile's ring shows the choice
@@ -153,8 +153,8 @@ struct JobEditorView: View {
                         .multilineTextAlignment(.center)
                 }
                 .frame(width: min(HQFont.scaled(botCell), 150))   // [ui-sizing] UI Scale too, not only the text size
-                .padding(.vertical, Theme.isDesktop ? 4 : 8)
-                .padding(.horizontal, Theme.isDesktop ? 0 : 2)
+                .padding(.vertical, Theme.isDesktop ? dp(4) : dp(8))
+                .padding(.horizontal, Theme.isDesktop ? 0 : dp(2))
                 .background(shape.fill(chosen && Theme.isDesktop ? Color.hqTint.opacity(0.14) : .clear))
                 .hqPickGlass(chosen, in: shape)
                 .contentShape(shape)
@@ -173,10 +173,10 @@ struct JobEditorView: View {
                 // [Mac full pass 2026-11-14] FEEL-LIST #32: a sideways strip doesn't scroll with a plain mouse wheel on
                 // the Mac, so a bot past the sheet's edge was out of reach. The faces wrap to a second line instead,
                 // as the frequency chips do.
-                PagesFlowLayout(spacing: Theme.isDesktop ? 4 : 8, lineSpacing: 8) { botPicks }
+                PagesFlowLayout(spacing: Theme.isDesktop ? dp(4) : dp(8), lineSpacing: 8) { botPicks }
                     .hqPickGlassRow()
                     .padding(.horizontal, gutter)
-                    .padding(.vertical, 2)
+                    .padding(.vertical, dp(2))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .jobStripRow()
                     .accessibilityElement(children: .contain)
@@ -185,7 +185,7 @@ struct JobEditorView: View {
             } else {
                 ScrollViewReader { strip in
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(alignment: .top, spacing: Theme.isDesktop ? 4 : 8) { botPicks }
+                        HStack(alignment: .top, spacing: Theme.isDesktop ? dp(4) : dp(8)) { botPicks }
                             .hqPickGlassRow()
                             .jobStripRoom()
                     }
@@ -222,10 +222,10 @@ struct JobEditorView: View {
             if DeviceWord.isMac {
                 // [Mac full pass 2026-11-14] FEEL-LIST #32: no sideways strip a plain mouse wheel can't move; the cards
                 // wrap, as the bots and the frequency chips do.
-                PagesFlowLayout(spacing: 10, lineSpacing: 10) { templateCards }
+                PagesFlowLayout(spacing: dp(10), lineSpacing: 10) { templateCards }
                     .hqPickGlassRow()
                     .padding(.horizontal, gutter)
-                    .padding(.vertical, 2)
+                    .padding(.vertical, dp(2))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .jobStripRow()
                     .accessibilityElement(children: .contain)
@@ -234,7 +234,7 @@ struct JobEditorView: View {
             } else {
             ScrollViewReader { strip in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 10) { templateCards }
+                    HStack(alignment: .top, spacing: dp(10)) { templateCards }
                     .fixedSize(horizontal: false, vertical: true)   // every card as tall as the tallest
                     .hqPickGlassRow()
                     .jobStripRoom()
@@ -260,7 +260,7 @@ struct JobEditorView: View {
                     Spacer(minLength: 8)
                     seeAll
                 }
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: dp(14)) {
                     Text("Start From").jobEditorTop(top == .templates)
                     seeAll
                 }
@@ -282,7 +282,7 @@ struct JobEditorView: View {
         } else {
             // Its 30 pt overhang the header's line by 5 pt above and below without making the header taller, so the
             // cards sit as far under "Start From" as every other header's content.
-            button.buttonStyle(JobCapsuleButtonStyle()).padding(.vertical, -5)
+            button.buttonStyle(JobCapsuleButtonStyle()).padding(.vertical, -dp(5))
         }
     }
 
@@ -303,7 +303,7 @@ struct JobEditorView: View {
             if model.scriptOnly {
                 Text("This job runs a script on \(HostWord.phrase). It has no AI prompt.")
                     .foregroundStyle(Color.hqLabel2)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, dp(4))
                     .accessibilityIdentifier("job.editor.script-note")
             } else {
                 TextField("Prompt", text: $model.form.prompt,
@@ -312,11 +312,11 @@ struct JobEditorView: View {
                     .lineLimit(4...12)
                     .textInputAutocapitalization(.sentences)
                     .focused($focus, equals: .prompt)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, dp(6))
                     .accessibilityLabel("Prompt")
                     .accessibilityIdentifier("job.editor.prompt")
             }
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 Text("Name").foregroundStyle(Color.hqLabel).accessibilityHidden(true)
                 TextField("Name", text: $model.form.name, prompt: Text(model.suggestedName ?? "Optional").foregroundStyle(Self.placeholderInk))
                     .multilineTextAlignment(.trailing)
@@ -402,14 +402,14 @@ struct JobEditorView: View {
             // narrow for them all ("Every 15 Min" stood cut flat at the sheet's edge, a scroll a Mac gives no cue for).
             // [Mac AAA 2026-11-16] No line gap of its own: each chip's 44 pt touch already leaves ~9 pt between the
             // lines' pills, as between two pills on a line (the two lines stood 18 pt apart), as Tasks' views do.
-            PagesFlowLayout(spacing: 8, lineSpacing: 0) { frequencyChips }
+            PagesFlowLayout(spacing: dp(8), lineSpacing: 0) { frequencyChips }
                 .hqPickGlassRow()
                 // [Mac UI check 2026-11-13] Solid pills, as Tasks' views: wrapped, "Every 15 Min" sat under the chosen
                 // chip and its glass took the chosen chip's blue into its rim.
                 .hqFlatPicks()
                 .padding(.horizontal, gutter)
-                .padding(.top, 2)
-                .padding(.bottom, 8)
+                .padding(.top, dp(2))
+                .padding(.bottom, dp(8))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .jobStripRow()
                 .accessibilityElement(children: .contain)
@@ -418,7 +418,7 @@ struct JobEditorView: View {
         } else {
             ScrollViewReader { strip in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) { frequencyChips }
+                    HStack(spacing: dp(8)) { frequencyChips }
                         .hqPickGlassRow()
                         .jobStripRoom()
                 }
@@ -443,7 +443,7 @@ struct JobEditorView: View {
         // The chips and the time card read as one Schedule: no gap between the two sections, so the header takes the
         // list's gap above it itself (the Desktop Look's is 18), and comes 8 pt closer to the chips, which the list's
         // row height centres lower than a card's top.
-        .padding(.horizontal, gutter).padding(.top, Theme.isDesktop ? 18 : 6).padding(.bottom, -8) }
+        .padding(.horizontal, gutter).padding(.top, Theme.isDesktop ? dp(18) : dp(6)).padding(.bottom, -dp(8)) }
         .jobStrip()
         .listSectionSpacing(0)
     }
@@ -488,12 +488,12 @@ struct JobEditorView: View {
                     .focused($focus, equals: .custom)
                     .submitLabel(.done)
                     .onSubmit { focus = nil }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, dp(4))
                     .accessibilityLabel("Custom Schedule")
                     .accessibilityIdentifier("job.editor.custom")
             }
         } footer: { HQSectionFooter {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 if frequency == .custom {
                     if model.scheduleRejected, let failure = model.failure {
                         Text(failure).foregroundStyle(Color.hqRed).accessibilityIdentifier("job.editor.custom.rejected")
@@ -526,7 +526,7 @@ struct JobEditorView: View {
         }
         if id.hasPrefix("bot-chat:") {
             let profile = String(id.dropFirst("bot-chat:".count))
-            return AnyView(HeadImage(raw: head(profile), profile: profile, size: 28).frame(width: 28, height: 28))
+            return AnyView(HeadImage(raw: head(profile), profile: profile, size: dp(28)).frame(width: dp(28), height: dp(28)))
         }
         if id == "origin" { return AnyView(JobSymbolTile(symbol: "arrow.uturn.backward", size: 28)) }
         let platform = id.split(separator: ":").first.map(String.init) ?? id
@@ -556,7 +556,7 @@ struct JobEditorView: View {
         } header: { JobHeader {
             Text("Send Results To")
         } } footer: { HQSectionFooter {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 if model.targetsState == .failed {
                     placesFailed.accessibilityIdentifier("job.editor.deliver.failed")
                 }
@@ -582,7 +582,7 @@ struct JobEditorView: View {
     /// The places to deliver to didn't load. [mac] There is no pull to refresh with a mouse: a Try Again button instead.
     @ViewBuilder private var placesFailed: some View {
         if DeviceWord.isMac {
-            HStack(spacing: 6) {
+            HStack(spacing: dp(6)) {
                 Text("Couldn’t load the other places.")
                 Button("Try Again") { Task { await model.reloadTargets() } }.buttonStyle(.borderless)
             }
@@ -592,7 +592,7 @@ struct JobEditorView: View {
     }
 
     private var loadingRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: dp(10)) {
             ProgressView().controlSize(.small)
             Text("Loading other places…").foregroundStyle(Color.hqLabel2)
         }
@@ -602,7 +602,7 @@ struct JobEditorView: View {
     private var modelSection: some View {
         Section {
             Button(action: pickModel) {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     Text("Model").foregroundStyle(Color.hqLabel)
                     Spacer(minLength: 8)
                     Text(model.modelWords).foregroundStyle(Color.hqLabel2).multilineTextAlignment(.trailing)
@@ -702,7 +702,7 @@ struct JobEditorView: View {
                           prompt: Text(JobBlueprints.placeholder(field)).foregroundStyle(Self.placeholderInk), axis: .vertical)
                     .lineLimit(1...6)
                     .focused($focus, equals: .slot(field.name))
-                    .padding(.vertical, 2)
+                    .padding(.vertical, dp(2))
                     .accessibilityLabel(field.title)
                     .accessibilityIdentifier("job.editor.slot.\(field.name)")
             }
@@ -716,7 +716,7 @@ struct JobEditorView: View {
             } else if control == .deliver, model.targetsState == .failed {
                 placesFailed
             } else if control == .deliver {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     if let note = JobDelivery.needsHomeNote(JobDelivery.groups(model.slotDeliveryRows(value)).needsHome) { Text(note) }
                     Text("Every result is also kept in the job’s Run History.")
                 }
@@ -800,14 +800,14 @@ struct JobChip: View {
                 .foregroundStyle(selected && !desk ? Color.hqOnTint : Color.hqLabel)
                 .lineLimit(1)
                 .fixedSize()
-                .padding(.horizontal, desk ? 14 : 16)
+                .padding(.horizontal, desk ? dp(14) : dp(16))
                 .frame(minHeight: chipH)
                 .background(shape.fill(desk && selected ? Color(uiColor: HQPalette.cellPressed) : .clear))
                 .overlay(shape.strokeBorder(desk ? (selected ? Color.hqLabel3 : Color.hqStroke) : Color.clear, lineWidth: HQShape.hairline))
                 .hqPickGlass(selected, in: shape, prominent: true)
                 .contentShape(shape)
                 // Touched over 44 pt at least.
-                .padding(.vertical, desk ? 5 : 4)
+                .padding(.vertical, desk ? dp(5) : dp(4))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -835,7 +835,7 @@ struct JobTemplateCard: View {
         // The largest sizes stack the icon over the title on a wider card, so the title keeps whole words.
         let stacked = typeSize.isAccessibilitySize
         Button(action: action) {
-            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(8))) : AnyLayout(HStackLayout(spacing: dp(10)))
             layout {
                 Image(systemName: symbol)
                     .font(Font.hqSystem(size: tile * 0.52, weight: .semibold))
@@ -852,8 +852,8 @@ struct JobTemplateCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, desk ? 10 : 12)
-            .padding(.vertical, desk ? 9 : 12)
+            .padding(.horizontal, desk ? dp(10) : dp(12))
+            .padding(.vertical, desk ? dp(9) : dp(12))
             .frame(width: HQFont.scaled(stacked ? 280 : 176).rounded(), alignment: .leading)
             .frame(maxHeight: .infinity)
             .background(shape.fill(desk && selected ? Color.hqTint.opacity(0.12) : .clear))
@@ -877,7 +877,7 @@ private struct JobCapsuleButtonStyle: ButtonStyle {
             .font(Font.hq(.subheadline).weight(.semibold))
             .foregroundStyle(Color.hqLabel)
             .lineLimit(1)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, dp(12))
             .frame(minHeight: min(height, 44))
             .hqPickGlass(false, in: Capsule())
             .contentShape(Capsule())
@@ -910,7 +910,7 @@ struct JobWeekdayPicker: View {
                 }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
         .accessibilityElement(children: .contain)
     }
 
@@ -930,10 +930,10 @@ struct JobWeekdayPicker: View {
                                 Text(names[day]).fixedSize()
                                 Text(fallback[day])
                             }
-                            .padding(.horizontal, 2)
+                            .padding(.horizontal, dp(2))
                         } else {
                             Text(names[day]).fixedSize()
-                                .padding(.horizontal, wide ? 4 : 0)
+                                .padding(.horizontal, wide ? dp(4) : 0)
                         }
                     }
                     .font(Font.hq(.subheadline).weight(.semibold))
@@ -942,7 +942,7 @@ struct JobWeekdayPicker: View {
                     .frame(minWidth: side)
                     .background(shape.fill(on ? (desk ? Color(uiColor: HQPalette.cellPressed) : Color.hqTint) : (desk ? Color.clear : Color.hqFill3)))
                     .overlay(shape.strokeBorder(desk ? (on ? Color.hqLabel3 : Color.hqStroke) : Color.clear, lineWidth: HQShape.hairline))
-                    .frame(minWidth: wide ? 44 : nil, maxWidth: .infinity, minHeight: 44)
+                    .frame(minWidth: wide ? 44 : nil, maxWidth: .infinity, minHeight: dp(44))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

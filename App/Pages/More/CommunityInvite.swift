@@ -43,7 +43,7 @@ enum HQCommunity {
                 openInvite(from: "more card")
                 return nil
             }, card: {
-                UIHostingConfiguration { DiscordInviteCard() }.margins(.vertical, 0)
+                UIHostingConfiguration { DiscordInviteCard() }.hqMargins(16).margins(.vertical, 0)
             })]
         })
     }
@@ -52,15 +52,15 @@ enum HQCommunity {
 /// The card at the top of More: the Discord mark, what the server is for, a Join button, and a close button.
 struct DiscordInviteCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .headline) private var markSize: CGFloat = 40
+    @ScaledMetric(relativeTo: .headline) private var markSize: CGFloat = dp(40)
 
     private var blurple: Color { Color(uiColor: HQCommunity.blurple) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
+        VStack(alignment: .leading, spacing: dp(12)) {
+            HStack(alignment: .top, spacing: dp(12)) {
                 if !typeSize.isAccessibilitySize { mark }
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text("Join the Hermes HQ Discord")
                         .font(Font.hq(.headline))
                         .foregroundStyle(Color.hqLabel)
@@ -77,7 +77,7 @@ struct DiscordInviteCard: View {
                     Image(systemName: "xmark")
                         .font(Font.hq(.footnote).weight(.semibold))
                         .foregroundStyle(Color.hqLabel3)
-                        .frame(width: 28, height: 28)
+                        .frame(width: dp(28), height: dp(28))
                         .background(Circle().fill(Color.hqLabel3.opacity(0.15)))
                         .contentShape(Circle())
                 }
@@ -93,7 +93,7 @@ struct DiscordInviteCard: View {
                     .font(Font.hq(.subheadline).weight(.semibold))
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
+            .hqBorderedButtonStyle(prominent: true)
             .buttonBorderShape(.capsule)
             .tint(blurple)
             .accessibilityHint("Opens the Hermes HQ server in Discord.")
@@ -101,7 +101,7 @@ struct DiscordInviteCard: View {
         }
         // No identifier here: on a stack SwiftUI hands it to every child, over the buttons' own (the cell has
         // `more-row-discord-invite`).
-        .padding(.vertical, 14)
+        .padding(.vertical, dp(14))
     }
 
     private var mark: some View {

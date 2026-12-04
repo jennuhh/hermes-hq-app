@@ -835,10 +835,10 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
         let subH = HQFont.preferred(.subheadline).lineHeight
         let capH = HQFont.preferred(.caption1).lineHeight
         let footH = HQFont.preferred(.footnote).lineHeight
-        let actionTall = ceil(HQFont.scaled(34) + headH * 2 + subH + 38)
-        let actionShort = ceil(max(HQFont.scaled(28), headH + subH + 2) + 18)
-        let mini = ceil(HQFont.scaled(32) + capH + 24)
-        let sectionH = ceil(footH + 16)
+        let actionTall = ceil(HQFont.scaled(34) + headH * 2 + subH + dp(38))
+        let actionShort = ceil(max(HQFont.scaled(28), headH + subH + dp(2)) + dp(18))
+        let mini = ceil(HQFont.scaled(32) + capH + dp(24))
+        let sectionH = ceil(footH + dp(16))
         let dashName = ArtifactPins.showsNames ? PinTileView.nameHeight : 0
         return QuickTileLayout.Metrics(
             width: usable,
@@ -880,7 +880,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
                                                          subitems: rows)
             group.interItemSpacing = .fixed(gap)
             let section = NSCollectionLayoutSection(group: group)
-            section.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: side, bottom: 24, trailing: side)
+            section.contentInsets = NSDirectionalEdgeInsets(top: dp(12), leading: side, bottom: dp(24), trailing: side)
             lastLayout = nil
             return ScrollBarLane.keep(section)
         }
@@ -895,11 +895,11 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
             frames.map { NSCollectionLayoutGroupCustomItem(frame: $0) }
         }
         let section = NSCollectionLayoutSection(group: group)
-        section.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: side, bottom: 36, trailing: side)
+        section.contentInsets = NSDirectionalEdgeInsets(top: dp(12), leading: side, bottom: dp(36), trailing: side)
         return ScrollBarLane.keep(section)
     }
 
-    private static func side(_ width: CGFloat) -> CGFloat { max(16, width > 700 ? 24 : 16) }
+    private static func side(_ width: CGFloat) -> CGFloat { max(dp(16), width > dp(700) ? dp(24) : dp(16)) }
 
     private func pictureSize(_ tile: QuickTile, width: CGFloat? = nil) -> CGSize? {
         guard isPicture(tile) else { return nil }
@@ -934,7 +934,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
             let itemCount = list.sectionItemCount(tile.id, on: currentPageId)
             cell.contentConfiguration = UIHostingConfiguration {
                 FavoriteSectionHeaderView(title: tile.name, collapsed: collapsed, itemCount: itemCount, editing: isEditing)
-            }
+            }.hqMargins()
             .margins(.all, 0)
             cell.style(inSheet: inSheet, dashed: false, dimmed: false, bare: true, radius: HQShape.radius(8, .control))
             cell.accessibilityIdentifier = "quick-tile-\(tile.id)"
@@ -965,7 +965,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
             cell.contentConfiguration = UIHostingConfiguration {
                 QuickTileMiniFace(name: tile.name, symbol: tile.symbol, color: QuickTileLook.color(tile.tint),
                                   dimmed: missing != nil, botAvatar: botAvatar, badge: badge, running: running, feedback: feedback)
-            }
+            }.hqMargins()
             .margins(.all, 0)
             cell.style(inSheet: inSheet, dashed: false, dimmed: missing != nil)
         } else {
@@ -979,7 +979,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
                 QuickTileFace(name: tile.name, subtitle: subtitle, symbol: tile.symbol, color: QuickTileLook.color(tile.tint),
                               stacked: stacked, dimmed: missing != nil, short: tile.short, fills: fill,
                               botAvatar: botAvatar, badge: badge, running: running, feedback: feedback)
-            }
+            }.hqMargins()
             .margins(.all, 0)
             cell.style(inSheet: inSheet, dashed: false, dimmed: missing != nil)
         }
@@ -1136,7 +1136,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
             default:
                 EmptyView()
             }
-        }
+        }.hqMargins()
         .margins(.all, 0)
         cell.style(inSheet: inSheet, dashed: false, dimmed: missing)
     }
@@ -1191,7 +1191,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
         let source = dashboardTiles()
         let kept = missing ? nil : source?.pin(tile.pin)
         let name = tile.shownName(currentPinName: kept.map { source?.pins.name($0) ?? $0.name })
-        let size = pictureSize(tile) ?? CGSize(width: 160, height: 160)
+        let size = pictureSize(tile) ?? CGSize(width: dp(160), height: dp(160))
         let height = tileHeight(tile) ?? size.height
         let traits = traitCollection
         var pin = kept ?? ArtifactPin.standIn(id: tile.pin, name: name)
@@ -1211,7 +1211,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
         cell.contentConfiguration = UIHostingConfiguration {
             FavoriteTileFace(pin: shown, picture: picture, busy: busy, health: isEditing ? .none : health, live: live,
                              hover: cell.pinHover, failed: failed, working: isEditing ? nil : working, height: height, dimmed: missing)
-        }
+        }.hqMargins()
         .margins(.all, 0)
         cell.style(inSheet: inSheet, dashed: false, dimmed: false, bare: true, ownsHover: true)
         return name
@@ -1251,7 +1251,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
             var pins: [ArtifactPin] = []
             for tile in self.list.tiles where self.isPicture(tile) {
                 guard let pin = source.pin(tile.pin), shapes[pin.id] == nil else { continue }
-                let size = self.pictureSize(tile) ?? CGSize(width: 160, height: 160)
+                let size = self.pictureSize(tile) ?? CGSize(width: dp(160), height: dp(160))
                 shapes[pin.id] = FavoriteTiles.shape(size)
                 pins.append(pin)
             }
@@ -1300,12 +1300,12 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
 
     private func configureAdd(_ cell: QuickTileCell) {
         cell.contentConfiguration = UIHostingConfiguration {
-            VStack(spacing: 6) {
+            VStack(spacing: dp(6)) {
                 Image(systemName: "plus").font(Font.hq(.title3).weight(.semibold)).foregroundStyle(Color.hqTint)
                 Text("Add Action").font(Font.hq(.headline)).foregroundStyle(Color.hqTintText)
             }
             .frame(maxWidth: .infinity, minHeight: HQFont.scaled(104))
-        }
+        }.hqMargins()
         .margins(.all, 0)
         cell.style(inSheet: inSheet, dashed: true, dimmed: false)
         cell.accessibilityIdentifier = "quick-actions.add-tile"
@@ -1617,14 +1617,14 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
 
 /// One tile: its face (a hosted SwiftUI view), its card, and Edit's − badge, resize handle and wiggle.
 final class QuickTileCell: UICollectionViewCell {
-    static let radius: CGFloat = 18
+    static let radius: CGFloat = MacIdiom.pt(18)
     var onRemove: (() -> Void)? { didSet { badge.isHidden = onRemove == nil } }
     var badgeLabel: String? { didSet { badge.accessibilityLabel = badgeLabel } }
     var onResize: (() -> Void)? { didSet { resize.isHidden = onResize == nil } }
     var onResizeDrag: ((CGPoint, UIGestureRecognizer.State) -> Void)?
     let pinHover = PinHover()
-    private let badge = UIButton(type: .system)
-    private let resize = UIButton(type: .system)
+    private let badge = UIButton(type: .system).hqPad()
+    private let resize = UIButton(type: .system).hqPad()
     private let dash = CAShapeLayer()
 
     override init(frame: CGRect) {
@@ -1632,22 +1632,22 @@ final class QuickTileCell: UICollectionViewCell {
         clipsToBounds = false
         var config = UIButton.Configuration.plain()
         config.image = UIImage(systemName: "minus.circle.fill",
-                               withConfiguration: UIImage.SymbolConfiguration(pointSize: 24, weight: .semibold))
+                               withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(24), weight: .semibold))
         config.contentInsets = .zero
         badge.configuration = config
         badge.tintColor = HQPalette.red
         badge.backgroundColor = .white
-        badge.layer.cornerRadius = 12
+        badge.layer.cornerRadius = dp(12)
         badge.isHidden = true
         badge.accessibilityIdentifier = "quick-tile.remove"
         badge.addAction(UIAction { [weak self] _ in self?.onRemove?() }, for: .primaryActionTriggered)
         badge.translatesAutoresizingMaskIntoConstraints = false
         addSubview(badge)
         NSLayoutConstraint.activate([
-            badge.centerXAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            badge.centerYAnchor.constraint(equalTo: topAnchor, constant: 6),
-            badge.widthAnchor.constraint(equalToConstant: 24),
-            badge.heightAnchor.constraint(equalToConstant: 24),
+            badge.centerXAnchor.constraint(equalTo: leadingAnchor, constant: dp(6)),
+            badge.centerYAnchor.constraint(equalTo: topAnchor, constant: dp(6)),
+            badge.widthAnchor.constraint(equalToConstant: dp(24)),
+            badge.heightAnchor.constraint(equalToConstant: dp(24)),
         ])
         var sizeConfig = UIButton.Configuration.filled()
         sizeConfig.cornerStyle = .capsule
@@ -1662,10 +1662,10 @@ final class QuickTileCell: UICollectionViewCell {
         resize.translatesAutoresizingMaskIntoConstraints = false
         addSubview(resize)
         NSLayoutConstraint.activate([
-            resize.centerXAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            resize.centerYAnchor.constraint(equalTo: bottomAnchor, constant: -6),
-            resize.widthAnchor.constraint(equalToConstant: 24),
-            resize.heightAnchor.constraint(equalToConstant: 24),
+            resize.centerXAnchor.constraint(equalTo: trailingAnchor, constant: -dp(6)),
+            resize.centerYAnchor.constraint(equalTo: bottomAnchor, constant: -dp(6)),
+            resize.widthAnchor.constraint(equalToConstant: dp(24)),
+            resize.heightAnchor.constraint(equalToConstant: dp(24)),
         ])
         dash.fillColor = UIColor.clear.cgColor
         dash.lineWidth = 1.5
@@ -1677,7 +1677,7 @@ final class QuickTileCell: UICollectionViewCell {
 
     func setResize(wide: Bool, name: String) {
         resize.configuration?.image = UIImage(systemName: "arrow.up.left.and.arrow.down.right",
-                                              withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .bold))
+                                              withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(10), weight: .bold))
         resize.accessibilityLabel = wide ? "Make \(name) Small" : "Make \(name) Wide"
     }
 
@@ -1750,8 +1750,8 @@ final class QuickTileCell: UICollectionViewCell {
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        if !badge.isHidden, badge.frame.insetBy(dx: -8, dy: -8).contains(point) { return true }
-        if !resize.isHidden, resize.frame.insetBy(dx: -8, dy: -8).contains(point) { return true }
+        if !badge.isHidden, badge.frame.insetBy(dx: -dp(8), dy: -dp(8)).contains(point) { return true }
+        if !resize.isHidden, resize.frame.insetBy(dx: -dp(8), dy: -dp(8)).contains(point) { return true }
         return super.point(inside: point, with: event)
     }
 }
@@ -1773,7 +1773,7 @@ private struct FavoriteTopBannerView: View {
         Group {
             if let maker = model.makers.first {
                 Button { onOpenMaker(maker.bot.id) } label: {
-                    HStack(spacing: 10) {
+                    HStack(spacing: dp(10)) {
                         ProgressView().controlSize(.small)
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Building “\(maker.what)”")
@@ -1790,22 +1790,22 @@ private struct FavoriteTopBannerView: View {
                             .font(Font.hq(.caption2).weight(.semibold))
                             .foregroundStyle(Color.hqLabel3)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
+                    .padding(.horizontal, dp(12))
+                    .padding(.vertical, dp(9))
                     .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        RoundedRectangle(cornerRadius: dp(14), style: .continuous)
                             .fill(Color(uiColor: HQPalette.card))
-                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.hqTint.opacity(0.25), lineWidth: 1))
+                            .overlay(RoundedRectangle(cornerRadius: dp(14), style: .continuous).stroke(Color.hqTint.opacity(0.25), lineWidth: 1))
                     )
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 2)
+                .padding(.horizontal, dp(16))
+                .padding(.top, dp(8))
+                .padding(.bottom, dp(2))
                 .accessibilityIdentifier("favorites.banner.tilemaker")
             } else if model.showExplore {
-                HStack(spacing: 10) {
+                HStack(spacing: dp(10)) {
                     Image(systemName: "sparkles")
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.hqTint)
@@ -1824,8 +1824,8 @@ private struct FavoriteTopBannerView: View {
                         Text("Explore")
                             .font(Font.hq(.caption).weight(.semibold))
                             .foregroundStyle(Color.hqOnTint)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, dp(10))
+                            .padding(.vertical, dp(5))
                             .background(Capsule().fill(Color.hqTint))
                     }
                     .buttonStyle(.plain)
@@ -1834,23 +1834,23 @@ private struct FavoriteTopBannerView: View {
                         Image(systemName: "xmark")
                             .font(Font.hq(.caption2).weight(.semibold))
                             .foregroundStyle(Color.hqLabel3)
-                            .padding(6)
+                            .padding(dp(6))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Dismiss Explore Banner")
                     .accessibilityIdentifier("favorites.banner.dismiss")
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
+                .padding(.horizontal, dp(12))
+                .padding(.vertical, dp(9))
                 .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: dp(14), style: .continuous)
                         .fill(Color(uiColor: HQPalette.card))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.hqStroke, lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: dp(14), style: .continuous).stroke(Color.hqStroke, lineWidth: 1))
                 )
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 2)
+                .padding(.horizontal, dp(16))
+                .padding(.top, dp(8))
+                .padding(.bottom, dp(2))
             }
         }
     }

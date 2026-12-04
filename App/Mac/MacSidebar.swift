@@ -23,15 +23,18 @@ final class MacSidebar: UIView {
     /// width is kept across launches (in points at 100 %, so UI Scale still grows it), and a window too narrow for it
     /// squeezes it back toward `narrowestOpen` before anything folds.
     static var openWidth: CGFloat {
-        let wanted = openDragWidth ?? (savedOpenWidth * chrome).rounded()
+        let wanted = openDragWidth ?? (savedOpenWidth * uiScale).rounded()
         let room = windowWidth > 0 ? windowWidth - PaneLayout.minWidth : .greatestFiniteMagnitude
         return max(narrowestOpen, min(wanted, widestOpen, room))
     }
     static var narrowestOpen: CGFloat { (160 + 88 * chrome).rounded() }   // [mac-layout] room for a bot's name and its step
     static var widestOpen: CGFloat { (520 * chrome).rounded() }
-    static let openWidthKey = "HQMacSidebarOpenWidth"
-    /// At 100 %: 286 is about 220 pt on the screen, matching the airy frosted sidebar proportion.
-    static let defaultOpenWidth: CGFloat = 286
+    static let openWidthKey = MacSavedWidth.key("HQMacSidebarOpenWidth")
+    /// At 100 %: about 220 pt on the screen, matching the airy frosted sidebar proportion. Kept in window points at
+    /// UI Scale 100 % (`MacSavedWidth`).
+    static let defaultOpenWidth: CGFloat = MacIdiom.pt(286)
+    /// The UI Scale percent alone, which a saved width at 100 % is multiplied by.
+    static var uiScale: CGFloat { MacGlyph.uiScale }
     static var savedOpenWidth: CGFloat {
         get { storedOpenWidth > 0 ? storedOpenWidth : defaultOpenWidth }
         set { storedOpenWidth = newValue; UserDefaults.standard.set(Double(newValue), forKey: openWidthKey) }
@@ -51,7 +54,8 @@ final class MacSidebar: UIView {
     /// [mac] Stress test 2026-10-28 #64: the sidebar's own scale, the UI Scale percent alone. Through `HQFont.scale` it
     /// took each look's Mac base too (× 1.3 / × 1.15), so it was 248 pt wide in one look and 238 in the other, with
     /// 59 pt rows and ~20 pt names where a Mac sidebar has 28–32 pt rows and 13 pt names. Now both looks match.
-    static var chrome: CGFloat { CGFloat(ThemeTable.current.state.uiScalePercent) / 100 }
+    /// [mac-idiom] In design points (`MacIdiom.design`): the sidebar's sizes were tuned on the iPad idiom's 77 %.
+    static var chrome: CGFloat { uiScale * MacIdiom.design }
     /// The sidebar's sizes in its own scale (`HQFont.system` multiplies by the look's scale, divided back out here),
     /// never under the Mac's smallest text (Mac polish #54: at 90 % the group headings, a bot's step, the gateway's
     /// name and the ⌘K hint came out at 9 to 9.4 pt on the screen). `legible` false: a mark drawn as text (a news dot).
@@ -203,7 +207,7 @@ final class MacSidebar: UIView {
     static var headingHeight: CGFloat { (30 * chrome).rounded() }
     /// 5 px on the screen (the Mac draws this app at 77 %): rows whose tops are a whole number of these apart are
     /// drawn exactly alike. A place row and its gap take six (39 pt, 30 px), a bot row seven (45.5 pt, 35 px).
-    static let gridStep: CGFloat = 6.5
+    static let gridStep: CGFloat = MacIdiom.half(6.5)
     /// [sidebar-feel] The gap over a group's heading: the least that puts the heading and the gap under it on whole
     /// steps (2.5 pt), so the rows after a heading are drawn as the rows before it. It was 2 over a group of bots
     /// and 10 over Tools, so from a group's last row to the next heading measured 31, 32 or 35 px down the one
@@ -211,7 +215,7 @@ final class MacSidebar: UIView {
     /// point each (`openRowHeight`): the sidebar is no taller than it was.
     /// [sidebar-intent] And one step more (5 px): a heading sat as far from the group above it as two rows sit from
     /// each other, so "Tools" read as one more row of the places, not as the name of what follows.
-    static var aboveHeading: CGFloat { ((headingHeight + 2) / gridStep).rounded(.up) * gridStep - headingHeight + sectionBreak }
+    static var aboveHeading: CGFloat { ((headingHeight + dp(2)) / gridStep).rounded(.up) * gridStep - headingHeight + sectionBreak }
     /// [sidebar-intent] Owner 2026-11-13: "make it all feel more intentional". What a break between two parts of the
     /// sidebar adds over the gap between two rows, the same everywhere: over a group's heading, and over the bar at
     /// the foot (the gateway's name sat a row's pitch under the last Tool, as if it were one).
@@ -242,7 +246,7 @@ final class MacSidebar: UIView {
     /// .selectionInset`), was 10: the pill stood 8 pt from the window's edge on the screen.
     static let inset: CGFloat = MacCanvas.selectionInset
     /// Clear of the window's close, minimise and zoom buttons, which sit over the top-left corner.
-    static let topRoom: CGFloat = 60
+    static let topRoom: CGFloat = MacIdiom.pt(60)
     /// [rail-top] Search and New Chat start `topRoom` down from the sidebar's own top, not its safe area: the Mac's safe
     /// area starts 41 pt down (the window's title strip), which left an empty dark band above the top head (owner
     /// 2026-11-03: "there is black bar that prevents it"). [Mac UI check 2026-11-13] They no longer scroll: the rows'
@@ -288,7 +292,7 @@ final class MacSidebar: UIView {
             !view.isHidden && view.window != nil && view.convert(view.bounds, to: scroll).contains(point)
         }
         if let row = chatRows.values.first(where: hit), let session = row.session {
-            return SessionFileDrop.Target(key: "chat:" + row.bot + "\u{1F}" + session.id, view: row, cornerRadius: 8,
+            return SessionFileDrop.Target(key: "chat:" + row.bot + "\u{1F}" + session.id, view: row, cornerRadius: dp(8),
                                           chat: .session(profile: session.profile, id: session.id),
                                           open: { [weak self, weak row] in
                                               guard let self, let row, let tabs = self.tabs else { return }
@@ -297,7 +301,7 @@ final class MacSidebar: UIView {
                                           })
         }
         if let head = heads.values.first(where: hit), let bot = head.item.bot {
-            return SessionFileDrop.Target(key: "bot:" + bot.id, view: head, cornerRadius: 8, chat: .botChat(profile: bot.id),
+            return SessionFileDrop.Target(key: "bot:" + bot.id, view: head, cornerRadius: dp(8), chat: .botChat(profile: bot.id),
                                           open: { [weak self] in self?.openBotChat(bot.id) })
         }
         return nil
@@ -345,11 +349,11 @@ final class MacSidebar: UIView {
     private var stackTrailing: NSLayoutConstraint!
     private var toggleBottom: NSLayoutConstraint!
     /// The glass panel's gap from the window's edges and its corners (about 8 and 17 pt on the screen at 77 %).
-    static let glassInset: CGFloat = 10
+    static let glassInset: CGFloat = MacIdiom.pt(10)
     /// The glass panel's top: under the window's close, minimise and zoom buttons (about 12 to 30 pt down, so 10 below them
     /// as at the sides), not round them. Owner 2026-11-03: the buttons "sit almost inside that little bubble".
-    static let glassTop: CGFloat = 40
-    static let glassRadius: CGFloat = 22
+    static let glassTop: CGFloat = MacIdiom.pt(40)
+    static let glassRadius: CGFloat = MacIdiom.pt(22)
     /// [sidebar-solid] Owner 2026-11-09: the strip round the floating glass panel took the colour of the page beside it,
     /// so it was often a different colour from everything else ("let's just do it where it's a solid color for that
     /// entire section … keep it simple"). The whole strip is now one solid colour in the iOS look too (the glass panel's
@@ -359,15 +363,15 @@ final class MacSidebar: UIView {
     static var solid: Bool { Theme.isDesktop || !floats }
     /// The rows' and the toggle's gap from the strip's edges: inside the glass panel while it floats.
     static var contentInset: CGFloat { solid ? inset : inset + glassInset }
-    private let toggle = UIButton(type: .system)
+    private let toggle = UIButton(type: .system).hqPad()
     /// [mac-sidebar] The foot's +: Add to Sidebar ▸ and Sidebar Settings…, the menu a right click on the sidebar gives.
-    private let addButton = UIButton(type: .system)
+    private let addButton = UIButton(type: .system).hqPad()
     private var addTrailing: NSLayoutConstraint!
     private var addSize: [NSLayoutConstraint] = []
     /// The foot's gear: Settings in its window (⌘,). Owner 2026-11-07: "I don't see where I can access More or Settings":
     /// with More dissolved on the Mac (its setup pages are in the Settings window), only the menu bar opened it. Beside
     /// the + open; above the toggle folded.
-    private let settingsButton = UIButton(type: .system)
+    private let settingsButton = UIButton(type: .system).hqPad()
     /// [sidebar-tidy] Owner 2026-11-10 (the tidied mockup): the foot says where the app is connected, a state dot and
     /// the gateway's name between the sidebar button and the gear (open only; the rail has no room for words).
     private let gatewayDot = UIView()
@@ -382,7 +386,7 @@ final class MacSidebar: UIView {
     private let gatewayLine = UIStackView()
     private let gatewayArrows = UIImageView()
     private let gatewayNews = UIView()
-    private let gatewayButton = UIButton(type: .custom)
+    private let gatewayButton = UIButton(type: .custom).hqPad()
     static let connectionChanged = Notification.Name("HQMacSidebarConnectionChanged")
     private var connectionToken: NSObjectProtocol?
     private var settingsSize: [NSLayoutConstraint] = []
@@ -426,7 +430,7 @@ final class MacSidebar: UIView {
         accessibilityTraits = .tabBar
         accessibilityContainerType = .semanticGroup
         stack.axis = .vertical
-        stack.spacing = 2
+        stack.spacing = dp(2)
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.showsHorizontalScrollIndicator = false
@@ -448,10 +452,10 @@ final class MacSidebar: UIView {
             list.observe(\.contentSize, options: []) { [weak self] _, _ in MainActor.assumeIsolated { self?.placeFade() } },
         ] }
         botsStack.axis = .vertical
-        botsStack.spacing = 2
+        botsStack.spacing = dp(2)
         botsStack.accessibilityIdentifier = "mac-sidebar.bots"
         foot.axis = .vertical
-        foot.spacing = 2
+        foot.spacing = dp(2)
         foot.translatesAutoresizingMaskIntoConstraints = false
         foot.accessibilityIdentifier = "mac-sidebar.foot"
         footScroll.translatesAutoresizingMaskIntoConstraints = false
@@ -519,7 +523,7 @@ final class MacSidebar: UIView {
         addSubview(settingsButton)
         gatewayDot.translatesAutoresizingMaskIntoConstraints = false
         gatewayDot.isUserInteractionEnabled = false
-        gatewayDot.layer.cornerRadius = 3.5
+        gatewayDot.layer.cornerRadius = dp(3.5)
         gatewayName.translatesAutoresizingMaskIntoConstraints = false
         gatewayName.lineBreakMode = .byTruncatingMiddle
         gatewayName.accessibilityIdentifier = "mac-sidebar.gateway"
@@ -531,12 +535,12 @@ final class MacSidebar: UIView {
         gatewayArrows.setContentHuggingPriority(.required, for: .horizontal)
         gatewayArrows.setContentCompressionResistancePriority(.required, for: .horizontal)
         gatewayNews.isUserInteractionEnabled = false
-        gatewayNews.layer.cornerRadius = 3
-        gatewayNews.widthAnchor.constraint(equalToConstant: 6).isActive = true
-        gatewayNews.heightAnchor.constraint(equalToConstant: 6).isActive = true
+        gatewayNews.layer.cornerRadius = dp(3)
+        gatewayNews.widthAnchor.constraint(equalToConstant: dp(6)).isActive = true
+        gatewayNews.heightAnchor.constraint(equalToConstant: dp(6)).isActive = true
         gatewayLine.axis = .horizontal
         gatewayLine.alignment = .center
-        gatewayLine.spacing = 4
+        gatewayLine.spacing = dp(4)
         gatewayLine.translatesAutoresizingMaskIntoConstraints = false
         [gatewayName, gatewayArrows, gatewayNews].forEach(gatewayLine.addArrangedSubview)
         gatewayButton.translatesAutoresizingMaskIntoConstraints = false
@@ -562,15 +566,15 @@ final class MacSidebar: UIView {
         gatewayLeading = gatewayLine.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.contentInset + MacBotsRail.nameLeading)
         gatewayLeading.priority = .required - 1
         NSLayoutConstraint.activate([
-            gatewayDot.widthAnchor.constraint(equalToConstant: 7), gatewayDot.heightAnchor.constraint(equalToConstant: 7),
-            gatewayDot.trailingAnchor.constraint(equalTo: gatewayLine.leadingAnchor, constant: -6),
+            gatewayDot.widthAnchor.constraint(equalToConstant: dp(7)), gatewayDot.heightAnchor.constraint(equalToConstant: dp(7)),
+            gatewayDot.trailingAnchor.constraint(equalTo: gatewayLine.leadingAnchor, constant: -dp(6)),
             gatewayDot.centerYAnchor.constraint(equalTo: toggle.centerYAnchor),
             gatewayLeading,
             gatewayLine.centerYAnchor.constraint(equalTo: toggle.centerYAnchor),
-            gatewayLine.trailingAnchor.constraint(lessThanOrEqualTo: settingsButton.leadingAnchor, constant: -10),
+            gatewayLine.trailingAnchor.constraint(lessThanOrEqualTo: settingsButton.leadingAnchor, constant: -dp(10)),
             // The switcher's click and hover: from just before the dot to just past the line, the foot's buttons' height.
-            gatewayButton.leadingAnchor.constraint(equalTo: gatewayDot.leadingAnchor, constant: -6),
-            gatewayButton.trailingAnchor.constraint(equalTo: gatewayLine.trailingAnchor, constant: 6),
+            gatewayButton.leadingAnchor.constraint(equalTo: gatewayDot.leadingAnchor, constant: -dp(6)),
+            gatewayButton.trailingAnchor.constraint(equalTo: gatewayLine.trailingAnchor, constant: dp(6)),
             gatewayButton.centerYAnchor.constraint(equalTo: toggle.centerYAnchor),
             gatewayButton.heightAnchor.constraint(equalTo: toggle.heightAnchor),
         ])
@@ -597,15 +601,15 @@ final class MacSidebar: UIView {
         // screen's: a Mac window on a 1x external display next to a 2x built-in one drew a blurred two-pixel line.
         edgeWidth = edge.widthAnchor.constraint(equalToConstant: HQShape.pixel(traitCollection.displayScale))
         // [sidebar-usage] The usage block ends where the foot's rows did, and the rows end at its top.
-        footBottom = usage.bottomAnchor.constraint(equalTo: toggle.topAnchor, constant: -6)
+        footBottom = usage.bottomAnchor.constraint(equalTo: toggle.topAnchor, constant: -dp(6))
         usageGap = footScroll.bottomAnchor.constraint(equalTo: usage.topAnchor)
         usageEmpty = usage.heightAnchor.constraint(equalToConstant: 0)
         // The gear: beside the + open, centred above the toggle folded (the foot's rows then end above the gear).
-        settingsBesideAdd = [settingsButton.trailingAnchor.constraint(equalTo: addButton.leadingAnchor, constant: -2),
+        settingsBesideAdd = [settingsButton.trailingAnchor.constraint(equalTo: addButton.leadingAnchor, constant: -dp(2)),
                              settingsButton.centerYAnchor.constraint(equalTo: toggle.centerYAnchor)]
         settingsAboveToggle = [settingsButton.centerXAnchor.constraint(equalTo: toggle.centerXAnchor),
-                               settingsButton.bottomAnchor.constraint(equalTo: toggle.topAnchor, constant: -2)]
-        footAboveSettings = usage.bottomAnchor.constraint(equalTo: settingsButton.topAnchor, constant: -6)
+                               settingsButton.bottomAnchor.constraint(equalTo: toggle.topAnchor, constant: -dp(2))]
+        footAboveSettings = usage.bottomAnchor.constraint(equalTo: settingsButton.topAnchor, constant: -dp(6))
         // Mac polish #5: the foot is drawn whole when it fits (its own height, short of required), and the bots keep
         // their least (all but required, so a window shorter than every minimum breaks nothing).
         footWhole = footScroll.heightAnchor.constraint(equalTo: foot.heightAnchor)
@@ -789,7 +793,7 @@ final class MacSidebar: UIView {
             header.translatesAutoresizingMaskIntoConstraints = false
             self.openHeader = header
             addSubview(header)
-            let top = scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 2)
+            let top = scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: dp(2))
             scrollTop = top
             NSLayoutConstraint.activate([
                 header.topAnchor.constraint(equalTo: topAnchor),
@@ -969,7 +973,7 @@ final class MacSidebar: UIView {
             // themselves under the pointer.
             row.isAccessibilityElement = false
             row.toolTip = nil
-            let button = UIButton(type: .custom)
+            let button = UIButton(type: .custom).hqPad()
             button.accessibilityIdentifier = "mac-sidebar.tools-menu"
             button.accessibilityLabel = "Tools"
             button.toolTip = "Tools"
@@ -1471,7 +1475,7 @@ final class MacSidebar: UIView {
     /// The sidebar's height under which the usage block is left out (in the sidebar's own points, 77 % of them on the
     /// screen; the smallest window is 600 tall there, about 780 here). Open, the bars take a bot or two's room, so
     /// they go under about 640 pt of window; the rail's rings are small and stay to the smallest window.
-    static var usageLeastHeight: CGFloat { ((isCollapsed ? 700 : 830) * max(1, chrome)).rounded() }
+    static var usageLeastHeight: CGFloat { ((isCollapsed ? 700 : 830) * max(MacIdiom.design, chrome)).rounded() }
     /// The folded rail has room for fewer plans than the open sidebar.
     static let usageRings = 2
 
@@ -1531,7 +1535,7 @@ final class MacSidebar: UIView {
         let title = switching.map { "Switching to \($0)…" } ?? current
         let state = tabs.services.connection
         let toggleWidth = (32 * Self.chrome).rounded()
-        gatewayLeading.constant = max(Self.contentInset + MacBotsRail.nameLeading, Self.contentInset + toggleWidth + 22)
+        gatewayLeading.constant = max(Self.contentInset + MacBotsRail.nameLeading, Self.contentInset + toggleWidth + dp(22))
         gatewayName.text = title
         // [macpass-sidebar] Type pass: 14.5 (11.2 pt on the screen), the size of the headings and a bot's step line; at 14
         // the gateway's name was 10.8 pt, the one word in the sidebar under the 11 pt floor `sized` keeps.
@@ -1669,7 +1673,7 @@ final class MacSidebar: UIView {
         let shown = shownHeads
         guard shown.indices.contains(from), shown.indices.contains(over), let bot = shown[from].bot else { return "no such heads" }
         let target = frameOf(shown[over])
-        let y = below ? target.maxY - 3 : target.minY + 3
+        let y = below ? target.maxY - dp(3) : target.minY + dp(3)
         guard let landing = railLanding(bot, at: y) else { dropLine.isHidden = true; return "\(bot.id): no drop there" }
         showRailDropLine(landing)
         if drop { railDrop(bot, landing); dropLine.isHidden = true }
@@ -1744,7 +1748,7 @@ final class MacSidebar: UIView {
                 return
             }
             if pan.state == .ended {
-                Self.savedOpenWidth = Self.openWidth / max(Self.chrome, 0.01)   // as the window let it be
+                Self.savedOpenWidth = Self.openWidth / max(Self.uiScale, 0.01)   // as the window let it be
                 AppLog.note("mac", "sidebar width \(Int(Self.openWidth))")
             }
             superview?.setNeedsLayout()
@@ -1981,7 +1985,7 @@ final class MacSidebar: UIView {
         if glass.frame != panel { glass.frame = panel }
         // [rail-names] The rail's outer edge, a little either side of the panel's edge in the iOS look.
         let rightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        let gripWidth: CGFloat = Self.solid ? 8 : Self.glassInset + 6
+        let gripWidth: CGFloat = Self.solid ? 8 : Self.glassInset + dp(6)
         railGrip.frame = CGRect(x: rightToLeft ? 0 : bounds.maxX - gripWidth, y: 0, width: gripWidth, height: bounds.height)
         railGrip.isHidden = false   // [sidebar-width] open, the same edge drags the sidebar's width
         bringSubviewToFront(railGrip)
@@ -1994,7 +1998,7 @@ final class MacSidebar: UIView {
             // which started just under the panel's top (or the gateway switcher). Now that they sit above it, the
             // list takes that much less, so the foot keeps the room it had (the folded rail in a short window lost
             // its Tools button to the bots' list, and "+" showed where it hadn't).
-            let startedAt = Self.glassTop + 8
+            let startedAt = Self.glassTop + dp(8)
             let headerEnd = openHeader?.frame.maxY ?? startedAt
             let lead = max(0, headerEnd + stack.spacing - startedAt)
             var room = max(Self.botsMinHeight - lead, min(content, (bounds.height * 0.5).rounded() - lead))
@@ -2183,7 +2187,7 @@ final class MacSidebar: UIView {
         let rightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
         // 16 pt past the edge and 20 down, over the glass panel's top: clear of its shadow, which reaches past the strip
         // (it read 237 beside a 254 list), and above any row, bubble or card in the page.
-        let point = convert(CGPoint(x: rightToLeft ? bounds.minX - 16 : bounds.maxX + 16, y: 20), to: window)
+        let point = convert(CGPoint(x: rightToLeft ? bounds.minX - dp(16) : bounds.maxX + dp(16), y: dp(20)), to: window)
         guard window.bounds.contains(point) else { return }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -2431,7 +2435,7 @@ extension MacSidebar: UIContextMenuInteractionDelegate, UIDragInteractionDelegat
         // The places sit in the foot's scroll view while the bots are in the sidebar: draw inside `footScroll` so it clips cleanly on scroll.
         let canvas: UIView = host === foot ? footScroll : scroll
         if dropLine.superview !== canvas { canvas.addSubview(dropLine) }
-        dropLine.frame = host.convert(CGRect(x: 6, y: y - 1, width: host.bounds.width - 12, height: 2), to: canvas)
+        dropLine.frame = host.convert(CGRect(x: dp(6), y: y - 1, width: host.bounds.width - dp(12), height: dp(2)), to: canvas)
         dropLine.layer.cornerRadius = 1
         dropLine.backgroundColor = tintColor
         dropLine.isHidden = false
@@ -2604,7 +2608,7 @@ extension MacSidebar: UIContextMenuInteractionDelegate, UIDragInteractionDelegat
     private func drawRailDropLine(at y: CGFloat) {
         if dropLine.superview !== scroll { scroll.addSubview(dropLine) }
         // Above the first head it would sit on the scroll view's clipped edge: just inside it.
-        dropLine.frame = stack.convert(CGRect(x: 6, y: max(y - 1, 0), width: stack.bounds.width - 12, height: 2), to: scroll)
+        dropLine.frame = stack.convert(CGRect(x: dp(6), y: max(y - 1, 0), width: stack.bounds.width - dp(12), height: dp(2)), to: scroll)
         dropLine.layer.cornerRadius = 1
         dropLine.backgroundColor = tintColor
         dropLine.isHidden = false
@@ -2681,7 +2685,7 @@ private final class Row: UIControl {
         let dotSize = (7 * MacSidebar.chrome).rounded()
         dot.layer.cornerRadius = dotSize / 2
         if tiled {
-            let side = min(MacSidebar.rowHeight - 2, MacBotsRail.tileSide)
+            let side = min(MacSidebar.rowHeight - dp(2), MacBotsRail.tileSide)
             tile.translatesAutoresizingMaskIntoConstraints = false
             tile.isUserInteractionEnabled = false
             tile.layer.cornerRadius = MacBotsRail.tileRadius
@@ -2705,7 +2709,7 @@ private final class Row: UIControl {
             icon.widthAnchor.constraint(equalToConstant: (iconSize * 1.5).rounded()),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor, constant: named ? -(9 * MacSidebar.chrome).rounded() : 0),
             dot.widthAnchor.constraint(equalToConstant: dotSize), dot.heightAnchor.constraint(equalToConstant: dotSize),
-            dot.centerXAnchor.constraint(equalTo: icon.trailingAnchor, constant: -2),
+            dot.centerXAnchor.constraint(equalTo: icon.trailingAnchor, constant: -dp(2)),
             dot.centerYAnchor.constraint(equalTo: icon.centerYAnchor, constant: -(iconSize / 2).rounded()),
         ])
         // Mac polish #50: a longer name shrinks a little before it is cut short ("Status & Maintenance" in the iOS look's
@@ -2716,8 +2720,8 @@ private final class Row: UIControl {
             label.lineBreakMode = .byTruncatingTail
             NSLayoutConstraint.activate([
                 label.topAnchor.constraint(equalTo: icon.centerYAnchor, constant: (iconSize / 2 + 5).rounded()),
-                label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
-                label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+                label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(2)),
+                label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(2)),
             ])
         }
         // [sidebar-feel] One name column down the sidebar: a place's name starts where the bots' names do
@@ -2730,8 +2734,8 @@ private final class Row: UIControl {
         ]) }
         // [mac-sidebar] Without a count the name may run to the row's end: a page's longer name ("Status & Maintenance")
         // fit the glass panel's narrower rows only cut short.
-        labelBeforeCount = count.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 8)
-        labelBeforeEdge = label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6)
+        labelBeforeCount = count.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: dp(8))
+        labelBeforeEdge = label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -dp(6))
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover(_:))))
         // [Mac AAA 2026-11-16] It draws its own hover and press. Folded, a row is 72 pt wide, small enough that the
         // window's hover scout took it for an icon button and laid its capsule over the row's own rounded fill: two

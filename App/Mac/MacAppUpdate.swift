@@ -892,21 +892,21 @@ struct MacAppUpdateView: View {
     private var header: some View {
         MacUpdateHeader(headline: update.headline, headlineID: "mac-update.headline") {
             ZStack(alignment: .bottomTrailing) {
-                WornAppIcon(side: 64)
+                WornAppIcon(side: dp(64))
                 if let symbol = update.symbol {
                     Image(systemName: symbol.name)
-                        .font(.system(size: 22, weight: .semibold))   // a11y-font-ok: a badge on the fixed 64-pt app icon
+                        .font(.system(size: dp(22), weight: .semibold))   // a11y-font-ok: a badge on the fixed 64-pt app icon
                         .symbolRenderingMode(.palette)
                         .foregroundStyle(.white, symbol.color)
-                        .background(Circle().fill(Color.hqGroupedPage).padding(-2))
-                        .offset(x: 6, y: 6)
+                        .background(Circle().fill(Color.hqGroupedPage).padding(-dp(2)))
+                        .offset(x: dp(6), y: 6)
                         .transition(.hqMotion(.scale.combined(with: .opacity)))
                 } else if update.phase == .checking || update.phase == .restarting {
                     ProgressView()
                         .controlSize(.small)
-                        .padding(4)
+                        .padding(dp(4))
                         .background(Circle().fill(Color.hqGroupedPage))
-                        .offset(x: 6, y: 6)
+                        .offset(x: dp(6), y: 6)
                 }
             }
         } lines: {
@@ -916,7 +916,7 @@ struct MacAppUpdateView: View {
                 ProgressView(value: update.overall)
                     .progressViewStyle(.linear)
                     .tint(Color.hqTint)
-                    .padding(.top, 6)
+                    .padding(.top, dp(6))
                     .accessibilityLabel("Update progress")
                     .accessibilityValue("\(Int(update.overall * 100)) percent")
             }
@@ -981,7 +981,7 @@ struct MacAppUpdateView: View {
                 push("Try Again", id: "mac-update.retry-quit", prominent: true) { update.tryQuitAgain() }
             } else {
                 MacUpdateFootnote { Text("Back in a few seconds") }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, dp(4))
             }
         case .failed:
             if update.details != nil {

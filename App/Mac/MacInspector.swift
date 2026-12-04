@@ -31,14 +31,14 @@ final class MacInspector: UIViewController {
     /// as the list's does (`RootSplitController`'s grip): from 340 to 640, kept across launches. In a window too small
     /// for the width it was dragged to, it takes what fits (never under 340: then it waits, as before).
     /// [breathing-room] 400 (was 380): its five tabs ran edge to edge at 380, the Hermes Look's worst.
-    static let defaultWidth: CGFloat = 400
-    static let narrowest: CGFloat = 360
-    static let widest: CGFloat = 640
+    static let defaultWidth: CGFloat = MacIdiom.pt(400)
+    static let narrowest: CGFloat = MacIdiom.pt(360)
+    static let widest: CGFloat = MacIdiom.pt(640)
     /// [preview-tab] The docked In-App Browser gets a wider default and drag range beside the chat.
-    static let browserDefaultWidth: CGFloat = 540
-    static let browserWidest: CGFloat = 880
-    private static let widthKey = "HQMacInspectorWidth"
-    private static let browserWidthKey = "HQMacBrowserPaneWidth"
+    static let browserDefaultWidth: CGFloat = MacIdiom.pt(540)
+    static let browserWidest: CGFloat = MacIdiom.pt(880)
+    private static let widthKey = MacSavedWidth.key("HQMacInspectorWidth")
+    private static let browserWidthKey = MacSavedWidth.key("HQMacBrowserPaneWidth")
     /// The width the person left it at.
     static var chosenWidth: CGFloat {
         get {
@@ -256,7 +256,7 @@ final class MacInspector: UIViewController {
     /// own line in the iOS look light, the frosted band's edge in the Desktop Look): it stood 7 pt above them, so the
     /// top row had two lines at two heights. With no bar beside it, 10 pt under the tabs as before.
     private let rule = UIView()
-    private lazy var ruleUnderTabs = rule.topAnchor.constraint(equalTo: tabsRow.bottomAnchor, constant: 10)
+    private lazy var ruleUnderTabs = rule.topAnchor.constraint(equalTo: tabsRow.bottomAnchor, constant: dp(10))
     private lazy var ruleOnBar = rule.topAnchor.constraint(equalTo: view.topAnchor, constant: 0)   // just under the bar, where its line is drawn
     /// [mac-ui-audit 2026-12-04] Owner picked "option 1": with the chat's row of chips showing under its bar, the rule
     /// runs on from the strip's own line under that row (`stripHeight` below the bar), so the window's top has one
@@ -282,7 +282,7 @@ final class MacInspector: UIViewController {
     /// panel's own points); with no bar on show they keep the 12 pt.
     var barMiddle: CGFloat = 0 { didSet { if isViewLoaded, barMiddle != oldValue { alignTabs() } } }
     private lazy var tabsOnBar = tabsRow.centerYAnchor.constraint(equalTo: view.topAnchor, constant: 0)
-    private lazy var tabsUnderToolbar = tabsRow.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12)
+    private lazy var tabsUnderToolbar = tabsRow.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: dp(12))
     private func alignTabs() {
         let onBar = barMiddle > 0
         tabsOnBar.constant = barMiddle
@@ -328,7 +328,7 @@ final class MacInspector: UIViewController {
         tabsRow.axis = .vertical
         tabsRow.addArrangedSubview(tabs)
         tabUnderline.backgroundColor = HQPalette.tint
-        tabUnderline.layer.cornerRadius = 1.5
+        tabUnderline.layer.cornerRadius = dp(1.5)
         tabUnderline.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         tabUnderline.isUserInteractionEnabled = false
         taskTitle.font = HQFont.preferred(.subheadline).pagesWeight(.semibold)   // [Mac AAA 2026-11-16] the theme's face, not the system's
@@ -351,8 +351,8 @@ final class MacInspector: UIViewController {
         var closeLook = UIButton.Configuration.plain()
         closeLook.image = UIImage(systemName: "xmark", withConfiguration: MacGlyph.bar(weight: .medium))
         closeLook.baseForegroundColor = HQPalette.label2
-        closeLook.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
-        let close = UIButton(configuration: closeLook, primaryAction: UIAction { [weak self] _ in self?.closeThread() })
+        closeLook.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(6), bottom: dp(6), trailing: dp(6))
+        let close = UIButton(configuration: closeLook, primaryAction: UIAction { [weak self] _ in self?.closeThread() }).hqPad()
         close.accessibilityLabel = "Close Thread"
         close.accessibilityIdentifier = "mac.inspector.thread-close"
         close.setContentHuggingPriority(.required, for: .horizontal)
@@ -386,15 +386,15 @@ final class MacInspector: UIViewController {
         var popLook = UIButton.Configuration.plain()
         popLook.image = UIImage(systemName: "arrow.up.right.square", withConfiguration: MacGlyph.bar(weight: .medium))
         popLook.baseForegroundColor = HQPalette.label2
-        popLook.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
-        let popOut = UIButton(configuration: popLook, primaryAction: UIAction { [weak self] _ in self?.popOutBrowser() })
+        popLook.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(6), bottom: dp(6), trailing: dp(6))
+        let popOut = UIButton(configuration: popLook, primaryAction: UIAction { [weak self] _ in self?.popOutBrowser() }).hqPad()
         popOut.accessibilityLabel = "Open Browser in Separate Window"
         popOut.accessibilityIdentifier = "mac.inspector.browser-popout"
         popOut.toolTip = "Open in Separate Window"
         popOut.setContentHuggingPriority(.required, for: .horizontal)
         popOut.widthAnchor.constraint(greaterThanOrEqualToConstant: MacCanvas.accessoryTargetSize).isActive = true
         popOut.heightAnchor.constraint(greaterThanOrEqualToConstant: MacCanvas.accessoryTargetSize).isActive = true
-        let closeBrowserBtn = UIButton(configuration: closeLook, primaryAction: UIAction { [weak self] _ in self?.closeBrowser() })
+        let closeBrowserBtn = UIButton(configuration: closeLook, primaryAction: UIAction { [weak self] _ in self?.closeBrowser() }).hqPad()
         closeBrowserBtn.accessibilityLabel = "Close In-App Browser"
         closeBrowserBtn.accessibilityIdentifier = "mac.inspector.browser-close"
         closeBrowserBtn.toolTip = "Close Browser"
@@ -457,13 +457,13 @@ final class MacInspector: UIViewController {
             holder.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             empty.titleCentre.constraint(equalTo: holder.centerYAnchor, constant: -MacInset.emptyLift),   // [Mac AAA 2026-11-16]
             empty.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
-            empty.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 24),
-            empty.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -24),
+            empty.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: dp(24)),
+            empty.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -dp(24)),
             // The edge's grip: 9 pt over the line, the panel's whole height.
             grip.topAnchor.constraint(equalTo: view.topAnchor),
             grip.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             grip.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: -InspectorRootView.gripOutside),
-            grip.widthAnchor.constraint(equalToConstant: 9),
+            grip.widthAnchor.constraint(equalToConstant: dp(9)),
         ])
         alignTabs()
         placeRule()
@@ -483,7 +483,7 @@ final class MacInspector: UIViewController {
         guard isViewLoaded else { return }
         tabUnderline.isHidden = tabs.isHidden
         guard !tabs.isHidden, let target = tabs.underlineFrame(in: view) else { return }
-        let height: CGFloat = 2
+        let height: CGFloat = dp(2)
         let foot = bandBottom > 0 && stripHeight > 0 ? bandBottom : rule.frame.minY
         let frame = CGRect(x: target.minX, y: foot - height, width: target.width, height: height)
         guard frame.width > 0, rule.frame.minY > 0 else { return }
@@ -496,13 +496,13 @@ final class MacInspector: UIViewController {
         }
     }
 
-    private lazy var holderTop = holder.topAnchor.constraint(equalTo: rule.bottomAnchor, constant: 8)
-    private lazy var segmentsHeight = tabs.heightAnchor.constraint(equalToConstant: 32)
+    private lazy var holderTop = holder.topAnchor.constraint(equalTo: rule.bottomAnchor, constant: dp(8))
+    private lazy var segmentsHeight = tabs.heightAnchor.constraint(equalToConstant: dp(32))
     /// Keep inspector tab titles above the Mac text floor (`16.5 app pt → 12.7 screen pt`) and row at `32 pt`.
     private func sizeTabs() {
         let chrome = min(ChatTitleView.macChrome, 1.15)
         tabs.applyStyle(fontSize: max(HQFont.macSmallest, (16.5 * chrome).rounded()))
-        segmentsHeight.constant = (32 * max(1, chrome)).rounded()
+        segmentsHeight.constant = (32 * max(MacIdiom.design, chrome)).rounded()
     }
 
     /// The segments in the iOS look, the outlined strip in the Desktop Look (made the first time it's wanted).
@@ -536,7 +536,7 @@ final class MacInspector: UIViewController {
         threadRow.isHidden = !thread
         browserRow.isHidden = !browser
         taskTitle.isHidden = !Self.taskMode
-        holderTop.constant = browser ? 0 : 8
+        holderTop.constant = browser ? 0 : dp(8)
         band.isHidden = !desktop
         band.backgroundColor = .clear
         bandFrost.color = MacGlassShell.canvasBaseColor
@@ -819,7 +819,7 @@ extension MacInspector: UINavigationControllerDelegate {
 /// [Mac AAA 2026-11-16] The panel's own view: the few points of its grip that stand over the chat, left of the line,
 /// are the panel's too.
 private final class InspectorRootView: UIView {
-    static let gripOutside: CGFloat = 4
+    static let gripOutside: CGFloat = MacIdiom.half(4)
     private weak var grip: UIView?
 
     init(grip: UIView) {
@@ -881,14 +881,14 @@ private final class NativeInspectorTabs: UIView {
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
         for (index, title) in titles.enumerated() {
-            let button = UIButton(type: .custom)
+            let button = UIButton(type: .custom).hqPad()
             button.tag = index
             button.setTitle(title, for: .normal)
             button.titleLabel?.lineBreakMode = .byTruncatingTail
             button.titleLabel?.adjustsFontSizeToFitWidth = true
             button.titleLabel?.minimumScaleFactor = 0.85
             button.contentHorizontalAlignment = .center
-            button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 6)
+            button.contentEdgeInsets = UIEdgeInsets(top: 0, left: dp(6), bottom: 0, right: dp(6))
             button.accessibilityLabel = title
             button.addAction(UIAction { [weak self] _ in
                 guard let self else { return }
@@ -916,8 +916,8 @@ private final class NativeInspectorTabs: UIView {
         guard button.bounds.width > 0 else { return nil }
         let rect = button.convert(button.bounds, to: target)
         let titleWidth = button.titleLabel?.intrinsicContentSize.width ?? rect.width
-        let width = min(rect.width, max(titleWidth + 12, 32))
-        return CGRect(x: rect.midX - width / 2, y: 0, width: width, height: 2)
+        let width = min(rect.width, max(titleWidth + dp(12), 32))
+        return CGRect(x: rect.midX - width / 2, y: 0, width: width, height: dp(2))
     }
 
     @objc private func hovered(_ gesture: UIHoverGestureRecognizer) {

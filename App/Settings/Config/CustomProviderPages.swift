@@ -285,7 +285,7 @@ struct CustomProviderEditor: View {
                 .accessibilityIdentifier("custom-provider.test")
             if let test = shownTest {
                 // Under the button's words, not a list icon's column away from them.
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                     Image(systemName: test.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(test.ok ? Color.green : Color.hqRed)
                     Text(test.summary).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
@@ -526,7 +526,7 @@ struct CustomProviderModelChooser: View {
                         } label: {
                             HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : nil) {
                                 HQRadioMark(selected: name == current)
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: dp(2)) {
                                     Text(ModelNames.displayModelName(name)).foregroundStyle(Color.hqLabel)
                                     if ModelNames.displayModelName(name) != name {
                                         Text(name).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)

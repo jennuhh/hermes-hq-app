@@ -41,10 +41,10 @@ struct JobRowView: View {
     private var large: Bool { typeSize.isAccessibilitySize }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
             face
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: dp(3)) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                     Text(row.title)
                         .font(Font.hq(.callout))
                         .foregroundStyle(Color.hqLabel)
@@ -65,10 +65,10 @@ struct JobRowView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(.vertical, Theme.isDesktop ? 12 : 9)   // [compact] iOS look: 3 pt less a side (owner 2026-10-17)
+        .padding(.vertical, Theme.isDesktop ? dp(12) : dp(9))   // [compact] iOS look: 3 pt less a side (owner 2026-10-17)
         .padding(.leading, ListGutter.side)
         .padding(.trailing, ListGutter.side)
-        .frame(minHeight: Theme.isDesktop ? 56 : 52, alignment: .leading)
+        .frame(minHeight: Theme.isDesktop ? dp(56) : dp(52), alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(row.title), \(accessibilitySubtitle)")
@@ -125,7 +125,7 @@ struct UIMenuButton: UIViewRepresentable {
         config.image = UIImage(systemName: "ellipsis")
         config.baseForegroundColor = HQPalette.label2
         config.contentInsets = .zero
-        let button = UIButton(configuration: config)
+        let button = UIButton(configuration: config).hqPad()
         button.showsMenuAsPrimaryAction = true
         button.accessibilityLabel = label
         button.setContentHuggingPriority(.required, for: .horizontal)
@@ -160,7 +160,7 @@ struct JobSectionHeaderView: View {
     var onCard = false
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: dp(6)) {
             // [Mac AAA 2026-11-16] The triangle and the spinner share one slot, so "Needs Attention" and "Running"
             // start on one edge (the spinner's name stood 8 pt left of the triangle's).
             switch section {
@@ -179,17 +179,17 @@ struct JobSectionHeaderView: View {
             if section == .completed, open, let toggle {
                 // A 44 pt target inside the header's own padding (UX study #169), so the header keeps its height.
                 Button(action: toggle) {
-                    Text("Hide").padding(.top, 18).padding(.bottom, 6).contentShape(Rectangle())
+                    Text("Hide").padding(.top, dp(18)).padding(.bottom, dp(6)).contentShape(Rectangle())
                 }
                     .font(Font.hq(.subheadline))
                     .foregroundStyle(Color.hqTint)
-                    .padding(.top, -18).padding(.bottom, -6)
+                    .padding(.top, -dp(18)).padding(.bottom, -dp(6))
             }
         }
         .padding(.horizontal, onCard ? ListGutter.side + BackdropCards.side : ListGutter.side)
         // (UI Scale moves the name up in its line, the iPhone's text size down: measured at each.)
         .padding(.top, onCard ? 12 + BackdropCards.grown(9) - 10 * (BackdropCards.textSize - 1) : 20)
-        .padding(.bottom, 6)
+        .padding(.bottom, dp(6))
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
@@ -200,15 +200,15 @@ struct JobSectionHeaderView: View {
 struct ShowCompletedRowView: View {
     var count: Int
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: dp(6)) {
             Text("Show \(count) Completed").font(Font.hq(.callout))
             Image(systemName: "chevron.down").font(DeviceWord.isMac ? MacGlyph.accessoryFont() : Font.hq(.footnote).weight(.semibold))
             Spacer()
         }
         .foregroundStyle(Color.hqTint)
-        .padding(.vertical, 12)
+        .padding(.vertical, dp(12))
         .padding(.horizontal, ListGutter.side)
-        .frame(minHeight: 48)
+        .frame(minHeight: dp(48))
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Show \(count) Completed")
@@ -225,7 +225,7 @@ final class ScopeBarItem {
     private var signature: String?
     /// [desktoplook] In the look the item has no capsule, so its words alone read as the page's title (UX study #123):
     /// there it is drawn as the desktop's quiet control, the words and a chevron in the secondary colour.
-    private let lookButton = UIButton(configuration: .plain())
+    private let lookButton = UIButton(configuration: .plain()).hqPad()
     private var themeWatch: NSObjectProtocol?
     /// A page pushed from More (Artifacts with Kanban in tab 3): the scope as a glyph, so the bar's trailing group is
     /// narrow enough for the small title to centre beside Back, as on the other pushed More pages (UX study #88).
@@ -299,7 +299,7 @@ final class ScopeBarItem {
             config.imagePadding = 4
         }
         config.baseForegroundColor = ink
-        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(8), bottom: dp(6), trailing: dp(8))
         lookButton.configuration = config
         lookButton.menu = item.menu
         lookButton.accessibilityLabel = item.accessibilityLabel
@@ -385,8 +385,8 @@ struct PageCountView: View {
             .hqPictureBacking(capsule: true)   // [backdrop-cards]
             .frame(maxWidth: .infinity)
             // [ui-sizing 2026-11-09] A quiet line close under the list, not a ~62 pt footer row (owner: no footer rows).
-            .padding(.top, 8)
-            .padding(.bottom, 16)
+            .padding(.top, dp(8))
+            .padding(.bottom, dp(16))
             .accessibilityIdentifier("pages.count")
     }
 }
@@ -466,13 +466,13 @@ struct JobsPlainHeaderView: View {
     var onCard = false
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: dp(6)) {
             JobsHeaderWords(title: title, count: count)
             Spacer(minLength: 8)
         }
         .padding(.horizontal, onCard ? 0 : ListGutter.side)
-        .padding(.top, 20)
-        .padding(.bottom, 6)
+        .padding(.top, dp(20))
+        .padding(.bottom, dp(6))
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
@@ -484,8 +484,8 @@ struct BlueprintRowView: View {
     var blueprint: Blueprint
 
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: dp(12)) {
+            VStack(alignment: .leading, spacing: dp(3)) {
                 Text(blueprint.title)
                     .font(Font.hq(.body))
                     .foregroundStyle(Color.hqLabel)
@@ -502,7 +502,7 @@ struct BlueprintRowView: View {
             SettingsChevron()
         }
         .padding(.horizontal, ListGutter.side)
-        .padding(.vertical, 12)
+        .padding(.vertical, dp(12))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Starts a new job from this blueprint")
@@ -514,7 +514,7 @@ struct JobsEmptyNoteView: View {
     var text: String
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: dp(8)) {
             Image(systemName: "clock.arrow.circlepath")
                 .hqSymbolFont(40, cap: 56)
                 .foregroundStyle(Color.hqLabel3)
@@ -524,9 +524,9 @@ struct JobsEmptyNoteView: View {
         }
         .hqPictureBacking()   // [backdrop-cards]
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, 32)
-        .padding(.top, 36)
-        .padding(.bottom, 16)
+        .padding(.horizontal, dp(32))
+        .padding(.top, dp(36))
+        .padding(.bottom, dp(16))
         .accessibilityElement(children: .combine)
     }
 }

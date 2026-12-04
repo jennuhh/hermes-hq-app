@@ -28,13 +28,13 @@ struct ConnectorAdvancedView: View {
             Section {
                 switch config {
                 case .loading:
-                    VStack(alignment: .leading, spacing: 8) { SkeletonLine(); SkeletonLine() }
+                    VStack(alignment: .leading, spacing: dp(8)) { SkeletonLine(); SkeletonLine() }
                 case .shown(let text):
                     ScrollView(.horizontal) {
                         Text(text).font(Font.hq(.footnote).monospaced()).foregroundStyle(Color.hqLabel).textSelection(.enabled)
                             .fixedSize(horizontal: true, vertical: true)
-                            .padding(.top, 6)
-                            .padding(.bottom, configScrolls ? max(6, ScrollBarLane.height) : 6)
+                            .padding(.top, dp(6))
+                            .padding(.bottom, configScrolls ? max(dp(6), ScrollBarLane.height) : dp(6))
                     }
                     .hqSideWheel()
                     .onScrollGeometryChange(for: Bool.self) { $0.contentSize.width > $0.containerSize.width + 0.5 } action: { _, now in
@@ -50,14 +50,14 @@ struct ConnectorAdvancedView: View {
                 case .missing:
                     Text("This connector is not in your gateway’s configuration."
                          + (page.server?.plugin.map { " It comes from the \($0) plugin." } ?? ""))
-                        .foregroundStyle(Color.hqLabel2).padding(.vertical, 3)
+                        .foregroundStyle(Color.hqLabel2).padding(.vertical, dp(3))
                         .accessibilityIdentifier("connector-config-missing")
                 case .failed:
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: dp(8)) {
                         Text("Couldn’t load the configuration.").foregroundStyle(Color.hqLabel2)
                         Button("Try Again") { Task { await load() } }.hqBorderedButtonStyle()
                     }
-                    .padding(.vertical, 3)
+                    .padding(.vertical, dp(3))
                 }
             } header: { HQSectionLabel {
                 Text("Configuration")
@@ -260,7 +260,7 @@ struct ConnectorLogsView: View {
             case .unsupported:
                 message("This gateway doesn’t keep logs for connectors.")
             case .failed:
-                VStack(spacing: 12) {
+                VStack(spacing: dp(12)) {
                     Text("Couldn’t load the logs.").foregroundStyle(Color.hqLabel2)
                     Button("Try Again") { logs.retry() }.hqBorderedButtonStyle()
                 }
@@ -268,19 +268,19 @@ struct ConnectorLogsView: View {
             case .lines:
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 2) {
+                        LazyVStack(alignment: .leading, spacing: dp(2)) {
                             ForEach(Array(logs.lines.enumerated()), id: \.offset) { _, line in
                                 Text(line).font(Font.hq(.caption).monospaced()).foregroundStyle(Color.hqLabel).textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             if logs.stale {
-                                Text("Not updating. Trying again…").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).padding(.top, 6)
+                                Text("Not updating. Trying again…").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).padding(.top, dp(6))
                             }
                             Color.clear.frame(height: 1).id("end")
                                 .onAppear { following = true }
                                 .onDisappear { following = false }
                         }
-                        .padding(.leading, 16).padding(.trailing, 16 + ScrollBarLane.listTrailing).padding(.vertical, 12)
+                        .padding(.leading, dp(16)).padding(.trailing, 16 + ScrollBarLane.listTrailing).padding(.vertical, dp(12))
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("connector-logs-text")
                     }
@@ -292,7 +292,7 @@ struct ConnectorLogsView: View {
                                 if HQMotion.reduced { proxy.scrollTo("end", anchor: .bottom) } else { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
                             }
                                 .hqGlassButtonStyle()
-                                .padding(.bottom, 12)
+                                .padding(.bottom, dp(12))
                                 .accessibilityIdentifier("connector-logs-latest")
                         }
                     }
@@ -303,7 +303,7 @@ struct ConnectorLogsView: View {
     }
 
     private func message(_ text: String) -> some View {
-        Text(text).foregroundStyle(Color.hqLabel2).multilineTextAlignment(.center).padding(24)
+        Text(text).foregroundStyle(Color.hqLabel2).multilineTextAlignment(.center).padding(dp(24))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityIdentifier("connector-logs-message")
     }

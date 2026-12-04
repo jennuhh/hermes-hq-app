@@ -584,7 +584,7 @@ final class TodoSheetModel {
         let sheet = UIActivityViewController(activityItems: [words], applicationActivities: nil)
         if let popover = sheet.popoverPresentationController {
             popover.sourceView = top.view
-            popover.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.maxY - 120, width: 1, height: 1)
+            popover.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.maxY - dp(120), width: 1, height: 1)
         }
         top.present(sheet, animated: true)
         AppLog.note("tasks", "made \(made.kind) shared from the task")
@@ -939,7 +939,7 @@ struct TodoSheetView: View {
             if let task = model.task {
                 content(task)
             } else {
-                HStack(spacing: 8) { ProgressView(); Text("Loading…").foregroundStyle(Color.hqLabel2) }
+                HStack(spacing: dp(8)) { ProgressView(); Text("Loading…").foregroundStyle(Color.hqLabel2) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -948,10 +948,10 @@ struct TodoSheetView: View {
                 Text(notice)
                     .font(Font.hq(.footnote))
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .padding(.horizontal, dp(14)).padding(.vertical, dp(8))
                     .hqGlassEffect(in: .capsule)
-                    .padding(.top, 6)
-                    .padding(.horizontal, 24)
+                    .padding(.top, dp(6))
+                    .padding(.horizontal, dp(24))
                     .transition(.opacity)
                     .accessibilityIdentifier("task.notice")
             }
@@ -1047,8 +1047,8 @@ private struct TaskPanelBacking: View {
         // harsh line across the composer's top ("What is with the harsh line here?").
         Rectangle()
             .fill(Color(uiColor: TaskPanel.fill))
-            .padding(.top, -600)      // up behind the bar and the pull-down bounce
-            .padding(.bottom, -600)   // down behind the composer and the home indicator
+            .padding(.top, -dp(600))      // up behind the bar and the pull-down bounce
+            .padding(.bottom, -dp(600))   // down behind the composer and the home indicator
             .accessibilityHidden(true)
     }
 }
@@ -1067,8 +1067,8 @@ struct TodoNoteView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: dp(12)) {
+                VStack(alignment: .leading, spacing: dp(12)) {
                     if !title.isEmpty {
                         Text(title)
                             .font(Font.hqSystem(.title3, design: .default, weight: .semibold))
@@ -1080,20 +1080,20 @@ struct TodoNoteView: View {
                     TodoRichTextView(text: text, identifier: "task.note.text", open: open)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
+                .padding(dp(16))
                 .hqGlassCard()
                 // Copy and Share… side by side; Ask for Changes, which goes to the chat, under them.
                 if typeSize.isAccessibilitySize {
-                    VStack(spacing: 10) { copyButton; shareButton; changesButton }
+                    VStack(spacing: dp(10)) { copyButton; shareButton; changesButton }
                 } else {
-                    VStack(spacing: 10) {
-                        HStack(spacing: 10) { copyButton; shareButton }
+                    VStack(spacing: dp(10)) {
+                        HStack(spacing: dp(10)) { copyButton; shareButton }
                         changesButton
                     }
                 }
             }
-            .padding(.top, 16).padding(.bottom, 16)
-            .padding(.leading, 16).padding(.trailing, 16 + ScrollBarLane.listTrailing)
+            .padding(.top, dp(16)).padding(.bottom, dp(16))
+            .padding(.leading, dp(16)).padding(.trailing, 16 + ScrollBarLane.listTrailing)
         }
         .background(Color(uiColor: HQPalette.sheetPage))
     }
@@ -1127,9 +1127,9 @@ struct TodoNoteView: View {
     }
 
     private func noteLabel(_ words: String, symbol: String) -> some View {
-        HStack(spacing: 6) { Image(systemName: symbol).accessibilityHidden(true); Text(words) }
+        HStack(spacing: dp(6)) { Image(systemName: symbol).accessibilityHidden(true); Text(words) }
             .font(Font.hq(.subheadline).weight(.semibold))
-            .frame(maxWidth: .infinity, minHeight: 40)
+            .frame(maxWidth: .infinity, minHeight: dp(40))
     }
 }
 

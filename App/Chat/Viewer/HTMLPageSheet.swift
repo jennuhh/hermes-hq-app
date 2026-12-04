@@ -90,7 +90,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
     /// [live-update-pill] Tappable glass pill shown when the bot rewrites this open page from chat/background;
     /// tapping loads the new file while preserving the current scroll position (`keptScroll`).
     private let updatePill = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
-    private let updateButton = UIButton(type: .system)
+    private let updateButton = UIButton(type: .system).hqPad()
     private(set) var pendingUpdateURL: URL?
     private var checkingUpdate = false
     private var lastIntent = Date.distantPast
@@ -144,7 +144,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         // (`SheetStyle.macPage`, the size a note's sheet takes too), 960 wide at most, as tall as the window allows, the
         // same every time; `macFit` below keeps it with the window as the window is resized.
         #if targetEnvironment(macCatalyst)
-        SheetStyle.macPage(sheet, width: 960, from: vc)
+        SheetStyle.macPage(sheet, width: dp(960), from: vc)
         #else
         SheetStyle.widen(sheet, to: 960, from: vc)
         #endif
@@ -185,8 +185,8 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
     /// The page's size in a window this size: `SheetStyle.macPage`'s (960 wide at most, 80 a side; as tall as the
     /// window allows, never past it), so a resize keeps the size it opened at.
     private static func macFit(_ window: CGSize) -> CGSize {
-        CGSize(width: max(620, min(960, window.width - 160)),
-               height: min(window.height - 80, max(480, min(window.height - 180, 1100))))
+        CGSize(width: max(620, min(960, window.width - dp(160))),
+               height: min(window.height - dp(80), max(480, min(window.height - dp(180), 1100))))
     }
 
     /// [tiles] Mac pass 2026-11-14: the size was worked out once, when the page opened, so a page opened in a small
@@ -428,7 +428,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
             skeleton.bottomAnchor.constraint(equalTo: webBox.bottomAnchor),
             skeleton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             { let c = skeleton.widthAnchor.constraint(equalTo: view.widthAnchor); c.priority = .defaultHigh; return c }(),
-            skeleton.widthAnchor.constraint(lessThanOrEqualToConstant: 860),
+            skeleton.widthAnchor.constraint(lessThanOrEqualToConstant: dp(860)),
             webBox.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             webBox.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
             webBox.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -465,7 +465,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         pillConfig.imagePadding = 6
         pillConfig.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
         pillConfig.baseForegroundColor = HQPalette.label
-        pillConfig.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14)
+        pillConfig.contentInsets = NSDirectionalEdgeInsets(top: dp(8), leading: dp(14), bottom: dp(8), trailing: dp(14))
         pillConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
             var out = attrs
             out.font = HQFont.style(.footnote, weight: .semibold)
@@ -485,20 +485,20 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
 
         NSLayoutConstraint.activate([
             statusBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            statusBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
-            statusBar.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -32),
-            status.leadingAnchor.constraint(equalTo: statusBar.contentView.leadingAnchor, constant: 14),
-            status.trailingAnchor.constraint(equalTo: statusBar.contentView.trailingAnchor, constant: -14),
-            status.topAnchor.constraint(equalTo: statusBar.contentView.topAnchor, constant: 8),
-            status.bottomAnchor.constraint(equalTo: statusBar.contentView.bottomAnchor, constant: -8),
+            statusBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -dp(12)),
+            statusBar.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -dp(32)),
+            status.leadingAnchor.constraint(equalTo: statusBar.contentView.leadingAnchor, constant: dp(14)),
+            status.trailingAnchor.constraint(equalTo: statusBar.contentView.trailingAnchor, constant: -dp(14)),
+            status.topAnchor.constraint(equalTo: statusBar.contentView.topAnchor, constant: dp(8)),
+            status.bottomAnchor.constraint(equalTo: statusBar.contentView.bottomAnchor, constant: -dp(8)),
             updatePill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            updatePill.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
-            updatePill.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -32),
+            updatePill.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: dp(10)),
+            updatePill.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -dp(32)),
             updateButton.leadingAnchor.constraint(equalTo: updatePill.contentView.leadingAnchor),
             updateButton.trailingAnchor.constraint(equalTo: updatePill.contentView.trailingAnchor),
             updateButton.topAnchor.constraint(equalTo: updatePill.contentView.topAnchor),
             updateButton.bottomAnchor.constraint(equalTo: updatePill.contentView.bottomAnchor),
-            updateButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
+            updateButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(36)),
         ])
 
         // [page-refine] The bar, as Grok Bot's page has it: Comment by itself, the rest (Find, Reload, Share…) under
@@ -933,7 +933,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         text.textColor = HQPalette.label
         text.overrideUserInterfaceStyle = pageInk
         text.isFindInteractionEnabled = true
-        text.textContainerInset = UIEdgeInsets(top: 14, left: 14, bottom: 24, right: 14)
+        text.textContainerInset = UIEdgeInsets(top: dp(14), left: dp(14), bottom: dp(24), right: dp(14))
         text.accessibilityIdentifier = "html.page.source"
         text.isHidden = true
         text.translatesAutoresizingMaskIntoConstraints = false

@@ -17,11 +17,11 @@ nonisolated struct ReactionsLayout: @unchecked Sendable {
 }
 
 extension TextLayout {
-    nonisolated static let reactionInset: CGFloat = 10
+    nonisolated static let reactionInset: CGFloat = MacIdiom.pt(10)
 
     nonisolated static func reactions(_ r: ReactionsRow, gap: CGFloat, width: CGFloat, style: ChatStyle) -> RowLayout {
         let font = style.notice
-        let height = ceil(font.lineHeight) + 8
+        let height = ceil(font.lineHeight) + MacIdiom.pt(8)
         let side = ChatMetrics.sideInset + reactionInset
         let available = max(60, width - 2 * side)
         var chips: [ReactionsLayout.Chip] = []
@@ -32,8 +32,8 @@ extension TextLayout {
             let text = NSAttributedString(string: words, attributes: [
                 .font: font, .foregroundColor: chip.mine ? ChatPalette.meText : ChatPalette.label2,
             ])
-            let w = ceil(text.size().width) + 16
-            if x > 0, x + w > available { x = 0; y += height + 4 }
+            let w = ceil(text.size().width) + dp(16)
+            if x > 0, x + w > available { x = 0; y += height + dp(4) }
             chips.append(.init(frame: CGRect(x: x, y: y, width: max(height, w), height: height), text: text, mine: chip.mine))
             x += max(height, w) + 4
         }
@@ -48,7 +48,7 @@ extension TextLayout {
         let mine = chips.first(where: \.mine).map { c in
             c.frame.insetBy(dx: -max(0, (44 - c.frame.width) / 2), dy: -max(0, (44 - c.frame.height) / 2))
         }
-        return RowLayout(height: ceil(gap + rowH + 2),
+        return RowLayout(height: ceil(gap + rowH + dp(2)),
                          content: .reactions(ReactionsLayout(chips: chips, spoken: r.spoken, mineTap: mine)))
     }
 }

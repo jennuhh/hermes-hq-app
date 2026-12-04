@@ -39,16 +39,16 @@ nonisolated enum PhoneChatCardContent {
 }
 
 nonisolated enum PhoneChatCardLayout {
-    static let inset: CGFloat = 14
-    static let icon: CGFloat = 38
-    static let gap: CGFloat = 12
+    static let inset: CGFloat = MacIdiom.pt(14)
+    static let icon: CGFloat = MacIdiom.pt(38)
+    static let gap: CGFloat = MacIdiom.pt(12)
 
     static func titleFont(_ style: ChatStyle) -> UIFont { HQFont.style(.body, weight: .semibold, category: style.category) }
     static func detailFont(_ style: ChatStyle) -> UIFont {
         HQFont.scaled(14, like: .subheadline, category: style.category)
     }
     static func reviewWidth(_ style: ChatStyle) -> CGFloat {
-        ceil(("Review" as NSString).size(withAttributes: [.font: titleFont(style)]).width) + 24
+        ceil(("Review" as NSString).size(withAttributes: [.font: titleFont(style)]).width) + dp(24)
     }
 
     static func stacks(_ card: PhoneChatCardContent, width: CGFloat, style: ChatStyle) -> Bool {
@@ -90,6 +90,7 @@ final class PhoneChatCardControl: UIButton {
 
     init() {
         super.init(frame: .zero)
+        hqPad()   // [mac-idiom] the app draws this button itself
         for view in [icon, headlineLabel, detailLabel, review, chevron] {
             view.isAccessibilityElement = false
             view.isUserInteractionEnabled = false
@@ -140,7 +141,7 @@ final class PhoneChatCardControl: UIButton {
         icon.backgroundColor = card.mark.uiColor
         icon.tintColor = PhoneCardColors.ink(on: card.mark.uiColor, minimum: 3)
         icon.layer.cornerRadius = PhoneChatCardLayout.icon / 2
-        icon.image = UIImage(systemName: card.mark.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold))
+        icon.image = UIImage(systemName: card.mark.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(16), weight: .semibold))
         chevron.tintColor = ChatPalette.label2
         chevron.isHidden = card.isProposal
         review.isHidden = !card.isProposal
@@ -170,9 +171,9 @@ final class PhoneChatCardControl: UIButton {
         headlineLabel.frame = CGRect(x: x, y: y, width: width, height: title)
         detailLabel.frame = CGRect(x: x, y: y + title + 3, width: width, height: detail)
         let reviewWidth = PhoneChatCardLayout.reviewWidth(style)
-        review.frame = CGRect(x: bounds.width - inset - reviewWidth, y: stacked ? bounds.height - inset - 44 : middle - 22,
-                              width: reviewWidth, height: 44)
-        chevron.frame = CGRect(x: bounds.width - inset - 18, y: middle - 10, width: 18, height: 20)
+        review.frame = CGRect(x: bounds.width - inset - reviewWidth, y: stacked ? bounds.height - inset - dp(44) : middle - 22,
+                              width: reviewWidth, height: dp(44))
+        chevron.frame = CGRect(x: bounds.width - inset - dp(18), y: middle - 10, width: dp(18), height: dp(20))
     }
 }
 

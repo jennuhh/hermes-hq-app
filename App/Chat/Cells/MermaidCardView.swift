@@ -4,14 +4,14 @@
 import UIKit
 
 final class MermaidCardView: UIView, UIContextMenuInteractionDelegate {
-    static let headerHeight: CGFloat = 34
+    static let headerHeight: CGFloat = MacIdiom.pt(34)
 
     var onExpand: ((MermaidDiagram) -> Void)?
     private var diagram: MermaidDiagram?
     private let header = UIView()
     private let titleLabel = UILabel()
-    private let copyButton = UIButton(type: .system)
-    private let expandButton = UIButton(type: .system)
+    private let copyButton = UIButton(type: .system).hqPad()
+    private let expandButton = UIButton(type: .system).hqPad()
     private let imageView = UIImageView()
     private let tapControl = UIControl()
 
@@ -29,7 +29,7 @@ final class MermaidCardView: UIView, UIContextMenuInteractionDelegate {
         header.addSubview(titleLabel)
 
         var copyCfg = UIButton.Configuration.plain()
-        copyCfg.image = UIImage(systemName: "doc.on.doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .regular))
+        copyCfg.image = UIImage(systemName: "doc.on.doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(12), weight: .regular))
         copyCfg.baseForegroundColor = ChatPalette.label2
         copyButton.configuration = copyCfg
         copyButton.accessibilityLabel = "Copy Image"
@@ -38,7 +38,7 @@ final class MermaidCardView: UIView, UIContextMenuInteractionDelegate {
         header.addSubview(copyButton)
 
         var expCfg = UIButton.Configuration.plain()
-        expCfg.image = UIImage(systemName: "arrow.up.left.and.arrow.down.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .regular))
+        expCfg.image = UIImage(systemName: "arrow.up.left.and.arrow.down.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(12), weight: .regular))
         expCfg.baseForegroundColor = ChatPalette.label2
         expandButton.configuration = expCfg
         expandButton.accessibilityLabel = "Expand Diagram"
@@ -87,10 +87,10 @@ final class MermaidCardView: UIView, UIContextMenuInteractionDelegate {
         let w = size.width
         let h = size.height
         header.frame = CGRect(x: 0, y: 0, width: w, height: Self.headerHeight)
-        expandButton.frame = CGRect(x: w - 38, y: 0, width: 34, height: Self.headerHeight)
-        copyButton.frame = CGRect(x: w - 74, y: 0, width: 34, height: Self.headerHeight)
-        titleLabel.frame = CGRect(x: 12, y: 0, width: max(40, w - 90), height: Self.headerHeight)
-        let imgFrame = CGRect(x: 8, y: Self.headerHeight, width: max(40, w - 16), height: max(40, h - Self.headerHeight - 8))
+        expandButton.frame = CGRect(x: w - 38, y: 0, width: dp(34), height: Self.headerHeight)
+        copyButton.frame = CGRect(x: w - 74, y: 0, width: dp(34), height: Self.headerHeight)
+        titleLabel.frame = CGRect(x: dp(12), y: 0, width: max(40, w - 90), height: Self.headerHeight)
+        let imgFrame = CGRect(x: dp(8), y: Self.headerHeight, width: max(40, w - 16), height: max(40, h - Self.headerHeight - dp(8)))
         imageView.frame = imgFrame
         tapControl.frame = imgFrame
         redraw()
@@ -124,12 +124,12 @@ final class MermaidCardView: UIView, UIContextMenuInteractionDelegate {
         Haptics.play(.success)
         HQAnnounce.say("Diagram image copied")
         var cfg = copyButton.configuration
-        cfg?.image = UIImage(systemName: "checkmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+        cfg?.image = UIImage(systemName: "checkmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(12), weight: .semibold))
         copyButton.configuration = cfg
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.5))
             var reset = self?.copyButton.configuration
-            reset?.image = UIImage(systemName: "doc.on.doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .regular))
+            reset?.image = UIImage(systemName: "doc.on.doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(12), weight: .regular))
             self?.copyButton.configuration = reset
         }
     }

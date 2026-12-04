@@ -114,7 +114,7 @@ private struct CloudPowerLabel: View {
         Label(title, systemImage: symbol)
             .font(Font.hq(.body).weight(.semibold))
             .foregroundStyle(enabled ? tint : Color.hqLabel3)
-            .frame(maxWidth: .infinity, minHeight: 34)
+            .frame(maxWidth: .infinity, minHeight: dp(34))
     }
 }
 
@@ -146,10 +146,10 @@ struct CloudGatewayPanel: View {
     }
 
     private var signInRow: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 12) {
+        VStack(alignment: .leading, spacing: dp(10)) {
+            HStack(alignment: .top, spacing: dp(12)) {
                 CloudTile(symbol: "cloud.fill")
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: dp(3)) {
                     Text(CloudCopy.panelSignInTitle).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                     Text(CloudCopy.panelSignInDetail)
                         .font(Font.hq(.subheadline))
@@ -161,13 +161,13 @@ struct CloudGatewayPanel: View {
                 Text(model.failure).font(Font.hq(.footnote)).foregroundStyle(Color.hqRed).fixedSize(horizontal: false, vertical: true)
             }
             Button { model.signIn() } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     if model.phase == .signingIn { ProgressView().controlSize(.small) }
                     Text(CloudCopy.panelSignIn).font(Font.hq(.body).weight(.semibold))
                 }
-                .frame(maxWidth: .infinity, minHeight: 34)
+                .frame(maxWidth: .infinity, minHeight: dp(34))
             }
-            .buttonStyle(.borderedProminent)
+            .hqBorderedButtonStyle(prominent: true)
             .tint(Color.hqTint)
             .hqInkLabel()   // [paper-ink]
             .disabled(model.phase == .signingIn)
@@ -175,19 +175,19 @@ struct CloudGatewayPanel: View {
             NousOtherAccountLink(id: "gateway.cloud.other-account", action: model.useOtherAccount)
                 .disabled(model.phase == .signingIn)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, dp(6))
     }
 
     private var checkingRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: dp(10)) {
             ProgressView()
             Text(CloudCopy.panelChecking).font(Font.hq(.body)).foregroundStyle(Color.hqLabel2)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
     }
 
     private var missingRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             Text(model.failure.isEmpty ? CloudCopy.panelMissingTitle : model.failure)
                 .font(Font.hq(.headline))
                 .foregroundStyle(Color.hqLabel)
@@ -203,7 +203,7 @@ struct CloudGatewayPanel: View {
                 .foregroundStyle(Color.hqTintText)
                 .buttonStyle(.borderless)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
     }
 }
 
@@ -211,7 +211,7 @@ struct CloudGatewayPanel: View {
 private struct CloudPanelAgent: View {
     @Bindable var model: CloudGatewayModel
     var agent: CloudAgent
-    @ScaledMetric(relativeTo: .title) private var face: CGFloat = 56
+    @ScaledMetric(relativeTo: .title) private var face: CGFloat = dp(56)
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -221,13 +221,13 @@ private struct CloudPanelAgent: View {
         Section {
             // At accessibility sizes the face goes above, so the words keep the width.
             let large = typeSize.isAccessibilitySize
-            AnyLayout(large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 14))) {
+            AnyLayout(large ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(10))) : AnyLayout(HStackLayout(spacing: dp(14)))) {
                 HeadImage(head: Head.defaultHead(profile: agent.name), size: min(face, 84), working: busy != nil)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: dp(3)) {
                     Text(agent.name).font(Font.hq(.title3).weight(.semibold)).foregroundStyle(Color.hqLabel)
                         .fixedSize(horizontal: false, vertical: true)
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                         CloudStatusMark(color: CloudCopy.statusColor(agent), busy: busy != nil, diameter: 7)
                         Text(busy?.words ?? CloudCopy.statusLine(agent))
                             .font(Font.hq(.subheadline))
@@ -246,7 +246,7 @@ private struct CloudPanelAgent: View {
                     }
                 }
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, dp(6))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("gateway.cloud.agent")
             .listRowSeparator(.hidden)      // one card: the agent, any warning, then its buttons
@@ -260,7 +260,7 @@ private struct CloudPanelAgent: View {
             }
 
             // Power: the two things done most, as buttons side by side (one above the other at accessibility sizes).
-            AnyLayout(large ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))) {
+            AnyLayout(large ? AnyLayout(VStackLayout(spacing: dp(10))) : AnyLayout(HStackLayout(spacing: dp(10)))) {
                 if agent.isStopped, !agent.isSleeping {
                     powerButton(CloudCopy.startWord, "play.fill", Color.green, "gateway.cloud.start") { model.startOnly(agent) }
                         .disabled(!model.can(.start))
@@ -272,7 +272,7 @@ private struct CloudPanelAgent: View {
                     .disabled(!up || !model.can(.restart))
             }
             .disabled(busy != nil)
-            .padding(.vertical, 4)
+            .padding(.vertical, dp(4))
             .listRowSeparator(.hidden)
         } header: { HQSectionLabel { Text(CloudCopy.panelTitle) } } footer: {
             // What Stop saves or Start costs; nothing while a change is under way.
@@ -301,8 +301,8 @@ private struct CloudPanelAgent: View {
             if model.can(.updateImage), DeviceWord.isMac {
                 // [macpass-settings2] On the Mac a blue link-word row read as a web link: the words stay a plain row,
                 // and the action is a push button at its trailing end (it asks first, so "Update…").
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: dp(12)) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text(CloudCopy.updateWord).font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
                         Text(CloudCopy.updateDetail(agent)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                             .fixedSize(horizontal: false, vertical: true)
@@ -316,7 +316,7 @@ private struct CloudPanelAgent: View {
                 }
             } else if model.can(.updateImage) {
                 Button { model.askUpdate(agent) } label: {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text(CloudCopy.updateWord).font(Font.hq(.body)).foregroundStyle(Color.hqTintText)
                         Text(CloudCopy.updateDetail(agent)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                             .fixedSize(horizontal: false, vertical: true)
@@ -341,7 +341,7 @@ private struct CloudPanelAgent: View {
         Button(action: action) {
             CloudPowerLabel(title: title, symbol: symbol, tint: tint)
         }
-        .buttonStyle(.bordered)
+        .hqBorderedButtonStyle(prominent: false)
         .tint(tint)
         .accessibilityIdentifier(id)
     }
@@ -402,7 +402,7 @@ private struct CloudPanelAgent: View {
         let platforms = state?.platforms ?? []
         let note = !platforms.isEmpty ? CloudCopy.teamGatewayLinked(platforms) : enabled ? CloudCopy.teamGatewayLink : CloudCopy.teamGatewayDetail
         return Toggle(isOn: on) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: dp(2)) {
                 Text(CloudCopy.teamGateway).font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
                 Text(note).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
             }

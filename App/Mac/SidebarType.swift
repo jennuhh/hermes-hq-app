@@ -1,8 +1,8 @@
 // [sidebar-type] Owner 2026-11-14: "the font size and weights that we use in some places, even on the, like, the
 // sidebar are wrong and are part of what makes me feel like the app is not polished enough." Every text size, weight
 // and row height of the Mac sidebar in one table, so the scheme the owner picks is a one-line change (`shipping`).
-// Sizes are in the sidebar's own points before UI Scale (`MacSidebar.font` multiplies by it); the Mac draws this app
-// at 77 %, so 19.5 here is 15 pt on the screen, 17 is 13, 14.25 is 11.
+// Sizes are in design points before UI Scale (`MacSidebar.font` multiplies by it; `MacIdiom`: × 0.77 on the screen),
+// so 19.5 here is 15 pt on the screen, 17 is 13, 14.25 is 11.
 // `current`: the look as it shipped through Mac 986 (15 pt rows, semibold when chosen, counts 12.3, times 11.2).
 // `native`: Finder's, Mail's and Notes' sidebar (13 pt regular rows whose weight never changes when chosen, the
 // selection carries it; 11 pt semibold secondary headings; counts, times and the gateway's name one 11 pt regular

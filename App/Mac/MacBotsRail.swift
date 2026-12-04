@@ -25,7 +25,7 @@ enum MacBotsRail {
     /// [rail-tile] Neutral, a step lighter than the glass in dark and darker in light (Slack's), whatever the accent: the
     /// head's own colours stay the loudest thing in it. The folded rail's places wear it too (`MacSidebar`'s rows).
     nonisolated static let tileFill = UIColor { @Sendable traits in traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.09) }
-    static let tileRadius: CGFloat = 10
+    static let tileRadius: CGFloat = MacIdiom.pt(10)
     /// [mac-layout] The open sidebar's bot row (owner 2026-11-03 "I like the bots in the sidebar"): a face and its name
     /// on one line, Slack's channel rows, at the places' own row height.
     /// [density] Theme › Density › Compact (the iOS look) makes them smaller, as it does the iPhone's Bots rows.
@@ -246,15 +246,15 @@ final class MacRailHead: UIControl {
                 status.setContentCompressionResistancePriority(.required, for: .horizontal)
                 status.setContentHuggingPriority(.required, for: .horizontal)
                 NSLayoutConstraint.activate([
-                    status.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+                    status.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(10)),
                     status.centerYAnchor.constraint(equalTo: centerYAnchor),
-                    name.trailingAnchor.constraint(lessThanOrEqualTo: status.leadingAnchor, constant: -8),
+                    name.trailingAnchor.constraint(lessThanOrEqualTo: status.leadingAnchor, constant: -dp(8)),
                 ])
             } else {
                 NSLayoutConstraint.activate([
-                    name.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+                    name.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -dp(10)),
                     status.leadingAnchor.constraint(equalTo: name.leadingAnchor),
-                    status.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+                    status.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -dp(10)),
                     status.topAnchor.constraint(equalTo: name.bottomAnchor, constant: 1),
                 ])
             }
@@ -272,7 +272,7 @@ final class MacRailHead: UIControl {
             face.centerXAnchor.constraint(equalTo: centerXAnchor),
             // [Mac UI check 2026-11-13] 3 pt above the tile, so the name below it gets room and the head's space to
             // the lines above and below it comes out even.
-            named ? face.topAnchor.constraint(equalTo: topAnchor, constant: 3) : face.centerYAnchor.constraint(equalTo: centerYAnchor),
+            named ? face.topAnchor.constraint(equalTo: topAnchor, constant: dp(3)) : face.centerYAnchor.constraint(equalTo: centerYAnchor),
             face.widthAnchor.constraint(equalToConstant: size + 8), face.heightAnchor.constraint(equalToConstant: size + 8),
             tile.centerXAnchor.constraint(equalTo: face.centerXAnchor), tile.centerYAnchor.constraint(equalTo: face.centerYAnchor),
             tile.widthAnchor.constraint(equalToConstant: MacBotsRail.tileSide), tile.heightAnchor.constraint(equalToConstant: MacBotsRail.tileSide),
@@ -288,9 +288,9 @@ final class MacRailHead: UIControl {
             NSLayoutConstraint.activate([
                 // [rail-tile] Under the tile (the face's box), not across its edge. [Mac UI check 2026-11-13] 5 pt: at 2
                 // the marked head's tile nearly touched its name.
-                name.topAnchor.constraint(equalTo: face.bottomAnchor, constant: 5),
-                name.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-                name.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+                name.topAnchor.constraint(equalTo: face.bottomAnchor, constant: dp(5)),
+                name.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(4)),
+                name.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(4)),
             ])
         }
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover(_:))))
@@ -331,14 +331,14 @@ final class MacRailHead: UIControl {
             view = AnyView(GroupAvatar(image: room.image, faces: room.faces, size: size)
                 .overlay(alignment: .bottomTrailing) {
                     if room.running {
-                        WorkingBadge(height: BotAvatar.badgeSize(size)).offset(x: 2, y: 2)
+                        WorkingBadge(height: BotAvatar.badgeSize(size)).offset(x: dp(2), y: 2)
                     } else if room.unread {
                         PresenceDot(height: BotAvatar.presenceSize(size)).offset(x: 1, y: 1)
                     }
                 })
         }
         // Mac polish #55: the badges ringed in the sidebar panel's colour, not the page's.
-        return UIHostingConfiguration { view.frame(maxWidth: .infinity, maxHeight: .infinity).environment(\.hqBadgeRing, Color(uiColor: MacSidebar.panelColor)) }
+        return UIHostingConfiguration { view.frame(maxWidth: .infinity, maxHeight: .infinity).environment(\.hqBadgeRing, Color(uiColor: MacSidebar.panelColor)) }.hqMargins()
         .margins(.all, 0)
     }
 
@@ -372,7 +372,7 @@ final class MacRailHead: UIControl {
             } else if working == status.isHidden {
                 status.isHidden = !working
                 nameCentre?.constant = working ? -Self.workingLine / 2 : 0
-                rowHeight?.constant = MacBotsRail.sidebarRowHeight + (working ? Self.workingLine - 4 : 0)
+                rowHeight?.constant = MacBotsRail.sidebarRowHeight + (working ? Self.workingLine - dp(4) : 0)
                 if window != nil, !HQMotion.reduced {
                     UIView.animate(withDuration: HQMotion.fade, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
                         self.superview?.layoutIfNeeded()
@@ -526,6 +526,7 @@ final class MacRailAdd: UIButton {
     init(titled: Bool = false, label: String, menu: @escaping () -> [UIMenuElement]) {
         self.titled = titled
         super.init(frame: .zero)
+        hqPad()   // [mac-idiom] the app draws this button itself
         accessibilityIdentifier = "mac-rail.add"
         accessibilityLabel = label
         toolTip = titled ? nil : label
@@ -564,7 +565,7 @@ final class MacRailAdd: UIButton {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard !titled else { return }
-        let side = min(bounds.height - 2, MacBotsRail.tileSide)
+        let side = min(bounds.height - dp(2), MacBotsRail.tileSide)
         tile.frame = CGRect(x: ((bounds.width - side) / 2).rounded(), y: ((bounds.height - side) / 2).rounded(), width: side, height: side)
         tile.layer.cornerRadius = MacBotsRail.tileRadius
         sendSubviewToBack(tile)
@@ -622,7 +623,7 @@ final class MacRailLine: UIView {
         recolor()
         addSubview(line)
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 9),
+            heightAnchor.constraint(equalToConstant: dp(9)),
             line.centerYAnchor.constraint(equalTo: centerYAnchor),
             line.heightAnchor.constraint(equalToConstant: HQShape.hairline),
         ])
@@ -700,7 +701,7 @@ final class MacSidebarHeading: UIControl {
             // 3 under it where it was 5: the name sat exactly midway between the group above and its own (9 px
             // each way); it now leans to its own.
             label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3 - below),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: chevron.leadingAnchor, constant: -6),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: chevron.leadingAnchor, constant: -dp(6)),
             chevron.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -MacSidebar.edgeInset),
             chevron.centerYAnchor.constraint(equalTo: label.centerYAnchor),
         ])
@@ -819,7 +820,7 @@ final class MacSidebarChat: UIControl {
     /// 14 a chat's time was 10.8 pt, under the sidebar's 11 pt floor and a size of its own.
     static var timeSize: CGFloat { MacSidebar.tidy ? MacSidebar.scheme.time : 12.5 }
     static var lineX: CGFloat { MacSidebar.iconLeading + MacSidebar.iconColumn / 2 }
-    static var branchReach: CGFloat { min(max(BotChatsLine.branch, MacBotsRail.nameLeading - 8 - lineX), 15.5) }
+    static var branchReach: CGFloat { min(max(BotChatsLine.branch, MacBotsRail.nameLeading - dp(8) - lineX), 15.5) }
 
     init(bot: String, look: Look) {
         self.bot = bot
@@ -840,10 +841,10 @@ final class MacSidebarChat: UIControl {
         NSLayoutConstraint.activate([
             content.topAnchor.constraint(equalTo: topAnchor), content.bottomAnchor.constraint(equalTo: bottomAnchor),
             content.leadingAnchor.constraint(equalTo: leadingAnchor), content.trailingAnchor.constraint(equalTo: trailingAnchor),
-            backing.leadingAnchor.constraint(equalTo: leadingAnchor, constant: MacBotsRail.nameLeading - 6),
+            backing.leadingAnchor.constraint(equalTo: leadingAnchor, constant: MacBotsRail.nameLeading - dp(6)),
             backing.trailingAnchor.constraint(equalTo: trailingAnchor),
             backing.topAnchor.constraint(equalTo: topAnchor, constant: 1),
-            backing.heightAnchor.constraint(equalToConstant: Self.rowHeight - 2),
+            backing.heightAnchor.constraint(equalToConstant: Self.rowHeight - dp(2)),
             height,
         ])
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover(_:))))
@@ -871,7 +872,7 @@ final class MacSidebarChat: UIControl {
     private static func height(_ look: Look) -> CGFloat { rowHeight + (look.last ? BotChatsMetrics.tail : 0) }
 
     private static func configuration(_ look: Look, highlight: Highlight) -> UIHostingConfiguration<some View, EmptyView> {
-        UIHostingConfiguration { MacSidebarChatContent(look: look, highlight: highlight) }.margins(.all, 0)
+        UIHostingConfiguration { MacSidebarChatContent(look: look, highlight: highlight) }.hqMargins().margins(.all, 0)
     }
 
     private func describe() {
@@ -924,7 +925,7 @@ private struct MacSidebarChatContent: View {
     }
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: dp(6)) {
             switch look.kind {
             case .chat(let session):
                 if look.showsPin {
@@ -958,7 +959,7 @@ private struct MacSidebarChatContent: View {
         }
         .foregroundStyle(Color.hqTintText)
         .padding(.leading, MacBotsRail.nameLeading)
-        .padding(.trailing, 10)
+        .padding(.trailing, dp(10))
         .frame(maxWidth: .infinity, minHeight: MacSidebarChat.rowHeight, maxHeight: MacSidebarChat.rowHeight)
         .overlay(alignment: .bottom) {
             if look.style == .dividers, !look.last, case .chat = look.kind {
@@ -990,8 +991,8 @@ final class MacSidebarEmptyHint: UIView {
         label.numberOfLines = 0
         addSubview(label)
         NSLayoutConstraint.activate([
-            label.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: dp(2)),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(8)),
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: MacSidebar.contentLeading),   // [sidebar-feel] under its heading
             label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -MacSidebar.edgeInset),
         ])
@@ -1089,10 +1090,10 @@ final class MacSidebarEmptyHint: UIView {
         guard let head = anchor, let card, let window = card.window, head.window === window else { hide(); return }
         let tile = head.convert(head.bounds, to: window)
         if !Self.visible(head, in: window) { hide(); return }
-        let size = card.fit(maxWidth: min(Card.maxWidth, window.bounds.width - tile.maxX - 24))
+        let size = card.fit(maxWidth: min(Card.maxWidth, window.bounds.width - tile.maxX - dp(24)))
         let tileRight = head.convert(CGPoint(x: head.bounds.midX + MacBotsRail.tileSide / 2, y: 0), to: window).x
         var y = tile.midY - size.height / 2
-        y = min(max(y, window.safeAreaInsets.top + 6), window.bounds.height - size.height - 6)
+        y = min(max(y, window.safeAreaInsets.top + dp(6)), window.bounds.height - size.height - dp(6))
         // Clear of the rail's own edge, so it reads as lifted over the chat rather than tucked half under the rail.
         var rail: UIView? = head.superview
         while let view = rail, !(view is MacSidebar) { rail = view.superview }
@@ -1149,7 +1150,7 @@ final class MacSidebarEmptyHint: UIView {
             backgroundColor = .clear
             // The lift: wide and soft, below the card.
             layer.shadowColor = UIColor.black.cgColor
-            layer.shadowOffset = CGSize(width: 0, height: 10)
+            layer.shadowOffset = CGSize(width: 0, height: dp(10))
             layer.shadowRadius = 24
             // Where it meets the window: tight.
             contact.layer.shadowColor = UIColor.black.cgColor
@@ -1216,7 +1217,7 @@ final class MacSidebarEmptyHint: UIView {
                 .font: MacSidebar.font(17), .foregroundColor: colour, .paragraphStyle: style,
             ])
             let configuration = UIHostingConfiguration { view.frame(maxWidth: .infinity, maxHeight: .infinity)
-                .environment(\.hqBadgeRing, Color(uiColor: Self.fill)) }.margins(.all, 0)
+                .environment(\.hqBadgeRing, Color(uiColor: Self.fill)) }.hqMargins().margins(.all, 0)
             if let faceHost {
                 faceHost.configuration = configuration
             } else {

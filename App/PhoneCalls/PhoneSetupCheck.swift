@@ -202,10 +202,10 @@ struct PhoneSetupCheckView: View {
             Section {
                 if rows.isEmpty && running { ProgressView() }
                 ForEach(rows) { row in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                         Image(systemName: symbol(row.state)).foregroundStyle(tint(row.state))
                             .accessibilityLabel(label(row.state))
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: dp(3)) {
                             Text(row.sentence)
                             if let fix = row.fix { Text(fix).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2) }
                         }

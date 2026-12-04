@@ -206,10 +206,10 @@ struct BrowserCloudSettingsView: View {
         .disabled(model.working != nil)
         .overlay(alignment: .bottom) {
             if let working = model.working {
-                HStack(spacing: 10) { ProgressView(); Text(working).font(Font.hq(.subheadline)) }
-                    .padding(.horizontal, 18).padding(.vertical, 12)
+                HStack(spacing: dp(10)) { ProgressView(); Text(working).font(Font.hq(.subheadline)) }
+                    .padding(.horizontal, dp(18)).padding(.vertical, dp(12))
                     .hqGlassEffect(in: .capsule)
-                    .padding(.bottom, 24)
+                    .padding(.bottom, dp(24))
                     .accessibilityIdentifier("settings.cloud.working")
             }
         }
@@ -265,7 +265,7 @@ struct BrowserCloudSettingsView: View {
                 Toggle("Use for All Bots", isOn: Binding(get: { cloud.all }, set: { model.setAll($0) }))
                     .accessibilityIdentifier("settings.cloud.all")
             } footer: { HQSectionFooter {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(6)) {
                     if let line = BrowserCloudSettingsModel.skippedLine(model.skipped) {
                         Text(line).foregroundStyle(Color.hqLabel).accessibilityIdentifier("settings.cloud.skipped")
                     }

@@ -9,8 +9,8 @@ struct WhatsNewView: View {
     let onClose: () -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .largeTitle) private var iconSide: CGFloat = 60
-    @ScaledMetric(relativeTo: .headline) private var badgeSide: CGFloat = 40
+    @ScaledMetric(relativeTo: .largeTitle) private var iconSide: CGFloat = dp(60)
+    @ScaledMetric(relativeTo: .headline) private var badgeSide: CGFloat = dp(40)
     @State private var appeared = false
 
     var body: some View {
@@ -18,24 +18,24 @@ struct WhatsNewView: View {
         ScrollView {
             VStack(spacing: 0) {
                 header
-                    .padding(.top, 22)
-                    .padding(.bottom, 22)
+                    .padding(.top, dp(22))
+                    .padding(.bottom, dp(22))
 
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: dp(16)) {
                     ForEach(Array(release.features.enumerated()), id: \.element.id) { index, feature in
                         featureRow(feature)
                             .opacity(appeared || HQMotion.reduced ? 1 : 0)
-                            .offset(y: appeared || HQMotion.reduced ? 0 : 12)
+                            .offset(y: appeared || HQMotion.reduced ? 0 : dp(12))
                             .animation(
                                 HQMotion.swiftUI(.easeOut(duration: HQMotion.move).delay(Double(index) * 0.055), fades: true),
                                 value: appeared
                             )
                     }
                 }
-                .padding(.bottom, 20)
+                .padding(.bottom, dp(20))
             }
-            .frame(maxWidth: 460)
-            .padding(.horizontal, 24)
+            .frame(maxWidth: dp(460))
+            .padding(.horizontal, dp(24))
             .frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -44,8 +44,8 @@ struct WhatsNewView: View {
         }
         .overlay(alignment: .topTrailing) {
             WhatsNewCloseButton(action: onClose)
-                .padding(.top, 16)
-                .padding(.trailing, 16)
+                .padding(.top, dp(16))
+                .padding(.trailing, dp(16))
         }
         .background(Color.hqPage.ignoresSafeArea())
         .accessibilityElement(children: .contain)
@@ -58,7 +58,7 @@ struct WhatsNewView: View {
     }
 
     private var header: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: dp(10)) {
             if !typeSize.isAccessibilitySize {
                 let side = min(iconSide, 76)
                 WornAppIcon(side: side)
@@ -67,14 +67,14 @@ struct WhatsNewView: View {
                             .strokeBorder(Color(uiColor: HQPalette.cardEdge), lineWidth: HQShape.hairline)
                     }
                     .shadow(color: Color.black.opacity(0.18), radius: 14, y: 6)
-                    .padding(.bottom, 4)
+                    .padding(.bottom, dp(4))
             }
 
             Text("Version \(release.versionLabel)")
                 .font(Font.hq(.caption).weight(.semibold))
                 .foregroundStyle(Color.hqTintText)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 4)
+                .padding(.horizontal, dp(11))
+                .padding(.vertical, dp(4))
                 .background(Color.hqTint.opacity(0.14), in: HQPill())
                 .accessibilityIdentifier("whats-new.version")
 
@@ -90,7 +90,7 @@ struct WhatsNewView: View {
                 .foregroundStyle(Color.hqLabel2)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, dp(8))
                 .accessibilityIdentifier("whats-new.subtitle")
         }
         .frame(maxWidth: .infinity)
@@ -99,7 +99,7 @@ struct WhatsNewView: View {
     private func featureRow(_ feature: WhatsNewFeature) -> some View {
         let accentColor = color(for: feature.accent)
         let corner = HQShape.radius(12, .tile)
-        return HStack(alignment: .top, spacing: 14) {
+        return HStack(alignment: .top, spacing: dp(14)) {
             if !typeSize.isAccessibilitySize {
                 RoundedRectangle(cornerRadius: corner, style: .continuous)
                     .fill(accentColor.opacity(0.14))
@@ -112,7 +112,7 @@ struct WhatsNewView: View {
                     .accessibilityHidden(true)
             }
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: dp(3)) {
                 Text(feature.title)
                     .font(Font.hq(.headline))
                     .foregroundStyle(Color.hqLabel)
@@ -135,7 +135,7 @@ struct WhatsNewView: View {
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: 18)
+            .frame(height: dp(18))
             .allowsHitTesting(false)
 
             VStack(spacing: 0) {
@@ -146,15 +146,15 @@ struct WhatsNewView: View {
                     Text(continueTitle)
                         .font(Font.hq(.headline))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
+                        .padding(.vertical, dp(10))
                 }
                 .hqGlassProminentButtonStyle()
                 .buttonBorderShape(.capsule)
                 .accessibilityIdentifier("whats-new.continue")
-                .frame(maxWidth: 460)
-                .padding(.horizontal, 24)
-                .padding(.top, 6)
-                .padding(.bottom, 14)
+                .frame(maxWidth: dp(460))
+                .padding(.horizontal, dp(24))
+                .padding(.top, dp(6))
+                .padding(.bottom, dp(14))
             }
             .frame(maxWidth: .infinity)
             .background(Color.hqPage.ignoresSafeArea(edges: .bottom))
@@ -184,7 +184,7 @@ struct WhatsNewCloseButton: View {
             Image(systemName: "xmark")
                 .hqSymbolFont(14, weight: .semibold, cap: 18)
                 .foregroundStyle(Color.hqLabel2)
-                .frame(width: 32, height: 32)
+                .frame(width: dp(32), height: dp(32))
                 .background(Color.hqFill3, in: Circle())
                 .contentShape(Circle())
         }

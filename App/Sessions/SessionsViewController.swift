@@ -392,7 +392,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                 ofKind: UICollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: index))?.frame.minY else { return }
             let inset = self.collectionView.adjustedContentInset
             let most = max(-inset.top, self.collectionView.contentSize.height + inset.bottom - self.collectionView.bounds.height)
-            self.collectionView.setContentOffset(CGPoint(x: 0, y: min(most, top - inset.top - 8)), animated: false)
+            self.collectionView.setContentOffset(CGPoint(x: 0, y: min(most, top - inset.top - dp(8))), animated: false)
         } }
     }
     /// [project-unfold] `-HQDebugSessionsToggle <project folder or group id>`: once the list is drawn, that group opens
@@ -447,7 +447,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                     separator.bottomSeparatorVisibility = .hidden
                 }
                 // The hairline starts at the text (the gutter, the 40 pt face, 12) and stops a gutter from the trailing edge, as on Bots.
-                separator.bottomSeparatorInsets = NSDirectionalEdgeInsets(top: 0, leading: ListGutter.side + 40 + 12, bottom: 0, trailing: ListGutter.side)
+                separator.bottomSeparatorInsets = NSDirectionalEdgeInsets(top: 0, leading: ListGutter.side + dp(40) + dp(12), bottom: 0, trailing: ListGutter.side)
                 return separator
             }
             let list = NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
@@ -497,7 +497,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     /// Room under the list's last row when scrolled to its end, clear of the tab bar (owner 2026-11-21).
-    static let bottomRoom: CGFloat = 28
+    static let bottomRoom: CGFloat = MacIdiom.pt(28)
 
     /// [project-cards] An open project's card (its rows are set in to the card's edges).
     private func isOpenCard(_ section: Int) -> Bool {
@@ -560,7 +560,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                                origin: origin, compact: compact, shortPreview: short, card: card, fresh: fresh, faces: faces,
                                recentLayout: self.freshLayout || self.projectLayout, codingProject: coding, branchLead: branchLead,
                                nested: self.nestedKeys.contains(id), pinnedPile: pinnedPile, onPR: onPR, onMore: onMore)
-            }
+            }.hqMargins()
             .margins(.all, 0)
             // [sessions-layout] A one-line row is as tall as it draws itself (44 pt), not the list's taller least row.
             cell.contentConfiguration = compact || card != nil || fresh != nil ? row.minSize(height: 0) : row
@@ -599,7 +599,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             let platforms = group.platforms, total = group.total, time = ListTime.string(group.newest), waiting = group.waiting
             cell.contentConfiguration = UIHostingConfiguration {
                 OtherAppsRowView(platforms: platforms, total: total, time: time, waiting: waiting)
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             cell.accessibilityIdentifier = "sessions.otherApps"
             cell.configurationUpdateHandler = { cell, state in
                 #if targetEnvironment(macCatalyst)
@@ -688,7 +688,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                         break
                     }
                 })
-            cell.contentConfiguration = UIHostingConfiguration { header }.margins(.all, 0).minSize(height: 0)
+            cell.contentConfiguration = UIHostingConfiguration { header }.hqMargins().margins(.all, 0).minSize(height: 0)
             cell.accessibilityIdentifier = "sessions.projectPage"
             cell.backgroundConfiguration = .clear()
         }
@@ -697,9 +697,9 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             let more = group.more
             let inCard = !self.searching && SessionListPipeline.isProject(group.id)    // [project-cards] a node on the line
             if inCard {
-                cell.contentConfiguration = UIHostingConfiguration { ProjectShowMoreRow(more: more) }.margins(.all, 0).minSize(height: 0)
+                cell.contentConfiguration = UIHostingConfiguration { ProjectShowMoreRow(more: more) }.hqMargins().margins(.all, 0).minSize(height: 0)
             } else {
-                cell.contentConfiguration = UIHostingConfiguration { SessionShowMoreRow(more: more) }.margins(.all, 0)
+                cell.contentConfiguration = UIHostingConfiguration { SessionShowMoreRow(more: more) }.hqMargins().margins(.all, 0)
             }
             cell.accessibilityIdentifier = group.id == "pinned" ? "sessions.pinned.more" : "sessions.showMore"
             #if targetEnvironment(macCatalyst)
@@ -737,7 +737,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         let newRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, id in
             guard let self, let groupId = Self.groupId(newKey: id), let group = self.groups.first(where: { $0.id == groupId }) else { return }
             let row = self.newChatRow(group)
-            cell.contentConfiguration = UIHostingConfiguration { row }.margins(.all, 0).minSize(height: 0)
+            cell.contentConfiguration = UIHostingConfiguration { row }.hqMargins().margins(.all, 0).minSize(height: 0)
             cell.accessibilityIdentifier = "sessions.project.newChatRow"
             cell.backgroundConfiguration = .clear()
         }
@@ -861,9 +861,9 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             view.with(part: firstProject ? .belowCaption : .whole)
                 // [project-unfold] From the top, as the list grows or shrinks it (see unfold).
                 .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
-        }.margins(.all, 0)
+        }.hqMargins().margins(.all, 0)
         // [project-unfold] "Projects" apart from the content, which the list moves as the row opens: it stays.
-        header.caption = firstProject ? UIHostingConfiguration { view.with(part: .caption) }.margins(.all, 0) : nil
+        header.caption = firstProject ? UIHostingConfiguration { view.with(part: .caption) }.hqMargins().margins(.all, 0) : nil
         header.backgroundConfiguration = .clear()
     }
 
@@ -1134,7 +1134,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                 let alpha: CGFloat = opening ? 1 : 0
                 UIView.performWithoutAnimation {
                     mask.backgroundColor = .black
-                    mask.frame = CGRect(x: -400, y: after - view.frame.minY, width: view.bounds.width + 800, height: 20_000)
+                    mask.frame = CGRect(x: -dp(400), y: after - view.frame.minY, width: view.bounds.width + dp(800), height: 20_000)
                     // Out of the block's animation: UIKit faded it too, on top of the spring below.
                     mask.alpha = alpha
                 }
@@ -1873,7 +1873,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                 }
                 showEmptyState(UIHostingConfiguration {
                     SessionsNoMatchView(bot: botName, compose: compose) { [weak self] in self?.perform(.clear, nil) }
-                })
+                }.hqMargins())
             } else {
                 // UX study 2026-10-19 #30, #31: plain words, and the compose button's own action right here.
                 var empty = UIContentUnavailableConfiguration.empty().hqScaled()
@@ -2008,7 +2008,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
               let cell = collectionView.cellForItem(at: path) else { return nil }
         let key = Self.realKey(item)
         guard let session = sessionsByID[key], !busy.contains(key) else { return nil }
-        return SessionFileDrop.Target(key: item, view: cell, rect: cell.bounds.insetBy(dx: 6, dy: 2), cornerRadius: 14,
+        return SessionFileDrop.Target(key: item, view: cell, rect: cell.bounds.insetBy(dx: dp(6), dy: dp(2)), cornerRadius: dp(14),
                                       chat: .session(profile: session.profile, id: session.id),
                                       open: { [weak self] in self?.open(key) })
     }

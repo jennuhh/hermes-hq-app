@@ -163,7 +163,7 @@ struct NousAccountBox: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             switch nous.state {
             // Nothing to do here while Nous hasn't turned the apps on: one quiet line, not a card above the usable rows.
             case .signedIn where unavailable:
@@ -171,17 +171,17 @@ struct NousAccountBox: View {
             case .waiting(let code):
                 words("Approve the sign-in on the Nous page.",
                       code.isEmpty ? "This updates by itself once you’ve approved." : "Check the page shows the code \(code). This updates by itself once you’ve approved.")
-                HStack(spacing: 10) {
+                HStack(spacing: dp(10)) {
                     ProgressView()
                     Button("Cancel", role: .cancel) { nous.cancel() }.hqBorderedButtonStyle()
                         .accessibilityIdentifier("nous.cancel")
                 }
-                .padding(.top, 2)
+                .padding(.top, dp(2))
             case .unknown where unavailable:
                 quiet("Managed apps aren’t available for this account yet. Your other connectors are unaffected.")
             case .starting:
                 words("Opening Nous…", "")
-                ProgressView().padding(.top, 2)
+                ProgressView().padding(.top, dp(2))
             default:
                 words("Sign in to Nous to use managed apps.",
                       "Gmail, Google Calendar, Slack and more connect through a Nous account. This signs \(HostWord.phrase) in to Nous, for \(botName) and your other bots.")
@@ -193,16 +193,16 @@ struct NousAccountBox: View {
                     Text("This gateway is read-only. Sign in on \(HostWord.phrase).").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 } else {
                     Button { nous.start() } label: {
-                        Text("Sign In to Nous").font(Font.hq(.body).weight(.semibold)).frame(maxWidth: .infinity, minHeight: 30)
+                        Text("Sign In to Nous").font(Font.hq(.body).weight(.semibold)).frame(maxWidth: .infinity, minHeight: dp(30))
                     }
                     .hqGlassProminentButtonStyle()
-                    .padding(.top, 4)
+                    .padding(.top, dp(4))
                     .accessibilityIdentifier("nous.sign-in")
                     NousOtherAccountLink(id: "nous.other-account") { nous.startWithOtherAccount() }
                 }
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, dp(6))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("managed.nous")
     }

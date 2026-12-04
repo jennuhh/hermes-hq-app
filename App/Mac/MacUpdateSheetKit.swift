@@ -16,7 +16,7 @@ import UIKit
 
     func read(_ controller: UIViewController) {
         guard let window = controller.presentingViewController?.viewIfLoaded?.window ?? controller.viewIfLoaded?.window else { return }
-        let room = max(320, window.bounds.height - 80)
+        let room = max(320, window.bounds.height - dp(80))
         if abs(room - height) > 1 { height = room }
     }
 }
@@ -39,14 +39,14 @@ struct MacUpdateSheet<Header: View, Middle: View, Buttons: View>: View {
         let _ = Theme.touch()
         VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(.horizontal, 24)
-                .padding(.top, 22)
-                .padding(.bottom, 16)
+                .padding(.horizontal, dp(24))
+                .padding(.top, dp(22))
+                .padding(.bottom, dp(16))
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
             if showsMiddle {
-                let content = VStack(alignment: .leading, spacing: 14) { middle }
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 16)
+                let content = VStack(alignment: .leading, spacing: dp(14)) { middle }
+                    .padding(.horizontal, dp(24))
+                    .padding(.bottom, dp(16))
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { middleHeight = $0 }
                 Group {
                     if let cap, middleHeight > cap + 1 {
@@ -59,10 +59,10 @@ struct MacUpdateSheet<Header: View, Middle: View, Buttons: View>: View {
             }
             // [Mac AAA 2026-11-16] On whole screen pixels: `Divider()` fell between pixels at the Mac's 77 % and blurred.
             MacUpdateHairline()
-            HStack(spacing: 10) { buttons }
+            HStack(spacing: dp(10)) { buttons }
                 .controlSize(.large)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
+                .padding(.horizontal, dp(20))
+                .padding(.vertical, dp(14))
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footHeight = $0 }
         }
         .frame(width: Self.width)
@@ -85,11 +85,11 @@ struct MacUpdateHeader<Icon: View, Lines: View>: View {
     @ViewBuilder var lines: Lines
 
     var body: some View {
-        HStack(alignment: .top, spacing: 16) {
+        HStack(alignment: .top, spacing: dp(16)) {
             icon
-                .frame(width: 64, height: 64)
+                .frame(width: dp(64), height: dp(64))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(headline)
                     .font(Font.hq(.title3).weight(.hqBold))
                     .foregroundStyle(Color.hqLabel)
@@ -147,7 +147,7 @@ struct MacUpdateSymbol: View {
                 ProgressView().controlSize(.large)
             }
         }
-        .frame(width: 64, height: 64)
+        .frame(width: dp(64), height: dp(64))
     }
 }
 
@@ -182,11 +182,11 @@ struct MacUpdateStepsCard<Item: Identifiable, Row: View>: View {
     private func card(below: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                if index > 0 { MacUpdateHairline().padding(.leading, 44) }
+                if index > 0 { MacUpdateHairline().padding(.leading, dp(44)) }
                 row(item, below)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
     }
 }
 
@@ -217,7 +217,7 @@ struct MacUpdateStepRow: View {
     var stepID: String
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: dp(12)) {
             ZStack {
                 switch mark {
                 case .done:
@@ -234,9 +234,9 @@ struct MacUpdateStepRow: View {
                 }
             }
             .font(Font.hq(.body))
-            .frame(width: 20, height: 20)
+            .frame(width: dp(20), height: dp(20))
             if below && mark != .done {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: dp(2)) {
                     titleText
                     if let detail { detailText(detail).fixedSize(horizontal: false, vertical: true) }
                 }
@@ -247,8 +247,8 @@ struct MacUpdateStepRow: View {
                 if let detail { detailText(detail).lineLimit(1).fixedSize() }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.horizontal, dp(12))
+        .padding(.vertical, dp(9))
         .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.move)), value: mark)
         .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.move), fades: true), value: detail)
         .accessibilityElement(children: .combine)
@@ -281,17 +281,17 @@ struct MacUpdateNotes: View {
     var id: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             Text(title)
                 .font(Font.hq(.footnote).weight(.semibold))
                 .foregroundStyle(Color.hqLabel2)
-            let list = VStack(alignment: .leading, spacing: 7) {
+            let list = VStack(alignment: .leading, spacing: dp(7)) {
                 if let intro {
                     Text(intro).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                         Text("•").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel3).accessibilityHidden(true)
                         Text(item).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel)
                             .fixedSize(horizontal: false, vertical: true)
@@ -299,13 +299,13 @@ struct MacUpdateNotes: View {
                     }
                 }
             }
-            .padding(.top, 14).padding(.bottom, 14)
-            .padding(.leading, 14).padding(.trailing, 14 + (items.count > 6 ? ScrollBarLane.listTrailing : 0))
+            .padding(.top, dp(14)).padding(.bottom, dp(14))
+            .padding(.leading, dp(14)).padding(.trailing, dp(14) + (items.count > 6 ? ScrollBarLane.listTrailing : 0))
             .frame(maxWidth: .infinity, alignment: .leading)
             Group {
                 // A long list scrolls in a fixed box; a short one is drawn whole.
                 if items.count > 6 {
-                    ScrollView { list }.frame(height: 260)
+                    ScrollView { list }.frame(height: dp(260))
                 } else {
                     list
                 }
@@ -354,11 +354,11 @@ struct MacUpdateButton: View {
     var body: some View {
         Group {
             if prominent {
-                Button(action: perform) { Text(title).lineLimit(1).fixedSize().frame(minWidth: 72) }
+                Button(action: perform) { Text(title).lineLimit(1).fixedSize().frame(minWidth: dp(72)) }
                     .hqProminentButtonStyle()
                     .keyboardShortcut(.defaultAction)
             } else {
-                Button(action: perform) { Text(title).lineLimit(1).fixedSize().frame(minWidth: 60) }
+                Button(action: perform) { Text(title).lineLimit(1).fixedSize().frame(minWidth: dp(60)) }
                     .hqBorderedButtonStyle()
             }
         }

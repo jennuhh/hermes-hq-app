@@ -121,12 +121,12 @@ final class PageCommentBox: UIViewController, UITextViewDelegate, UIPopoverPrese
     private let caption = UILabel()
     private let field = UITextView()
     private let placeholder = UILabel()
-    private let sendButton = UIButton(type: .system)
+    private let sendButton = UIButton(type: .system).hqPad()
     private let target: PageComment.Target
     private let onSend: (String) -> Void
     private let onClose: () -> Void
     private var sent = false
-    private static let width: CGFloat = 300
+    private static let width: CGFloat = MacIdiom.pt(300)
 
     /// `onClose` runs when the box goes without a comment sent (the ring on the page is let go).
     init(target: PageComment.Target, onSend: @escaping (String) -> Void, onClose: @escaping () -> Void) {
@@ -179,7 +179,7 @@ final class PageCommentBox: UIViewController, UITextViewDelegate, UIPopoverPrese
         placeholder.isAccessibilityElement = false
 
         var look = UIButton.Configuration.filled()
-        look.image = UIImage(systemName: "arrow.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold))
+        look.image = UIImage(systemName: "arrow.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(13), weight: .bold))
         look.cornerStyle = .capsule
         look.baseBackgroundColor = ChatPalette.tint
         look.baseForegroundColor = ChatPalette.onTint
@@ -196,20 +196,20 @@ final class PageCommentBox: UIViewController, UITextViewDelegate, UIPopoverPrese
         }
         let guide = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            caption.topAnchor.constraint(equalTo: guide.topAnchor, constant: 12),
-            caption.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 14),
-            caption.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -14),
-            field.topAnchor.constraint(equalTo: caption.bottomAnchor, constant: 6),
+            caption.topAnchor.constraint(equalTo: guide.topAnchor, constant: dp(12)),
+            caption.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: dp(14)),
+            caption.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -dp(14)),
+            field.topAnchor.constraint(equalTo: caption.bottomAnchor, constant: dp(6)),
             field.leadingAnchor.constraint(equalTo: caption.leadingAnchor),
-            field.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -8),
-            field.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
-            field.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -10),
+            field.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -dp(8)),
+            field.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(28)),
+            field.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -dp(10)),
             placeholder.topAnchor.constraint(equalTo: field.topAnchor),
             placeholder.leadingAnchor.constraint(equalTo: field.leadingAnchor),
-            sendButton.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -10),
-            sendButton.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -10),
-            sendButton.widthAnchor.constraint(equalToConstant: 28),
-            sendButton.heightAnchor.constraint(equalToConstant: 28),
+            sendButton.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -dp(10)),
+            sendButton.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -dp(10)),
+            sendButton.widthAnchor.constraint(equalToConstant: dp(28)),
+            sendButton.heightAnchor.constraint(equalToConstant: dp(28)),
         ])
         fit()
     }
@@ -226,12 +226,12 @@ final class PageCommentBox: UIViewController, UITextViewDelegate, UIPopoverPrese
 
     /// As tall as its words, up to about six lines; then the words scroll.
     private func fit() {
-        let room = Self.width - 14 - 8 - 28 - 10
+        let room = Self.width - dp(14) - dp(8) - dp(28) - dp(10)
         let most = ceil((field.font?.lineHeight ?? 20) * 6)
         let wanted = ceil(field.sizeThatFits(CGSize(width: room, height: .greatestFiniteMagnitude)).height)
         field.isScrollEnabled = wanted > most
         let captionHeight = ceil(caption.font.lineHeight)
-        let size = CGSize(width: Self.width, height: 12 + captionHeight + 6 + max(28, min(wanted, most)) + 10)
+        let size = CGSize(width: Self.width, height: 12 + captionHeight + dp(6) + max(28, min(wanted, most)) + 10)
         if preferredContentSize != size { preferredContentSize = size }
     }
 

@@ -254,27 +254,27 @@ struct SpawnTreeView: View {
             Section {
                 if model.refreshFailed {
                     Text("Couldn’t refresh. Showing the last list.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                        .padding(.vertical, 3)
+                        .padding(.vertical, dp(3))
                         .accessibilityIdentifier("spawn-tree.refresh-failed")
                 }
                 Text(model.tree.header)
                     .font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
                     .accessibilityIdentifier("spawn-tree.header")
                 if model.tree.paused {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                         Image(systemName: "pause.circle.fill").foregroundStyle(Color.hqOrange).accessibilityHidden(true)
                         Text("New subagents are paused on this gateway.").foregroundStyle(Color.hqLabel)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, dp(6))
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("spawn-tree.paused")
                 }
             }
             if model.tree.isEmpty {
                 Section {
-                    Text("No live subagents.").foregroundStyle(Color.hqLabel2).padding(.vertical, 6)
+                    Text("No live subagents.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(6))
                 }
             }
             ForEach(model.tree.bots) { bot in
@@ -295,8 +295,8 @@ struct SpawnTreeView: View {
                         }
                     }
                 } header: { HQSectionLabel {
-                    HStack(spacing: 8) {
-                        HeadImage(raw: model.head(bot.id), profile: bot.id, size: 22)
+                    HStack(spacing: dp(8)) {
+                        HeadImage(raw: model.head(bot.id), profile: bot.id, size: dp(22))
                         Text(model.botName(bot.id))
                     }
                     .accessibilityElement(children: .combine)
@@ -312,7 +312,7 @@ struct SpawnTreeView: View {
 
     /// The chat a group of subagents belongs to, with the chevron its subagents' rows draw when it can be opened.
     private func chatTitle(_ chat: SpawnTree.Chat, opens: Bool) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
             Image(systemName: "bubble.left").accessibilityHidden(true)
             Text(chat.title).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
             if opens {
@@ -334,7 +334,7 @@ struct SpawnRow: View {
     var opens: Bool
     var open: () -> Void
     /// The glyph's column grows with the text size, so a large checkmark never runs into the goal.
-    @ScaledMetric(relativeTo: .body) private var glyphWidth: CGFloat = 20
+    @ScaledMetric(relativeTo: .body) private var glyphWidth: CGFloat = dp(20)
 
     var body: some View {
         if opens {
@@ -353,9 +353,9 @@ struct SpawnRow: View {
     }
 
     private var content: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: dp(10)) {
             glyph.frame(width: glyphWidth, height: glyphWidth).padding(.top, 1).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: dp(3)) {
                 Text(row.record.goal ?? "Subagent").foregroundStyle(Color.hqLabel).lineLimit(2)
                     .multilineTextAlignment(.leading)
                 Text(SpawnTree.detail(row.record, now: now))
@@ -365,10 +365,10 @@ struct SpawnRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if opens {
                 SettingsChevron()
-                    .padding(.top, 3).accessibilityHidden(true)
+                    .padding(.top, dp(3)).accessibilityHidden(true)
             }
         }
-        .padding(.vertical, 12)
+        .padding(.vertical, dp(12))
         .contentShape(Rectangle())
     }
 

@@ -87,7 +87,7 @@ struct SoundsHapticsRowsContent: View {
                 .revealRow(SoundsHapticsRows.completionSound, revealed)
             if model.completionSound {
                 if DeviceWord.isMac {
-                    HStack(spacing: 12) {
+                    HStack(spacing: dp(12)) {
                         SettingsRowLabel(title: "Sound", systemImage: "music.note")
                         Spacer(minLength: 16)
                         Button { CompletionCue.preview(CompletionCue.variant) } label: {

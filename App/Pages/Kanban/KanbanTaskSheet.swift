@@ -566,7 +566,7 @@ struct KanbanTaskView: View {
     enum Field: Hashable { case comment, body }
     private var activeField: Field? { commentFocused ? .comment : focus }
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .subheadline) private var statusDot: CGFloat = 8
+    @ScaledMetric(relativeTo: .subheadline) private var statusDot: CGFloat = dp(8)
     static let commentBoxId = "kanban.task.comment-box"
     static let bodyEditorId = "kanban.task.body-editor"
     static let estimateId = "kanban.task.estimate"
@@ -579,7 +579,7 @@ struct KanbanTaskView: View {
             } else if let error = model.error {
                 List {
                     Section {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: dp(4)) {
                             Text("Couldn’t Load This Task")
                             Text("Check your connection, then try again.").font(Font.hq(.footnote)).foregroundStyle(Color.hqRed)
                         }
@@ -587,7 +587,7 @@ struct KanbanTaskView: View {
                 }
                 .hqGroupedPage()   // [desktoplook] the page follows the skin
             } else {
-                HStack(spacing: 8) { ProgressView(); Text("Loading…").foregroundStyle(Color.hqLabel2) }
+                HStack(spacing: dp(8)) { ProgressView(); Text("Loading…").foregroundStyle(Color.hqLabel2) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -596,10 +596,10 @@ struct KanbanTaskView: View {
                 Text(notice)
                     .font(Font.hq(.footnote))
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .padding(.horizontal, dp(14)).padding(.vertical, dp(8))
                     .hqGlassEffect(in: .capsule)
-                    .padding(.top, 6)
-                    .padding(.horizontal, 24)
+                    .padding(.top, dp(6))
+                    .padding(.horizontal, dp(24))
                     .transition(.opacity)
                     .accessibilityIdentifier("kanban.task.notice")
             }
@@ -652,7 +652,7 @@ struct KanbanTaskView: View {
                         .lineSpacing(2)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
+                        .padding(dp(10))
                         .background(shape.fill(Color.hqRed.opacity(0.08)))
                         .overlay(shape.strokeBorder(Color.hqRed.opacity(0.24), lineWidth: HQShape.hairline))
                 } header: { HQSectionLabel { Text("Last Error") } }
@@ -664,15 +664,15 @@ struct KanbanTaskView: View {
                 Section {
                     ForEach(attachments) { attachment in
                         Button { model.openAttachment(attachment) } label: {
-                            let iconBox = RoundedRectangle(cornerRadius: HQShape.radius(panel ? 6 : 7, .inline), style: .continuous)
-                            HStack(spacing: panel ? 9 : 11) {
+                            let iconBox = RoundedRectangle(cornerRadius: HQShape.radius(panel ? dp(6) : dp(7), .inline), style: .continuous)
+                            HStack(spacing: panel ? dp(9) : dp(11)) {
                                 ZStack {
                                     iconBox.fill(Color.hqTint.opacity(0.11))
                                     Image(systemName: Self.fileSymbol(attachment.filename))
                                         .font(panel ? Font.hq(.caption).weight(.medium) : Font.hq(.subheadline).weight(.medium))
                                         .foregroundStyle(Color.hqTint)
                                 }
-                                .frame(width: panel ? 24 : 28, height: panel ? 24 : 28)
+                                .frame(width: panel ? dp(24) : dp(28), height: panel ? dp(24) : dp(28))
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(attachment.filename)
                                         .font(panel ? Font.inspectorText.weight(.medium) : Font.hq(.body).weight(.medium))
@@ -718,7 +718,7 @@ struct KanbanTaskView: View {
                         }
                     }
                     // [Mac UI check 2026-11-13] In the panel (a plain list, no section gap) it sat tight under Task ID.
-                    .padding(.top, panel ? 8 : 0)
+                    .padding(.top, panel ? dp(8) : 0)
                 }
                 .disabled(model.busy.contains("estimate") || model.estimate != nil)
                 .id(Self.estimateId)
@@ -780,16 +780,16 @@ struct KanbanTaskView: View {
     private func header(_ task: KanbanTask) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if chips {
-                PagesFlowLayout(spacing: 8, lineSpacing: 0) {
+                PagesFlowLayout(spacing: dp(8), lineSpacing: 0) {
                     statusButton(task)
                     assignTile(task)
                     priorityTile(task)
                 }
                 .buttonStyle(.borderless)   // each its own tap, not the row's
-                .padding(.bottom, 4)
+                .padding(.bottom, dp(4))
             } else {
                 statusButton(task)
-                    .padding(.bottom, panel ? 8 : 6)
+                    .padding(.bottom, panel ? dp(8) : dp(6))
             }
             Text(task.title.isEmpty ? task.id : task.title)
                 .font(panel ? Font.hq(.title3).weight(.semibold) : Font.hqSystem(.title2, design: .default, weight: .bold))
@@ -803,11 +803,11 @@ struct KanbanTaskView: View {
                 Text(made)
                     .font(panel ? Font.inspectorDetail : Font.hq(.subheadline))
                     .foregroundStyle(Color.hqLabel2)
-                    .padding(.top, 5)
+                    .padding(.top, dp(5))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, panel ? 0 : 4)
+        .padding(.horizontal, panel ? 0 : dp(4))
     }
 
     /// "Created 3h ago by Hermes".
@@ -824,7 +824,7 @@ struct KanbanTaskView: View {
         let quick = KanbanModel.quickMove(task.status).flatMap { KanbanModel.isLocked($0.to) ? nil : $0 }
         let diagnostics = task.diagnostics ?? []
         let unassignedReady = task.status == "ready" && task.assignee == nil && model.store.fallback.isEmpty
-        VStack(spacing: 12) {
+        VStack(spacing: dp(12)) {
             if task.status == "running" {
                 workingCard(task)
             }
@@ -848,22 +848,22 @@ struct KanbanTaskView: View {
                 if task.status == "done", let done = task.completedAt {
                     doneCard(done, quick: quick)
                 } else {
-                    let actionBlock = VStack(alignment: .leading, spacing: 10) {
+                    let actionBlock = VStack(alignment: .leading, spacing: dp(10)) {
                         let line = KanbanModel.statusLine(task.status, worker: nil)
                         if !line.isEmpty {
                             Text(line)
                                 .font(panel ? Font.inspectorDetail : Font.hq(.subheadline))
                                 .foregroundStyle(Color.hqLabel2)
                                 .fixedSize(horizontal: false, vertical: true)
-                                .padding(.horizontal, panel ? 0 : 4)
+                                .padding(.horizontal, panel ? 0 : dp(4))
                         }
                         primaryButton(quick)
                     }
                     if panel {
                         let cardShape = RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : 10, style: .continuous)
                         actionBlock
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
+                            .padding(.horizontal, dp(12))
+                            .padding(.vertical, dp(10))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(cardShape.fill(Color.hqTint.opacity(0.07)))
                             .overlay(cardShape.strokeBorder(Color.hqTint.opacity(0.20), lineWidth: HQShape.hairline))
@@ -875,7 +875,7 @@ struct KanbanTaskView: View {
                 let line = KanbanModel.statusLine(task.status, worker: task.assignee.map(model.botName))
                 if !line.isEmpty {
                     Text(line).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, panel ? 0 : 4)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, panel ? 0 : dp(4))
                 }
             }
         }
@@ -889,7 +889,7 @@ struct KanbanTaskView: View {
                 Text(model.busy.contains("move") ? "Moving…" : quick.label)
                     .font(Font.hq(.subheadline).weight(.semibold))
                     .foregroundStyle(Color.hqOnTint)   // [paper-ink]
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, dp(14))
                     .frame(minHeight: MacForm.controlHeight)
                     .background(RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : MacPush.radius, style: .continuous).fill(Color.hqTint))
                     .contentShape(Rectangle())
@@ -910,7 +910,7 @@ struct KanbanTaskView: View {
         } label: {
             Text(model.busy.contains("move") ? "Moving…" : quick.label)
                 .font(Font.hq(.body).weight(.semibold))
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: dp(44))
         }
         .hqProminentButtonStyle()
         .buttonBorderShape(.capsule)
@@ -921,19 +921,19 @@ struct KanbanTaskView: View {
 
     /// The bot doing the task, for how long, and what it last said.
     private func workingCard(_ task: KanbanTask) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: dp(12)) {
+            HStack(spacing: dp(12)) {
                 if let who = task.assignee { HeadImage(raw: model.head(who), profile: who, size: panel ? 36 : 40) }
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: dp(3)) {
                     Text(task.assignee.map { "\(model.botName($0)) is working on it" } ?? "A bot is working on it")
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
                     TimelineView(.everyMinute) { context in
                         let running = KanbanModel.runningFor(task.currentRunStartedAt ?? task.startedAt, now: context.date)
-                        HStack(spacing: 6) {
+                        HStack(spacing: dp(6)) {
                             Circle()
                                 .fill(Color.hqGreen)
-                                .frame(width: 6, height: 6)
+                                .frame(width: dp(6), height: dp(6))
                             Text(running.isEmpty ? "Started just now" : "\(running) so far")
                                 .font(Font.hq(.footnote).weight(.medium))
                                 .monospacedDigit()
@@ -946,13 +946,13 @@ struct KanbanTaskView: View {
             }
             if let summary = Self.latestUpdate(task) {
                 SettingsHairline()   // [Mac AAA 2026-11-16] whole pixels on the Mac; the iPhone keeps its Divider
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text("Latest Update").font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel2)
                     FoldedMarkdown(text: summary, lines: 6)
                 }
             }
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, alignment: .leading)
         .taskCard(tint: .hqGreen)
         .accessibilityElement(children: .contain)
@@ -961,9 +961,9 @@ struct KanbanTaskView: View {
 
     /// A finished task: when, and Reopen beside it.
     private func doneCard(_ done: Double, quick: (to: String, label: String)) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: dp(12)) {
             Image(systemName: "checkmark.circle.fill").font(Font.hq(.title2)).foregroundStyle(Color.hqGreen)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: dp(2)) {
                 Text("Finished").font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
                 Text(Self.when(done)).font(Font.hq(.footnote)).monospacedDigit().foregroundStyle(Color.hqLabel2)
             }
@@ -975,7 +975,7 @@ struct KanbanTaskView: View {
             .disabled(model.busy.contains("move"))
             .accessibilityIdentifier("kanban.task.primary")
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, alignment: .leading)
         .taskCard(tint: .hqGreen)
     }
@@ -985,7 +985,7 @@ struct KanbanTaskView: View {
     private func factTiles(_ task: KanbanTask) -> some View {
         if panel {
             // Two rows of an inspector: the label, and the value as a pop-up button with its icon inside the box.
-            VStack(spacing: 8) {
+            VStack(spacing: dp(8)) {
                 HStack(alignment: .center) {
                     Text("Assigned To").foregroundStyle(Color.hqLabel2)
                     Spacer(minLength: 12)
@@ -1007,7 +1007,7 @@ struct KanbanTaskView: View {
     }
 
     private func sheetFactTiles(_ task: KanbanTask) -> some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: dp(10))) : AnyLayout(HStackLayout(alignment: .top, spacing: dp(10)))
         return layout {
             assignTile(task)
             priorityTile(task)
@@ -1023,7 +1023,7 @@ struct KanbanTaskView: View {
 
     @ViewBuilder private func tile(_ label: String, busy: Bool = false, @ViewBuilder value: () -> some View) -> some View {
         if chips {
-            HStack(spacing: 6) {
+            HStack(spacing: dp(6)) {
                 value()
                 if busy { ProgressView().controlSize(.mini) }
                 else { Image(systemName: "chevron.down").font(Font.hq(.caption2).weight(.bold)).foregroundStyle(Color.hqLabel2) }
@@ -1031,13 +1031,13 @@ struct KanbanTaskView: View {
             .font(Font.hq(.subheadline).weight(.semibold))
             .foregroundStyle(Color.hqLabel)
             .lineLimit(1)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .frame(minHeight: 32)
+            .padding(.horizontal, dp(12))
+            .padding(.vertical, dp(6))
+            .frame(minHeight: dp(32))
             .background(Capsule().fill(Color.hqFill3))
             .overlay(Capsule().strokeBorder(Color(uiColor: HQPalette.cardEdge), lineWidth: HQShape.hairline))
             .hqPointerFill(Capsule())
-            .frame(minHeight: 44)
+            .frame(minHeight: dp(44))
             .contentShape(Rectangle())
         } else {
             bigTile(label, busy: busy, value: value)
@@ -1046,22 +1046,22 @@ struct KanbanTaskView: View {
 
     private func bigTile(_ label: String, busy: Bool = false, @ViewBuilder value: () -> some View) -> some View {
         let shape = RoundedRectangle(cornerRadius: HQShape.radius(16, .card), style: .continuous)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 4) {
+        return VStack(alignment: .leading, spacing: dp(6)) {
+            HStack(spacing: dp(4)) {
                 Text(label).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                 Spacer(minLength: 4)
                 if busy { ProgressView().controlSize(.mini) }
                 else { Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption2).weight(.semibold)).foregroundStyle(Color.hqLabel3) }
             }
             // One height for every value, so a tile with a bot's face and one with words are the same size.
-            HStack(spacing: 8) { value() }
-                .frame(minHeight: 24)
+            HStack(spacing: dp(8)) { value() }
+                .frame(minHeight: dp(24))
                 .font(Font.hq(.body).weight(.semibold))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.horizontal, dp(14))
+        .padding(.vertical, dp(12))
         .frame(maxWidth: .infinity, alignment: .leading)
         .taskCard()
         .overlay { if !Theme.isDesktop { shape.strokeBorder(Color(uiColor: HQPalette.cardEdge), lineWidth: HQShape.hairline) } }
@@ -1082,7 +1082,7 @@ struct KanbanTaskView: View {
             if panel {
                 PanelPopUpFace(text: task.assignee.map(model.botName) ?? nobody, dimmed: task.assignee == nil, isEnabled: !busy) {
                     if let who = task.assignee {
-                        HeadImage(raw: model.head(who), profile: who, size: 18)
+                        HeadImage(raw: model.head(who), profile: who, size: dp(18))
                     } else {
                         KanbanUnassignedAvatar(size: 18, cornerRadius: HQShape.radius(5, .inline), strokeWidth: 1, dash: [2, 2])
                     }
@@ -1148,8 +1148,8 @@ struct KanbanTaskView: View {
             LabeledContent("Model", value: task.modelOverride.map { ModelNames.displayModelName($0) + (task.reasoningEffort.map { " · \($0)" } ?? "") } ?? "The bot’s own")
             if let path = task.workspacePath, !path.isEmpty {
                 Button { model.copy(path, "path") } label: {
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: dp(10)) {
+                        VStack(alignment: .leading, spacing: dp(2)) {
                             Text("Workspace").foregroundStyle(panel ? Color.hqLabel2 : Color.hqLabel)
                             Text(path).font(Font.hqSystem(.footnote, design: .monospaced)).foregroundStyle(panel ? Color.hqLabel : Color.hqLabel2)
                                 .lineLimit(2).truncationMode(.head)
@@ -1217,14 +1217,14 @@ struct KanbanTaskView: View {
         } label: {
             // The capsule grows with its words (a fixed 32 pt let them spill out at accessibility sizes), and the tap
             // area is 44 pt tall even where the capsule is 32. Tinted with the status's own colour, as on the board.
-            HStack(spacing: 6) {
+            HStack(spacing: dp(6)) {
                 Circle().fill(tone).frame(width: statusDot, height: statusDot)
                 Text(KanbanModel.label(task.status)).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
                 Image(systemName: "chevron.down").font(Font.hq(.caption2).weight(.bold)).foregroundStyle(Color.hqLabel2)
             }
-            .padding(.horizontal, panel ? 10 : 12)
-            .padding(.vertical, panel ? 4 : 6)
-            .frame(minHeight: panel ? 26 : 32)
+            .padding(.horizontal, panel ? dp(10) : dp(12))
+            .padding(.vertical, panel ? dp(4) : dp(6))
+            .frame(minHeight: panel ? dp(26) : dp(32))
             .background {
                 // [desktoplook] the look's chips are outlined with the look's corners; Native uses a softly tinted capsule with a crisp hairline.
                 if Theme.isDesktop {
@@ -1237,7 +1237,7 @@ struct KanbanTaskView: View {
                 }
             }
             .hqPointerFill(HQPill(desktop: Theme.isDesktop))
-            .frame(minHeight: panel ? 30 : 44)
+            .frame(minHeight: panel ? dp(30) : dp(44))
             .contentShape(Rectangle())
         }
         .disabled(model.busy.contains("move"))
@@ -1251,7 +1251,7 @@ struct KanbanTaskView: View {
             let linked = model.store.board?.task(id)
             let tone = linked.map { KanbanTone.color($0.status) } ?? Color.hqLabel3
             Button { model.open(id) } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: dp(10)) {
                     Circle().fill(tone).frame(width: statusDot, height: statusDot)
                     Text(detail.linkTitles[id] ?? linked?.title ?? id)
                         .font(panel ? Font.inspectorText.weight(.medium) : Font.hq(.body))
@@ -1262,8 +1262,8 @@ struct KanbanTaskView: View {
                         Text(KanbanModel.label(linked.status))
                             .font(Font.hq(.caption).weight(.medium))
                             .foregroundStyle(tone)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
+                            .padding(.horizontal, dp(7))
+                            .padding(.vertical, dp(2.5))
                             .background {
                                 let badge = HQPill(desktop: Theme.isDesktop)
                                 badge.fill(tone.opacity(0.12))
@@ -1289,7 +1289,7 @@ struct KanbanTaskView: View {
                     // eight 22 pt lines: at larger text about five showed.
                     .font(panel ? Font.inspectorText : Font.hq(.body))
                     .scrollContentBackground(.hidden)
-                    .padding(panel ? 8 : 0)
+                    .padding(panel ? dp(8) : 0)
                     .frame(height: 8 * HQFont.preferred(.body).lineHeight)
                     .background {
                         if panel { editorShape.fill(MacField.fill) }
@@ -1312,7 +1312,7 @@ struct KanbanTaskView: View {
                 }
             }
         } header: { HQSectionLabel {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 Text("Description")
                 Spacer()
                 if model.editing == nil {
@@ -1348,12 +1348,12 @@ struct KanbanTaskView: View {
                 ForEach(detail.events.reversed()) { event in
                     let line = KanbanModel.activityLine(kind: event.kind, payload: event.payload,
                                                         line: KanbanModel.eventText(kind: event.kind, payload: event.payload), botName: model.botName)
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                         Image(systemName: Self.eventSymbol(event.kind))
                             .font(Font.hq(.footnote).weight(.medium))
                             .foregroundStyle(Self.eventTone(event.kind))
-                            .frame(width: 20)
-                        VStack(alignment: .leading, spacing: 2) {
+                            .frame(width: dp(20))
+                        VStack(alignment: .leading, spacing: dp(2)) {
                             Text(line.label)
                                 .foregroundStyle(Color.hqLabel)
                             if let more = line.detail {
@@ -1367,19 +1367,19 @@ struct KanbanTaskView: View {
                             .foregroundStyle(Color.hqLabel3)
                             .fixedSize()
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, dp(2))
                 }
             case .runs:
                 ForEach(detail.runs.reversed()) { run in
                     let outcome = run.outcome ?? run.status
                     let failed = ["crashed", "failed", "timed_out", "gave_up"].contains(outcome)
                     let live = ["running", "started", "claimed"].contains(outcome)
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                         Image(systemName: failed ? "xmark.circle.fill" : live ? "circle.dotted" : "checkmark.circle.fill")
                             .font(Font.hq(.subheadline))
                             .foregroundStyle(failed ? Color.hqRed : live ? Color.hqTint : Color.hqGreen)
-                            .frame(width: 20)
-                        VStack(alignment: .leading, spacing: 2) {
+                            .frame(width: dp(20))
+                        VStack(alignment: .leading, spacing: dp(2)) {
                             Text(outcome.replacingOccurrences(of: "_", with: " ").capitalized + (run.profile.map { " · \(model.botName($0))" } ?? ""))
                                 .fontWeight(.medium)
                                 .foregroundStyle(failed ? Color.hqRed : Color.hqLabel)
@@ -1394,7 +1394,7 @@ struct KanbanTaskView: View {
                             .foregroundStyle(Color.hqLabel3)
                             .fixedSize()
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, dp(2))
                 }
             case .log:
                 let logShape = RoundedRectangle(cornerRadius: HQShape.radius(8, .card), style: .continuous)
@@ -1404,7 +1404,7 @@ struct KanbanTaskView: View {
                     .lineSpacing(2)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
+                    .padding(dp(10))
                     .background(logShape.fill(Color(uiColor: HQPalette.sheetCode)))
                     .overlay(logShape.strokeBorder(Color(uiColor: Theme.isDesktop ? UIColor(Color.hqStroke) : HQPalette.cardEdge), lineWidth: HQShape.hairline))
             }
@@ -1417,8 +1417,8 @@ struct KanbanTaskView: View {
                     (feed == .comments ? (detail.comments.isEmpty ? "Comments" : "Comments \(detail.comments.count)") : feed.rawValue.capitalized, feed)
                 }, selection: $model.feed)   // [desktoplook3]
                 .textCase(nil)
-                .padding(.top, 8)
-                .listRowInsets(EdgeInsets(top: 0, leading: panel ? InspectorLook.margin : 0, bottom: 10, trailing: panel ? InspectorLook.margin : 0))
+                .padding(.top, dp(8))
+                .listRowInsets(EdgeInsets(top: 0, leading: panel ? InspectorLook.margin : 0, bottom: dp(10), trailing: panel ? InspectorLook.margin : 0))
             } else {
                 HQSectionLabel { Text("Comments") }
             }
@@ -1472,11 +1472,11 @@ struct KanbanTaskView: View {
     private func comments(_ detail: KanbanTaskDetail) -> some View {
         let avatarSize: CGFloat = panel ? 24 : 28
         ForEach(detail.comments) { comment in
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: dp(10)) {
                 author(comment.author, size: avatarSize)
                     .padding(.top, 1)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(3)) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                         Text(comment.author == "desktop" ? "You" : model.botName(comment.author))
                             .font(Font.hq(.subheadline).weight(.semibold))
                             .foregroundStyle(Color.hqLabel)
@@ -1488,13 +1488,13 @@ struct KanbanTaskView: View {
                     FoldedMarkdown(text: comment.body)
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, dp(4))
         }
         let running = model.running
         let sending = model.busy.contains("comment") || model.busy.contains("requeue")
         let dictating = model.dictation.isActive
         let canSend = KanbanCommentReturn.canSend(model.comment, sending: sending || dictating)
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             if let dictationNotice = model.dictation.notice {
                 KanbanDictationNoticeView(
                     notice: dictationNotice,
@@ -1506,7 +1506,7 @@ struct KanbanTaskView: View {
                 KanbanDictationRowView(dictation: model.dictation, panel: panel)
                     .modifier(TaskPanelField(panel: panel, focused: true))
             } else {
-                HStack(alignment: .bottom, spacing: 8) {
+                HStack(alignment: .bottom, spacing: dp(8)) {
                     KanbanCommentField(
                         placeholder: running ? "Message the bot working on this" : "Add a comment",
                         text: $model.comment,
@@ -1525,7 +1525,7 @@ struct KanbanTaskView: View {
                             Image(systemName: "mic")
                                 .hqSymbolFont(panel ? 15 : 18, weight: .medium, cap: 26)
                                 .foregroundStyle(dictateOn ? Color.hqTint : Color.hqLabel3)
-                                .frame(width: panel ? 28 : 34, height: panel ? 28 : 34)
+                                .frame(width: panel ? dp(28) : dp(34), height: panel ? dp(28) : dp(34))
                                 .contentShape(Circle())
                         }
                         .hqPointerFill(Circle(), on: dictateOn)
@@ -1540,7 +1540,7 @@ struct KanbanTaskView: View {
                         Image(systemName: "arrow.up.circle.fill")
                             .hqSymbolFont(panel ? 24 : 28, cap: 40)
                             .foregroundStyle(canSend ? Color.hqTint : Color.hqLabel3.opacity(0.6))
-                            .frame(width: panel ? 28 : 34, height: panel ? 28 : 34)
+                            .frame(width: panel ? dp(28) : dp(34), height: panel ? dp(28) : dp(34))
                             .contentShape(Circle())
                     }
                     .hqPointerFill(Circle(), on: canSend)
@@ -1556,8 +1556,8 @@ struct KanbanTaskView: View {
                     Label("Post and Start Over", systemImage: "arrow.counterclockwise")
                         .font(Font.hq(.footnote).weight(.semibold))
                         .foregroundStyle(Color.hqTintText)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, dp(11))
+                        .padding(.vertical, dp(6))
                         .background(requeueShape.fill(Color.hqTint.opacity(0.12)))
                         .overlay(requeueShape.strokeBorder(Color.hqTint.opacity(0.26), lineWidth: HQShape.hairline))
                         .contentShape(requeueShape)
@@ -1615,7 +1615,7 @@ private struct PanelPopUpFace<Leading: View>: View {
         let _ = Theme.touch()
         let shape = RoundedRectangle(cornerRadius: MacField.radius, style: .continuous)
         HStack(spacing: MacPopUpInsets.chevronGap) {
-            HStack(spacing: 6) {
+            HStack(spacing: dp(6)) {
                 leading()
                     .opacity(enabled ? 1 : 0.55)
                 Text(text)
@@ -1631,7 +1631,7 @@ private struct PanelPopUpFace<Leading: View>: View {
         }
         .padding(.leading, MacPopUpInsets.leading)
         .padding(.trailing, MacPopUpInsets.trailing)
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
         .frame(minHeight: MacForm.controlHeight)
         .background(shape.fill(MacField.fill))
         .overlay(shape.strokeBorder(MacField.stroke, lineWidth: HQShape.hairline))
@@ -1671,7 +1671,7 @@ private struct TaskPanelRows: ViewModifier {
         if panel {
             content
                 .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 7, leading: InspectorLook.margin, bottom: 7, trailing: InspectorLook.margin))
+                .listRowInsets(EdgeInsets(top: dp(7), leading: InspectorLook.margin, bottom: dp(7), trailing: InspectorLook.margin))
                 .listRowSeparatorTint(Color(uiColor: InspectorLook.rule))
                 .listSectionSeparator(.hidden, edges: .top)
         } else {
@@ -1741,8 +1741,8 @@ private struct TaskPanelField: ViewModifier {
             let radius = Theme.isDesktop ? MacField.radius : 10
             let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
             content
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.horizontal, dp(10))
+                .padding(.vertical, dp(6))
                 .background(shape.fill(MacField.fill))
                 .overlay(shape.strokeBorder(focused ? Color.hqTint.opacity(0.65) : MacField.stroke,
                                             lineWidth: focused ? HQShape.line(1.25) : HQShape.hairline))
@@ -1750,8 +1750,8 @@ private struct TaskPanelField: ViewModifier {
             let radius = Theme.isDesktop ? DesktopRows.radius : 14
             let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
             content
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .padding(.horizontal, dp(12))
+                .padding(.vertical, dp(6))
                 .background(shape.fill(Color.hqFill3.opacity(Theme.isDesktop ? 0.55 : 0.65)))
                 .overlay(shape.strokeBorder(focused ? Color.hqTint.opacity(0.55) : Color(uiColor: Theme.isDesktop ? UIColor(Color.hqStroke) : HQPalette.cardEdge),
                                             lineWidth: focused ? HQShape.line(1.25) : HQShape.hairline))
@@ -1764,7 +1764,7 @@ private struct TaskCard: ViewModifier {
     @Environment(\.kanbanTaskPanel) private var panel
     func body(content: Content) -> some View {
         content.background {
-            let shape = RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : panel ? 10 : 16, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : panel ? dp(10) : dp(16), style: .continuous)
             if let tint {
                 shape.fill(tint.opacity(0.09))
                     .overlay { shape.strokeBorder(tint.opacity(Theme.isDesktop ? 0.35 : 0.24), lineWidth: HQShape.hairline) }
@@ -1810,14 +1810,14 @@ private struct TaskCallout: View {
     var body: some View {
         let tone: Color = severity == "error" ? .hqRed : .hqOrange
         let long = detail.count > 180
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(10)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 Image(systemName: severity == "error" ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
                     .foregroundStyle(tone)
                 Text(title).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(tone)
             }
             if !detail.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(long && !open ? String(detail.prefix(180)) + "…" : detail)
                         .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel)
                         .lineSpacing(1.5)
@@ -1828,7 +1828,7 @@ private struct TaskCallout: View {
                 }
             }
             if primary != nil || !actions.isEmpty {
-                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(8))) : AnyLayout(HStackLayout(spacing: dp(8)))
                 layout {
                     if let primary {
                         if panel {
@@ -1836,7 +1836,7 @@ private struct TaskCallout: View {
                                 Text(model.busy.contains("move") ? "Moving…" : primary.label)
                                     .font(Font.hq(.subheadline).weight(.semibold))
                                     .foregroundStyle(Color.hqOnTint)
-                                    .padding(.horizontal, 14)
+                                    .padding(.horizontal, dp(14))
                                     .frame(minHeight: MacForm.controlHeight)
                                     .background(RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : MacPush.radius, style: .continuous).fill(Color.hqTint))
                                     .contentShape(Rectangle())
@@ -1849,8 +1849,8 @@ private struct TaskCallout: View {
                             Button { model.move(primary.to) } label: {
                                 Text(model.busy.contains("move") ? "Moving…" : primary.label)
                                     .font(Font.hq(.subheadline).weight(.semibold))
-                                    .frame(maxWidth: actions.isEmpty ? .infinity : nil, minHeight: 30)
-                                    .padding(.horizontal, actions.isEmpty ? 0 : 6)
+                                    .frame(maxWidth: actions.isEmpty ? .infinity : nil, minHeight: dp(30))
+                                    .padding(.horizontal, actions.isEmpty ? 0 : dp(6))
                             }
                             .hqProminentButtonStyle()
                             .buttonBorderShape(.capsule)
@@ -1870,7 +1870,7 @@ private struct TaskCallout: View {
                             if action.kind == "cli_hint", let command = action.command {
                                 Label { VStack(alignment: .leading) { Text(action.label); Text("Copies \(command)").font(Font.hq(.caption)) } } icon: { Image(systemName: "doc.on.doc") }
                             } else {
-                                Text(action.label).font(Font.hq(.subheadline).weight(.semibold)).frame(minHeight: panel ? 24 : 30)
+                                Text(action.label).font(Font.hq(.subheadline).weight(.semibold)).frame(minHeight: panel ? dp(24) : dp(30))
                             }
                         }
                         .hqBorderedButtonStyle()
@@ -1881,7 +1881,7 @@ private struct TaskCallout: View {
                 .buttonStyle(.borderless)
             }
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, alignment: .leading)
         .taskCard(tint: tone)
         .accessibilityElement(children: .contain)
@@ -1898,7 +1898,7 @@ struct FoldedMarkdown: View {
 
     var body: some View {
         let attributed = PagesMarkdown.attributed(text, category: UIContentSizeCategory(typeSize))
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: dp(6)) {
             AttributedTextView(text: attributed, maxLines: open ? 0 : lines)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             if open || AttributedTextView.exceeds(attributed, lines: lines, width: width) {

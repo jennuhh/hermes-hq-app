@@ -48,7 +48,7 @@ extension View {
 extension UITextField {
     /// The same bar for a UIKit field: the system's toolbar over the keyboard with one "Done" that puts it away.
     func addNumberPadDone(_ onDone: (() -> Void)? = nil) {
-        let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+        let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: dp(320), height: dp(44)))
         let done = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
             onDone?()
             self?.resignFirstResponder()

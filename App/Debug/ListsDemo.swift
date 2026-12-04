@@ -119,7 +119,7 @@ enum ListsDemo {
                     config.imagePlacement = .trailing
                     config.imagePadding = 4
                     config.baseForegroundColor = HQPalette.label2
-                    let btn = UIButton(configuration: config)
+                    let btn = UIButton(configuration: config).hqPad()
                     btn.sizeToFit()
                     vc.navigationItem.largeSubtitleView = btn
                     vc.navigationController?.navigationBar.setNeedsLayout()

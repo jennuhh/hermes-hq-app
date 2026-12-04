@@ -79,11 +79,25 @@ nonisolated struct ThemeState: Sendable, Hashable {
     /// `macBody` is 1: the app's body text is 15 pt, as chat text (13 pt from Mac 1002 to 1009 read too small).
     static func macBase(desktopLook: Bool) -> Double {
         #if targetEnvironment(macCatalyst)
-        (desktopLook ? 1.3 : 1.15) * macBody
+        // [mac-idiom] Under the Mac idiom the window is drawn at 100 %, not 77 %: the same sizes on the screen
+        // take 0.77 of the app's points.
+        (desktopLook ? 1.3 : 1.15) * macBody * (macIdiom ? 0.77 : 1)
         #else
         1
         #endif
     }
+
+    /// [mac-idiom] The Mac build draws with the Mac idiom (Info.plist UIDeviceFamily includes 6, "Optimize
+    /// Interface for Mac"): 100 % instead of the iPad layout at 77 %. Read from the bundle so it is safe off the main
+    /// actor. Always false on the iPhone and iPad.
+    static let macIdiom: Bool = {
+        #if targetEnvironment(macCatalyst)
+        let families = Bundle.main.object(forInfoDictionaryKey: "UIDeviceFamily") as? [Any] ?? []
+        return families.contains { ($0 as? NSNumber)?.intValue == 6 || ($0 as? String) == "6" }
+        #else
+        return false
+        #endif
+    }()
 
     /// [type-body] The Mac's body text size on the screen over 15 pt. 1 again (15 pt body, Grok Bot's sizes): Mac 1002
     /// drew the app at 13 pt (owner 2026-11-14, from pictures), and in use it was too small (owner 2026-11-16: "I don't

@@ -159,9 +159,9 @@ struct CapabilitiesView: View {
                     LabeledContent {
                         Text(model.botName).foregroundStyle(Color.hqLabel2)
                     } label: {
-                        HStack(spacing: 12) {
+                        HStack(spacing: dp(12)) {
                             if let bot = model.pickerBots.first(where: { $0.id == model.profile }) {
-                                HeadImage(raw: bot.head, profile: bot.id, size: 28)
+                                HeadImage(raw: bot.head, profile: bot.id, size: dp(28))
                             }
                             Text("Bot").foregroundStyle(Color.hqLabel)
                         }
@@ -178,12 +178,12 @@ struct CapabilitiesView: View {
             }
             if let failed = model.refreshFailed, failed == model.tab {
                 Section {
-                    HStack(spacing: 12) {
+                    HStack(spacing: dp(12)) {
                         Text("Couldn’t refresh. Showing the last list.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Button("Try Again") { Task { await model.refresh() } }.hqBorderedButtonStyle()
                     }
-                    .padding(.vertical, 3)
+                    .padding(.vertical, dp(3))
                     .accessibilityIdentifier("capabilities.refresh-failed")
                 }
             }
@@ -226,7 +226,7 @@ struct WholeLabelTabs<Tab: Hashable>: View {
         } else if tabs.count.isMultiple(of: 2) {
             ViewThatFits(in: .horizontal) {
                 oneRow
-                VStack(spacing: 8) {
+                VStack(spacing: dp(8)) {
                     ForEach(Array(stride(from: 0, to: tabs.count, by: 2)), id: \.self) { start in
                         let pair = Array(tabs[start..<min(start + 2, tabs.count)])
                         WholeLabelSegments(titles: pair.map(title),
@@ -267,7 +267,7 @@ struct WholeLabelTabs<Tab: Hashable>: View {
                 Image(systemName: "chevron.up.chevron.down").font(Font.hq(.footnote))
             }
             // [page-tabs] The whole row opens it, not only its words (a tap beside them did nothing).
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: dp(44), alignment: .leading)
             .contentShape(Rectangle())
         }
         .accessibilityIdentifier(identifier)
@@ -378,13 +378,13 @@ struct SkillsSections: View {
             let available = model.available
             let notices = model.installNotices.filter { $0.profile == model.profile }
             if !model.query.isEmpty, shown.isEmpty, available.isEmpty {
-                Section { Text("No Results for “\(model.query)”").foregroundStyle(Color.hqLabel2).padding(.vertical, 12) }
+                Section { Text("No Results for “\(model.query)”").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12)) }
                 HubSection(model: model)
             } else {
                 if !model.skillUpdates.isEmpty, !model.readOnly, model.query.isEmpty {
                     Section {
                         ForEach(model.skillUpdates) { update in
-                            HStack(spacing: 12) {
+                            HStack(spacing: dp(12)) {
                                 VStack(alignment: .leading, spacing: SkillRowMetrics.lineGap) {
                                     Text(DisplayName.title(update.name))
                                         .font(Font.hq(.body).weight(SkillRowMetrics.titleWeight))
@@ -401,13 +401,13 @@ struct SkillsSections: View {
                             .accessibilityIdentifier("skill-update-\(update.name)")
                         }
                         if model.updatingSkills {
-                            HStack(spacing: 8) {
+                            HStack(spacing: dp(8)) {
                                 ProgressView().controlSize(.small)
                                 Text("Updating skills…")
                                     .font(Font.hq(.subheadline))
                                     .foregroundStyle(Color.hqLabel2)
                             }
-                            .padding(.vertical, 3)
+                            .padding(.vertical, dp(3))
                         } else {
                             Button("Update All") { model.updateAllSkills() }
                                 .font(Font.hq(.body).weight(.semibold))
@@ -477,7 +477,7 @@ struct SkillsSections: View {
         } else if let error = model.skillsError {
             LoadErrorSection(title: "Couldn’t Load Skills", reason: error) { Task { await model.reloadSkills() } }
         } else if !model.isConnected {
-            Section { Text("Waiting for your gateway…").foregroundStyle(Color.hqLabel2).padding(.vertical, 12) }
+            Section { Text("Waiting for your gateway…").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12)) }
         } else {
             Section { ForEach(0..<3, id: \.self) { _ in SkeletonLine() } }
         }
@@ -522,7 +522,7 @@ struct SkillRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
+        HStack(alignment: .center, spacing: dp(16)) {
             Button(action: open) {
                 VStack(alignment: .leading, spacing: SkillRowMetrics.lineGap) {
                     Text(DisplayName.title(skill.name)).font(Font.hq(.body).weight(SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)
@@ -564,7 +564,7 @@ struct OfficialSkillRow: View {
     let install: () -> Void
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
+        HStack(alignment: .center, spacing: dp(16)) {
             VStack(alignment: .leading, spacing: SkillRowMetrics.lineGap) {
                 Text(DisplayName.title(skill.name)).font(Font.hq(.body).weight(SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)
                 if DeviceWord.isMac {
@@ -587,7 +587,7 @@ struct OfficialSkillRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if installing {
-                ProgressView().frame(minWidth: 52)
+                ProgressView().frame(minWidth: dp(52))
                     .accessibilityLabel("Installing \(skill.name)")
             } else {
                 Button("Get", action: install)
@@ -608,21 +608,21 @@ struct LoadErrorSection: View {
 
     var body: some View {
         Section {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: dp(8)) {
                 Text(title).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                 Text(reason).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
-                Button("Try Again", action: retry).hqBorderedButtonStyle().padding(.top, 4)
+                Button("Try Again", action: retry).hqBorderedButtonStyle().padding(.top, dp(4))
             }
-            .padding(.vertical, 12)
+            .padding(.vertical, dp(12))
         }
     }
 }
 
 struct SkeletonLine: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            RoundedRectangle(cornerRadius: 6).fill(Color.hqFill3).frame(width: 120, height: 15)
-            RoundedRectangle(cornerRadius: 6).fill(Color.hqFill3).frame(height: 12)
+        VStack(alignment: .leading, spacing: dp(8)) {
+            RoundedRectangle(cornerRadius: dp(6)).fill(Color.hqFill3).frame(width: dp(120), height: dp(15))
+            RoundedRectangle(cornerRadius: dp(6)).fill(Color.hqFill3).frame(height: dp(12))
         }
         .padding(.vertical, SkillRowMetrics.pad) // [compact] iOS look: the list row's own inset only
         .accessibilityHidden(true)
@@ -639,20 +639,20 @@ struct NoticeRow: View {
     var close: (() -> Void)?
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
             Image(systemName: symbol).foregroundStyle(tint).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: dp(8)) {
                 Text(text).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                 if let action, let run { Button(action, action: run).hqBorderedButtonStyle().font(Font.hq(.subheadline).weight(.semibold)) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let close {
                 Button(action: close) { Image(systemName: "xmark").font(Font.hq(.footnote).weight(.semibold)) }
-                    .buttonStyle(.plain).foregroundStyle(Color.hqLabel2).frame(minWidth: 44, minHeight: 44)
+                    .buttonStyle(.plain).foregroundStyle(Color.hqLabel2).frame(minWidth: dp(44), minHeight: dp(44))
                     .hqIconLabel("Close")   // [Mac AAA 2026-11-16] its name as the pointer's tip too
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, dp(3))
     }
 }
 
@@ -660,8 +660,8 @@ struct InstallNoticeRow: View {
     let notice: InstallNotice
 
     var body: some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: dp(16)) {
+            VStack(alignment: .leading, spacing: dp(3)) {
                 Text(notice.title).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
                 Text(notice.message).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
             }
@@ -672,7 +672,7 @@ struct InstallNoticeRow: View {
                 ProgressView()
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, dp(3))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("skill-install-progress-\(notice.name)")
     }

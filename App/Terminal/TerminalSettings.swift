@@ -27,7 +27,7 @@ import UIKit
     // MARK: Text size
 
     static let sizes: ClosedRange<CGFloat> = 8...32
-    /// About 55 columns across an iPhone. The Mac draws the iPad layout at 77%, so its 16 reads as Terminal.app's 12.
+    /// About 55 columns across an iPhone. On the Mac, 16 reads as Terminal.app's 12 (sizes are design points, `font(size:)`).
     static var defaultSize: CGFloat {
         #if targetEnvironment(macCatalyst)
         16
@@ -75,8 +75,10 @@ import UIKit
         set { defaults.set(newValue.rawValue, forKey: "hq.terminal.font") }
     }
 
-    static func font(size: CGFloat = fontSize, face: Face = TerminalSettings.face, bold: Bool = false) -> UIFont {
+    static func font(size chosen: CGFloat = fontSize, face: Face = TerminalSettings.face, bold: Bool = false) -> UIFont {
         if face == .hack { registerHack() }
+        // [mac-idiom] The chosen size is kept in design points: 16 is still Terminal.app's 12 on the Mac's screen.
+        let size = chosen * MacIdiom.design
         if let names = face.names, let font = UIFont(name: bold ? names.bold : names.regular, size: size) { return font }
         return .monospacedSystemFont(ofSize: size, weight: bold ? .bold : .regular)   // a11y-font-ok: terminal font follows user-configured point size
     }

@@ -141,12 +141,12 @@ struct CommandCenterLogsView: View {
         case .ready:
             List { Group {
                 if model.refreshFailed {
-                    HStack(spacing: 12) {
+                    HStack(spacing: dp(12)) {
                         Text(model.refreshFailedText).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Button("Try Again") { model.retry() }.hqBorderedButtonStyle()
                     }
-                    .padding(.vertical, 3)
+                    .padding(.vertical, dp(3))
                     .listRowBackground(Color.clear)
                 }
                 if model.lines.isEmpty {
@@ -155,7 +155,7 @@ struct CommandCenterLogsView: View {
                     } description: {
                         Text(model.emptyText).hqMacFont(MacType.emptyBodyFont)
                     }
-                        .padding(.vertical, 40)
+                        .padding(.vertical, dp(40))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .accessibilityIdentifier("command-center.logs.empty")
@@ -189,7 +189,7 @@ struct LogLineRow: View {
             .foregroundStyle(level == .error ? Color.hqRed : (level == .warning ? Color.hqOrange : Color.hqLabel))
             .lineLimit(whole ? nil : 6)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 2)
+            .padding(.vertical, dp(2))
             .contentShape(Rectangle())
             .onTapGesture { if line.count > 120 { Haptics.play(.selection); whole.toggle() } }
             // A long line is a button to VoiceOver too (UX study #170).
@@ -204,7 +204,7 @@ struct LogLineRow: View {
                 } label: { Label("Copy", systemImage: "doc.on.doc") }
             }
             .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+            .listRowInsets(EdgeInsets(top: dp(4), leading: dp(16), bottom: dp(4), trailing: dp(16)))
     }
 }
 
@@ -265,7 +265,7 @@ struct ActionOutputView: View {
         List { Group {
             if let words = words(run.phase) {
                 Section {
-                    HStack(spacing: 10) {
+                    HStack(spacing: dp(10)) {
                         if words.isBusy {
                             ProgressView().controlSize(.small)
                         } else {
@@ -275,7 +275,7 @@ struct ActionOutputView: View {
                         }
                         Text(words.text).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, dp(6))
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("action-output.status")
                 }
@@ -284,14 +284,14 @@ struct ActionOutputView: View {
                 if run.lines.isEmpty {
                     Text(run.isBusy ? "Waiting for output…" : "No output.")
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, dp(6))
                 } else {
                     Text(run.lines.suffix(visibleLineLimit).joined(separator: "\n"))
                         .font(Font.hqSystem(.caption, design: .monospaced))
                         .foregroundStyle(Color.hqLabel)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, dp(8))
                         .accessibilityIdentifier("action-output.lines")
                 }
             } header: { HQSectionLabel {
@@ -301,7 +301,7 @@ struct ActionOutputView: View {
                         Spacer(minLength: 8)
                         tailCount.fixedSize()
                     }
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text("Output")
                         tailCount.fixedSize(horizontal: false, vertical: true)
                     }

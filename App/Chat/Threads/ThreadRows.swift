@@ -68,10 +68,10 @@ nonisolated enum ThreadRows {
     }
 
     /// How far the thread's own rows stand in from the chat's edge, and where its line runs.
-    static let indent: CGFloat = 15
-    static let lineInset: CGFloat = ChatMetrics.sideInset + 5
+    static let indent: CGFloat = MacIdiom.pt(15)
+    static let lineInset: CGFloat = ChatMetrics.sideInset + dp(5)
     /// 2 pt on the Mac, whose screens are seen from further off (1.5 pt read as a hairline there).
-    static let lineWidth: CGFloat = DeviceWord.isMac ? 2 : 1.5
+    static let lineWidth: CGFloat = DeviceWord.isMac ? MacIdiom.half(2) : 1.5
 
     /// The rows of the threads hung under `message`, oldest thread first.
     static func rows(under message: ChatMessage, input: ChatRowBuilder.Input) -> [ChatRow] {
@@ -132,8 +132,8 @@ nonisolated enum ThreadRows {
 
     static func layout(_ thread: ThreadRow, row: ChatRow, width: CGFloat, style: ChatStyle, keep: Bool) -> RowLayout {
         let gap = row.gapAbove
-        let headerHeight = max(20, ceil(style.notice.lineHeight) + 4)
-        let header = CGRect(x: lineInset + 10, y: gap, width: max(0, width - lineInset - 10 - ChatMetrics.sideInset), height: headerHeight)
+        let headerHeight = max(20, ceil(style.notice.lineHeight) + MacIdiom.pt(4))
+        let header = CGRect(x: lineInset + dp(10), y: gap, width: max(0, width - lineInset - dp(10) - ChatMetrics.sideInset), height: headerHeight)
         var y = header.maxY
         var inner: [ThreadLayout.Inner] = []
         let innerWidth = max(120, width - indent)
@@ -145,7 +145,7 @@ nonisolated enum ThreadRows {
             inner.append(ThreadLayout.Inner(row: item, layout: made, frame: CGRect(x: indent, y: y, width: innerWidth, height: made.height)))
             y += made.height
         }
-        let line = CGRect(x: lineInset, y: gap + 3, width: lineWidth, height: max(0, y - gap - 3))
+        let line = CGRect(x: lineInset, y: gap + dp(3), width: lineWidth, height: max(0, y - gap - dp(3)))
         return RowLayout(height: y + 2, content: .thread(ThreadLayout(header: header, line: line, inner: inner)))
     }
 }

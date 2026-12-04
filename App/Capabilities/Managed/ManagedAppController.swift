@@ -329,7 +329,7 @@ struct ManagedAppView: View {
                 Section { SkeletonLine() }
             } else {
                 Section {
-                    Text("\(page.name) isn’t available for \(page.parent.botName) right now.").foregroundStyle(Color.hqLabel2).padding(.vertical, 12)
+                    Text("\(page.name) isn’t available for \(page.parent.botName) right now.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12))
                 }
             }
         }
@@ -345,7 +345,7 @@ struct ManagedAppView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if page.dirty, page.editable {
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     Text(page.draftSummary).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel).frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("managed-tools-summary")
                     Button("Discard") { page.discard() }.hqBorderedButtonStyle().disabled(page.saving)
@@ -353,9 +353,9 @@ struct ManagedAppView: View {
                     Button(page.saving ? "Saving…" : "Save") { page.save() }.hqProminentButtonStyle().disabled(page.saving)
                         .accessibilityIdentifier("managed-tools-save")
                 }
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                .hqGlassEffect(in: .rect(cornerRadius: 22))
-                .padding(.horizontal, 12).padding(.bottom, 6)
+                .padding(.horizontal, dp(16)).padding(.vertical, dp(10))
+                .hqGlassEffect(in: .rect(cornerRadius: dp(22)))
+                .padding(.horizontal, dp(12)).padding(.bottom, dp(6))
             }
         }
     }
@@ -378,11 +378,11 @@ struct ManagedAppView: View {
         let busy = managed.busy.contains(app.slug)
         if let operation, managed.waiting(app.slug) {
             Section {
-                HStack(spacing: 10) {
+                HStack(spacing: dp(10)) {
                     ProgressView()
                     Text("Finish the sign-in in your browser.").foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.vertical, 3)
+                .padding(.vertical, dp(3))
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("managed-connecting")
                 if operation.link != nil {
@@ -393,13 +393,13 @@ struct ManagedAppView: View {
             }
         } else if let operation, operation.stillOpen, let target = operation.target(app.slug), target.state != .connected, app.state != .connected {
             Section {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(target.state == .expired ? "The sign-in link expired." : "The sign-in did not finish.")
                         .font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
                     Text(target.detail.isEmpty ? (target.state == .expired ? "Links stay open for a short while. Start again to get a new one." : "Nothing was connected.") : target.detail)
                         .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.vertical, 3)
+                .padding(.vertical, dp(3))
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("managed-connect-ended")
                 if !managed.readOnly {
@@ -421,18 +421,18 @@ struct ManagedAppView: View {
                     case .turnBackOn: managed.setEnabled(app.slug, true)
                     }
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: dp(8)) {
                         if busy { ProgressView() }
                         Text(busy && verb == .connect ? "Opening sign-in…" : verb.title).font(Font.hq(.body).weight(.semibold))
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, dp(4))
                 }
                 .hqProminentButtonStyle()
                 .buttonBorderShape(.capsule)
                 .disabled(busy)
                 .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                .listRowInsets(EdgeInsets(top: dp(4), leading: 0, bottom: dp(4), trailing: 0))
                 .hqDesktopBareRow()
                 .accessibilityIdentifier("managed-verb")
                 if let notice { Text(notice).font(Font.hq(.subheadline)).foregroundStyle(Color.hqOrange) }
@@ -484,7 +484,7 @@ struct ManagedAppView: View {
                     Button(role: .destructive) {
                         (page.presenter as? ManagedAppController)?.confirmDisconnect()
                     } label: {
-                        HStack(spacing: 8) {
+                        HStack(spacing: dp(8)) {
                             Text("Disconnect")
                             if managed.busy.contains(app.slug) { ProgressView() }
                         }
@@ -526,7 +526,7 @@ struct ManagedAppView: View {
                 Button(role: .destructive) {
                     controller?.confirmDisconnect()
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: dp(8)) {
                         Text("Disconnect")
                         if busy { ProgressView() }
                     }
@@ -561,33 +561,33 @@ struct ManagedAppView: View {
         let locked = page.orgLocked
         if !locked.isEmpty, page.toolsState == .loaded {
             Section {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(6)) {
                     Text("Your organisation turned \(locked.count) tool\(locked.count == 1 ? "" : "s") off.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel)
                     Button("Open the Connectors Admin") { LinkOpener.openOutside(URL(string: "https://portal.nousresearch.com/connectors")!) }
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .accessibilityIdentifier("managed-org-admin")
                 }
-                .padding(.vertical, 3)
+                .padding(.vertical, dp(3))
             }
         }
         Section {
             switch page.toolsState {
             case .idle, .reading:
-                HStack(spacing: 10) { ProgressView(); Text("Reading the tool list").foregroundStyle(Color.hqLabel2) }
+                HStack(spacing: dp(10)) { ProgressView(); Text("Reading the tool list").foregroundStyle(Color.hqLabel2) }
             case .signedOut:
-                Text("Sign in to Nous to read the tool list.").foregroundStyle(Color.hqLabel2).padding(.vertical, 3)
+                Text("Sign in to Nous to read the tool list.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(3))
             case .gone:
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: dp(3)) {
                     Text("\(app.name) left the catalog.").foregroundStyle(Color.hqLabel)
                     Text("Hermes cannot call it any more.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 }
-                .padding(.vertical, 3)
+                .padding(.vertical, dp(3))
             case .unavailable(let reason):
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: dp(8)) {
                     Text(reason).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
                     Button("Try Again") { Task { await page.readTools() } }.hqBorderedButtonStyle().accessibilityIdentifier("managed-tools-retry")
                 }
-                .padding(.vertical, 3)
+                .padding(.vertical, dp(3))
             case .loaded:
                 toolRows(app, managed)
             }
@@ -633,8 +633,8 @@ struct ManagedAppView: View {
             Text(page.tools.isEmpty ? "\(app.name) brings no tools." : "No tool matches these filters.").foregroundStyle(Color.hqLabel2)
         }
         ForEach(page.shownTools) { tool in
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: dp(16)) {
+                VStack(alignment: .leading, spacing: dp(3)) {
                     Text(tool.name).font(Font.hq(.body)).foregroundStyle(tool.deprecated ? Color.hqLabel2 : Color.hqLabel)
                     if !tool.description.isEmpty {
                         Text(tool.description).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(2)
@@ -655,7 +655,7 @@ struct ManagedAppView: View {
                     Text("Off").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 }
             }
-            .padding(.vertical, 3)
+            .padding(.vertical, dp(3))
             .accessibilityElement(children: .contain)
         }
         if page.deprecatedCount > 0 {
@@ -676,15 +676,15 @@ struct AccountRow: View {
     let remove: (() -> Void)?
 
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: dp(12)) {
+            VStack(alignment: .leading, spacing: dp(3)) {
                 Text(account.name).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
                 if account.alias != nil, !account.label.isEmpty {
                     Text(account.label).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(1)
                 }
                 if let words = account.statusWords {
                     Text(words).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(tint)
-                        .padding(.horizontal, 8).padding(.vertical, 2)
+                        .padding(.horizontal, dp(8)).padding(.vertical, dp(2))
                         .background(tint.opacity(0.14), in: Capsule())
                 }
             }
@@ -694,14 +694,14 @@ struct AccountRow: View {
             if !readOnly {
                 Menu { actions } label: {
                     Image(systemName: "ellipsis.circle").font(Font.hq(.body)).foregroundStyle(Color.hqTint)
-                        .frame(minWidth: 32, minHeight: 32).contentShape(Rectangle())
+                        .frame(minWidth: dp(32), minHeight: dp(32)).contentShape(Rectangle())
                 }
                 .disabled(busy)
                 .hqIconLabel("Actions for \(account.name)")
                 .accessibilityIdentifier("managed-account-menu-\(account.name)")
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, dp(2))
         .contextMenu { if !readOnly { actions } }
     }
 

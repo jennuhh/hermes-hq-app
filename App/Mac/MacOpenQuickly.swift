@@ -109,7 +109,7 @@ import UIKit
         panel.layer.cornerCurve = .continuous
         panel.layer.shadowColor = UIColor.black.cgColor
         panel.layer.shadowRadius = 24
-        panel.layer.shadowOffset = CGSize(width: 0, height: 10)
+        panel.layer.shadowOffset = CGSize(width: 0, height: dp(10))
         panel.translatesAutoresizingMaskIntoConstraints = false
         glassBack.isUserInteractionEnabled = false
         glassBack.cornerConfiguration = .corners(radius: .fixed(Self.glassRadius))
@@ -179,7 +179,7 @@ import UIKit
         panel.addSubview(table)
 
         tableHeight = table.heightAnchor.constraint(equalToConstant: 0)
-        let width = panel.widthAnchor.constraint(equalToConstant: 640)
+        let width = panel.widthAnchor.constraint(equalToConstant: dp(640))
         width.priority = .defaultHigh
         // [mac] Stress test 2026-10-28 round 6: the panel was already centred on the window, but 90 pt under the top it
         // sat level with More's gateway card, its field beside the card, and read as a popover hung off the list
@@ -190,29 +190,29 @@ import UIKit
         NSLayoutConstraint.activate([
             panel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             top,
-            panel.topAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.topAnchor, constant: 60),
-            panel.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+            panel.topAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.topAnchor, constant: dp(60)),
+            panel.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -dp(16)),
             width,
-            panel.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -80),
+            panel.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -dp(80)),
             glassBack.topAnchor.constraint(equalTo: panel.topAnchor), glassBack.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
             glassBack.leadingAnchor.constraint(equalTo: panel.leadingAnchor), glassBack.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
             veil.topAnchor.constraint(equalTo: panel.topAnchor), veil.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
             veil.leadingAnchor.constraint(equalTo: panel.leadingAnchor), veil.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
-            fieldBox.topAnchor.constraint(equalTo: panel.topAnchor, constant: 12),
-            fieldBox.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 12),
-            fieldBox.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -12),
-            glass.leadingAnchor.constraint(equalTo: fieldBox.leadingAnchor, constant: 12),
+            fieldBox.topAnchor.constraint(equalTo: panel.topAnchor, constant: dp(12)),
+            fieldBox.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: dp(12)),
+            fieldBox.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -dp(12)),
+            glass.leadingAnchor.constraint(equalTo: fieldBox.leadingAnchor, constant: dp(12)),
             glass.centerYAnchor.constraint(equalTo: fieldBox.centerYAnchor),
-            field.leadingAnchor.constraint(equalTo: glass.trailingAnchor, constant: 8),
-            field.trailingAnchor.constraint(equalTo: fieldBox.trailingAnchor, constant: -8),
-            field.topAnchor.constraint(equalTo: fieldBox.topAnchor, constant: 10),
-            field.bottomAnchor.constraint(equalTo: fieldBox.bottomAnchor, constant: -10),
-            table.topAnchor.constraint(equalTo: fieldBox.bottomAnchor, constant: 6),
+            field.leadingAnchor.constraint(equalTo: glass.trailingAnchor, constant: dp(8)),
+            field.trailingAnchor.constraint(equalTo: fieldBox.trailingAnchor, constant: -dp(8)),
+            field.topAnchor.constraint(equalTo: fieldBox.topAnchor, constant: dp(10)),
+            field.bottomAnchor.constraint(equalTo: fieldBox.bottomAnchor, constant: -dp(10)),
+            table.topAnchor.constraint(equalTo: fieldBox.bottomAnchor, constant: dp(6)),
             // [macpass-popups] The rows (and the marked row's box) line up with the field's box, 12 pt in: at 6 pt the
             // blue mark ran 5 px from the panel's rounded edge while the field sat 9 px in.
             table.leadingAnchor.constraint(equalTo: fieldBox.leadingAnchor),
             table.trailingAnchor.constraint(equalTo: fieldBox.trailingAnchor),
-            table.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -6),
+            table.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -dp(6)),
             tableHeight,
         ])
         applyLook()
@@ -244,7 +244,7 @@ import UIKit
     }
 
     /// The panel's corners in the iOS look: the field's 8 pt box 12 pt inside it, concentric.
-    private static let glassRadius: CGFloat = 20
+    private static let glassRadius: CGFloat = MacIdiom.pt(20)
 
     /// The iOS look: a glass panel (the system's own shadow and edge) under the page-coloured veil, with the field a
     /// faint well on it. The Desktop
@@ -291,11 +291,11 @@ import UIKit
     // MARK: Results
 
     private func sizeTable() {
-        let topOffset = max(Self.topRoom(view.bounds.height), view.safeAreaInsets.top + 60)
-        let fieldH = max(fieldBox.bounds.height, ceil(HQFont.preferred(.body).lineHeight) + 20)
+        let topOffset = max(Self.topRoom(view.bounds.height), view.safeAreaInsets.top + dp(60))
+        let fieldH = max(fieldBox.bounds.height, ceil(HQFont.preferred(.body).lineHeight) + MacIdiom.pt(20))
         let chrome = topOffset + 12 + fieldH + 6 + 6 + max(view.safeAreaInsets.bottom, 0) + 16
         let room = min(max(view.bounds.height - chrome, 100), 460)
-        tableHeight.constant = groups.isEmpty ? 80 : min(room, table.contentSize.height + 6)
+        tableHeight.constant = groups.isEmpty ? dp(80) : min(room, table.contentSize.height + dp(6))
     }
 
     private func typed(expandingSessions: Bool = false) {
@@ -377,9 +377,9 @@ import UIKit
             content.imageProperties.tintColor = HQPalette.tintText
             cell.accessibilityIdentifier = "open-quickly.sessions.show-all"
         }
-        content.imageProperties.maximumSize = CGSize(width: 24, height: 24)
-        content.imageProperties.reservedLayoutSize = CGSize(width: 24, height: 24)
-        content.imageToTextPadding = 12
+        content.imageProperties.maximumSize = CGSize(width: dp(24), height: dp(24))
+        content.imageProperties.reservedLayoutSize = CGSize(width: dp(24), height: dp(24))
+        content.imageToTextPadding = dp(12)
         cell.contentConfiguration = content
         mark(cell, selected: indexPath == marked)
         return cell

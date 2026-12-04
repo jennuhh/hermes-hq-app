@@ -126,11 +126,11 @@ final class BlockView: UIView, UIScrollViewDelegate {
     /// The screen's visible rect in this view's coordinates (nil = everything counts as visible).
     private var windowRect: CGRect?
     private let label = UILabel()
-    private let copyButton = UIButton(type: .system)
+    private let copyButton = UIButton(type: .system).hqPad()
     private let bar = UIView()
     private let alertIcon = UIImageView()
     private let fadeView = GradientView()
-    private let toggleButton = UIButton(type: .system)
+    private let toggleButton = UIButton(type: .system).hqPad()
     private let bottomMask = CAGradientLayer()
     private var block: MarkdownBlock?
     private var scrollRow: (scope: String, id: String)?
@@ -200,7 +200,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
         label.lineBreakMode = .byTruncatingTail
         addSubview(label)
         var config = UIButton.Configuration.plain()
-        config.image = UIImage(systemName: "doc.on.doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .regular))
+        config.image = UIImage(systemName: "doc.on.doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(12), weight: .regular))
         config.baseForegroundColor = ChatPalette.label2
         copyButton.configuration = config
         copyButton.accessibilityLabel = "Copy Code"
@@ -275,7 +275,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
         layer.borderWidth = HQShape.hairline
         layer.borderColor = ring.withAlphaComponent(0.1).cgColor
         layer.shadowOpacity = 0.08
-        layer.shadowOffset = CGSize(width: 0, height: 10)
+        layer.shadowOffset = CGSize(width: 0, height: dp(10))
         layer.shadowRadius = 14
         guard !HQMotion.decorativeStill, AppVisibility.shared.isVisible else { layer.removeAnimation(forKey: "glow"); return }
         if Self.entered.insert(key).inserted {
@@ -364,7 +364,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
                 label.font = HQFont.scaled(13, weight: .semibold, like: .footnote, cap: 22)
                 label.adjustsFontForContentSizeCategory = true   // [a11y] follows a live text-size change
                 label.textColor = tone
-                alertIcon.image = UIImage(systemName: alert.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+                alertIcon.image = UIImage(systemName: alert.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(12), weight: .semibold))
                 alertIcon.tintColor = tone
             } else {
                 isCard = false
@@ -544,13 +544,13 @@ final class BlockView: UIView, UIScrollViewDelegate {
 
         if showsLabel {
             if showsAlert {
-                alertIcon.frame = CGRect(x: 10, y: 10, width: 14, height: 16)
-                label.frame = CGRect(x: 30, y: 10, width: bounds.width - 40, height: ceil(label.font.lineHeight))
+                alertIcon.frame = CGRect(x: dp(10), y: dp(10), width: dp(14), height: dp(16))
+                label.frame = CGRect(x: dp(30), y: dp(10), width: bounds.width - dp(40), height: ceil(label.font.lineHeight))
             } else {
-                label.frame = CGRect(x: 14, y: 0, width: max(0, bounds.width - 72), height: ChatMetrics.codeStrip)
+                label.frame = CGRect(x: dp(14), y: 0, width: max(0, bounds.width - dp(72)), height: ChatMetrics.codeStrip)
             }
         }
-        if showsCopy { copyButton.frame = CGRect(x: bounds.width - 4 - 44, y: 0, width: 44, height: 44) }
+        if showsCopy { copyButton.frame = CGRect(x: bounds.width - dp(4) - dp(44), y: 0, width: dp(44), height: dp(44)) }
         if case .table(let table) = placed.block {
             // Under the grid, the card's width; its touch area at least 44 pt tall, reaching past the card's bottom.
             let footer = placed.frame.height - tf.maxY
@@ -558,7 +558,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
             expandButton.frame = CGRect(x: 0, y: tf.maxY, width: bounds.width, height: max(44, footer))
         }
         updateEdgeFade()
-        if showsBar { bar.frame = CGRect(x: 0, y: 2, width: 2, height: max(0, bounds.height - 4)) }
+        if showsBar { bar.frame = CGRect(x: 0, y: dp(2), width: dp(2), height: max(0, bounds.height - dp(4))) }
     }
 
     // MARK: Pieces
@@ -601,7 +601,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
     private func configureCodeToggle(_ placed: PlacedBlock, open: Bool) {
         let caption = HQFont.preferred(.caption2)
         // Keep the mobile count on the opaque half of the fade when Larger Text increases its height.
-        let fadeHeight = DeviceWord.isMac ? ChatMetrics.codeFade : max(ChatMetrics.codeFade, ceil(caption.lineHeight + 2) * 2)
+        let fadeHeight = DeviceWord.isMac ? ChatMetrics.codeFade : max(ChatMetrics.codeFade, ceil(caption.lineHeight + MacIdiom.pt(2)) * 2)
         let fade = min(placed.textFrame.height, fadeHeight)
         fadeView.isHidden = open
         fadeView.frame = CGRect(x: 0, y: bounds.height - fade, width: bounds.width, height: fade)
@@ -615,11 +615,11 @@ final class BlockView: UIView, UIScrollViewDelegate {
             if hidden > 0 { remaining = "\(hidden) more \(hidden == 1 ? "line" : "lines")" }
         }
         var config = toggleButton.configuration ?? .plain()
-        let height: CGFloat = DeviceWord.isMac || open ? 44 : max(44, ceil(caption.lineHeight) + 12)
-        let topInset: CGFloat = DeviceWord.isMac ? 18 : max(0, height - max(26, ceil(caption.lineHeight) + 2))
+        let height: CGFloat = DeviceWord.isMac || open ? 44 : max(44, ceil(caption.lineHeight) + MacIdiom.pt(12))
+        let topInset: CGFloat = DeviceWord.isMac ? dp(18) : max(0, height - max(26, ceil(caption.lineHeight) + MacIdiom.pt(2)))
         config.contentInsets = NSDirectionalEdgeInsets(top: open ? 0 : topInset, leading: 0, bottom: 0, trailing: 0)
         config.image = UIImage(systemName: open ? "chevron.up" : "chevron.down",
-                               withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+                               withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(12), weight: .semibold))
         #if !targetEnvironment(macCatalyst)
         config.title = remaining
         config.imagePlacement = .trailing
@@ -635,11 +635,11 @@ final class BlockView: UIView, UIScrollViewDelegate {
         toggleButton.accessibilityLabel = open ? "Show Less Code" : remaining.map { "Show \($0)" } ?? "Show All Code"
         #if targetEnvironment(macCatalyst)
         toggleButton.toolTip = toggleButton.accessibilityLabel
-        let width: CGFloat = 44
+        let width: CGFloat = dp(44)
         #else
-        let width = min(max(44, ceil(toggleButton.intrinsicContentSize.width) + 8), max(0, bounds.width - 4))
+        let width = min(max(44, ceil(toggleButton.intrinsicContentSize.width) + dp(8)), max(0, bounds.width - dp(4)))
         #endif
-        toggleButton.frame = CGRect(x: bounds.width - 4 - width, y: bounds.height - height, width: width, height: height)
+        toggleButton.frame = CGRect(x: bounds.width - dp(4) - width, y: bounds.height - height, width: width, height: height)
     }
 
     // MARK: Find in chat
@@ -678,7 +678,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
             guard let box = layout.rects(for: mark.range).first else { return nil }
             let match = box.offsetBy(dx: piece.frame.minX, dy: piece.frame.minY)
             if case .code? = block, scroll.contentSize.width > scroll.bounds.width, scroll.bounds.width > 0 {
-                let margin: CGFloat = 4
+                let margin: CGFloat = dp(4)
                 var x = scroll.contentOffset.x
                 if match.minX < scroll.bounds.minX + margin || match.width + 2 * margin > scroll.bounds.width {
                     x = match.minX - margin
@@ -700,9 +700,9 @@ final class BlockView: UIView, UIScrollViewDelegate {
     }
 
     private func updateVisiblePieces() {
-        var region = scroll.bounds.insetBy(dx: 0, dy: -600)
+        var region = scroll.bounds.insetBy(dx: 0, dy: -dp(600))
         if let windowRect {
-            let inContent = convert(windowRect, to: content).insetBy(dx: 0, dy: -600)
+            let inContent = convert(windowRect, to: content).insetBy(dx: 0, dy: -dp(600))
             region = region.intersection(inContent)
         }
         for (i, piece) in pieces.enumerated() {
@@ -798,7 +798,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
     private func setCopyGlyph(done: Bool) {
         var config = copyButton.configuration
         config?.image = UIImage(systemName: done ? "checkmark" : "doc.on.doc",
-                                withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .regular))
+                                withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(12), weight: .regular))
         copyButton.configuration = config
     }
 
@@ -834,7 +834,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
     func link(at point: CGPoint) -> URL? {
         for (_, view) in pieceViews where !view.isHidden {
             let p = convert(point, to: view)
-            if view.bounds.insetBy(dx: -6, dy: -6).contains(p), let url = view.link(at: p) { return url }
+            if view.bounds.insetBy(dx: -dp(6), dy: -dp(6)).contains(p), let url = view.link(at: p) { return url }
         }
         return nil
     }
@@ -853,7 +853,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
         if case .code? = block, bounds.contains(point), !copyText.isEmpty { return copyText }
         for (_, view) in pieceViews where !view.isHidden {
             let p = convert(point, to: view)
-            if view.bounds.insetBy(dx: -6, dy: -6).contains(p), let text = view.copyable(at: p) { return text }
+            if view.bounds.insetBy(dx: -dp(6), dy: -dp(6)).contains(p), let text = view.copyable(at: p) { return text }
         }
         return nil
     }
@@ -916,7 +916,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
             let piece = pieces[i]
             let layout = pieceViews[i]?.textKit ?? TextKitPool.layout(piece.text, width: layoutWidth)
             let local = CGPoint(x: p.x - piece.frame.minX, y: p.y - piece.frame.minY)
-            if layout.rects(for: range).contains(where: { $0.insetBy(dx: -2, dy: -2).contains(local) }) { return true }
+            if layout.rects(for: range).contains(where: { $0.insetBy(dx: -dp(2), dy: -dp(2)).contains(local) }) { return true }
         }
         return false
     }
@@ -961,6 +961,7 @@ final class TableFooterControl: UIButton {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        hqPad()   // [mac-idiom] the app draws this button itself
         isAccessibilityElement = true
         accessibilityTraits = .button
         rule.backgroundColor = ChatPalette.separator

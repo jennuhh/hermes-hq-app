@@ -28,7 +28,7 @@ struct CloudForge: View {
     @State private var isVisible = AppVisibility.shared.isVisible
     @State private var doneSettled = false
 
-    static let room: CGFloat = 1.6
+    static let room: CGFloat = MacIdiom.half(1.6)
 
     var body: some View {
         let still = HQMotion.decorativeStill

@@ -270,7 +270,7 @@ struct QuickActionAddView: View {
             Section {
                 ForEach(shown) { choice in
                     Button { choose(choice) } label: {
-                        HStack(spacing: 12) {
+                        HStack(spacing: dp(12)) {
                             if let pin = choice.pin {
                                 DashboardTileThumb(pin: pin, pictures: pictures, side: HQFont.scaled(29))
                             } else {
@@ -750,7 +750,7 @@ struct QuickActionSetupView: View {
         Form {
             Section {
                 preview
-                    .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                    .listRowInsets(EdgeInsets(top: dp(8), leading: 0, bottom: dp(8), trailing: 0))
                     .listRowBackground(Color.clear)
                     .hqDesktopBareRow()
             }
@@ -765,7 +765,7 @@ struct QuickActionSetupView: View {
             DashboardTilePreview(tile: draft.tile, pictures: draft.pictures, stacked: typeSize >= .accessibility3)
         } else if draft.kind == .section {
             FavoriteSectionHeaderView(title: draft.tile.name, collapsed: false, itemCount: 0, editing: false)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, dp(12))
                 .accessibilityIdentifier("quick.setup.preview")
         } else if let kind = draft.kind, kind.isLiveCard {
             liveCardPreview(kind)
@@ -932,7 +932,7 @@ struct QuickActionSetupView: View {
                     .textInputAutocapitalization(.never)
                 if !draft.favoriteCommands.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: dp(8)) {
                             ForEach(draft.favoriteCommands, id: \.self) { cmd in
                                 Button {
                                     PagesHaptics.selection()
@@ -941,14 +941,14 @@ struct QuickActionSetupView: View {
                                     Text(cmd)
                                         .font(Font.hq(.footnote).weight(.medium))
                                         .foregroundStyle(draft.command == cmd ? Color.white : Color.hqLabel)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
+                                        .padding(.horizontal, dp(10))
+                                        .padding(.vertical, dp(5))
                                         .background(Capsule().fill(draft.command == cmd ? Color.hqTint : Color.hqFill3))
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, dp(4))
                     }
                 }
             } header: { HQSectionLabel { Text("Command") } }
@@ -1128,7 +1128,7 @@ struct QuickActionSetupView: View {
     }
 
     @ViewBuilder private func routineStepRow(index: Int, step: QuickRoutineStep) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: dp(6)) {
             HStack {
                 Image(systemName: step.knownKind?.symbol ?? "bolt.fill")
                     .font(Font.hq(.footnote).weight(.semibold))
@@ -1255,7 +1255,7 @@ struct QuickActionSetupView: View {
                 EmptyView()
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
     }
 
     private var look: some View {
@@ -1309,17 +1309,17 @@ struct QuickActionSetupView: View {
     private var iconAndColor: some View {
         Group {
             Section {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: HQFont.scaled(44)), spacing: 8)], spacing: 8) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: HQFont.scaled(44)), spacing: dp(8))], spacing: dp(8)) {
                     ForEach(QuickTileLook.symbols, id: \.self) { symbol in symbolButton(symbol) }
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, dp(6))
             } header: { HQSectionLabel { Text("Icon") } }
             .hqSheetRows()
             Section {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: HQFont.scaled(40)), spacing: 8)], spacing: 8) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: HQFont.scaled(40)), spacing: dp(8))], spacing: dp(8)) {
                     ForEach(QuickTileColor.allCases, id: \.self) { color in colorButton(color) }
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, dp(6))
             } header: { HQSectionLabel { Text("Color") } }
             .hqSheetRows()
         }
@@ -1335,7 +1335,7 @@ struct QuickActionSetupView: View {
                 .font(Font.hq(.title3))
                 .foregroundStyle(chosen ? Color.white : Color.hqLabel)
                 .frame(width: HQFont.scaled(44), height: HQFont.scaled(44))
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous)
                     .fill(chosen ? Color(uiColor: QuickTileLook.color(draft.tile.tint)) : Color.hqFill3))
                 .contentShape(Rectangle())
         }
@@ -1354,8 +1354,8 @@ struct QuickActionSetupView: View {
             Circle()
                 .fill(Color(uiColor: QuickTileLook.color(color)))
                 .frame(width: HQFont.scaled(32), height: HQFont.scaled(32))
-                .padding(3)
-                .overlay { if chosen { Circle().stroke(Color.hqLabel, lineWidth: 2) } }
+                .padding(dp(3))
+                .overlay { if chosen { Circle().stroke(Color.hqLabel, lineWidth: dp(2)) } }
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)

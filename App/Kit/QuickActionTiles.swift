@@ -25,8 +25,8 @@ nonisolated enum QuickActionLayout: Equatable, Sendable {
     /// One tile per row, the glyph beside the label.
     case stacked
 
-    static let gap: CGFloat = 8
-    static let minHeight: CGFloat = 60
+    static let gap: CGFloat = MacIdiom.pt(8)
+    static let minHeight: CGFloat = MacIdiom.pt(60)
 
     static func layout(for size: DynamicTypeSize) -> QuickActionLayout {
         if size >= .accessibility3 { return .stacked }
@@ -78,24 +78,24 @@ struct QuickActionTiles: View {
         Button(action: action.run) {
             Group {
                 if layout == .stacked {
-                    HStack(spacing: 12) {
-                        Image(systemName: action.symbol).font(Font.hq(.title3)).frame(minWidth: 28)
+                    HStack(spacing: dp(12)) {
+                        Image(systemName: action.symbol).font(Font.hq(.title3)).frame(minWidth: dp(28))
                         Text(action.label).font(Font.hq(.caption).weight(.medium))
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
                 } else {
-                    VStack(spacing: 4) {
+                    VStack(spacing: dp(4)) {
                         Image(systemName: action.symbol).font(Font.hq(.title3))
                         // One line; it shrinks a little before the layout reflows at the next size class.
                         Text(action.label).font(Font.hq(.caption).weight(.medium))
                             .lineLimit(1).minimumScaleFactor(layout == .row ? 0.7 : 0.85)
                     }
-                    .padding(.horizontal, -6)   // the word may use some of the button's own side padding
+                    .padding(.horizontal, -dp(6))   // the word may use some of the button's own side padding
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: QuickActionLayout.minHeight - 14)
+            .frame(maxWidth: .infinity, minHeight: QuickActionLayout.minHeight - dp(14))
         }
         .hqGlassButtonStyle()
         .disabled(action.disabled)

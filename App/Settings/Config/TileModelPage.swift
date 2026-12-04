@@ -49,7 +49,7 @@ struct TileModelView: View {
             } }
             if let activity, activity.totalJobs > 0 {
                 Section {
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: dp(3)) {
                         Text(activity.headline)
                             .font(Font.hq(.body).weight(.medium))
                             .foregroundStyle(Color.hqLabel)
@@ -83,7 +83,7 @@ struct TileModelView: View {
             if applying || status != nil || readOnly {
                 Section {
                     if applying {
-                        HStack(spacing: 10) { ProgressView(); Text("Updating your tiles…").foregroundStyle(Color.hqLabel2) }
+                        HStack(spacing: dp(10)) { ProgressView(); Text("Updating your tiles…").foregroundStyle(Color.hqLabel2) }
                     } else if readOnly {
                         Text(JobsStore.readOnlyNotice).foregroundStyle(Color.hqLabel2)
                     } else if let status {
@@ -109,7 +109,7 @@ struct TileModelView: View {
         } label: {
             HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : nil) {
                 HQRadioMark(selected: selected)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: dp(2)) {
                     Text(title).foregroundStyle(Color.hqLabel)
                     if let subtitle { Text(subtitle).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2) }
                 }

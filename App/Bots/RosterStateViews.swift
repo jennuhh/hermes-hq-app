@@ -10,7 +10,7 @@ struct RosterNoticeCard: View {
     let retry: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             Text(text)
                 .font(Font.hq(.subheadline))
                 .foregroundStyle(Color.hqLabel2)
@@ -20,25 +20,25 @@ struct RosterNoticeCard: View {
             if busy {
                 ProgressView()
                     .controlSize(.small)
-                    .frame(minHeight: 22)
+                    .frame(minHeight: dp(22))
                     .accessibilityLabel(OfflineCopy.connecting)
             } else {
                 Button(RosterStateCopy.tryAgain, action: retry)
                     .buttonStyle(.plain)
                     .font(Font.hq(.subheadline).weight(.semibold))
                     .foregroundStyle(Color.hqTint)
-                    .frame(minHeight: 22)
+                    .frame(minHeight: dp(22))
                     // [ui-sizing] A 44 pt touch, 11 pt over and under the line, the card's height as it was.
-                    .padding(.vertical, 11)
+                    .padding(.vertical, dp(11))
                     .contentShape(Rectangle())
-                    .padding(.vertical, -11)
+                    .padding(.vertical, -dp(11))
                     .accessibilityIdentifier("bots.notice.retry")
             }
         }
-        .padding(.vertical, 13)
-        .padding(.horizontal, 16)
+        .padding(.vertical, dp(13))
+        .padding(.horizontal, dp(16))
         .background(Color(uiColor: HQPalette.groupedCard), in: RoundedRectangle(cornerRadius: HQShape.radius(16, .card), style: .continuous))
         .padding(.horizontal, ListGutter.side)
-        .padding(.vertical, 8)
+        .padding(.vertical, dp(8))
     }
 }

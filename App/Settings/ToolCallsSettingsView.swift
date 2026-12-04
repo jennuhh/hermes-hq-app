@@ -78,7 +78,7 @@ struct ToolCallsSettingsView: View {
         if fits {
             HQSegmentedPicker(label, options: values.map { ($0[keyPath: title], $0) }, selection: selection)   // [desktoplook3]
             .labelsHidden()
-            .padding(.vertical, 6)
+            .padding(.vertical, dp(6))
             .accessibilityIdentifier(id)
         } else {
             checkmarks(values, selection: selection, title: title, detail: nil, id: id)
@@ -97,7 +97,7 @@ struct ToolCallsSettingsView: View {
             } label: {
                 HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : 12) {
                     HQRadioMark(selected: selection.wrappedValue == value)   // [mac] Stress test 2026-10-28 #51 (round 6): the shared radio, one size
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: dp(3)) {
                         Text(value[keyPath: title]).foregroundStyle(DeviceWord.isMac ? AnyShapeStyle(Color.hqLabel) : AnyShapeStyle(.primary))
                             .font(Font.hq(.body))   // [mac] #51 (round 6): the app's body (this host drew the system body)
                         if let detail {
@@ -143,6 +143,6 @@ enum SegmentFit {
         // [m9/ipad] In a pane or a resized window: the pane's width, not the screen's.
         let width = (ChatViewController.openingSize?.width ?? UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.width }.first ?? 390) - 72
         let segment = width / CGFloat(max(1, labels.count))
-        return labels.allSatisfy { ($0 as NSString).size(withAttributes: [.font: font]).width + 24 <= segment }
+        return labels.allSatisfy { ($0 as NSString).size(withAttributes: [.font: font]).width + dp(24) <= segment }
     }
 }

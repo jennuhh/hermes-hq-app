@@ -163,7 +163,7 @@ final class ArrivalStartersView: UIView {
         scroller.clipsToBounds = false
         scroller.translatesAutoresizingMaskIntoConstraints = false
         row.axis = .horizontal
-        row.spacing = 8
+        row.spacing = dp(8)
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroller)
         scroller.addSubview(row)
@@ -171,9 +171,9 @@ final class ArrivalStartersView: UIView {
             let button = UIButton(configuration: .hqGlass(), primaryAction: UIAction { [weak self] _ in
                 Haptics.play(.selection)
                 self?.pick(title)
-            })
+            }).hqPad()
             button.accessibilityIdentifier = "chat.firstRun.starter.\(index)"
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
             row.addArrangedSubview(button)
         }
         NSLayoutConstraint.activate([
@@ -204,7 +204,7 @@ final class ArrivalStartersView: UIView {
             title.font = font
             config.attributedTitle = title
             config.baseForegroundColor = ChatPalette.label
-            config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16)
+            config.contentInsets = NSDirectionalEdgeInsets(top: dp(10), leading: dp(16), bottom: dp(10), trailing: dp(16))
             button.configuration = config
         }
     }

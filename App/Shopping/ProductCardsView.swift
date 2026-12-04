@@ -82,7 +82,7 @@ nonisolated enum ProductCardsLayout {
     /// A long list shows this many rows until "7 more".
     static let listFirst = 5
     /// The room between a line's words and what sits at its trailing end.
-    static let trailingGap: CGFloat = 6
+    static let trailingGap: CGFloat = MacIdiom.pt(6)
 
     static func mode(_ count: Int) -> ProductCardsGeometry.Mode {
         switch count {
@@ -100,7 +100,7 @@ nonisolated enum ProductCardsLayout {
         let spoken = ([card.products.note] + card.products.products.map { spokenName($0) }).filter { !$0.isEmpty }.joined(separator: ". ")
         let layout = PromptRowLayout(cardFrame: nil, texts: g.note.map { [$0.placed] } ?? [], approval: nil, shopping: .products(g),
                                      accessibility: spoken)
-        return RowLayout(height: ceil(bottom + 6), content: .prompt(layout))
+        return RowLayout(height: ceil(bottom + dp(6)), content: .prompt(layout))
     }
 
     /// The list's last line: what is still folded away ("7 more ›", the grouped lines' wording), or Show Less.
@@ -113,13 +113,13 @@ nonisolated enum ProductCardsLayout {
         let fonts = ProductFonts(category)
         let inner = PromptLayout.cardWidth(for: width)
         let mode = mode(card.count)
-        let buttonH = max(36, ceil(fonts.button.lineHeight) + 14)
-        var y = gap + 6
+        let buttonH = max(36, ceil(fonts.button.lineHeight) + MacIdiom.pt(14))
+        var y = gap + dp(6)
         var note: (String, PromptPlacedText)?
         if !card.products.note.isEmpty {
             let (text, _) = PromptLayout.clamped(PromptLayout.text(card.products.note, fonts.note, ChatPalette.label2), width: inner, maxLines: 2)
             note = (card.products.note, PromptPlacedText(text: text, frame: CGRect(x: side, y: y, width: inner, height: text.size.height)))
-            y += text.size.height + 8
+            y += text.size.height + dp(8)
         }
         let textH = fonts.line(fonts.name) + 2 + fonts.line(fonts.price) + 2 + fonts.line(fonts.meta)
         var g = ProductCardsGeometry(mode: mode, fonts: fonts, note: note, cards: [], followUps: [], photo: 0, buttonHeight: buttonH)
@@ -128,8 +128,8 @@ nonisolated enum ProductCardsLayout {
             // The photo is as tall as the words and the button beside it, never more: name, price, then the store
             // with Buy at its end (or the store, then Buy under it, when the two don't share a line).
             let top = fonts.line(fonts.name) + 2 + fonts.line(fonts.price)
-            let beside = max(76, top + 6 + buttonH)
-            let w = inner - 2 * pad - beside - 12
+            let beside = max(76, top + dp(6) + buttonH)
+            let w = inner - 2 * pad - beside - dp(12)
             if let p = card.products.products.first {
                 let shown = buttonTitle(p, asks: card.asks(p))
                 g.singleButton = singleButtonWidth(fonts, title: shown.title, done: shown.done, width: w)
@@ -138,7 +138,7 @@ nonisolated enum ProductCardsLayout {
                 g.singleBeside = true
                 g.photo = beside
             } else {
-                g.photo = max(76, top + 2 + fonts.line(fonts.meta) + 8 + buttonH)
+                g.photo = max(76, top + dp(2) + fonts.line(fonts.meta) + 8 + buttonH)
             }
             g.cards = [CGRect(x: side, y: y, width: inner, height: g.photo + 2 * pad)]
             y = g.cards[0].maxY
@@ -190,10 +190,10 @@ nonisolated enum ProductCardsLayout {
         // Follow-ups: chips in lines under the cards.
         if !card.products.followUps.isEmpty {
             y += 8
-            let chipH = max(32, ceil(fonts.chip.lineHeight) + 12)
+            let chipH = max(32, ceil(fonts.chip.lineHeight) + MacIdiom.pt(12))
             var x = side
             for text in card.products.followUps {
-                let w = min(inner, ceil((text as NSString).size(withAttributes: [.font: fonts.chip]).width) + 28)
+                let w = min(inner, ceil((text as NSString).size(withAttributes: [.font: fonts.chip]).width) + dp(28))
                 if x > side, x + w > side + inner { x = side; y += chipH + 6 }
                 g.followUps.append((text, CGRect(x: x, y: y, width: w, height: chipH)))
                 x += w + 6
@@ -207,7 +207,7 @@ nonisolated enum ProductCardsLayout {
     /// ending where the card's words end.
     static func singleButtonWidth(_ f: ProductFonts, title: String, done: Bool, width: CGFloat) -> CGFloat {
         let words = ceil((title as NSString).size(withAttributes: [.font: f.button]).width)
-        return min(width, done ? words + ceil(f.button.lineHeight) + 4 + 8 : max(88, words + 32))
+        return min(width, done ? words + ceil(f.button.lineHeight) + MacIdiom.pt(4) + 8 : max(88, words + 32))
     }
 
     // MARK: Parts
@@ -219,13 +219,13 @@ nonisolated enum ProductCardsLayout {
         switch g.mode {
         case .single:
             let photo = CGRect(x: pad, y: pad, width: g.photo, height: g.photo)
-            let x = photo.maxX + 12, w = size.width - x - pad
+            let x = photo.maxX + dp(12), w = size.width - x - pad
             let name = CGRect(x: x, y: pad, width: w, height: nameH)
-            let price = CGRect(x: x, y: name.maxY + 2, width: w, height: priceH)
+            let price = CGRect(x: x, y: name.maxY + dp(2), width: w, height: priceH)
             let buttonW = g.singleButton > 0 ? g.singleButton : min(w, 88)
             let button = CGRect(x: x + w - buttonW, y: size.height - pad - g.buttonHeight, width: buttonW, height: g.buttonHeight)
             let meta = g.singleBeside ? CGRect(x: x, y: button.midY - metaH / 2, width: w - buttonW - trailingGap, height: metaH)
-                : CGRect(x: x, y: price.maxY + 2, width: w, height: metaH)
+                : CGRect(x: x, y: price.maxY + dp(2), width: w, height: metaH)
             var parts = ProductCardParts(photo: photo, name: name, price: price, meta: meta, button: button)
             if let p { fit(&parts, p, f) }
             return parts
@@ -233,17 +233,17 @@ nonisolated enum ProductCardsLayout {
             let photo = CGRect(x: 0, y: 0, width: size.width, height: g.photo)
             let w = size.width - 2 * pad
             let name = CGRect(x: pad, y: photo.maxY + pad, width: w, height: nameH)
-            let price = CGRect(x: pad, y: name.maxY + 2, width: w, height: priceH)
-            let meta = CGRect(x: pad, y: price.maxY + 2, width: w, height: metaH)
+            let price = CGRect(x: pad, y: name.maxY + dp(2), width: w, height: priceH)
+            let meta = CGRect(x: pad, y: price.maxY + dp(2), width: w, height: metaH)
             var parts = ProductCardParts(photo: photo, name: name, price: price, meta: meta, button: nil)
             if let p { fit(&parts, p, f) }
             return parts
         case .list:
-            let photo = CGRect(x: 12, y: 8, width: g.photo, height: g.photo)
-            let x = photo.maxX + 10, w = size.width - x - 12
-            let top = (size.height - nameH - 2 - metaH) / 2
+            let photo = CGRect(x: dp(12), y: dp(8), width: g.photo, height: g.photo)
+            let x = photo.maxX + dp(10), w = size.width - x - 12
+            let top = (size.height - nameH - dp(2) - metaH) / 2
             var name = CGRect(x: x, y: top, width: w, height: nameH)
-            var line = CGRect(x: x, y: name.maxY + 2, width: w, height: metaH)
+            var line = CGRect(x: x, y: name.maxY + dp(2), width: w, height: metaH)
             var parts = ProductCardParts(photo: photo, name: name, price: line, meta: .zero)
             guard let p else { return parts }
             // The name line: the name, then the stock (or the bot's badge) at its end.
@@ -289,7 +289,7 @@ nonisolated enum ProductCardsLayout {
     }
 
     static func measure(_ text: NSAttributedString) -> CGFloat {
-        ceil(text.boundingRect(with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: 200), options: [.usesLineFragmentOrigin],
+        ceil(text.boundingRect(with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: dp(200)), options: [.usesLineFragmentOrigin],
                                context: nil).width)
     }
 
@@ -395,7 +395,7 @@ final class ProductCardsView: UIView, UIScrollViewDelegate {
     private var arrows: ChatCarouselArrows?
     private var carouselMetrics: ChatCarouselMetrics?
     private let listCard = UIView()
-    private let seeAll = UIButton(type: .system)
+    private let seeAll = UIButton(type: .system).hqPad()
     private let seeAllRule = UIView()
     private var cards: [ProductCardView] = []
     private var chips: [UIButton] = []
@@ -517,7 +517,7 @@ final class ProductCardsView: UIView, UIScrollViewDelegate {
             var c = UIButton.Configuration.plain()
             c.title = s.title
             c.baseForegroundColor = ChatPalette.tintText
-            c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: column, bottom: 0, trailing: 12)
+            c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: column, bottom: 0, trailing: dp(12))
             let font = g.fonts.metaStrong
             c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in var a = a; a.font = font; return a }
             seeAll.configuration = c
@@ -530,7 +530,7 @@ final class ProductCardsView: UIView, UIScrollViewDelegate {
             listCard.bringSubviewToFront(seeAll)
         }
         while chips.count < g.followUps.count {
-            let chip = UIButton(type: .system)
+            let chip = UIButton(type: .system).hqPad()
             chip.accessibilityIdentifier = "shopping.followUp"
             chip.addAction(UIAction { [weak self, weak chip] _ in
                 guard let text = chip?.configuration?.title else { return }
@@ -550,7 +550,7 @@ final class ProductCardsView: UIView, UIScrollViewDelegate {
             c.baseBackgroundColor = ChatPalette.fill2
             c.baseForegroundColor = ChatPalette.label
             c.cornerStyle = .capsule
-            c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12)
+            c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(12), bottom: 0, trailing: dp(12))
             c.title = item.text
             c.titleLineBreakMode = .byTruncatingTail
             let font = g.fonts.chip
@@ -614,7 +614,7 @@ final class ProductCardView: UIControl {
     private let accessory = UILabel()
     private let badge = UILabel()
     private let rule = UIView()
-    private let button = UIButton(type: .system)
+    private let button = UIButton(type: .system).hqPad()
     private var ask: ShoppingCards.Ask = .buy
     private var mode: ProductCardsGeometry.Mode = .pair
 
@@ -707,8 +707,8 @@ final class ProductCardView: UIControl {
             badge.text = pill.text
             badge.textColor = pill.quiet ? ChatPalette.label : ChatPalette.onTint
             badge.backgroundColor = pill.quiet ? ChatPalette.promptCard : ChatPalette.tint
-            let h = ceil(g.fonts.badge.lineHeight) + 6
-            let w = min(parts.photo.width - 12, ceil((pill.text as NSString).size(withAttributes: [.font: g.fonts.badge]).width) + 14)
+            let h = ceil(g.fonts.badge.lineHeight) + MacIdiom.pt(6)
+            let w = min(parts.photo.width - dp(12), ceil((pill.text as NSString).size(withAttributes: [.font: g.fonts.badge]).width) + dp(14))
             let inset: CGFloat = g.mode == .single ? 4 : 6
             badge.frame = CGRect(x: parts.photo.minX + inset, y: parts.photo.minY + inset, width: w, height: h)
             badge.layer.cornerRadius = h / 2
@@ -736,7 +736,7 @@ final class ProductCardView: UIControl {
             }
             c.cornerStyle = .capsule
             // Once asked, plain words ending where the card's words end (the layout made it as wide as they are).
-            c.contentInsets = shown.done ? .zero : NSDirectionalEdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14)
+            c.contentInsets = shown.done ? .zero : NSDirectionalEdgeInsets(top: 0, leading: dp(14), bottom: 0, trailing: dp(14))
             c.title = shown.title
             c.titleLineBreakMode = .byTruncatingTail
             let font = g.fonts.button

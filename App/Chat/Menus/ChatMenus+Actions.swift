@@ -632,7 +632,7 @@ final class ComposerEditBanner: UIView, ComposerFieldWatching {
             config.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote, scale: .medium))
             config.baseForegroundColor = ChatPalette.label2
         }
-        let cancel = UIButton(configuration: config)
+        let cancel = UIButton(configuration: config).hqPad()
         cancel.accessibilityLabel = cancelLabel
         cancel.accessibilityIdentifier = "\(identifier).cancel"
         cancel.addAction(UIAction { [weak self] _ in
@@ -655,13 +655,13 @@ final class ComposerEditBanner: UIView, ComposerFieldWatching {
                 out.font = .menusFont(.footnote, weight: .semibold)
                 return out
             }
-            let save = UIButton(configuration: saveConfig)
+            let save = UIButton(configuration: saveConfig).hqPad()
             save.accessibilityIdentifier = "\(identifier).save"
             save.addAction(UIAction { [weak self] _ in self?.onSave?() }, for: .primaryActionTriggered)
             save.setContentHuggingPriority(.required, for: .horizontal)
             save.setContentCompressionResistancePriority(.required, for: .horizontal)
-            save.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-            save.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            save.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
+            save.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
             saveButton = save
             buttons.append(save)
         }
@@ -671,7 +671,7 @@ final class ComposerEditBanner: UIView, ComposerFieldWatching {
         let row = UIStackView(arrangedSubviews: [icon, words] + buttons)
         row.axis = .horizontal
         row.alignment = .center
-        row.spacing = 6
+        row.spacing = dp(6)
         // What the row's other parts take: its 14 + 4 pt insets, the icon, each button (at least 44 wide) and the gaps.
         usedWidth = { [unowned icon] in
             18 + icon.intrinsicContentSize.width + buttons.reduce(0) { $0 + max(44, $1.intrinsicContentSize.width) } + 6 * CGFloat(buttons.count + 1)
@@ -683,14 +683,14 @@ final class ComposerEditBanner: UIView, ComposerFieldWatching {
             glass.bottomAnchor.constraint(equalTo: bottomAnchor),
             glass.leadingAnchor.constraint(equalTo: leadingAnchor),
             glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 14),
-            row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -4),
+            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(14)),
+            row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(4)),
             row.centerYAnchor.constraint(equalTo: glass.contentView.centerYAnchor),
             // The words keep 6 pt from the capsule's edges; the ✕ is a full 44 × 44 target.
-            words.topAnchor.constraint(greaterThanOrEqualTo: glass.contentView.topAnchor, constant: 6),
-            words.bottomAnchor.constraint(lessThanOrEqualTo: glass.contentView.bottomAnchor, constant: -6),
-            cancel.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            cancel.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            words.topAnchor.constraint(greaterThanOrEqualTo: glass.contentView.topAnchor, constant: dp(6)),
+            words.bottomAnchor.constraint(lessThanOrEqualTo: glass.contentView.bottomAnchor, constant: -dp(6)),
+            cancel.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
+            cancel.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
             cancel.topAnchor.constraint(greaterThanOrEqualTo: glass.contentView.topAnchor),
             cancel.bottomAnchor.constraint(lessThanOrEqualTo: glass.contentView.bottomAnchor),
         ])
@@ -720,8 +720,8 @@ final class ComposerEditBanner: UIView, ComposerFieldWatching {
         let isCapsule = bounds.height <= 48
         if isCapsule != capsule {
             capsule = isCapsule
-            glass.cornerConfiguration = isCapsule ? .capsule() : .corners(radius: .fixed(22))
-            veil.cornerConfiguration = isCapsule ? .capsule() : .corners(radius: .fixed(21))
+            glass.cornerConfiguration = isCapsule ? .capsule() : .corners(radius: .fixed(dp(22)))
+            veil.cornerConfiguration = isCapsule ? .capsule() : .corners(radius: .fixed(dp(21)))
         }
     }
 }

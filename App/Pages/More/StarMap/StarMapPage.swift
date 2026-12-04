@@ -58,11 +58,11 @@ struct StarMapPage: View {
 
     @ViewBuilder private var header: some View {
         if hasGraph || showsPicker {
-            VStack(spacing: 8) {
+            VStack(spacing: dp(8)) {
                 // The bot in its own grouped row at the top, as on the other per-bot More pages (UX study #49).
                 if showsPicker {
                     MoreBotPicker(bots: model.bots, selection: $model.profile, card: true)
-                        .padding(.bottom, 4)
+                        .padding(.bottom, dp(4))
                 }
                 if hasGraph {
                     HQSegmentedPicker("View", options: StarMapModel.Mode.allCases.map { ($0.title, $0) }, selection: $model.mode)   // [desktoplook3]
@@ -75,7 +75,7 @@ struct StarMapPage: View {
                         .accessibilityIdentifier("starmap.subtitle")
                     if model.refreshFailed {
                         // Audit 863 (08d-6): as Usage and Recent Logs say it.
-                        HStack(spacing: 12) {
+                        HStack(spacing: dp(12)) {
                             Text("Couldn’t refresh. Showing the last map.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Button("Try Again") { model.retry() }.hqBorderedButtonStyle()
@@ -91,7 +91,7 @@ struct StarMapPage: View {
             // [mac] Stress test 2026-10-28 #53, #55: the page inset, sides and under the bar, as the other per-bot pages.
             .padding(.horizontal, DeviceWord.isMac ? MacInset.side : 16)
             .padding(.top, MacInset.top(otherwise: 8))
-            .padding(.bottom, 8)
+            .padding(.bottom, dp(8))
         }
     }
 
@@ -183,8 +183,8 @@ private struct StarMapRow: View {
     var node: StarMapNode
 
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: dp(12)) {
+            VStack(alignment: .leading, spacing: dp(3)) {
                 Text(node.label).font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
                 Text(StarMapRules.usedLine(node.useCount)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
             }
@@ -193,7 +193,7 @@ private struct StarMapRow: View {
                 Image(systemName: "pin.fill").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).accessibilityLabel("Pinned")
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
@@ -205,7 +205,7 @@ private struct StarMapMemoryRow: View {
     @State private var open = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: dp(6)) {
             if !card.title.isEmpty {
                 Text(card.title).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel).lineLimit(open ? nil : 2)
             }
@@ -219,7 +219,7 @@ private struct StarMapMemoryRow: View {
                     .accessibilityIdentifier("starmap.memory.more.\(card.id)")
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, dp(6))
     }
 }
 
@@ -245,8 +245,8 @@ struct StarMapNodeSheet: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
+            VStack(alignment: .leading, spacing: dp(16)) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                     Text(node.label)
                         .font(Font.hq(.title3).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
@@ -261,7 +261,7 @@ struct StarMapNodeSheet: View {
                             Text("Done")
                                 .font(Font.hq(.body).weight(.semibold))
                                 .foregroundStyle(Color.accentColor)
-                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .padding(.horizontal, dp(8)).padding(.vertical, dp(4))
                                 .contentShape(Rectangle())
                                 .hqPointerFill(HQShape.radius(8, .control))
                         }
@@ -285,13 +285,13 @@ struct StarMapNodeSheet: View {
                     // [Mac AAA 2026-11-16] one whole screen pixel (`HQShape.hairline`), not the system Divider's 0.77 px
                     if !(glass && GlassSheetKit.designed) { SettingsHairline() }   // iPhone: its Divider
                 } else {
-                    VStack(alignment: .leading, spacing: 8) {
-                        PagesFlowLayout(spacing: 6, lineSpacing: 6) {
+                    VStack(alignment: .leading, spacing: dp(8)) {
+                        PagesFlowLayout(spacing: dp(6), lineSpacing: 6) {
                             ForEach(tags, id: \.self) { tag in
                                 Text(tag)
                                     .font(Font.hq(.footnote).weight(.medium))
                                     .foregroundStyle(Color.hqLabel)
-                                    .padding(.horizontal, 10).padding(.vertical, 4)
+                                    .padding(.horizontal, dp(10)).padding(.vertical, dp(4))
                                     .background(Capsule().fill(glass ? Color(uiColor: HQPalette.sheetCard) : Color.hqFill3))
                             }
                         }
@@ -303,14 +303,14 @@ struct StarMapNodeSheet: View {
                                 .accessibilityIdentifier("starmap.node.line")
                         }
                     }
-                    .padding(.top, -6)
+                    .padding(.top, -dp(6))
                 }
                 words.hqGlassCard()
             }
-            .padding(.leading, 20)
+            .padding(.leading, dp(20))
             .padding(.trailing, 20 + ScrollBarLane.listTrailing)
-            .padding(.top, 28)
-            .padding(.bottom, 24)
+            .padding(.top, dp(28))
+            .padding(.bottom, dp(24))
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .presentationDetents([.medium, .large])
@@ -334,19 +334,19 @@ struct StarMapNodeSheet: View {
     }
 
     private func fact(_ name: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
             Text(name).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
             Spacer(minLength: 8)
             Text(value).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel).multilineTextAlignment(.trailing)
         }
-        .padding(.vertical, 7)
+        .padding(.vertical, dp(7))
         .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder private var words: some View {
         switch text {
         case .loading:
-            HStack(spacing: 10) {
+            HStack(spacing: dp(10)) {
                 ProgressView()
                 Text("Loading…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
             }
@@ -359,7 +359,7 @@ struct StarMapNodeSheet: View {
                                identifier: "starmap.node.text")
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .failed:
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: dp(10)) {
                 Text("Couldn’t load this.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                     .accessibilityIdentifier("starmap.node.failed")
                 Button("Try Again") { text = .loading; attempt += 1 }

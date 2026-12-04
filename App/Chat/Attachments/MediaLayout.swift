@@ -56,14 +56,14 @@ nonisolated struct FileRowLayout: @unchecked Sendable {
 }
 
 nonisolated enum MediaLayout {
-    static let gap: CGFloat = 2
-    static let singleMax: CGFloat = 260
-    static let singleMaxHeight: CGFloat = 320
-    static let singleMinWidth: CGFloat = 150
-    static let singleMinHeight: CGFloat = 100
-    static let unknownHeight: CGFloat = 195
-    static let replyMax: CGFloat = 280
-    static let replyRadius: CGFloat = 12
+    static let gap: CGFloat = MacIdiom.half(2)
+    static let singleMax: CGFloat = MacIdiom.pt(260)
+    static let singleMaxHeight: CGFloat = MacIdiom.pt(320)
+    static let singleMinWidth: CGFloat = MacIdiom.pt(150)
+    static let singleMinHeight: CGFloat = MacIdiom.pt(100)
+    static let unknownHeight: CGFloat = MacIdiom.pt(195)
+    static let replyMax: CGFloat = MacIdiom.pt(280)
+    static let replyRadius: CGFloat = MacIdiom.pt(12)
 
     /// One photo's frame (spec §7.3): ≤ 260 wide, ≤ 320 tall (then ≥ 150 wide), ≥ 100 tall; unknown → 260 × 195.
     static func single(width pw: Int?, height ph: Int?, maxWidth maxW: CGFloat) -> CGSize {
@@ -84,9 +84,9 @@ nonisolated enum MediaLayout {
     /// How many photos a grid shows; with more, the last tile carries "+N" and the viewer pages them all.
     static let gridVisible = 4
     /// A grid is never wider than this (an iPad's or the Mac's column is far wider than a photo block should be).
-    static let gridMaxWidth: CGFloat = 520
+    static let gridMaxWidth: CGFloat = MacIdiom.pt(520)
     /// Between a grid's tiles (each is its own rounded card).
-    static let gridGap: CGFloat = 8
+    static let gridGap: CGFloat = MacIdiom.pt(8)
 
     /// Several photos as a grid across the chat's width (owner 2026-11-16: the swipe-through pile showed them "tiny" and
     /// was "hard to get through"; then, of a first grid that followed the photos' shapes, "more like this … like Claude
@@ -153,12 +153,12 @@ nonisolated enum MediaLayout {
 
     // MARK: File rows
 
-    static let rowPadV: CGFloat = 12
-    static let rowLead: CGFloat = 12
-    static let rowTrail: CGFloat = 12
-    static let circle: CGFloat = 40
-    static let circleGap: CGFloat = 10
-    static let rowGap: CGFloat = 4
+    static let rowPadV: CGFloat = MacIdiom.pt(12)
+    static let rowLead: CGFloat = MacIdiom.pt(12)
+    static let rowTrail: CGFloat = MacIdiom.pt(12)
+    static let circle: CGFloat = MacIdiom.pt(40)
+    static let circleGap: CGFloat = MacIdiom.pt(10)
+    static let rowGap: CGFloat = MacIdiom.half(4)
 
     static func nameFont(_ style: ChatStyle) -> UIFont {
         HQFont.face(ofSize: min(22, max(15, HQFont.preferred(.subheadline,
@@ -189,7 +189,7 @@ nonisolated enum MediaLayout {
         let lines = measured.height > line * 1.5 ? 2 : 1
         let nameH = line * CGFloat(lines)
         let detailH = ceil(detailFont.lineHeight)
-        let textH = nameH + 2 + detailH
+        let textH = nameH + dp(2) + detailH
         let contentH = max(circle, textH)
         let rowH = rowPadV + contentH + rowPadV
         let circleY = rowPadV + (contentH - circle) / 2
@@ -197,7 +197,7 @@ nonisolated enum MediaLayout {
         return FileRowLayout(item: item, frame: CGRect(x: origin.x, y: origin.y, width: width, height: ceil(rowH)),
                              circle: CGRect(x: rowLead, y: circleY, width: circle, height: circle),
                              name: CGRect(x: textX, y: textY, width: textW, height: nameH), nameLines: lines,
-                             detail: CGRect(x: textX, y: textY + nameH + 2, width: max(0, textW - reserve), height: detailH),
+                             detail: CGRect(x: textX, y: textY + nameH + dp(2), width: max(0, textW - reserve), height: detailH),
                              mine: mine)
     }
 

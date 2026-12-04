@@ -29,7 +29,7 @@ nonisolated struct TravelCardType {
     /// Measured with TextKit (`NSLayoutManager` + `NSTextContainer`) so line wrapping matches `UILabel` on both iOS and Mac.
     static func lineCount(_ text: String, _ font: UIFont, width: CGFloat, maxLines: Int) -> Int {
         guard !text.isEmpty, maxLines > 0 else { return 0 }
-        let measureW = max(40, width - 2)
+        let measureW = max(40, width - dp(2))
         let attributed = PromptLayout.text(text, font, ChatPalette.label)
         let (layout, _) = PromptLayout.clamped(attributed, width: measureW, maxLines: maxLines)
         return max(1, min(maxLines, PromptLayout.lineCount(layout)))
@@ -38,7 +38,7 @@ nonisolated struct TravelCardType {
     /// The height of `text` in `font` at `width`: whole lines, at most `maxLines` of them.
     static func height(_ text: String, _ font: UIFont, width: CGFloat, maxLines: Int) -> CGFloat {
         guard !text.isEmpty, maxLines > 0 else { return 0 }
-        let measureW = max(40, width - 2)
+        let measureW = max(40, width - dp(2))
         let attributed = PromptLayout.text(text, font, ChatPalette.label)
         let (layout, _) = PromptLayout.clamped(attributed, width: measureW, maxLines: maxLines)
         let count = max(1, min(maxLines, PromptLayout.lineCount(layout)))
@@ -50,13 +50,13 @@ nonisolated struct TravelCardType {
         guard !texts.isEmpty else { return ([], 0) }
         let chipH = type.chipHeight
         let font = type.chip
-        let gap: CGFloat = 6
+        let gap: CGFloat = dp(6)
         let maxW = max(80, width)
         var x: CGFloat = 0
         var y: CGFloat = 0
         var placed: [(String, CGRect)] = []
         for text in texts {
-            let w = min(maxW, ceil((text as NSString).size(withAttributes: [.font: font]).width) + 28)
+            let w = min(maxW, ceil((text as NSString).size(withAttributes: [.font: font]).width) + dp(28))
             if x > 0, x + w > maxW {
                 x = 0
                 y += chipH + gap
@@ -73,11 +73,11 @@ nonisolated struct TravelCardType {
         let container = UIView(frame: CGRect(x: 0, y: 0, width: width, height: laid.height))
         let font = type.chip
         for (text, frame) in laid.frames {
-            let btn = UIButton(type: .system)
+            let btn = UIButton(type: .system).hqPad()
             var cfg = UIButton.Configuration.tinted()
             cfg.title = text
             cfg.cornerStyle = .capsule
-            cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(12), bottom: dp(6), trailing: dp(12))
             cfg.titleLineBreakMode = .byTruncatingTail
             cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
                 var out = a; out.font = font; return out
@@ -144,8 +144,8 @@ nonisolated struct FlightsCardGeometry: @unchecked Sendable {
 }
 
 nonisolated enum FlightsCardLayout {
-    static let side: CGFloat = 16
-    static let cardGap: CGFloat = 8
+    static let side: CGFloat = MacIdiom.pt(16)
+    static let cardGap: CGFloat = MacIdiom.pt(8)
     /// Flights shown before "N more".
     static let shown = 4
 
@@ -177,7 +177,7 @@ nonisolated enum FlightsCardLayout {
         if !f.step.isEmpty { p.step = TravelCardType.line(type.smallStrong) }
         if !f.note.isEmpty { p.note = TravelCardType.height(f.note, type.body, width: width, maxLines: type.noteLines) }
         if !f.relaxedFilters.isEmpty {
-            p.relaxed = TravelCardType.height(relaxedWords(f), type.smallStrong, width: width - 20, maxLines: type.noteLines) + 12
+            p.relaxed = TravelCardType.height(relaxedWords(f), type.smallStrong, width: width - dp(20), maxLines: type.noteLines) + 12
         }
         p.rows = card.expanded ? f.flights.count : min(shown, f.flights.count)
         p.row = rowHeight(type)
@@ -190,7 +190,7 @@ nonisolated enum FlightsCardLayout {
         let cardW = PromptLayout.cardWidth(for: width)
         let f = card.flights
         let inner = ceil(pieces(card, width: cardW, category: category).height)
-        let geo = FlightsCardGeometry(width: cardW, height: inner, gapAbove: gap + 6, category: category)
+        let geo = FlightsCardGeometry(width: cardW, height: inner, gapAbove: gap + dp(6), category: category)
         let layout = PromptRowLayout(
             cardFrame: nil,
             texts: [],
@@ -198,7 +198,7 @@ nonisolated enum FlightsCardLayout {
             travel: .flights(geo),
             accessibility: "\(f.flights.count) flights"
         )
-        return RowLayout(height: ceil(gap + 6 + inner + 8), content: .prompt(layout))
+        return RowLayout(height: ceil(gap + dp(6) + inner + 8), content: .prompt(layout))
     }
 }
 
@@ -264,7 +264,7 @@ final class FlightsCardView: UIView {
         if !f.relaxedFilters.isEmpty {
             let banner = UIView()
             banner.backgroundColor = ChatPalette.fill4
-            banner.layer.cornerRadius = 10
+            banner.layer.cornerRadius = dp(10)
             banner.layer.cornerCurve = .continuous
             let lbl = UILabel()
             lbl.translatesAutoresizingMaskIntoConstraints = false
@@ -275,8 +275,8 @@ final class FlightsCardView: UIView {
             lbl.accessibilityIdentifier = "travel.flights.relaxed"
             banner.addSubview(lbl)
             NSLayoutConstraint.activate([
-                lbl.leadingAnchor.constraint(equalTo: banner.leadingAnchor, constant: 10),
-                lbl.trailingAnchor.constraint(equalTo: banner.trailingAnchor, constant: -10),
+                lbl.leadingAnchor.constraint(equalTo: banner.leadingAnchor, constant: dp(10)),
+                lbl.trailingAnchor.constraint(equalTo: banner.trailingAnchor, constant: -dp(10)),
                 lbl.centerYAnchor.constraint(equalTo: banner.centerYAnchor),
             ])
             stack.addArrangedSubview(TravelCardType.pinned(banner, p.relaxed))
@@ -289,7 +289,7 @@ final class FlightsCardView: UIView {
         }
 
         if f.flights.count > FlightsCardLayout.shown {
-            let more = UIButton(type: .system)
+            let more = UIButton(type: .system).hqPad()
             let hidden = f.flights.count - FlightsCardLayout.shown
             var cfg = UIButton.Configuration.plain()
             cfg.title = card.expanded ? "Show Less" : "\(hidden) more ›"
@@ -375,7 +375,7 @@ final class FlightsCardView: UIView {
             let priceLine = UIStackView(arrangedSubviews: [priceLabel, statusLabel])
             priceLine.axis = .horizontal
             priceLine.alignment = .firstBaseline
-            priceLine.spacing = 10
+            priceLine.spacing = dp(10)
             statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             rowStack = UIStackView(arrangedSubviews: [
                 label(times, type.title, ChatPalette.label), label(flight.routeLabel, type.title, ChatPalette.label),
@@ -383,7 +383,7 @@ final class FlightsCardView: UIView {
             ])
             rowStack.axis = .vertical
             rowStack.alignment = .leading
-            rowStack.spacing = 3
+            rowStack.spacing = dp(3)
         } else {
             let bagSummary = [flight.carryOn, flight.refundRule].filter { !$0.isEmpty }.joined(separator: " · ")
             let leftStack = UIStackView(arrangedSubviews: [
@@ -392,27 +392,27 @@ final class FlightsCardView: UIView {
                 label(bagSummary.isEmpty ? "\(DeviceWord.Tap) for bags, changes & refund rules" : bagSummary, type.small, ChatPalette.label2),
             ])
             leftStack.axis = .vertical
-            leftStack.spacing = 2
+            leftStack.spacing = dp(2)
             priceLabel.textAlignment = .right
             statusLabel.textAlignment = .right
             statusLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
             let rightStack = UIStackView(arrangedSubviews: [priceLabel, statusLabel])
             rightStack.axis = .vertical
-            rightStack.spacing = 3
+            rightStack.spacing = dp(3)
             rightStack.alignment = .trailing
             rightStack.setContentCompressionResistancePriority(.required, for: .horizontal)
             rightStack.setContentHuggingPriority(.required, for: .horizontal)
             rowStack = UIStackView(arrangedSubviews: [leftStack, rightStack])
             rowStack.axis = .horizontal
             rowStack.alignment = .center
-            rowStack.spacing = 10
+            rowStack.spacing = dp(10)
         }
         rowStack.translatesAutoresizingMaskIntoConstraints = false
         rowStack.isUserInteractionEnabled = false
         control.addSubview(rowStack)
         NSLayoutConstraint.activate([
-            rowStack.leadingAnchor.constraint(equalTo: control.leadingAnchor, constant: 12),
-            rowStack.trailingAnchor.constraint(equalTo: control.trailingAnchor, constant: -12),
+            rowStack.leadingAnchor.constraint(equalTo: control.leadingAnchor, constant: dp(12)),
+            rowStack.trailingAnchor.constraint(equalTo: control.trailingAnchor, constant: -dp(12)),
             rowStack.centerYAnchor.constraint(equalTo: control.centerYAnchor),
         ])
         return control
@@ -430,9 +430,9 @@ nonisolated struct HotelsCardGeometry: @unchecked Sendable {
 }
 
 nonisolated enum HotelsCardLayout {
-    static let side: CGFloat = 16
-    static let photoHeight: CGFloat = 118
-    static let tileSpacing: CGFloat = 10
+    static let side: CGFloat = MacIdiom.pt(16)
+    static let photoHeight: CGFloat = MacIdiom.pt(118)
+    static let tileSpacing: CGFloat = MacIdiom.pt(10)
 
     /// The height of each piece of the card, top to bottom (0: not there). The view pins each piece to the same number.
     struct Pieces {
@@ -473,7 +473,7 @@ nonisolated enum HotelsCardLayout {
     /// Actual lines needed for hotel names in this strip (1 when all names fit on 1 line, up to `nameLines(type)`).
     static func measuredNameLines(_ hotels: [TravelCards.Hotel], itemWidth: CGFloat, type: TravelCardType) -> Int {
         let limit = nameLines(type)
-        let textW = max(40, itemWidth - 20)
+        let textW = max(40, itemWidth - dp(20))
         return hotels.map { TravelCardType.lineCount($0.name, type.title, width: textW, maxLines: limit) }.max() ?? 1
     }
 
@@ -534,7 +534,7 @@ nonisolated enum HotelsCardLayout {
         let cardW = PromptLayout.cardWidth(for: width)
         let hModel = card.hotels
         let inner = ceil(pieces(card, width: cardW, rowWidth: width, category: category).height)
-        let geo = HotelsCardGeometry(width: cardW, rowWidth: width, height: inner, gapAbove: gap + 6, category: category)
+        let geo = HotelsCardGeometry(width: cardW, rowWidth: width, height: inner, gapAbove: gap + dp(6), category: category)
         let layout = PromptRowLayout(
             cardFrame: nil,
             texts: [],
@@ -542,7 +542,7 @@ nonisolated enum HotelsCardLayout {
             travel: .hotels(geo),
             accessibility: "\(hModel.hotels.count) hotels"
         )
-        return RowLayout(height: ceil(gap + 6 + inner + 8), content: .prompt(layout))
+        return RowLayout(height: ceil(gap + dp(6) + inner + 8), content: .prompt(layout))
     }
 }
 
@@ -623,7 +623,7 @@ final class HotelsCardView: UIView, UIScrollViewDelegate {
             view.frame = CGRect(x: x, y: y, width: width, height: height)
             addSubview(view)
             managedSubviews.append(view)
-            y += height + 8
+            y += height + dp(8)
         }
 
         if p.step > 0 {
@@ -751,7 +751,7 @@ final class HotelsCardView: UIView, UIScrollViewDelegate {
 
         let infoStack = UIStackView(arrangedSubviews: [nameLabel, subLabel, priceLabel])
         infoStack.axis = .vertical
-        infoStack.spacing = 3
+        infoStack.spacing = dp(3)
         infoStack.translatesAutoresizingMaskIntoConstraints = false
         infoStack.isUserInteractionEnabled = false
         tile.addSubview(infoStack)
@@ -762,10 +762,10 @@ final class HotelsCardView: UIView, UIScrollViewDelegate {
             photo.trailingAnchor.constraint(equalTo: tile.trailingAnchor),
             photo.heightAnchor.constraint(equalToConstant: HotelsCardLayout.photoHeight),
 
-            infoStack.topAnchor.constraint(equalTo: photo.bottomAnchor, constant: 8),
-            infoStack.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 10),
-            infoStack.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -10),
-            infoStack.bottomAnchor.constraint(lessThanOrEqualTo: tile.bottomAnchor, constant: -8),
+            infoStack.topAnchor.constraint(equalTo: photo.bottomAnchor, constant: dp(8)),
+            infoStack.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: dp(10)),
+            infoStack.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -dp(10)),
+            infoStack.bottomAnchor.constraint(lessThanOrEqualTo: tile.bottomAnchor, constant: -dp(8)),
         ])
         return tile
     }

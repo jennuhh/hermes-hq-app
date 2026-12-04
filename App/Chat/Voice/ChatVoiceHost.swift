@@ -764,14 +764,14 @@ import UIKit
         let side = screen.composer.currentSideInset - screen.composer.boxOutset   // [desktoplook2] the one box's edges
         let width = max(120, bounds.width - safe.left - safe.right - 2 * side)
         // At most about a third of the chat, and never under the top bar (at AX5 it covered the whole chat).
-        let top = safe.top + 8
+        let top = safe.top + dp(8)
         let limit = max(120, (base - safe.top) * 0.35)
         let height = bubble.height(for: width, limit: limit)
-        return CGRect(x: safe.left + side, y: max(top, base - height - 8), width: width, height: height)
+        return CGRect(x: safe.left + side, y: max(top, base - height - dp(8)), width: width, height: height)
     }
 
     /// [mac] Stress test 2026-10-28 round 8: the room the tip adds above itself on the Mac (7 + the transcript's own 7 = the bubbles' 14).
-    private static let macTipGap: CGFloat = 7
+    private static let macTipGap: CGFloat = MacIdiom.pt(7)
 
     /// The screen asks where the transcript ends: above the tip while it shows.
     private func talkTipTop(base: CGFloat) -> CGFloat {

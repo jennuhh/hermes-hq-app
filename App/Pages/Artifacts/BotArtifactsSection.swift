@@ -118,7 +118,7 @@ struct BotArtifactsSection: View {
 
     /// Three across a phone's sheet (two at the accessibility sizes), more where the sheet is wider.
     private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 140 : 92, maximum: 160), spacing: 10, alignment: .top)]
+        [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? dp(140) : dp(92), maximum: 160), spacing: dp(10), alignment: .top)]
     }
 
     var body: some View {
@@ -127,7 +127,7 @@ struct BotArtifactsSection: View {
                 Section {
                     Button(action: seeAll) {
                         HStack {
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: dp(2)) {
                                 Text("Artifacts").foregroundStyle(Color.hqLabel)
                                 Text("Pages, pictures, files and links from \(botName)’s chats")
                                     .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
@@ -135,7 +135,7 @@ struct BotArtifactsSection: View {
                             Spacer(minLength: 8)
                             SettingsChevron()
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, dp(4))
                     }
                     .accessibilityIdentifier("bot-info.artifacts.find")
                 }
@@ -170,7 +170,7 @@ struct BotArtifactsSection: View {
                         }
                         .accessibilityIdentifier("bot-info.artifacts.all")
                     } else {
-                        ProgressView().frame(maxWidth: .infinity).padding(.vertical, 8)
+                        ProgressView().frame(maxWidth: .infinity).padding(.vertical, dp(8))
                     }
                 }
             }
@@ -180,7 +180,7 @@ struct BotArtifactsSection: View {
 
     /// `names`: a tile's own name by record id (On Tiles); otherwise the file's.
     private func grid(_ records: [ArtifactRecord], names: [String: String] = [:], identifier: String) -> some View {
-        LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: dp(12)) {
             ForEach(records, id: \.id) { record in
                 let name = names[record.id] ?? record.label
                 Button { open(record) } label: { tile(record, name: name) }
@@ -189,8 +189,8 @@ struct BotArtifactsSection: View {
                     .accessibilityIdentifier(identifier)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(12))
         .listRowInsets(EdgeInsets())
     }
 
@@ -203,7 +203,7 @@ struct BotArtifactsSection: View {
         let page = BotArtifactsModel.isPage(record)
         let fill = picture.flatMap { page ? PinPictures.edgeColor($0) : nil }.map { Color(uiColor: $0) } ?? Color.hqFill3
         let shape = RoundedRectangle(cornerRadius: HQShape.radius(10, .card), style: .continuous)
-        return VStack(alignment: .leading, spacing: 5) {
+        return VStack(alignment: .leading, spacing: dp(5)) {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
@@ -226,7 +226,7 @@ struct BotArtifactsSection: View {
                 .overlay(alignment: .bottomLeading) {
                     if page {
                         Image(systemName: "safari").hqSymbolFont(DeviceWord.isMac ? MacGlyph.closeSize : 10, weight: .semibold, cap: DeviceWord.isMac ? 20 : 14).foregroundStyle(.white)
-                            .padding(4).background(Circle().fill(Color.black.opacity(0.45))).padding(5)
+                            .padding(dp(4)).background(Circle().fill(Color.black.opacity(0.45))).padding(dp(5))
                     }
                 }
             // The name stops growing at the largest standard size (VoiceOver reads it whole).
@@ -240,11 +240,11 @@ struct BotArtifactsSection: View {
     }
 
     private func row(_ record: ArtifactRecord) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: dp(12)) {
             Image(systemName: ArtifactRowView.glyph(record))
                 .hqSymbolFont(15, cap: 22)
                 .foregroundStyle(Color.hqTint)
-                .frame(width: 32, height: 32)
+                .frame(width: dp(32), height: dp(32))
                 .background(RoundedRectangle(cornerRadius: HQShape.radius(8, .card), style: .continuous).fill(Color.hqFill3))
             VStack(alignment: .leading, spacing: 1) {
                 Text(record.label).foregroundStyle(Color.hqLabel).lineLimit(1).truncationMode(.middle)

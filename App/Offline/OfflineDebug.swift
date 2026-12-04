@@ -90,7 +90,7 @@ enum OfflineDebug {
 
     private static func publishNotices(in window: UIWindow?) {
         let view = noticeView ?? {
-            let view = UIView(frame: CGRect(x: 2, y: 0, width: 1, height: 1))
+            let view = UIView(frame: CGRect(x: dp(2), y: 0, width: 1, height: 1))
             view.isUserInteractionEnabled = false
             view.isAccessibilityElement = true
             view.accessibilityIdentifier = "debug.notice"

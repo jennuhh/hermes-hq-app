@@ -234,14 +234,14 @@ import UIKit
         config.image = UIImage(systemName: "chevron.backward")
         config.preferredSymbolConfigurationForImage = MacGlyph.bar(weight: .regular)
         config.imagePadding = 4
-        config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 8)
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(6), bottom: dp(4), trailing: dp(8))
         config.titleLineBreakMode = .byTruncatingTail
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var copy = attributes
             copy.font = HQFont.preferred(.body)
             return copy
         }
-        let button = UIButton(configuration: config)
+        let button = UIButton(configuration: config).hqPad()
         button.tintAdjustmentMode = .normal   // [mac] round 6: the dimmed mode it inherits drew "Settings" at a quarter opacity
         PointerEffects.outline(button) { [weak button] in
             guard let button else { return nil }
@@ -368,12 +368,13 @@ final class CountBackButton: UIButton {
     init(pop: UIAction) {
         self.pop = pop
         super.init(frame: .zero)
+        hqPad()   // [mac-idiom] the app draws this button itself
         var config = UIButton.Configuration.plain()
         config.image = UIImage(systemName: "chevron.backward")
         config.preferredSymbolConfigurationForImage = DeviceWord.isMac ? MacGlyph.bar(weight: .semibold)
             : UIImage.SymbolConfiguration(textStyle: .body, scale: .large).applying(UIImage.SymbolConfiguration(weight: .semibold))
         config.imagePadding = 6
-        config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 9, bottom: 10, trailing: 9)   // the bar's 44 pt to tap
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(10), leading: dp(9), bottom: dp(10), trailing: dp(9))   // the bar's 44 pt to tap
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var copy = attributes
             copy.font = HQFont.preferred(.body)

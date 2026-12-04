@@ -210,7 +210,7 @@ final class PagesHUD: UIView {
         addSubview(glass)
         glass.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .horizontal
-        stack.spacing = 8
+        stack.spacing = dp(8)
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(stack)
@@ -246,10 +246,10 @@ final class PagesHUD: UIView {
         NSLayoutConstraint.activate([
             glass.topAnchor.constraint(equalTo: topAnchor), glass.bottomAnchor.constraint(equalTo: bottomAnchor),
             glass.leadingAnchor.constraint(equalTo: leadingAnchor), glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: 10),
-            stack.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -10),
-            stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -18),
+            stack.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: dp(10)),
+            stack.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -dp(10)),
+            stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(18)),
+            stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(18)),
         ])
         isAccessibilityElement = true
         accessibilityLabel = detail.map { "\(text). \($0)" } ?? text
@@ -279,13 +279,13 @@ final class PagesHUD: UIView {
             let bar = tabs.tabBar
             return !tabs.isTabBarHidden && !bar.isHidden && bar.isDescendant(of: host) ? bar : nil
         }
-        let bottom = tabBar.map { hud.bottomAnchor.constraint(equalTo: $0.topAnchor, constant: -12) }
+        let bottom = tabBar.map { hud.bottomAnchor.constraint(equalTo: $0.topAnchor, constant: -dp(12)) }
             ?? hud.bottomAnchor.constraint(equalTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -16 - lift)
         NSLayoutConstraint.activate([
             hud.centerXAnchor.constraint(equalTo: host.centerXAnchor), bottom,
-            hud.leadingAnchor.constraint(greaterThanOrEqualTo: host.leadingAnchor, constant: 24),
+            hud.leadingAnchor.constraint(greaterThanOrEqualTo: host.leadingAnchor, constant: dp(24)),
         ])
-        if detail != nil { hud.glass.cornerConfiguration = .uniformCorners(radius: .fixed(22)) }   // two lines: a rounded card
+        if detail != nil { hud.glass.cornerConfiguration = .uniformCorners(radius: .fixed(dp(22))) }   // two lines: a rounded card
         current = hud
         UIView.animate(withDuration: HQMotion.fade) { hud.alpha = 1 }   // motion-ok: opacity only
         HQAnnounce.say(detail.map { "\(text). \($0)" } ?? text)
@@ -320,9 +320,9 @@ final class PageNoticeHost {
         toast.accessibilityIdentifier = "pages.notice"
         view.addSubview(toast)
         NSLayoutConstraint.activate([
-            toast.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            toast.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: dp(8)),
             toast.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            toast.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 24),
+            toast.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: dp(24)),
         ])
     }
 
@@ -430,7 +430,7 @@ struct PageSlowNote: View {
     var identifier = "more.page.slow"
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: dp(10)) {
             Text(RosterStateCopy.slowPage)
                 .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -443,7 +443,7 @@ struct PageSlowNote: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .hqPictureBacking()   // [backdrop-cards]
         .padding(.horizontal, Backdrop.app.cards && Backdrop.app.shows ? BackdropCards.side : ListGutter.side)   // [backdrop-cards] as wide as a card
-        .padding(.vertical, 12)
+        .padding(.vertical, dp(12))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(identifier)
     }
@@ -464,20 +464,20 @@ struct PageSkeletonRow: View {
         }
     }
     var body: some View {
-        HStack(spacing: 14) {
-            if tile { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.hqFill3).frame(width: 36, height: 36) }
+        HStack(spacing: dp(14)) {
+            if tile { RoundedRectangle(cornerRadius: dp(10), style: .continuous).fill(Color.hqFill3).frame(width: dp(36), height: dp(36)) }
             GeometryReader { geo in
-                VStack(alignment: .leading, spacing: 6) {
-                    RoundedRectangle(cornerRadius: 6).fill(Color.hqFill3).frame(width: geo.size.width * 0.55, height: 15)
-                    RoundedRectangle(cornerRadius: 6).fill(Color.hqFill3).frame(width: geo.size.width * 0.8, height: 12)
+                VStack(alignment: .leading, spacing: dp(6)) {
+                    RoundedRectangle(cornerRadius: dp(6)).fill(Color.hqFill3).frame(width: geo.size.width * 0.55, height: dp(15))
+                    RoundedRectangle(cornerRadius: dp(6)).fill(Color.hqFill3).frame(width: geo.size.width * 0.8, height: dp(12))
                 }
                 .frame(maxHeight: .infinity)
             }
         }
         // [ui-sizing 2026-11-09] 52 pt, as the Tasks and Jobs rows it stands in for (and Artifacts' with its tile): at
         // 68 the page jumped as the rows came in.
-        .frame(height: tile ? 36 : 33)
-        .padding(.vertical, 10)
+        .frame(height: tile ? dp(36) : dp(33))
+        .padding(.vertical, dp(10))
         .padding(.horizontal, ListGutter.side)
         .opacity(dim ? 0.45 : 1)
         .onAppear { pulse() }
@@ -495,7 +495,7 @@ struct RowMoreButton<Items: View>: View {
         Menu(content: items) {
             Image(systemName: "ellipsis")
                 .hqSymbolFont(20, weight: .semibold, cap: 28)
-                .frame(width: 44, height: 44)
+                .frame(width: dp(44), height: dp(44))
                 .contentShape(Circle())
         }
         .foregroundStyle(Color.hqLabel2)
@@ -512,10 +512,10 @@ struct HeaderMoreButton<Items: View>: View {
     var identifier: String
     /// The glyph at the default text size; it grows with the text up to `cap`, so it never crowds the name.
     var glyph: CGFloat = 15
-    var cap: CGFloat = 22
+    var cap: CGFloat = dp(22)
     /// The touch's width: 44 pt; the Mac's project header takes a pointer's smaller frame.
-    var width: CGFloat = 44
-    var height: CGFloat = 44
+    var width: CGFloat = dp(44)
+    var height: CGFloat = dp(44)
     var above: CGFloat = 0
     @ViewBuilder var items: () -> Items
 

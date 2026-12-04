@@ -79,7 +79,7 @@ struct ProjectPillRun: View {
     @State private var noTapUntil = Date.distantPast
 
     /// The rail's own room between pills (`BotPillRail`).
-    private static let gap: CGFloat = 8
+    private static let gap: CGFloat = MacIdiom.pt(8)
     private static let spring = Animation.spring(response: 0.3, dampingFraction: 0.82)
 
     private var shown: [SessionProjectPill] {
@@ -184,8 +184,8 @@ struct ProjectPillRun: View {
                 .font(Font.hq(.body))
                 .foregroundStyle(Color.hqLabel)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 12)
+                .padding(.horizontal, dp(18))
+                .padding(.vertical, dp(12))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -322,7 +322,7 @@ struct ProjectPillRun: View {
 
     /// The rail scrolls while the finger is near one of its ends, faster the nearer.
     private func scrollAtTheEnds() async {
-        let edge: CGFloat = 48
+        let edge: CGFloat = dp(48)
         while !Task.isCancelled, drag != nil {
             try? await Task.sleep(for: .milliseconds(16))
             guard let now = drag, now.moved, scroll.frame.width > 0 else { continue }

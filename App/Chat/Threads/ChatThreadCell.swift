@@ -85,21 +85,21 @@ final class ChatThreadCell: ChatBaseCell {
         nameLabel.text = thread.name
         tailLabel.text = thread.tail.map { "· \($0)" }
         tailLabel.isHidden = thread.tail == nil
-        let side = min(frames.header.height - 2, max(15, ceil(nameLabel.font.pointSize * 1.15)))
+        let side = min(frames.header.height - dp(2), max(15, ceil(nameLabel.font.pointSize * 1.15)))
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         glyph.path = ChatGlyph.thread.path(size: side)
         glyph.frame = CGRect(x: frames.header.minX, y: frames.header.midY - side / 2, width: side, height: side)
         CATransaction.commit()
-        let caret: CGFloat = 12
-        chevron.image = UIImage(systemName: "chevron.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+        let caret: CGFloat = dp(12)
+        chevron.image = UIImage(systemName: "chevron.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(11), weight: .semibold))
         chevron.frame = CGRect(x: frames.header.maxX - caret, y: frames.header.minY, width: caret, height: frames.header.height)
         let textX = glyph.frame.maxX + 5
-        let room = max(0, chevron.frame.minX - 8 - textX)
+        let room = max(0, chevron.frame.minX - dp(8) - textX)
         let nameWidth = min(room, ceil(nameLabel.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: frames.header.height)).width))
         nameLabel.frame = CGRect(x: textX, y: frames.header.minY, width: nameWidth, height: frames.header.height)
-        tailLabel.frame = CGRect(x: nameLabel.frame.maxX + 5, y: frames.header.minY,
-                                 width: max(0, room - nameWidth - 5), height: frames.header.height)
+        tailLabel.frame = CGRect(x: nameLabel.frame.maxX + dp(5), y: frames.header.minY,
+                                 width: max(0, room - nameWidth - dp(5)), height: frames.header.height)
         line.frame = frames.line
 
         // What the thread shows: the chat's own cells, standing inside this one.

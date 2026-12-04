@@ -83,11 +83,11 @@ struct GoalCard: View {
         let shape = RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : 14, style: .continuous)
         // [goals step 2] At the accessibility sizes the ring stands over the words, so the name has the card's width
         // (beside the ring it ran to a word a line).
-        let head = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        let head = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(8))) : AnyLayout(HStackLayout(alignment: .center, spacing: dp(12)))
         VStack(alignment: .leading, spacing: 0) {
             head {
                 GoalRing(fraction: model.fraction, color: model.color, size: ringSize, quiet: model.greyRing)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: dp(2)) {
                     Text(model.title)
                         .font(Font.hq(.body).weight(.semibold))
                         .foregroundStyle(model.quiet ? Color.hqLabel2 : Color.hqLabel)
@@ -109,10 +109,10 @@ struct GoalCard: View {
                     GoalTeamFaces(team: model.team, look: model.look, waits: model.waits, size: faceSize)
                 }
             }
-            .padding(.vertical, 12)
+            .padding(.vertical, dp(12))
             if let next = model.next {
                 TaskPlainHairline()
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                     Button { tick(next.id) } label: {
                         Image(systemName: model.ticking ? "checkmark.circle.fill" : "circle")
                             .font(Font.hq(.callout).weight(.light))
@@ -129,11 +129,11 @@ struct GoalCard: View {
                         .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.vertical, 11)
+                .padding(.vertical, dp(11))
             } else if model.planWaits {
                 // [goals set-up] A plan waits for your answer (its card is on the goal's page and on Today).
                 TaskPlainHairline()
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                     Image(systemName: "list.bullet.rectangle")
                         .font(Font.hq(.callout).weight(.light))
                         .foregroundStyle(Color.hqLabel3)
@@ -145,10 +145,10 @@ struct GoalCard: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("goal.card.plan-waits")
                 }
-                .padding(.vertical, 11)
+                .padding(.vertical, dp(11))
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, dp(14))
         .background {
             if model.quiet {
                 shape.fill(Color.hqLabel.opacity(0.04))
@@ -160,8 +160,8 @@ struct GoalCard: View {
         }
         .hqPointerFill(shape)
         .contentShape(shape)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 5)
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(5))
         // One element: the ring and the line are words in its label, not stops of their own.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(GoalCardWords.label(model.spoken, stall: model.stall,
@@ -204,15 +204,15 @@ private struct GoalCardTickAction: ViewModifier {
 /// "+ New Goal", the view's last row, in the tint.
 struct GoalNewRow: View {
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: dp(4)) {
             Image(systemName: "plus").font(Font.hq(.subheadline).weight(.medium)).accessibilityHidden(true)
             Text("New Goal")
         }
         .font(Font.hq(.subheadline))
         .foregroundStyle(Color.hqTintText)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .padding(.horizontal, dp(20))
+        .padding(.vertical, dp(10))
+        .frame(maxWidth: .infinity, minHeight: dp(44), alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("New Goal")
@@ -227,21 +227,21 @@ struct GoalsEmptyRow: View {
     var add: () -> Void
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: dp(14)) {
             Text(GoalViews.emptyText)
                 .font(Font.hq(.subheadline))
                 .foregroundStyle(Color.hqLabel2)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("goals.empty")
-            Button { add() } label: { Text("New Goal").padding(.horizontal, 6) }
+            Button { add() } label: { Text("New Goal").padding(.horizontal, dp(6)) }
                 .buttonStyle(TaskCardButtonStyle(main: true))
                 .disabled(!enabled)
                 .accessibilityIdentifier("goals.empty.new")
         }
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, 36)
-        .padding(.top, 48)
-        .padding(.bottom, 16)
+        .padding(.horizontal, dp(36))
+        .padding(.top, dp(48))
+        .padding(.bottom, dp(16))
     }
 }

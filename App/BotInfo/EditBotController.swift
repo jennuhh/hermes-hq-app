@@ -301,7 +301,7 @@ struct EditBotView: View {
                     .listRowBackground(Color.clear)
                     // Item 6: on the section labels' own edge below (16 pt in from the card) in both looks, not 12
                     // pt further left, which the Desktop Look's own "4" did (it lined up only by chance in iOS).
-                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 4))
+                    .listRowInsets(EdgeInsets(top: 0, leading: dp(16), bottom: 0, trailing: dp(4)))
                     .hqDesktopBareRow()                 // [desktoplook2] a note on the page, not a field
             }
             .listSectionSpacing(.compact)
@@ -315,14 +315,14 @@ struct EditBotView: View {
                     }
                 } else {
                     // A gateway that cannot store pictures: the head alone, as it always was.
-                    HStack(spacing: 16) {
-                        HeadImage(raw: bot.head, profile: bot.id, size: 64)
-                        VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: dp(16)) {
+                        HeadImage(raw: bot.head, profile: bot.id, size: dp(64))
+                        VStack(alignment: .leading, spacing: dp(8)) {
                             editHeadButton
                             headNote
                         }
                     }
-                    .padding(.vertical, Theme.isDesktop ? 12 : 4)
+                    .padding(.vertical, Theme.isDesktop ? dp(12) : dp(4))
                 }
             } header: { HQSectionLabel {
                 Text("Picture")
@@ -367,7 +367,7 @@ struct EditBotView: View {
     @FocusState private var focused: Field?
 
     /// A bordered button pads its label by 7 pt above and below: a 30 pt label makes a 44 pt target.
-    private static let borderedLabelMinHeight: CGFloat = 30
+    private static let borderedLabelMinHeight: CGFloat = MacIdiom.pt(30)
 
     private var editHeadButton: some View {
         // At least 44 pt tall at every text size (stress round 1: 31 pt at the smallest).
@@ -400,16 +400,16 @@ struct EditBotView: View {
     private func picturePicker(_ bot: Bot) -> some View {
         Group {
             if Theme.isDesktop || typeSize.isAccessibilitySize {
-                VStack(spacing: Theme.isDesktop ? 14 : 10) {
+                VStack(spacing: Theme.isDesktop ? dp(14) : dp(10)) {
                     face(bot)
                     pictureTabs
                     tabControl(note: true)
                 }
             } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .center, spacing: 14) {
+                VStack(alignment: .leading, spacing: dp(10)) {
+                    HStack(alignment: .center, spacing: dp(14)) {
                         face(bot)
-                        VStack(spacing: 8) {
+                        VStack(spacing: dp(8)) {
                             pictureTabs
                             tabControl(note: false)
                         }
@@ -419,7 +419,7 @@ struct EditBotView: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, Theme.isDesktop ? 12 : 4)   // [compact] iOS look: the List row pads it already
+        .padding(.vertical, Theme.isDesktop ? dp(12) : dp(4))   // [compact] iOS look: the List row pads it already
         // The line above Remove Picture runs the row's whole width (not from the centred button's label).
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
     }
@@ -456,7 +456,7 @@ struct EditBotView: View {
     @ViewBuilder private func tabControl(note: Bool) -> some View {
         switch model.pictureTab {
         case .head:
-            VStack(spacing: 8) {
+            VStack(spacing: dp(8)) {
                 editHeadButton
                 if note { headNote.multilineTextAlignment(.center) }
             }
@@ -478,7 +478,7 @@ struct EditBotView: View {
 
     /// A staged photo as an app-icon tile; a staged removal as the head; otherwise the bot's face as every list draws it.
     @ViewBuilder private func face(_ bot: Bot) -> some View {
-        let side: CGFloat = 72
+        let side: CGFloat = dp(72)
         Group {
             switch model.picture {
             case .photo(let image, _):

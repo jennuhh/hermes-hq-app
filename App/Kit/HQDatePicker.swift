@@ -23,7 +23,7 @@ struct HQDatePicker: View {
             LabeledContent(title) {
                 DatePicker(title, selection: $selection, displayedComponents: components)
                     .labelsHidden()
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, dp(4))
                     .frame(minHeight: MacForm.controlHeight)
                     .background(box.fill(MacField.fill))
                     .overlay(box.strokeBorder(MacField.stroke, lineWidth: HQShape.hairline).allowsHitTesting(false))

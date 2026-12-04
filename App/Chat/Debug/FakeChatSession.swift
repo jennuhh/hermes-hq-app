@@ -391,7 +391,7 @@ class FakeChatSession: ChatSessionModel, ChatSessionDetails {
         `view.keyboardLayoutGuide.topAnchor`, and UIKit moves it inside the keyboard's own animation:
 
         ```swift
-        composer.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -8).isActive = true
+        composer.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -dp(8)).isActive = true
         tableView.keyboardDismissMode = .interactive
         ```
 

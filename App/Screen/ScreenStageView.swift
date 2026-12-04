@@ -86,7 +86,7 @@ final class ScreenStageView: UIView {
     }
     private var wheelLast: CGFloat = 0
     private var wheelScrolled: CGFloat = 0
-    private static let wheelLine: CGFloat = 10
+    private static let wheelLine: CGFloat = MacIdiom.pt(10)
 
     @objc private func wheeled(_ pan: UIPanGestureRecognizer) {
         let y = pan.translation(in: self).y

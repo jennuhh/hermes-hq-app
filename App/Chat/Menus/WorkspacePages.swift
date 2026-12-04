@@ -142,7 +142,7 @@ final class WorkspacePage: UITableViewController {
     }
 
     private func render() {
-        if traitCollection.userInterfaceIdiom == .pad, case .changes(let changes) = content {
+        if traitCollection.userInterfaceIdiom.hqPadLike, case .changes(let changes) = content {
             largestChangeCount = PadChangeCell.largestCount(in: changes)
         }
         var empty: UIContentUnavailableConfiguration?
@@ -298,7 +298,7 @@ final class WorkspacePage: UITableViewController {
         }
         let stack = UIStackView(arrangedSubviews: chevron || busy || keepsArrowRoom ? [label, mark] : [label])
         stack.alignment = .center
-        stack.spacing = 16
+        stack.spacing = dp(16)
         stack.isLayoutMarginsRelativeArrangement = true
         stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: trailing)
         stack.frame.size = stack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
@@ -331,7 +331,7 @@ final class WorkspacePage: UITableViewController {
             - row.directionalLayoutMargins.trailing - 8 - 8 - 4
         let arrow = 16 + (MacChevron.image?.size.width ?? 8)
         let natural = min(width(kind, kindFont ?? font), third)
-        let least: CGFloat = 44
+        let least: CGFloat = dp(44)
         if spare - arrow >= natural { return (min(third, spare - arrow), true) }
         if chevron { return spare - arrow >= least ? ((spare - arrow).rounded(.down), true) : (third, true) }
         if spare >= least { return (min(third, spare).rounded(.down), false) }
@@ -349,7 +349,7 @@ final class WorkspacePage: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let reuseID = kind == .changes && traitCollection.userInterfaceIdiom == .pad && !panel ? "pad-change" : "row"
+        let reuseID = kind == .changes && traitCollection.userInterfaceIdiom.hqPadLike && !panel ? "pad-change" : "row"
         let cell = tableView.dequeueReusableCell(withIdentifier: reuseID, for: indexPath)
         cell.accessibilityLabel = nil   // [mac] Mac polish #113: only a Mac Files row names itself (its kind is an accessory)
         var config = UIListContentConfiguration.subtitleCell().hqScaled()
@@ -379,7 +379,7 @@ final class WorkspacePage: UITableViewController {
             if panel {
                 row.imageProperties.reservedLayoutSize = CGSize(width: HQFont.scaled(18), height: 0)
                 row.imageProperties.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: InspectorLook.textFont)
-                row.imageToTextPadding = 10
+                row.imageToTextPadding = dp(10)
                 cell.backgroundColor = .clear
             }
             cell.accessoryType = .none
@@ -577,7 +577,7 @@ final class WorkspaceTextPage: UIViewController {
         textView.isSelectable = true
         textView.backgroundColor = .clear
         textView.alwaysBounceVertical = true
-        textView.textContainerInset = UIEdgeInsets(top: 12, left: 16, bottom: 24, right: 16)
+        textView.textContainerInset = UIEdgeInsets(top: dp(12), left: dp(16), bottom: dp(24), right: dp(16))
         textView.accessibilityIdentifier = diff ? "workspace.diff" : "workspace.text"
         textView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(textView)
@@ -725,7 +725,7 @@ final class PadChangeCell: UITableViewCell {
         isAccessibilityElement = true
         detail.translatesAutoresizingMaskIntoConstraints = false
         counts.translatesAutoresizingMaskIntoConstraints = false
-        counts.spacing = 8
+        counts.spacing = dp(8)
         counts.isUserInteractionEnabled = false
         for label in [additions, deletions] {
             counts.addArrangedSubview(label)

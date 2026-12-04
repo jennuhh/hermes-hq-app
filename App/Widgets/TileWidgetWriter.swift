@@ -573,7 +573,7 @@ final class TileWidgetWriter {
     static func fallbackSizes() -> [TileFamily: CGSize] {
         let screen = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.size }.first
             ?? CGSize(width: 402, height: 874)
-        return TileWidgetPlan.fallbackSizes(screen: screen, pad: UIDevice.current.userInterfaceIdiom == .pad)
+        return TileWidgetPlan.fallbackSizes(screen: screen, pad: UIDevice.current.userInterfaceIdiom.hqPadLike)
     }
 
     /// The theme's tint in each look, 0xRRGGBB.

@@ -7,7 +7,7 @@ import UIKit
 
 nonisolated enum AttachmentBubbleLayout {
     /// Space above a caption that follows media.
-    static let captionGap: CGFloat = 6
+    static let captionGap: CGFloat = MacIdiom.pt(6)
 
     private static func timeAttr(_ time: Date?, mine: Bool, capsule: Bool, style: ChatStyle) -> (String?, CGSize) {
         guard let time, HQShape.showsTime(mine: mine) else { return (nil, .zero) }
@@ -136,14 +136,14 @@ nonisolated enum AttachmentBubbleLayout {
             if timeText != nil && generated == nil {
                 // A dim capsule at the bottom-trailing corner, 6 pt in: Caption 2 white on black 45 %, 4/7 pt padding.
                 // Further in past a 12 pt corner (Theme › Bubble Corners), so the photo's curve never meets it.
-                let capH = timeSize.height + 8
+                let capH = timeSize.height + dp(8)
                 // On a grid, its last tile's own corner (never joined to the next bubble).
                 let corner = tileRadius ?? ChatMetrics.timeCorner(mine: mine, joinsBelow: b.joinsBelow, tail: false)
                 let inset = 6 + ChatMetrics.timeShift(corner: corner, trailing: 6, bottom: 6, round: capH / 2)
-                let cap = CGRect(x: bubbleW - inset - (timeSize.width + 14), y: y - (tileRadius != nil ? gridPadY : 0) - inset - capH,
-                                 width: timeSize.width + 14, height: capH)
+                let cap = CGRect(x: bubbleW - inset - (timeSize.width + dp(14)), y: y - (tileRadius != nil ? gridPadY : 0) - inset - capH,
+                                 width: timeSize.width + dp(14), height: capH)
                 capsule = cap
-                timeFrame = CGRect(x: cap.minX + 7, y: cap.minY + 4, width: timeSize.width, height: timeSize.height)
+                timeFrame = CGRect(x: cap.minX + dp(7), y: cap.minY + dp(4), width: timeSize.width, height: timeSize.height)
             }
         } else if let last = rows.last {
             // Files only: the time on the last row's detail line, trailing.

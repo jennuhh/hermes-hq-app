@@ -48,7 +48,7 @@ struct ComputerInfoSection: View {
                 HStack {
                     // An icon, a title and a line under it, as the Screen row above (UX study #5).
                     Label {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: dp(2)) {
                             Text("Watch Browser").foregroundStyle(Color.hqLabel)
                             Text("See its browser live, or take it over").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                         }
@@ -58,7 +58,7 @@ struct ComputerInfoSection: View {
                     Spacer(minLength: 8)
                     chevron
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, dp(4))
             }
             .accessibilityIdentifier("bot-info.browser.watch")
             .disabled(!isOnline)
@@ -73,7 +73,7 @@ struct ComputerInfoSection: View {
                     HStack {
                         if typeSize.isAccessibilitySize {
                             // Very large text: the value goes under the title instead of squeezing it into a column.
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: dp(2)) {
                                 Text("Profile and Window").foregroundStyle(Color.hqLabel)
                                 if let summary { Text(summary).foregroundStyle(Color.hqLabel2) }
                             }

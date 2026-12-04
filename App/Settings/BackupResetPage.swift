@@ -44,14 +44,14 @@ struct BackupResetSection: View {
     var body: some View {
         Section {
             if DeviceWord.isMac {
-                let fileButtons = HStack(spacing: 10) {
+                let fileButtons = HStack(spacing: dp(10)) {
                     Button("Export Settings…") { actions.export() }
                         .accessibilityIdentifier("settings.export")
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { actions.exportAnchor = $0 }
                     Button("Import Settings…") { actions.pickImport() }
                         .accessibilityIdentifier("settings.import")
                 }
-                let resetButtons = HStack(spacing: 10) {
+                let resetButtons = HStack(spacing: dp(10)) {
                     if includeClearModels {
                         Button("Clear Model Favorites…") { actions.confirmClearModels() }
                             .accessibilityIdentifier("settings.clear-models")
@@ -61,8 +61,8 @@ struct BackupResetSection: View {
                         .accessibilityIdentifier("settings.reset")
                 }
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { fileButtons; resetButtons }.fixedSize()
-                    VStack(alignment: .leading, spacing: 8) { fileButtons; resetButtons }.fixedSize()
+                    HStack(spacing: dp(10)) { fileButtons; resetButtons }.fixedSize()
+                    VStack(alignment: .leading, spacing: dp(8)) { fileButtons; resetButtons }.fixedSize()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .hqMacBordered()
@@ -83,7 +83,7 @@ struct BackupResetSection: View {
         } header: {
             if let headerTitle { HQSectionLabel { Text(headerTitle) } }
         } footer: { HQSectionFooter {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: dp(6)) {
                 if let status = model.fileStatus {
                     Text(status).foregroundStyle(Color.hqLabel).accessibilityIdentifier("settings.file-status")
                 }

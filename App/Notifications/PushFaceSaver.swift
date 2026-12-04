@@ -13,7 +13,7 @@ import UIKit
 @MainActor final class PushFaceSaver {
     static let shared = PushFaceSaver()
     /// A sender's picture at 3× (DECISION D18).
-    static let side: CGFloat = 120
+    static let side: CGFloat = MacIdiom.pt(120)
 
     private struct Wanted: Equatable {
         let profile: String

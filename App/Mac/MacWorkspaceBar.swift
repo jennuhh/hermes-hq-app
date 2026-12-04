@@ -121,7 +121,7 @@ final class MacWorkspaceBar: UIView {
 
         strip.axis = .horizontal
         strip.alignment = .center
-        strip.spacing = 4
+        strip.spacing = dp(4)
         strip.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(strip)
 
@@ -583,7 +583,7 @@ final class MacWorkspaceBar: UIView {
         DispatchQueue.main.async { [weak self, weak active] in
             guard let self, self.dragState == nil, !self.settlingDrag, let active, active.superview != nil else { return }
             self.scroll.layoutIfNeeded()
-            let rect = active.convert(active.bounds, to: self.scroll).insetBy(dx: -12, dy: 0)
+            let rect = active.convert(active.bounds, to: self.scroll).insetBy(dx: -dp(12), dy: 0)
             self.scroll.scrollRectToVisible(rect, animated: !HQMotion.reduced)
         }
     }
@@ -1091,7 +1091,7 @@ final class MacWorkspaceBar: UIView {
             scroll.layoutIfNeeded()
         }
         if let movedView = tabView(for: id) {
-            let rect = movedView.convert(movedView.bounds, to: scroll).insetBy(dx: -12, dy: 0)
+            let rect = movedView.convert(movedView.bounds, to: scroll).insetBy(dx: -dp(12), dy: 0)
             scroll.scrollRectToVisible(rect, animated: !HQMotion.reduced)
         }
         if let movedTitle { HQAnnounce.say("\(movedTitle), moved") }
@@ -1130,7 +1130,7 @@ final class MacWorkspaceBar: UIView {
         guard maxOffset > 0.5 else { return }
 
         let pointerXInHost = tabDragGesture.location(in: scrollHost).x
-        let edgeZone: CGFloat = 40
+        let edgeZone: CGFloat = dp(40)
         let maxSpeed: CGFloat = 420
         var velocity: CGFloat = 0
         if pointerXInHost < edgeZone, scroll.contentOffset.x > 0 {
@@ -1322,7 +1322,7 @@ private final class WorkspaceTabButton: UIControl {
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let iconView = TabIconView()
     private let titleLabel = UILabel()
-    private let closeButton = UIButton(type: .system)
+    private let closeButton = UIButton(type: .system).hqPad()
     private var hovered = false
 
     init(item: MacWorkspaceBar.TabItem) {
@@ -1336,27 +1336,27 @@ private final class WorkspaceTabButton: UIControl {
         MacHover.drawsOwnHover(self)
 
         bg.isUserInteractionEnabled = false
-        bg.layer.cornerRadius = 9
+        bg.layer.cornerRadius = dp(9)
         bg.layer.cornerCurve = .continuous
         bg.translatesAutoresizingMaskIntoConstraints = false
         addSubview(bg)
 
         stack.axis = .horizontal
         stack.alignment = .center
-        stack.spacing = 5
+        stack.spacing = dp(5)
         stack.isUserInteractionEnabled = false
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
 
         dot.translatesAutoresizingMaskIntoConstraints = false
-        dot.layer.cornerRadius = 2.75
-        dot.widthAnchor.constraint(equalToConstant: 5.5).isActive = true
-        dot.heightAnchor.constraint(equalToConstant: 5.5).isActive = true
+        dot.layer.cornerRadius = dp(2.75)
+        dot.widthAnchor.constraint(equalToConstant: dp(5.5)).isActive = true
+        dot.heightAnchor.constraint(equalToConstant: dp(5.5)).isActive = true
 
         spinner.transform = CGAffineTransform(scaleX: 0.56, y: 0.56)
         spinner.translatesAutoresizingMaskIntoConstraints = false
-        spinner.widthAnchor.constraint(equalToConstant: 14).isActive = true
-        spinner.heightAnchor.constraint(equalToConstant: 14).isActive = true
+        spinner.widthAnchor.constraint(equalToConstant: dp(14)).isActive = true
+        spinner.heightAnchor.constraint(equalToConstant: dp(14)).isActive = true
 
         let chrome = MacSidebar.chrome
         let iconSide = (20 * chrome).rounded()
@@ -1388,7 +1388,7 @@ private final class WorkspaceTabButton: UIControl {
 
         var closeConfig = UIButton.Configuration.plain()
         closeConfig.image = UIImage(systemName: "xmark", withConfiguration: MacGlyph.close())
-        closeConfig.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4)
+        closeConfig.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(4), bottom: dp(4), trailing: dp(4))
         closeButton.configuration = closeConfig
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         closeButton.alpha = 0
@@ -1420,10 +1420,10 @@ private final class WorkspaceTabButton: UIControl {
             bg.bottomAnchor.constraint(equalTo: bottomAnchor),
             bg.leadingAnchor.constraint(equalTo: leadingAnchor),
             bg.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 11),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(11)),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -trailingPad),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(2)),
             closeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             closeButton.widthAnchor.constraint(equalToConstant: closeSide),
             closeButton.heightAnchor.constraint(equalToConstant: closeSide),
@@ -1539,8 +1539,8 @@ private final class WorkspaceTabButton: UIControl {
             bg.layer.shadowColor = UIColor.black.cgColor
             bg.layer.shadowOpacity = dark ? 0.26 : 0.12
             bg.layer.shadowRadius = 5
-            bg.layer.shadowOffset = CGSize(width: 0, height: 1.5)
-            bg.layer.shadowPath = UIBezierPath(roundedRect: bg.bounds, cornerRadius: 9).cgPath
+            bg.layer.shadowOffset = CGSize(width: 0, height: dp(1.5))
+            bg.layer.shadowPath = UIBezierPath(roundedRect: bg.bounds, cornerRadius: dp(9)).cgPath
         } else if active {
             bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 1, alpha: 0.78)
             bg.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)

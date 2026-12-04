@@ -78,7 +78,7 @@ final class MediaTileView: UIView {
         }
         glyph.contentMode = .center
         glyph.tintColor = ChatPalette.label3
-        glyph.image = UIImage(systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: 26, weight: .regular))
+        glyph.image = UIImage(systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(26), weight: .regular))
         glyph.isHidden = true
         addSubview(glyph)
         spinner.hidesWhenStopped = true
@@ -121,7 +121,7 @@ final class MediaTileView: UIView {
         scrim.frame = bounds
         moreScrim?.frame = bounds
         moreLabel?.frame = bounds
-        ring.frame = CGRect(x: bounds.midX - 12, y: bounds.midY - 12, width: 24, height: 24)
+        ring.frame = CGRect(x: bounds.midX - dp(12), y: bounds.midY - dp(12), width: dp(24), height: dp(24))
         shimmer.frame = bounds
     }
 
@@ -533,17 +533,17 @@ final class PhotoRetryTile: UIView {
         compact = height < 120
         switch kind {
         case .retry(let name, let generated):
-            glyph.image = UIImage(systemName: "arrow.clockwise", withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .regular))
+            glyph.image = UIImage(systemName: "arrow.clockwise", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(22), weight: .regular))
             title.text = generated ? "Couldn’t load image" : "Couldn’t load photo"
             action.text = "\(DeviceWord.Tap) to try again"
             nameLabel.text = name
         case .tooLarge(let name):
-            glyph.image = UIImage(systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .regular))
+            glyph.image = UIImage(systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(22), weight: .regular))
             title.text = "Photo too large to load"
             action.text = "\(DeviceWord.Tap) to open"
             nameLabel.text = name
         case .openLink(let name):
-            glyph.image = UIImage(systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .regular))
+            glyph.image = UIImage(systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(22), weight: .regular))
             title.text = "Couldn’t load image"
             action.text = "Open image: \(name)"
             nameLabel.text = nil
@@ -571,13 +571,13 @@ final class PhotoRetryTile: UIView {
         let lineName = nameLabel.text == nil ? 0 : ceil(nameLabel.font.lineHeight)
         let total: CGFloat = 26 + 8 + lineTitle + 2 + lineAction + (lineName > 0 ? 4 + lineName : 0)
         var y = (bounds.height - total) / 2
-        glyph.frame = CGRect(x: 0, y: y, width: bounds.width, height: 26)
+        glyph.frame = CGRect(x: 0, y: y, width: bounds.width, height: dp(26))
         y += 26 + 8
-        title.frame = CGRect(x: 8, y: y, width: bounds.width - 16, height: lineTitle)
+        title.frame = CGRect(x: dp(8), y: y, width: bounds.width - dp(16), height: lineTitle)
         y += lineTitle + 2
-        action.frame = CGRect(x: 8, y: y, width: bounds.width - 16, height: lineAction)
+        action.frame = CGRect(x: dp(8), y: y, width: bounds.width - dp(16), height: lineAction)
         y += lineAction + 4
-        nameLabel.frame = CGRect(x: 8, y: y, width: bounds.width - 16, height: lineName)
+        nameLabel.frame = CGRect(x: dp(8), y: y, width: bounds.width - dp(16), height: lineName)
     }
 }
 

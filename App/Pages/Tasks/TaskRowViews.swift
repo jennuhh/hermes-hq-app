@@ -118,7 +118,7 @@ struct TodoRowView: View {
 
     /// [mac-tools] The table's row: the task, where it stands (in its colour), the details, who has it.
     private var table: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(16)) {
             lead
             named
                 .lineLimit(1)
@@ -133,7 +133,7 @@ struct TodoRowView: View {
                 .lineLimit(1)
                 // Up to its width, and no more than the name leaves: at the table's narrowest the name keeps its own.
                 .frame(minWidth: 0, maxWidth: TodoTable.details, alignment: .leading)
-            HStack(spacing: 7) {
+            HStack(spacing: dp(7)) {
                 if let profile = row.face {
                     HeadImage(raw: row.head, profile: profile, size: TodoTable.face).frame(width: TodoTable.face, height: TodoTable.face)
                         .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + HQFont.preferred(.subheadline).capHeight / 2 }
@@ -147,7 +147,7 @@ struct TodoRowView: View {
             .frame(width: TodoTable.who, alignment: .leading)
             .accessibilityHidden(true)
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, dp(8))
         .padding(.horizontal, ListGutter.side)
         .frame(minHeight: TodoTable.rowHeight, alignment: .leading)
         .contentShape(Rectangle())
@@ -188,11 +188,11 @@ struct TodoRowView: View {
         let pointerWords: String = faceAtEnd == nil ? "" : (words ?? "")
         let stepsAtEnd = row.words.when == nil && row.words.steps != nil
         let stepsOnLine = !stepsAtEnd && said != nil && row.words.steps != nil
-        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+        return HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
             lead
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: dp(2)) {
                 // At the largest sizes the date goes under the name, so the name keeps the row's width.
-                let top = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
+                let top = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(2))) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: dp(6)))
                 top {
                     // The marks run on after the name's last word, so a long name wraps to a second line with them
                     // (cut to one line it read "Reply to Ivy about the ve…").
@@ -218,7 +218,7 @@ struct TodoRowView: View {
                     }
                 }
                 if let said {
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(5)) {
                         if let profile = row.face { lineFace(profile) }
                         Text(said)
                             .font(Font.hq(.footnote))
@@ -237,7 +237,7 @@ struct TodoRowView: View {
                 }
             }
         }
-        .padding(.vertical, Theme.isDesktop ? 10 : 8)
+        .padding(.vertical, Theme.isDesktop ? dp(10) : dp(8))
         .padding(.leading, ListGutter.side)
         .padding(.trailing, ListGutter.side)
         .frame(minHeight: Self.listRowHeight, alignment: .leading)
@@ -387,9 +387,9 @@ struct TodoGroupHeaderView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: dp(6)) {
                 if let face {
-                    HeadImage(raw: face.head, profile: face.profile, size: 18).frame(width: 18, height: 18).accessibilityHidden(true)
+                    HeadImage(raw: face.head, profile: face.profile, size: dp(18)).frame(width: dp(18), height: dp(18)).accessibilityHidden(true)
                 }
                 words
                 Spacer(minLength: 8)
@@ -400,35 +400,35 @@ struct TodoGroupHeaderView: View {
                         Button("Next Week", systemImage: "calendar", action: reschedule.nextWeek)
                         Button("Choose Date…", systemImage: "calendar.badge.plus", action: reschedule.pick)
                     } label: {
-                        HStack(spacing: 3) {
+                        HStack(spacing: dp(3)) {
                             Text("Reschedule")
                             Image(systemName: "chevron.down").font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : Font.hq(.caption2).weight(.semibold)).accessibilityHidden(true)
                         }
-                        .padding(.top, 16).padding(.bottom, 6).padding(.leading, 12)
+                        .padding(.top, dp(16)).padding(.bottom, dp(6)).padding(.leading, dp(12))
                         .contentShape(Rectangle())
                     }
                     .font(Font.hq(.subheadline).weight(.medium))
                     .foregroundStyle(Color.hqTintText)
                     .buttonStyle(.plain)
                     .menuIndicator(.hidden)
-                    .padding(.top, -16).padding(.bottom, -6)
+                    .padding(.top, -dp(16)).padding(.bottom, -dp(6))
                     .accessibilityLabel("Reschedule Overdue Tasks")
                     .accessibilityIdentifier("tasks.overdue.reschedule")
                 }
                 if let fold {
                     Button(action: fold.action) {
-                        Text(fold.title).padding(.top, 16).padding(.bottom, 6).padding(.leading, 12).contentShape(Rectangle())
+                        Text(fold.title).padding(.top, dp(16)).padding(.bottom, dp(6)).padding(.leading, dp(12)).contentShape(Rectangle())
                     }
                     .font(Font.hq(.subheadline))
                     .foregroundStyle(Color.hqTintText)
                     .buttonStyle(.plain)
-                    .padding(.top, -16).padding(.bottom, -6)
+                    .padding(.top, -dp(16)).padding(.bottom, -dp(6))
                     .accessibilityIdentifier(foldID)
                 }
             }
             .padding(.horizontal, onCard ? ListGutter.side + BackdropCards.side : ListGutter.side)
-            .padding(.top, onCard ? 13 : 16)
-            .padding(.bottom, note == nil ? 4 : 2)
+            .padding(.top, onCard ? dp(13) : dp(16))
+            .padding(.bottom, note == nil ? dp(4) : dp(2))
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
@@ -438,7 +438,7 @@ struct TodoGroupHeaderView: View {
                     .foregroundStyle(Color.hqLabel2)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, onCard ? ListGutter.side + BackdropCards.side : ListGutter.side)
-                    .padding(.bottom, 6)
+                    .padding(.bottom, dp(6))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("tasks.stale.note")
             }
@@ -495,9 +495,9 @@ struct TodoWeekStrip: View {
     @State private var dropTarget: String?
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: dp(4)) {
             if !title.isEmpty {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     Text(title)
                         .font(Font.hq(.footnote).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
@@ -509,7 +509,7 @@ struct TodoWeekStrip: View {
                             Text("Today")
                                 .font(Font.hq(.caption).weight(.semibold))
                                 .foregroundStyle(Color.hqTintText)
-                                .padding(.horizontal, 9).padding(.vertical, 3)
+                                .padding(.horizontal, dp(9)).padding(.vertical, dp(3))
                                 .background(Capsule().fill(Color.hqTint.opacity(0.14)))
                                 .contentShape(Capsule())
                         }
@@ -517,12 +517,12 @@ struct TodoWeekStrip: View {
                         .accessibilityLabel("Jump to This Week")
                         .accessibilityIdentifier("tasks.week.today")
                     }
-                    HStack(spacing: 4) {
+                    HStack(spacing: dp(4)) {
                         Button { stepWeek(-1) } label: {
                             Image(systemName: "chevron.left")
                                 .font(Font.hq(.caption).weight(.semibold))
                                 .foregroundStyle(Color.hqLabel2)
-                                .frame(width: 26, height: 26)
+                                .frame(width: dp(26), height: dp(26))
                                 .background(Circle().fill(Color.hqFill3))
                                 .contentShape(Circle())
                         }
@@ -533,7 +533,7 @@ struct TodoWeekStrip: View {
                             Image(systemName: "chevron.right")
                                 .font(Font.hq(.caption).weight(.semibold))
                                 .foregroundStyle(Color.hqLabel2)
-                                .frame(width: 26, height: 26)
+                                .frame(width: dp(26), height: dp(26))
                                 .background(Circle().fill(Color.hqFill3))
                                 .contentShape(Circle())
                         }
@@ -542,14 +542,14 @@ struct TodoWeekStrip: View {
                         .accessibilityIdentifier("tasks.week.next")
                     }
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 4)
+                .padding(.horizontal, dp(18))
+                .padding(.top, dp(4))
             }
             HStack(spacing: 0) {
                 ForEach(days, id: \.key) { day in
                     let targeted = dropTarget == day.key
                     Button { pick(day.key) } label: {
-                        VStack(spacing: 3) {
+                        VStack(spacing: dp(3)) {
                             Text(day.weekday.uppercased())
                                 .font(Font.hq(.caption2).weight(.semibold))
                                 .foregroundStyle(targeted ? Color.hqTintText : Color.hqLabel2)
@@ -564,10 +564,10 @@ struct TodoWeekStrip: View {
                                         Circle().fill(Color.hqTint)
                                     } else if targeted {
                                         Circle().fill(Color.hqTint.opacity(0.18))
-                                            .overlay { Circle().strokeBorder(Color.hqTint, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2])) }
+                                            .overlay { Circle().strokeBorder(Color.hqTint, style: StrokeStyle(lineWidth: dp(1.5), dash: [3, 2])) }
                                     }
                                 }
-                            Circle().fill(day.busy ? Color.hqLabel3 : Color.clear).frame(width: 5, height: 5)
+                            Circle().fill(day.busy ? Color.hqLabel3 : Color.clear).frame(width: dp(5), height: dp(5))
                         }
                         .frame(maxWidth: .infinity)
                         .contentShape(Rectangle())
@@ -592,9 +592,9 @@ struct TodoWeekStrip: View {
                     .accessibilityIdentifier("tasks.week.\(day.key)")
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 2)
-            .padding(.bottom, 4)
+            .padding(.horizontal, dp(14))
+            .padding(.top, dp(2))
+            .padding(.bottom, dp(4))
             .gesture(DragGesture(minimumDistance: 36, coordinateSpace: .local).onEnded { value in
                 guard abs(value.translation.width) > abs(value.translation.height) * 1.4 else { return }
                 stepWeek(value.translation.width < 0 ? 1 : -1)
@@ -613,7 +613,7 @@ struct TaskActiveFiltersBar: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 8) {
+            HStack(spacing: dp(8)) {
                 if let priority {
                     chip("\(TodoViews.priorityWord(priority)) priority", symbol: "flag.fill",
                          id: "tasks.filter.active.priority", action: clearPriority)
@@ -623,8 +623,8 @@ struct TaskActiveFiltersBar: View {
                 }
             }
             .padding(.horizontal, ListGutter.side)
-            .padding(.top, 6)
-            .padding(.bottom, 2)
+            .padding(.top, dp(6))
+            .padding(.bottom, dp(2))
         }
         .scrollIndicators(.never)
         .accessibilityElement(children: .contain)
@@ -633,14 +633,14 @@ struct TaskActiveFiltersBar: View {
 
     private func chip(_ title: String, symbol: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: dp(5)) {
                 Image(systemName: symbol).imageScale(.small).accessibilityHidden(true)
                 Text(title).lineLimit(1)
                 Image(systemName: "xmark").font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : Font.hq(.caption2).weight(.semibold)).accessibilityHidden(true)
             }
             .font(Font.hq(.footnote).weight(.medium))
             .foregroundStyle(Color.hqTintText)
-            .padding(.horizontal, 10).padding(.vertical, 5)
+            .padding(.horizontal, dp(10)).padding(.vertical, dp(5))
             .background(Capsule().fill(Color.hqTint.opacity(0.14)))
             .contentShape(Capsule())
         }
@@ -661,9 +661,9 @@ struct TodoViewEmptyRow: View {
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity)
-            .padding(.horizontal, 36)
-            .padding(.top, 48)
-            .padding(.bottom, 16)
+            .padding(.horizontal, dp(36))
+            .padding(.top, dp(48))
+            .padding(.bottom, dp(16))
             .accessibilityIdentifier("tasks.view-empty")
     }
 }

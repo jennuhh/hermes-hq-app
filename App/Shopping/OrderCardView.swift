@@ -56,13 +56,13 @@ nonisolated enum OrderCardLayout {
     static func make(_ card: OrderCardRow, gap: CGFloat, width: CGFloat, category: UIContentSizeCategory) -> RowLayout {
         let o = card.order
         let cardW = PromptLayout.cardWidth(for: width), innerW = cardW - 2 * padH
-        let top = gap + 6, x = side + padH
+        let top = gap + dp(6), x = side + padH
         let settled = card.state != .waiting
         let head = PromptLayout.noteHeader(title(o), glyph: "bag.circle.fill", dim: card.state == .cancelled || card.state == .replaced,
                                            x: x, y: top + padV, width: innerW, category: category)
         var texts = [head.text], symbols = [head.symbol], rules: [CGRect] = []
         var spoken = [title(o)]
-        var y = head.maxY + 10
+        var y = head.maxY + dp(10)
         let body = PromptFonts.font(.subheadline, category)
         let small = PromptFonts.font(.footnote, category)
         let amountFont = PromptFonts.tabular(.subheadline, category)
@@ -74,7 +74,7 @@ nonisolated enum OrderCardLayout {
             if let amount {
                 let a = TextKitLayout(PromptLayout.text(amount, amountFont, amountColor), width: nil)
                 let ax = x + innerW - trailingReserve - a.size.width
-                right = a.size.width + 10 + trailingReserve
+                right = a.size.width + dp(10) + trailingReserve
                 texts.append(PromptPlacedText(text: a, frame: CGRect(x: ax, y: y, width: a.size.width, height: a.size.height)))
             }
             let (w, _) = PromptLayout.clamped(PromptLayout.text(words, font, color), width: max(40, innerW - right), maxLines: 1)
@@ -83,11 +83,11 @@ nonisolated enum OrderCardLayout {
         }
 
         var itemHits: [OrderCardGeometry.ItemHit] = []
-        let chevronSide: CGFloat = 12
+        let chevronSide: CGFloat = dp(12)
         for (index, item) in o.items.enumerated() {
             let itemTop = y
             let openable = card.openableItems.contains(index)
-            let reserve: CGFloat = openable ? (chevronSide + 6) : 0
+            let reserve: CGFloat = openable ? (chevronSide + dp(6)) : 0
             let price = item.price.map { ShoppingCards.price($0, currency: o.currency) }
             line("\(item.qty) × \(item.title)", body, openable && !settled ? ChatPalette.tintText : ink,
                  amount: price, amountFont: amountFont, amountColor: ink, trailingReserve: reserve)
@@ -101,7 +101,7 @@ nonisolated enum OrderCardLayout {
                 let midY = itemTop + itemHeight / 2
                 symbols.append(PromptSymbol(frame: CGRect(x: x + innerW - chevronSide, y: midY - chevronSide / 2, width: chevronSide, height: chevronSide),
                                             name: "chevron.right", style: .quiet))
-                let hitFrame = CGRect(x: x - 6, y: itemTop - 3, width: innerW + 12, height: max(36, y - itemTop + 6))
+                let hitFrame = CGRect(x: x - 6, y: itemTop - dp(3), width: innerW + 12, height: max(36, y - itemTop + dp(6)))
                 itemHits.append(OrderCardGeometry.ItemHit(index: index, frame: hitFrame, title: item.title))
             }
             y += 4
@@ -136,7 +136,7 @@ nonisolated enum OrderCardLayout {
                 if over { y += label.size.height }
                 let (value, _) = PromptLayout.clamped(PromptLayout.text(d.value, small, ChatPalette.label), width: innerW - labelW, maxLines: 2)
                 texts.append(PromptPlacedText(text: value, frame: CGRect(x: x + labelW, y: y, width: innerW - labelW, height: value.size.height)))
-                y += max(value.size.height, over ? 0 : label.size.height) + 3
+                y += max(value.size.height, over ? 0 : label.size.height) + dp(3)
                 spoken.append("\(d.label): \(d.value)")
             }
         }
@@ -168,11 +168,11 @@ nonisolated enum OrderCardLayout {
             spoken.append(status)
         } else {
             let order: [ShoppingCards.OrderAnswer] = [.cancel, .pay]
-            let h = max(44, ceil(font.lineHeight) + 16)
+            let h = max(44, ceil(font.lineHeight) + MacIdiom.pt(16))
             let shopPayIconAllowance: CGFloat = o.isShopPay ? 22 : 0
             let widths = [
-                ceil((title(for: .cancel, pay: pay) as NSString).size(withAttributes: [.font: font]).width) + 32,
-                ceil((pay as NSString).size(withAttributes: [.font: font]).width) + 32 + shopPayIconAllowance,
+                ceil((title(for: .cancel, pay: pay) as NSString).size(withAttributes: [.font: font]).width) + dp(32),
+                ceil((pay as NSString).size(withAttributes: [.font: font]).width) + dp(32) + shopPayIconAllowance,
             ]
             stacked = category.isAccessibilityCategory || widths.reduce(0, +) + 8 > innerW
             y += 12
@@ -196,7 +196,7 @@ nonisolated enum OrderCardLayout {
         let layout = PromptRowLayout(cardFrame: cardFrame, texts: texts, approval: nil, symbols: symbols, rules: rules,
                                      shopping: .order(OrderCardGeometry(buttons: placed, items: itemHits, payTitle: pay, font: font, stacked: stacked, isShopPay: o.isShopPay)),
                                      accessibility: spoken.joined(separator: ". "))
-        return RowLayout(height: ceil(cardFrame.maxY + 6), content: .prompt(layout))
+        return RowLayout(height: ceil(cardFrame.maxY + dp(6)), content: .prompt(layout))
     }
 
     static func title(for answer: ShoppingCards.OrderAnswer, pay: String) -> String { answer == .pay ? pay : "Cancel" }
@@ -253,7 +253,7 @@ final class OrderCardButtons: UIView {
 
     private func makeItemControl() -> UIControl {
         let control = UIControl()
-        control.layer.cornerRadius = 8
+        control.layer.cornerRadius = dp(8)
         control.layer.cornerCurve = .continuous
         control.isAccessibilityElement = true
         control.accessibilityTraits = .button
@@ -270,7 +270,7 @@ final class OrderCardButtons: UIView {
     }
 
     private func make(_ kind: ShoppingCards.OrderAnswer) -> UIButton {
-        let button = UIButton(type: .system)
+        let button = UIButton(type: .system).hqPad()
         button.accessibilityIdentifier = "order.\(kind.rawValue)"
         button.addAction(UIAction { [weak self] _ in self?.onTap?(kind) }, for: .primaryActionTriggered)
         addSubview(button)
@@ -303,7 +303,7 @@ final class OrderCardButtons: UIView {
             c.baseForegroundColor = ChatPalette.label2
         }
         c.cornerStyle = .capsule
-        c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14)
+        c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(14), bottom: 0, trailing: dp(14))
         c.title = title
         c.titleLineBreakMode = .byTruncatingTail
         c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in var a = a; a.font = font; return a }

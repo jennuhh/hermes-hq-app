@@ -15,7 +15,7 @@ import UIKit
 
 @MainActor final class MacCardRounder: NSObject {
     /// App points: about 10 on the screen, a macOS group box's.
-    static let radius: CGFloat = 13
+    static let radius: CGFloat = MacIdiom.pt(13)
 
     private weak var list: UICollectionView?
     private var watches: [NSKeyValueObservation] = []

@@ -84,15 +84,15 @@ nonisolated struct MemoBubbleGeometry: @unchecked Sendable {
 // MARK: - Layout
 
 nonisolated enum MemoBubbleLayout {
-    static let minWidth: CGFloat = 236
+    static let minWidth: CGFloat = MacIdiom.pt(236)
     /// The card's inset from the bubble's edge, and the play disc's inset inside the card.
-    static let cardInset: CGFloat = 6
-    static let cardPad: CGFloat = 8
-    static let disc: CGFloat = 40
-    static let waveHeight: CGFloat = 24
+    static let cardInset: CGFloat = MacIdiom.pt(6)
+    static let cardPad: CGFloat = MacIdiom.pt(8)
+    static let disc: CGFloat = MacIdiom.pt(40)
+    static let waveHeight: CGFloat = MacIdiom.pt(24)
     /// 3 pt rounded bars with 2 pt gaps.
-    static let barWidth: CGFloat = 3
-    static let barGap: CGFloat = 2
+    static let barWidth: CGFloat = MacIdiom.half(3)
+    static let barGap: CGFloat = MacIdiom.half(2)
     static var barPitch: CGFloat { barWidth + barGap }
 
     static func fonts(_ style: ChatStyle) -> (words: UIFont, state: UIFont, more: UIFont, length: UIFont, speed: UIFont) {
@@ -154,26 +154,26 @@ nonisolated enum MemoBubbleLayout {
 
         // The card: the play disc, then the waveform with the length (and the speed, while it plays) under it.
         let lengthLine = ceil(f.length.lineHeight)
-        let speedH = max(18, ceil(f.speed.lineHeight) + 2)
-        let columnH = waveHeight + 2 + max(lengthLine, speedH)
+        let speedH = max(18, ceil(f.speed.lineHeight) + MacIdiom.pt(2))
+        let columnH = waveHeight + dp(2) + max(lengthLine, speedH)
         let cardH = ceil(max(disc, columnH) + 2 * cardPad)
         let card = CGRect(x: cardInset, y: cardInset, width: bubbleW - 2 * cardInset, height: cardH)
         let discFrame = CGRect(x: card.minX + cardPad, y: card.midY - disc / 2, width: disc, height: disc)
-        let playFrame = discFrame.insetBy(dx: -2, dy: -2)
+        let playFrame = discFrame.insetBy(dx: -dp(2), dy: -dp(2))
         // The bars take the card's width after the disc (V10: never clipped).
-        let waveX = discFrame.maxX + 10
+        let waveX = discFrame.maxX + dp(10)
         let bars = barCount(waveWidth: max(8, card.maxX - 12 - waveX))
         let columnY = (card.midY - columnH / 2).rounded()
         let waveFrame = CGRect(x: waveX, y: columnY, width: CGFloat(bars) * barPitch - barGap, height: waveHeight)
         let lengthW = ceil(("00:00" as NSString).size(withAttributes: [.font: f.length]).width)
-        let lineY = waveFrame.maxY + 2
+        let lineY = waveFrame.maxY + dp(2)
         let lineH = max(lengthLine, speedH)
         let lengthFrame = CGRect(x: waveX, y: lineY + (lineH - lengthLine) / 2, width: lengthW, height: lengthLine)
         // The speed's capsule ends where the bars end; its 44 pt target starts under them, so a tap on the bars seeks.
-        let capsuleW = ceil(("1.5×" as NSString).size(withAttributes: [.font: f.speed]).width) + 14
+        let capsuleW = ceil(("1.5×" as NSString).size(withAttributes: [.font: f.speed]).width) + dp(14)
         let capsule = CGRect(x: waveFrame.maxX - capsuleW, y: lineY + (lineH - speedH) / 2, width: capsuleW, height: speedH)
         let speedW = max(44, capsuleW + 8)
-        let speedFrame = CGRect(x: capsule.midX - speedW / 2, y: waveFrame.maxY, width: speedW, height: 44)
+        let speedFrame = CGRect(x: capsule.midX - speedW / 2, y: waveFrame.maxY, width: speedW, height: dp(44))
         let speedCapsule = capsule.offsetBy(dx: -speedFrame.minX, dy: -speedFrame.minY)
         var y = card.maxY
 
@@ -183,8 +183,8 @@ nonisolated enum MemoBubbleLayout {
             y += 4
             let failW = ceil(("Couldn’t load audio" as NSString).size(withAttributes: [.font: f.state]).width)
             // 32 pt, or the words' own line at the largest sizes; Try Again's target is centred on it.
-            let lineH = max(32, ceil(f.state.lineHeight) + 4)
-            let retryW = max(44, ceil(("Try Again" as NSString).size(withAttributes: [.font: f.more]).width) + 20)
+            let lineH = max(32, ceil(f.state.lineHeight) + MacIdiom.pt(4))
+            let retryW = max(44, ceil(("Try Again" as NSString).size(withAttributes: [.font: f.more]).width) + dp(20))
             // The words give way to the button, which keeps its whole label.
             let shownFailW = max(0, min(failW, contentW - retryW - 2))
             failFrame = CGRect(x: padH, y: y, width: shownFailW, height: lineH)
@@ -218,10 +218,10 @@ nonisolated enum MemoBubbleLayout {
             moreTitle = memo.open ? "Less" : "More"
             // A 30 pt line (taller at the largest sizes, so the word fits it), a 44 pt target centred on it; the time
             // shares it.
-            let line = max(30, ceil(f.more.lineHeight) + 4)
+            let line = max(30, ceil(f.more.lineHeight) + MacIdiom.pt(4))
             let target = max(44, line)
             moreFrame = CGRect(x: padH - 10, y: y - (target - line) / 2,
-                               width: max(44, ceil((moreTitle! as NSString).size(withAttributes: [.font: f.more]).width) + 20), height: target)
+                               width: max(44, ceil((moreTitle! as NSString).size(withAttributes: [.font: f.more]).width) + dp(20)), height: target)
             y += line
         } else if reserve > 0 && lastLineMaxX + reserve > contentW {
             y += style.timeLineHeight + 4
@@ -364,9 +364,9 @@ final class MemoBubbleView: UIView {
     private let speedCapsule = UIView()
     private let speedLabel = UILabel()
     private let failLabel = UILabel()
-    private let retryButton = UIButton(type: .system)
+    private let retryButton = UIButton(type: .system).hqPad()
     private let wordsView = TextDrawView()
-    private let moreButton = UIButton(type: .system)
+    private let moreButton = UIButton(type: .system).hqPad()
     private var link: CADisplayLink?
     /// The waveform's scrub. Only it is gated (horizontal drags only); the table's own pan is never touched, so a
     /// vertical drag that starts on a memo scrolls the chat.
@@ -387,7 +387,7 @@ final class MemoBubbleView: UIView {
         disc.shadowColor = UIColor.black.cgColor
         disc.shadowOpacity = 0.22
         disc.shadowRadius = 3
-        disc.shadowOffset = CGSize(width: 0, height: 1.5)
+        disc.shadowOffset = CGSize(width: 0, height: dp(1.5))
         playButton.layer.addSublayer(disc)
         playGlyph.contentMode = .center
         playGlyph.isUserInteractionEnabled = false
@@ -551,7 +551,7 @@ final class MemoBubbleView: UIView {
             moreButton.isHidden = false
             moreButton.frame = more
             var config = UIButton.Configuration.plain()
-            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10)
+            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(10), bottom: 0, trailing: dp(10))
             config.attributedTitle = AttributedString(title, attributes: AttributeContainer([
                 .font: HQFont.face(ofSize: g.stateFont.pointSize, weight: .semibold), .foregroundColor: ChatPalette.meText,
             ]))
@@ -614,12 +614,12 @@ final class MemoBubbleView: UIView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         disc.fillColor = ChatPalette.meText.resolvedColor(with: traitCollection).cgColor
         CATransaction.commit()
-        let config = UIImage.SymbolConfiguration(pointSize: 16, weight: .bold)
+        let config = UIImage.SymbolConfiguration(pointSize: MacIdiom.half(16), weight: .bold)
         let glyph = glyphColor()
         playGlyph.image = UIImage(systemName: playing ? "pause.fill" : "play.fill", withConfiguration: config)?
             .withTintColor(glyph, renderingMode: .alwaysOriginal)
         // The triangle's weight sits left of its box: nudged right so it looks centred in the disc.
-        playGlyph.frame = playButton.bounds.offsetBy(dx: playing ? 0 : 1.5, dy: 0)
+        playGlyph.frame = playButton.bounds.offsetBy(dx: playing ? 0 : dp(1.5), dy: 0)
         spinner.color = glyph
         if state == .loading {
             playGlyph.isHidden = true

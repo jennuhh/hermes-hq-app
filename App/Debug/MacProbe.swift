@@ -136,7 +136,8 @@ import UIKit
         for ns in all {
             guard let frame = (ns.value(forKey: "frame") as? NSValue)?.cgRectValue, frame.width > 50,
                   (ns.value(forKey: "visible") as? Bool) == true else { continue }
-            if abs(window.bounds.width / frame.width - 1.2987) < 0.02, abs(window.bounds.height / frame.height - 1.2987) < 0.03 {
+            let ratio = 1 / MacTypeSteps.catalyst
+            if abs(window.bounds.width / frame.width - ratio) < 0.02, abs(window.bounds.height / frame.height - ratio) < 0.03 {
                 let screen = (ns.value(forKey: "screen") as? NSObject)?.value(forKey: "frame") as? NSValue
                 let primary = ((NSClassFromString("NSScreen") as? NSObject.Type)?.value(forKey: "screens") as? [NSObject])?.first
                 let height = (primary?.value(forKey: "frame") as? NSValue)?.cgRectValue.height ?? screen?.cgRectValue.height ?? 0

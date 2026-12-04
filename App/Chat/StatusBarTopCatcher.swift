@@ -36,7 +36,7 @@ final class StatusBarTopCatcher: UIScrollView, UIScrollViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         // Always a point below its own top: a scroll view already at its top is skipped by the status bar.
-        let size = CGSize(width: bounds.width, height: bounds.height + 2)
+        let size = CGSize(width: bounds.width, height: bounds.height + dp(2))
         if contentSize != size { contentSize = size }
         if contentOffset.y != 1 { contentOffset = CGPoint(x: 0, y: 1) }
     }

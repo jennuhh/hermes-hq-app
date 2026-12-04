@@ -170,7 +170,7 @@ extension WorkingArc {
     /// ring does: a circle round a plain round head or a dot-matrix head, the head's own edge round any other bare
     /// Shapes head (a blob, a cloud: owner, the square round Inbox's blob read as a different animation from Hermes's
     /// circle), else the app-icon corner (22.37 %) of a tile or photo so it never cuts a corner.
-    static let faceOutset: CGFloat = 3
+    static let faceOutset: CGFloat = MacIdiom.half(3)
     static let faceLine: CGFloat = 1.25
 
     @MainActor static func faceShape(raw: JSONValue?, profile: String, size: CGFloat) -> Shape {
@@ -213,7 +213,7 @@ extension WorkingArc {
     static let rowLine: CGFloat = 1.25
     static var rowCorner: CGFloat { HQShape.radius(14, .inline) }
     static var rowInsets: EdgeInsets {
-        guard Theme.isDesktop else { return EdgeInsets(top: 5, leading: 8, bottom: 5, trailing: 8) }
+        guard Theme.isDesktop else { return EdgeInsets(top: dp(5), leading: dp(8), bottom: dp(5), trailing: dp(8)) }
         let inset = DesktopRows.pressInset
         return EdgeInsets(top: inset.top, leading: inset.leading, bottom: inset.bottom, trailing: inset.trailing)
     }

@@ -44,8 +44,8 @@ final class GoalOfferCell: ChatBaseCell {
     private var buttons: [UIButton] = []
     private let status = UILabel()
     private let statusMark = UIImageView()
-    private let undoButton = UIButton(type: .system)
-    private let quietButton = UIButton(type: .system)
+    private let undoButton = UIButton(type: .system).hqPad()
+    private let quietButton = UIButton(type: .system).hqPad()
     private let quietNote = UILabel()
     private var layout: GoalOfferLayout?
     private var foot = GoalOfferFoot()
@@ -107,7 +107,7 @@ final class GoalOfferCell: ChatBaseCell {
             kickerFace.isHidden = r.kickerBot == nil
             kickerFace.frame = CGRect(x: frame.minX, y: frame.midY - side / 2, width: side, height: side)
             kickerFace.layer.cornerRadius = side * 0.28
-            let x = r.kickerBot == nil ? frame.minX : kickerFace.frame.maxX + 6
+            let x = r.kickerBot == nil ? frame.minX : kickerFace.frame.maxX + dp(6)
             kicker.frame = CGRect(x: x, y: frame.minY, width: frame.maxX - x, height: frame.height)
             let parts = words.components(separatedBy: " · ")
             let text = NSMutableAttributedString(string: parts.first ?? words, attributes: [
@@ -208,9 +208,9 @@ final class GoalOfferCell: ChatBaseCell {
                 trailText = line.line.botName ?? bot
                 v.face.isHidden = false
                 let width = ceil((trailText as NSString).size(withAttributes: [.font: v.trail.font as Any]).width)
-                let textW = min(width, line.trailFrame.width - side - 5)
+                let textW = min(width, line.trailFrame.width - side - dp(5))
                 v.trail.frame = CGRect(x: line.trailFrame.maxX - textW, y: line.trailFrame.minY, width: textW, height: line.trailFrame.height)
-                v.face.frame = CGRect(x: v.trail.frame.minX - 5 - side, y: line.trailFrame.midY - side / 2, width: side, height: side)
+                v.face.frame = CGRect(x: v.trail.frame.minX - dp(5) - side, y: line.trailFrame.midY - side / 2, width: side, height: side)
                 v.face.layer.cornerRadius = side * 0.28
             } else {
                 trailText = line.line.milestone ? line.line.due : (line.line.due.isEmpty ? "You" : "You · \(line.line.due)")
@@ -220,7 +220,7 @@ final class GoalOfferCell: ChatBaseCell {
             v.trail.text = trailText
         }
         while moreButtons.count < g.mores.count {
-            let button = UIButton(type: .system)
+            let button = UIButton(type: .system).hqPad()
             button.contentHorizontalAlignment = .leading
             button.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
             button.accessibilityIdentifier = "chat.goal-offer.more"
@@ -238,7 +238,7 @@ final class GoalOfferCell: ChatBaseCell {
         }
         let mark = ceil(g.font.pointSize * 1.1)
         statusMark.frame = CGRect(x: g.buttonsFrame.minX, y: g.buttonsFrame.midY - mark / 2, width: mark, height: mark)
-        undoButton.frame = CGRect(x: g.buttonsFrame.maxX - 90, y: g.buttonsFrame.minY, width: 90, height: g.buttonsFrame.height)
+        undoButton.frame = CGRect(x: g.buttonsFrame.maxX - dp(90), y: g.buttonsFrame.minY, width: dp(90), height: g.buttonsFrame.height)
         if let frame = g.quietFrame {
             quietButton.frame = frame
             quietNote.frame = frame
@@ -290,12 +290,12 @@ final class GoalOfferCell: ChatBaseCell {
         // The buttons: one row, the filled one first, the others outlined; the same row holds the answered line.
         let shown: [GoalOfferButton] = foot.main.map { [$0] + foot.others } ?? []
         while buttons.count < shown.count {
-            let button = UIButton(type: .system)
+            let button = UIButton(type: .system).hqPad()
             button.addTarget(self, action: #selector(buttonTapped(_:)), for: .touchUpInside)
             contentView.addSubview(button)
             buttons.append(button)
         }
-        let gap: CGFloat = 8
+        let gap: CGFloat = dp(8)
         let count = CGFloat(max(1, shown.count))
         // Equal widths while every title fits; a narrow pane (the Mac's chat beside a goal) gives each what it needs.
         let natural = shown.map { item in
@@ -324,7 +324,7 @@ final class GoalOfferCell: ChatBaseCell {
             status.font = HQFont.face(ofSize: g.font.pointSize, weight: foot.good ? .semibold : .regular)
             status.textColor = foot.good ? Self.green : ChatPalette.label2
             status.text = foot.line
-            let x = foot.good ? statusMark.frame.maxX + 7 : g.buttonsFrame.minX
+            let x = foot.good ? statusMark.frame.maxX + dp(7) : g.buttonsFrame.minX
             status.frame = CGRect(x: x, y: g.buttonsFrame.minY, width: g.buttonsFrame.maxX - x - (foot.undo ? 96 : 0), height: g.buttonsFrame.height)
             undoButton.isHidden = !foot.undo
             set(undoButton, "Undo", font: g.font)
@@ -357,7 +357,7 @@ final class GoalOfferCell: ChatBaseCell {
         }
     }
 
-    static let titleInset: CGFloat = 6
+    static let titleInset: CGFloat = MacIdiom.pt(6)
 
     static func titleFont(_ font: UIFont, main: Bool, scale: CGFloat = 1) -> UIFont {
         HQFont.face(ofSize: font.pointSize * 0.94 * scale, weight: main ? .semibold : .medium)
@@ -470,10 +470,10 @@ struct GoalOfferCard: View {
 
     var body: some View {
         let offer = model.offer
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             if let kicker = model.kicker {
-                HStack(spacing: 6) {
-                    HeadImage(raw: model.head, profile: offer.bot, size: 16).frame(width: 16, height: 16).accessibilityHidden(true)
+                HStack(spacing: dp(6)) {
+                    HeadImage(raw: model.head, profile: offer.bot, size: dp(16)).frame(width: dp(16), height: dp(16)).accessibilityHidden(true)
                     let parts = kicker.components(separatedBy: " · ")
                     (Text(parts.first ?? kicker).foregroundStyle(Color.hqTintText).fontWeight(.semibold)
                      + Text(parts.count > 1 ? " · " + parts.dropFirst().joined(separator: " · ") : "").foregroundStyle(Color.hqLabel2))
@@ -481,7 +481,7 @@ struct GoalOfferCard: View {
                         .lineLimit(1)
                 }
             }
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(7)) {
                 Image(systemName: "smallcircle.filled.circle")
                     .font(Font.hq(.footnote).weight(.semibold))
                     .foregroundStyle((model.goal?.tint ?? .blue).ink)
@@ -548,7 +548,7 @@ struct GoalOfferCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(TaskCardBackground())
         .accessibilityElement(children: .contain)
@@ -583,12 +583,12 @@ struct GoalOfferCard: View {
 
     @ViewBuilder private func buttons(_ foot: GoalOfferFoot) -> some View {
         if let main = foot.main {
-            VStack(spacing: 8) {   // the card's own spacing, as when these sat in it directly
+            VStack(spacing: dp(8)) {   // the card's own spacing, as when these sat in it directly
                 let all = [main] + foot.others
                 if typeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: 8) { ForEach(all, id: \.self) { button($0) } }
+                    VStack(alignment: .leading, spacing: dp(8)) { ForEach(all, id: \.self) { button($0) } }
                 } else {
-                    HStack(spacing: 8) { ForEach(all, id: \.self) { button($0).frame(maxWidth: .infinity) } }
+                    HStack(spacing: dp(8)) { ForEach(all, id: \.self) { button($0).frame(maxWidth: .infinity) } }
                 }
                 if let quiet = foot.quiet {
                     Button { tap(quiet) } label: {
@@ -603,7 +603,7 @@ struct GoalOfferCard: View {
     }
 
     private func answeredLine(_ foot: GoalOfferFoot) -> some View {
-            HStack(spacing: 7) {
+            HStack(spacing: dp(7)) {
                 if foot.good {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(TodoInk.color(.ready)).accessibilityHidden(true)
                 }
@@ -620,12 +620,12 @@ struct GoalOfferCard: View {
                         .accessibilityIdentifier("goal.offer-card.undo")
                 }
             }
-            .frame(minHeight: 34)
+            .frame(minHeight: dp(34))
     }
 
     private func button(_ item: GoalOfferButton) -> some View {
         Button { tap(item) } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: dp(5)) {
                 if model.busy, item.main { ProgressView().controlSize(.mini) }
                 Text(item.title)
             }
@@ -637,7 +637,7 @@ struct GoalOfferCard: View {
     }
 
     private func section<Content: View>(_ header: String?, @ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             if let header {
                 Text(header.uppercased())
                     .font(Font.hq(.caption2).weight(.semibold))
@@ -650,7 +650,7 @@ struct GoalOfferCard: View {
     }
 
     private func line<Trail: View>(_ title: String, milestone: Bool, added: Bool, gone: Bool, @ViewBuilder trail: () -> Trail) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
             Image(systemName: GoalOffers.lineMark(milestone: milestone, added: added))   // [goals set-up] added, not done
                 .font(Font.hq(.footnote))
                 .foregroundStyle(added ? TodoInk.color(.ready) : Color.hqLabel3)
@@ -663,7 +663,7 @@ struct GoalOfferCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             trail()
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, dp(2))
         .accessibilityElement(children: .combine)
         .accessibilityValue(GoalOffers.lineState(added: added))
     }
@@ -672,7 +672,7 @@ struct GoalOfferCard: View {
     /// plan is undone or declined, as the plan's lines are).
     private func setupLine(_ row: GoalSetupRow, gone: Bool) -> some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 1))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: dp(8)))
         return layout {
             Text(row.label)
                 .font(Font.hq(.footnote))
@@ -685,7 +685,7 @@ struct GoalOfferCard: View {
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, dp(2))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(GoalOffers.setupSpoken(row))
         .accessibilityIdentifier("goal.offer-card.setup.\(row.key)")
@@ -694,8 +694,8 @@ struct GoalOfferCard: View {
     @ViewBuilder private func trail(due: String?, bot: String?, milestone: Bool) -> some View {
         let day = TodoDates.due(due).map { TodoWords.day($0.date, now: Date()) }
         if let bot {
-            HStack(spacing: 4) {
-                HeadImage(raw: model.heads[bot], profile: bot, size: 14).frame(width: 14, height: 14).accessibilityHidden(true)
+            HStack(spacing: dp(4)) {
+                HeadImage(raw: model.heads[bot], profile: bot, size: dp(14)).frame(width: dp(14), height: dp(14)).accessibilityHidden(true)
                 Text(name(bot)).lineLimit(1)
             }
             .font(Font.hq(.caption))
@@ -713,7 +713,7 @@ struct GoalOfferCard: View {
             Text("\(n) more ›").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
         }
         .buttonStyle(.plain)
-        .padding(.leading, 22)
+        .padding(.leading, dp(22))
         .accessibilityLabel("\(n) more")
         .accessibilityHint("Shows the whole card")
         .accessibilityIdentifier("goal.offer-card.more")
@@ -731,8 +731,8 @@ struct GoalCardButtonStyle: ButtonStyle {
             .font(Font.hq(.footnote).weight(.semibold))
             .lineLimit(1)
             .minimumScaleFactor(0.8)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.horizontal, dp(10))
+            .padding(.vertical, dp(8))
             .opacity(configuration.isPressed ? 0.6 : 1)
             .opacity(enabled ? 1 : 0.45)
         if DeviceWord.isMac || Theme.isDesktop {
@@ -853,7 +853,7 @@ struct GoalStallCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             Text(GoalViews.stallLine(stall))
                 .font(Font.hq(.footnote).weight(.semibold))
                 .foregroundStyle(Color.hqOrange)
@@ -873,21 +873,21 @@ struct GoalStallCard: View {
                     .accessibilityHint("Keeps the goal under Let Go").accessibilityIdentifier("goal.stall.let-go")
             }
             if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 8) { buttons }
+                VStack(alignment: .leading, spacing: dp(8)) { buttons }
             } else {
-                HStack(spacing: 8) { buttons }   // equal widths: each label fills its share (board 4)
+                HStack(spacing: dp(8)) { buttons }   // equal widths: each label fills its share (board 4)
             }
             Button("Keep Going", action: keep)
                 .font(Font.hq(.footnote))
                 .foregroundStyle(Color.hqLabel2)
                 .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, minHeight: 30)
+                .frame(maxWidth: .infinity, minHeight: dp(30))
                 .contentShape(Rectangle())
                 .accessibilityHint("Asks again in two weeks")
                 .accessibilityIdentifier("goal.stall.keep")
         }
         .disabled(!enabled)
-        .padding(12)
+        .padding(dp(12))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : 14, style: .continuous)

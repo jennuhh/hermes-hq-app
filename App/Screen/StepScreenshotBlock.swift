@@ -17,7 +17,7 @@ final class StepScreenshotBlock: UIView {
     private let picture = UIImageView()
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let note = UILabel()
-    private let link = UIButton(configuration: .plain())
+    private let link = UIButton(configuration: .plain()).hqPad()
     private var height: NSLayoutConstraint?
     private var task: Task<Void, Never>?
     private var image: UIImage?
@@ -53,16 +53,16 @@ final class StepScreenshotBlock: UIView {
         note.textColor = HQPalette.label2
         note.accessibilityIdentifier = "step.screenshot.expired"
         link.configuration?.title = "Open image: \(shot.fileName)"
-        link.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0)
+        link.configuration?.contentInsets = NSDirectionalEdgeInsets(top: dp(12), leading: 0, bottom: dp(12), trailing: 0)
         link.contentHorizontalAlignment = .leading
         link.accessibilityIdentifier = "step.screenshot.open"
         link.addAction(UIAction { [weak self] _ in self?.load() }, for: .primaryActionTriggered)
         let stack = UIStackView(arrangedSubviews: [label, frameView, note, link])
         stack.axis = .vertical
-        stack.spacing = 6
+        stack.spacing = dp(6)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
-        let tall = frameView.heightAnchor.constraint(equalToConstant: 180)
+        let tall = frameView.heightAnchor.constraint(equalToConstant: dp(180))
         height = tall
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),

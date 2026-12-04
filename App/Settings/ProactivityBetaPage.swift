@@ -486,7 +486,7 @@ struct ProactivityBetaView: View {
         } footer: {
             if case .ready(let status) = model.phase {
                 ProactivitySectionFooter(model: model, place: .main) {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: dp(6)) {
                         if status.enabled && ProactivityBeta.scheduleTrouble(status) {
                             HQSectionFooter {
                                 Label {
@@ -535,18 +535,18 @@ struct ProactivityBetaView: View {
                 Haptics.play(.light)
                 Task { await model.install() }
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     if installing { ProgressView() }
                     Text(installing ? "Installing…" : "Install for \(model.botName)").font(Font.hq(.body).weight(.semibold))
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 4)
+                .padding(.vertical, dp(4))
             }
             .hqProminentButtonStyle()
             .buttonBorderShape(.capsule)
             .disabled(installing)
             .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            .listRowInsets(EdgeInsets(top: dp(4), leading: 0, bottom: dp(4), trailing: 0))
             .hqDesktopBareRow()
             .accessibilityIdentifier("proactivity.install")
         } footer: {
@@ -575,7 +575,7 @@ struct ProactivityBetaView: View {
                 .font(Font.hq(.subheadline))
                 .foregroundStyle(Color.hqLabel2)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 4)
+                .padding(.vertical, dp(4))
 
             if model.canAskRestart {
                 Button {
@@ -605,7 +605,7 @@ struct ProactivityBetaView: View {
 
     private func failedSection(_ message: String) -> some View {
         Section {
-            VStack(spacing: 12) {
+            VStack(spacing: dp(12)) {
                 Image(systemName: "wifi.exclamationmark").font(Font.hq(.title2)).foregroundStyle(Color.hqLabel3)
                     .accessibilityHidden(true)
                 Text(message).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
@@ -619,7 +619,7 @@ struct ProactivityBetaView: View {
                 .accessibilityIdentifier("proactivity.retry")
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
+            .padding(.vertical, dp(12))
         }
     }
 
@@ -650,7 +650,7 @@ struct ProactivityBetaView: View {
                 Button {
                     PluginUpdateFlow.shared.run(model: app, only: .init(profile: model.profile, name: ProactivityBeta.pluginName), preferCached: true, from: router.presenter)
                 } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: dp(12)) {
                         SettingsRowLabel(title: updating ? "Updating Proactivity…" : "Update Available", systemImage: "arrow.down.circle")
                         Spacer(minLength: 16)
                         if updating { ProgressView().controlSize(.small) } else { CountBadgeView(count: 1) }
@@ -697,7 +697,7 @@ struct ProactivityBetaView: View {
                 Haptics.play(.light)
                 Task { await model.checkIn() }
             } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     SettingsRowLabel(
                         title: checking ? "Checking In…" : "Check In Now",
                         systemImage: "bolt",
@@ -762,7 +762,7 @@ struct ProactivityBetaView: View {
             HQSectionLabel { Text(ProactivityBeta.SectionTitle.when) }
         } footer: {
             ProactivitySectionFooter(model: model, place: .schedule) {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(6)) {
                     if let overlap = ProactivityBeta.quietOverlapNote(status) {
                         HQSectionFooter {
                             Label {
@@ -785,7 +785,7 @@ struct ProactivityBetaView: View {
 
     @ViewBuilder
     private var pausedRows: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: dp(12)) {
             SettingsRowLabel(
                 title: "Check-Ins Are Paused",
                 systemImage: "pause.circle",
@@ -914,7 +914,7 @@ struct ProactivityBetaView: View {
                         model.set("daily_message_budget", .number(Double(next)), at: .limits, debounceMs: 400) { $0.messagesLimit24h = next }
                     }
                 ), in: 0...10) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: dp(10)) {
                         SettingsRowLabel(
                             title: "Extra Messages",
                             systemImage: "message",
@@ -934,7 +934,7 @@ struct ProactivityBetaView: View {
             HQSectionLabel { Text(ProactivityBeta.SectionTitle.reach) }
         } footer: {
             ProactivitySectionFooter(model: model, place: .limits) {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(6)) {
                     if status.hasScheduleSettings {
                         HQSectionFooter { Text("Scheduled check-ins don’t count toward Extra Messages.") }
                     }
@@ -975,7 +975,7 @@ struct ProactivityBetaView: View {
         } header: {
             HQSectionLabel { Text(ProactivityBeta.SectionTitle.watch) }
         } footer: {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: dp(6)) {
                 HQSectionFooter {
                     Label {
                         Text("Read-only, always. Nothing is sent, booked, paid, posted or deleted without you.")
@@ -1040,30 +1040,30 @@ private struct ProactivityHeaderRow: View {
     var body: some View {
         let look = look
         let forceStack = typeSize.isAccessibilitySize
-        HStack(alignment: .center, spacing: 14) {
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
+        HStack(alignment: .center, spacing: dp(14)) {
+            RoundedRectangle(cornerRadius: dp(11), style: .continuous)
                 .fill(look.ink.opacity(0.15))
-                .frame(width: 44, height: 44)
+                .frame(width: dp(44), height: dp(44))
                 .overlay {
                     Image(systemName: look.glyph).font(Font.hqSystem(size: 21, weight: .semibold)).foregroundStyle(look.ink)
                         .contentTransition(.symbolEffect(.replace))
                 }
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 if forceStack {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: dp(4)) {
                         titleRow
                         botMenu
                     }
                 } else {
                     ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .center, spacing: 8) {
+                        HStack(alignment: .center, spacing: dp(8)) {
                             titleRow
                             Spacer(minLength: 8)
                             botMenu
                         }
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: dp(4)) {
                             titleRow
                             botMenu
                         }
@@ -1074,12 +1074,12 @@ private struct ProactivityHeaderRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, dp(6))
         .animation(HQMotion.swiftUI(.easeInOut(duration: 0.2)), value: look.words)
     }
 
     private var titleRow: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: dp(6)) {
             Text("Proactivity").font(Font.hq(.title3).weight(.hqBold)).foregroundStyle(Color.hqLabel)
                 .lineLimit(1)
             ConnectorStateBadge(words: "Beta", tone: .quiet)
@@ -1105,17 +1105,17 @@ private struct ProactivityHeaderRow: View {
                     }
                     .pickerStyle(.inline)
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: dp(4)) {
                         Text(model.botName).lineLimit(1).truncationMode(.tail)
                         Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption2).weight(.semibold))
                     }
                     .font(Font.hq(.subheadline).weight(.medium))
                     .foregroundStyle(Color.hqLabel)
-                    .frame(maxWidth: 160, minHeight: 32)
-                    .padding(.horizontal, 10)
+                    .frame(maxWidth: dp(160), minHeight: dp(32))
+                    .padding(.horizontal, dp(10))
                     .background(Color.hqLabel.opacity(0.08), in: Capsule())
                     .contentShape(Rectangle())
-                    .frame(minHeight: 44)
+                    .frame(minHeight: dp(44))
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
@@ -1144,16 +1144,16 @@ private struct ProactivityMetricsStrip: View {
 
     var body: some View {
         if typeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: dp(8)) {
                 stackedMetric("Waiting on You", value: status.waiting == 0 ? "None" : "\(status.waiting)",
                               tint: status.waiting > 0 ? .hqOrange : .hqLabel2, id: "proactivity.waiting")
                 stackedMetric("Open Items", value: ProactivityBeta.openItemsWords(status), tint: .hqLabel2, id: "proactivity.open-items")
                 stackedMetric(ProactivityBeta.usageTodayLabel(status), value: ProactivityBeta.messagesTodayWords(status), tint: .hqLabel2, id: "proactivity.messages-today")
                 stackedMetric("Last Looked", value: ProactivityBeta.lastLookedWords(status.lastCheckAt), tint: .hqLabel2, id: "proactivity.last-looked")
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, dp(4))
         } else {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: dp(10)) {
                 HStack(spacing: 0) {
                     metricColumn(
                         value: waitingWords,
@@ -1186,7 +1186,7 @@ private struct ProactivityMetricsStrip: View {
                     )
                 }
 
-                HStack(spacing: 5) {
+                HStack(spacing: dp(5)) {
                     Image(systemName: "clock")
                         .font(Font.hq(.caption2))
                         .foregroundStyle(Color.hqLabel3)
@@ -1202,21 +1202,21 @@ private struct ProactivityMetricsStrip: View {
                 .accessibilityValue(ProactivityBeta.lastLookedWords(status.lastCheckAt))
                 .accessibilityIdentifier("proactivity.last-looked")
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, dp(6))
         }
     }
 
     private var divider: some View {
         Rectangle()
             .fill(Color.hqStroke)
-            .frame(width: 1, height: 28)
+            .frame(width: 1, height: dp(28))
             .accessibilityHidden(true)
     }
 
     private func metricColumn(value: String, label: String, valueColor: Color,
                               spokenLabel: String, spokenValue: String,
                               leading: CGFloat, trailing: CGFloat, id: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: dp(2)) {
             Text(value)
                 .font(Font.hq(.title3).weight(.semibold))
                 .monospacedDigit()
@@ -1254,20 +1254,20 @@ private struct ProactivityPitchRow: View {
     var tint: Color
     var title: String
     var detail: String
-    @ScaledMetric(relativeTo: .body) private var column: CGFloat = 28
+    @ScaledMetric(relativeTo: .body) private var column: CGFloat = dp(28)
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
             Image(systemName: symbol).font(Font.hq(.body).weight(.medium)).foregroundStyle(tint)
                 .frame(width: column)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: dp(2)) {
                 Text(title).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
                 Text(detail).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
         .accessibilityElement(children: .combine)
     }
 }

@@ -9,7 +9,7 @@ import UIKit
 /// The sheets on the iPhone and iPad (and the Mac's own sheets) keep their looks.
 @MainActor enum InspectorLook {
     /// The panel's side margin, which every tab's rows start and end at.
-    static let margin: CGFloat = 16
+    static let margin: CGFloat = MacIdiom.pt(16)
     /// A row's words.
     static var textFont: UIFont { HQFont.preferred(.subheadline) }
     /// A label beside a value: the row's size, in the secondary colour.
@@ -46,12 +46,12 @@ import UIKit
         label.lineBreakMode = .byTruncatingMiddle
         label.adjustsFontForContentSizeCategory = true
         label.translatesAutoresizingMaskIntoConstraints = false
-        let view = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: (detailFont.lineHeight + 12).rounded(.up)))
+        let view = UIView(frame: CGRect(x: 0, y: 0, width: dp(320), height: (detailFont.lineHeight + MacIdiom.pt(12)).rounded(.up)))
         view.addSubview(label)
         NSLayoutConstraint.activate([
             label.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: margin),
             label.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -margin),
-            label.topAnchor.constraint(equalTo: view.topAnchor, constant: 4),
+            label.topAnchor.constraint(equalTo: view.topAnchor, constant: dp(4)),
         ])
         view.isAccessibilityElement = true
         view.accessibilityLabel = text.string

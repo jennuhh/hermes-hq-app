@@ -71,7 +71,7 @@ final class UndoPill: UIView {
     /// The glass is a 22 pt card (two lines), not a capsule: the Mac's backing follows its shape.
     private var roundedCard = false
     private let label = UILabel()
-    private let button = UIButton(type: .system)
+    private let button = UIButton(type: .system).hqPad()
     private let dot = UILabel()
     /// The smaller lines under the words (the way back, the detail).
     private var lines: [UILabel] = []
@@ -126,22 +126,22 @@ final class UndoPill: UIView {
             let bar = tabs.tabBar
             return !tabs.isTabBarHidden && !bar.isHidden && bar.isDescendant(of: view) ? bar : nil
         }
-        let bottom = tabBar.map { pill.bottomAnchor.constraint(equalTo: $0.topAnchor, constant: -8) }
-            ?? pill.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8)
+        let bottom = tabBar.map { pill.bottomAnchor.constraint(equalTo: $0.topAnchor, constant: -dp(8)) }
+            ?? pill.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -dp(8))
         #if targetEnvironment(macCatalyst)
         if let messageBar, messageBar.isDescendant(of: view) {
             // Over the message bar while the chat is there; at the pane's foot should the chat go first.
             bottom.priority = .defaultLow
-            pill.bottomAnchor.constraint(lessThanOrEqualTo: messageBar.topAnchor, constant: -8).isActive = true
+            pill.bottomAnchor.constraint(lessThanOrEqualTo: messageBar.topAnchor, constant: -dp(8)).isActive = true
         }
         #endif
         NSLayoutConstraint.activate([
             bottom,
             pill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            pill.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16),
-            pill.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
+            pill.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: dp(16)),
+            pill.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -dp(16)),
         ])
-        pill.wrapLines(within: view.bounds.width - 32)
+        pill.wrapLines(within: view.bounds.width - dp(32))
         shown = pill
         pill.origin = origin
         pill.begin()
@@ -193,7 +193,7 @@ final class UndoPill: UIView {
             next.font = HQFont.preferred(.subheadline).withWeight(.semibold)
             return next
         }
-        config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 8, bottom: 10, trailing: 14)
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(10), leading: dp(8), bottom: dp(10), trailing: dp(14))
         button.configuration = config
         button.accessibilityIdentifier = "undo-pill.undo"
         PointerEffects.outline(button) { [weak button] in
@@ -201,7 +201,7 @@ final class UndoPill: UIView {
             let box = button.bounds
             guard box.width > 12, box.height > 12 else { return nil }
             let rtl = button.effectiveUserInterfaceLayoutDirection == .rightToLeft
-            let rect = box.inset(by: UIEdgeInsets(top: 6, left: rtl ? 8 : 2, bottom: 6, right: rtl ? 2 : 8))
+            let rect = box.inset(by: UIEdgeInsets(top: dp(6), left: rtl ? 8 : 2, bottom: dp(6), right: rtl ? 2 : 8))
             guard rect.width > 0, rect.height > 0 else { return nil }
             return PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule))
         }
@@ -244,20 +244,20 @@ final class UndoPill: UIView {
             stack.spacing = 1
             stack.alignment = .leading
             stack.isLayoutMarginsRelativeArrangement = showsUndo   // without Undo the row has these margins
-            stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0)
+            stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(10), leading: 0, bottom: dp(10), trailing: 0)
             words = stack
-            glass.cornerConfiguration = .uniformCorners(radius: .fixed(22))
+            glass.cornerConfiguration = .uniformCorners(radius: .fixed(dp(22)))
             roundedCard = true
         }
         let row = UIStackView(arrangedSubviews: [words, dot, button])
         row.axis = .horizontal
         row.alignment = .center
-        row.spacing = 6
+        row.spacing = dp(6)
         if !showsUndo {   // [groups] nothing to undo: the words alone, with the pill's own side padding
             dot.isHidden = true
             button.isHidden = true
             row.isLayoutMarginsRelativeArrangement = true
-            row.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 18)
+            row.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(10), leading: 0, bottom: dp(10), trailing: dp(18))
         }
         row.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(row)
@@ -268,9 +268,9 @@ final class UndoPill: UIView {
             glass.trailingAnchor.constraint(equalTo: trailingAnchor),
             row.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
             row.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
-            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 18),
+            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(18)),
             row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
         ])
         // A resting finger holds it.
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(holding(_:)))
@@ -345,9 +345,9 @@ final class UndoPill: UIView {
     /// The lines under the words wrap at the width the pill can have. Left to the row, "Archived tasks are on the
     /// desktop board." folded into four short lines whatever the room (seen on the Mac, 2026-10-23).
     private func wrapLines(within width: CGFloat) {
-        let beside = button.isHidden ? 18 : dot.intrinsicContentSize.width + button.intrinsicContentSize.width + 12
+        let beside = button.isHidden ? 18 : dot.intrinsicContentSize.width + button.intrinsicContentSize.width + dp(12)
         for line in lines { line.preferredMaxLayoutWidth = max(120, width - 18 - beside) }
-        label.preferredMaxLayoutWidth = max(120, width - 18 - beside)
+        label.preferredMaxLayoutWidth = max(120, width - dp(18) - beside)
     }
 
     /// Shows now, or waits (not drawn, clock not started) while the away pill has the place.

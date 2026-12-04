@@ -138,7 +138,7 @@ import UIKit
 
     /// `anchor`: the button it hangs off (the panel opens above it when there's more room above, as at the composer).
     /// `clearOf`: a larger view around the anchor that the panel must not cover (the composer the ☰ sits in).
-    init(placeholder: String, anchor: UIView, clearOf: UIView? = nil, width: CGFloat = 420, showsChecks: Bool = false,
+    init(placeholder: String, anchor: UIView, clearOf: UIView? = nil, width: CGFloat = dp(420), showsChecks: Bool = false,
          identifier: String) {
         self.placeholder = placeholder
         self.anchor = anchor
@@ -171,7 +171,7 @@ import UIKit
 
     /// A small button at the field's trailing end (Models' Refresh).
     func setAccessory(symbol: String, label: String, identifier: String, action: @escaping () -> Void) {
-        let button = UIButton(type: .system)
+        let button = UIButton(type: .system).hqPad()
         var config = UIButton.Configuration.plain()
         config.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(font: HQFont.preferred(.subheadline)))
         config.contentInsets = .zero
@@ -235,7 +235,7 @@ import UIKit
         panel.layer.cornerCurve = .continuous
         panel.layer.shadowColor = UIColor.black.cgColor
         panel.layer.shadowRadius = 18
-        panel.layer.shadowOffset = CGSize(width: 0, height: 8)
+        panel.layer.shadowOffset = CGSize(width: 0, height: dp(8))
         panel.accessibilityViewIsModal = true
         view.addSubview(panel)
         glassBack.isUserInteractionEnabled = false
@@ -310,7 +310,7 @@ import UIKit
 
         stateView.axis = .vertical
         stateView.alignment = .center
-        stateView.spacing = 6
+        stateView.spacing = dp(6)
         stateView.isHidden = true
         panel.addSubview(stateView)
 
@@ -341,20 +341,20 @@ import UIKit
 
     override var canBecomeFirstResponder: Bool { true }
 
-    // Metrics, in the app's points (the Mac draws them at 77 %).
-    static let pad: CGFloat = 8
+    // Metrics, in design points (`MacIdiom`: tuned on the iPad idiom's 77 %).
+    static let pad: CGFloat = MacIdiom.pt(8)
     /// [macpass-popups] The field's and the rows' inset from the panel's edges, as Open Quickly's: at 8 pt (the field)
     /// and 6 pt (the rows' marked box) they ran 5 to 6 px from the rounded edge.
-    static let inset: CGFloat = 12
+    static let inset: CGFloat = MacIdiom.pt(12)
     /// [Mac AAA 2026-11-16] Under the last row as much as beside it, so a marked last row sits in an even frame: at 6 pt
     /// its box stood twice as close to the foot as to the sides and the field to the top.
     static let foot: CGFloat = inset
     /// One row: 38 pt with the Mac's body text (≈ 29 pt on screen, a macOS table's large row).
-    static var rowHeight: CGFloat { (HQFont.preferred(.body).lineHeight + 16).rounded() }
-    static var headerHeight: CGFloat { (MacType.sectionHeader.lineHeight + 14).rounded() }   // [Mac AAA 2026-11-16]
-    private static var fieldHeight: CGFloat { (HQFont.preferred(.body).lineHeight + 14).rounded() }
+    static var rowHeight: CGFloat { (HQFont.preferred(.body).lineHeight + MacIdiom.pt(16)).rounded() }
+    static var headerHeight: CGFloat { (MacType.sectionHeader.lineHeight + MacIdiom.pt(14)).rounded() }   // [Mac AAA 2026-11-16]
+    private static var fieldHeight: CGFloat { (HQFont.preferred(.body).lineHeight + MacIdiom.pt(14)).rounded() }
     /// The iOS look's corners: the field's 8 pt box 8 pt inside them, concentric.
-    private static let glassRadius: CGFloat = 16
+    private static let glassRadius: CGFloat = MacIdiom.pt(16)
 
     private var isDesktop: Bool { Theme.isDesktop }
 
@@ -442,7 +442,7 @@ import UIKit
             clearBox != nil ? CGRect(x: frame.minX, y: 0, width: frame.width, height: bounds.height)
                             : CGRect(x: frame.minX + pad, y: 0, width: frame.width - 2 * pad, height: bounds.height)
         }.map { $0.intersection(window) }
-        let lane = column.flatMap { $0.width >= 240 ? $0 : nil } ?? window
+        let lane = column.flatMap { $0.width >= dp(240) ? $0 : nil } ?? window
         let w = min(width, lane.width)
         var y = inset
         // Field (and the accessory beside it); none while there is nothing to search.
@@ -450,14 +450,14 @@ import UIKit
         var fieldW = w - 2 * inset
         if let accessory {
             let side = fieldH
-            fieldW -= side + 4
+            fieldW -= side + dp(4)
             accessory.frame = CGRect(x: w - inset - side, y: y, width: side, height: fieldH)
         }
         fieldBox.frame = CGRect(x: inset, y: y, width: fieldW, height: fieldH)
         if let glass = fieldBox.viewWithTag(1) {
             let size = glass.intrinsicContentSize
-            glass.frame = CGRect(x: 9, y: ((fieldH - size.height) / 2).rounded(), width: size.width, height: size.height)
-            field.frame = CGRect(x: glass.frame.maxX + 6, y: 0, width: fieldW - glass.frame.maxX - 6 - 4, height: fieldH)
+            glass.frame = CGRect(x: dp(9), y: ((fieldH - size.height) / 2).rounded(), width: size.width, height: size.height)
+            field.frame = CGRect(x: glass.frame.maxX + dp(6), y: 0, width: fieldW - glass.frame.maxX - dp(6) - dp(4), height: fieldH)
         }
         y += fieldH
         if !note.isHidden {
@@ -479,7 +479,7 @@ import UIKit
 
         // Room: the space on the anchor's roomier side, less a margin.
         let anchorFrame = anchor.flatMap { $0.window != nil ? $0.convert($0.bounds, to: view) : nil }
-            ?? CGRect(x: pad * 3, y: bounds.maxY - 80, width: 40, height: 40)
+            ?? CGRect(x: pad * 3, y: bounds.maxY - dp(80), width: dp(40), height: dp(40))
         // [mac-audit] Owner 2026-11-02 (Mac audit #3): in the iOS look the ☰ sits on the composer's bottom row, so a panel
         // hung 6 pt above the ☰ covered the field's first line (the typed text, blurred bubbles through it). The panel
         // clears the whole composer instead, in both looks; its leading edge still follows the ☰.
@@ -509,7 +509,7 @@ import UIKit
         case .loading:
             stateView.isHidden = true
             table.isHidden = false
-            listH = min(maxList, 5 * Self.rowHeight + 10)
+            listH = min(maxList, 5 * Self.rowHeight + dp(10))
         case .rows:
             stateView.isHidden = true
             table.isHidden = false
@@ -542,7 +542,7 @@ import UIKit
             tallestList = listH
         }
         let foot = Self.foot
-        table.frame = CGRect(x: inset, y: listTop + 4, width: w - 2 * inset, height: max(0, listH - 4 - foot))
+        table.frame = CGRect(x: inset, y: listTop + dp(4), width: w - 2 * inset, height: max(0, listH - 4 - foot))
         table.isScrollEnabled = table.contentSize.height > table.bounds.height + 1 || listH >= maxList
         let h = listTop + listH + footH
         if let footer {
@@ -561,7 +561,7 @@ import UIKit
         glassBack.frame = panel.bounds
         panel.layer.shadowPath = UIBezierPath(roundedRect: panel.bounds, cornerRadius: panel.layer.cornerRadius).cgPath
         emptyNote?.frame = table.bounds
-        listRing.frame = table.frame.insetBy(dx: -3, dy: -3)
+        listRing.frame = table.frame.insetBy(dx: -dp(3), dy: -dp(3))
         // [Mac model selector] The pointer: in the gap under the panel, at the anchor's middle (kept off the corners).
         let points = pointsAtAnchor && above && !isDesktop && anchor?.window != nil
         tail.isHidden = !points
@@ -571,13 +571,13 @@ import UIKit
             let mid = min(max(anchorFrame.midX, panel.frame.minX + corner), panel.frame.maxX - corner)
             let over = MacPanelTail.overlap
             // [Mac AAA 2026-11-17] Its tip 3 pt clear of the box's line (at the gap's full 8 it all but touched it).
-            tail.frame = CGRect(x: (mid - side / 2).rounded(), y: panel.frame.maxY - over, width: side, height: min(Self.tailHeight, gap - 3) + over)
+            tail.frame = CGRect(x: (mid - side / 2).rounded(), y: panel.frame.maxY - over, width: side, height: min(Self.tailHeight, gap - dp(3)) + over)
         }
     }
 
     /// [Mac model selector] The pointer under the panel: 18 pt wide, as deep as the gap allows (8 pt clear of the box).
-    private static let tailWidth: CGFloat = 18
-    private static let tailHeight: CGFloat = 7
+    private static let tailWidth: CGFloat = MacIdiom.pt(18)
+    private static let tailHeight: CGFloat = MacIdiom.pt(7)
 
     /// The list's tallest: 12 rows or so, then it scrolls.
     private static var maxListHeight: CGFloat { (rowHeight * 12.5).rounded() }
@@ -700,7 +700,7 @@ import UIKit
                 let image = UIImageView(image: UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(font: HQFont.preferred(.title2))))
                 image.tintColor = HQPalette.label2
                 stateView.addArrangedSubview(image)
-                stateView.setCustomSpacing(10, after: image)
+                stateView.setCustomSpacing(dp(10), after: image)
             }
             let heading = UILabel()
             heading.text = title
@@ -720,12 +720,12 @@ import UIKit
             }
             if !actions.isEmpty {
                 let buttons = UIStackView(arrangedSubviews: actions.enumerated().map { index, action in
-                    let button = UIButton(configuration: MacPush.configuration(index == 0 ? .prominent : .plain), primaryAction: action)
+                    let button = UIButton(configuration: MacPush.configuration(index == 0 ? .prominent : .plain), primaryAction: action).hqPad()
                     return button
                 })
                 buttons.axis = .horizontal
-                buttons.spacing = 8
-                if let last = stateView.arrangedSubviews.last { stateView.setCustomSpacing(14, after: last) }
+                buttons.spacing = dp(8)
+                if let last = stateView.arrangedSubviews.last { stateView.setCustomSpacing(dp(14), after: last) }
                 stateView.addArrangedSubview(buttons)
             }
         }
@@ -1047,7 +1047,7 @@ import UIKit
 final class MacPanelTail: UIView {
     var fill: UIColor = .clear { didSet { setNeedsDisplay() } }
     /// How far it reaches up over the panel's foot: past the glass's rim, so no line crosses the join.
-    static let overlap: CGFloat = 2
+    static let overlap: CGFloat = MacIdiom.half(2)
     /// The panel's own glass, cut to the pointer: a fixed colour could never match it, as the glass takes a tone from
     /// what lies under it (white over a white page, 240 over a grey reply, a hint of green over a green message).
     private let glass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
@@ -1072,7 +1072,7 @@ final class MacPanelTail: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         // Wider than the pointer so the glass's own rim falls outside the cut.
-        glass.frame = bounds.insetBy(dx: -8, dy: -8)
+        glass.frame = bounds.insetBy(dx: -dp(8), dy: -dp(8))
         cut.frame = glass.bounds
         cut.inset = 8
         cut.setNeedsDisplay()
@@ -1138,15 +1138,15 @@ final class MacPanelTail: UIView {
 final class MacPickRowCell: UITableViewCell {
     static let reuse = "mac.pick.row"
     /// Where row text starts inside the table (the mark's own inset + the text's).
-    static let textInset: CGFloat = 10
+    static let textInset: CGFloat = MacIdiom.pt(10)
     /// The check column of a list with checks (Models): every title starts after it, checked or not.
-    static var checkColumn: CGFloat { (HQFont.preferred(.body).lineHeight + 2).rounded() }
+    static var checkColumn: CGFloat { (HQFont.preferred(.body).lineHeight + MacIdiom.pt(2)).rounded() }
     var onStar: (() -> Void)?
 
     private let check = UIImageView()
     private let title = UILabel()
     private let detail = UILabel()
-    private let star = UIButton(type: .system)
+    private let star = UIButton(type: .system).hqPad()
     private let tip = UIToolTipInteraction()
     private var showsCheck = false
 
@@ -1222,12 +1222,12 @@ final class MacPickRowCell: UITableViewCell {
         }
         let starSide = b.height
         let trailing = b.width - (star.isHidden && accessibilityCustomActions == nil ? Self.textInset : starSide)
-        star.frame = CGRect(x: b.width - starSide - 2, y: 0, width: starSide, height: b.height)
+        star.frame = CGRect(x: b.width - starSide - dp(2), y: 0, width: starSide, height: b.height)
         let titleW = min(title.intrinsicContentSize.width, trailing - x)
         let lineH = ceil(title.font.lineHeight)
         let y = ((b.height - lineH) / 2).rounded()
         title.frame = CGRect(x: x, y: y, width: max(0, titleW), height: lineH)
-        let detailX = title.frame.maxX + 10
+        let detailX = title.frame.maxX + dp(10)
         detail.frame = CGRect(x: detailX, y: y, width: max(0, trailing - detailX - 4), height: lineH)
         // The whole of a line that is cut short shows as the row's tool tip.
         let cut = (!detail.isHidden && detail.intrinsicContentSize.width > detail.frame.width + 0.5)
@@ -1343,7 +1343,7 @@ final class MacPickHeader: UITableViewHeaderFooterView, UIContextMenuInteraction
         let size = label.intrinsicContentSize
         // Sits on the rows under it: more room above than below.
         let x = MacPickRowCell.textInset + indent
-        label.frame = CGRect(x: x, y: contentView.bounds.height - size.height - 4, width: contentView.bounds.width - x - MacPickRowCell.textInset,
+        label.frame = CGRect(x: x, y: contentView.bounds.height - size.height - dp(4), width: contentView.bounds.width - x - MacPickRowCell.textInset,
                              height: size.height)
     }
 }

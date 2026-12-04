@@ -48,9 +48,9 @@ final class ChatPlaceholderView: UIView {
     var topClearance: CGFloat = 0 { didSet { if topClearance != oldValue { setNeedsLayout() } } }
     private let roleLabel = UILabel()
     private let capsules = UIStackView()
-    private let talkButton = UIButton(configuration: .tinted())
-    private let infoButton = UIButton(configuration: .tinted())
-    private let nameButton = UIButton(configuration: .plain())
+    private let talkButton = UIButton(configuration: .tinted()).hqPad()
+    private let infoButton = UIButton(configuration: .tinted()).hqPad()
+    private let nameButton = UIButton(configuration: .plain()).hqPad()
 
     private let skeleton = UIView()
     private let bubble = UIView()
@@ -62,7 +62,7 @@ final class ChatPlaceholderView: UIView {
     private let head = HeadView(side: 80)
     private let titleLabel = UILabel()
     private let bodyLabel = UILabel()
-    private let retryButton = UIButton(configuration: .hqPush())
+    private let retryButton = UIButton(configuration: .hqPush()).hqPad()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -88,14 +88,14 @@ final class ChatPlaceholderView: UIView {
 
         card.isUserInteractionEnabled = false
         card.isHidden = true
-        card.cornerConfiguration = .corners(radius: .fixed(24))
+        card.cornerConfiguration = .corners(radius: .fixed(dp(24)))
         addSubview(card)
         stack.axis = .vertical
         stack.alignment = .center
-        stack.spacing = 10
+        stack.spacing = dp(10)
         addSubview(stack)
         head.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([head.widthAnchor.constraint(equalToConstant: 80), head.heightAnchor.constraint(equalToConstant: 80)])
+        NSLayoutConstraint.activate([head.widthAnchor.constraint(equalToConstant: dp(80)), head.heightAnchor.constraint(equalToConstant: dp(80))])
         titleLabel.font = HQFont.preferred(.title2)
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = ChatPalette.label
@@ -130,7 +130,7 @@ final class ChatPlaceholderView: UIView {
                 .applying(UIImage.SymbolConfiguration(weight: .medium))
             config.imagePadding = 6
             config.cornerStyle = .capsule
-            config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 18, bottom: 10, trailing: 18)
+            config.contentInsets = NSDirectionalEdgeInsets(top: dp(10), leading: dp(18), bottom: dp(10), trailing: dp(18))
             config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
                 var outgoing = incoming
                 outgoing.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: HQFont.system(ofSize: 15, weight: .semibold))
@@ -138,12 +138,12 @@ final class ChatPlaceholderView: UIView {
             }
             button.configuration = config
             button.accessibilityIdentifier = id
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
             button.addAction(UIAction { _ in run() }, for: .touchUpInside)
         }
         capsule(talkButton, "Talk", "waveform", "chat.intro.talk") { [weak self] in self?.onTalk?() }
         capsule(infoButton, "Bot Info", "info.circle", "chat.intro.info") { [weak self] in self?.onInfo?() }
-        capsules.spacing = 10
+        capsules.spacing = dp(10)
         capsules.addArrangedSubview(talkButton)
         capsules.addArrangedSubview(infoButton)
         capsules.isHidden = true
@@ -154,7 +154,7 @@ final class ChatPlaceholderView: UIView {
         name.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .subheadline)
             .applying(UIImage.SymbolConfiguration(weight: .medium))
         name.imagePadding = 5
-        name.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14)
+        name.contentInsets = NSDirectionalEdgeInsets(top: dp(10), leading: dp(14), bottom: dp(10), trailing: dp(14))
         name.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var outgoing = incoming
             outgoing.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: HQFont.system(ofSize: 15, weight: .medium))
@@ -164,15 +164,15 @@ final class ChatPlaceholderView: UIView {
         nameButton.accessibilityIdentifier = "chat.intro.name"
         // Its label is its title, so "Tap Name Chat" (Voice Control) finds it; the hint says what it names.
         nameButton.accessibilityHint = "Names this chat"
-        nameButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        nameButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
         nameButton.addAction(UIAction { [weak self] _ in self?.onName?() }, for: .touchUpInside)
         nameButton.isHidden = true
         for view in [head, titleLabel, roleLabel, bodyLabel, capsules, nameButton, retryButton] as [UIView] { stack.addArrangedSubview(view) }
-        stack.setCustomSpacing(16, after: head)
-        stack.setCustomSpacing(4, after: titleLabel)
-        stack.setCustomSpacing(16, after: bodyLabel)
-        stack.setCustomSpacing(4, after: capsules)
-        stack.setCustomSpacing(18, after: nameButton)
+        stack.setCustomSpacing(dp(16), after: head)
+        stack.setCustomSpacing(dp(4), after: titleLabel)
+        stack.setCustomSpacing(dp(16), after: bodyLabel)
+        stack.setCustomSpacing(dp(4), after: capsules)
+        stack.setCustomSpacing(dp(18), after: nameButton)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: ChatPlaceholderView, _) in
             view.fitCapsuleCorners()
             view.setNeedsLayout()
@@ -234,7 +234,7 @@ final class ChatPlaceholderView: UIView {
             roleLabel.isHidden = true
             capsules.isHidden = true
             nameButton.isHidden = true
-            stack.setCustomSpacing(10, after: titleLabel)
+            stack.setCustomSpacing(dp(10), after: titleLabel)
         case .empty(let name, let raw, let profile, let intro):
             head.isHidden = false
             head.configure(raw: raw, profile: profile)
@@ -282,7 +282,7 @@ final class ChatPlaceholderView: UIView {
         }
         y -= 18 + 48
         let bubbleW = (bubbleRoom * 0.56).rounded()
-        bubble.frame = CGRect(x: end - bubbleW, y: y, width: bubbleW, height: 48)
+        bubble.frame = CGRect(x: end - bubbleW, y: y, width: bubbleW, height: dp(48))
         bubble.layer.cornerRadius = ChatMetrics.bubbleRadius   // here, not once: it follows Theme › Bubble Corners
         skeleton.frame = bounds
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -347,7 +347,7 @@ final class ChatPlaceholderView: UIView {
         let shown = stack.arrangedSubviews.filter { !$0.isHidden }.map(\.frame)
         guard let first = shown.first else { return card.isHidden = true }
         let content = shown.dropFirst().reduce(first) { $0.union($1) }.offsetBy(dx: stack.frame.minX, dy: stack.frame.minY)
-        card.frame = content.insetBy(dx: -20, dy: -20).intersection(bounds.insetBy(dx: 8, dy: 0))
+        card.frame = content.insetBy(dx: -dp(20), dy: -dp(20)).intersection(bounds.insetBy(dx: dp(8), dy: 0))
     }
 
     private func syncShimmer() {

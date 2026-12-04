@@ -7,7 +7,7 @@ final class HelperStatusSheetViewController: UIViewController {
     var onLayout: (() -> Void)?
     private(set) var isVisible = false
     private let scroll = UIScrollView()
-    private let reportsButton = UIButton(type: .system)
+    private let reportsButton = UIButton(type: .system).hqPad()
     private let reports: UpdatesSheetViewController
     private var timer: Timer?
     private var lastWidth: CGFloat = 0
@@ -45,14 +45,14 @@ final class HelperStatusSheetViewController: UIViewController {
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            reportsButton.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 8),
-            reportsButton.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 16),
-            reportsButton.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -16),
-            reportsButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            body.topAnchor.constraint(equalTo: reportsButton.bottomAnchor, constant: 8),
-            body.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 16),
-            body.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -16),
-            body.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -12),
+            reportsButton.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: dp(8)),
+            reportsButton.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: dp(16)),
+            reportsButton.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -dp(16)),
+            reportsButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
+            body.topAnchor.constraint(equalTo: reportsButton.bottomAnchor, constant: dp(8)),
+            body.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: dp(16)),
+            body.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -dp(16)),
+            body.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -dp(12)),
         ])
     }
 
@@ -156,8 +156,8 @@ final class UpdatesSheetViewController: UITableViewController {
         tableView.sectionHeaderTopPadding = 0
         tableView.sectionHeaderHeight = 0
         tableView.allowsSelection = false
-        tableView.tableHeaderView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: 4))
-        tableView.tableFooterView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: 12))
+        tableView.tableHeaderView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: dp(4)))
+        tableView.tableFooterView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: dp(12)))
         navigationItem.subtitle = opened.subtitle
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (page: UpdatesSheetViewController, _) in
             page.tableView.reloadData()
@@ -168,7 +168,7 @@ final class UpdatesSheetViewController: UITableViewController {
     func update(_ next: UpdatesOpened) {
         guard next.fingerprint != opened.fingerprint else { return }
         let grew = next.members.count > opened.members.count
-        let atEnd = isViewLoaded && tableView.contentOffset.y + tableView.bounds.height >= tableView.contentSize.height - 40
+        let atEnd = isViewLoaded && tableView.contentOffset.y + tableView.bounds.height >= tableView.contentSize.height - dp(40)
         opened = next
         title = next.title
         navigationItem.subtitle = next.subtitle
@@ -231,7 +231,7 @@ final class UpdatesSheetViewController: UITableViewController {
               !HQAccessibility.current.isAccessibilitySize else { return }
         tableView.layoutIfNeeded()
         // A detent's height leaves out the bottom safe area; the list starts under the sheet's bar.
-        let needed = ceil(tableView.contentSize.height + tableView.adjustedContentInset.top + 4)
+        let needed = ceil(tableView.contentSize.height + tableView.adjustedContentInset.top + dp(4))
         guard abs(needed - fitted) > 0.5 else { return }
         fitted = needed
         let share = Self.fitShare
@@ -330,7 +330,7 @@ final class UpdateCardCell: UITableViewCell, UIContextMenuInteractionDelegate {
     private let words = TextDrawView()
     private let wordsClip = UIView()
     private let fade = CAGradientLayer()
-    private let more = UIButton(type: .system)
+    private let more = UIButton(type: .system).hqPad()
     private let rows = UIStackView()
     private let column = UIStackView()
     private var columnBottom: NSLayoutConstraint!
@@ -341,9 +341,9 @@ final class UpdateCardCell: UITableViewCell, UIContextMenuInteractionDelegate {
     private weak var linkTap: UITapGestureRecognizer?
 
     private static var badgeSide: CGFloat { HQFont.symbolSize(30, like: .body, cap: 44) }
-    private static let cardPadding: CGFloat = 12
-    private static let cardGap: CGFloat = 6
-    private static let badgeGap: CGFloat = 10
+    private static let cardPadding: CGFloat = MacIdiom.pt(12)
+    private static let cardGap: CGFloat = MacIdiom.pt(6)
+    private static let badgeGap: CGFloat = MacIdiom.pt(10)
 
     /// The room a card's words have in a list `width` wide between its margins.
     static func textWidth(_ width: CGFloat) -> CGFloat {
@@ -379,7 +379,7 @@ final class UpdateCardCell: UITableViewCell, UIContextMenuInteractionDelegate {
         timeLabel.setContentHuggingPriority(.required, for: .horizontal)
         timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         let headRow = UIStackView(arrangedSubviews: [titleLabel, timeLabel])
-        headRow.spacing = 8
+        headRow.spacing = dp(8)
         headRow.alignment = .firstBaseline
 
         wordsClip.clipsToBounds = true
@@ -393,7 +393,7 @@ final class UpdateCardCell: UITableViewCell, UIContextMenuInteractionDelegate {
         fade.locations = [0, 0.78, 1]
 
         var config = UIButton.Configuration.plain()
-        config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 0, bottom: 2, trailing: 0)
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: 0, bottom: dp(2), trailing: 0)
         more.configuration = config
         more.contentHorizontalAlignment = .leading
         more.accessibilityIdentifier = "updates.more"
@@ -401,15 +401,15 @@ final class UpdateCardCell: UITableViewCell, UIContextMenuInteractionDelegate {
         #if targetEnvironment(macCatalyst)
         PointerEffects.outline(more) { [weak more] in
             guard let more, !more.bounds.isEmpty else { return nil }
-            let box = more.titleLabel.flatMap { $0.bounds.isEmpty ? nil : $0.convert($0.bounds, to: more).insetBy(dx: -6, dy: -2) }
-                ?? more.bounds.insetBy(dx: -6, dy: 0)
+            let box = more.titleLabel.flatMap { $0.bounds.isEmpty ? nil : $0.convert($0.bounds, to: more).insetBy(dx: -dp(6), dy: -dp(2)) }
+                ?? more.bounds.insetBy(dx: -dp(6), dy: 0)
             return PointerEffects.Outline(rect: box, radius: MacSelection.radius, strong: false)
         }
         #endif
 
         rows.axis = .vertical
         column.axis = .vertical
-        column.spacing = 4
+        column.spacing = dp(4)
         for v in [headRow, wordsClip, more, rows] as [UIView] { column.addArrangedSubview(v) }
 
         for v in [card, wash, railUp, railDown, badge, column] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false }
@@ -432,13 +432,13 @@ final class UpdateCardCell: UITableViewCell, UIContextMenuInteractionDelegate {
             badge.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
             // The badge sits centred on the card's first line of words, as a step's does.
             badge.centerYAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor, constant: -titleLabel.font.capHeight / 2),
-            railUp.widthAnchor.constraint(equalToConstant: 2),
+            railUp.widthAnchor.constraint(equalToConstant: dp(2)),
             railUp.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
             railUp.topAnchor.constraint(equalTo: contentView.topAnchor),
-            railUp.bottomAnchor.constraint(equalTo: badge.topAnchor, constant: -4),
-            railDown.widthAnchor.constraint(equalToConstant: 2),
+            railUp.bottomAnchor.constraint(equalTo: badge.topAnchor, constant: -dp(4)),
+            railDown.widthAnchor.constraint(equalToConstant: dp(2)),
             railDown.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
-            railDown.topAnchor.constraint(equalTo: badge.bottomAnchor, constant: 4),
+            railDown.topAnchor.constraint(equalTo: badge.bottomAnchor, constant: dp(4)),
             railDown.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: Self.cardGap / 2),
             card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Self.cardGap / 2),
@@ -449,8 +449,8 @@ final class UpdateCardCell: UITableViewCell, UIContextMenuInteractionDelegate {
             wash.leadingAnchor.constraint(equalTo: card.leadingAnchor),
             wash.trailingAnchor.constraint(equalTo: card.trailingAnchor),
             column.topAnchor.constraint(equalTo: card.topAnchor, constant: pad),
-            column.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: pad + 2),
-            column.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -pad - 2),
+            column.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: pad + dp(2)),
+            column.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -pad - dp(2)),
             words.topAnchor.constraint(equalTo: wordsClip.topAnchor),
             words.leadingAnchor.constraint(equalTo: wordsClip.leadingAnchor),
             wordsWidth, wordsBottom, wordsHeight, columnBottom,
@@ -682,7 +682,7 @@ final class UpdateCardCell: UITableViewCell, UIContextMenuInteractionDelegate {
         guard !wordsClip.isHidden else { return nil }
         let p = gr.location(in: words)
         guard wordsClip.bounds.contains(gr.location(in: wordsClip)) else { return nil }
-        return words.bounds.insetBy(dx: -6, dy: -6).contains(p) ? words.link(at: p) : nil
+        return words.bounds.insetBy(dx: -dp(6), dy: -dp(6)).contains(p) ? words.link(at: p) : nil
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -811,7 +811,7 @@ final class UpdateStepRow: UIControl {
         chevron.setContentCompressionResistancePriority(.required, for: .horizontal)
         let side = HQFont.symbolSize(16, like: .subheadline, cap: 24)
         let stack = UIStackView(arrangedSubviews: [glyphHost, words, failedLabel, chevron])
-        stack.spacing = 8
+        stack.spacing = dp(8)
         stack.alignment = .center
         stack.isUserInteractionEnabled = false
         for v in [rule, stack, glyphHost] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false }
@@ -822,9 +822,9 @@ final class UpdateStepRow: UIControl {
             glyphHost.heightAnchor.constraint(equalToConstant: side),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 7),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -7),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: dp(7)),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(7)),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: dp(36)),
             rule.topAnchor.constraint(equalTo: topAnchor),
             rule.leadingAnchor.constraint(equalTo: words.leadingAnchor),
             rule.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -837,7 +837,7 @@ final class UpdateStepRow: UIControl {
         // Extend 8 pt past the icon and chevron into the card's 14 pt padding so the highlight breathes evenly.
         PointerEffects.outline(self) { [weak self] in
             guard let self, !self.bounds.isEmpty else { return nil }
-            return PointerEffects.Outline(rect: self.bounds.insetBy(dx: -8, dy: 1), radius: MacSelection.radius, strong: false)
+            return PointerEffects.Outline(rect: self.bounds.insetBy(dx: -dp(8), dy: 1), radius: MacSelection.radius, strong: false)
         }
         #endif
     }

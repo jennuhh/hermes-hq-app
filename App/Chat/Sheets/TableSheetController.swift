@@ -98,11 +98,11 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
     /// Search shows from this many body rows.
     static let searchFrom = 8
 
-    private static let edge: CGFloat = 16
-    private static let padH: CGFloat = 12
-    private static let padV: CGFloat = 11
-    private static let headerPadV: CGFloat = 9
-    private static let sortRoom: CGFloat = 16
+    private static let edge: CGFloat = MacIdiom.pt(16)
+    private static let padH: CGFloat = MacIdiom.pt(12)
+    private static let padV: CGFloat = MacIdiom.pt(11)
+    private static let headerPadV: CGFloat = MacIdiom.pt(9)
+    private static let sortRoom: CGFloat = MacIdiom.pt(16)
 
     init(table: MarkdownTable) {
         self.table = table
@@ -204,8 +204,8 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
             layer.layer.shadowRadius = 6
             layer.layer.shadowOpacity = 0
         }
-        headerLayer.layer.shadowOffset = CGSize(width: 0, height: 2)
-        columnLayer.layer.shadowOffset = CGSize(width: 2, height: 0)
+        headerLayer.layer.shadowOffset = CGSize(width: 0, height: dp(2))
+        columnLayer.layer.shadowOffset = CGSize(width: dp(2), height: 0)
         cornerLayer.layer.shadowOffset = CGSize(width: 1, height: 1)
         headerRule.backgroundColor = ChatPalette.separator
         columnRule.backgroundColor = ChatPalette.separator
@@ -241,7 +241,7 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
             empty.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
             failure.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
             failure.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
-            failure.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
+            failure.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -dp(12)),
         ])
 
         scroll.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
@@ -308,7 +308,7 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
     // MARK: [mac] In the chat's pane
 
     /// The card's margin from the pane's edges and bar.
-    private static let cardMargin: CGFloat = 24
+    private static let cardMargin: CGFloat = MacIdiom.pt(24)
     private var cardWidth: NSLayoutConstraint?
     private var cardHeight: NSLayoutConstraint?
 
@@ -327,7 +327,7 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
         scroll.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
         scroll.layer.borderColor = ChatPalette.separator.resolvedColor(with: traitCollection).cgColor
         scroll.clipsToBounds = true
-        let width = scroll.widthAnchor.constraint(equalToConstant: 400), height = scroll.heightAnchor.constraint(equalToConstant: 300)
+        let width = scroll.widthAnchor.constraint(equalToConstant: dp(400)), height = scroll.heightAnchor.constraint(equalToConstant: dp(300))
         cardWidth = width; cardHeight = height
         NSLayoutConstraint.activate([
             scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: Self.cardMargin * 0.75),
@@ -844,7 +844,7 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
         guard cell.window != nil else { return nil }
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = ChatPalette.page
-        parameters.visiblePath = UIBezierPath(roundedRect: cell.bounds.insetBy(dx: -8, dy: -6), cornerRadius: 8)
+        parameters.visiblePath = UIBezierPath(roundedRect: cell.bounds.insetBy(dx: dp(-8), dy: dp(-6)), cornerRadius: dp(8))
         return UITargetedPreview(view: cell, parameters: parameters)
     }
 

@@ -388,7 +388,7 @@ nonisolated struct PhoneProposal: Equatable, Sendable {
 
     /// The glyph a proposal link starts with in a chat, so it reads as an action, not a web page.
     static func glyph(font: UIFont, color: UIColor) -> NSAttributedString {
-        let config = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        let config = UIImage.SymbolConfiguration(pointSize: MacIdiom.half(13), weight: .semibold)
         guard let image = UIImage(systemName: "phone.fill", withConfiguration: config)?.withTintColor(color, renderingMode: .alwaysOriginal)
         else { return NSAttributedString() }
         let attachment = NSTextAttachment(image: image)
@@ -448,7 +448,7 @@ nonisolated struct PhoneProposal: Equatable, Sendable {
         if host.traitCollection.horizontalSizeClass == .compact {
             sheet.modalPresentationStyle = .fullScreen
         } else {
-            sheet.preferredContentSize = CGSize(width: 540, height: 700)
+            sheet.preferredContentSize = CGSize(width: dp(540), height: dp(700))
         }
         sheet.view.accessibilityIdentifier = "phone.sheet"
         host.present(sheet, animated: true)
@@ -466,7 +466,7 @@ nonisolated struct PhoneProposal: Equatable, Sendable {
         }
         let sheet = UIHostingController(rootView: PhoneStoredResultView(result: result))
         if chat.traitCollection.horizontalSizeClass != .compact {
-            sheet.preferredContentSize = CGSize(width: 540, height: 700)
+            sheet.preferredContentSize = CGSize(width: dp(540), height: dp(700))
         }
         chat.present(sheet, animated: true)
     }

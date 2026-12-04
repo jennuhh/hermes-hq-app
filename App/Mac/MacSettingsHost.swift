@@ -398,8 +398,8 @@ final class MacSettingsSplitViewController: UIViewController {
         guard bounds.width > 0, bounds.height > 0 else { return }
         let pixel = HQShape.pixel(traitCollection.displayScale)
         let preferred = (312 * MacSidebar.chrome).rounded()
-        let maxShare: CGFloat = bounds.width < 600 ? 0.42 : 0.34
-        let minWidth: CGFloat = bounds.width < 520 ? 180 : 228
+        let maxShare: CGFloat = bounds.width < dp(600) ? 0.42 : 0.34
+        let minWidth: CGFloat = bounds.width < dp(520) ? dp(180) : dp(228)
         let sidebarWidth = min(preferred, max(minWidth, (bounds.width * maxShare).rounded()))
         let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
         let (menuRect, rest) = bounds.divided(atDistance: min(sidebarWidth, bounds.width), from: rtl ? .maxXEdge : .minXEdge)
@@ -469,7 +469,7 @@ final class MacSettingsController {
         host.title = "Settings"
         host.navigationItem.largeTitleDisplayMode = .never
         let closeItem = UIBarButtonItem(
-            image: UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)),
+            image: UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(13), weight: .semibold)),
             primaryAction: UIAction { _ in closeHandler?() }
         )
         closeItem.accessibilityIdentifier = "mac-settings.back"
@@ -912,10 +912,10 @@ private struct MacSettingsSidebarView: View {
         VStack(spacing: 0) {
             searchField
                 .padding(.horizontal, MacSidebar.inset)
-                .padding(.top, 4)
-                .padding(.bottom, 10)
+                .padding(.top, dp(4))
+                .padding(.bottom, dp(10))
             ScrollView {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: dp(3)) {
                     if isSearching {
                         searchResultsList
                     } else {
@@ -925,7 +925,7 @@ private struct MacSettingsSidebarView: View {
                     }
                 }
                 .padding(.horizontal, MacSidebar.inset)
-                .padding(.bottom, 16)
+                .padding(.bottom, dp(16))
             }
             .scrollIndicators(.hidden)
         }
@@ -935,7 +935,7 @@ private struct MacSettingsSidebarView: View {
     // MARK: Capsule Search
 
     private var searchField: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: dp(8)) {
             Image(systemName: "magnifyingglass")
                 .font(Font(MacSidebar.font(16, weight: .medium)))
                 .foregroundStyle(Color.hqLabel.opacity(scheme == .dark ? 0.76 : 0.66))
@@ -976,7 +976,7 @@ private struct MacSettingsSidebarView: View {
                 .accessibilityLabel("Clear Search")
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, dp(12))
         .frame(minHeight: (36 * MacSidebar.chrome).rounded())
         .background(Color.hqLabel.opacity(scheme == .dark ? 0.10 : 0.065), in: Capsule())
         .overlay(Capsule().strokeBorder(Color.hqLabel.opacity(scheme == .dark ? 0.18 : 0.14), lineWidth: 0.75))
@@ -988,12 +988,12 @@ private struct MacSettingsSidebarView: View {
         let on = state.selected == .gateway
         let dotSide = (8 * MacSidebar.chrome).rounded()
         return Button { onSelect(.gateway) } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: dp(10)) {
                 Circle()
                     .fill(model.dotColor)
                     .frame(width: dotSide, height: dotSide)
                     .frame(width: MacSidebar.iconColumn)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: dp(2)) {
                     Text(model.gatewayName.isEmpty ? "Gateway" : model.gatewayName)
                         .font(Font(MacSidebar.font(MacSidebar.placeSize, weight: .semibold)))
                         .foregroundStyle(Color.hqLabel)
@@ -1008,7 +1008,7 @@ private struct MacSettingsSidebarView: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, MacSidebar.iconLeading)
-            .padding(.vertical, 8)
+            .padding(.vertical, dp(8))
             .modifier(MacSettingsRowMark(on: on, fill: Self.selectionFill, radius: Self.selectionRadius))
             .hqPointerFill(Self.selectionRadius, on: !on)
             .contentShape(Rectangle())
@@ -1016,7 +1016,7 @@ private struct MacSettingsSidebarView: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? [.isSelected] : [])
         .accessibilityIdentifier("settings.gateway-card")
-        .padding(.bottom, 6)
+        .padding(.bottom, dp(6))
     }
 
     // MARK: Update Alerts (Add-on / Plugins)
@@ -1029,7 +1029,7 @@ private struct MacSettingsSidebarView: View {
             Button {
                 Task { @MainActor in _ = await PushSetupOffer.shared.check(model: app, fromSettings: true, from: router.presenter) }
             } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: dp(10)) {
                     sidebarIcon(symbol: "puzzlepiece.extension", selected: false)
                     Text(title)
                         .font(Font(MacSidebar.font(MacSidebar.placeSize, weight: .medium)))
@@ -1054,7 +1054,7 @@ private struct MacSettingsSidebarView: View {
             Button {
                 PluginUpdateFlow.shared.run(model: app, from: router.presenter)
             } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: dp(10)) {
                     sidebarIcon(symbol: "puzzlepiece.extension", selected: false)
                     Text(title)
                         .font(Font(MacSidebar.font(MacSidebar.placeSize, weight: .medium)))
@@ -1118,13 +1118,13 @@ private struct MacSettingsSidebarView: View {
     }
 
     private func sectionGroup(_ group: MacSettingsGroup, items: [MacSettingsSection]) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: dp(3)) {
             Text(group.title)
                 .font(Font(MacSidebar.font(15.5, weight: .semibold)))
                 .foregroundStyle(headingInk)
                 .padding(.horizontal, MacSidebar.iconLeading)
-                .padding(.top, 16)
-                .padding(.bottom, 5)
+                .padding(.top, dp(16))
+                .padding(.bottom, dp(5))
             ForEach(items) { item in
                 navRow(item)
             }
@@ -1137,7 +1137,7 @@ private struct MacSettingsSidebarView: View {
         let symbol = item.symbol(moreRows: state.moreRows)
         let capIssue = item == .capabilities ? CapabilitiesIssues.moreStatus() : nil
         return Button { onSelect(item) } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: dp(10)) {
                 sidebarIcon(symbol: symbol, selected: on)
                 Text(title)
                     .font(Font(MacSidebar.font(MacSidebar.placeSize, weight: on ? .semibold : .medium)))
@@ -1150,15 +1150,15 @@ private struct MacSettingsSidebarView: View {
                     Text("Beta")
                         .font(Font(MacSidebar.font(14.5, weight: .semibold)))
                         .foregroundStyle(Color.hqLabel.opacity(scheme == .dark ? 0.78 : 0.70))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, dp(7))
+                        .padding(.vertical, dp(2))
                         .background(Color.hqLabel.opacity(scheme == .dark ? 0.14 : 0.09), in: Capsule())
                 } else if let capIssue {
                     Text(capIssue.text)
                         .font(Font(MacSidebar.font(14.5, weight: .semibold)))
                         .foregroundStyle(Color.hqRed)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, dp(7))
+                        .padding(.vertical, dp(2))
                         .background(Color.hqRed.opacity(0.16), in: Capsule())
                 }
             }
@@ -1201,7 +1201,7 @@ private struct MacSettingsSidebarView: View {
     private var searchResultsList: some View {
         let results = model.searchResults
         if results.isEmpty {
-            VStack(spacing: 8) {
+            VStack(spacing: dp(8)) {
                 Image(systemName: "magnifyingglass")
                     .font(Font(MacSidebar.font(22)))
                     .foregroundStyle(Color.hqLabel2)
@@ -1210,7 +1210,7 @@ private struct MacSettingsSidebarView: View {
                     .foregroundStyle(Color.hqLabel2)
             }
             .frame(maxWidth: .infinity)
-            .padding(.top, 32)
+            .padding(.top, dp(32))
             .accessibilityIdentifier("settings.search-empty")
         } else {
             ForEach(results) { result in
@@ -1218,7 +1218,7 @@ private struct MacSettingsSidebarView: View {
                     searching = false
                     onOpenResult(result.target)
                 } label: {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         if !result.context.isEmpty {
                             Text(result.context)
                                 .font(Font(MacSidebar.font(MacSidebar.scheme.heading, weight: .medium)))
@@ -1232,7 +1232,7 @@ private struct MacSettingsSidebarView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, MacSidebar.iconLeading)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, dp(8))
                     .hqPointerFill(Self.selectionRadius)
                     .contentShape(Rectangle())
                 }

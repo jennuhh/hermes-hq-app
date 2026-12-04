@@ -42,15 +42,15 @@ final class DictationRow: UIView {
         } else {
             cancelButton = MemoRecorderStyle.button(symbol: "xmark", size: 15, color: ChatPalette.label2, label: "Cancel dictation",
                                                     id: "dictation.cancel")
-            doneButton = UIButton(configuration: .plain())
+            doneButton = UIButton(configuration: .plain()).hqPad()
         }
         super.init(frame: frame)
         accessibilityIdentifier = "dictation.row"
-        glyph.image = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold))
+        glyph.image = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(14), weight: .semibold))
         glyph.tintColor = ChatPalette.tint
         glyph.contentMode = .center
         dot.backgroundColor = ChatPalette.alertRed
-        dot.layer.cornerRadius = 4
+        dot.layer.cornerRadius = dp(4)
         dot.layer.shadowColor = ChatPalette.alertRed.resolvedColor(with: traitCollection).cgColor
         dot.layer.shadowOpacity = 0.9
         dot.layer.shadowRadius = 4
@@ -75,7 +75,7 @@ final class DictationRow: UIView {
         addSubview(cancelButton)
         if style == .inline {
             var config = UIButton.Configuration.plain()
-            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 12)
+            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(10), bottom: 0, trailing: dp(12))
             config.baseForegroundColor = ChatPalette.tint
             doneButton.configuration = config
             doneButton.accessibilityIdentifier = "dictation.done"
@@ -169,26 +169,26 @@ final class DictationRow: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let height = bounds.height
-        cancelButton.frame = CGRect(x: 0, y: (height - 44) / 2, width: 44, height: 44)
+        cancelButton.frame = CGRect(x: 0, y: (height - dp(44)) / 2, width: dp(44), height: dp(44))
         doneButton.isHidden = !showsDone
         if style == .composer {
-            let trailing: CGFloat = doneButton.isHidden ? bounds.width - 12 : bounds.width - 44
-            doneButton.frame = CGRect(x: bounds.width - 44, y: (height - 44) / 2, width: 44, height: 44)
-            let pillH = max(36, min(height - 4, 36))
-            let statusW = max(0, trailing - 44)
-            status.frame = CGRect(x: 44, y: (height - pillH) / 2, width: statusW, height: pillH)
+            let trailing: CGFloat = doneButton.isHidden ? bounds.width - dp(12) : bounds.width - dp(44)
+            doneButton.frame = CGRect(x: bounds.width - dp(44), y: (height - dp(44)) / 2, width: dp(44), height: dp(44))
+            let pillH = max(36, min(height - dp(4), 36))
+            let statusW = max(0, trailing - dp(44))
+            status.frame = CGRect(x: dp(44), y: (height - pillH) / 2, width: statusW, height: pillH)
             let mid = pillH / 2
             if phase == .transcribing || phase == .starting {
-                let lead = CGRect(x: 10, y: mid - 10, width: 20, height: 20)
+                let lead = CGRect(x: dp(10), y: mid - 10, width: dp(20), height: dp(20))
                 spinner.center = CGPoint(x: lead.midX, y: lead.midY)
                 let titleFit = title.sizeThatFits(CGSize(width: statusW, height: pillH))
-                title.frame = CGRect(x: lead.maxX + 8, y: 0, width: min(ceil(titleFit.width), max(0, statusW - (lead.maxX + 8))), height: pillH)
+                title.frame = CGRect(x: lead.maxX + dp(8), y: 0, width: min(ceil(titleFit.width), max(0, statusW - (lead.maxX + dp(8)))), height: pillH)
             } else {
-                dot.frame = CGRect(x: 12, y: mid - 4, width: 8, height: 8)
-                let timerW = ceil(time.sizeThatFits(CGSize(width: 200, height: pillH)).width)
-                time.frame = CGRect(x: dot.frame.maxX + 8, y: 0, width: timerW, height: pillH)
-                let waveX = time.frame.maxX + 8
-                let waveH = max(24, min(34, height - 6))
+                dot.frame = CGRect(x: dp(12), y: mid - 4, width: dp(8), height: dp(8))
+                let timerW = ceil(time.sizeThatFits(CGSize(width: dp(200), height: pillH)).width)
+                time.frame = CGRect(x: dot.frame.maxX + dp(8), y: 0, width: timerW, height: pillH)
+                let waveX = time.frame.maxX + dp(8)
+                let waveH = max(24, min(34, height - dp(6)))
                 liveWave.frame = CGRect(x: waveX, y: mid - waveH / 2, width: max(0, statusW - 6 - waveX), height: waveH)
             }
             accessibilityElements = doneButton.isHidden ? [cancelButton, status] : [cancelButton, status, doneButton]
@@ -196,19 +196,19 @@ final class DictationRow: UIView {
         }
         var trailing = bounds.width
         if !doneButton.isHidden {
-            let fit = doneButton.sizeThatFits(CGSize(width: bounds.width, height: 44))
+            let fit = doneButton.sizeThatFits(CGSize(width: bounds.width, height: dp(44)))
             let width = max(44, ceil(fit.width))
-            doneButton.frame = CGRect(x: bounds.width - width, y: (height - 44) / 2, width: width, height: 44)
+            doneButton.frame = CGRect(x: bounds.width - width, y: (height - dp(44)) / 2, width: width, height: dp(44))
             trailing = doneButton.frame.minX
         } else {
             trailing -= 12
         }
-        status.frame = CGRect(x: 44, y: 0, width: max(0, trailing - 44), height: height)
+        status.frame = CGRect(x: dp(44), y: 0, width: max(0, trailing - dp(44)), height: height)
         let room = status.bounds.width
-        let lead = CGRect(x: 0, y: (height - 20) / 2, width: 20, height: 20)
+        let lead = CGRect(x: 0, y: (height - dp(20)) / 2, width: dp(20), height: dp(20))
         glyph.frame = lead
         spinner.center = CGPoint(x: lead.midX, y: lead.midY)
-        var x = lead.maxX + 6
+        var x = lead.maxX + dp(6)
         // The time and the bars give way before the title is cut.
         let timeSize = time.isHidden ? .zero : time.sizeThatFits(CGSize(width: room, height: height))
         let barsWidth: CGFloat = bars.isHidden ? 0 : DictationBars.width
@@ -234,7 +234,7 @@ final class DictationRow: UIView {
 final class DictationBars: UIView {
     static let weights: [Double] = [0.5, 0.78, 1, 0.78, 0.5]
     static let width: CGFloat = 5 * 3 + 4 * 3
-    static let height: CGFloat = 18
+    static let height: CGFloat = MacIdiom.pt(18)
 
     /// A bar's share of the full height at `level` (0…1): a quarter at rest, never over 93 %.
     nonisolated static func share(weight: Double, level: Double) -> Double {
@@ -250,7 +250,7 @@ final class DictationBars: UIView {
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         for bar in layers {
-            bar.cornerRadius = 1.5
+            bar.cornerRadius = dp(1.5)
             bar.backgroundColor = tintColor.cgColor
             layer.addSublayer(bar)
         }
@@ -281,7 +281,7 @@ final class DictationBars: UIView {
         var x: CGFloat = 0
         for (index, bar) in layers.enumerated() {
             let height = max(3, bounds.height * CGFloat(Self.share(weight: Self.weights[index], level: level)))
-            bar.frame = CGRect(x: x, y: (bounds.height - height) / 2, width: 3, height: height)
+            bar.frame = CGRect(x: x, y: (bounds.height - height) / 2, width: dp(3), height: height)
             x += 6
         }
         CATransaction.commit()

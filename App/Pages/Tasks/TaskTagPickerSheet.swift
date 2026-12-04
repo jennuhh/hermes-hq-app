@@ -9,7 +9,7 @@ enum TaskTagPickerSheet {
         let model = TaskTagPickerModel(selected: selected, existing: existing, onSave: onSave)
         let host = TaskTagPickerHost(model: model)
         let nav = ChatSheet.wrap(host, title: "Tags", detents: [.medium(), .large()])
-        nav.preferredContentSize = CGSize(width: 440, height: 420)
+        nav.preferredContentSize = CGSize(width: dp(440), height: dp(420))
         return nav
     }
 }
@@ -127,7 +127,7 @@ struct TaskTagPickerView: View {
     var body: some View {
         Form {
             Section {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     Image(systemName: "tag").foregroundStyle(Color.hqLabel2).accessibilityHidden(true)
                     TextField("Filter or add tags (e.g. hiring, q4)", text: $model.input)
                         .autocorrectionDisabled()
@@ -156,18 +156,18 @@ struct TaskTagPickerView: View {
 
             if !model.filteredKnown.isEmpty {
                 Section {
-                    PagesFlowLayout(spacing: 8, lineSpacing: 8) {
+                    PagesFlowLayout(spacing: dp(8), lineSpacing: 8) {
                         ForEach(model.filteredKnown, id: \.self) { tag in
                             let on = model.isSelected(tag)
                             Button { model.toggle(tag) } label: {
-                                HStack(spacing: 5) {
+                                HStack(spacing: dp(5)) {
                                     Image(systemName: "checkmark").font(Font.hq(.caption2).weight(.bold))
                                         .opacity(on ? 1 : 0).accessibilityHidden(true)
                                     Text(tag).lineLimit(1)
                                 }
                                 .font(Font.hq(.footnote).weight(.medium))
                                 .foregroundStyle(on ? Color.hqTintText : Color.hqLabel)
-                                .padding(.horizontal, 11).padding(.vertical, 6)
+                                .padding(.horizontal, dp(11)).padding(.vertical, dp(6))
                                 .background(Capsule().fill(on ? Color.hqTint.opacity(0.16) : Color.hqFill3))
                                 .overlay {
                                     if on { Capsule().strokeBorder(Color.hqTint.opacity(0.45), lineWidth: HQShape.hairline) }
@@ -181,7 +181,7 @@ struct TaskTagPickerView: View {
                             .accessibilityIdentifier("task.tags.pick.\(tag)")
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, dp(4))
                 } header: {
                     HQSectionLabel { Text(model.selected.isEmpty ? "Existing Tags" : "Tags (\(model.selected.count)/10)") }
                 }

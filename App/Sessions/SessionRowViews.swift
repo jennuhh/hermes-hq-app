@@ -121,7 +121,7 @@ struct SessionRowView: View {
     /// [card-line-swipe] How far the project's line stops short of a card chat's face (or its dot, Bot Faces off) each
     /// way. The cell's piece of card draws the line, so it can stay while the chat swipes.
     static func cardLineClear(faces: Bool) -> CGFloat { (faces ? ProjectCard.face : cardNode) / 2 + ProjectCard.lineClearance }
-    static let cardNode: CGFloat = 8
+    static let cardNode: CGFloat = MacIdiom.pt(8)
 
     /// [project-cards] A chat in a project's card: the face in the face column on the project's line (the line stops
     /// short of it), the title and time on one line, and while the bot works or waits on you, what it is doing under it.
@@ -135,9 +135,9 @@ struct SessionRowView: View {
                         .overlay(alignment: .topTrailing) {
                             if session.unread || session.status == .needsInput {
                                 Circle().fill(session.status == .needsInput ? Color.hqOrange : Color.hqTint)
-                                    .frame(width: 10, height: 10)
-                                    .background(Circle().fill(Color(uiColor: ProjectCard.fill)).padding(-2))
-                                    .offset(x: 3, y: -3)
+                                    .frame(width: dp(10), height: dp(10))
+                                    .background(Circle().fill(Color(uiColor: ProjectCard.fill)).padding(-dp(2)))
+                                    .offset(x: dp(3), y: -3)
                             }
                         }
                 } else {
@@ -149,7 +149,7 @@ struct SessionRowView: View {
             .frame(width: ProjectCard.column, height: face)
             VStack(alignment: .leading, spacing: 0) {
                 SessionTitleLine(spacing: ProjectCard.titleGap) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                         if let origin {
                             PlatformMark(source: origin, size: desk ? 14 : 16)
                                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
@@ -160,7 +160,7 @@ struct SessionRowView: View {
                             .lineLimit(large ? 3 : 1)
                         if let color = session.color {
                             Circle().fill(Color(uiColor: SessionsOrganizer.uiColor(color)))
-                                .frame(width: 9, height: 9)
+                                .frame(width: dp(9), height: dp(9))
                                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 0.5 }
                                 .accessibilityHidden(true)
                         }
@@ -175,7 +175,7 @@ struct SessionRowView: View {
                         .font(Font.hq(desk ? DesktopRows.previewStyle : DeviceWord.isMac ? .footnote : .subheadline))
                         .foregroundStyle(status.color)
                         .lineLimit(large ? 3 : 1)
-                        .padding(.bottom, 2)
+                        .padding(.bottom, dp(2))
                 } else if recentLayout, let previewLine {
                     previewText(previewLine)
                 }
@@ -208,7 +208,7 @@ struct SessionRowView: View {
             }
             VStack(alignment: .leading, spacing: 1) {
                 SessionTitleLine(spacing: ProjectCard.titleGap) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                         if let origin {
                             PlatformMark(source: origin, size: desk ? 14 : 16)
                                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
@@ -223,19 +223,19 @@ struct SessionRowView: View {
                             .lineLimit(large ? 3 : 1)
                         if let color = session.color {
                             Circle().fill(Color(uiColor: SessionsOrganizer.uiColor(color)))
-                                .frame(width: 9, height: 9)
+                                .frame(width: dp(9), height: dp(9))
                                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 0.5 }
                                 .accessibilityHidden(true)
                         }
                     }
-                    HStack(alignment: .center, spacing: 8) {
+                    HStack(alignment: .center, spacing: dp(8)) {
                         trailingText
                         // [card-gutters] Room for the dot only while there is one: a read chat's time ends on the
                         // row's edge, as a project's (every time stood 16 pt short of it).
                         if session.status == .needsInput || session.unread {
                             Circle()
                                 .fill(session.status == .needsInput ? Color.hqOrange : Color.hqTint)
-                                .frame(width: 8, height: 8)
+                                .frame(width: dp(8), height: dp(8))
                                 .accessibilityHidden(true)
                         }
                     }
@@ -244,7 +244,7 @@ struct SessionRowView: View {
                 if codingProject {
                     codingSubtitle
                 } else if let status {
-                    HStack(spacing: 6) {
+                    HStack(spacing: dp(6)) {
                         if session.status != .needsInput {
                             ProgressView().controlSize(.mini).tint(Color.hqTintText)
                         }
@@ -253,13 +253,13 @@ struct SessionRowView: View {
                             .foregroundStyle(status.color)
                             .lineLimit(large ? 3 : 1)
                     }
-                    .padding(.bottom, 2)
+                    .padding(.bottom, dp(2))
                 } else if fresh == .recent, let previewLine {
                     previewText(previewLine)
                 }
             }
         }
-        .padding(.vertical, fresh == .pinned ? (desk ? 4 : Self.macTight(7, 4, mac: 5)) : (desk ? 6 : Self.macTight(10, 5, mac: 6)))
+        .padding(.vertical, fresh == .pinned ? (desk ? dp(4) : Self.macTight(7, 4, mac: 5)) : (desk ? dp(6) : Self.macTight(10, 5, mac: 6)))
         .padding(.leading, nested && !faces ? Self.nestedLead : 0)   // [projects-tidy]
         .padding(.horizontal, ProjectCard.gutter)
         .frame(maxWidth: .infinity, minHeight: fresh == .pinned ? (desk ? HQFont.scaled(DesktopRows.roomy ? 40 : 32) : Self.macTight(40, 30, mac: 36)) : (desk ? HQFont.scaled(DesktopRows.roomy ? 44 : 36) : Self.macTight(44, 32, mac: 36)),
@@ -291,7 +291,7 @@ struct SessionRowView: View {
             .foregroundStyle(Color.hqLabel2)
             .lineLimit(large ? 3 : 1)
             .truncationMode(.tail)
-            .padding(.bottom, 2)
+            .padding(.bottom, dp(2))
     }
 
     /// Coding project rows always use the same quiet, one-line status, independent of Preview.
@@ -326,7 +326,7 @@ struct SessionRowView: View {
             return codingLine
         }()
         if let displayLine {
-            HStack(spacing: 6) {
+            HStack(spacing: dp(6)) {
                 // While the turn runs, the same small spinner a Recent row's step line has (owner, 2026-11-20).
                 if codingWorking {
                     ProgressView().controlSize(.mini).tint(Color.hqTintText)
@@ -340,7 +340,7 @@ struct SessionRowView: View {
                         .foregroundStyle(Color.hqLabel2)
                         .lineLimit(1)
                         .layoutPriority(1)
-                        .padding(.trailing, -6)
+                        .padding(.trailing, -dp(6))
                     #if targetEnvironment(macCatalyst)
                     if shown != branchLead { label.help(branchLead) } else { label }
                     #else
@@ -367,7 +367,7 @@ struct SessionRowView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             // The platform mark precedes the title, not the title's text.
-            .padding(.leading, origin == nil ? 0 : (desk ? 14 : 16) + 6)
+            .padding(.leading, origin == nil ? 0 : (desk ? dp(14) : dp(16)) + dp(6))
         }
     }
 
@@ -393,9 +393,9 @@ struct SessionRowView: View {
                 .overlay(alignment: .topTrailing) {
                     if session.unread || session.status == .needsInput {
                         Circle().fill(session.status == .needsInput ? Color.hqOrange : Color.hqTint)
-                            .frame(width: 10, height: 10)
-                            .background(Circle().fill(Color.hqPage).padding(-2))
-                            .offset(x: 3, y: -3)
+                            .frame(width: dp(10), height: dp(10))
+                            .background(Circle().fill(Color.hqPage).padding(-dp(2)))
+                            .offset(x: dp(3), y: -3)
                     }
                 }
                 .frame(width: desk ? DesktopRows.face : ProjectCard.column)
@@ -420,8 +420,8 @@ struct SessionRowView: View {
     }
 
     private var compactTitleLine: some View {
-        SessionTitleLine(spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+        SessionTitleLine(spacing: dp(8)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                 if let origin {
                     PlatformMark(source: origin, size: desk ? 14 : 16)
                         .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
@@ -432,7 +432,7 @@ struct SessionRowView: View {
                     .lineLimit(1)
                 if let color = session.color {
                     Circle().fill(Color(uiColor: SessionsOrganizer.uiColor(color)))
-                        .frame(width: 9, height: 9)
+                        .frame(width: dp(9), height: dp(9))
                         .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 0.5 }
                         .accessibilityHidden(true)
                 }
@@ -447,8 +447,8 @@ struct SessionRowView: View {
                 face
                 VStack(alignment: .leading, spacing: 1) {
                     // [sessions-m9] The figures and time take their own width; the title keeps at least 30% of the line.
-                    SessionTitleLine(spacing: 8) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    SessionTitleLine(spacing: dp(8)) {
+                        HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                             if let origin {
                                 // The desktop's platform chip before the title (`session-row.tsx:518-529`).
                                 PlatformMark(source: origin, size: desk ? 14 : 16)
@@ -461,7 +461,7 @@ struct SessionRowView: View {
                             if let color = session.color {
                                 // More › Color: a tag after the title (the web's `.ui-ls-color`).
                                 Circle().fill(Color(uiColor: SessionsOrganizer.uiColor(color)))
-                                    .frame(width: 9, height: 9)
+                                    .frame(width: dp(9), height: dp(9))
                                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 0.5 }
                                     .accessibilityHidden(true)
                             }
@@ -536,7 +536,7 @@ struct SessionRowView: View {
             let ready = CodingPipeline.isReadyToMerge(session)
             let failing = CodingPipeline.hasFailingChecks(session)
             let tags = pr.tags(limit: 1)
-            let mark = HStack(spacing: 4) {
+            let mark = HStack(spacing: dp(4)) {
                 if ready {
                     Image(systemName: "checkmark.circle.fill")
                         .hqSymbolFont(DeviceWord.isMac ? MacGlyph.accessorySize : 12, weight: .semibold, cap: DeviceWord.isMac ? 24 : 20)
@@ -586,7 +586,7 @@ struct SessionRowView: View {
         if busy {
             ProgressView().controlSize(.small).accessibilityLabel("Deleting")
         } else {
-            HStack(alignment: large ? .firstTextBaseline : .center, spacing: 4) {
+            HStack(alignment: large ? .firstTextBaseline : .center, spacing: dp(4)) {
                 prMark
                 if showsWorkingDots { workingDots }   // [working-ring]
                 // [sessions-layout] Pinned's own rows need no pin; [page-pinned-no-pin] nor a project page's Pinned pile.
@@ -628,12 +628,12 @@ struct SessionRowView: View {
                     // 10 + 0.17 × 40 ≈ 17 pt, 3 pt outside the corner, ringed 2 pt in the page colour.
                     // [sessions-m9] Orange while the chat waits for the user (the web's needs-you badge).
                     Circle().fill(session.status == .needsInput ? Color.hqOrange : Color.hqTint)
-                        .frame(width: desk ? 10 : 17, height: desk ? 10 : 17)
-                        .background(Circle().fill(Color.hqPage).padding(-2))
-                        .offset(x: 3, y: -3)
+                        .frame(width: desk ? dp(10) : dp(17), height: desk ? dp(10) : dp(17))
+                        .background(Circle().fill(Color.hqPage).padding(-dp(2)))
+                        .offset(x: dp(3), y: -3)
                 }
             }
-            .padding(.top, large ? 2 : 0)
+            .padding(.top, large ? dp(2) : 0)
     }
 
     /// The title in the iOS look. [mac] Stress test 2026-10-28 #68: the scaled body, as the Bots row's name (the plain
@@ -728,7 +728,7 @@ struct SessionRowView: View {
 /// short title leaves it more. (The spec's 55% cut its own example, "1.2k · $0.34 · Yesterday", on a 402 pt phone, and
 /// 70% still cut a pinned row's "303.7k · $5.64 · Yesterday" by two letters; only absurd figures reach 80%.)
 private struct SessionTitleLine: Layout {
-    var spacing: CGFloat = 8
+    var spacing: CGFloat = dp(8)
     static let trailingShare: CGFloat = 0.8
 
     private struct Fit {
@@ -992,7 +992,7 @@ struct SessionDateHeaderView: View {
                             Image(systemName: "plus")
                                 .font(Font.hq(.subheadline).weight(.semibold))
                                 .foregroundStyle(Color.hqLabel2)
-                                .frame(width: 44, height: Self.captionHeight)
+                                .frame(width: dp(44), height: Self.captionHeight)
                                 // The touch reaches up into the break above the caption, as the caption's does.
                                 .contentShape(.interaction, RaisedHitShape(above: Self.hitAbove))
                         }
@@ -1008,9 +1008,9 @@ struct SessionDateHeaderView: View {
                     // 10 pt in from the list's edges at both ends, the full height of the header's row.
                     RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : 12, style: .continuous)
                         .fill(Color.hqTint.opacity(0.12))
-                        .strokeBorder(Color.hqTint.opacity(0.55), lineWidth: 1.5)
-                        .padding(.leading, -10)
-                        .padding(.trailing, -6)
+                        .strokeBorder(Color.hqTint.opacity(0.55), lineWidth: dp(1.5))
+                        .padding(.leading, -dp(10))
+                        .padding(.trailing, -dp(6))
                         .accessibilityHidden(true)
                 }
             }
@@ -1050,7 +1050,7 @@ struct SessionDateHeaderView: View {
     /// A caption's line: its text with 2 pt over and under, so it sits just above its own rows (owner, 2026-11-01:
     /// "grouped together tightly … your eyes to fall in the right place"). It was 36 pt, centred: the caption stood as
     /// far from its rows as from the group above it.
-    static let captionHeight: CGFloat = 24
+    static let captionHeight: CGFloat = MacIdiom.pt(24)
     /// [mac-pane] The Mac's captions a size under the rows' titles (footnote), as a Mac sidebar's headings are; the
     /// iPhone's stay at the subheadline.
     static var captionStyle: Font.TextStyle { DeviceWord.isMac ? .footnote : .subheadline }
@@ -1071,12 +1071,12 @@ struct SessionDateHeaderView: View {
 
     /// Every other group's header: its caption, a favorite's star, the fold caret and (folded) its count.
     private var captionRow: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: dp(8)) {
             if let source { PlatformMark(source: source, size: Theme.isDesktop ? 16 : 20) }
             // [sessions-ux] A project page's section mark sits on the rows' edge, ahead of its name, as a row's own
             // "Working…" spinner does. [working-header-inset 2026-11-17] It hung 15 pt into the margin, which left the
             // Working ring about 5 pt from the screen's edge on the iPhone.
-            if let mark { ProjectStateMark(state: mark).frame(width: 10) }
+            if let mark { ProjectStateMark(state: mark).frame(width: dp(10)) }
             // [desktoplook2] In the look no font on the Text: one set there beats the label's (UX study #196).
             // Text.font(nil) is still a font of the Text's own (the body font), so the look's branch sets none at all.
             Group {
@@ -1122,18 +1122,18 @@ struct SessionDateHeaderView: View {
             .font(Font.hq(.caption).weight(.semibold))
             .monospacedDigit()
             .foregroundStyle(Color.hqOnTint)
-            .padding(.horizontal, 7)
-            .frame(minWidth: 20, minHeight: 20)
+            .padding(.horizontal, dp(7))
+            .frame(minWidth: dp(20), minHeight: dp(20))
             .background(Capsule().fill(Color.hqTint))
             .accessibilityHidden(true)
     }
 
     /// "Projects", as the other groups' captions are drawn, and Edit on the right (Reorder Projects…).
     private func sectionCaption(_ caption: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: dp(8)) {
             // [sessions-collapse] The name, its caret and the room after it close every project (as a group's caption
             // closes its group); See All and Edit keep their own taps.
-            HStack(spacing: 8) {
+            HStack(spacing: dp(8)) {
                 Group {
                     if Theme.isDesktop { Text(caption) } else { Text(caption).font(Font.hq(Self.captionStyle).weight(.semibold)) }
                 }
@@ -1163,7 +1163,7 @@ struct SessionDateHeaderView: View {
                     .font(Font.hq(desk ? DesktopRows.previewStyle : DeviceWord.isMac ? .footnote : .subheadline))
                     .foregroundStyle(Color.hqTintText)
                     .buttonStyle(.plain)
-                    .frame(minWidth: 44, minHeight: Self.captionHeight, alignment: .trailing)
+                    .frame(minWidth: dp(44), minHeight: Self.captionHeight, alignment: .trailing)
                     .contentShape(.interaction, RaisedHitShape(above: Self.hitAbove))
                     .accessibilityLabel("Reorder Projects")
                     .accessibilityIdentifier("sessions.projects.edit")
@@ -1180,7 +1180,7 @@ struct SessionDateHeaderView: View {
     /// (owner: in the caption's grey it did not read as a button). The chevron says which way the list goes.
     private func seeAllButton(_ seeAll: SessionSeeAll) -> some View {
         Button(action: seeAll.toggle) {
-            HStack(spacing: 3) {
+            HStack(spacing: dp(3)) {
                 Text(seeAll.expanded ? "Show Less" : "See All \(seeAll.total)")
                 Image(systemName: seeAll.expanded ? "chevron.up" : "chevron.down")
                     .font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : Font.hq(.caption2).weight(.semibold))
@@ -1189,7 +1189,7 @@ struct SessionDateHeaderView: View {
             .font(Font.hq(desk ? .footnote : .subheadline).weight(.medium))
             .foregroundStyle(Color.hqTint)
             .monospacedDigit()
-            .frame(minWidth: 44, minHeight: Self.captionHeight, alignment: .trailing)
+            .frame(minWidth: dp(44), minHeight: Self.captionHeight, alignment: .trailing)
             .contentShape(.interaction, RaisedHitShape(above: Self.hitAbove))
         }
         .buttonStyle(.plain)
@@ -1258,7 +1258,7 @@ struct SessionSeeAll {
 nonisolated struct AtLeastHitShape: Shape {
     var side: CGFloat
     func path(in rect: CGRect) -> Path {
-        let width = max(rect.width + 8, side), height = max(rect.height, side)
+        let width = max(rect.width + dp(8), side), height = max(rect.height, side)
         return Path(CGRect(x: rect.midX - width / 2, y: rect.midY - height / 2, width: width, height: height))
     }
 }
@@ -1399,7 +1399,7 @@ struct SessionShowMoreRow: View {
         }
         .padding(.leading, ProjectCard.gutter)
         .padding(.trailing, ProjectCard.gutter)
-        .frame(minHeight: 44)
+        .frame(minHeight: dp(44))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(SessionRowWords.showMoreLabel(more))
@@ -1439,7 +1439,7 @@ private struct SessionRowMoreButton: View {
                 .font(Font.hq(.subheadline))
                 .foregroundStyle(over ? Color.hqLabel : Color.hqLabel2)
                 .frame(width: HQFont.scaled(24), height: HQFont.scaled(20))
-                .background(over ? Color.hqFill3 : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                .background(over ? Color.hqFill3 : Color.clear, in: RoundedRectangle(cornerRadius: dp(5)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1456,7 +1456,7 @@ struct SessionPRPill: View {
     let tag: SessionPRStatus.Tag
     var body: some View {
         let tint = Color(uiColor: SessionPRGlyph.color(tag.state))
-        HStack(spacing: 3) {
+        HStack(spacing: dp(3)) {
             Image(uiImage: SessionPRGlyph.image(tag.state)).renderingMode(.template)
                 .resizable().scaledToFit()
                 .frame(width: HQFont.scaled(12), height: HQFont.scaled(12))

@@ -203,8 +203,8 @@ struct OnePasswordMoveView: View {
                     Haptics.play(.selection)
                     model.picked = match.id
                 } label: {
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: dp(10)) {
+                        VStack(alignment: .leading, spacing: dp(2)) {
                             Text(match.title).foregroundStyle(Color.hqLabel).lineLimit(1)
                             if !match.user.isEmpty {
                                 Text(match.user).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(1)

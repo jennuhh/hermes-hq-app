@@ -124,7 +124,7 @@ private extension AttachmentPrepareError {
             guard let screen = self?.screen, let view = screen.view else { return nil }
             let top = view.safeAreaInsets.top
             let bottom = screen.composer.frame.minY
-            guard bottom > top + 80 else { return nil }
+            guard bottom > top + dp(80) else { return nil }
             return CGRect(x: 0, y: top, width: view.bounds.width, height: bottom - top)
         }
         screen?.view.addInteraction(UIDropInteraction(delegate: dropTarget))

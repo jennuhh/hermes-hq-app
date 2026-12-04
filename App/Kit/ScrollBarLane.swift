@@ -10,7 +10,7 @@ nonisolated enum ScrollBarLane {
     /// over it); [mac] on the Mac it is AppKit's scroller, a 15 pt track on the strip's bottom edge (its knob widens
     /// inside the track under the pointer). Code cards kept 10, the diff 8 and the chips 8: fine on the iPhone, while
     /// on the Mac the scroller sat on their last line.
-    static var height: CGFloat { DeviceWord.isMac ? 15 : 8 }
+    static var height: CGFloat { DeviceWord.isMac ? dp(15) : 8 }
 
     /// [mac] The room a list that scrolls up and down keeps on its trailing side for the same 15 pt scroller. Owner
     /// 2026-11-22 (a screenshot of a project's page): "The scroll bar looks like it sits on top of the project card
@@ -20,7 +20,7 @@ nonisolated enum ScrollBarLane {
         #if DEBUG
         if debugOff { return 0 }
         #endif
-        return DeviceWord.isMac ? 8 : 0
+        return DeviceWord.isMac ? dp(8) : 0
     }
 
     #if DEBUG

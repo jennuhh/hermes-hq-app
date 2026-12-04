@@ -855,7 +855,7 @@ final class PagesTabs {
 /// lucide `square-kanban` at the larger size the More list and the Kanban empty state use (the tab uses `TabIcons.kanban`).
 enum PagesTabIcons {
     static let kanban: UIImage = {
-        let size = CGSize(width: 28, height: 28)
+        let size = CGSize(width: dp(28), height: dp(28))
         let image = UIGraphicsImageRenderer(size: size).image { context in
             let ctx = context.cgContext
             ctx.scaleBy(x: size.width / 24, y: size.height / 24)

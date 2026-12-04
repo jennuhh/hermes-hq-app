@@ -13,7 +13,7 @@ enum PluginPageTheme {
         }
         let dark = traits.userInterfaceStyle == .dark
         let desktop = Theme.isDesktop
-        let radius: Int = desktop ? Int(HQShape.desktopRadius(.sheet).rounded()) : (DeviceWord.isMac ? 12 : 20)
+        let radius: Int = desktop ? Int(HQShape.desktopRadius(.sheet).rounded()) : (DeviceWord.isMac ? Int(dp(12)) : 20)
         let vars: [(String, String)] = [
             ("--hq-scheme", dark ? "dark" : "light"),
             ("--hq-bg", css(HQPalette.groupedPage)),
@@ -36,9 +36,9 @@ enum PluginPageTheme {
             ("--hq-glass-edge", dark ? "rgba(255,255,255,0.16)" : "rgba(0,0,0,0.08)"),
             ("--hq-radius", "\(radius)px"),
             ("--hq-card-border", desktop ? "1px solid \(css(HQPalette.stroke))" : "0 solid transparent"),
-            ("--hq-page-pad", desktop || DeviceWord.isMac ? "20px" : "16px"),
+            ("--hq-page-pad", desktop || DeviceWord.isMac ? "\(dp(20))px" : "16px"),
             ("--hq-body-size", "\(Int(HQFont.scaled(15).rounded()))px"),
-            // [mac] Mac polish #125: the Mac draws the page at 77 %, so the host's 12 px tags and labels came out at 9 pt.
+            // [mac] Mac polish #125: the iPad idiom drew the page at 77 %, so the host's 12 px tags and labels came out at 9 pt.
             // Its small sizes don't go under the app's own smallest there (`HQFont.macSmallest`, 10 pt on screen).
             ("--hq-text-min", DeviceWord.isMac ? "\(Int(HQFont.macSmallest))px" : "0px"),
         ]

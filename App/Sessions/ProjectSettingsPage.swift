@@ -130,7 +130,7 @@ struct ProjectSettingsPage: View {
                 let repo = store.prRepo(forProject: project)
                 let needsLink = repo == nil && store.prAutoLinkFailed.contains(project)
                 Button(action: onRepository) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: dp(8)) {
                         Text("Repository").foregroundStyle(Color.hqLabel)
                         Spacer(minLength: 12)
                         Text(repo.map { SessionStore.folderName($0.path) } ?? "Not Linked")
@@ -265,14 +265,14 @@ struct ProjectSettingsPage: View {
         return Section {
             if let onLook {
                 Button(action: onLook) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: dp(12)) {
                         ZStack {
                             RoundedRectangle(cornerRadius: HQShape.radius(10, .control), style: .continuous)
                                 .fill(colour.map { $0.opacity(current.emoji != nil ? 0.24 : 0.16) } ?? Color.hqFill3)
                                 .frame(width: HQFont.scaled(36), height: HQFont.scaled(36))
                             ProjectLookMark(look: current, size: 19, defaultFilled: false)
                         }
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: dp(2)) {
                             Text("Icon & Color")
                                 .font(Font.hq(.body).weight(.medium))
                                 .foregroundStyle(Color.hqLabel)
@@ -284,7 +284,7 @@ struct ProjectSettingsPage: View {
                         Spacer(minLength: 8)
                         SettingsChevron()
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, dp(2))
                     .contentShape(Rectangle())
                     .hqMacRowHover()
                 }

@@ -205,11 +205,11 @@ struct ProjectPageHeader: View {
         // Keep the Mac’s chat total in the subtitle; activity belongs in the chips below it.
         let chatTotal = DeviceWord.isMac && total > 0 ? "\(total) \(total == 1 ? "chat" : "chats")" : ""
         let meta = [place, chatTotal].filter { !$0.isEmpty }.joined(separator: " · ")
-        return VStack(alignment: .leading, spacing: carded ? 5 : 6) {
+        return VStack(alignment: .leading, spacing: carded ? dp(5) : dp(6)) {
             // [sessions-ux] Owner 2026-11-10 ("There should be one go-to"): no New Chat here. The bar's Compose, a thumb
             // away, starts the chat in this project (and says so: "New Chat in <project>"); the capsule beside the
             // name was a second button for the same thing.
-            HStack(spacing: 4) {
+            HStack(spacing: dp(4)) {
                 if let onLook {
                     Button(action: onLook) {
                         ProjectLookMark(look: look, size: 18, defaultFilled: false)
@@ -223,14 +223,14 @@ struct ProjectPageHeader: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .padding(.trailing, 2)
+                    .padding(.trailing, dp(2))
                     .help("Change Icon & Color")
                     .accessibilityLabel("Change Icon and Color")
                     .accessibilityValue(look.summaryLabel)
                     .accessibilityIdentifier("sessions.projectPage.look")
                 } else if !look.isEmpty {
                     ProjectLookMark(look: look, size: 18)
-                        .padding(.trailing, 2)
+                        .padding(.trailing, dp(2))
                         .accessibilityIdentifier("sessions.projectPage.look")
                 }
                 Text(name)
@@ -252,7 +252,7 @@ struct ProjectPageHeader: View {
             }
             if coding {
                 codingPipelineBar
-                    .padding(.top, carded ? 4 : 5)
+                    .padding(.top, carded ? dp(4) : dp(5))
             } else {
                 // Owner 2026-11-15 (picked from four drawings): the three counts always, in the same places, a zero dimmed.
                 // [project-header-card] Where the three don't fit on one line (the largest text sizes: "0 Nee…", "1 N…") they
@@ -262,7 +262,7 @@ struct ProjectPageHeader: View {
                     if DeviceWord.isMac { counts(words: false, labelActive: true) }
                     counts(words: false)
                 }
-                .padding(.top, carded ? 1 : 2)
+                .padding(.top, carded ? dp(1) : dp(2))
             }
             if coding, let health = codingHealth {
                 codingHealthBanner(health)
@@ -272,13 +272,13 @@ struct ProjectPageHeader: View {
         // [project-header-card] On the card the words keep their column and the header its height (measured: the first
         // heading under it stands where it stood): the card's room inside is the room that stood round the words.
         .padding(.leading, carded ? Self.cardPad : lead)
-        .padding(.trailing, carded ? Self.cardPad : lead - 4)
+        .padding(.trailing, carded ? Self.cardPad : lead - dp(4))
         .padding(.top, carded ? Self.cardPadV : 0)
         .padding(.bottom, carded ? Self.cardPadV - 1 : 0)
         .background { card }
         .padding(.horizontal, carded ? lead - Self.cardPad : 0)
-        .padding(.top, carded ? 2 : 8)   // [sessions-ux] the name stood 7 pt under the pills, closer than any heading under it
-        .padding(.bottom, carded ? 0 : 6)
+        .padding(.top, carded ? dp(2) : dp(8))   // [sessions-ux] the name stood 7 pt under the pills, closer than any heading under it
+        .padding(.bottom, carded ? 0 : dp(6))
     }
 
     /// [project-default-bot] The ⋯ at the name's end. [coding-pr-review] Owner 2026-11-21 (option B): the ⓘ left the
@@ -287,7 +287,7 @@ struct ProjectPageHeader: View {
     /// ⓘ had). This replaces the 2026-11-19 placement ("information icon on the right, three dots to the left").
     private func moreButton(_ menu: BotMenu?) -> some View {
         HeaderMoreButton(label: "Actions for \(name)", identifier: "sessions.projectPage.more", glyph: Theme.isDesktop ? 14 : 17,
-                         cap: 22, width: DeviceWord.isMac ? 28 : 44, height: DeviceWord.isMac ? 24 : 44) {
+                         cap: 22, width: DeviceWord.isMac ? dp(28) : 44, height: DeviceWord.isMac ? dp(24) : 44) {
             Button(action: onSettings) { Label("Project Settings…", systemImage: "gearshape") }
                 .accessibilityIdentifier("sessions.projectPage.settings")
             Toggle(isOn: Binding(get: { coding }, set: onCodingChange)) {
@@ -319,7 +319,7 @@ struct ProjectPageHeader: View {
                 .accessibilityIdentifier("sessions.projectPage.defaultBot")
             }
         }
-        .padding(.trailing, DeviceWord.isMac ? -6 : -12)
+        .padding(.trailing, DeviceWord.isMac ? dp(-6) : dp(-12))
     }
 
     static func prWord(_ state: SessionPRStatus.State) -> String {
@@ -336,7 +336,7 @@ struct ProjectPageHeader: View {
     /// without a guide; where the line runs out, the flow puts the last marks on a second line.
     private var pullRequestCounts: some View {
         // A narrow sidebar or larger counts can push the last mark onto a second line.
-        PagesFlowLayout(spacing: 12, lineSpacing: 0) {
+        PagesFlowLayout(spacing: dp(12), lineSpacing: 0) {
             ForEach(Self.shownPRStates(prCounts, selected: selectedPR), id: \.self) { state in
                 let count = prCounts[state, default: 0]
                 let status: String = switch state {
@@ -347,17 +347,17 @@ struct ProjectPageHeader: View {
                 let label = "\(status), \(count) loaded \(count == 1 ? "chat" : "chats")"
                 let picked = selectedPR == state
                 Button { onPRPick(state) } label: {
-                HStack(spacing: 3) {
+                HStack(spacing: dp(3)) {
                     Image(uiImage: SessionPRGlyph.image(state))
                         .renderingMode(.template)
-                        .resizable().frame(width: 14, height: 14)
+                        .resizable().frame(width: dp(14), height: dp(14))
                         .foregroundStyle(Color(uiColor: SessionPRGlyph.color(state)))
                     Text(picked ? "\(count) \(Self.prWord(state))" : "\(count)")
                         .font(Font.hq(.caption).weight(.medium)).monospacedDigit()
                         .lineLimit(1).fixedSize()
                 }
-                .padding(.horizontal, picked ? 8 : 4).frame(minHeight: 32)
-                .overlay { if picked { Capsule().strokeBorder(Color.hqTint, lineWidth: 1.5) } }
+                .padding(.horizontal, picked ? dp(8) : dp(4)).frame(minHeight: dp(32))
+                .overlay { if picked { Capsule().strokeBorder(Color.hqTint, lineWidth: dp(1.5)) } }
                 .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -373,7 +373,7 @@ struct ProjectPageHeader: View {
 
     /// Calm, lineless 4-bucket shipping pipeline bar for coding projects (Ready / Needs You / Active / Shipped).
     private var codingPipelineBar: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: dp(4)) {
             pipelineSegment(.ready, dot: Color.hqGreen)
             pipelineSegment(.needsYou, dot: Color.hqOrange)
             pipelineSegment(.inFlight, dot: nil)
@@ -389,12 +389,12 @@ struct ProjectPageHeader: View {
         let spoken = "\(bucket.sectionTitle), \(count) \(count == 1 ? "chat" : "chats")"
 
         return Button { onBucketPick(bucket) } label: {
-            VStack(spacing: 2) {
-                HStack(spacing: 4) {
+            VStack(spacing: dp(2)) {
+                HStack(spacing: dp(4)) {
                     if let dot, count > 0 {
                         Circle()
                             .fill(dot)
-                            .frame(width: 6, height: 6)
+                            .frame(width: dp(6), height: dp(6))
                             .accessibilityHidden(true)
                     }
                     Text("\(count)")
@@ -409,7 +409,7 @@ struct ProjectPageHeader: View {
                     .minimumScaleFactor(0.85)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
+            .padding(.vertical, dp(6))
             .background(shape.fill(picked ? chipFill : Color.clear))
             .overlay(shape.strokeBorder(picked ? Color.hqLabel.opacity(0.22) : Color.clear, lineWidth: 1))
             .contentShape(Rectangle())
@@ -437,7 +437,7 @@ struct ProjectPageHeader: View {
         case .unsupported:
             icon = "info.circle"; tint = Color.hqLabel2
         }
-        return HStack(spacing: 6) {
+        return HStack(spacing: dp(6)) {
             Image(systemName: icon)
                 .font(Font.hq(.caption))
                 .foregroundStyle(tint)
@@ -456,10 +456,10 @@ struct ProjectPageHeader: View {
                     .accessibilityIdentifier("sessions.projectPage.codingHealth.action")
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, dp(10))
+        .padding(.vertical, dp(6))
         .background(RoundedRectangle(cornerRadius: HQShape.radius(10, .control), style: .continuous).fill(chipFill))
-        .padding(.top, 2)
+        .padding(.top, dp(2))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sessions.projectPage.codingHealth")
     }
@@ -468,14 +468,14 @@ struct ProjectPageHeader: View {
         func showLabel(_ id: String, _ count: Int) -> Bool {
             words || (labelActive && (count > 0 || isLit(id, count)))
         }
-        return HStack(spacing: 6) {
-            chip(needs, "Needs You", id: "needs", words: showLabel("needs", needs)) { Circle().fill(Color.hqOrange).frame(width: 7, height: 7) }
-            chip(ready, "New", id: "ready", words: showLabel("ready", ready)) { Circle().fill(Color.hqTint).frame(width: 7, height: 7) }
+        return HStack(spacing: dp(6)) {
+            chip(needs, "Needs You", id: "needs", words: showLabel("needs", needs)) { Circle().fill(Color.hqOrange).frame(width: dp(7), height: dp(7)) }
+            chip(ready, "New", id: "ready", words: showLabel("ready", ready)) { Circle().fill(Color.hqTint).frame(width: dp(7), height: dp(7)) }
             chip(working, "Working", id: "working", words: showLabel("working", working)) {
                 ZStack {
-                    Circle().stroke(Color.hqLabel.opacity(0.25), lineWidth: 2)
-                    Circle().trim(from: 0, to: 0.25).stroke(Color.hqLabel, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                }.frame(width: 9, height: 9)
+                    Circle().stroke(Color.hqLabel.opacity(0.25), lineWidth: dp(2))
+                    Circle().trim(from: 0, to: 0.25).stroke(Color.hqLabel, style: StrokeStyle(lineWidth: dp(2), lineCap: .round))
+                }.frame(width: dp(9), height: dp(9))
             }
         }
         .fixedSize(horizontal: true, vertical: false)
@@ -498,18 +498,18 @@ struct ProjectPageHeader: View {
         return Button {
             onJump(id)
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: dp(5)) {
                 mark()
                 Text(words ? "\(count) \(word)" : "\(count)")
                     .font(Font.hq(.caption).weight(.medium)).monospacedDigit()
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, dp(9))
             .frame(minHeight: HQFont.scaled(24))
             .background(Capsule().fill(chipFill))
             // [page-count-chips] Lit while the page is narrowed to it: the tint's ring, as a picked pill says "on".
-            .overlay { if isLit(id, count) { Capsule().strokeBorder(Color.hqTint, lineWidth: 1.5) } }
+            .overlay { if isLit(id, count) { Capsule().strokeBorder(Color.hqTint, lineWidth: dp(1.5)) } }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -769,13 +769,13 @@ struct ProjectStateMark: View {
 
     var body: some View {
         switch state {
-        case .needsYou: Circle().fill(Color.hqOrange).frame(width: 7, height: 7)
-        case .ready: Circle().fill(Color.hqTint).frame(width: 7, height: 7)
+        case .needsYou: Circle().fill(Color.hqOrange).frame(width: dp(7), height: dp(7))
+        case .ready: Circle().fill(Color.hqTint).frame(width: dp(7), height: dp(7))
         case .working:
             ZStack {
-                Circle().stroke(Color.hqLabel.opacity(0.25), lineWidth: 2)
-                Circle().trim(from: 0, to: 0.25).stroke(Color.hqLabel, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-            }.frame(width: 9, height: 9)
+                Circle().stroke(Color.hqLabel.opacity(0.25), lineWidth: dp(2))
+                Circle().trim(from: 0, to: 0.25).stroke(Color.hqLabel, style: StrokeStyle(lineWidth: dp(2), lineCap: .round))
+            }.frame(width: dp(9), height: dp(9))
         case .quiet: EmptyView()
         }
     }

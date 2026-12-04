@@ -126,7 +126,7 @@ struct SessionsHeaderView: View {
     /// Then the names keep the scroller's lane under them, and the arrows rise with the faces.
     private var barLane: CGFloat {
         guard DeviceWord.isMac, railWidth > 0, contentWidth > railWidth + 0.5 else { return 0 }
-        return max(0, ScrollBarLane.height - 8)
+        return max(0, ScrollBarLane.height - dp(8))
     }
 
     // [mac] Stress test 2026-10-28 round 7: the last chip was cut under the fade and the "›" button ("Res", "Researc",
@@ -134,11 +134,11 @@ struct SessionsHeaderView: View {
     // stops on a chip (`ChipPaging`), and its two arrows stand in the room after it, so nothing is half shown or covered.
     /// The rail's side room inside its scroll view.
     private var side: CGFloat { Theme.isDesktop ? DesktopRows.gutter - 4 : 16 }
-    private static let chipGap: CGFloat = 14
+    private static let chipGap: CGFloat = MacIdiom.pt(14)
     /// [mac] Stress test 2026-10-28 round 8: the least gap a clamped rail closes to so one more whole chip fits. The
     /// Desktop Look's chips are 83 pt (UI Scale x 1.3), so at 14 pt gaps a 440 pt pane held three with 84 pt empty
     /// after the arrows, where the iOS look's 74 pt chips held four.
-    private static let leastGap: CGFloat = 4
+    private static let leastGap: CGFloat = MacIdiom.half(4)
     /// The gap between chips: 14, or on a clamped rail what fills the pane (never under `leastGap`).
     /// [mac] Stress test 2026-10-28 round 10: a clamped rail's gaps were capped at 14, so the room the whole chips left
     /// all stood between the last chip and the arrows (about 67 pt at laptop width). Now that room is shared out: the
@@ -154,7 +154,7 @@ struct SessionsHeaderView: View {
     /// One chip and the gap after it.
     private var chipStep: CGFloat { macPitch + gap }
     /// The room the two arrows take after a clamped rail.
-    private static let arrowRoom: CGFloat = 64
+    private static let arrowRoom: CGFloat = MacIdiom.pt(64)
     /// [mac] Stress test 2026-10-28 round 9: a clamped rail's arrow frame is 26 pt round its 24 pt circle, so the circle
     /// stands 1 pt inside the frame's trailing edge. The frame ends `DesktopRows.gutter` in from the pane's edge, where
     /// the rows' text ends (both looks), so the circle's ink ends where the time's does (its glyphs keep 1 pt of side
@@ -227,9 +227,9 @@ struct SessionsHeaderView: View {
         .padding(.leading, ProjectCard.lead)   // the project header's edge ([projects-tidy] and every row's)
         // A count's text ends where the rows' times do (its 6 pt padding). [popup-room] With no counts after it, the menu's
         // box is the last thing on the row: its edge sits as far in as the switch's on the left.
-        .padding(.trailing, ProjectCard.lead - (menuEndsRow ? 0 : 6))
-        .padding(.top, Theme.isDesktop ? 6 : 4)
-        .padding(.bottom, 8)
+        .padding(.trailing, ProjectCard.lead - (menuEndsRow ? 0 : dp(6)))
+        .padding(.top, Theme.isDesktop ? dp(6) : dp(4))
+        .padding(.bottom, dp(8))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -237,7 +237,7 @@ struct SessionsHeaderView: View {
     private var menuEndsRow: Bool { model.hasPills && (model.onPage || model.shownStatus.isEmpty) }
 
     private func macRowContent(switchIcons: Bool, countWords: Bool, menuPicture: Bool = true, keepName: Bool = true) -> some View {
-        HStack(spacing: countWords ? 8 : 6) {
+        HStack(spacing: countWords ? dp(8) : dp(6)) {
             if model.showsSwitch { SessionsPillsSwitch(model: model, macIcons: switchIcons).fixedSize() }
             // [popup-room] Owner 2026-11-21: "the project dropdown should be right aligned": the switch keeps the left,
             // the menu (and the counts after it) the right.
@@ -255,13 +255,13 @@ struct SessionsHeaderView: View {
         let word = chip == .new ? "new" : "working"
         let picked = model.status == chip
         return Button { model.onPickStatus(picked ? nil : chip) } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: dp(5)) {
                 StatusChipMark(chip: chip, picked: false)
                 Text(words ? "\(count) \(word)" : "\(count)").lineLimit(1)
             }
             .font(Font.hq(.footnote).weight(picked ? .semibold : .regular))
             .foregroundStyle(picked ? Color.hqLabel : Color.hqLabel2)
-            .padding(.horizontal, words ? 6 : 4)
+            .padding(.horizontal, words ? dp(6) : dp(4))
             .frame(height: SessionsMacControl.height)
             .background(picked ? Color.hqFill3 : Color.clear, in: RoundedRectangle(cornerRadius: SessionsMacControl.radius, style: .continuous))
             .contentShape(Rectangle())
@@ -289,7 +289,7 @@ struct SessionsHeaderView: View {
         // switch beside it, so it read as the switch's third side. It is a Mac pop-up button now: an outline on the page
         // (the switch is the filled control), a picture before the words (the first bots' faces overlapping for All
         // Bots, the picked bot's face, a folder for projects), a downward chevron, and a fill under the pointer.
-        return HStack(spacing: 6) {
+        return HStack(spacing: dp(6)) {
             if picture { scopePicture(projects: projects, side: side) }
             if keepName {
                 ScopeNameKeep(least: HQFont.scaled(84)) { Text(title).lineLimit(1).truncationMode(.tail) }
@@ -308,15 +308,15 @@ struct SessionsHeaderView: View {
             Image(systemName: "chevron.down").font(DeviceWord.isMac ? MacGlyph.accessoryFont(weight: .semibold) : Font.hqSystem(size: HQFont.scaled(9), weight: .bold))
                 .foregroundStyle(Color.hqLabel2)
                 .fixedSize()
-                .padding(.leading, MacPopUpInsets.chevronGap - 6)
+                .padding(.leading, MacPopUpInsets.chevronGap - dp(6))
         }
         .font(SessionsMacControl.font)
         .foregroundStyle(Color.hqLabel)
         // [popup-room] Owner 2026-11-21 ("the box needs to be properly sized. It has not room to breathe"): the shared
         // pop-up inset (a picture needs a little less: its own box has air in it), and the switch's full height. It had
         // been `maxHeight` under a vertical `fixedSize`, which sized the box to the words, shorter than the switch.
-        .padding(.leading, picture ? MacPopUpInsets.leading - 3 : MacPopUpInsets.leading).padding(.trailing, MacPopUpInsets.trailing)
-        .frame(minWidth: 64)   // [mac-top] never just its arrows
+        .padding(.leading, picture ? MacPopUpInsets.leading - dp(3) : MacPopUpInsets.leading).padding(.trailing, MacPopUpInsets.trailing)
+        .frame(minWidth: dp(64))   // [mac-top] never just its arrows
         .frame(height: SessionsMacControl.height)
         .background {
             let shape = RoundedRectangle(cornerRadius: SessionsMacControl.radius, style: .continuous)
@@ -368,7 +368,7 @@ struct SessionsHeaderView: View {
                     // stood a side room after the rail, so they ran 17 pt past the rows in a wide pane and stopped 27 pt
                     // short of them at laptop width.
                     Spacer(minLength: 0)
-                    HStack(spacing: 2) {
+                    HStack(spacing: dp(2)) {
                         pager(forward: false).disabled(!moreBefore)
                         pager(forward: true).disabled(!moreAfter)
                     }
@@ -502,7 +502,7 @@ struct SessionsHeaderView: View {
                 .padding(.horizontal, side)
                 // [mac] Stress test 2026-10-28 round 7: the Desktop Look's 4 pt put the ring about 2 pt under the bar on
                 // the Mac; there it has the iOS look's room in both looks.
-                .padding(.vertical, Theme.isDesktop && !DeviceWord.isMac ? 4 : 8)
+                .padding(.vertical, Theme.isDesktop && !DeviceWord.isMac ? dp(4) : dp(8))
                 .padding(.bottom, barLane)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }   // [mac] #11
             }
@@ -551,30 +551,30 @@ struct SessionsHeaderView: View {
     }
 
     /// [mac] Stress test 2026-10-28 #11: the width a cut-off end fades over.
-    private static let fade: CGFloat = 44
+    private static let fade: CGFloat = dp(44)
 
     /// [mac] Stress test 2026-10-28 #11: a small round arrow on a cut-off end, as a Mac's carousels have: the rail
     /// scrolls (a mouse wheel turns it only with Shift), and a click moves it most of the pane's width.
     private func pager(forward: Bool) -> some View {
         Button {
             // [mac] Round 7: a clamped rail moves a page of whole chips.
-            let step = clamped ? CGFloat(shown) * chipStep : max(80, railWidth - 120)
+            let step = clamped ? CGFloat(shown) * chipStep : max(80, railWidth - dp(120))
             let target = forward ? min(railOffset + step, max(0, contentWidth - railWidth)) : max(0, railOffset - step)
             if reduceMotion { position.scrollTo(x: target) } else { withAnimation(.easeInOut(duration: HQMotion.pane)) { position.scrollTo(x: target) } }
         } label: {
             Image(systemName: forward ? "chevron.forward" : "chevron.backward")
                 .font(Font.hq(.footnote).weight(.semibold))
                 .foregroundStyle(Color.hqLabel2)
-                .frame(width: 24, height: 24)
+                .frame(width: dp(24), height: dp(24))
                 .background(Circle().fill(Color.hqPage))
                 .overlay(Circle().strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
-                .frame(width: clamped ? 24 + 2 * Self.pagerSlack : 32, height: 44)   // [mac] Stress test 2026-10-28 round 9: was 28 clamped
+                .frame(width: clamped ? 24 + 2 * Self.pagerSlack : 32, height: dp(44))   // [mac] Stress test 2026-10-28 round 9: was 28 clamped
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .opacity(clamped && !(forward ? moreAfter : moreBefore) ? 0.35 : 1)   // [mac] Round 7: an end reached
-        .padding(.bottom, (Theme.isDesktop ? 14 : 18) + barLane)   // on the faces, not the names under them
-        .padding(forward ? .trailing : .leading, clamped ? 0 : 2)   // [mac] Stress test 2026-10-28 round 9: the pair ends on the rows' edge
+        .padding(.bottom, (Theme.isDesktop ? dp(14) : dp(18)) + barLane)   // on the faces, not the names under them
+        .padding(forward ? .trailing : .leading, clamped ? 0 : dp(2))   // [mac] Stress test 2026-10-28 round 9: the pair ends on the rows' edge
         .accessibilityLabel(forward ? "Show More Bots" : "Show Earlier Bots")
         .accessibilityIdentifier(forward ? "sessions.chips.next" : "sessions.chips.previous")
     }
@@ -609,7 +609,7 @@ private struct SessionChip<Face: View>: View {
 
     /// [mac] Stress test 2026-10-28 round 7: a chip's width on the Mac, where Dynamic Type doesn't move (`scaledPitch`
     /// stays 64), so the rail can size itself to whole chips.
-    static var macPitch: CGFloat { min(max(64 * HQFont.scale, 64), 96 * HQFont.scale).rounded() }
+    static var macPitch: CGFloat { min(max(64 * HQFont.scale, dp(64)), 96 * HQFont.scale).rounded() }
 
     /// [mac] Stress test 2026-10-28 #11: Dynamic Type doesn't move on the Mac but UI Scale grows the caption, so the
     /// pitch grows with UI Scale there ("Not…", "Her…", "Rese…" were cut at 64).
@@ -626,19 +626,19 @@ private struct SessionChip<Face: View>: View {
         Button(action: action) {
             VStack(spacing: 0) {
                 face()
-                    .padding(4)
+                    .padding(dp(4))
                     .overlay {
                         if picked {
                             // [mac] Stress test 2026-10-28 #68: on the Mac the look's ring follows a round face too (the
                             // All chip read as a blue-outlined square among round heads).
                             if Theme.isDesktop && DeviceWord.isMac && round {
-                                Circle().strokeBorder(Color.hqTintText, lineWidth: 1.5)
+                                Circle().strokeBorder(Color.hqTintText, lineWidth: dp(1.5))
                             } else if Theme.isDesktop {   // [desktoplook2] the desktop's square ring in the accent
-                                RoundedRectangle(cornerRadius: DesktopRows.radius).strokeBorder(Color.hqTintText, lineWidth: 1.5)
+                                RoundedRectangle(cornerRadius: DesktopRows.radius).strokeBorder(Color.hqTintText, lineWidth: dp(1.5))
                             } else if round {
-                                Circle().strokeBorder(Color.hqTint, lineWidth: 2)
+                                Circle().strokeBorder(Color.hqTint, lineWidth: dp(2))
                             } else {
-                                RoundedRectangle(cornerRadius: Self.ringCorner, style: .continuous).strokeBorder(Color.hqTint, lineWidth: 2)
+                                RoundedRectangle(cornerRadius: Self.ringCorner, style: .continuous).strokeBorder(Color.hqTint, lineWidth: dp(2))
                             }
                         }
                     }
@@ -650,7 +650,7 @@ private struct SessionChip<Face: View>: View {
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .frame(width: pitch)
             }
-            .frame(minHeight: 60)
+            .frame(minHeight: dp(60))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -690,7 +690,7 @@ struct SessionPill<Face: View>: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: dp(6)) {
                 if hasFace { face() }
                 Text(caption)
                     .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(.medium))
@@ -707,8 +707,8 @@ struct SessionPill<Face: View>: View {
                 }
             }
             .padding(.leading, lead ?? (hasFace ? (height - Self.faceSize) / 2 : 14))
-            .padding(.trailing, hasFace ? 12 : 14)
-            .padding(.vertical, 4)                      // large text grows the pill, never touching its edge
+            .padding(.trailing, hasFace ? dp(12) : dp(14))
+            .padding(.vertical, dp(4))                      // large text grows the pill, never touching its edge
             .frame(minHeight: height)
             .background {
                 if Theme.isDesktop {
@@ -719,7 +719,7 @@ struct SessionPill<Face: View>: View {
             // as the bar's buttons beside it are: a row passing under it is blurred, never read through a grey fill.
             .hqPickGlass(picked, in: Capsule(), prominent: true, still: lifted != nil)
             // The touch reaches 44 pt tall around the 34 pt pill.
-            .frame(minHeight: 44)
+            .frame(minHeight: dp(44))
             .contentShape(Rectangle())
         }
         .modifier(PillPress(carried: lifted))
@@ -756,13 +756,13 @@ struct StatusChipMark: View {
         let ink = picked ? Theme.pickedPillInk : Color.hqLabel
         switch chip {
         case .new:
-            Circle().fill(picked ? Theme.pickedPillInk : Color.hqTint).frame(width: 8, height: 8)
+            Circle().fill(picked ? Theme.pickedPillInk : Color.hqTint).frame(width: dp(8), height: dp(8))
         case .working:
             ZStack {
-                Circle().stroke(ink.opacity(0.25), lineWidth: 2)
-                Circle().trim(from: 0, to: 0.25).stroke(ink, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                Circle().stroke(ink.opacity(0.25), lineWidth: dp(2))
+                Circle().trim(from: 0, to: 0.25).stroke(ink, style: StrokeStyle(lineWidth: dp(2), lineCap: .round))
             }
-            .frame(width: 12, height: 12)
+            .frame(width: dp(12), height: dp(12))
         }
     }
 }
@@ -844,17 +844,17 @@ struct ProjectPillMark: View {
                     .overlay(alignment: .topTrailing) {
                         Group {
                             switch state {
-                            case .needsYou: Circle().fill(picked ? pickedInk : Color.hqOrange).frame(width: 7, height: 7)
-                            case .ready: Circle().fill(picked ? pickedInk : Color.hqTint).frame(width: 7, height: 7)
+                            case .needsYou: Circle().fill(picked ? pickedInk : Color.hqOrange).frame(width: dp(7), height: dp(7))
+                            case .ready: Circle().fill(picked ? pickedInk : Color.hqTint).frame(width: dp(7), height: dp(7))
                             case .working, .quiet: EmptyView()
                             }
                         }
-                        .offset(x: 3, y: -3)
+                        .offset(x: dp(3), y: -3)
                     }
             } else {
                 switch state {
-                case .needsYou: Circle().fill(picked ? pickedInk : Color.hqOrange).frame(width: 8, height: 8)
-                case .ready: Circle().fill(picked ? pickedInk : Color.hqTint).frame(width: 8, height: 8)
+                case .needsYou: Circle().fill(picked ? pickedInk : Color.hqOrange).frame(width: dp(8), height: dp(8))
+                case .ready: Circle().fill(picked ? pickedInk : Color.hqTint).frame(width: dp(8), height: dp(8))
                 case .working, .quiet:
                     Image(systemName: picked ? "folder.fill" : "folder")
                         .font(Font.hqSystem(size: HQFont.scaled(14), weight: .medium))
@@ -862,7 +862,7 @@ struct ProjectPillMark: View {
                 }
             }
         }
-        .frame(minWidth: 14)
+        .frame(minWidth: dp(14))
         .accessibilityHidden(true)
     }
 }
@@ -1055,7 +1055,7 @@ nonisolated enum ScrollEdgeFadeRule {
 }
 
 private struct ScrollEdgeFade: ViewModifier {
-    var width: CGFloat = 20
+    var width: CGFloat = dp(20)
     var preservesGlass = false
     @Environment(\.hqFlatPicks) private var flatPicks
     @State private var state = ScrollEdgeFadeState()
@@ -1128,7 +1128,7 @@ struct SessionsScopeMenuButton: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UIButton {
-        let button = UIButton(type: .custom)
+        let button = UIButton(type: .custom).hqPad()
         button.showsMenuAsPrimaryAction = true
         button.accessibilityIdentifier = "pages.scope"
         #if targetEnvironment(macCatalyst)
@@ -1281,7 +1281,7 @@ struct SessionsPillsSwitch: View {
             ForEach([SessionPills.bots, .projects], id: \.self) { view in
                 let here = model.pills == view
                 Button { model.onSwitch(view) } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: dp(4)) {
                         if macIcons {
                             Image(systemName: Self.symbol(view)).font(Font.hqSystem(size: HQFont.scaled(11), weight: .medium))
                         }
@@ -1289,7 +1289,7 @@ struct SessionsPillsSwitch: View {
                     }
                     .font(SessionsMacControl.font)
                     .foregroundStyle(here ? Color.hqLabel : Color.hqLabel2)
-                    .padding(.horizontal, macIcons ? 8 : 7)
+                    .padding(.horizontal, macIcons ? dp(8) : dp(7))
                     .frame(maxHeight: .infinity)
                     .background {
                         if here { RoundedRectangle(cornerRadius: inner, style: .continuous).fill(Color.hqLabel.opacity(0.12)) }
@@ -1301,7 +1301,7 @@ struct SessionsPillsSwitch: View {
                 .modifier(SwitchSideAccessibility(view: view, here: here))
             }
         }
-        .padding(2)
+        .padding(dp(2))
         .frame(height: SessionsMacControl.height)
         .background(Color.hqFill3, in: RoundedRectangle(cornerRadius: SessionsMacControl.radius, style: .continuous))
     }
@@ -1315,11 +1315,11 @@ struct SessionsPillsSwitch: View {
             let thumbFill: Color = allPicked ? Color.hqTint : glass ? Color.hqLabel.opacity(dark ? 0.20 : 0.14) : Color.hqLabel.opacity(0.12)
             let thumbEdge: Color = Color.hqLabel.opacity(dark ? 0.16 : 0.08)
             let side: CGFloat = Theme.isDesktop ? HQFont.scaled(24) : HQFont.scaled(30)
-            let half = side + 8
+            let half = side + dp(8)
             // Each side's touch reaches this far past the capsule (into the rail's margin, and the gap before the
             // next pill), so it is 44 pt wide as every pill's is.
             let reach = max(0, 44 - half - 2)
-            let touch: CGFloat = 44
+            let touch: CGFloat = dp(44)
             let views: [SessionPills] = [.bots, .projects]
             // The drawing: glyphs in the glass (the glass takes its content, as every pill's does).
             HStack(spacing: 0) {
@@ -1339,7 +1339,7 @@ struct SessionsPillsSwitch: View {
                         }
                 }
             }
-            .padding(2)
+            .padding(dp(2))
             .background {
                 if Theme.isDesktop { RoundedRectangle(cornerRadius: DesktopRows.radius, style: .continuous).fill(Color.hqFill3) }
             }
@@ -1392,7 +1392,7 @@ struct SessionsPillsSwitch: View {
     /// One side of the switch: its glyph and its name. [switch-words] Owner 2026-11-17: "I want the bots/projects
     /// toggle to show the words of each with the icons" (both sides named, now that the switch scrolls with the row).
     private func switchSide(_ view: SessionPills, here: Bool, half: CGFloat, side: CGFloat) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: dp(5)) {
             Image(systemName: Self.symbol(view)).font(Font.hqSystem(size: HQFont.scaled(13), weight: .medium))
             Text(Self.word(view))
                 .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(.medium))
@@ -1400,7 +1400,7 @@ struct SessionsPillsSwitch: View {
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .fixedSize()
         }
-        .padding(.horizontal, 11)
+        .padding(.horizontal, dp(11))
         .frame(minWidth: half, minHeight: side, maxHeight: side)
     }
 

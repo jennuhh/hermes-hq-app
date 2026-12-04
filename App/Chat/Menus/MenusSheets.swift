@@ -64,7 +64,7 @@ enum MenusSheet {
     }
 
     private final class CardAlignedBar: UISearchBar {
-        static let inset: CGFloat = 4
+        static let inset: CGFloat = MacIdiom.half(4)
         override func layoutSubviews() {
             super.layoutSubviews()
             let field = searchTextField
@@ -136,7 +136,7 @@ final class MenusSkeletonCell: UITableViewCell {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         selectionStyle = .none
         bar.backgroundColor = HQPalette.fill3
-        bar.layer.cornerRadius = 5
+        bar.layer.cornerRadius = dp(5)
         bar.layer.cornerCurve = .continuous
         contentView.addSubview(bar)
         isAccessibilityElement = false
@@ -153,7 +153,7 @@ final class MenusSkeletonCell: UITableViewCell {
     override func layoutSubviews() {
         super.layoutSubviews()
         let inset = contentView.layoutMargins.left
-        bar.frame = CGRect(x: inset, y: (contentView.bounds.height - 16) / 2, width: (contentView.bounds.width - 2 * inset) * fraction, height: 16)
+        bar.frame = CGRect(x: inset, y: (contentView.bounds.height - dp(16)) / 2, width: (contentView.bounds.width - 2 * inset) * fraction, height: dp(16))
     }
 }
 
@@ -198,7 +198,7 @@ enum MenusHUD {
         label.textColor = HQPalette.label      // the skin's ink, as PagesHUD
         let row = UIStackView(arrangedSubviews: [])
         row.axis = .horizontal
-        row.spacing = 6
+        row.spacing = dp(6)
         row.alignment = .center
         if let symbol {
             let image = UIImageView(image: UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(textStyle: .subheadline, scale: .medium)))
@@ -211,13 +211,13 @@ enum MenusHUD {
         glass.translatesAutoresizingMaskIntoConstraints = false
         host.addSubview(glass)
         NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: 10),
-            row.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -10),
-            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 16),
-            row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -16),
+            row.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: dp(10)),
+            row.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -dp(10)),
+            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(16)),
+            row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(16)),
             glass.centerXAnchor.constraint(equalTo: host.centerXAnchor),
-            atFoot ? glass.bottomAnchor.constraint(equalTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -16)
-                : glass.topAnchor.constraint(equalTo: host.safeAreaLayoutGuide.topAnchor, constant: 8),
+            atFoot ? glass.bottomAnchor.constraint(equalTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -dp(16))
+                : glass.topAnchor.constraint(equalTo: host.safeAreaLayoutGuide.topAnchor, constant: dp(8)),
         ])
         current = glass
         glass.alpha = 0

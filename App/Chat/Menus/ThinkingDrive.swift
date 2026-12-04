@@ -136,7 +136,7 @@ enum DriveInk {
         let colors = [UIColor.white.cgColor, UIColor.white.cgColor, UIColor.white.withAlphaComponent(0).cgColor] as CFArray
         guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 0.35, 1]) else { return }
         ctx.cgContext.drawRadialGradient(gradient, startCenter: CGPoint(x: 4, y: 4), startRadius: 0,
-                                         endCenter: CGPoint(x: 4, y: 4), endRadius: 4, options: [])
+                                         endCenter: CGPoint(x: dp(4), y: dp(4)), endRadius: 4, options: [])
     }.cgImage
 
     /// A soft round light, for sparks.
@@ -144,7 +144,7 @@ enum DriveInk {
         let colors = [UIColor.white.cgColor, UIColor.white.withAlphaComponent(0).cgColor] as CFArray
         guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) else { return }
         ctx.cgContext.drawRadialGradient(gradient, startCenter: CGPoint(x: 6, y: 6), startRadius: 0,
-                                         endCenter: CGPoint(x: 6, y: 6), endRadius: 6, options: [])
+                                         endCenter: CGPoint(x: dp(6), y: dp(6)), endRadius: 6, options: [])
     }.cgImage
 }
 
@@ -629,7 +629,7 @@ final class ThinkingBackdrop: UIView {
             let speed = 0.06 + 2.1 * pow(h, 1.7) + 1.6 * boost
             let trail = 0.012 + 0.10 * pow(h, 2) + 0.14 * boost
             let paths = depths.map { _ in CGMutablePath() }
-            let room = bounds.insetBy(dx: -40, dy: -40)
+            let room = bounds.insetBy(dx: -dp(40), dy: -dp(40))
             for i in stars.indices {
                 stars[i].z -= speed * f.dt
                 var star = stars[i]
@@ -666,7 +666,7 @@ final class ThinkingBackdrop: UIView {
             glow.opacity = Float(f.engaged * (0.2 + 0.7 * h) * (0.72 + 0.28 * flare))
             let card = bounds.insetBy(dx: bounds.width * 0.05, dy: 0)
             embers.emitterPosition = CGPoint(x: card.midX, y: knob.y - 40)
-            embers.emitterSize = CGSize(width: card.width, height: 160)
+            embers.emitterSize = CGSize(width: card.width, height: dp(160))
             embers.birthRate = Float(f.engaged * (pow(max(0, h - 0.2) / 0.8, 1.6) * 70 + boost * 160))
             embers.velocity = Float(0.7 + 0.8 * h + 1.2 * boost)
         case .calm: break

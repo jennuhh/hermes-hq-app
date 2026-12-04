@@ -9,12 +9,12 @@ import UIKit
 final class MacTitleBarClick: NSObject, UIGestureRecognizerDelegate {
     static let shared = MacTitleBarClick()
 
-    /// The strip AppKit's own title bar answers in: the window's safe area ends under it (UIKit's points, the app's
-    /// 77 % scale: 28 pt on the screen is about 37 here).
-    static func titleStrip(_ window: UIWindow) -> CGFloat { window.safeAreaInsets.top > 0 ? window.safeAreaInsets.top : 37 }
+    /// The strip AppKit's own title bar answers in: the window's safe area ends under it (28 pt on the screen;
+    /// 37 design points, `MacIdiom`).
+    static func titleStrip(_ window: UIWindow) -> CGFloat { window.safeAreaInsets.top > 0 ? window.safeAreaInsets.top : dp(37) }
     /// How far under the strip a pane with no bar still counts as the top: a bar's height, so the empty right pane
     /// and the sidebar (round its search row) end the top where a chat's bar beside them does.
-    static let gap: CGFloat = 54
+    static let gap: CGFloat = MacIdiom.pt(54)
 
     static func install(on window: UIWindow) {
         let click = UITapGestureRecognizer(target: shared, action: #selector(doubleClicked(_:)))
@@ -55,10 +55,10 @@ final class MacTitleBarClick: NSObject, UIGestureRecognizerDelegate {
             if current is UIScrollView { scrolls = true }
             view = current.superview
         }
-        guard let bar else { return !scrolls && point.y <= max(titleStrip(window) + gap, MacGlassShell.topBarHeight + 8) }
+        guard let bar else { return !scrolls && point.y <= max(titleStrip(window) + gap, MacGlassShell.topBarHeight + dp(8)) }
         // The pane's own bar, right under the top chrome bar: not a bar further down (a sheet's, a page inside a page).
         let frame = bar.convert(bar.bounds, to: window)
-        return frame.minY <= max(titleStrip(window), MacGlassShell.topBarHeight) + 12 && point.y <= frame.maxY
+        return frame.minY <= max(titleStrip(window), MacGlassShell.topBarHeight) + dp(12) && point.y <= frame.maxY
     }
 
     private static var interactiveKey: UInt8 = 0

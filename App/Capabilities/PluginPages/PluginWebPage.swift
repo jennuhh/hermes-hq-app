@@ -715,7 +715,7 @@ struct PluginWebPageTrouble: View {
 
     var body: some View {
         if let words = state.trouble, state.phase == .ready {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.hqOrange).accessibilityHidden(true)
                 Text(words).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -723,11 +723,11 @@ struct PluginWebPageTrouble: View {
                 Button("Try Again", action: retry).hqBorderedButtonStyle()
                     .accessibilityIdentifier("plugin-web-page.trouble-retry")
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.horizontal, dp(16))
+            .padding(.vertical, dp(12))
             .background(Color.hqGroupedCard, in: RoundedRectangle(cornerRadius: HQShape.radius(12, .card), style: .continuous))
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
+            .padding(.horizontal, dp(16))
+            .padding(.bottom, dp(16))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("plugin-web-page.trouble")
         }
@@ -750,7 +750,7 @@ struct PluginWebPageStatus: View {
             case .ready:
                 Color.clear.allowsHitTesting(false)
             case .loading:
-                VStack(spacing: 12) {
+                VStack(spacing: dp(12)) {
                     ProgressView()
                     Text("Opening \(page.label)…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 }
@@ -766,7 +766,7 @@ struct PluginWebPageStatus: View {
             case .needsRestart:
                 message(symbol: "arrow.clockwise.circle", title: "Restart Hermes to Finish",
                         words: "\(page.label) is installed, but Hermes loads a plugin’s web routes only when its web server starts. Restart Hermes once and this page will work.") {
-                    VStack(spacing: 10) {
+                    VStack(spacing: dp(10)) {
                         if canAsk {
                             Button(state.asking ? "Asking…" : "Ask Hermes to Restart", action: restart)
                                 .hqEmptyActionButtonStyle(glass: true)
@@ -798,7 +798,7 @@ struct PluginWebPageStatus: View {
             actions()
         }
         .padding(.horizontal, GlassSheetKit.emptySide)
-        .frame(maxWidth: 460)
+        .frame(maxWidth: dp(460))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.hqGroupedPage)
     }

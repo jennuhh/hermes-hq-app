@@ -139,8 +139,8 @@ struct KanbanAddAttachmentRow: View {
 
     var body: some View {
         if model.uploading {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: dp(8)) {
+                HStack(spacing: dp(12)) {
                     ProgressView()
                     Text("Adding…").font(Font.hq(.body)).foregroundStyle(Color.hqLabel2)
                 }
@@ -148,7 +148,7 @@ struct KanbanAddAttachmentRow: View {
                     ProgressView(value: progress).accessibilityLabel("Upload progress")
                 }
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, dp(2))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("kanban.task.adding")
         } else {
@@ -156,11 +156,11 @@ struct KanbanAddAttachmentRow: View {
                 Button { model.choosePhoto() } label: { Label("Photo Library", systemImage: "photo.on.rectangle") }
                 Button { model.chooseFile() } label: { Label("Choose File", systemImage: "folder") }
             } label: {
-                HStack(spacing: panel ? 9 : 11) {
+                HStack(spacing: panel ? dp(9) : dp(11)) {
                     Image(systemName: "plus.circle.fill")
                         .font(panel ? Font.hq(.body) : Font.hq(.title3))
                         .foregroundStyle(Color.hqTint)
-                        .frame(width: panel ? 24 : 28, height: panel ? 24 : 28)
+                        .frame(width: panel ? dp(24) : dp(28), height: panel ? dp(24) : dp(28))
                         .accessibilityHidden(true)
                     Text("Add Attachment")
                         .font(panel ? Font.inspectorText.weight(.medium) : Font.hq(.subheadline).weight(.medium))

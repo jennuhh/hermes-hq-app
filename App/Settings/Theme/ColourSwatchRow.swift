@@ -60,10 +60,10 @@ struct ColourSwatchRow: View {
     @State private var draft: Color?
     @State private var pending: Task<Void, Never>?
 
-    private static let size: CGFloat = 28
+    private static let size: CGFloat = MacIdiom.pt(28)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: dp(10)) {
             HStack(alignment: .firstTextBaseline) {
                 Text(title).foregroundStyle(Color.hqLabel)
                 Spacer(minLength: 8)
@@ -91,7 +91,7 @@ struct ColourSwatchRow: View {
                     well
                 }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0, alignment: .center), count: columns),
-                          alignment: .center, spacing: 10) {
+                          alignment: .center, spacing: dp(10)) {
                     ForEach(swatches) { swatch($0) }
                     well
                 }
@@ -129,11 +129,11 @@ struct ColourSwatchRow: View {
                 .overlay { if swatch.colour == nil { Circle().strokeBorder(Color.hqLabel3, lineWidth: 1) } }
                 .overlay {
                     Image(systemName: on ? "checkmark" : swatch.symbol ?? "checkmark")
-                        .font(.system(size: 12, weight: .bold))   // a11y-font-ok: a mark inside the fixed-size swatch circle
+                        .font(.system(size: dp(12), weight: .bold))   // a11y-font-ok: a mark inside the fixed-size swatch circle
                         .foregroundStyle(look.ink)
                         .opacity(on || swatch.symbol != nil ? 1 : 0)
                 }
-                .overlay { Circle().strokeBorder(Color.hqLabel, lineWidth: on ? 2 : 0).padding(-4) }
+                .overlay { Circle().strokeBorder(Color.hqLabel, lineWidth: on ? 2 : 0).padding(-dp(4)) }
                 .frame(width: Self.size + 6, height: Self.size + 6)
                 .contentShape(.rect)
         }
@@ -163,9 +163,9 @@ struct ColourSwatchRow: View {
         }), supportsOpacity: false)
         .labelsHidden()
         .fixedSize()
-        .overlay { Capsule().strokeBorder(Color.hqLabel, lineWidth: on ? 2 : 0).padding(-4).allowsHitTesting(false) }
+        .overlay { Capsule().strokeBorder(Color.hqLabel, lineWidth: on ? 2 : 0).padding(-dp(4)).allowsHitTesting(false) }
         .frame(minWidth: Self.size + 6, minHeight: Self.size + 6)
-        .padding(.horizontal, DeviceWord.isMac ? 4 : 0)
+        .padding(.horizontal, DeviceWord.isMac ? dp(4) : 0)
         .accessibilityIdentifier("\(identifier).custom")
     }
 }

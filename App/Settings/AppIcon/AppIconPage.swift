@@ -12,7 +12,7 @@ struct AppIconPage: View {
     @State private var refusal: String?
     /// Changes asked of iOS and not answered yet.
     @State private var picking = 0
-    @ScaledMetric(relativeTo: .body) private var iconSide: CGFloat = 68
+    @ScaledMetric(relativeTo: .body) private var iconSide: CGFloat = dp(68)
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -29,13 +29,13 @@ struct AppIconPage: View {
                 }
             }
             Section {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: iconSide + 18, maximum: iconSide + 40), spacing: 12, alignment: .top)],
-                          alignment: .center, spacing: 18) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: iconSide + 18, maximum: iconSide + 40), spacing: dp(12), alignment: .top)],
+                          alignment: .center, spacing: dp(18)) {
                     ForEach(AppIconChoice.all) { choice in
                         tile(choice)
                     }
                 }
-                .padding(.vertical, 12)
+                .padding(.vertical, dp(12))
             } footer: {
                 if DeviceWord.isMac {
                     HQSectionFooter { Text("The Dock shows your icon while Hermes HQ is open; Finder and Launchpad keep the default icon.") }
@@ -58,7 +58,7 @@ struct AppIconPage: View {
         return Button {
             Task { await pick(choice, look: look) }
         } label: {
-            VStack(spacing: 8) {
+            VStack(spacing: dp(8)) {
                 AppIconPreview(choice: choice, side: iconSide, look: look)
                     .overlay(alignment: .bottomTrailing) {
                         if chosen {
@@ -66,7 +66,7 @@ struct AppIconPage: View {
                                 .font(.system(size: iconSide * 0.3, weight: .semibold))   // a11y-font-ok: checkmark badge sized to its icon preview
                                 .symbolRenderingMode(.palette)
                                 .foregroundStyle(Color.hqOnTint, Color.hqTint)   // [paper-ink]
-                                .background(Circle().fill(Color.hqGroupedCard).padding(-2.5))
+                                .background(Circle().fill(Color.hqGroupedCard).padding(-dp(2.5)))
                                 .offset(x: iconSide * 0.08, y: iconSide * 0.08)
                                 .transition(.hqMotion(.scale(scale: 0.6).combined(with: .opacity)))
                         }
@@ -82,7 +82,7 @@ struct AppIconPage: View {
                     .fixedSize(horizontal: false, vertical: DeviceWord.isMac)
             }
             .frame(maxWidth: .infinity)
-            .padding(6)
+            .padding(dp(6))
             .hqPointerFill(RoundedRectangle(cornerRadius: HQShape.radius(12, .card), style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: HQShape.radius(12, .card), style: .continuous))
         }

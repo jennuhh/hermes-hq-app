@@ -67,7 +67,7 @@ final class FileRowView: UIControl {
         glyph.frame = row.circle
         let linkRow = row.item.attachment.kind == .link
         let kind: MediaKinds.Kind = row.item.attachment.kind == .folder ? .folder : MediaKinds.kind(ofName: row.item.attachment.name)
-        glyph.image = UIImage(systemName: linkRow ? "link" : MediaKinds.glyph(kind), withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium))
+        glyph.image = UIImage(systemName: linkRow ? "link" : MediaKinds.glyph(kind), withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(17), weight: .medium))
         name.font = MediaLayout.nameFont(style)
         name.text = row.item.attachment.name
         name.numberOfLines = row.nameLines

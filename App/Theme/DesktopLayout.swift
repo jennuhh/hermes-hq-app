@@ -40,7 +40,7 @@ nonisolated enum DesktopRows {
     /// [breathing-room] 12 on the Mac (`MacCanvas.selectionInset`): 8 was 6 pt on its screen.
     static let pressInset: NSDirectionalEdgeInsets = {
         let side: CGFloat = DeviceWord.isMac ? MacCanvas.selectionInset : 8
-        return NSDirectionalEdgeInsets(top: 2, leading: side, bottom: 2, trailing: side)
+        return NSDirectionalEdgeInsets(top: dp(2), leading: side, bottom: dp(2), trailing: side)
     }()
     /// [desktop-radius] The Hermes Look's card/box corner radius (4 pt by default).
     static var radius: CGFloat { HQShape.desktopRadius(.card) }
@@ -156,7 +156,7 @@ extension View {
 
 /// A press in the look: the flat rounded inset box over the whole control, no scale, no shadow.
 struct DesktopPressStyle: ButtonStyle {
-    var inset: EdgeInsets = EdgeInsets(top: 2, leading: -6, bottom: 2, trailing: -6)
+    var inset: EdgeInsets = EdgeInsets(top: dp(2), leading: -dp(6), bottom: dp(2), trailing: -dp(6))
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background {
@@ -174,8 +174,8 @@ struct DesktopOutlinedButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(Color.hqLabel)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
+            .padding(.horizontal, dp(12))
+            .padding(.vertical, dp(7))
             .background(configuration.isPressed ? Color(uiColor: HQPalette.cellPressed) : Color.clear,
                         in: RoundedRectangle(cornerRadius: DesktopRows.radius))
             .overlay(RoundedRectangle(cornerRadius: DesktopRows.radius).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
@@ -190,7 +190,7 @@ struct DesktopOutlinedButtonStyle: ButtonStyle {
 struct RowActionButtonStyle: ButtonStyle {
     /// How far the 44 pt touch target reaches past a default-size capsule, above and below. A one-line row pulls in
     /// by this much so the target overlaps the row's own padding rather than making the row taller.
-    static let targetOverhang: CGFloat = 10
+    static let targetOverhang: CGFloat = MacIdiom.pt(10)
     var prominent = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.font) private var font
@@ -198,11 +198,11 @@ struct RowActionButtonStyle: ButtonStyle {
         configuration.label
             .font(font ?? Font.hq(.subheadline).weight(.semibold))
             .foregroundStyle(prominent ? Color.hqOnTint : Color.hqTintText)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5)
+            .padding(.horizontal, dp(12))
+            .padding(.vertical, dp(5))
             .background(prominent ? AnyShapeStyle(Color.hqTint) : AnyShapeStyle(Color.hqFill3), in: Capsule())
             .opacity(configuration.isPressed ? 0.6 : enabled ? 1 : 0.45)
-            .frame(minHeight: 44)
+            .frame(minHeight: dp(44))
             .contentShape(Rectangle())
     }
 }
@@ -213,8 +213,8 @@ struct DesktopProminentButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(Color.hqOnTint)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
+            .padding(.horizontal, dp(14))
+            .padding(.vertical, dp(7))
             .background(Color.hqTint.opacity(configuration.isPressed ? 0.8 : 1), in: RoundedRectangle(cornerRadius: DesktopRows.radius))
             .opacity(enabled ? 1 : 0.45)
             .contentShape(RoundedRectangle(cornerRadius: DesktopRows.radius))
@@ -317,8 +317,8 @@ struct DesktopSegmentStrip<Value: Hashable>: View {
                         .fixedSize(horizontal: wholeLabels, vertical: false)
                         // [page-tabs] At least iOS's own room beside a whole label (about 19 pt a segment): 14 put Bot
                         // Info's five tabs in a pull-down one size above the standard text.
-                        .padding(.horizontal, wholeLabels ? 10 : (DeviceWord.isMac ? 3 : 0))
-                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .padding(.horizontal, wholeLabels ? 10 : (DeviceWord.isMac ? dp(3) : 0))
+                        .frame(maxWidth: .infinity, minHeight: dp(32))
                         // The fill's own corners (the strip isn't clipped: a clip would cut the taller hit area below).
                         .background(selection == option.value ? Color(uiColor: HQPalette.cellPressed) : Color.clear,
                                     in: UnevenRoundedRectangle(topLeadingRadius: first ? radius : 0, bottomLeadingRadius: first ? radius : 0,
@@ -328,11 +328,11 @@ struct DesktopSegmentStrip<Value: Hashable>: View {
                                                               bottomTrailingRadius: last ? radius : 0, topTrailingRadius: last ? radius : 0),
                                        on: selection != option.value)
                         // UX #160: drawn 32 pt tall, touched over 44 pt.
-                        .padding(.vertical, 6)
+                        .padding(.vertical, dp(6))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.vertical, -6)
+                .padding(.vertical, -dp(6))
                 .accessibilityAddTraits(selection == option.value ? [.isSelected] : [])
             }
         }

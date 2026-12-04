@@ -105,7 +105,7 @@ private final class HeaderIconButton: UIControl {
         MacHover.drawsOwnHover(self)
 
         bg.isUserInteractionEnabled = false
-        bg.layer.cornerRadius = 8
+        bg.layer.cornerRadius = dp(8)
         bg.layer.cornerCurve = .continuous
         addSubview(bg)
 

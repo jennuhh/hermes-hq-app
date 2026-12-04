@@ -235,7 +235,7 @@ struct NotificationsSettingsView: View {
         List { Group {
             if model.denied {
                 Section {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: dp(6)) {
                         Text("Notifications are off for \(AppIdentity.current.displayName) in \(DeviceWord.settingsApp)")
                             .font(Font.hq(.headline))
                             .fixedSize(horizontal: false, vertical: true)
@@ -246,10 +246,10 @@ struct NotificationsSettingsView: View {
                         // Stress test 2026-10-28 #82 (both): the button names where it goes ("Open System Settings" on the Mac).
                         Button("Open \(DeviceWord.settingsApp)") { model.openSettings() }
                             .hqProminentButtonStyle()
-                            .padding(.top, 6)
+                            .padding(.top, dp(6))
                             .accessibilityIdentifier("notifications.open-settings")
                     }
-                    .padding(.vertical, 12)
+                    .padding(.vertical, dp(12))
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("notifications.ios-off")
                     // Stress test 2026-10-28 #82, round 2 (both): the master switch stayed on and live while the system's
@@ -262,7 +262,7 @@ struct NotificationsSettingsView: View {
                 if !model.denied { enabledSwitch }
                 ForEach(NotificationPrefs.shown, id: \.self) { kind in
                     Toggle(isOn: Binding(get: { model.prefs.enabled && model.prefs.kinds[kind] != false }, set: { model.setKind(kind, $0) })) {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: dp(2)) {
                             Text(NotificationPrefs.label(kind))
                             Text(NotificationPrefs.detail(kind)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -285,7 +285,7 @@ struct NotificationsSettingsView: View {
             if model.outsideShown {
                 Section {
                     Toggle(isOn: Binding(get: { model.prefs.enabled && model.prefs.kinds["outside"] != false }, set: { model.setKind("outside", $0) })) {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: dp(2)) {
                             Text("Outside Chats")
                             Text("Replies and approvals in Telegram, Discord and other apps.").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -357,7 +357,7 @@ struct NotificationsSettingsView: View {
                     }
                 }
             } footer: { HQSectionFooter {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(6)) {
                     Text(model.pushFooter)
                     if model.canPush, model.unopened > 0 { Text(SettingsWords.unopenedHint) }
                 }
@@ -391,12 +391,12 @@ private struct StackingValueRow: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 Text(label).lineLimit(1)
                 Spacer(minLength: 12)
                 valueText.lineLimit(1)
             }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: dp(2)) {
                 Text(label).fixedSize(horizontal: false, vertical: true)
                 valueText.fixedSize(horizontal: false, vertical: true)
             }

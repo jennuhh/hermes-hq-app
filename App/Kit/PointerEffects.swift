@@ -15,7 +15,7 @@ private final class PointerFillView: UIView {}
 @MainActor enum PointerEffects {
     /// Rows of the screen's lists and its small round controls answer the pointer from now on.
     static func install(in screen: UIViewController) {
-        guard UIDevice.current.userInterfaceIdiom == .pad, let view = screen.viewIfLoaded else { return }
+        guard UIDevice.current.userInterfaceIdiom.hqPadLike, let view = screen.viewIfLoaded else { return }
         walk(view, depth: 6)
     }
 
@@ -146,7 +146,7 @@ private final class PointerFillView: UIView {}
     static func outline(_ view: UIView, _ make: @escaping @MainActor () -> Outline?) {
         objc_setAssociatedObject(view, &outlineKey, OutlineBox(make), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         if let control = view as? UIControl {
-            if UIDevice.current.userInterfaceIdiom == .pad || DeviceWord.isMac { button(control) }
+            if UIDevice.current.userInterfaceIdiom.hqPadLike || DeviceWord.isMac { button(control) }
         } else {
             #if targetEnvironment(macCatalyst)
             MacHover.surface(view, shape: .button)
@@ -338,7 +338,7 @@ private final class PointerFillView: UIView {}
 
         if let text = titleRect {
             let content = imageRect.map { text.union($0) } ?? text
-            var rect = content.insetBy(dx: -8, dy: -5)
+            var rect = content.insetBy(dx: -dp(8), dy: -dp(5))
             let minH: CGFloat = 26
             if rect.height < minH {
                 rect = CGRect(x: rect.minX, y: content.midY - minH / 2, width: rect.width, height: minH)
@@ -348,7 +348,7 @@ private final class PointerFillView: UIView {}
                 let bottom = min(box.maxY, rect.maxY)
                 if bottom > top { rect = CGRect(x: rect.minX, y: top, width: rect.width, height: bottom - top) }
             }
-            if button.clipsToBounds || box.width >= content.width + 16 {
+            if button.clipsToBounds || box.width >= content.width + dp(16) {
                 let left = max(box.minX, rect.minX)
                 let right = min(box.maxX, rect.maxX)
                 if right > left { rect = CGRect(x: left, y: rect.minY, width: right - left, height: rect.height) }

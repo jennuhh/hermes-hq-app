@@ -279,10 +279,10 @@ struct BrowserChoiceView: View {
         .disabled(model.working != nil)
         .overlay(alignment: .bottom) {
             if let working = model.working {
-                HStack(spacing: 10) { ProgressView(); Text(working).font(Font.hq(.subheadline)) }
-                    .padding(.horizontal, 18).padding(.vertical, 12)
+                HStack(spacing: dp(10)) { ProgressView(); Text(working).font(Font.hq(.subheadline)) }
+                    .padding(.horizontal, dp(18)).padding(.vertical, dp(12))
                     .hqGlassEffect(in: .capsule)
-                    .padding(.bottom, 24)
+                    .padding(.bottom, dp(24))
                     .accessibilityIdentifier("browser.choice.working")
             }
         }
@@ -326,7 +326,7 @@ struct BrowserChoiceView: View {
     @ViewBuilder private func blockedSection(_ choice: BrowserChoice, explanation: String) -> some View {
         Section {
             Label {
-                Text(explanation).padding(.vertical, 4)
+                Text(explanation).padding(.vertical, dp(4))
             } icon: {
                 Image(systemName: choice.blocked == "starting" ? "hourglass" : "info.circle").foregroundStyle(Color.hqLabel2)
             }
@@ -436,11 +436,11 @@ struct BrowserChoiceView: View {
                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: dp(2)) {
                     Text(title).foregroundStyle(enabled ? Color.hqLabel : Color.hqLabel2)
                     if let subtitle, !subtitle.isEmpty { Text(subtitle).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2) }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, dp(4))
                 Spacer()
                 if selected { Image(systemName: "checkmark").foregroundStyle(.tint).fontWeight(.semibold) }
             }

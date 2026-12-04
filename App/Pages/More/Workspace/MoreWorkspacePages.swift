@@ -500,7 +500,7 @@ final class MoreWorkspaceController: UITableViewController {
 
     private func show(_ next: Content) {
         content = next
-        if traitCollection.userInterfaceIdiom == .pad, case .changes(let changes) = next {
+        if traitCollection.userInterfaceIdiom.hqPadLike, case .changes(let changes) = next {
             largestChangeCount = PadChangeCell.largestCount(in: changes)
         }
         if case .state(_, _, let retry, _) = next, isChooser { useItem?.isEnabled = !retry }
@@ -996,7 +996,7 @@ final class MoreWorkspaceController: UITableViewController {
             cell.backgroundConfiguration = nil
             return cell
         case .changes(let changes):
-            let reuseID = traitCollection.userInterfaceIdiom == .pad ? "pad-change" : "row"
+            let reuseID = traitCollection.userInterfaceIdiom.hqPadLike ? "pad-change" : "row"
             let cell = tableView.dequeueReusableCell(withIdentifier: reuseID, for: indexPath)
             let change = changes[indexPath.row]
             let letter = MoreWorkspaceRoot.statusLetter(change.status)
@@ -1037,7 +1037,7 @@ final class MoreWorkspaceController: UITableViewController {
         let cell = tableView.dequeueReusableCell(withIdentifier: "state", for: indexPath)
         var config = configuration
         // [mac] Stress test 2026-10-28 #9: in the row that fills the page, lifted as every page's state is.
-        config.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 36, leading: 16, bottom: 36 + (DeviceWord.isMac ? 2 * MacInset.emptyLift : 0), trailing: 16)
+        config.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(36), leading: dp(16), bottom: 36 + (DeviceWord.isMac ? 2 * MacInset.emptyLift : 0), trailing: dp(16))
         cell.contentConfiguration = config
         cell.backgroundConfiguration = .clear()
         cell.selectionStyle = .none
@@ -1049,8 +1049,8 @@ final class MoreWorkspaceController: UITableViewController {
                             textStyle: UIFont.TextStyle = .body, leading: CGFloat = 10) -> UIButton {
         var config = UIButton.Configuration.plain()
         config.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(textStyle: textStyle))
-        config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: leading, bottom: 10, trailing: 0)
-        let button = UIButton(configuration: config)
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(10), leading: leading, bottom: dp(10), trailing: 0)
+        let button = UIButton(configuration: config).hqPad()
         button.menu = menu
         button.showsMenuAsPrimaryAction = true
         button.tintColor = HQPalette.label2
@@ -1089,7 +1089,7 @@ final class MoreWorkspaceController: UITableViewController {
         })
         cell.contentConfiguration = UIHostingConfiguration {
             MoreBotPicker(bots: space.bots, selection: selection, row: true)
-        }
+        }.hqMargins()
         .margins(.vertical, 0)   // [mac] Stress test 2026-10-28 round 6: the row sets its own height (`MoreBotPicker.macHeight`)
         // [mac] Stress test 2026-10-28 round 7: the List rows' own sides (16 leading, 6 trailing, `MoreBotPicker`), not the
         // table cell's layout margins, which put the label and menu 4 pt further in than on the other pages.
@@ -1109,9 +1109,9 @@ final class MoreWorkspaceController: UITableViewController {
             let dark = traitCollection.userInterfaceStyle == .dark, scale = traitCollection.displayScale
             let face = BotFaces.shared.readyFace(profile: bot.id, raw: bot.head, side: 28, scale: scale, dark: dark, shape: .square)
             config.image = face?.image ?? BotFaces.shared.headImage(profile: bot.id, raw: bot.head, side: 28, scale: scale, dark: dark)
-            config.imageProperties.maximumSize = CGSize(width: 28, height: 28)
+            config.imageProperties.maximumSize = CGSize(width: dp(28), height: dp(28))
             config.imageProperties.cornerRadius = face?.isPhoto == true ? 14 : 0     // a photo is a circle; a head keeps its shape
-            config.imageToTextPadding = 12
+            config.imageToTextPadding = dp(12)
         }
         config.secondaryText = space.context.botName(space.profile)
         config.secondaryTextProperties.color = HQPalette.label2
@@ -1490,7 +1490,7 @@ final class MoreWorkspaceRootCell: UITableViewCell {
         for label in [nameLabel, pathLabel, sourceLabel] { label.adjustsFontForContentSizeCategory = true; label.lineBreakStrategy = [] }
         pathLabel.adjustsFontForContentSizeCategory = false   // its monospaced font is set again in applyTextSize
         head.axis = .vertical
-        head.spacing = 2
+        head.spacing = dp(2)
         head.addArrangedSubview(nameLabel)
         head.addArrangedSubview(pathLabel)
         nameLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)   // stacked to start with (see layoutSubviews)
@@ -1499,7 +1499,7 @@ final class MoreWorkspaceRootCell: UITableViewCell {
         let words = UIStackView(arrangedSubviews: [head, sourceLabel])
         words.axis = .vertical
         words.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        words.spacing = 2
+        words.spacing = dp(2)
         row.addArrangedSubview(icon)
         row.addArrangedSubview(words)
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -1510,8 +1510,8 @@ final class MoreWorkspaceRootCell: UITableViewCell {
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
             row.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
-            row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
-            row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
+            row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: dp(10)),
+            row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -dp(10)),
         ])
         isAccessibilityElement = false
     }
@@ -1522,7 +1522,7 @@ final class MoreWorkspaceRootCell: UITableViewCell {
     /// 28 pt (UX study #98: beside a quarter-width icon the path broke letter by letter).
     private func applyTextSize() {
         let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        let symbol = large ? UIImage.SymbolConfiguration(pointSize: 28) : UIImage.SymbolConfiguration(textStyle: .title3)
+        let symbol = large ? UIImage.SymbolConfiguration(pointSize: MacIdiom.half(28)) : UIImage.SymbolConfiguration(textStyle: .title3)
         // [mac] Mac polish 2026-11-06 #114: the outline folder the rows under it have (Stress test 2026-10-28 #76), not
         // a filled one above them.
         icon.image = UIImage(systemName: DeviceWord.isMac ? "folder" : "folder.fill", withConfiguration: symbol)
@@ -1645,10 +1645,10 @@ final class MoreWorkspaceTextPage: UIViewController {
         banner.addSubview(label)
         banner.addSubview(line)
         NSLayoutConstraint.activate([
-            label.topAnchor.constraint(equalTo: banner.topAnchor, constant: 12),
-            label.bottomAnchor.constraint(equalTo: banner.bottomAnchor, constant: -12),
-            label.leadingAnchor.constraint(equalTo: banner.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            label.trailingAnchor.constraint(equalTo: banner.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            label.topAnchor.constraint(equalTo: banner.topAnchor, constant: dp(12)),
+            label.bottomAnchor.constraint(equalTo: banner.bottomAnchor, constant: -dp(12)),
+            label.leadingAnchor.constraint(equalTo: banner.safeAreaLayoutGuide.leadingAnchor, constant: dp(16)),
+            label.trailingAnchor.constraint(equalTo: banner.safeAreaLayoutGuide.trailingAnchor, constant: -dp(16)),
             line.heightAnchor.constraint(equalToConstant: 0.5),
             line.bottomAnchor.constraint(equalTo: banner.bottomAnchor),
             line.leadingAnchor.constraint(equalTo: banner.leadingAnchor),

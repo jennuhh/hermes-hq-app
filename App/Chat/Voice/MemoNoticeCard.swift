@@ -11,16 +11,16 @@ final class MemoNoticeCard: UIView {
 
     private let glass: UIVisualEffectView = {
         let view = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
-        view.cornerConfiguration = .corners(radius: .fixed(20))
+        view.cornerConfiguration = .corners(radius: .fixed(dp(20)))
         return view
     }()
     private let glyph = UIImageView()
     private let titleLabel = UILabel()
     private let message = UITextView()
     private let detail = UILabel()
-    private let actionButton = UIButton(type: .system)
-    private let copyButton = UIButton(type: .system)
-    private let closeButton = UIButton(type: .system)
+    private let actionButton = UIButton(type: .system).hqPad()
+    private let copyButton = UIButton(type: .system).hqPad()
+    private let closeButton = UIButton(type: .system).hqPad()
     private let buttons = UIStackView()
 
     override init(frame: CGRect) {
@@ -57,7 +57,7 @@ final class MemoNoticeCard: UIView {
         copyButton.tintColor = ChatPalette.tint
         copyButton.addTarget(self, action: #selector(copyTapped), for: .touchUpInside)
         copyButton.accessibilityIdentifier = "memo.notice.copy"
-        closeButton.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)), for: .normal)
+        closeButton.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(13), weight: .semibold)), for: .normal)
         closeButton.tintColor = ChatPalette.label2
         closeButton.accessibilityLabel = "Close"
         closeButton.accessibilityIdentifier = "memo.notice.close"
@@ -66,17 +66,17 @@ final class MemoNoticeCard: UIView {
         let header = UIStackView(arrangedSubviews: [glyph, titleLabel])
         header.axis = .horizontal
         header.alignment = .firstBaseline
-        header.spacing = 8
+        header.spacing = dp(8)
         buttons.addArrangedSubview(actionButton)
         buttons.addArrangedSubview(copyButton)
         buttons.addArrangedSubview(UIView())
         buttons.axis = .horizontal
-        buttons.spacing = 16
+        buttons.spacing = dp(16)
         buttons.alignment = .center
         let column = UIStackView(arrangedSubviews: [header, message, detail, buttons])
         column.axis = .vertical
-        column.spacing = 4
-        column.setCustomSpacing(2, after: header)
+        column.spacing = dp(4)
+        column.setCustomSpacing(dp(2), after: header)
         column.translatesAutoresizingMaskIntoConstraints = false
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(column)
@@ -87,20 +87,20 @@ final class MemoNoticeCard: UIView {
             glass.trailingAnchor.constraint(equalTo: trailingAnchor),
             glass.bottomAnchor.constraint(equalTo: bottomAnchor),
             // 12 pt vertical and 14 pt horizontal padding (wrapping rows get 12–14 pt, owner feedback).
-            column.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: 12),
-            column.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 14),
-            column.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: 2),
+            column.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: dp(12)),
+            column.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(14)),
+            column.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: dp(2)),
             {
-                let c = column.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -6)
+                let c = column.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -dp(6))
                 c.priority = .init(999)
                 return c
             }(),
             closeButton.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: 0),
             closeButton.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: 0),
-            closeButton.widthAnchor.constraint(equalToConstant: 44),
-            closeButton.heightAnchor.constraint(equalToConstant: 44),
-            actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            copyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            closeButton.widthAnchor.constraint(equalToConstant: dp(44)),
+            closeButton.heightAnchor.constraint(equalToConstant: dp(44)),
+            actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
+            copyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
         ])
         // Never clipped: the glass draws its own edge and shadow past its bounds.
         clipsToBounds = false

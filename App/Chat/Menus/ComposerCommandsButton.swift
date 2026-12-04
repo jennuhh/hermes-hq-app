@@ -48,12 +48,12 @@ final class ComposerGlassButton: UIVisualEffectView {
     static var glyphConfiguration: UIImage.SymbolConfiguration {
         // [mac] Stress test 2026-10-28 #69: the Mac's Desktop Look box is 51 pt tall (Grok Bot's), not the iPhone's 40,
         // and its 16 pt ☰ and + read as specks beside the 20 pt mic; they grow with the box (16 × 51 / 40 ≈ 20).
-        ComposerView.oneBox ? UIImage.SymbolConfiguration(pointSize: DeviceWord.isMac ? 20 : 16, weight: .regular)
-                        : UIImage.SymbolConfiguration(pointSize: 20, weight: .regular)
+        ComposerView.oneBox ? UIImage.SymbolConfiguration(pointSize: MacIdiom.half(DeviceWord.isMac ? 20 : 16), weight: .regular)
+                        : UIImage.SymbolConfiguration(pointSize: MacIdiom.half(20), weight: .regular)
     }
 
     /// On a disc: the +'s own 17 pt semibold.
-    static var discConfiguration: UIImage.SymbolConfiguration { UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold) }
+    static var discConfiguration: UIImage.SymbolConfiguration { UIImage.SymbolConfiguration(pointSize: MacIdiom.half(17), weight: .semibold) }
 
     /// `symbol`: an SF Symbol drawn like the + button's (label-2, `glyphConfiguration`).
     init(symbol: String, label: String, identifier: String) {
@@ -104,13 +104,13 @@ final class ComposerGlassButton: UIVisualEffectView {
 
     /// A 48 pt hit box around the 44 pt slot.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        bounds.insetBy(dx: -2, dy: -2).contains(point)
+        bounds.insetBy(dx: -dp(2), dy: -dp(2)).contains(point)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         glyph.frame = contentView.bounds
-        pressedCircle.frame = contentView.bounds.insetBy(dx: 4, dy: 4)
+        pressedCircle.frame = contentView.bounds.insetBy(dx: dp(4), dy: dp(4))
         pressedCircle.layer.cornerRadius = pressedCircle.bounds.width / 2
         disc.bounds = CGRect(origin: .zero, size: pressedCircle.frame.size)   // (the press scales it: no frame)
         disc.center = CGPoint(x: pressedCircle.frame.midX, y: pressedCircle.frame.midY)

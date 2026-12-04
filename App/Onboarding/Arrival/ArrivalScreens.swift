@@ -28,7 +28,7 @@ private struct ArrivalRise: ViewModifier {
     func body(content: Content) -> some View {
         content
             .opacity(shown ? 1 : 0)
-            .offset(y: shown || HQMotion.reduced ? 0 : 16)
+            .offset(y: shown || HQMotion.reduced ? 0 : dp(16))
             .blur(radius: shown || !blur || HQMotion.reduced ? 0 : 8)
             .onAppear { play() }
             .onChange(of: entrance.count) { play() }
@@ -54,7 +54,7 @@ private struct ArrivalLate: ViewModifier {
     func body(content: Content) -> some View {
         content
             .opacity(on ? 1 : 0)
-            .offset(y: on || HQMotion.reduced ? 0 : 14)
+            .offset(y: on || HQMotion.reduced ? 0 : dp(14))
             .blur(radius: on || !blur || HQMotion.reduced ? 0 : 8)
     }
 }
@@ -91,18 +91,18 @@ private struct ArrivalPage<Content: View, Footer: View>: View {
         let top: CGFloat = layout.standsDown || typeSize.isAccessibilitySize ? (back == nil ? 24 : 64) : layout.belowSafeTop(zone)
         ScrollView {
             VStack(spacing: 0) { content }
-                .frame(maxWidth: 440)
-                .padding(.horizontal, 24)
+                .frame(maxWidth: dp(440))
+                .padding(.horizontal, dp(24))
                 .padding(.top, top)
-                .padding(.bottom, 24)
+                .padding(.bottom, dp(24))
                 .frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 12) { footer }
-                .frame(maxWidth: 440)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 12)
+            VStack(spacing: dp(12)) { footer }
+                .frame(maxWidth: dp(440))
+                .padding(.horizontal, dp(24))
+                .padding(.vertical, dp(12))
                 .frame(maxWidth: .infinity)
                 // The words scroll under the buttons only at the accessibility sizes: the page's colour there.
                 .background { if typeSize.isAccessibilitySize { Color.hqPage.ignoresSafeArea(edges: .bottom) } }
@@ -110,8 +110,8 @@ private struct ArrivalPage<Content: View, Footer: View>: View {
         .overlay(alignment: .topLeading) {
             if let back {
                 ArrivalBackButton { kit.tap(); back() }
-                    .padding(.leading, 16)
-                    .padding(.top, 4)
+                    .padding(.leading, dp(16))
+                    .padding(.top, dp(4))
             }
         }
     }
@@ -124,7 +124,7 @@ private struct ArrivalBackButton: View {
         Button(action: action) {
             Image(systemName: "chevron.left")
                 .font(Font.hq(.body).weight(.semibold))
-                .frame(width: 30, height: 30)
+                .frame(width: dp(30), height: dp(30))
         }
         .buttonBorderShape(.circle)
         .hqGlassButtonStyle()
@@ -144,7 +144,7 @@ private struct ArrivalEyebrow: View {
             .font(Font.hqSystem(size: size, weight: .semibold))
             .tracking(size * 0.1)
             .foregroundStyle(Color.hqLabel2)
-            .padding(.bottom, 8)
+            .padding(.bottom, dp(8))
     }
 }
 
@@ -173,7 +173,7 @@ private struct ArrivalHeading: View {
 /// The mock's `.lead`: 17 pt, secondary, at most 322 pt wide.
 private struct ArrivalLead: View {
     let text: String
-    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 322
+    @ScaledMetric(relativeTo: .body) private var width: CGFloat = dp(322)
 
     var body: some View {
         Text(text)
@@ -183,7 +183,7 @@ private struct ArrivalLead: View {
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: min(width, 440))
-            .padding(.top, 10)
+            .padding(.top, dp(10))
     }
 }
 
@@ -199,7 +199,7 @@ private struct ArrivalQuietButton: View {
                 .font(Font.hq(.body).weight(.medium))
                 .foregroundStyle(Color.hqTint)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: dp(44))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -219,7 +219,7 @@ private struct ArrivalTailnetRow: View {
             tapped()
             reach.tailnetOnly.toggle()
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: dp(8)) {
                 Image(systemName: reach.tailnetOnly ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(reach.tailnetOnly ? Color.hqTint : Color.hqLabel2)
                     .accessibilityHidden(true)
@@ -228,7 +228,7 @@ private struct ArrivalTailnetRow: View {
                     .multilineTextAlignment(.leading)
             }
             .font(Font.hq(.subheadline))
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: dp(44))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -245,7 +245,7 @@ private struct ArrivalIconButton: View {
     let id: String
     var prominent = true
     let action: () -> Void
-    @ScaledMetric(relativeTo: .body) private var height: CGFloat = 34
+    @ScaledMetric(relativeTo: .body) private var height: CGFloat = dp(34)
 
     var body: some View {
         let button = Button(action: action) {
@@ -261,7 +261,7 @@ private struct ArrivalIconButton: View {
 
 /// The mock's card surface (`--cd` with a hairline inside).
 private struct ArrivalCardBackground: View {
-    var radius: CGFloat = 24
+    var radius: CGFloat = dp(24)
     var pressed = false
 
     var body: some View {
@@ -280,7 +280,7 @@ struct ArrivalHelloView: View {
     @ScaledMetric(relativeTo: .footnote) private var brandSize: CGFloat = 13
     @ScaledMetric(relativeTo: .subheadline) private var trustSize: CGFloat = 14.5
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .largeTitle) private var wordGap: CGFloat = 8
+    @ScaledMetric(relativeTo: .largeTitle) private var wordGap: CGFloat = dp(8)
 
     var body: some View {
         let copy = OnboardingCopy.Welcome.self
@@ -288,7 +288,7 @@ struct ArrivalHelloView: View {
             heading
             ArrivalLead(text: OnboardingCopy.Arrival.helloLead).rise(entrance, 1.9)
         } footer: {
-            HStack(spacing: 8) {
+            HStack(spacing: dp(8)) {
                 Image(systemName: "lock").accessibilityHidden(true)
                 Text(OnboardingCopy.Arrival.trust)
             }
@@ -297,7 +297,7 @@ struct ArrivalHelloView: View {
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .combine)
-            .padding(.bottom, 6)
+            .padding(.bottom, dp(6))
             .rise(entrance, 2.1)
             GuideActionButton(title: copy.start, id: "onboarding.welcome.start") { kit.tap(); go(.start) }
                 .rise(entrance, 2.25)
@@ -306,14 +306,14 @@ struct ArrivalHelloView: View {
         }
         .overlay(alignment: .top) {
             if !kit.layout.standsDown, !typeSize.isAccessibilitySize {
-                HStack(spacing: 8) {
-                    WornAppIcon(side: 22)
+                HStack(spacing: dp(8)) {
+                    WornAppIcon(side: dp(22))
                     Text(OnboardingCopy.Arrival.brand.uppercased())
                         .font(Font.hqSystem(size: brandSize, weight: .semibold))
                         .tracking(brandSize * 0.12)
                         .foregroundStyle(Color.hqLabel2)
                 }
-                .padding(.top, 12)
+                .padding(.top, dp(12))
                 .accessibilityHidden(true)   // the heading says it all; the app's name is the screen's own
                 .rise(entrance, 0.2)
             }
@@ -365,7 +365,7 @@ struct ArrivalWhereView: View {
             ArrivalEyebrow(text: copy.whereEyebrow).rise(entrance, 0)
             ArrivalHeading(text: OnboardingCopy.Start.heading, id: "onboarding.start").rise(entrance, 0.06, blur: true)
             ArrivalLead(text: copy.whereLead).rise(entrance, 0.12)
-            VStack(spacing: 10) {
+            VStack(spacing: dp(10)) {
                 ArrivalChoiceRow(symbol: "laptopcomputer", title: copy.computerTitle, text: copy.computerText,
                                  id: "onboarding.start." + OnboardingCopy.Start.computerID) { kit.tap(); go(.hermes) }
                     .rise(entrance, 0.2)
@@ -378,7 +378,7 @@ struct ArrivalWhereView: View {
                                  id: "onboarding.start." + OnboardingCopy.Start.noneID) { kit.tap(); go(.getHermes) }
                     .rise(entrance, 0.34)
             }
-            .padding(.top, 24)
+            .padding(.top, dp(24))
         } footer: {
             if let access {
                 ArrivalQuietButton(title: copy.cloudflare, id: "onboarding.start." + OnboardingCopy.Start.accessID) { kit.tap(); access() }
@@ -395,20 +395,20 @@ private struct ArrivalChoiceRow: View {
     let text: String
     let id: String
     let action: () -> Void
-    @ScaledMetric(relativeTo: .body) private var tile: CGFloat = 50
+    @ScaledMetric(relativeTo: .body) private var tile: CGFloat = dp(50)
     @ScaledMetric(relativeTo: .body) private var titleSize: CGFloat = 18
     @ScaledMetric(relativeTo: .subheadline) private var textSize: CGFloat = 14.5
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 14) {
+            HStack(spacing: dp(14)) {
                 Image(systemName: symbol)
                     .font(Font.hq(.title2))
                     .foregroundStyle(Color.hqTint)
                     .frame(width: min(tile, 72), height: min(tile, 72))
-                    .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Color.hqTint.opacity(0.15)))
+                    .background(RoundedRectangle(cornerRadius: dp(15), style: .continuous).fill(Color.hqTint.opacity(0.15)))
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: dp(2)) {
                     Text(title).font(Font.hqSystem(size: titleSize, weight: .semibold)).tracking(-0.02 * titleSize).foregroundStyle(Color.hqLabel)
                     Text(text).font(Font.hqSystem(size: textSize)).foregroundStyle(Color.hqLabel2)
                 }
@@ -417,10 +417,10 @@ private struct ArrivalChoiceRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 SettingsChevron()
             }
-            .padding(.vertical, 14)
-            .padding(.leading, 14)
-            .padding(.trailing, 12)
-            .frame(maxWidth: .infinity, minHeight: 82, alignment: .leading)
+            .padding(.vertical, dp(14))
+            .padding(.leading, dp(14))
+            .padding(.trailing, dp(12))
+            .frame(maxWidth: .infinity, minHeight: dp(82), alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(ArrivalCardStyle())
@@ -533,11 +533,11 @@ struct ArrivalNoteView: View {
                 if model.nextOn || model.saysSent { next.late(model.nextOn) }
                 if !model.flown || !model.saysSent { card.rise(entrance, 0.22) }
             }
-            .padding(.top, 24)
-            .frame(maxWidth: .infinity, minHeight: 170, alignment: .top)
+            .padding(.top, dp(24))
+            .frame(maxWidth: .infinity, minHeight: dp(170), alignment: .top)
             GuideStatusLine(text: model.status, id: "onboarding.hermes.status")
                 .foregroundStyle(Color.hqRed)
-                .padding(.top, 10)
+                .padding(.top, dp(10))
                 .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.fade), fades: true), value: model.status)
             if !model.sent {
                 ArrivalTailnetRow(reach: model.reach, id: "onboarding.hermes.tailnet") { kit.tap() }
@@ -563,7 +563,7 @@ struct ArrivalNoteView: View {
     /// The mock's `.notec`: who it's for, Read it all, and the note's start in a book face.
     private var card: some View {
         let copy = OnboardingCopy.Arrival.self
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: dp(6)) {
             HStack(alignment: .firstTextBaseline) {
                 Text(copy.noteTo.uppercased())
                     .font(Font.hqSystem(size: toSize, weight: .semibold))
@@ -575,7 +575,7 @@ struct ArrivalNoteView: View {
                     .font(Font.hqSystem(size: linkSize, weight: .medium))
                     .foregroundStyle(Color.hqTint)
                     .buttonStyle(.plain)
-                    .frame(minHeight: 30)
+                    .frame(minHeight: dp(30))
                     .contentShape(Rectangle())
                     .accessibilityIdentifier("onboarding.hermes.show-message")
             }
@@ -587,12 +587,12 @@ struct ArrivalNoteView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityLabel(copy.noteTo + ": " + copy.excerpt(model.text))
         }
-        .padding(.top, 14)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 15)
+        .padding(.top, dp(14))
+        .padding(.horizontal, dp(16))
+        .padding(.bottom, dp(15))
         .background(ArrivalCardBackground(radius: 22))
         .scaleEffect(model.flown && !HQMotion.reduced ? 0.04 : 1)
-        .offset(y: model.flown && !HQMotion.reduced ? -300 : 0)
+        .offset(y: model.flown && !HQMotion.reduced ? dp(-300) : 0)
         .opacity(model.flown ? 0 : 1)
         .multilineTextAlignment(.leading)
         .accessibilityElement(children: .contain)
@@ -600,13 +600,13 @@ struct ArrivalNoteView: View {
 
     /// The mock's `.next`: three numbered lines saying what happens now.
     private var next: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: dp(14)) {
             ForEach(Array(OnboardingCopy.Arrival.next.enumerated()), id: \.offset) { index, line in
-                HStack(spacing: 14) {
+                HStack(spacing: dp(14)) {
                     Text("\(index + 1)")
                         .font(Font.hq(.subheadline).weight(.bold))
                         .foregroundStyle(Color.hqLabel2)
-                        .frame(width: 30, height: 30)
+                        .frame(width: dp(30), height: dp(30))
                         .background(Circle().fill(Color(uiColor: HQPalette.fill3)))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
@@ -628,7 +628,7 @@ struct ArrivalNoteView: View {
     private var wholeNote: some View {
         NavigationStack {
             ScrollView {
-                GuideBlock(text: model.text, id: "onboarding.hermes.message").padding(20)
+                GuideBlock(text: model.text, id: "onboarding.hermes.message").padding(dp(20))
             }
             .background(Color.hqPage.ignoresSafeArea())
             .navigationTitle(OnboardingCopy.Arrival.wholeNote)
@@ -690,19 +690,19 @@ private struct ArrivalFoundView: View {
             ArrivalEyebrow(text: copy.foundEyebrow).rise(entrance, 1.0)
             ArrivalHeading(text: copy.foundHeading, id: "onboarding.found").rise(entrance, 1.06, blur: true)
             ArrivalLead(text: copy.foundLead).rise(entrance, 1.12)
-            pill.padding(.top, 20).rise(entrance, 1.22)
+            pill.padding(.top, dp(20)).rise(entrance, 1.22)
         } footer: {
             if nousOffered {
                 Button {
                     kit.tap()
                     model.signInWithNous()
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: dp(8)) {
                         if signingIn { ProgressView().tint(Color.white) }
                         Text(signingIn ? copy.signingIn : model.browserTitle)
                     }
                     .font(Font.hq(.headline))
-                    .frame(maxWidth: .infinity, minHeight: 34)
+                    .frame(maxWidth: .infinity, minHeight: dp(34))
                 }
                 .controlSize(.large)
                 .hqGlassProminentButtonStyle()
@@ -729,11 +729,11 @@ private struct ArrivalFoundView: View {
     private var pill: some View {
         let reachable = model.reachable && model.waysAreCurrent
         let host = URL(string: SignInAddress.normalize(model.address))?.host() ?? model.address
-        return HStack(spacing: 9) {
+        return HStack(spacing: dp(9)) {
             Circle()
                 .fill(reachable ? Color.hqGreen : Color.hqLabel2.opacity(0.5))
-                .frame(width: 9, height: 9)
-                .background(Circle().fill((reachable ? Color.hqGreen : Color.clear).opacity(0.22)).padding(-4))
+                .frame(width: dp(9), height: dp(9))
+                .background(Circle().fill((reachable ? Color.hqGreen : Color.clear).opacity(0.22)).padding(-dp(4)))
                 .accessibilityHidden(true)
             Text(host)
                 .font(Font.hqSystem(size: pillSize, design: .monospaced))
@@ -746,9 +746,9 @@ private struct ArrivalFoundView: View {
                     .foregroundStyle(Color.hqGreen)
             }
         }
-        .padding(.vertical, 10)
-        .padding(.leading, 13)
-        .padding(.trailing, 16)
+        .padding(.vertical, dp(10))
+        .padding(.leading, dp(13))
+        .padding(.trailing, dp(16))
         .background(ArrivalCardBackground(radius: 99))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("onboarding.found.address")
@@ -784,10 +784,10 @@ struct ArrivalHereView: View {
                 .late(beats.heading, blur: true)
             ArrivalLead(text: copy.hereLead).late(beats.lead)
             if !roster.others.isEmpty {
-                VStack(spacing: 10) {
-                    HStack(spacing: 14) {
+                VStack(spacing: dp(10)) {
+                    HStack(spacing: dp(14)) {
                         ForEach(roster.others.prefix(3), id: \.name) { other in
-                            HeadImage(raw: other.head, profile: other.name, size: 44)
+                            HeadImage(raw: other.head, profile: other.name, size: dp(44))
                         }
                     }
                     .accessibilityHidden(true)
@@ -797,7 +797,7 @@ struct ArrivalHereView: View {
                         .multilineTextAlignment(.center)
                         .accessibilityIdentifier("onboarding.here.others")
                 }
-                .padding(.top, 22)
+                .padding(.top, dp(22))
                 .late(beats.others)
             }
         } footer: {

@@ -60,7 +60,7 @@ struct TaskListPillMark: View {
                 .foregroundStyle(ink)
                 .accessibilityHidden(true)
         } else {
-            Circle().fill(ink).frame(width: 8, height: 8).accessibilityHidden(true)
+            Circle().fill(ink).frame(width: dp(8), height: dp(8)).accessibilityHidden(true)
         }
     }
 }
@@ -71,15 +71,15 @@ struct TaskKeeperRow: View {
     var onCard = false
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: dp(6)) {
             Image(systemName: "checkmark.shield").accessibilityHidden(true)
             Text(text).lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }
         .font(Font.hq(.footnote))
         .foregroundStyle(Color.hqLabel2)
         .padding(.horizontal, ListGutter.side)
-        .padding(.top, 10)
-        .padding(.bottom, 2)
+        .padding(.top, dp(10))
+        .padding(.bottom, dp(2))
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("tasks.keeper")
@@ -91,17 +91,17 @@ struct TaskMoreRow: View {
     var text: String
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: dp(4)) {
             Text(text)
             Image(systemName: "chevron.right").font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : Font.hq(.caption2).weight(.semibold)).accessibilityHidden(true)
         }
         .font(Font.hq(.footnote))
         .foregroundStyle(Color.hqTintText)
         // In line with the tasks' names (the circle's 22 pt and its 12 pt gap).
-        .padding(.leading, ListGutter.side + 22 + 12)
+        .padding(.leading, ListGutter.side + dp(22) + dp(12))
         .padding(.trailing, ListGutter.side)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+        .padding(.vertical, dp(8))
+        .frame(maxWidth: .infinity, minHeight: dp(36), alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
@@ -119,8 +119,8 @@ struct TaskCardButtonStyle: ButtonStyle {
         let label = configuration.label
             .font(Font.hq(.footnote).weight(.semibold))
             .lineLimit(1)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
+            .padding(.horizontal, dp(12))
+            .padding(.vertical, dp(7))
             .opacity(configuration.isPressed ? 0.6 : 1)
             .opacity(enabled ? 1 : 0.45)
         if DeviceWord.isMac || Theme.isDesktop {
@@ -174,8 +174,8 @@ struct TaskOfferCard: View {
     var body: some View {
         let offer = model.offer
         let lines = offer.asksMove || offer.tasks.isEmpty ? offer.move.map { ($0.title, String?.none) } : offer.tasks.map { ($0.title, $0.due) }
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(7)) {
                 if let color = model.color {
                     TaskListDot(color: color, size: 8)
                         .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + HQFont.preferred(.subheadline).capHeight / 2 }
@@ -197,9 +197,9 @@ struct TaskOfferCard: View {
                     .foregroundStyle(Color.hqLabel2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: dp(5)) {
                 ForEach(Array(lines.prefix(TaskOfferCardModel.shown).enumerated()), id: \.offset) { _, line in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                         Image(systemName: "circle")
                             .font(Font.hq(.caption))
                             .foregroundStyle(Color.hqLabel3)
@@ -222,13 +222,13 @@ struct TaskOfferCard: View {
                     Text("+\(lines.count - TaskOfferCardModel.shown) more")
                         .font(Font.hq(.caption))
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.leading, 22)
+                        .padding(.leading, dp(22))
                 }
             }
-            PagesFlowLayout(spacing: 8, lineSpacing: 8) {
+            PagesFlowLayout(spacing: dp(8), lineSpacing: 8) {
                 ForEach(model.buttons, id: \.self) { button in
                     Button { tap(button) } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: dp(5)) {
                             if model.busy, button.main { ProgressView().controlSize(.mini) }
                             Text(button.title)
                         }
@@ -238,13 +238,13 @@ struct TaskOfferCard: View {
                 }
             }
             .disabled(!enabled || model.busy)
-            .padding(.top, 2)
+            .padding(.top, dp(2))
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(TaskCardBackground())
         .padding(.horizontal, DeviceWord.isMac ? ListGutter.side : 16)
-        .padding(.vertical, 5)
+        .padding(.vertical, dp(5))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tasks.offer.\(offer.list)")
     }
@@ -263,8 +263,8 @@ struct TaskCloseOfferCard: View {
     var keep: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
+        VStack(alignment: .leading, spacing: dp(10)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(7)) {
                 Image(systemName: "checkmark.circle")
                     .font(Font.hq(.footnote).weight(.semibold))
                     .foregroundStyle(TodoInk.color(.ready))
@@ -274,7 +274,7 @@ struct TaskCloseOfferCard: View {
                     .foregroundStyle(Color.hqLabel)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: dp(8)) {
                 Button(yes, action: done)
                     .buttonStyle(TaskCardButtonStyle(main: true))
                     .accessibilityIdentifier(identifier + ".done")
@@ -284,7 +284,7 @@ struct TaskCloseOfferCard: View {
             }
             .disabled(!enabled)
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(TaskCardBackground())
         .accessibilityElement(children: .contain)
@@ -359,9 +359,9 @@ struct TaskListEditView: View {
     var body: some View {
         Form {
             Section {
-                HStack(spacing: 10) {
+                HStack(spacing: dp(10)) {
                     TaskListPillMark(color: color, icon: model.draft.icon ?? TodoListIcons.fallback, picked: false, inColour: true)
-                        .frame(width: 24)
+                        .frame(width: dp(24))
                     TextField("List Name", text: $model.name)
                         .focused($naming)
                         .submitLabel(.done)
@@ -446,7 +446,7 @@ struct TaskListEditView: View {
     }
 
     private var icons: some View {
-        PagesFlowLayout(spacing: 8, lineSpacing: 8) {
+        PagesFlowLayout(spacing: dp(8), lineSpacing: 8) {
             ForEach(TodoListIcons.all, id: \.self) { icon in
                 let picked = (model.draft.icon ?? "") == icon
                 Button {
@@ -467,7 +467,7 @@ struct TaskListEditView: View {
                 .accessibilityIdentifier("tasks.list-edit.icon.\(icon)")
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
     }
 }
 
@@ -480,7 +480,7 @@ struct TaskColorSwatches: View {
     var pick: (TodoListColor?) -> Void
 
     var body: some View {
-        PagesFlowLayout(spacing: 12, lineSpacing: 10) {
+        PagesFlowLayout(spacing: dp(12), lineSpacing: 10) {
             ForEach(TodoListColor.allCases, id: \.self) { choice in
                 let isPicked = picked == choice
                 Button {
@@ -492,8 +492,8 @@ struct TaskColorSwatches: View {
                         .overlay {
                             if isPicked { Image(systemName: "checkmark").font(.system(size: HQFont.scaled(13), weight: .bold)).foregroundStyle(.white) }   // a11y-font-ok: a tick inside its swatch; both follow UI Scale
                         }
-                        .padding(4)
-                        .overlay { if isPicked { Circle().strokeBorder(choice.ink, lineWidth: 2) } }
+                        .padding(dp(4))
+                        .overlay { if isPicked { Circle().strokeBorder(choice.ink, lineWidth: dp(2)) } }
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -502,6 +502,6 @@ struct TaskColorSwatches: View {
                 .accessibilityIdentifier("\(identifier).\(choice.rawValue)")
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
     }
 }

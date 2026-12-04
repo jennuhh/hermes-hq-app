@@ -105,16 +105,16 @@ nonisolated enum InlineCameraLogic {
     private let focusReticle = UIView()
     private let flashVeil = UIView()
     private let statusLabel = UILabel()
-    private let closeButton = UIButton(type: .system)
-    private let flashButton = UIButton(type: .system)
-    private let moreButton = UIButton(type: .system)
+    private let closeButton = UIButton(type: .system).hqPad()
+    private let flashButton = UIButton(type: .system).hqPad()
+    private let moreButton = UIButton(type: .system).hqPad()
     private let zoomPillBar = UIStackView()
-    private let fullCameraButton = UIButton(type: .system)
+    private let fullCameraButton = UIButton(type: .system).hqPad()
     private let shutterButton = ShutterControlButton()
-    private let flipButton = UIButton(type: .system)
+    private let flipButton = UIButton(type: .system).hqPad()
 
     /// Fitted sheet height: keeps ~45% of the chat visible above on iPhone.
-    static let sheetHeight: CGFloat = 418
+    static let sheetHeight: CGFloat = MacIdiom.pt(418)
 
     init(onCaptured: @escaping (UIImage) -> Void,
          onOpenFullCamera: @escaping () -> Void,
@@ -168,11 +168,11 @@ nonisolated enum InlineCameraLogic {
     // MARK: - Layout
 
     private func buildUI() {
-        let padding: CGFloat = 12
+        let padding: CGFloat = dp(12)
 
         viewfinderBox.translatesAutoresizingMaskIntoConstraints = false
         viewfinderBox.backgroundColor = .black
-        viewfinderBox.layer.cornerRadius = 26
+        viewfinderBox.layer.cornerRadius = dp(26)
         viewfinderBox.layer.cornerCurve = .continuous
         viewfinderBox.clipsToBounds = true
         viewfinderBox.layer.borderWidth = 0.5
@@ -190,10 +190,10 @@ nonisolated enum InlineCameraLogic {
         gridView.isUserInteractionEnabled = false
         viewfinderBox.addSubview(gridView)
 
-        focusReticle.frame = CGRect(x: 0, y: 0, width: 64, height: 64)
+        focusReticle.frame = CGRect(x: 0, y: 0, width: dp(64), height: dp(64))
         focusReticle.layer.borderWidth = 1.5
         focusReticle.layer.borderColor = UIColor.systemYellow.withAlphaComponent(0.9).cgColor
-        focusReticle.layer.cornerRadius = 10
+        focusReticle.layer.cornerRadius = dp(10)
         focusReticle.layer.cornerCurve = .continuous
         focusReticle.alpha = 0
         focusReticle.isUserInteractionEnabled = false
@@ -236,7 +236,7 @@ nonisolated enum InlineCameraLogic {
         let zoomBackdrop = UIView()
         zoomBackdrop.translatesAutoresizingMaskIntoConstraints = false
         zoomBackdrop.backgroundColor = UIColor.black.withAlphaComponent(0.48)
-        zoomBackdrop.layer.cornerRadius = 15
+        zoomBackdrop.layer.cornerRadius = dp(15)
         zoomBackdrop.layer.borderWidth = 0.5
         zoomBackdrop.layer.borderColor = UIColor.white.withAlphaComponent(0.18).cgColor
         zoomBackdrop.tag = 901
@@ -244,7 +244,7 @@ nonisolated enum InlineCameraLogic {
 
         zoomPillBar.translatesAutoresizingMaskIntoConstraints = false
         zoomPillBar.axis = .horizontal
-        zoomPillBar.spacing = 4
+        zoomPillBar.spacing = dp(4)
         zoomPillBar.alignment = .center
         zoomBackdrop.addSubview(zoomPillBar)
 
@@ -275,7 +275,7 @@ nonisolated enum InlineCameraLogic {
             viewfinderBox.topAnchor.constraint(equalTo: view.topAnchor, constant: padding),
             viewfinderBox.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: padding),
             viewfinderBox.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -padding),
-            viewfinderBox.bottomAnchor.constraint(equalTo: controls.topAnchor, constant: -10),
+            viewfinderBox.bottomAnchor.constraint(equalTo: controls.topAnchor, constant: -dp(10)),
 
             previewView.topAnchor.constraint(equalTo: viewfinderBox.topAnchor),
             previewView.leadingAnchor.constraint(equalTo: viewfinderBox.leadingAnchor),
@@ -294,58 +294,58 @@ nonisolated enum InlineCameraLogic {
 
             statusLabel.centerXAnchor.constraint(equalTo: viewfinderBox.centerXAnchor),
             statusLabel.centerYAnchor.constraint(equalTo: viewfinderBox.centerYAnchor),
-            statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: viewfinderBox.leadingAnchor, constant: 24),
-            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: viewfinderBox.trailingAnchor, constant: -24),
+            statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: viewfinderBox.leadingAnchor, constant: dp(24)),
+            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: viewfinderBox.trailingAnchor, constant: -dp(24)),
 
-            closeButton.topAnchor.constraint(equalTo: viewfinderBox.topAnchor, constant: 12),
-            closeButton.leadingAnchor.constraint(equalTo: viewfinderBox.leadingAnchor, constant: 12),
-            closeButton.heightAnchor.constraint(equalToConstant: 34),
-            closeButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 34),
+            closeButton.topAnchor.constraint(equalTo: viewfinderBox.topAnchor, constant: dp(12)),
+            closeButton.leadingAnchor.constraint(equalTo: viewfinderBox.leadingAnchor, constant: dp(12)),
+            closeButton.heightAnchor.constraint(equalToConstant: dp(34)),
+            closeButton.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(34)),
 
-            moreButton.topAnchor.constraint(equalTo: viewfinderBox.topAnchor, constant: 12),
-            moreButton.trailingAnchor.constraint(equalTo: viewfinderBox.trailingAnchor, constant: -12),
-            moreButton.heightAnchor.constraint(equalToConstant: 34),
-            moreButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 34),
+            moreButton.topAnchor.constraint(equalTo: viewfinderBox.topAnchor, constant: dp(12)),
+            moreButton.trailingAnchor.constraint(equalTo: viewfinderBox.trailingAnchor, constant: -dp(12)),
+            moreButton.heightAnchor.constraint(equalToConstant: dp(34)),
+            moreButton.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(34)),
 
             flashButton.centerYAnchor.constraint(equalTo: moreButton.centerYAnchor),
-            flashButton.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor, constant: -8),
-            flashButton.heightAnchor.constraint(equalToConstant: 34),
+            flashButton.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor, constant: -dp(8)),
+            flashButton.heightAnchor.constraint(equalToConstant: dp(34)),
 
             zoomBackdrop.centerXAnchor.constraint(equalTo: viewfinderBox.centerXAnchor),
-            zoomBackdrop.bottomAnchor.constraint(equalTo: viewfinderBox.bottomAnchor, constant: -12),
-            zoomBackdrop.heightAnchor.constraint(equalToConstant: 30),
+            zoomBackdrop.bottomAnchor.constraint(equalTo: viewfinderBox.bottomAnchor, constant: -dp(12)),
+            zoomBackdrop.heightAnchor.constraint(equalToConstant: dp(30)),
 
-            zoomPillBar.topAnchor.constraint(equalTo: zoomBackdrop.topAnchor, constant: 3),
-            zoomPillBar.bottomAnchor.constraint(equalTo: zoomBackdrop.bottomAnchor, constant: -3),
-            zoomPillBar.leadingAnchor.constraint(equalTo: zoomBackdrop.leadingAnchor, constant: 4),
-            zoomPillBar.trailingAnchor.constraint(equalTo: zoomBackdrop.trailingAnchor, constant: -4),
+            zoomPillBar.topAnchor.constraint(equalTo: zoomBackdrop.topAnchor, constant: dp(3)),
+            zoomPillBar.bottomAnchor.constraint(equalTo: zoomBackdrop.bottomAnchor, constant: -dp(3)),
+            zoomPillBar.leadingAnchor.constraint(equalTo: zoomBackdrop.leadingAnchor, constant: dp(4)),
+            zoomPillBar.trailingAnchor.constraint(equalTo: zoomBackdrop.trailingAnchor, constant: -dp(4)),
 
-            controls.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
-            controls.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
-            controls.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -10),
-            controls.heightAnchor.constraint(equalToConstant: 66),
+            controls.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: dp(24)),
+            controls.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -dp(24)),
+            controls.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -dp(10)),
+            controls.heightAnchor.constraint(equalToConstant: dp(66)),
 
             shutterButton.centerXAnchor.constraint(equalTo: controls.centerXAnchor),
             shutterButton.centerYAnchor.constraint(equalTo: controls.centerYAnchor),
-            shutterButton.widthAnchor.constraint(equalToConstant: 64),
-            shutterButton.heightAnchor.constraint(equalToConstant: 64),
+            shutterButton.widthAnchor.constraint(equalToConstant: dp(64)),
+            shutterButton.heightAnchor.constraint(equalToConstant: dp(64)),
 
             fullCameraButton.leadingAnchor.constraint(equalTo: controls.leadingAnchor),
             fullCameraButton.centerYAnchor.constraint(equalTo: controls.centerYAnchor),
-            fullCameraButton.widthAnchor.constraint(equalToConstant: 44),
-            fullCameraButton.heightAnchor.constraint(equalToConstant: 44),
+            fullCameraButton.widthAnchor.constraint(equalToConstant: dp(44)),
+            fullCameraButton.heightAnchor.constraint(equalToConstant: dp(44)),
 
             flipButton.trailingAnchor.constraint(equalTo: controls.trailingAnchor),
             flipButton.centerYAnchor.constraint(equalTo: controls.centerYAnchor),
-            flipButton.widthAnchor.constraint(equalToConstant: 44),
-            flipButton.heightAnchor.constraint(equalToConstant: 44),
+            flipButton.widthAnchor.constraint(equalToConstant: dp(44)),
+            flipButton.heightAnchor.constraint(equalToConstant: dp(44)),
         ])
     }
 
     private func configureGlassPill(_ button: UIButton, symbol: String, title: String?) {
         button.translatesAutoresizingMaskIntoConstraints = false
         var config = UIButton.Configuration.plain()
-        config.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
+        config.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(13), weight: .semibold))
         config.title = title
         config.imagePadding = title == nil ? 0 : 5
         config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: title == nil ? 9 : 11, bottom: 0, trailing: title == nil ? 9 : 11)
@@ -357,7 +357,7 @@ nonisolated enum InlineCameraLogic {
         }
         button.configuration = config
         button.backgroundColor = UIColor.black.withAlphaComponent(0.50)
-        button.layer.cornerRadius = 17
+        button.layer.cornerRadius = dp(17)
         button.layer.borderWidth = 0.5
         button.layer.borderColor = UIColor.white.withAlphaComponent(0.22).cgColor
     }
@@ -365,9 +365,9 @@ nonisolated enum InlineCameraLogic {
     private func configureBottomDisc(_ button: UIButton, symbol: String) {
         button.translatesAutoresizingMaskIntoConstraints = false
         var config = UIButton.Configuration.plain()
-        config.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium))
+        config.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(17), weight: .medium))
         button.configuration = config
-        button.layer.cornerRadius = 22
+        button.layer.cornerRadius = dp(22)
         button.layer.borderWidth = 0.5
     }
 
@@ -481,7 +481,7 @@ nonisolated enum InlineCameraLogic {
     private func updateControls() {
         var flashConfig = flashButton.configuration
         flashConfig?.image = UIImage(systemName: flashMode.symbolName,
-                                     withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
+                                     withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(13), weight: .semibold))
         flashConfig?.title = flashMode.title
         flashConfig?.baseForegroundColor = flashMode == .on ? .systemYellow : .white
         flashButton.configuration = flashConfig
@@ -515,12 +515,12 @@ nonisolated enum InlineCameraLogic {
         let backdrop = viewfinderBox.viewWithTag(901)
         backdrop?.isHidden = zoomPresets.isEmpty
         for (index, preset) in zoomPresets.enumerated() {
-            let button = UIButton(type: .system)
+            let button = UIButton(type: .system).hqPad()
             button.tag = index
             button.setTitle(preset.label, for: .normal)
             button.titleLabel?.font = HQFont.style(.caption2, weight: .semibold)
-            button.layer.cornerRadius = 12
-            button.contentEdgeInsets = UIEdgeInsets(top: 3, left: 8, bottom: 3, right: 8)
+            button.layer.cornerRadius = dp(12)
+            button.contentEdgeInsets = UIEdgeInsets(top: dp(3), left: dp(8), bottom: dp(3), right: dp(8))
             button.addTarget(self, action: #selector(zoomPillTapped(_:)), for: .touchUpInside)
             zoomPillBar.addArrangedSubview(button)
         }
@@ -709,11 +709,11 @@ private final class ShutterControlButton: UIControl {
         super.init(frame: frame)
         ring.isUserInteractionEnabled = false
         ring.layer.borderWidth = 3.5
-        ring.layer.cornerRadius = 32
+        ring.layer.cornerRadius = dp(32)
         addSubview(ring)
 
         inner.isUserInteractionEnabled = false
-        inner.layer.cornerRadius = 26
+        inner.layer.cornerRadius = dp(26)
         addSubview(inner)
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -722,7 +722,7 @@ private final class ShutterControlButton: UIControl {
         super.layoutSubviews()
         ring.frame = bounds
         ring.layer.cornerRadius = bounds.width / 2
-        let inset: CGFloat = 6
+        let inset: CGFloat = dp(6)
         inner.frame = bounds.insetBy(dx: inset, dy: inset)
         inner.layer.cornerRadius = inner.bounds.width / 2
     }

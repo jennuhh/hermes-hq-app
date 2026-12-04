@@ -13,7 +13,7 @@ import UIKit
     static var rowHeight: CGFloat { HQFont.scaled(30).rounded() }
     static var trailHeight: CGFloat { HQFont.scaled(34).rounded() }
     static var columnsHeight: CGFloat { HQFont.scaled(24).rounded() }
-    static let margin: CGFloat = 16
+    static let margin: CGFloat = MacIdiom.pt(16)
     /// The glyph's room before a name.
     static var glyph: CGFloat { HQFont.scaled(26).rounded() }
     /// The trailing columns. Files: Kind. Changes: Status, Lines. Each widens with the table, between two limits.
@@ -137,7 +137,7 @@ final class MacFileRowCell: UITableViewCell {
         let (starts, widths) = MacFilesTable.columns(columns, in: bounds.width, kindNeed: kindNeed)
         place(icon, x: margin, width: glyph - 6)
         spinner.center = icon.center
-        let nameEnd = (starts.first ?? bounds.width - margin - ScrollBarLane.listTrailing) - 10
+        let nameEnd = (starts.first ?? bounds.width - margin - ScrollBarLane.listTrailing) - dp(10)
         place(nameLabel, x: margin + glyph, width: nameEnd - margin - glyph)
         for (index, x) in starts.enumerated() {
             let width = widths[index] - (index == starts.count - 1 ? 0 : 8)
@@ -253,7 +253,7 @@ final class MacFilesHeaderView: UIView {
                 trail.addArrangedSubview(arrow)
             }
             var config = UIButton.Configuration.plain()
-            config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
+            config.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(6), bottom: dp(4), trailing: dp(6))
             config.attributedTitle = AttributedString(crumb.name, attributes: AttributeContainer([
                 .font: last ? MacFilesTable.text.pagesWeight(.semibold) : MacFilesTable.text,
                 .foregroundColor: last ? HQPalette.label : HQPalette.label2]))
@@ -264,7 +264,7 @@ final class MacFilesHeaderView: UIView {
                 config.baseForegroundColor = HQPalette.tint
             }
             config.titleLineBreakMode = .byTruncatingMiddle
-            let button = UIButton(configuration: config)
+            let button = UIButton(configuration: config).hqPad()
             button.isUserInteractionEnabled = !last && crumb.path != nil
             button.accessibilityIdentifier = "workspace.crumb.\(index)"
             button.accessibilityLabel = crumb.name
@@ -278,7 +278,7 @@ final class MacFilesHeaderView: UIView {
                 if button.isUserInteractionEnabled { PointerEffects.surface(button, radius: MacSelection.radius) }
                 #endif
             }
-            button.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
+            button.widthAnchor.constraint(lessThanOrEqualToConstant: dp(220)).isActive = true
             trail.addArrangedSubview(button)
         }
         countLabel.text = count
@@ -306,7 +306,7 @@ final class MacFilesHeaderView: UIView {
         let room = bounds.width - (margin - 6) - trailing - countWidth - (countWidth > 0 ? 10 : 0)
         let previousX = scroll.contentOffset.x
         let previousEnd = rightToLeft ? 0 : max(0, scroll.contentSize.width - scroll.bounds.width)
-        scroll.frame = flip(CGRect(x: margin - 6, y: 0, width: max(0, room), height: top))
+        scroll.frame = flip(CGRect(x: margin - dp(6), y: 0, width: max(0, room), height: top))
         let fitted = trail.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
         trail.frame = CGRect(x: 0, y: 0, width: fitted.width, height: top)
         scroll.contentSize = CGSize(width: fitted.width, height: top)
@@ -319,7 +319,7 @@ final class MacFilesHeaderView: UIView {
         guard showsColumns else { return }
         let height = bounds.height - top
         let (starts, widths) = MacFilesTable.columns(columns, in: bounds.width, kindNeed: kindNeed)
-        let nameEnd = (starts.first ?? bounds.width - trailing) - 10
+        let nameEnd = (starts.first ?? bounds.width - trailing) - dp(10)
         nameTitle.frame = flip(CGRect(x: margin + MacFilesTable.glyph, y: top, width: max(0, nameEnd - margin - MacFilesTable.glyph), height: height - 2))
         for (index, x) in starts.enumerated() {
             columnTitles[index].textAlignment = columns[index] == .lines ? (rightToLeft ? .left : .right) : .natural
@@ -345,9 +345,9 @@ final class MacFilesHeaderView: UIView {
         // 4.5 pt left of "Sessions" and "Jobs" (measured, 7 px apart).
         let lead = UIView()
         lead.isUserInteractionEnabled = false
-        lead.widthAnchor.constraint(equalToConstant: max(0, MacCanvas.pageLeading - 5.5)).isActive = true
+        lead.widthAnchor.constraint(equalToConstant: max(0, MacCanvas.pageLeading - (MacIdiom.on ? 6.5 : 5.5))).isActive = true   // [mac-idiom] 6.5 measured
         let stack = UIStackView(arrangedSubviews: [lead, label] + (popUp.map { [$0] } ?? []))
-        stack.spacing = 12
+        stack.spacing = dp(12)
         stack.setCustomSpacing(0, after: lead)
         stack.alignment = .center
         let item = UIBarButtonItem(customView: stack)
@@ -368,13 +368,13 @@ final class MacFilesHeaderView: UIView {
         config.titleLineBreakMode = .byTruncatingMiddle
         config.image = UIImage(systemName: "chevron.up.chevron.down",
                                withConfiguration: MacGlyph.accessory(weight: .semibold))
-        let button = UIButton(configuration: config)
+        let button = UIButton(configuration: config).hqPad()
         button.showsMenuAsPrimaryAction = true
         button.tintColor = HQPalette.label2
         button.accessibilityIdentifier = identifier
         button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         button.heightAnchor.constraint(equalToConstant: MacForm.controlHeight).isActive = true
-        button.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
+        button.widthAnchor.constraint(lessThanOrEqualToConstant: dp(220)).isActive = true
         return button
     }
 

@@ -310,15 +310,15 @@ import UIKit
     /// The screen asks where the transcript ends: the strip sits above everything above the composer.
     func stripTop(base: CGFloat) -> CGFloat {
         stripBase = base
-        return strip.isHidden ? base : base - ReadAloudStrip.height - 8
+        return strip.isHidden ? base : base - ReadAloudStrip.height - dp(8)
     }
 
     func layout() {
         // [Mac UI check 2026-11-13] L8: the jump button stands above the strip while it shows (it sat on "Reading aloud").
-        screen?.activity.jumpLift = strip.isHidden ? 0 : ReadAloudStrip.height + 8
+        screen?.activity.jumpLift = strip.isHidden ? 0 : ReadAloudStrip.height + dp(8)
         guard let screen, !strip.isHidden else { return }
-        let width = min(screen.view.bounds.width - 32, strip.fittingWidth)
-        strip.frame = CGRect(x: ((screen.view.bounds.width - width) / 2).rounded(), y: stripBase - ReadAloudStrip.height - 4,
+        let width = min(screen.view.bounds.width - dp(32), strip.fittingWidth)
+        strip.frame = CGRect(x: ((screen.view.bounds.width - width) / 2).rounded(), y: stripBase - ReadAloudStrip.height - dp(4),
                              width: width, height: ReadAloudStrip.height)
     }
 }
@@ -328,7 +328,7 @@ import UIKit
 /// A compact glass capsule: a spinner and "Preparing audio", or three bars and "Reading aloud"; the route's name when
 /// it is not the built-in speaker; Stop.
 final class ReadAloudStrip: UIView {
-    static let height: CGFloat = 44
+    static let height: CGFloat = MacIdiom.pt(44)
 
     var onStop: (() -> Void)?
     private let glass: UIVisualEffectView = {
@@ -340,7 +340,7 @@ final class ReadAloudStrip: UIView {
     private let bars = ReadAloudBars()
     private let label = UILabel()
     private let route = TalkRouteButton()
-    private let stopButton = UIButton(type: .system)
+    private let stopButton = UIButton(type: .system).hqPad()
     private let row = UIStackView()
     private(set) var spoken = ""
 
@@ -359,7 +359,7 @@ final class ReadAloudStrip: UIView {
         route.onChange = { [weak self] in self?.routeChanged() }
         var stop = UIButton.Configuration.plain()
         stop.title = "Stop"
-        stop.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 6)
+        stop.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(10), bottom: 0, trailing: dp(6))
         stop.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var outgoing = incoming
             outgoing.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: HQFont.system(ofSize: 15, weight: .semibold))
@@ -375,22 +375,22 @@ final class ReadAloudStrip: UIView {
         }, for: .touchUpInside)
         stopButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         bars.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([bars.widthAnchor.constraint(equalToConstant: 16), bars.heightAnchor.constraint(equalToConstant: 16)])
+        NSLayoutConstraint.activate([bars.widthAnchor.constraint(equalToConstant: dp(16)), bars.heightAnchor.constraint(equalToConstant: dp(16))])
         for view in [spinner, bars, label, route, stopButton] as [UIView] { row.addArrangedSubview(view) }
         row.axis = .horizontal
         row.alignment = .center
-        row.spacing = 8
-        row.setCustomSpacing(12, after: label)
+        row.spacing = dp(8)
+        row.setCustomSpacing(dp(12), after: label)
         row.setCustomSpacing(0, after: route)
         row.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(row)
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 16),
-            row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -8),
+            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(16)),
+            row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(8)),
             row.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
             row.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
-            stopButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            stopButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            stopButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
+            stopButton.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
         ])
         show(.preparing(""), level: 0)
     }
@@ -448,7 +448,7 @@ final class ReadAloudBars: UIView {
         super.init(frame: frame)
         isAccessibilityElement = false
         for bar in layers {
-            bar.cornerRadius = 1.5
+            bar.cornerRadius = dp(1.5)
             bar.backgroundColor = tintColor.cgColor
             layer.addSublayer(bar)
         }

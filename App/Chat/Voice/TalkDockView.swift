@@ -15,7 +15,7 @@ class TalkGlassCard: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         glass.translatesAutoresizingMaskIntoConstraints = false
-        glass.cornerConfiguration = .uniformCorners(radius: .fixed(26))
+        glass.cornerConfiguration = .uniformCorners(radius: .fixed(dp(26)))
         addSubview(glass)
         NSLayoutConstraint.activate([
             glass.topAnchor.constraint(equalTo: topAnchor),
@@ -38,9 +38,9 @@ class TalkGlassCard: UIView {
         guard down != restsAtBottom else { return }
         restsAtBottom = down
         glass.cornerConfiguration = down
-            ? .corners(topLeftRadius: .fixed(26), topRightRadius: .fixed(26), bottomLeftRadius: .containerConcentric(minimum: 26),
-                       bottomRightRadius: .containerConcentric(minimum: 26))
-            : .uniformCorners(radius: .fixed(26))
+            ? .corners(topLeftRadius: .fixed(dp(26)), topRightRadius: .fixed(dp(26)), bottomLeftRadius: .containerConcentric(minimum: dp(26)),
+                       bottomRightRadius: .containerConcentric(minimum: dp(26)))
+            : .uniformCorners(radius: .fixed(dp(26)))
     }
 
     private var heightCap: NSLayoutConstraint?
@@ -61,7 +61,7 @@ class TalkGlassCard: UIView {
         scroll.addSubview(stack)
         let fit = scroll.heightAnchor.constraint(equalTo: scroll.contentLayoutGuide.heightAnchor)
         fit.priority = UILayoutPriority(749)
-        let cap = scroll.heightAnchor.constraint(lessThanOrEqualToConstant: 480)
+        let cap = scroll.heightAnchor.constraint(lessThanOrEqualToConstant: dp(480))
         heightCap = cap
         NSLayoutConstraint.activate([
             scroll.topAnchor.constraint(equalTo: content.topAnchor),
@@ -119,7 +119,7 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
     // The notice line (only for a problem).
     private let strip = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
     private let noticeLabel = UILabel()
-    private let copyButton = UIButton(type: .system)
+    private let copyButton = UIButton(type: .system).hqPad()
     private var stripCopiedTask: Task<Void, Never>?
     // The bar.
     private let box = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
@@ -128,10 +128,10 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
     /// The second line: the bot's name, then the time (`elapsedLabel`).
     private let nameLabel = UILabel()
     private let elapsedLabel = UILabel()
-    private let speakerButton = UIButton(type: .system)
-    private let muteButton = UIButton(type: .system)
-    private let centerButton = UIButton(type: .system)
-    private let endButton = UIButton(type: .system)
+    private let speakerButton = UIButton(type: .system).hqPad()
+    private let muteButton = UIButton(type: .system).hqPad()
+    private let centerButton = UIButton(type: .system).hqPad()
+    private let endButton = UIButton(type: .system).hqPad()
     /// [live words] What the person is saying, on a row of its own above the controls (docs/spec/3x-live-words.md §4).
     private let wordsView = LiveWordsView()
 
@@ -316,7 +316,7 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
             outgoing.font = HQFont.preferred(.subheadline).withWeight(.semibold)
             return outgoing
         }
-        end.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12)
+        end.contentInsets = NSDirectionalEdgeInsets(top: dp(8), leading: dp(12), bottom: dp(8), trailing: dp(12))
         if desktop {
             end.cornerStyle = .fixed
             end.background.cornerRadius = Self.desktopInnerRadius
@@ -366,17 +366,17 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
     }
 
     private var metrics: Metrics {
-        desktop ? Metrics(control: 34, inset: 6, icon: 32, lead: 12, outset: UIEdgeInsets(top: 3, left: 4, bottom: 3, right: 4))
+        desktop ? Metrics(control: 34, inset: 6, icon: 32, lead: 12, outset: UIEdgeInsets(top: dp(3), left: dp(4), bottom: dp(3), right: dp(4)))
                 : Metrics(control: 36, inset: 4, icon: 34, lead: 12, outset: .zero)
     }
 
     /// The Desktop Look's inner corners (End, a muted Mute): the box's 4 pt less the padding is nothing, so the
     /// desktop's smallest corner keeps them from reading as sharp.
-    static let desktopInnerRadius: CGFloat = 2
+    static let desktopInnerRadius: CGFloat = MacIdiom.half(2)
     static let iconGap: CGFloat = 0
-    static let endGap: CGFloat = 6
+    static let endGap: CGFloat = MacIdiom.pt(6)
     /// Least room for the status beside the controls before they move under it.
-    static let statusMinimum: CGFloat = 44
+    static let statusMinimum: CGFloat = MacIdiom.pt(44)
 
     struct Plan: Equatable {
         var height: CGFloat = 0
@@ -431,7 +431,7 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
         let top: CGFloat = desktop ? 10 : 14
         let wordsWidth = max(60, plan.box.width - 2 * lead)
         let wordsHeight = wordsView.height(for: wordsWidth)
-        let block = top + wordsHeight + 2
+        let block = top + wordsHeight + dp(2)
         for frame in [\Plan.visual, \Plan.title, \Plan.speaker, \Plan.mute, \Plan.center, \Plan.end] { plan[keyPath: frame].origin.y += block }
         plan.name?.origin.y += block
         plan.elapsed?.origin.y += block
@@ -465,12 +465,12 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
             let trail = copyShown ? 4 + 32 + 4 : lead
             let text = noticeLabel.sizeThatFits(CGSize(width: max(20, stripWidth - lead - trail), height: .greatestFiniteMagnitude))
             let textHeight = ceil(text.height)     // sizeThatFits keeps to numberOfLines
-            let height = max(32, textHeight + 12)
+            let height = max(32, textHeight + dp(12))
             plan.strip = CGRect(x: -m.outset.left, y: 0, width: stripWidth, height: height)
             plan.notice = CGRect(x: lead, y: (height - textHeight) / 2, width: max(20, stripWidth - lead - trail), height: textHeight)
-            plan.copy = copyShown ? CGRect(x: stripWidth - 4 - 32, y: (height - 32) / 2, width: 32, height: 32) : nil
+            plan.copy = copyShown ? CGRect(x: stripWidth - dp(4) - dp(32), y: (height - dp(32)) / 2, width: dp(32), height: dp(32)) : nil
             plan.stripRadius = desktop ? min(HQShape.desktopRadius(.field), min(16, height / 2)) : min(16, height / 2)
-            top = height + 8 + m.outset.top
+            top = height + dp(8) + m.outset.top
         }
 
         // The row, right to left: End, Stop's place (kept while it is hidden, so Mute never moves under a finger),
@@ -488,7 +488,7 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
         }
 
         let visualSize = TalkVisualView.Style.field.size
-        let textX = m.lead + visualSize.width + 6
+        let textX = m.lead + visualSize.width + dp(6)
         let hinted = showsHint
         if !elapsedTime.isEmpty { elapsedLabel.text = "· \(elapsedTime)" }
         let elapsedSize = elapsedLabel.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
@@ -497,9 +497,9 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
         // The name and the time on one line from `x`, at most `width` wide: the name gives way, the time never does.
         func detail(x: CGFloat, y: CGFloat, width: CGFloat) {
             let elapsedWidth = ceil(elapsedSize.width)
-            let nameWidth = min(ceil(nameSize.width), max(0, width - 4 - elapsedWidth))
+            let nameWidth = min(ceil(nameSize.width), max(0, width - dp(4) - elapsedWidth))
             plan.name = nameWidth >= 24 ? CGRect(x: x, y: y, width: nameWidth, height: detailHeight) : nil
-            let timeX = plan.name.map { $0.maxX + 4 } ?? x
+            let timeX = plan.name.map { $0.maxX + dp(4) } ?? x
             elapsedLabel.text = plan.name == nil ? elapsedTime : "· \(elapsedTime)"
             let width = plan.name == nil ? ceil(elapsedLabel.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)).width) : elapsedWidth
             plan.elapsed = CGRect(x: timeX, y: y, width: width, height: detailHeight)
@@ -518,7 +518,7 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
                 titleLabel.numberOfLines = 2
                 titleLabel.adjustsFontSizeToFitWidth = false
                 let size = titleLabel.sizeThatFits(CGSize(width: room, height: .greatestFiniteMagnitude))
-                let height = min(ceil(size.height), boxHeight - 4)
+                let height = min(ceil(size.height), boxHeight - dp(4))
                 plan.title = CGRect(x: textX, y: (boxHeight - height) / 2, width: room, height: height)
                 plan.box = CGRect(x: -m.outset.left, y: top - m.outset.top, width: boxWidth, height: boxHeight)
             } else {
@@ -530,7 +530,7 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
                 let size = titleLabel.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
                 let titleHeight = ceil(size.height)
                 let textHeight = titleHeight + detailHeight
-                let boxHeight = max(control + 2 * m.inset, textHeight + 8)
+                let boxHeight = max(control + 2 * m.inset, textHeight + dp(8))
                 _ = row(y: 0, height: boxHeight)
                 let y = (boxHeight - textHeight) / 2
                 plan.title = CGRect(x: textX, y: y, width: min(ceil(size.width), room), height: titleHeight)
@@ -546,7 +546,7 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
 
         // Accessibility sizes, or a row too narrow: the status (wrapping) and the name and time over the controls, End
         // at the box's bottom trailing corner with the same padding.
-        let pad: CGFloat = 10
+        let pad: CGFloat = dp(10)
         titleLabel.numberOfLines = 0
         plan.titleLines = 0
         titleLabel.adjustsFontSizeToFitWidth = false
@@ -557,10 +557,10 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
                              width: visualSize.width, height: visualSize.height)
         var bottom = max(plan.title.maxY, plan.visual.maxY)
         if !hinted {
-            detail(x: textX, y: bottom + 2, width: textWidth)
+            detail(x: textX, y: bottom + dp(2), width: textWidth)
             bottom = plan.elapsed?.maxY ?? bottom
         }
-        let rowTop = bottom + 8
+        let rowTop = bottom + dp(8)
         let stackedHeight = rowTop + control + m.inset
         _ = row(y: rowTop, height: control)
         plan.box = CGRect(x: -m.outset.left, y: top - m.outset.top, width: boxWidth, height: stackedHeight)
@@ -668,7 +668,7 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
             guard control.window != nil, !control.isHidden, control.alpha > 0.01, control.isUserInteractionEnabled,
                   control.superview.map({ !$0.isHidden && !($0.superview?.isHidden ?? false) }) ?? false else { continue }
             let frame = control.convert(control.bounds, to: self)
-            let area = frame.insetBy(dx: min(0, (frame.width - 44) / 2), dy: min(0, (frame.height - 44) / 2))
+            let area = frame.insetBy(dx: min(0, (frame.width - dp(44)) / 2), dy: min(0, (frame.height - dp(44)) / 2))
             guard area.contains(point) else { continue }
             let distance = hypot(point.x - frame.midX, point.y - frame.midY)
             if best == nil || distance < best!.distance { best = (control, distance) }
@@ -684,7 +684,7 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
         // A press held on a button is that button's (its large content viewer, a slow tap), never the menu.
         let point = box.convert(location, to: self)
         for control in [speakerButton, muteButton, centerButton, endButton] as [UIView] where !control.isHidden && control.alpha > 0.01 {
-            if control.convert(control.bounds, to: self).insetBy(dx: -2, dy: -2).contains(point) { return nil }
+            if control.convert(control.bounds, to: self).insetBy(dx: -dp(2), dy: -dp(2)).contains(point) { return nil }
         }
         return UIContextMenuConfiguration(identifier: "talk.route" as NSString, previewProvider: nil) { [weak self] _ in self?.routeMenu() }
     }
@@ -885,9 +885,9 @@ final class TalkNoticeDock: TalkGlassCard, UITextViewDelegate, ComposerRowDock {
     private let titleLabel = UILabel()
     private let messageLabel = UILabel()
     private let detailView = UITextView()
-    private let primaryButton = UIButton(type: .system)
-    private let copyButton = UIButton(type: .system)
-    private let doneButton = UIButton(type: .system)
+    private let primaryButton = UIButton(type: .system).hqPad()
+    private let copyButton = UIButton(type: .system).hqPad()
+    private let doneButton = UIButton(type: .system).hqPad()
     private let buttons = UIStackView()
     private var detailHeight: NSLayoutConstraint!
     private var copiedTimer: Timer?
@@ -926,7 +926,7 @@ final class TalkNoticeDock: TalkGlassCard, UITextViewDelegate, ComposerRowDock {
 
         let text = UIStackView(arrangedSubviews: [titleLabel, messageLabel, detailView])
         text.axis = .vertical
-        text.spacing = 4
+        text.spacing = dp(4)
         // Copy Details is a small icon beside the title: a diagnostic, not a third pill as heavy as Resume.
         copyButton.accessibilityIdentifier = "talk.notice.copy"
         copyButton.addTarget(self, action: #selector(copyTapped), for: .touchUpInside)
@@ -936,31 +936,31 @@ final class TalkNoticeDock: TalkGlassCard, UITextViewDelegate, ComposerRowDock {
         copyButton.setContentHuggingPriority(.required, for: .horizontal)
         copyButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         NSLayoutConstraint.activate([
-            copyButton.widthAnchor.constraint(equalToConstant: 44),
-            copyButton.heightAnchor.constraint(equalToConstant: 44),
+            copyButton.widthAnchor.constraint(equalToConstant: dp(44)),
+            copyButton.heightAnchor.constraint(equalToConstant: dp(44)),
         ])
         let top = UIStackView(arrangedSubviews: [icon, text, copyButton])
         top.axis = .horizontal
         top.alignment = .top
-        top.spacing = 12
-        top.setCustomSpacing(4, after: text)
+        top.spacing = dp(12)
+        top.setCustomSpacing(dp(4), after: text)
 
         primaryButton.accessibilityIdentifier = "talk.notice.primary"
         primaryButton.addTarget(self, action: #selector(primaryTapped), for: .touchUpInside)
         doneButton.accessibilityIdentifier = "talk.notice.done"
         doneButton.addTarget(self, action: #selector(doneTapped), for: .touchUpInside)
         for button in [primaryButton, doneButton] {
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
             buttons.addArrangedSubview(button)
         }
-        buttons.spacing = 8
+        buttons.spacing = dp(8)
         buttons.distribution = .fillEqually
         setTitles(copied: false)
 
         let stack = UIStackView(arrangedSubviews: [top, buttons])
         stack.axis = .vertical
-        stack.spacing = 14
-        host(stack, insets: NSDirectionalEdgeInsets(top: 16, leading: 16, bottom: 14, trailing: 16))
+        stack.spacing = dp(14)
+        host(stack, insets: NSDirectionalEdgeInsets(top: dp(16), leading: dp(16), bottom: dp(14), trailing: dp(16)))
         arrange()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (card: TalkNoticeDock, _) in
             card.arrange()
@@ -993,14 +993,14 @@ final class TalkNoticeDock: TalkGlassCard, UITextViewDelegate, ComposerRowDock {
             outgoing.font = HQFont.preferred(.subheadline).withWeight(.semibold)
             return outgoing
         }
-        config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(10), leading: dp(10), bottom: dp(10), trailing: dp(10))
         return config
     }
 
     private func setTitles(copied: Bool) {
         primaryButton.configuration = pill(notice?.action.title ?? "Resume", prominent: true)
         var copy = UIButton.Configuration.plain()
-        copy.image = UIImage(systemName: copied ? "checkmark" : "doc.on.doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium))
+        copy.image = UIImage(systemName: copied ? "checkmark" : "doc.on.doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(17), weight: .medium))
         copy.baseForegroundColor = ChatPalette.tint
         copy.contentInsets = .zero
         copyButton.configuration = copy
@@ -1014,7 +1014,7 @@ final class TalkNoticeDock: TalkGlassCard, UITextViewDelegate, ComposerRowDock {
         self.notice = notice
         let paused = notice.kind == .paused
         icon.image = UIImage(systemName: paused ? "pause.circle.fill" : "exclamationmark.triangle.fill",
-                             withConfiguration: UIImage.SymbolConfiguration(pointSize: 24, weight: .semibold))
+                             withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(24), weight: .semibold))
         icon.tintColor = paused ? .systemOrange : .systemRed
         titleLabel.text = notice.title
         messageLabel.text = notice.message

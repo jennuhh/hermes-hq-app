@@ -80,7 +80,7 @@ struct DashboardPagesBand: View {
             }
             .overlay {
                 if quiet {
-                    Capsule().strokeBorder(Color.hqLabel2, lineWidth: 1.5)
+                    Capsule().strokeBorder(Color.hqLabel2, lineWidth: dp(1.5))
                         .frame(height: SessionPill<EmptyView>.height)
                         .allowsHitTesting(false)
                 }
@@ -130,7 +130,7 @@ struct DashboardPagesBand: View {
             .buttonStyle(.plain)
             // The 44 pt touch outside the Menu: inside its label, the glass grew to the whole touch frame (a ⋯ 10 pt
             // taller than the ＋ beside it).
-            .frame(minHeight: 44)
+            .frame(minHeight: dp(44))
             .contentShape(Rectangle())
             .accessibilityLabel("Actions for \(page.name)")
             .accessibilityIdentifier("dashboard.page.menu")
@@ -142,7 +142,7 @@ struct DashboardPagesBand: View {
         Image(systemName: symbol)
             .font(Font.hq(Theme.isDesktop ? .caption : .footnote).weight(.semibold))
             .foregroundStyle(Color.hqLabel2)
-            .padding(.trailing, -8)
+            .padding(.trailing, -dp(8))
     }
 
     /// Rename, Choose Icon, Move Left/Right, Delete (Main can be renamed and given an icon, not moved or deleted).
@@ -183,10 +183,10 @@ struct DashboardPagesBand: View {
     @ViewBuilder private var rail: some View {
         if DeviceWord.isMac {
             // As Tasks' views on the Mac: every name in sight, wrapping to a second line in a narrow pane.
-            PagesFlowLayout(spacing: 8, lineSpacing: 0) { pills }
+            PagesFlowLayout(spacing: dp(8), lineSpacing: 0) { pills }
                 .padding(.horizontal, Theme.isDesktop ? DesktopRows.gutter : 16)
                 .padding(.top, DesktopRows.underBar)
-                .padding(.bottom, Theme.isDesktop ? 2 : 4)
+                .padding(.bottom, Theme.isDesktop ? dp(2) : dp(4))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .hqPickGlassRow()
                 .hqFlatPicks()
@@ -201,16 +201,16 @@ struct DashboardPagesBand: View {
     private var scrollingRail: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
-                HStack(spacing: 8) { pills }
+                HStack(spacing: dp(8)) { pills }
                     .padding(.horizontal, Theme.isDesktop ? DesktopRows.gutter : 16)
                     .padding(.top, DesktopRows.underBar)
-                    .padding(.bottom, Theme.isDesktop ? 2 : 4)
+                    .padding(.bottom, Theme.isDesktop ? dp(2) : dp(4))
                     .hqPickGlassRow()
             }
             // [rail-scroller] Owner 2026-11-18 (Mac screenshot): `.hidden` still shows the scroller with a mouse
             // attached, a grey bar over the pills. `.never` hides it there too; a trackpad swipe still scrolls.
             .scrollIndicators(.never)
-            .hqScrollEdgeFade(width: 20, preservesGlass: true)
+            .hqScrollEdgeFade(width: dp(20), preservesGlass: true)
             // Only as far as it takes to show the picked name whole (no anchor), as Tasks' rail.
             .onAppear { proxy.scrollTo(model.current) }
             .onChange(of: model.current) { _, current in
@@ -231,13 +231,13 @@ struct DashboardPagesBand: View {
 private struct MorePill: View {
     var body: some View {
         let height = SessionPill<EmptyView>.height
-        HStack(spacing: 6) {
+        HStack(spacing: dp(6)) {
             DashboardPagesBand.mark("ellipsis")
             Text("").font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(.medium))
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 12)
-        .padding(.vertical, 4)
+        .padding(.leading, dp(10))
+        .padding(.trailing, dp(12))
+        .padding(.vertical, dp(4))
         .frame(minHeight: height)
         .background {
             if Theme.isDesktop {
@@ -329,7 +329,7 @@ final class DashboardPagesHeader: NSObject, UIDropInteractionDelegate {
     private func page(under session: UIDropSession) -> String? {
         guard let view = host?.view, shows else { return nil }
         let point = session.location(in: view)
-        return model.frames.first { id, frame in id != model.current && frame.insetBy(dx: -4, dy: -8).contains(point) }?.key
+        return model.frames.first { id, frame in id != model.current && frame.insetBy(dx: -dp(4), dy: -dp(8)).contains(point) }?.key
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, canHandle session: UIDropSession) -> Bool {

@@ -26,8 +26,8 @@ private struct IdeaButtonStyle: ButtonStyle {
         let label = configuration.label
             .font(Font.hq(.footnote).weight(.semibold))
             .lineLimit(1)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.horizontal, dp(12))
+            .padding(.vertical, dp(6))
             .opacity(configuration.isPressed ? 0.6 : 1)
             .opacity(enabled ? 1 : 0.45)
         if DeviceWord.isMac || Theme.isDesktop {
@@ -129,13 +129,13 @@ struct TaskIdeaCard: View {
     var enabled: Bool
     var add: (_ start: Bool) -> Void
     var dismiss: () -> Void
-    @ScaledMetric(relativeTo: .footnote) private var faceSize: CGFloat = 18
+    @ScaledMetric(relativeTo: .footnote) private var faceSize: CGFloat = dp(18)
 
     private var idea: TaskIdea { card.idea }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 Text(idea.title.isEmpty ? "Untitled Idea" : idea.title)
                     .font(Font.hq(.callout).weight(.semibold))
                     .foregroundStyle(Color.hqLabel)
@@ -145,7 +145,7 @@ struct TaskIdeaCard: View {
                     Image(systemName: "xmark")
                         .font(Font.hq(.footnote).weight(.semibold))
                         .foregroundStyle(Color.hqLabel3)
-                        .frame(width: 28, height: 22)
+                        .frame(width: dp(28), height: dp(22))
                         .contentShape(Rectangle().inset(by: -8))
                 }
                 .buttonStyle(.plain)
@@ -160,7 +160,7 @@ struct TaskIdeaCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if idea.botHelps {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                     let size = min(26, faceSize).rounded()
                     HeadImage(raw: card.head, profile: idea.bot, size: size)
                         .frame(width: size, height: size)
@@ -173,7 +173,7 @@ struct TaskIdeaCard: View {
             }
             if !idea.source.isEmpty {
                 // Its own row, not a Label: at the largest sizes a Label ran the second line back under the icon.
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                     Image(systemName: "text.bubble")
                         .accessibilityHidden(true)
                     Text(idea.source)
@@ -184,12 +184,12 @@ struct TaskIdeaCard: View {
                 .foregroundStyle(Color.hqLabel3)
             }
             buttons
-                .padding(.top, 2)
+                .padding(.top, dp(2))
         }
-        .padding(14)
+        .padding(dp(14))
         .modifier(IdeaCardBackground())
-        .padding(.horizontal, 16)
-        .padding(.vertical, 5)
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(5))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tasks.idea.\(idea.title)")
     }
@@ -203,15 +203,15 @@ struct TaskIdeaCard: View {
 
     @ViewBuilder private var buttons: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { addButtons }
-            VStack(alignment: .leading, spacing: 8) { addButtons }
+            HStack(spacing: dp(8)) { addButtons }
+            VStack(alignment: .leading, spacing: dp(8)) { addButtons }
         }
         .disabled(!enabled || card.busy)
     }
 
     @ViewBuilder private var addButtons: some View {
         Button { add(false) } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: dp(5)) {
                 if card.busy { ProgressView().controlSize(.mini) } else { Image(systemName: "plus") }
                 Text("Add")
             }
@@ -256,14 +256,14 @@ struct TaskIdeasHead: View {
 
     var body: some View {
         let _ = Theme.touch()
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: dp(10)) {
             if let sourcesSummary, let openSources {
                 let shape = RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : 12, style: .continuous)
                 Button {
                     PagesHaptics.selection()
                     openSources()
                 } label: {
-                    HStack(alignment: .center, spacing: 8) {
+                    HStack(alignment: .center, spacing: dp(8)) {
                         Image(systemName: "sparkle")
                             .font(Font.hq(.caption).weight(.semibold))
                             .foregroundStyle(Color.hqOrange)
@@ -274,7 +274,7 @@ struct TaskIdeasHead: View {
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        HStack(spacing: 3) {
+                        HStack(spacing: dp(3)) {
                             Text("Sources")
                                 .font(Font.hq(.footnote).weight(.semibold))
                             Image(systemName: "chevron.right")
@@ -283,8 +283,8 @@ struct TaskIdeasHead: View {
                         }
                         .foregroundStyle(Color.hqTintText)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
+                    .padding(.horizontal, dp(12))
+                    .padding(.vertical, dp(9))
                     .background {
                         shape.fill(Color.hqOrange.opacity(0.08))
                             .overlay { shape.strokeBorder(Color.hqOrange.opacity(0.24), lineWidth: HQShape.hairline) }
@@ -296,13 +296,13 @@ struct TaskIdeasHead: View {
                 .accessibilityIdentifier("tasks.ideas.sources")
             }
 
-            HStack(spacing: 6) {
+            HStack(spacing: dp(6)) {
                 TodoGroupHeaderView.Words(title: "Suggested by \(botName)", detail: nil, count: count > 0 ? count : nil)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("tasks.ideas.status")
                 Spacer(minLength: 8)
                 if looking {
-                    HStack(spacing: 6) {
+                    HStack(spacing: dp(6)) {
                         ProgressView().controlSize(.mini)
                         Text("Looking…").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     }
@@ -315,25 +315,25 @@ struct TaskIdeasHead: View {
                         }
                         Button { settings() } label: { Label("Ideas Settings…", systemImage: "gearshape") }
                     } label: {
-                        HStack(spacing: 3) {
+                        HStack(spacing: dp(3)) {
                             Text(looked).font(Font.hq(.footnote))
                             Image(systemName: "chevron.down").font(Font.hq(.caption2).weight(.semibold))
                         }
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.vertical, 8).padding(.leading, 12)
+                        .padding(.vertical, dp(8)).padding(.leading, dp(12))
                         .contentShape(Rectangle())
                     }
                     .menuStyle(.button)
                     .buttonStyle(.plain)
-                    .padding(.vertical, -8)
+                    .padding(.vertical, -dp(8))
                     .accessibilityLabel("\(looked). Options")
                     .accessibilityIdentifier("tasks.ideas.look")
                 }
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 16)
-        .padding(.bottom, 4)
+        .padding(.horizontal, dp(20))
+        .padding(.top, dp(16))
+        .padding(.bottom, dp(4))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -362,8 +362,8 @@ struct TaskIdeaRow: View {
         // Up to two lines each (owner 2026-11-12, a screenshot of six ideas all cut short, "Find affordable hourly
         // help for…": "allow a second line maybe so that they don't have an ellipsis"). A short one stays one line.
         // The grey line runs under Add and × to the row's edge, so two lines hold half as much again.
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
+        VStack(alignment: .leading, spacing: dp(3)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                 Image(systemName: "sparkle")
                     .font(Font.hq(.footnote).weight(.semibold))
                     .foregroundStyle(Color.hqTintText)
@@ -376,18 +376,18 @@ struct TaskIdeaRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button(action: add) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: dp(4)) {
                         if card.busy { ProgressView().controlSize(.mini) }
                         Text("Add")
                     }
                     .font(Font.hq(.footnote).weight(.semibold))
                     .foregroundStyle(Color.hqTintText)
-                    .padding(.horizontal, 11).padding(.vertical, 5)
+                    .padding(.horizontal, dp(11)).padding(.vertical, dp(5))
                     .background(Capsule().fill(Color.hqTint.opacity(0.14)))
                     .contentShape(Rectangle().inset(by: -8))
                     // The pill counts as a line of text in the row's height, so the grey line sits as close under a
                     // one-line name as under a two-line one.
-                    .padding(.vertical, -3)
+                    .padding(.vertical, -dp(3))
                 }
                 .buttonStyle(.plain)
                 .disabled(!enabled || card.busy)
@@ -397,7 +397,7 @@ struct TaskIdeaRow: View {
                     Image(systemName: "xmark")
                         .font(Font.hq(.footnote).weight(.semibold))
                         .foregroundStyle(Color.hqLabel3)
-                        .frame(width: 22, height: 22)
+                        .frame(width: dp(22), height: dp(22))
                         .contentShape(Rectangle().inset(by: -10))
                 }
                 .buttonStyle(.plain)
@@ -414,9 +414,9 @@ struct TaskIdeaRow: View {
                     .padding(.leading, HQFont.scaled(22) + 12)
             }
         }
-        .padding(.vertical, Theme.isDesktop ? 10 : 8)
-        .padding(.horizontal, 20)
-        .frame(minHeight: 44, alignment: .leading)
+        .padding(.vertical, Theme.isDesktop ? dp(10) : dp(8))
+        .padding(.horizontal, dp(20))
+        .frame(minHeight: dp(44), alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tasks.idea.\(idea.title)")
@@ -442,7 +442,7 @@ struct TaskIdeasNoteView: View {
     var body: some View {
         switch note {
         case .off(let looker):
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                 Image(systemName: "sparkle")
                     .font(Font.hq(.footnote).weight(.semibold))
                     .foregroundStyle(Color.hqLabel3)
@@ -461,24 +461,24 @@ struct TaskIdeasNoteView: View {
                     .disabled(!enabled)
                     .accessibilityIdentifier("tasks.ideas.turn-on")
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 22)
-            .padding(.bottom, 12)
+            .padding(.horizontal, dp(20))
+            .padding(.top, dp(22))
+            .padding(.bottom, dp(12))
         case .quiet(let text):
             Text(text)
                 .font(Font.hq(.footnote))
                 .foregroundStyle(Color.hqLabel2)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 8)
+                .padding(.horizontal, dp(20))
+                .padding(.vertical, dp(8))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("tasks.ideas.empty")
         case .noTasks(let text, let imports):
-            VStack(spacing: 8) {
+            VStack(spacing: dp(8)) {
                 Image(systemName: "checklist")
                     .font(Font.hq(.largeTitle))
                     .foregroundStyle(Color.hqLabel3)
-                    .padding(.bottom, 4)
+                    .padding(.bottom, dp(4))
                 Text("No Tasks").font(Font.hq(.title3).weight(.semibold)).foregroundStyle(Color.hqLabel)
                 Text(text)
                     .font(Font.hq(.subheadline))
@@ -492,17 +492,17 @@ struct TaskIdeasNoteView: View {
                     Button("New Task", action: primary)
                         .hqMacPushOnly()
                         .disabled(!enabled)
-                        .padding(.top, 8)
+                        .padding(.top, dp(8))
                         .accessibilityIdentifier("tasks.empty.new")
                     if imports {
                         Button("Import from Reminders", action: secondary).hqMacPushOnly().disabled(!enabled)
                     }
                 } else {
-                    Button(action: primary) { Text("New Task").font(Font.hq(.body).weight(.semibold)).padding(.horizontal, 6) }
+                    Button(action: primary) { Text("New Task").font(Font.hq(.body).weight(.semibold)).padding(.horizontal, dp(6)) }
                         .hqProminentButtonStyle()
                         .buttonBorderShape(.capsule)
                         .disabled(!enabled)
-                        .padding(.top, 8)
+                        .padding(.top, dp(8))
                         .accessibilityIdentifier("tasks.empty.new")
                     if imports {
                         Button("Import from Reminders", action: secondary)
@@ -514,9 +514,9 @@ struct TaskIdeasNoteView: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .padding(.horizontal, 32)
-            .padding(.top, 56)
-            .padding(.bottom, 24)
+            .padding(.horizontal, dp(32))
+            .padding(.top, dp(56))
+            .padding(.bottom, dp(24))
         }
     }
 }

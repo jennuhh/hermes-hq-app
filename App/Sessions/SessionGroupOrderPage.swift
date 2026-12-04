@@ -65,7 +65,7 @@ struct SessionGroupOrderPage: View {
     @ViewBuilder
     private func rows(_ lane: [Item], favorite: Bool) -> some View {
         ForEach(lane) { item in
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 if !bots {
                     Group {
                         if item.isHome {
@@ -86,7 +86,7 @@ struct SessionGroupOrderPage: View {
                         Button { onDelete(item) } label: {
                             Image(systemName: "trash")
                                 .foregroundStyle(Color.red)
-                                .frame(minWidth: 44, minHeight: 44)
+                                .frame(minWidth: dp(44), minHeight: dp(44))
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
@@ -100,7 +100,7 @@ struct SessionGroupOrderPage: View {
                     } label: {
                         Image(systemName: favorite ? "star.fill" : "star")
                             .foregroundStyle(favorite ? Color.hqTintText : Color.hqLabel3)
-                            .frame(minWidth: 44, minHeight: 44)
+                            .frame(minWidth: dp(44), minHeight: dp(44))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)

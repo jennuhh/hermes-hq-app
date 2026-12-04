@@ -33,7 +33,7 @@ enum HotelDetailSheet {
         let sheet = ChatSheet.wrap(host, title: hotel.name, detents: [.medium(), .large()])
         ChatSheet.wrapTitle(host)
         #if targetEnvironment(macCatalyst)
-        SheetStyle.macPage(sheet, width: 660, from: vc)
+        SheetStyle.macPage(sheet, width: dp(660), from: vc)
         #else
         SheetStyle.widen(sheet, to: 660, from: vc)
         #endif
@@ -73,7 +73,7 @@ private struct HotelDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: dp(14)) {
                 if !shownImages.isEmpty { photosStrip }
                 summaryCard
                 if hotel.hasCoordinates { mapCard }
@@ -82,8 +82,8 @@ private struct HotelDetailView: View {
                 if !hotel.why.isEmpty || !hotel.caution.isEmpty { notesCard }
                 actionsSection
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.horizontal, dp(16))
+            .padding(.vertical, dp(12))
         }
         .background(Color(uiColor: HQPalette.sheetPage))
         .accessibilityIdentifier("travel.hotel.sheet")
@@ -97,7 +97,7 @@ private struct HotelDetailView: View {
         let maxAnchor = max(0, count - visibleSlots)
         let cardRadius = HQShape.radius(14, .card)
         return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
+            HStack(spacing: dp(10)) {
                 ForEach(Array(images.enumerated()), id: \.offset) { idx, url in
                     Button {
                         Haptics.play(.selection)
@@ -112,12 +112,12 @@ private struct HotelDetailView: View {
                             .containerRelativeFrame(.horizontal) { width, _ in
                                 if count == 1 { return width }
                                 #if targetEnvironment(macCatalyst)
-                                return max(220, floor((width - 10) / 2))
+                                return max(220, floor((width - dp(10)) / 2))
                                 #else
                                 return 240
                                 #endif
                             }
-                            .frame(height: DeviceWord.isMac && count == 1 ? 200 : 168)
+                            .frame(height: DeviceWord.isMac && count == 1 ? dp(200) : dp(168))
                             .clipShape(.rect(cornerRadius: cardRadius))
                             .contentShape(.rect)
                             .hqPointerFill(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
@@ -126,9 +126,9 @@ private struct HotelDetailView: View {
                                     Text("1 / \(count)")
                                         .font(Font.hq(.caption2).weight(.semibold))
                                         .foregroundStyle(.white)
-                                        .padding(.horizontal, 8).padding(.vertical, 4)
+                                        .padding(.horizontal, dp(8)).padding(.vertical, dp(4))
                                         .background(Color.black.opacity(0.6), in: .capsule)
-                                        .padding(8)
+                                        .padding(dp(8))
                                 }
                             }
                     }
@@ -156,7 +156,7 @@ private struct HotelDetailView: View {
                         HQMotion.withAnimation(.snappy) { photoAnchor = target }
                     }
                 }
-                .padding(.horizontal, 8)
+                .padding(.horizontal, dp(8))
             }
             #endif
         }
@@ -171,7 +171,7 @@ private struct HotelDetailView: View {
             Image(systemName: symbol)
                 .font(Font.hq(.footnote).weight(.semibold))
                 .foregroundStyle(Color.hqLabel)
-                .frame(width: 30, height: 30)
+                .frame(width: dp(30), height: dp(30))
                 .background(.regularMaterial, in: Circle())
                 .overlay { Circle().strokeBorder(Color(uiColor: HQPalette.separator)) }
                 .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
@@ -189,9 +189,9 @@ private struct HotelDetailView: View {
     #endif
 
     private var summaryCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(hotel.name)
                         .font(Font.hq(.title3).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
@@ -208,7 +208,7 @@ private struct HotelDetailView: View {
                     }
                 }
                 Spacer(minLength: 8)
-                VStack(alignment: .trailing, spacing: 2) {
+                VStack(alignment: .trailing, spacing: dp(2)) {
                     if let nightly = hotel.pricePerNight {
                         Text("\(ShoppingCards.price(nightly, currency: hotel.currency))/nt")
                             .font(Font.hq(.headline).weight(.bold))
@@ -228,7 +228,7 @@ private struct HotelDetailView: View {
                 }
             }
             if !hotel.cancellation.isEmpty || !hotel.breakfast.isEmpty || !hotel.badge.isEmpty {
-                PagesFlowLayout(spacing: 8, lineSpacing: 8) {
+                PagesFlowLayout(spacing: dp(8), lineSpacing: 8) {
                     if !hotel.badge.isEmpty { pill(hotel.badge, tint: true) }
                     if !hotel.cancellation.isEmpty { pill(hotel.cancellation, tint: false) }
                     if !hotel.breakfast.isEmpty { pill(hotel.breakfast, tint: false) }
@@ -236,7 +236,7 @@ private struct HotelDetailView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(14)
+        .padding(dp(14))
         .background(Color(uiColor: HQPalette.sheetCard), in: .rect(cornerRadius: HQShape.radius(16, .card)))
     }
 
@@ -244,8 +244,8 @@ private struct HotelDetailView: View {
         Text(text)
             .font(Font.hq(.caption).weight(.medium))
             .foregroundStyle(tint ? Color.hqTint : Color.hqLabel2)
-            .padding(.horizontal, 9).padding(.vertical, 5)
-            .background(tint ? Color.hqTint.opacity(0.14) : Color.hqFill3, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(.horizontal, dp(9)).padding(.vertical, dp(5))
+            .background(tint ? Color.hqTint.opacity(0.14) : Color.hqFill3, in: RoundedRectangle(cornerRadius: dp(10), style: .continuous))
             .lineLimit(3)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -253,7 +253,7 @@ private struct HotelDetailView: View {
     @ViewBuilder
     private var mapCard: some View {
         if let lat = hotel.latitude, let lng = hotel.longitude {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: dp(8)) {
                 Text("LOCATION")
                     .font(Font.hq(.caption).weight(.semibold))
                     .foregroundStyle(Color.hqLabel2)
@@ -263,11 +263,11 @@ private struct HotelDetailView: View {
                         title: hotel.name,
                         command: $mapCommand
                     )
-                    .frame(height: 190)
+                    .frame(height: dp(190))
                     .clipShape(.rect(cornerRadius: HQShape.radius(14, .card)))
                     .accessibilityIdentifier("travel.hotel.map")
 
-                    VStack(spacing: 6) {
+                    VStack(spacing: dp(6)) {
                         mapControlButton(symbol: "plus", label: "Zoom in", id: "travel.hotel.map.zoomIn") {
                             mapCommand = .zoomIn(UUID())
                         }
@@ -278,10 +278,10 @@ private struct HotelDetailView: View {
                             mapCommand = .recenter(UUID())
                         }
                     }
-                    .padding(8)
+                    .padding(dp(8))
                 }
             }
-            .padding(14)
+            .padding(dp(14))
             .background(Color(uiColor: HQPalette.sheetCard), in: .rect(cornerRadius: HQShape.radius(16, .card)))
         }
     }
@@ -294,7 +294,7 @@ private struct HotelDetailView: View {
             Image(systemName: symbol)
                 .font(Font.hq(.footnote).weight(.semibold))
                 .foregroundStyle(Color.hqLabel)
-                .frame(width: 34, height: 34)
+                .frame(width: dp(34), height: dp(34))
                 .hqGlassEffect(in: .circle)
                 .hqPointerFill(HQPill(desktop: Theme.isDesktop))
         }
@@ -304,7 +304,7 @@ private struct HotelDetailView: View {
     }
 
     private var addressCard: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: dp(12)) {
             Image(systemName: "mappin.and.ellipse")
                 .font(Font.hq(.body))
                 .foregroundStyle(Color.hqTint)
@@ -329,12 +329,12 @@ private struct HotelDetailView: View {
             .hqBorderedButtonStyle()
             .accessibilityIdentifier("travel.hotel.copyAddress")
         }
-        .padding(14)
+        .padding(dp(14))
         .background(Color(uiColor: HQPalette.sheetCard), in: .rect(cornerRadius: HQShape.radius(16, .card)))
     }
 
     private var amenitiesCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             Text("AMENITIES")
                 .font(Font.hq(.caption).weight(.semibold))
                 .foregroundStyle(Color.hqLabel2)
@@ -344,12 +344,12 @@ private struct HotelDetailView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
+        .padding(dp(14))
         .background(Color(uiColor: HQPalette.sheetCard), in: .rect(cornerRadius: HQShape.radius(16, .card)))
     }
 
     private var notesCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             if !hotel.why.isEmpty {
                 Text("WHY IT FITS").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
                 ForEach(hotel.why, id: \.self) { line in
@@ -368,18 +368,18 @@ private struct HotelDetailView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
+        .padding(dp(14))
         .background(Color(uiColor: HQPalette.sheetCard), in: .rect(cornerRadius: HQShape.radius(16, .card)))
     }
 
     private var actionsSection: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: dp(10)) {
             if asks.contains(.book) {
                 Label("Booking requested", systemImage: "checkmark.circle.fill")
                     .font(Font.hq(.subheadline).weight(.semibold))
                     .foregroundStyle(Color.hqLabel2)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, dp(12))
                     .background(Color(uiColor: HQPalette.sheetCard), in: .capsule)
                     .accessibilityIdentifier("travel.hotel.booked")
             } else if !bookingLocked {
@@ -395,12 +395,12 @@ private struct HotelDetailView: View {
                 .disabled(submitted)
                 .accessibilityIdentifier("travel.hotel.book")
             }
-            HStack(spacing: 10) {
+            HStack(spacing: dp(10)) {
                 if asks.contains(.watchPrice) {
                     Label("Watching rate", systemImage: "bell.fill")
                         .font(Font.hq(.footnote).weight(.semibold))
                         .foregroundStyle(Color.hqLabel2)
-                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .frame(maxWidth: .infinity, minHeight: dp(40))
                         .background(Color(uiColor: HQPalette.sheetCard), in: .capsule)
                 } else {
                     Button {
@@ -572,11 +572,11 @@ final class HotelPhotoGalleryController: UIViewController, UIScrollViewDelegate,
             scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: thumbScroll.topAnchor, constant: -10),
+            scroll.bottomAnchor.constraint(equalTo: thumbScroll.topAnchor, constant: -dp(10)),
 
-            thumbScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
-            thumbScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
-            thumbScroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -10),
+            thumbScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: dp(12)),
+            thumbScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -dp(12)),
+            thumbScroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -dp(10)),
             thumbScroll.heightAnchor.constraint(equalToConstant: urls.count > 1 ? 64 : 0),
         ])
 
@@ -609,7 +609,7 @@ final class HotelPhotoGalleryController: UIViewController, UIScrollViewDelegate,
         centerZoomedImage()
         if !didScrollInitialThumb, thumbScroll.bounds.width > 0, thumbButtons.indices.contains(index) {
             didScrollInitialThumb = true
-            thumbScroll.scrollRectToVisible(thumbButtons[index].frame.insetBy(dx: -12, dy: 0), animated: false)
+            thumbScroll.scrollRectToVisible(thumbButtons[index].frame.insetBy(dx: -dp(12), dy: 0), animated: false)
         }
     }
 
@@ -666,9 +666,9 @@ final class HotelPhotoGalleryController: UIViewController, UIScrollViewDelegate,
         guard urls.count > 1 else { return }
         var x: CGFloat = 0
         for (i, url) in urls.enumerated() {
-            let btn = UIButton(type: .custom)
-            btn.frame = CGRect(x: x, y: 4, width: 56, height: 56)
-            btn.layer.cornerRadius = 8
+            let btn = UIButton(type: .custom).hqPad()
+            btn.frame = CGRect(x: x, y: dp(4), width: dp(56), height: dp(56))
+            btn.layer.cornerRadius = dp(8)
             btn.layer.cornerCurve = .continuous
             btn.clipsToBounds = true
             btn.accessibilityLabel = "Photo \(i + 1) of \(urls.count)"
@@ -688,7 +688,7 @@ final class HotelPhotoGalleryController: UIViewController, UIScrollViewDelegate,
             thumbButtons.append(btn)
             x += 64
         }
-        thumbScroll.contentSize = CGSize(width: max(0, x - 8), height: 64)
+        thumbScroll.contentSize = CGSize(width: max(0, x - 8), height: dp(64))
     }
 
     private func step(forward: Bool) {
@@ -714,7 +714,7 @@ final class HotelPhotoGalleryController: UIViewController, UIScrollViewDelegate,
             btn.alpha = i == index ? 1.0 : 0.6
         }
         if thumbButtons.indices.contains(index), thumbScroll.bounds.width > 0 {
-            thumbScroll.scrollRectToVisible(thumbButtons[index].frame.insetBy(dx: -12, dy: 0), animated: !HQMotion.reduced)
+            thumbScroll.scrollRectToVisible(thumbButtons[index].frame.insetBy(dx: -dp(12), dy: 0), animated: !HQMotion.reduced)
         }
     }
 }

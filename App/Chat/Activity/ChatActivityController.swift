@@ -248,9 +248,9 @@ import UIKit
         view.addSubview(statusTap)
         NSLayoutConstraint.activate([
             statusTap.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            statusTap.centerYAnchor.constraint(equalTo: statusAnchor, constant: 7),
-            statusTap.widthAnchor.constraint(equalToConstant: 260),
-            statusTap.heightAnchor.constraint(equalToConstant: 44),
+            statusTap.centerYAnchor.constraint(equalTo: statusAnchor, constant: dp(7)),
+            statusTap.widthAnchor.constraint(equalToConstant: dp(260)),
+            statusTap.heightAnchor.constraint(equalToConstant: dp(44)),
         ])
         settingsObserver = NotificationCenter.default.addObserver(forName: ToolCallSettings.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.settingsChanged() }
@@ -1182,7 +1182,7 @@ import UIKit
                                  feedback: ended != nil ? .init(text: "This helper finished", isError: false)
                                      : selectedSubagent.flatMap { steerFeedback[$0] },
                                  busy: ended != nil || (selectedSubagent.map { steerBusy.contains($0) } ?? false),
-                                 wide: wide, width: shelfWidth - 12, now: now)
+                                 wide: wide, width: shelfWidth - dp(12), now: now)
         }
         if !backgroundTasks.isEmpty {                           // [background]
             let piece = pieceView(.background)
@@ -1194,7 +1194,7 @@ import UIKit
                 selectedBackground = backgroundTasks.first?.id
             }
             backgroundBody.update(backgroundTasks, selected: selectedBackground, stopping: backgroundStopping,
-                                  timing: backgroundTiming, wide: wide, width: shelfWidth - 12, now: now)
+                                  timing: backgroundTiming, wide: wide, width: shelfWidth - dp(12), now: now)
         } else {
             selectedBackground = nil
         }
@@ -1406,7 +1406,7 @@ import UIKit
     private func shelfRoom() -> CGFloat {
         guard let view = chat?.view else { return .greatestFiniteMagnitude }
         guard let base = shelfBase, base.frame.maxY > 0 else { return .greatestFiniteMagnitude }
-        let limit = view.safeAreaInsets.top - 4 + ChatMetrics.statusLineHeight + 6 + Self.minTranscript
+        let limit = view.safeAreaInsets.top - dp(4) + ChatMetrics.statusLineHeight + dp(6) + Self.minTranscript
         return max(0, base.frame.minY + shelfFootConstant - limit)
     }
 
@@ -1423,7 +1423,7 @@ import UIKit
         guard let chat, let view = chat.view else { return 200 }
         let top = view.safeAreaInsets.top + ChatMetrics.statusLineHeight
         let visible = max(200, chat.composer.frame.minY - top)
-        let keyboardUp = view.keyboardLayoutGuide.layoutFrame.height > view.safeAreaInsets.bottom + 20
+        let keyboardUp = view.keyboardLayoutGuide.layoutFrame.height > view.safeAreaInsets.bottom + dp(20)
             || (subagentsBody.isEditingSteer && !DeviceWord.isMac)
         let detailOpen = (openPieces.contains(.subagents) && selectedSubagent != nil)
             || (openPieces.contains(.background) && selectedBackground != nil)
@@ -1542,7 +1542,7 @@ import UIKit
     /// Before the pieces are laid out: the widest chip's estimated trailing edge.
     private func estimatedChipsCrowd(jumpLeading: CGFloat) -> Bool {
         let widest = shelf.collapsedWidth(for: shelfWidth)
-        return sideInset + (shelfWidth + widest) / 2 > jumpLeading - 8
+        return sideInset + (shelfWidth + widest) / 2 > jumpLeading - dp(8)
     }
 
     /// While the Steer field is focused, the card (shrunk to its keyboard cap) keeps the Steer row in sight inside its
@@ -1574,8 +1574,8 @@ import UIKit
         let scroll = piece.scroll
         let visible = scroll.bounds.height
         var y = scroll.contentOffset.y
-        if frame.maxY + 8 > y + visible { y = frame.maxY + 8 - visible }
-        if frame.minY - 8 < y { y = frame.minY - 8 }
+        if frame.maxY + dp(8) > y + visible { y = frame.maxY + dp(8) - visible }
+        if frame.minY - dp(8) < y { y = frame.minY - dp(8) }
         y = max(0, min(y, scroll.contentSize.height - visible))
         if abs(y - scroll.contentOffset.y) > 0.5 { scroll.setContentOffset(CGPoint(x: 0, y: y), animated: !HQMotion.reduced) }
     }
@@ -1590,8 +1590,8 @@ import UIKit
         let scroll = piece.scroll
         let visible = scroll.bounds.height
         var y = scroll.contentOffset.y
-        if frame.maxY + 8 > y + visible { y = frame.maxY + 8 - visible }
-        if frame.minY - 8 < y { y = frame.minY - 8 }
+        if frame.maxY + dp(8) > y + visible { y = frame.maxY + dp(8) - visible }
+        if frame.minY - dp(8) < y { y = frame.minY - dp(8) }
         y = max(0, min(y, scroll.contentSize.height - visible))
         if abs(y - scroll.contentOffset.y) > 0.5 { scroll.setContentOffset(CGPoint(x: 0, y: y), animated: !HQMotion.reduced) }
     }
@@ -1666,7 +1666,7 @@ import UIKit
         let feedback = selected.flatMap { steerFeedback[$0] }
         let busy = selected.map { steerBusy.contains($0) } ?? false
         let tail = selected.flatMap { provider?.activity.tails[$0] ?? retainedHelperTails[$0] }
-        let width = max(240, page.view.bounds.width - 32)
+        let width = max(240, page.view.bounds.width - dp(32))
         page.update(title: group.title, reports: group.opened)
         page.body.update(children: group.helpers, selected: selected, tail: tail, draft: draft, feedback: feedback,
                          busy: busy, wide: false, width: width, now: Date().timeIntervalSince1970)

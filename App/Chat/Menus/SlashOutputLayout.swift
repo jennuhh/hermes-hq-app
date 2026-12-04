@@ -40,8 +40,8 @@ extension TextLayout {
         }
         let tk = TextKitLayout(text, width: maxWidth)
         let x = ((width - maxWidth) / 2).rounded()
-        return RowLayout(height: ceil(gap + 6 + tk.size.height + 6),
-                         content: .line(LineLayout(text: tk, frame: CGRect(x: x, y: gap + 6, width: maxWidth, height: tk.size.height))))
+        return RowLayout(height: ceil(gap + dp(6) + tk.size.height + dp(6)),
+                         content: .line(LineLayout(text: tk, frame: CGRect(x: x, y: gap + dp(6), width: maxWidth, height: tk.size.height))))
     }
 
     /// Renders extension slash output as Footnote Markdown only when every block is prose (paragraphs, headings, lists).

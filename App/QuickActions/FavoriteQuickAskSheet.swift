@@ -81,10 +81,10 @@ private struct FavoriteQuickAskView: View {
         let head = MainTabController.current?.services.bots.first { $0.id == state.bot }?.head
         Form {
             Section {
-                HStack(spacing: 10) {
+                HStack(spacing: dp(10)) {
                     HeadImage(raw: head, profile: state.bot, size: HQFont.scaled(32))
                         .frame(width: HQFont.scaled(32), height: HQFont.scaled(32))
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text(state.botName).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                         Text(state.openChat ? "Opens chat after sending" : "Sends in background")
                             .font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
@@ -105,7 +105,7 @@ private struct FavoriteQuickAskView: View {
                             PagesHaptics.selection()
                             state.text = prompt.text
                         } label: {
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: dp(2)) {
                                 Text(prompt.displayTitle).font(Font.hq(.subheadline).weight(.medium)).foregroundStyle(Color.hqLabel).lineLimit(1)
                                 if !prompt.preview.isEmpty {
                                     Text(prompt.preview).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
@@ -181,10 +181,10 @@ private struct FavoritePresetsView: View {
             Section {
                 ForEach(FavoritePreset.allCases) { preset in
                     Button { pick(preset, replace) } label: {
-                        HStack(spacing: 14) {
+                        HStack(spacing: dp(14)) {
                             FavoritePresetThumbnail(preset: preset)
-                                .frame(width: 74, height: 84)
-                            VStack(alignment: .leading, spacing: 4) {
+                                .frame(width: dp(74), height: dp(84))
+                            VStack(alignment: .leading, spacing: dp(4)) {
                                 Text(preset.title).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                                 Text(preset.subtitle).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(3)
                             }
@@ -194,7 +194,7 @@ private struct FavoritePresetsView: View {
                                 .foregroundStyle(Color.hqTint)
                                 .accessibilityHidden(true)
                         }
-                        .padding(.vertical, 6)
+                        .padding(.vertical, dp(6))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -212,84 +212,84 @@ struct FavoritePresetThumbnail: View {
     var preset: FavoritePreset
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: dp(4)) {
             switch preset {
             case .commandCenter:
                 // 4-up mini strip + Needs You + Today + Bot + 2-up Gateway/Usage
-                HStack(spacing: 3) {
+                HStack(spacing: dp(3)) {
                     miniDot(Color.hqRed); miniDot(Color.hqGreen); miniDot(Color.hqTint); miniDot(Color(uiColor: QuickTileLook.color(.teal)))
                 }
-                wideBlock(accent: Color.hqOrange, height: 16)
-                wideBlock(accent: Color.hqTint, height: 16)
-                wideBlock(accent: Color.hqLabel3, height: 12)
-                HStack(spacing: 3) {
+                wideBlock(accent: Color.hqOrange, height: dp(16))
+                wideBlock(accent: Color.hqTint, height: dp(16))
+                wideBlock(accent: Color.hqLabel3, height: dp(12))
+                HStack(spacing: dp(3)) {
                     smallBlock(accent: Color.hqGreen)
                     smallBlock(accent: Color.hqTint)
                 }
             case .dailyFocus:
                 // Large Today + Wide Goal + Wide Needs You + 2-up Actions
-                wideBlock(accent: Color.hqOrange, height: 28)
-                wideBlock(accent: Color.hqGreen, height: 16)
-                wideBlock(accent: Color.hqTint, height: 14)
-                HStack(spacing: 3) {
+                wideBlock(accent: Color.hqOrange, height: dp(28))
+                wideBlock(accent: Color.hqGreen, height: dp(16))
+                wideBlock(accent: Color.hqTint, height: dp(14))
+                HStack(spacing: dp(3)) {
                     smallBlock(accent: Color(uiColor: QuickTileLook.color(.teal)))
                     smallBlock(accent: Color.hqRed)
                 }
             case .voiceFirst:
                 // 2-up Memo/Talk + Wide Ask + Wide Chat + Wide Bot
-                HStack(spacing: 3) {
+                HStack(spacing: dp(3)) {
                     smallBlock(accent: Color.hqRed)
                     smallBlock(accent: Color.hqGreen)
                 }
-                wideBlock(accent: Color.hqTint, height: 16)
-                wideBlock(accent: Color(uiColor: QuickTileLook.color(.indigo)), height: 16)
-                wideBlock(accent: Color.hqLabel3, height: 16)
+                wideBlock(accent: Color.hqTint, height: dp(16))
+                wideBlock(accent: Color(uiColor: QuickTileLook.color(.indigo)), height: dp(16))
+                wideBlock(accent: Color.hqLabel3, height: dp(16))
             case .builderOps:
                 // 2-up Gateway/Usage + Wide Active + Wide Jobs + Wide Kanban
-                HStack(spacing: 3) {
+                HStack(spacing: dp(3)) {
                     smallBlock(accent: Color.hqGreen)
                     smallBlock(accent: Color.hqTint)
                 }
-                wideBlock(accent: Color.hqTint, height: 15)
-                wideBlock(accent: Color.hqOrange, height: 15)
-                wideBlock(accent: Color(uiColor: QuickTileLook.color(.yellow)), height: 16)
+                wideBlock(accent: Color.hqTint, height: dp(15))
+                wideBlock(accent: Color.hqOrange, height: dp(15))
+                wideBlock(accent: Color(uiColor: QuickTileLook.color(.yellow)), height: dp(16))
             }
         }
-        .padding(6)
+        .padding(dp(6))
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: dp(12), style: .continuous)
                 .fill(Color.hqFill3)
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.hqStroke, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: dp(12), style: .continuous).stroke(Color.hqStroke, lineWidth: 1))
         )
         .accessibilityHidden(true)
     }
 
     private func miniDot(_ color: Color) -> some View {
-        RoundedRectangle(cornerRadius: 4, style: .continuous)
+        RoundedRectangle(cornerRadius: dp(4), style: .continuous)
             .fill(color.opacity(0.85))
             .frame(maxWidth: .infinity)
-            .frame(height: 11)
+            .frame(height: dp(11))
     }
 
     private func wideBlock(accent: Color, height: CGFloat) -> some View {
-        HStack(spacing: 4) {
-            Circle().fill(accent).frame(width: 5, height: 5)
-            RoundedRectangle(cornerRadius: 2).fill(Color.hqLabel3.opacity(0.45)).frame(height: 3)
+        HStack(spacing: dp(4)) {
+            Circle().fill(accent).frame(width: dp(5), height: dp(5))
+            RoundedRectangle(cornerRadius: dp(2)).fill(Color.hqLabel3.opacity(0.45)).frame(height: dp(3))
             Spacer(minLength: 4)
         }
-        .padding(.horizontal, 5)
+        .padding(.horizontal, dp(5))
         .frame(maxWidth: .infinity)
         .frame(height: height)
-        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color(uiColor: HQPalette.card)))
+        .background(RoundedRectangle(cornerRadius: dp(5), style: .continuous).fill(Color(uiColor: HQPalette.card)))
     }
 
     private func smallBlock(accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Circle().fill(accent).frame(width: 5, height: 5)
-            RoundedRectangle(cornerRadius: 2).fill(Color.hqLabel3.opacity(0.45)).frame(height: 3)
+        VStack(alignment: .leading, spacing: dp(3)) {
+            Circle().fill(accent).frame(width: dp(5), height: dp(5))
+            RoundedRectangle(cornerRadius: dp(2)).fill(Color.hqLabel3.opacity(0.45)).frame(height: dp(3))
         }
-        .padding(4)
+        .padding(dp(4))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color(uiColor: HQPalette.card)))
+        .background(RoundedRectangle(cornerRadius: dp(5), style: .continuous).fill(Color(uiColor: HQPalette.card)))
     }
 }

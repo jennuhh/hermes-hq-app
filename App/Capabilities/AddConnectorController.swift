@@ -270,7 +270,7 @@ struct AddConnectorView: View {
             }
             .accessibilityIdentifier("add-connector.auth")
             if state.draft.auth == .bearer {
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     SecureField("Token", text: $state.draft.token)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .accessibilityIdentifier("add-connector.token")
@@ -309,7 +309,7 @@ struct AddConnectorView: View {
     @ViewBuilder private func pairs(_ title: String, add: String, list: Binding<[ConnectorDraft.Pair]>, secretValues: Bool) -> some View {
         Section {   // [macpass-settings2] the small capitals header of the sheet's other sections, not "Headers" in body type
             ForEach(list) { $pair in
-                HStack(spacing: 10) {
+                HStack(spacing: dp(10)) {
                     TextField("KEY", text: $pair.key).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .font(Font.hq(.body).monospaced()).frame(maxWidth: .infinity)
                     SettingsHairline(axis: .vertical)   // [Mac AAA 2026-11-16] whole pixel on the Mac; the iPhone keeps its Divider

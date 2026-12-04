@@ -217,7 +217,7 @@ final class GoalLeadHost: UIHostingController<HQScaledRoot<GoalLeadRoot>> {
     let model: GoalPageModel
     var onKeysChanged: (() -> Void)?
     var onBarHeight: (() -> Void)?
-    private(set) var barHeight: CGFloat = 56
+    private(set) var barHeight: CGFloat = dp(56)
     private weak var field: UITextView?
 
     init(model: GoalPageModel) {
@@ -308,7 +308,7 @@ struct GoalBarView: View {
     var body: some View {
         let fraction = GoalViews.fraction(goal, tasks: model.tasks)
         Button { model.untuck() } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: dp(10)) {
                 GoalRing(fraction: fraction, color: goal.tint, size: 20, quiet: goal.state != .active)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(goal.title.isEmpty ? "Untitled Goal" : goal.title)
@@ -326,8 +326,8 @@ struct GoalBarView: View {
                     .foregroundStyle(Color.hqLabel3)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.horizontal, dp(16))
+            .padding(.vertical, dp(10))
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(uiColor: TaskPanel.fill))
             .overlay(alignment: .bottom) { Rectangle().fill(Color(uiColor: TaskPanel.edge)).frame(height: HQShape.hairline) }

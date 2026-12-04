@@ -19,9 +19,9 @@ import UIKit
 /// fallback and auxiliary models): the card's scope note and its corner face, in one line.
 @MainActor final class MacModelScopeLine: UIView, MacPickPanelPiece {
     private let scope = UILabel()
-    private let link = UIButton(type: .system)
+    private let link = UIButton(type: .system).hqPad()
     private let face: HeadView?
-    private static let faceSide: CGFloat = 20
+    private static let faceSide: CGFloat = MacIdiom.pt(20)
 
     init(bot: (name: String, open: () -> Void)?, head: (raw: JSONValue?, profile: String)) {
         let words = ModelPanelModel.macScope(bot: bot?.name)
@@ -35,7 +35,7 @@ import UIKit
             face.configure(raw: head.raw, profile: head.profile)
             face.isUserInteractionEnabled = false
             var config = UIButton.Configuration.plain()
-            config.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 6 + Self.faceSide + 6, bottom: 2, trailing: 6)
+            config.contentInsets = NSDirectionalEdgeInsets(top: dp(2), leading: 6 + Self.faceSide + dp(6), bottom: dp(2), trailing: dp(6))
             config.attributedTitle = AttributedString(title, attributes: AttributeContainer([.font: MacType.row]))
             config.image = UIImage(systemName: "chevron.forward", withConfiguration: UIImage.SymbolConfiguration(font: HQFont.preferred(.footnote).pagesWeight(.semibold)))
             config.imagePlacement = .trailing
@@ -63,7 +63,7 @@ import UIKit
         link.tintColor = ChatPalette.tintText
     }
 
-    func pieceHeight(width: CGFloat) -> CGFloat { (MacType.row.lineHeight + 10).rounded() }
+    func pieceHeight(width: CGFloat) -> CGFloat { (MacType.row.lineHeight + MacIdiom.pt(10)).rounded() }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -77,14 +77,14 @@ import UIKit
         // [Mac AAA 2026-11-17] In a narrow chat (beside an open task) "For this chat only" was cut to "For this chat o…"
         // beside the face and the link. The scope stays whole: the face steps out first, then the link's name is cut.
         let x = inset + MacPickRowCell.textInset
-        let room = bounds.width - inset + 6 - x - 8
+        let room = bounds.width - inset + dp(6) - x - 8
         let need = ceil(scope.intrinsicContentSize.width)
         func linkWidth() -> CGFloat { ceil(link.sizeThatFits(CGSize(width: .greatestFiniteMagnitude, height: h)).width) }
         setFace(shown: true)
         if need + linkWidth() > room { setFace(shown: false) }
         let linkW = min(linkWidth(), max(room - need, bounds.width * 0.3), bounds.width * 0.6)
         link.frame = CGRect(x: bounds.width - inset - linkW + 6, y: 0, width: linkW, height: h)
-        face?.frame = CGRect(x: 6, y: ((h - Self.faceSide) / 2).rounded(), width: Self.faceSide, height: Self.faceSide)
+        face?.frame = CGRect(x: dp(6), y: ((h - Self.faceSide) / 2).rounded(), width: Self.faceSide, height: Self.faceSide)
         scope.frame = CGRect(x: x, y: ((h - lineH) / 2).rounded(), width: max(0, link.frame.minX - x - 8), height: lineH)
     }
 
@@ -92,7 +92,7 @@ import UIKit
     private func setFace(shown: Bool) {
         guard let face, face.isHidden == shown, var config = link.configuration else { return }
         face.isHidden = !shown
-        config.contentInsets.leading = shown ? 6 + Self.faceSide + 6 : 6
+        config.contentInsets.leading = shown ? 6 + Self.faceSide + dp(6) : 6
         link.configuration = config
     }
 }
@@ -125,11 +125,11 @@ final class MacThinkingSteps: UIControl {
     private var dragging = false
     private var settleTimer: Timer?
 
-    static let trackHeight: CGFloat = 16
-    static let knobSide: CGFloat = 24
-    static let dotSide: CGFloat = 5
+    static let trackHeight: CGFloat = MacIdiom.pt(16)
+    static let knobSide: CGFloat = MacIdiom.pt(24)
+    static let dotSide: CGFloat = MacIdiom.half(5)
     /// The bar's own height: the knob, and room for its focus ring.
-    static let height: CGFloat = knobSide + 8
+    static let height: CGFloat = knobSide + dp(8)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -202,7 +202,7 @@ final class MacThinkingSteps: UIControl {
         track.path = line.cgPath
         knob.bounds = CGRect(x: 0, y: 0, width: Self.knobSide, height: Self.knobSide)
         knob.layer.cornerRadius = Self.knobSide / 2
-        ring.frame = CGRect(x: 0, y: y - Self.height / 2, width: bounds.width, height: Self.height).insetBy(dx: -2, dy: 0)
+        ring.frame = CGRect(x: 0, y: y - Self.height / 2, width: bounds.width, height: Self.height).insetBy(dx: -dp(2), dy: 0)
         ring.layer.cornerRadius = Self.height / 2
         draw(fraction: position(stop))
     }
@@ -325,7 +325,7 @@ final class MacThinkingSteps: UIControl {
     private let approvalIcon = UIImageView()
     private let approvalName = UILabel()
     private let approvalReach = UILabel()
-    private let approvalButton = UIButton(type: .system)
+    private let approvalButton = UIButton(type: .system).hqPad()
     private let approvalRing = UIView()
     private let facts = MacFactsLine()
     private let offline = UILabel()
@@ -363,7 +363,7 @@ final class MacThinkingSteps: UIControl {
         approvalReach.lineBreakMode = .byTruncatingTail
         approvalIcon.contentMode = .center
         var config = UIButton.Configuration.plain()
-        config.contentInsets = NSDirectionalEdgeInsets(top: 3, leading: 7, bottom: 3, trailing: 4)
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(3), leading: dp(7), bottom: dp(3), trailing: dp(4))
         config.image = UIImage(systemName: "chevron.up.chevron.down", withConfiguration: UIImage.SymbolConfiguration(font: HQFont.preferred(.caption1).pagesWeight(.semibold)))
         config.imagePlacement = .trailing
         config.imagePadding = 3
@@ -623,11 +623,11 @@ final class MacThinkingSteps: UIControl {
 
     // MARK: Layout
 
-    private static let side: CGFloat = 8        // the card's inset from the panel's edges
-    private static let inner: CGFloat = 14      // the words' inset inside the card
-    private var rowH: CGFloat { (MacType.row.lineHeight + 18).rounded() }
-    private var titleH: CGFloat { (MacType.row.lineHeight + 12).rounded() }
-    private var factsH: CGFloat { (MacType.row.lineHeight + 14).rounded() }
+    private static let side: CGFloat = MacIdiom.pt(8)        // the card's inset from the panel's edges
+    private static let inner: CGFloat = MacIdiom.pt(14)      // the words' inset inside the card
+    private var rowH: CGFloat { (MacType.row.lineHeight + MacIdiom.pt(18)).rounded() }
+    private var titleH: CGFloat { (MacType.row.lineHeight + MacIdiom.pt(12)).rounded() }
+    private var factsH: CGFloat { (MacType.row.lineHeight + MacIdiom.pt(14)).rounded() }
 
     private var thinkingHeight: CGFloat {
         if state.efforts.isEmpty { return 0 }
@@ -636,10 +636,10 @@ final class MacThinkingSteps: UIControl {
 
     func pieceHeight(width: CGFloat) -> CGFloat {
         let lineH = HQShape.pixel(traitCollection.displayScale)
-        var card = thinkingHeight + rowH + lineH + rowH + 2
+        var card = thinkingHeight + rowH + lineH + rowH + dp(2)
         if thinkingHeight > 0 { card += lineH }
         let offlineH = state.offline ? factsH - 6 : 0
-        return Self.side + card + 2 + factsH + offlineH + 4
+        return Self.side + card + 2 + factsH + offlineH + dp(4)
     }
 
     override func layoutSubviews() {
@@ -667,7 +667,7 @@ final class MacThinkingSteps: UIControl {
             y += titleH - 2
             if !bar.isHidden {
                 bar.frame = CGRect(x: inner - 4, y: y, width: cardW - 2 * inner + 8, height: MacThinkingSteps.height)
-                y += MacThinkingSteps.height + 2
+                y += MacThinkingSteps.height + dp(2)
             }
             lines[0].frame = CGRect(x: inner, y: y, width: cardW - inner, height: lineH)
             y += lineH
@@ -683,27 +683,27 @@ final class MacThinkingSteps: UIControl {
         // Approval Mode … all Otto chats ……… [Smart ⌃⌄]
         let iconSide = MacIcon.rowColumn
         approvalIcon.frame = CGRect(x: inner - 2, y: y + ((rowH - iconSide) / 2).rounded(), width: iconSide, height: iconSide)
-        let nameX = approvalIcon.frame.maxX + 6
+        let nameX = approvalIcon.frame.maxX + dp(6)
         let nameW = ceil(approvalName.sizeThatFits(CGSize(width: cardW, height: wordsH)).width)
         let buttonSize = approvalButton.sizeThatFits(CGSize(width: cardW / 2, height: rowH))
-        let buttonW = ceil(buttonSize.width), buttonH = min(rowH - 8, ceil(buttonSize.height))
+        let buttonW = ceil(buttonSize.width), buttonH = min(rowH - dp(8), ceil(buttonSize.height))
         approvalButton.frame = CGRect(x: cardW - 6 - buttonW, y: y + ((rowH - buttonH) / 2).rounded(), width: buttonW, height: buttonH)
-        approvalRing.frame = approvalButton.frame.insetBy(dx: -2, dy: -2)
+        approvalRing.frame = approvalButton.frame.insetBy(dx: -dp(2), dy: -dp(2))
         let wordsY = y + ((rowH - wordsH) / 2).rounded()
         approvalName.frame = CGRect(x: nameX, y: wordsY, width: nameW, height: wordsH)
         // The note shows whole or not at all (orchestrator 2026-11-17: "all Hermes c…" read as broken); without it, the
         // pop-up's tooltip, its VoiceOver value and its menu's heading still say how far it reaches.
-        let reachX = approvalName.frame.maxX + 8
-        let reachRoom = approvalButton.frame.minX - 2 - reachX   // the pop-up's own 7 pt inset keeps the words apart
+        let reachX = approvalName.frame.maxX + dp(8)
+        let reachRoom = approvalButton.frame.minX - dp(2) - reachX   // the pop-up's own 7 pt inset keeps the words apart
         let reachW = ceil(approvalReach.intrinsicContentSize.width)
         approvalReach.isHidden = reachW > reachRoom
         approvalReach.frame = CGRect(x: reachX, y: wordsY, width: min(reachW, max(0, reachRoom)), height: wordsH)
-        y += rowH + 2
+        y += rowH + dp(2)
         card.frame = CGRect(x: Self.side, y: Self.side, width: cardW, height: y)
         // The facts, under the card; offline, the note over them.
-        var fy = card.frame.maxY + 2
+        var fy = card.frame.maxY + dp(2)
         if !offline.isHidden {
-            offline.frame = CGRect(x: Self.side + 8, y: fy + 4, width: w - 2 * Self.side - 8, height: wordsH)
+            offline.frame = CGRect(x: Self.side + dp(8), y: fy + 4, width: w - 2 * Self.side - dp(8), height: wordsH)
             fy += factsH - 6
         }
         facts.frame = CGRect(x: Self.side, y: fy, width: w - 2 * Self.side, height: factsH)
@@ -795,19 +795,19 @@ final class MacSwitchHalf: UIView {
         super.layoutSubviews()
         let h = bounds.height
         let iconSide = MacIcon.rowColumn
-        icon.frame = CGRect(x: 12, y: ((h - iconSide) / 2).rounded(), width: iconSide, height: iconSide)
+        icon.frame = CGRect(x: dp(12), y: ((h - iconSide) / 2).rounded(), width: iconSide, height: iconSide)
         // The Mac's small switch: the system's, at three quarters (a Mac switch beside 15 pt words, as drawn).
         let size = toggle.intrinsicContentSize
         let shown = CGSize(width: (size.width * Self.scale).rounded(), height: (size.height * Self.scale).rounded())
         toggle.transform = CGAffineTransform(scaleX: Self.scale, y: Self.scale)
         toggle.bounds = CGRect(origin: .zero, size: size)
-        toggle.center = CGPoint(x: bounds.width - 12 - shown.width / 2, y: (h / 2).rounded())
-        let switchFrame = CGRect(x: bounds.width - 12 - shown.width, y: ((h - shown.height) / 2).rounded(), width: shown.width, height: shown.height)
+        toggle.center = CGPoint(x: bounds.width - dp(12) - shown.width / 2, y: (h / 2).rounded())
+        let switchFrame = CGRect(x: bounds.width - dp(12) - shown.width, y: ((h - shown.height) / 2).rounded(), width: shown.width, height: shown.height)
         toggle.isHidden = !supported
         let lineH = ceil(name.font.lineHeight)
-        let x = icon.frame.maxX + 6
-        name.frame = CGRect(x: x, y: ((h - lineH) / 2).rounded(), width: max(0, switchFrame.minX - 8 - x), height: lineH)
-        ring.frame = switchFrame.insetBy(dx: -3, dy: -3)
+        let x = icon.frame.maxX + dp(6)
+        name.frame = CGRect(x: x, y: ((h - lineH) / 2).rounded(), width: max(0, switchFrame.minX - dp(8) - x), height: lineH)
+        ring.frame = switchFrame.insetBy(dx: -dp(3), dy: -dp(3))
         ring.layer.cornerRadius = ring.frame.height / 2
     }
 }
@@ -889,10 +889,10 @@ final class MacFactsLine: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let h = bounds.height
-        let room = bounds.width - 8 - (chevron.isHidden ? 0 : 16)
+        let room = bounds.width - dp(8) - (chevron.isHidden ? 0 : 16)
         // Too long for one line (a large UI Scale, a long price): the share used goes first, then the price, never a
         // part cut or run into the next one. Each dropped fact is still on the page it would have opened.
-        let dotW = dots.first.map { ceil($0.intrinsicContentSize.width) + 12 } ?? 0
+        let dotW = dots.first.map { ceil($0.intrinsicContentSize.width) + dp(12) } ?? 0
         var shown = Array(buttons.indices)
         func width(_ indices: [Int]) -> CGFloat {
             8 + indices.reduce(0) { $0 + ceil(buttons[$1].intrinsicContentSize.width) } + CGFloat(max(0, indices.count - 1)) * dotW
@@ -900,7 +900,7 @@ final class MacFactsLine: UIView {
         for drop in ["Context used", "Price", ModelPanelState.Fact.contextTitle] where width(shown) > room {
             if let at = parts.firstIndex(where: { $0.title == drop }) { shown.removeAll { $0 == at } }
         }
-        var x: CGFloat = 8
+        var x: CGFloat = dp(8)
         for (i, button) in buttons.enumerated() {
             button.isHidden = !shown.contains(i)
             if i < dots.count { dots[i].isHidden = true }
@@ -916,8 +916,8 @@ final class MacFactsLine: UIView {
                 x += dw + 12
             }
         }
-        let side: CGFloat = 14
-        chevron.frame = CGRect(x: min(x + 4, bounds.width - side - 2), y: ((h - side) / 2).rounded(), width: side, height: side)
+        let side: CGFloat = dp(14)
+        chevron.frame = CGRect(x: min(x + 4, bounds.width - side - dp(2)), y: ((h - side) / 2).rounded(), width: side, height: side)
     }
 
     #if DEBUG
@@ -929,6 +929,7 @@ final class MacFactsLine: UIView {
         var underlined: ((Bool) -> NSAttributedString?)?
         override init(frame: CGRect) {
             super.init(frame: frame)
+            hqPad()   // [mac-idiom] the app draws this button itself
             titleLabel?.lineBreakMode = .byTruncatingTail
             MacHover.drawsOwnHover(self)
             addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))

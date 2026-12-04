@@ -1533,8 +1533,8 @@ nonisolated enum QuickTileLayout {
     /// Responsive column count: 1 at AX3+, 2 on phones (< 620 pt), 3–5 on iPad and Mac.
     static func columns(width: CGFloat, gap: CGFloat, stacked: Bool, scale: CGFloat = 1) -> Int {
         guard !stacked else { return 1 }
-        if width < 620 { return 2 }
-        let minCell = 200 * max(1, scale)
+        if width < MacIdiom.pt(620) { return 2 }
+        let minCell = 200 * max(MacIdiom.design, scale)
         return max(2, min(5, Int((width + gap) / (minCell + gap))))
     }
 

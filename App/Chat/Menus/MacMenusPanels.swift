@@ -23,7 +23,7 @@ import UIKit
          loader: @escaping (_ fresh: Bool) async throws -> CommandsCatalog,
          onPick: @escaping (_ row: SlashCatalog.Row, _ action: SlashCatalog.PickAction) -> Void,
          onCancel: @escaping () -> Void) {
-        panel = MacPickPanel(placeholder: "Search Commands", anchor: anchor, clearOf: clearOf, width: 500, identifier: "commands.sheet")
+        panel = MacPickPanel(placeholder: "Search Commands", anchor: anchor, clearOf: clearOf, width: dp(500), identifier: "commands.sheet")
         self.loader = loader
         self.pick = onPick
         self.isBotChat = isBotChat
@@ -155,7 +155,7 @@ import UIKit
     init(anchor: UIView, clearOf: UIView? = nil, context: ModelMenuContext, query: String?, bot: String? = nil,
          selector: Picker? = nil, onPick: @escaping (ModelChoice) -> Void, onCancel: @escaping () -> Void) {
         // [Mac model selector] 440 wide as drawn (the strip's Fast | YOLO halves and Approval Mode's line need it).
-        panel = MacPickPanel(placeholder: "Search Models", anchor: anchor, clearOf: clearOf, width: selector == nil ? 400 : Self.selectorWidth,
+        panel = MacPickPanel(placeholder: "Search Models", anchor: anchor, clearOf: clearOf, width: selector == nil ? dp(400) : Self.selectorWidth,
                              showsChecks: true, identifier: "models.sheet")
         self.context = context
         self.scope = ModelPanelModel.switchScope(bot: bot)
@@ -356,7 +356,7 @@ import UIKit
     static let addProviderKey = "hq.add-provider"
 
     /// [Mac model selector] 440 as drawn, following UI Scale (at 150 % its words outgrew a fixed 440).
-    static var selectorWidth: CGFloat { (440 * CGFloat(ThemeTable.current.state.uiScalePercent) / 100).rounded() }
+    static var selectorWidth: CGFloat { (dp(440) * CGFloat(ThemeTable.current.state.uiScalePercent) / 100).rounded() }
 
     // MARK: [Mac model selector]
 

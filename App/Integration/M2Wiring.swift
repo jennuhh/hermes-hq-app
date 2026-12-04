@@ -61,7 +61,7 @@ import UIKit
             }, card: { [weak model] in
                 guard let model else { return UIListContentConfiguration.cell().hqScaled() }
                 let card = SettingsRootModel(services: model)
-                return UIHostingConfiguration { GatewayCardView(model: card) }.margins(.vertical, 0)
+                return UIHostingConfiguration { GatewayCardView(model: card) }.hqMargins(16).margins(.vertical, 0)
             })
             return [gateway, settings]
         })

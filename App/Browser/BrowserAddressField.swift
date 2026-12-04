@@ -5,8 +5,8 @@ import UIKit
 /// to its leading edge and sizes it to its own content, so the lock is placed here instead.
 final class BrowserAddressField: UITextField {
     private let lock = UIImageView(image: UIImage(systemName: "lock.fill"))
-    private let gap: CGFloat = 4
-    private let inset: CGFloat = 12
+    private let gap: CGFloat = dp(4)
+    private let inset: CGFloat = dp(12)
 
     /// A secure site: the lock shows beside its name (not while editing).
     var showsLock = false {

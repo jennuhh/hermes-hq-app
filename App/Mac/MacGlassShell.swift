@@ -10,7 +10,7 @@ import UIKit
 @MainActor
 enum MacGlassShell {
     /// Inset between the floating content canvas card and the window's trailing/bottom edges (app pts; ≈ 7.7 screen pts).
-    static let canvasInset: CGFloat = 10
+    static let canvasInset: CGFloat = MacIdiom.pt(10)
     /// Continuous corner radius of the floating content canvas card (app pts; ≈ 11.5 screen pts, concentric with macOS window corners).
     static let canvasCornerRadius: CGFloat = MacCanvas.cornerRadius
     /// Top safe-area inset inside `macCanvas` so navigation bars (which UIKit otherwise pins at y = 10 pt) breathe
@@ -19,7 +19,7 @@ enum MacGlassShell {
     /// Unified leading inset for list-pane titles inside `macCanvas` (matches `ListGutter.side` so titles and rows share one rail).
     static let canvasTitleLeading: CGFloat = MacCanvas.leading
     /// Height of the unified top chrome / workspace tab bar aligned dead-center with the traffic lights (app pts; ≈ 35.4 screen pts).
-    static let topBarHeight: CGFloat = 46
+    static let topBarHeight: CGFloat = MacIdiom.pt(46)
 
     /// UserDefaults key for opting out of Mac window translucency (defaults to `true` when unset).
     nonisolated static let transparencyKey = "hqn.macWindowTransparency"
@@ -316,7 +316,7 @@ enum MacGlassShell {
     /// [mac-inside-glass] The stand-in desktop of `-HQDebugGlassDesk` (see `MacShellBackdrop.refresh`): drawn soft and
     /// pulled toward light or dark, roughly as the window's material leaves a desktop, with the frame's veil over it.
     static func debugDesk(_ name: String, dark: Bool, veil: UIColor) -> UIImage {
-        let size = CGSize(width: 1600, height: 1000)
+        let size = CGSize(width: dp(1600), height: dp(1000))
         func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> UIColor { UIColor(red: r / 255, green: g / 255, blue: b / 255, alpha: 1) }
         let (base, blobs, count, radius): (UIColor, [UIColor], Int, ClosedRange<CGFloat>) = switch name {
         case "vivid": (rgb(27, 20, 64), [rgb(122, 60, 255), rgb(10, 166, 201), rgb(31, 174, 90), rgb(224, 161, 26)], 9, 420...700)

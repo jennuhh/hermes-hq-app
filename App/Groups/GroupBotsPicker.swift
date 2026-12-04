@@ -273,7 +273,7 @@ struct GroupBotsPickerView: View {
                     .foregroundStyle(Color.hqLabel2)
                     .fixedSize(horizontal: false, vertical: true)
                     .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                    .listRowInsets(EdgeInsets(top: 0, leading: dp(4), bottom: 0, trailing: dp(4)))
                     // [macpass-chat r4] In the Desktop Look the line was boxed like a card, its words 3 pt from the box.
                     .hqDesktopBareRow()
                     .accessibilityIdentifier("group-picker.line")
@@ -282,13 +282,13 @@ struct GroupBotsPickerView: View {
 
             if model.editing == nil {
                 Section {
-                    HStack(spacing: 16) {
-                        GroupAvatar(image: model.image, faces: model.faces, size: 64)
+                    HStack(spacing: dp(16)) {
+                        GroupAvatar(image: model.image, faces: model.faces, size: dp(64))
                         Button(model.image == nil ? "Add Group Photo" : "Change Photo", action: choose)
                             .hqBorderedButtonStyle()
                             .accessibilityIdentifier("group-picker.photo")
                     }
-                    .padding(.vertical, 8)
+                    .padding(.vertical, dp(8))
                     TextField(model.placeholder, text: $model.name)
                         .textInputAutocapitalization(.words)
                         .accessibilityLabel("Group name")
@@ -302,11 +302,11 @@ struct GroupBotsPickerView: View {
             if !model.pickedBots.isEmpty {
                 Section {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: dp(8)) {
                             ForEach(model.pickedBots, id: \.id) { bot in chip(bot) }
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, dp(16))
+                        .padding(.vertical, dp(2))
                     }
                     .scrollIndicators(.never)
                     .listRowInsets(EdgeInsets())
@@ -318,7 +318,7 @@ struct GroupBotsPickerView: View {
             }
 
             Section {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     Image(systemName: "magnifyingglass").foregroundStyle(Color.hqLabel2).accessibilityHidden(true)
                     TextField("Search bots to add…", text: $model.query)
                         .textInputAutocapitalization(.never)
@@ -327,26 +327,26 @@ struct GroupBotsPickerView: View {
                     if !model.query.isEmpty {
                         Button { model.query = "" } label: {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(Color.hqLabel3)
-                                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())   // [ui-sizing] was ~20 pt
+                                .frame(minWidth: dp(44), minHeight: dp(44)).contentShape(Rectangle())   // [ui-sizing] was ~20 pt
                         }
                             .buttonStyle(.plain)
-                            .padding(.vertical, -10)
+                            .padding(.vertical, -dp(10))
                             .hqIconLabel("Clear search")
                     }
                 }
                 if model.loading {
                     ForEach(0..<3, id: \.self) { _ in
-                        HStack(spacing: 12) {
-                            Circle().fill(Color.hqLabel3.opacity(0.3)).frame(width: 40, height: 40)
+                        HStack(spacing: dp(12)) {
+                            Circle().fill(Color.hqLabel3.opacity(0.3)).frame(width: dp(40), height: dp(40))
                             Text("Loading bot name").redacted(reason: .placeholder)
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, dp(4))
                         .accessibilityHidden(true)
                     }
                 } else if shown.isEmpty {
                     Text(model.query.isEmpty ? "No bots yet." : "No bots match “\(model.query.trimmingCharacters(in: .whitespacesAndNewlines))”.")
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, dp(6))
                         .accessibilityIdentifier("group-picker.none")
                 } else {
                     ForEach(shown, id: \.id) { bot in row(bot) }
@@ -369,16 +369,16 @@ struct GroupBotsPickerView: View {
     private func chip(_ bot: Bot) -> some View {
         let locked = model.locked(bot.id)
         return Button { model.tap(bot.id) } label: {
-            HStack(spacing: 6) {
-                HeadImage(raw: bot.head, profile: bot.id, size: 22)
+            HStack(spacing: dp(6)) {
+                HeadImage(raw: bot.head, profile: bot.id, size: dp(22))
                 Text(bot.name).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel).lineLimit(1)
                 if !locked {
                     Image(systemName: "xmark").font(Font.hq(.caption2).weight(.bold)).foregroundStyle(Color.hqLabel2)
                 }
             }
-            .padding(.leading, 6)
-            .padding(.trailing, 10)
-            .padding(.vertical, 6)
+            .padding(.leading, dp(6))
+            .padding(.trailing, dp(10))
+            .padding(.vertical, dp(6))
             .background(Color.hqLabel3.opacity(0.18), in: Capsule())
             .contentShape(Capsule().inset(by: -5))   // [ui-sizing] the chip as drawn, a 44 pt touch (was ~34)
         }
@@ -391,9 +391,9 @@ struct GroupBotsPickerView: View {
         let on = model.picked.contains(bot.id)
         let locked = model.locked(bot.id)
         return Button { model.tap(bot.id) } label: {
-            HStack(spacing: 12) {
-                HeadImage(raw: bot.head, profile: bot.id, size: 40)
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: dp(12)) {
+                HeadImage(raw: bot.head, profile: bot.id, size: dp(40))
+                VStack(alignment: .leading, spacing: dp(2)) {
                     Text(bot.name).foregroundStyle(Color.hqLabel)
                     if let role = bot.role, !role.isEmpty {
                         Text(role).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(2)
@@ -404,7 +404,7 @@ struct GroupBotsPickerView: View {
                     .font(locked ? .body : .title3)
                     .foregroundStyle(on && !locked ? Color.hqTint : Color.hqLabel3)
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, dp(4))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

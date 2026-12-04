@@ -102,7 +102,7 @@ struct BackgroundRows: View {
         let _ = (Backdrop.app.revision, Backdrop.chats.revision)
         ForEach([Backdrop.Place.app, .chats], id: \.self) { place in
             Button { open(place) } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     BackdropThumb(place: place)
                         .frame(width: HQFont.scaled(22), height: HQFont.scaled(36))   // [ui-sizing] × UI Scale, as the row
                     Text(BackdropWords.title(place)).foregroundStyle(Color.hqLabel)
@@ -130,7 +130,7 @@ private struct BackdropThumb: View {
     var body: some View {
         let backdrop = place == .app ? Backdrop.app : Backdrop.chats
         let traits = UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
-        RoundedRectangle(cornerRadius: 5, style: .continuous)
+        RoundedRectangle(cornerRadius: dp(5), style: .continuous)
             .fill(backdrop.drawn?.source == nil ? Color.hqFill3 : Color.hqPage)
             .overlay {
                 if let source = backdrop.drawn?.source {
@@ -141,8 +141,8 @@ private struct BackdropThumb: View {
                     Image(systemName: "photo").font(Font.hqSystem(size: HQFont.legibleLiteral(11))).foregroundStyle(Color.hqLabel3)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.hqStroke, lineWidth: HQShape.line(0.5)))
+            .clipShape(RoundedRectangle(cornerRadius: dp(5), style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: dp(5), style: .continuous).strokeBorder(Color.hqStroke, lineWidth: HQShape.line(0.5)))
             .accessibilityHidden(true)
     }
 }
@@ -203,13 +203,13 @@ struct BackgroundPage: View {
     var body: some View {
         let _ = (backdrop.revision, Backdrop.app.revision)
         let dim = Int((draftDim ?? Double(backdrop.dim)).rounded())
-        let side: CGFloat = DeviceWord.isMac ? 20 : 16
+        let side: CGFloat = DeviceWord.isMac ? dp(20) : 16
         VStack(spacing: 0) {
             // Pinned preview + live Wash / Blur / Cards strip so every adjustment is visible in real time.
-            VStack(spacing: 10) {
+            VStack(spacing: dp(10)) {
                 BackdropPreview(place: place, dim: dim)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
+                    .clipShape(RoundedRectangle(cornerRadius: dp(16), style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: dp(16), style: .continuous).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
                     .accessibilityIdentifier("theme.backgroundPreview")
 
                 if backdrop.drawn != nil {
@@ -224,9 +224,9 @@ struct BackgroundPage: View {
                         Text("Use App Background").foregroundStyle(Color.hqLabel)
                     }
                     .tint(Color.hqTint)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Color(uiColor: HQPalette.card), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .padding(.horizontal, dp(14))
+                    .padding(.vertical, dp(10))
+                    .background(Color(uiColor: HQPalette.card), in: RoundedRectangle(cornerRadius: dp(14), style: .continuous))
                     .accessibilityIdentifier("theme.backgroundSame")
                 }
 
@@ -235,16 +235,16 @@ struct BackgroundPage: View {
                 }
             }
             .padding(.horizontal, side)
-            .padding(.top, 8)
-            .padding(.bottom, 10)
+            .padding(.top, dp(8))
+            .padding(.bottom, dp(10))
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: dp(12)) {
                     if backdrop.followsApp {
                         Text(BackdropWords.sameNote)
                             .font(Font.hq(.footnote))
                             .foregroundStyle(Color.hqLabel2)
-                            .padding(.horizontal, 4)
+                            .padding(.horizontal, dp(4))
                     } else {
                         BackdropGrid(place: place, group: selectedGroup, busy: busy, columns: columns) { source in
                             pick(source)
@@ -253,18 +253,18 @@ struct BackgroundPage: View {
                         } pickColor: { current in
                             BackdropColorPicker.present(for: place, initial: current)
                         }
-                        .padding(12)
-                        .background(Color(uiColor: HQPalette.card), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .padding(dp(12))
+                        .background(Color(uiColor: HQPalette.card), in: RoundedRectangle(cornerRadius: dp(16), style: .continuous))
                     }
                     if Theme.isDesktop {
                         Text(BackdropWords.desktopNote)
                             .font(Font.hq(.footnote))
                             .foregroundStyle(Color.hqLabel2)
-                            .padding(.horizontal, 4)
+                            .padding(.horizontal, dp(4))
                     }
                 }
                 .padding(.horizontal, side)
-                .padding(.bottom, 20)
+                .padding(.bottom, dp(20))
             }
         }
         .background(Color(uiColor: HQPalette.groupedPage).ignoresSafeArea())
@@ -290,9 +290,9 @@ struct BackgroundPage: View {
     }
 
     private func controlsCard(dim: Int) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: dp(10)) {
             // Compact Wash slider + Blur pill in one row.
-            HStack(spacing: 10) {
+            HStack(spacing: dp(10)) {
                 Text("Wash")
                     .font(Font.hq(.subheadline).weight(.medium))
                     .foregroundStyle(Color.hqLabel)
@@ -315,7 +315,7 @@ struct BackgroundPage: View {
                     .font(Font.hq(.footnote))
                     .monospacedDigit()
                     .foregroundStyle(Color.hqLabel2)
-                    .frame(minWidth: 34, alignment: .trailing)
+                    .frame(minWidth: dp(34), alignment: .trailing)
                     .accessibilityHidden(true)
 
                 if !backdrop.drawnIsSolid {
@@ -326,8 +326,8 @@ struct BackgroundPage: View {
                         Text("Blur")
                             .font(Font.hq(.footnote).weight(.semibold))
                             .foregroundStyle(backdrop.blur ? Color.hqOnTint : Color.hqLabel)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, dp(11))
+                            .padding(.vertical, dp(5))
                             .background(backdrop.blur ? Color.hqTint : Color.hqFill3, in: Capsule())
                     }
                     .buttonStyle(.plain)
@@ -340,7 +340,7 @@ struct BackgroundPage: View {
             // Unified 1-row Cards picker (Off | Tinted | Glass | Solid) on App Background.
             if place == .app {
                 let choice = CardChoice.current(for: backdrop)
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(6)) {
                     HStack(alignment: .firstTextBaseline) {
                         Text("Cards")
                             .font(Font.hq(.subheadline).weight(.medium))
@@ -374,14 +374,14 @@ struct BackgroundPage: View {
                 }
             }
         }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 11)
-        .background(Color(uiColor: HQPalette.card), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.horizontal, dp(13))
+        .padding(.vertical, dp(11))
+        .background(Color(uiColor: HQPalette.card), in: RoundedRectangle(cornerRadius: dp(14), style: .continuous))
     }
 
     private var categoryChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+            HStack(spacing: dp(6)) {
                 ForEach(BackdropPreset.Group.allCases, id: \.self) { group in
                     let on = group == selectedGroup
                     Button {
@@ -392,8 +392,8 @@ struct BackgroundPage: View {
                         Text(group.shortTitle)
                             .font(Font.hq(.footnote).weight(.semibold))
                             .foregroundStyle(on ? Color.hqOnTint : Color.hqLabel2)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, dp(12))
+                            .padding(.vertical, dp(6))
                             .background(on ? Color.hqTint : Color(uiColor: HQPalette.card), in: Capsule())
                     }
                     .buttonStyle(.plain)
@@ -539,7 +539,7 @@ private struct BackdropGrid: View {
                             )
                             Circle()
                                 .fill(Color.black.opacity(0.38))
-                                .frame(width: 28, height: 28)
+                                .frame(width: dp(28), height: dp(28))
                                 .overlay {
                                     Image(systemName: "plus")
                                         .font(Font.hq(.callout).weight(.semibold))
@@ -603,22 +603,22 @@ private struct BackdropTile<Face: View>: View {
     private static var radius: CGFloat { HQShape.radius(10, .card) }
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: dp(6)) {
             Color.clear
                 .aspectRatio(9 / 16, contentMode: .fit)
                 .overlay { face }
                 .clipShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Self.radius, style: .continuous).strokeBorder(Color.hqStroke, lineWidth: HQShape.line(0.5)))
-                .padding(3)
+                .padding(dp(3))
                 .overlay(RoundedRectangle(cornerRadius: Self.radius + 3, style: .continuous)
-                    .strokeBorder(selected ? Color.hqTintText : Color.clear, lineWidth: 2))
+                    .strokeBorder(selected ? Color.hqTintText : Color.clear, lineWidth: dp(2)))
                 .overlay(alignment: .bottomTrailing) {
                     if selected {
                         Image(systemName: "checkmark.circle.fill")
                             .font(Font.hq(.body))
                             .symbolRenderingMode(.palette)
                             .foregroundStyle(Color.hqOnTint, Color.hqTintText)
-                            .padding(7)
+                            .padding(dp(7))
                     }
                 }
             Text(name)
@@ -665,7 +665,7 @@ private struct BackdropTilePicture: View {
     /// Cap concurrent procedural wallpaper renders so opening Wallpaper settings doesn't peg all CPU cores at once.
     private static let maxConcurrent = 2
     /// 9:16, about a tile's size in pixels on a 3× screen.
-    private static let size = (width: 240, height: 426)
+    private static let size = (width: 240, height: 426)   // pixels, not points
 
     init() {
         memoryObserver = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
@@ -738,29 +738,29 @@ private struct BackdropPreview: View {
                         .padding(.vertical, BackdropCards.pad)
                         .background(SoftCardBackground())
                         .padding(.horizontal, BackdropCards.side)
-                        .padding(.vertical, 12)
+                        .padding(.vertical, dp(12))
                 } else {
                     AppRowsPreview()
                 }
             } else {
-                VStack(spacing: 10) {
+                VStack(spacing: dp(10)) {
                     // On its frosted pill, as a chat on a background draws a day (`ChatBaseCell.placeBacking`).
                     Text("Today")
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
+                        .padding(.horizontal, dp(8))
+                        .padding(.vertical, dp(3))
                         .background(.thinMaterial, in: .capsule)
                     BubbleCornersPreview(radius: CGFloat(Theme.shared.state.bubbleCorners),
                                          style: BubbleStyles.shown(Theme.shared.state.bubbleStyle),
                                          ground: image == nil || size == .zero ? nil : ChatGround(size: size),
                                          plainReply: Theme.shared.state.plainReplies)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.horizontal, dp(16))
+                .padding(.vertical, dp(12))
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 196)
+        .frame(maxWidth: .infinity, minHeight: dp(196))
         .background {
             ZStack {
                 Color.hqPage
@@ -794,9 +794,9 @@ private struct AppRowsPreview: View {
     var body: some View {
         VStack(spacing: 0) {
             ForEach(Self.rows, id: \.profile) { row in
-                HStack(spacing: 12) {
-                    HeadImage(head: Head.defaultHead(profile: row.profile), size: 36)
-                    VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: dp(12)) {
+                    HeadImage(head: Head.defaultHead(profile: row.profile), size: dp(36))
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         HStack(alignment: .firstTextBaseline) {
                             Text(row.name).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                             Spacer(minLength: 8)
@@ -805,8 +805,8 @@ private struct AppRowsPreview: View {
                         Text(row.line).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(1)
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
+                .padding(.horizontal, dp(14))
+                .padding(.vertical, dp(8))
             }
         }
     }

@@ -39,7 +39,7 @@ struct PhoneCallView: View {
                     screen(id)
                 case .transcript(let id):
                     if let call = controller.call(id) {
-                        VStack(spacing: 8) {
+                        VStack(spacing: dp(8)) {
                             let who = [call.name, phoneShown(call.to)].compactMap { $0 }.joined(separator: " · ")
                             PhoneScreenHeader(title: "Transcript", subtitle: who,
                                               back: { if !path.isEmpty { path.removeLast() } })
@@ -139,13 +139,13 @@ private struct PhoneNewCallView: View {
     }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: dp(10)) {
             // [phone-review] Owner 2026-11-22: "That little pop up to confirm is awful ux." Review is a step of this
             // screen: the call laid out as it will be placed, a green Place call, and Edit to go back.
             PhoneScreenHeader(title: confirming ? "Review call" : "New call",
                               back: confirming ? { confirming = false } : back, close: confirming ? nil : close)
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: dp(12)) {
                     if controller.ready, confirming {
                         review
                     } else if controller.ready {
@@ -172,30 +172,30 @@ private struct PhoneNewCallView: View {
                             .buttonStyle(PhoneActionStyle(fill: Color.hqTint, ink: Color(uiColor: PhoneCardColors.onAccent)))
                             .disabled(!phoneIsE164(destination) || purpose.isEmpty || busy || controller.hasActiveCall)
                     } else {
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: dp(8)) {
                             Text("Connect samplehost in Settings › Voice & Calls › Phone Calls (Beta) to place calls.")
                                 .font(Font.hq(.headline))
                             Text("Paste your samplehost API key there, then use Create Voice Connection and Create Assistant so Hermes HQ sets up a Voice API (Call Control) application and voice assistant for your samplehost number.")
                                 .font(Font.hq(.footnote))
                                 .foregroundStyle(Color.hqLabel2)
                         }
-                        .padding(14)
+                        .padding(dp(14))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .phoneCard(radius: 18)
                     }
                     if !recent.isEmpty, !confirming {
-                        Text("Recent").font(Font.hq(.headline)).padding(.top, 10).accessibilityAddTraits(.isHeader)
+                        Text("Recent").font(Font.hq(.headline)).padding(.top, dp(10)).accessibilityAddTraits(.isHeader)
                         ForEach(recent) { call in
                             Button { open(call.id) } label: {
-                                PhoneRecentRow(call: call).padding(12).phoneCard(radius: 18)
+                                PhoneRecentRow(call: call).padding(dp(12)).phoneCard(radius: 18)
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("phone.recent.row")
                         }
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 16)
+                .padding(.horizontal, dp(16))
+                .padding(.bottom, dp(16))
             }
             .scrollDismissesKeyboard(.interactively)
         }
@@ -217,29 +217,29 @@ private struct PhoneNewCallView: View {
     /// The review step: who, why, what the assistant will say on pickup, and the one button that dials.
     private var review: some View {
         let who = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return VStack(alignment: .leading, spacing: 12) {
-            VStack(spacing: 6) {
-                PhoneMarkView(mark: .proposal, size: 54)
+        return VStack(alignment: .leading, spacing: dp(12)) {
+            VStack(spacing: dp(6)) {
+                PhoneMarkView(mark: .proposal, size: dp(54))
                 Text(who.isEmpty ? phoneShown(destination) : who).font(Font.hq(.title2).weight(.bold))
                     .multilineTextAlignment(.center)
                 if !who.isEmpty { Text(phoneShown(destination)).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2) }
             }
-            .frame(maxWidth: .infinity).padding(18).phoneCard(radius: 22)
+            .frame(maxWidth: .infinity).padding(dp(18)).phoneCard(radius: 22)
             .accessibilityElement(children: .combine).accessibilityIdentifier("phone.review.who")
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: dp(6)) {
                 Text("GOAL").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
                 Text(purpose).fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(14).phoneCard(radius: 18)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(dp(14)).phoneCard(radius: 18)
             .accessibilityElement(children: .combine).accessibilityIdentifier("phone.review.goal")
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: dp(6)) {
                 Text("OPENING LINE").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
                 Text("“\(openingLinePreview)”").fixedSize(horizontal: false, vertical: true)
                 Text("Spoken right when they answer").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
             }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(14).phoneCard(radius: 18)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(dp(14)).phoneCard(radius: 18)
             .accessibilityElement(children: .combine).accessibilityIdentifier("phone.review.greeting")
-            VStack(spacing: 8) {
+            VStack(spacing: dp(8)) {
                 reviewRow("Calling as", callerBotName)
                 if callingOwner {
                     reviewRow("Calling", "You directly")
@@ -254,7 +254,7 @@ private struct PhoneNewCallView: View {
                 reviewRow("Recording", controller.setup?.records == true ? "On" : "Off")
                 reviewRow("Billed to", "Your samplehost account")
             }
-            .padding(14).phoneCard(radius: 18)
+            .padding(dp(14)).phoneCard(radius: 18)
             Text("An AI assistant talks for you. \(PhoneLimits.stayCopy) Only call people who expect it.")
                 .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
             if let error { Text(error).foregroundStyle(Color.hqRed).accessibilityIdentifier("phone.error") }
@@ -262,7 +262,7 @@ private struct PhoneNewCallView: View {
                 Label(busy ? "Placing call…" : "Place call", systemImage: "phone.fill")
             }
             .buttonStyle(PhoneActionStyle(fill: Color.hqGreen, ink: Color(uiColor: PhoneCardColors.ink(on: PhoneMark.phone.uiColor, minimum: 3)),
-                                          radius: 16, minHeight: 54))
+                                          radius: 16, minHeight: dp(54)))
             .disabled(busy || controller.hasActiveCall)
             .accessibilityIdentifier("phone.place")
             Button("Edit") { confirming = false }
@@ -297,7 +297,7 @@ private struct PhoneNewCallView: View {
                 includeChatContext = next
             }
         )
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: dp(8)) {
             if suggested {
                 Label("Suggested by your agent", systemImage: "sparkles")
                     .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
@@ -312,21 +312,21 @@ private struct PhoneNewCallView: View {
             TextField("To", text: $to)
                 .keyboardType(.phonePad).textContentType(.telephoneNumber).focused($editing, equals: .number)
                 .accessibilityIdentifier("phone.to")
-                .padding(.horizontal, 12).frame(minHeight: 44).background(Color.hqGroupedPage, in: .rect(cornerRadius: 12))
+                .padding(.horizontal, dp(12)).frame(minHeight: dp(44)).background(Color.hqGroupedPage, in: .rect(cornerRadius: dp(12)))
             TextField("Who is this? (optional)", text: $name)
                 .focused($editing, equals: .name).accessibilityIdentifier("phone.name")
-                .padding(.horizontal, 12).frame(minHeight: 44).background(Color.hqGroupedPage, in: .rect(cornerRadius: 12))
+                .padding(.horizontal, dp(12)).frame(minHeight: dp(44)).background(Color.hqGroupedPage, in: .rect(cornerRadius: dp(12)))
             TextField("Purpose, context, and what to say or ask", text: $goal, axis: .vertical)
                 .focused($editing, equals: .goal).accessibilityIdentifier("phone.purpose")
-                .padding(12).frame(minHeight: 48).background(Color.hqGroupedPage, in: .rect(cornerRadius: 12))
+                .padding(dp(12)).frame(minHeight: dp(48)).background(Color.hqGroupedPage, in: .rect(cornerRadius: dp(12)))
             if chatContext != nil {
                 Toggle("Share recent chat context", isOn: contextBinding)
                     .font(Font.hq(.subheadline))
-                    .padding(.horizontal, 12).frame(minHeight: 44)
+                    .padding(.horizontal, dp(12)).frame(minHeight: dp(44))
                     .accessibilityIdentifier("phone.include-context")
             }
             let voicemailLayout = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 8))
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: dp(8)))
             voicemailLayout {
                 Text("If voicemail answers").foregroundStyle(Color.hqLabel2)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -336,12 +336,12 @@ private struct PhoneNewCallView: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
-                .frame(minHeight: 44)
+                .frame(minHeight: dp(44))
                 .accessibilityIdentifier("phone.voicemail")
             }
-            .padding(.leading, 12)
+            .padding(.leading, dp(12))
         }
-        .padding(14)
+        .padding(dp(14))
         .phoneCard(radius: 18)
     }
 
@@ -374,9 +374,9 @@ private struct PhoneNewCallView: View {
 struct PhoneRecentRow: View {
     let call: PhoneCallRecord
     var body: some View {
-        HStack(spacing: 12) {
-            PhoneMarkView(mark: call.active ? .phone : .outcome(call.outcome), size: 36)
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: dp(12)) {
+            PhoneMarkView(mark: call.active ? .phone : .outcome(call.outcome), size: dp(36))
+            VStack(alignment: .leading, spacing: dp(3)) {
                 Text(call.name ?? phoneShown(call.to)).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                 let details = [call.name.map { _ in phoneShown(call.to) }, call.statusText,
                                call.placedAt.formatted(date: .abbreviated, time: .shortened)]
@@ -387,7 +387,7 @@ struct PhoneRecentRow: View {
             Image(systemName: "chevron.right").font(Font.hq(.footnote).weight(.semibold))
                 .foregroundStyle(Color.hqLabel2).accessibilityHidden(true)
         }
-        .frame(minHeight: 44)
+        .frame(minHeight: dp(44))
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }
@@ -404,28 +404,28 @@ struct PhoneScreenHeader<Trailing: View>: View {
     var body: some View {
         Group {
             if typeSize.isAccessibilitySize {
-                VStack(spacing: 4) {
+                VStack(spacing: dp(4)) {
                     HStack {
                         leading
                         Spacer()
-                        trailing().frame(minWidth: 44, minHeight: 44)
+                        trailing().frame(minWidth: dp(44), minHeight: dp(44))
                     }
                     identity
                 }
             } else {
-                HStack(spacing: 10) {
+                HStack(spacing: dp(10)) {
                     leading
                     identity
-                    trailing().frame(minWidth: 44, minHeight: 44)
+                    trailing().frame(minWidth: dp(44), minHeight: dp(44))
                 }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 4)
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(4))
     }
 
     private var identity: some View {
-        VStack(spacing: 3) {
+        VStack(spacing: dp(3)) {
             Text(title).font(Font.hq(.headline)).accessibilityAddTraits(.isHeader)
             if let subtitle { Text(subtitle).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2) }
         }
@@ -436,17 +436,17 @@ struct PhoneScreenHeader<Trailing: View>: View {
 
     @ViewBuilder private var leading: some View {
         if let back {
-            SheetCloseDiscView(glyph: .back, action: back).frame(width: 44, height: 44)
+            SheetCloseDiscView(glyph: .back, action: back).frame(width: dp(44), height: dp(44))
         } else if let close {
             #if targetEnvironment(macCatalyst)
             Button("Close", action: close)
                 .font(Font(MacCloseItem.font(semibold: false))).buttonStyle(.plain)
-                .frame(minWidth: 44, minHeight: 44).accessibilityIdentifier("phone.close")
+                .frame(minWidth: dp(44), minHeight: dp(44)).accessibilityIdentifier("phone.close")
             #else
-            SheetCloseDiscView(identifier: "phone.close", action: close).frame(width: 44, height: 44)
+            SheetCloseDiscView(identifier: "phone.close", action: close).frame(width: dp(44), height: dp(44))
             #endif
         } else {
-            Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
+            Color.clear.frame(width: dp(44), height: dp(44)).accessibilityHidden(true)
         }
     }
 }
@@ -486,8 +486,8 @@ extension PhoneMark {
 struct PhoneActionStyle: ButtonStyle {
     var fill: Color = .phoneCardFill
     var ink: Color = .hqTintText
-    var radius: CGFloat = 14
-    var minHeight: CGFloat = 44
+    var radius: CGFloat = dp(14)
+    var minHeight: CGFloat = dp(44)
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -495,7 +495,7 @@ struct PhoneActionStyle: ButtonStyle {
             .font(Font.hq(.subheadline).weight(.semibold))
             .multilineTextAlignment(.center)
             .foregroundStyle(ink)
-            .padding(.horizontal, 8).padding(.vertical, 8)
+            .padding(.horizontal, dp(8)).padding(.vertical, dp(8))
             .frame(maxWidth: .infinity, minHeight: minHeight)
             .background(fill, in: .rect(cornerRadius: HQShape.radius(radius, .card)))
             .opacity(configuration.isPressed || !enabled ? 0.6 : 1)
@@ -521,18 +521,18 @@ struct PhoneStoredResultView: View {
 
     var body: some View {
         let who = [result.name, phoneShown(result.number)].compactMap { $0 }.joined(separator: " · ")
-        VStack(spacing: 10) {
+        VStack(spacing: dp(10)) {
             PhoneScreenHeader(title: "Call summary", subtitle: who, close: { dismiss() })
             ScrollView {
-                VStack(spacing: 10) {
-                    VStack(spacing: 8) {
-                        PhoneMarkView(mark: result.mark, size: 54)
+                VStack(spacing: dp(10)) {
+                    VStack(spacing: dp(8)) {
+                        PhoneMarkView(mark: result.mark, size: dp(54))
                         Text(result.title).font(Font.hq(.title2).weight(.bold))
                         Text(who).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                     }
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(18).frame(maxWidth: .infinity)
+                    .padding(dp(18)).frame(maxWidth: .infinity)
                     .phoneCard(radius: 22)
 
                     if !result.goal.isEmpty {
@@ -547,7 +547,7 @@ struct PhoneStoredResultView: View {
                     }
                     if !result.questions.isEmpty {
                         sectionCard("YOU WERE ASKED") {
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: dp(6)) {
                                 ForEach(Array(result.questions.enumerated()), id: \.offset) { _, line in
                                     Text(line).textSelection(.enabled)
                                 }
@@ -558,7 +558,7 @@ struct PhoneStoredResultView: View {
                         if result.transcriptLines.isEmpty {
                             Text("Nothing was said.").foregroundStyle(Color.hqLabel2)
                         } else {
-                            VStack(alignment: .leading, spacing: 8) {
+                            VStack(alignment: .leading, spacing: dp(8)) {
                                 ForEach(Array(result.transcriptLines.enumerated()), id: \.offset) { _, line in
                                     Text(line).textSelection(.enabled)
                                 }
@@ -566,21 +566,21 @@ struct PhoneStoredResultView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .padding(.bottom, 16)
+                .padding(.horizontal, dp(16))
+                .padding(.top, dp(4))
+                .padding(.bottom, dp(16))
             }
         }
         .phonePage()
     }
 
     private func sectionCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: dp(6)) {
             Text(title).font(Font.hq(.caption).weight(.bold)).foregroundStyle(Color.hqLabel2)
                 .accessibilityAddTraits(.isHeader)
             content().font(Font.hq(.subheadline)).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(14).frame(maxWidth: .infinity, alignment: .leading).phoneCard(radius: 18)
+        .padding(dp(14)).frame(maxWidth: .infinity, alignment: .leading).phoneCard(radius: 18)
     }
 }
 

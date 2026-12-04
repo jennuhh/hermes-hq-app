@@ -32,7 +32,7 @@ final class TalkRouteButton: UIView {
         self.compact = compact
         super.init(frame: .zero)
         if compact {
-            glyph.image = UIImage(systemName: "airplayaudio", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium))
+            glyph.image = UIImage(systemName: "airplayaudio", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(16), weight: .medium))
         } else {
             // Beside the name: sized by its text style, so it grows with the name (a fixed 11 pt was 8.5 on the Mac).
             glyph.image = UIImage(systemName: "airplayaudio")
@@ -51,7 +51,7 @@ final class TalkRouteButton: UIView {
         label.setContentHuggingPriority(.required, for: .horizontal)
         let row = UIStackView(arrangedSubviews: compact ? [glyph] : [glyph, label])
         row.axis = .horizontal
-        row.spacing = 4
+        row.spacing = dp(4)
         row.alignment = .center
         row.isUserInteractionEnabled = false
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -73,7 +73,7 @@ final class TalkRouteButton: UIView {
                 let rect = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
                 return PointerEffects.Outline(rect: rect, radius: HQShape.radius(side / 2, .control))
             }
-            let rect = box.insetBy(dx: -6, dy: -4)
+            let rect = box.insetBy(dx: -dp(6), dy: -dp(4))
             return PointerEffects.Outline(rect: rect, radius: HQShape.radius(8, .control))
         }
         #endif
@@ -86,8 +86,8 @@ final class TalkRouteButton: UIView {
             picker.centerYAnchor.constraint(equalTo: centerYAnchor),
             picker.widthAnchor.constraint(greaterThanOrEqualTo: widthAnchor),
             row.widthAnchor.constraint(greaterThanOrEqualToConstant: compact ? 28 : 0),
-            picker.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            picker.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            picker.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
+            picker.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
         ])
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -121,7 +121,7 @@ final class TalkRouteButton: UIView {
 
     /// The touch area is at least 44 × 44 pt around the label.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        bounds.insetBy(dx: min(0, (bounds.width - 44) / 2), dy: min(0, (bounds.height - 44) / 2)).contains(point)
+        bounds.insetBy(dx: min(0, (bounds.width - dp(44)) / 2), dy: min(0, (bounds.height - dp(44)) / 2)).contains(point)
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -169,7 +169,7 @@ final class TalkRouteButton: UIView {
         portName = name
         if compact {
             glyph.image = UIImage(systemName: TalkDockState.routeSymbol(portType: type, name: name),
-                                  withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium))
+                                  withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(16), weight: .medium))
         }
         show(TalkDockState.routeName(kind, portName: name, device: Self.device))
         onChange?()

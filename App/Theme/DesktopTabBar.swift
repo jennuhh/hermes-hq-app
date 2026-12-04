@@ -10,7 +10,7 @@
 import UIKit
 
 final class DesktopTabBar: UIView {
-    static let barHeight: CGFloat = 50
+    static let barHeight: CGFloat = MacIdiom.pt(50)
 
     /// How the docked bar draws: the Desktop Look's plain docked bar, or the Mac's floating glass capsule.
     enum Style: Equatable {
@@ -34,20 +34,20 @@ final class DesktopTabBar: UIView {
 
     /// [mac] The glass capsule's measures (the system bar on macOS 27, in the iPad points the Mac draws at 77 %).
     enum Glass {
-        static let capsuleHeight: CGFloat = 62
+        static let capsuleHeight: CGFloat = MacIdiom.pt(62)
         /// From the column's sides and bottom. [paper-solid] On the iPhone the system bar's own: 21 pt in from the
         /// sides, 21 pt over the screen's foot (8 on a phone with a Home button, no inset under the bar).
         static var margin: CGFloat { DesktopTabBar.paperPhone ? 21 : 10 }
-        static let barHeight: CGFloat = capsuleHeight + 10
+        static let barHeight: CGFloat = capsuleHeight + dp(10)
         /// [paper-solid] The bar's height over the window's bottom inset on the iPhone (the capsule starts where the
         /// system's did: 83 pt from the foot with a 34 pt inset, as the system bar).
         static var phoneBarHeight: CGFloat {
             let inset = DesktopTabBar.lastInset
             return capsuleHeight + (inset > 0 ? 21 : 8) - inset
         }
-        static let inset: CGFloat = 4              // buttons inside the capsule
-        static let buttonHeight: CGFloat = 54
-        static let maxButtonWidth: CGFloat = 96
+        static let inset: CGFloat = MacIdiom.half(4)              // buttons inside the capsule
+        static let buttonHeight: CGFloat = MacIdiom.pt(54)
+        static let maxButtonWidth: CGFloat = MacIdiom.pt(96)
 
         /// The selection pill's width and each button's centre across the capsule's `width` for `count` tabs: the
         /// system spreads 96-wide buttons from edge to edge (they overlap); a narrower column narrows them.
@@ -570,16 +570,16 @@ private final class TabButton: UIControl {
             centreX = centre
             badgeLabel.translatesAutoresizingMaskIntoConstraints = true
             NSLayoutConstraint.activate([
-                centre, icon.centerYAnchor.constraint(equalTo: topAnchor, constant: 20),
+                centre, icon.centerYAnchor.constraint(equalTo: topAnchor, constant: dp(20)),
                 label.centerXAnchor.constraint(equalTo: icon.centerXAnchor),
-                label.topAnchor.constraint(equalTo: topAnchor, constant: phone ? 35 : 31),
+                label.topAnchor.constraint(equalTo: topAnchor, constant: phone ? dp(35) : dp(31)),
                 label.heightAnchor.constraint(equalToConstant: phone ? 12 : 16),
-                label.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -4),
+                label.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -dp(4)),
             ])
             badgeLabel.layer.cornerRadius = TabBadgeLayout.badgeHeight / 2
             badgeLabel.layer.cornerCurve = .continuous
             if let image = item.image, image.isSymbolImage {
-                icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: phone ? 19 : 18, weight: .medium, scale: .large)
+                icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: MacIdiom.half(phone ? 19 : 18), weight: .medium, scale: .large)
             }
             label.text = item.title
         } else {
@@ -590,18 +590,18 @@ private final class TabButton: UIControl {
             badgeLeading.priority = .defaultHigh
             self.badgeLeading = badgeLeading
             NSLayoutConstraint.activate([
-                icon.centerXAnchor.constraint(equalTo: centerXAnchor), icon.topAnchor.constraint(equalTo: topAnchor, constant: 7),
-                icon.heightAnchor.constraint(equalToConstant: 22), icon.widthAnchor.constraint(equalToConstant: 30),
-                label.heightAnchor.constraint(lessThanOrEqualToConstant: 16),
-                label.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: 3),
-                label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2), label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+                icon.centerXAnchor.constraint(equalTo: centerXAnchor), icon.topAnchor.constraint(equalTo: topAnchor, constant: dp(7)),
+                icon.heightAnchor.constraint(equalToConstant: dp(22)), icon.widthAnchor.constraint(equalToConstant: dp(30)),
+                label.heightAnchor.constraint(lessThanOrEqualToConstant: dp(16)),
+                label.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: dp(3)),
+                label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(2)), label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(2)),
                 badgeLeading,
-                badgeLabel.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 4),
-                badgeLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -4),
-                badgeLabel.centerYAnchor.constraint(equalTo: icon.topAnchor, constant: 3),
-                badgeLabel.heightAnchor.constraint(equalToConstant: 16), badgeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 16),
+                badgeLabel.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: dp(4)),
+                badgeLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -dp(4)),
+                badgeLabel.centerYAnchor.constraint(equalTo: icon.topAnchor, constant: dp(3)),
+                badgeLabel.heightAnchor.constraint(equalToConstant: dp(16)), badgeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(16)),
             ])
-            badgeLabel.layer.cornerRadius = 8
+            badgeLabel.layer.cornerRadius = dp(8)
         }
         badge = item.badgeValue
         showBadge()
@@ -618,7 +618,7 @@ private final class TabButton: UIControl {
         guard !badgeLabel.isHidden else { return }
         let height = TabBadgeLayout.badgeHeight
         let width = max(height, ceil(badgeLabel.intrinsicContentSize.width))
-        let iconRect = icon.frame.isEmpty ? CGRect(x: bounds.midX + centreOffset - 12, y: 8, width: 24, height: 24) : icon.frame
+        let iconRect = icon.frame.isEmpty ? CGRect(x: bounds.midX + centreOffset - 12, y: dp(8), width: dp(24), height: dp(24)) : icon.frame
         let slot: TabBadgeLayout.Slot
         if let g = glassPillGeometry {
             slot = TabBadgeLayout.Slot(icon: iconRect, pill: g.pill, prevPill: g.prevPill, nextPill: g.nextPill, capsule: g.capsule)
@@ -632,8 +632,8 @@ private final class TabButton: UIControl {
         badgeLabel.isHidden = (badge ?? "").isEmpty
         badgeLabel.text = badge
         badgeLabel.font = style == .glass
-            ? UIFont.systemFont(ofSize: 12, weight: .semibold)       // a11y-font-ok: compact capsule tab bar badge
-            : UIFont.systemFont(ofSize: 11, weight: .semibold)   // a11y-font-ok: Desktop Look badge is a fixed size like the desktop app
+            ? UIFont.systemFont(ofSize: dp(12), weight: .semibold)       // a11y-font-ok: compact capsule tab bar badge
+            : UIFont.systemFont(ofSize: dp(11), weight: .semibold)   // a11y-font-ok: Desktop Look badge is a fixed size like the desktop app
         accessibilityValue = (badge ?? "").isEmpty ? item.accessibilityValue : "\(badge ?? "") new"
         if style == .glass { setNeedsLayout() }
     }
@@ -657,14 +657,14 @@ private final class TabButton: UIControl {
                 : (standard ? .label : HQPalette.tabIdle)
             icon.tintColor = colour
             label.font = DesktopTabBar.paperPhone
-                ? UIFont.systemFont(ofSize: 10, weight: selected ? .semibold : .medium)   // a11y-font-ok: the iPhone system tab bar's label (Paper's stand-in)
+                ? UIFont.systemFont(ofSize: dp(10), weight: selected ? .semibold : .medium)   // a11y-font-ok: the iPhone system tab bar's label (Paper's stand-in)
                 : HQFont.macTabLabel
             label.textColor = colour
             accessibilityTraits = selected ? [.button, .selected] : .button
             return
         }
         let colour = selected ? ChatPalette.tabSelected : ChatPalette.tabIdle
-        let scale = min(HQFont.scale, 1.25)
+        let scale = min(HQFont.scale, 1.25 * MacIdiom.design)
         icon.tintColor = colour
         icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(
             pointSize: TabIcons.pointSize * scale, weight: selected ? .semibold : .regular
@@ -675,7 +675,7 @@ private final class TabButton: UIControl {
             icon.icon = image
             drawnScale = scale
         }
-        let size = min(10 * HQFont.scale, 12.5)
+        let size = min(10 * HQFont.scale, dp(12.5))
         label.attributedText = NSAttributedString(string: item.title ?? "", attributes: [
             .font: HQFont.face(ofSize: size, weight: selected ? .semibold : .medium), .foregroundColor: colour,
         ])
@@ -695,6 +695,6 @@ private final class TabButton: UIControl {
 private final class TabBadgeLabel: UILabel {
     override var intrinsicContentSize: CGSize {
         let size = super.intrinsicContentSize
-        return CGSize(width: size.width + 8, height: size.height)
+        return CGSize(width: size.width + dp(8), height: size.height)
     }
 }

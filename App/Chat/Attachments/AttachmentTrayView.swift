@@ -16,15 +16,15 @@ import UIKit
 }
 
 final class AttachmentTrayView: UIView {
-    static let tileHeight: CGFloat = 64
+    static let tileHeight: CGFloat = MacIdiom.pt(64)
     /// Room above the tiles for the remove buttons: the ✕ sits 6 pt outside the tile's corner and its 44 pt target
     /// reaches 17 pt above the tile, all of it inside the tray (which clips, so it stays opaque over the transcript).
-    static let topRoom: CGFloat = 17
+    static let topRoom: CGFloat = MacIdiom.pt(17)
     /// Space between the band and the composer row.
-    static let gapBelow: CGFloat = 8
+    static let gapBelow: CGFloat = MacIdiom.pt(8)
     /// [glass-phone] The glass card's padding around the tiles (iOS look); its corners are the file tile's 14 pt plus
     /// this, concentric with the tiles.
-    static let glassPad: CGFloat = 10
+    static let glassPad: CGFloat = MacIdiom.pt(10)
     static var glassRadius: CGFloat { 14 + glassPad }
     /// The tray's height: the glass card's padding sits under the tiles in the iOS look; the look's strip has none.
     @MainActor static var height: CGFloat { topRoom + tileHeight + (ComposerView.oneBox ? 0 : glassPad) + gapBelow }
@@ -129,7 +129,7 @@ final class AttachmentTrayView: UIView {
             layoutTiles(placing: [])
         }
         if animated, let last = inserted.last {
-            scroll.scrollRectToVisible(last.frame.insetBy(dx: -16, dy: 0), animated: !HQMotion.reduced)
+            scroll.scrollRectToVisible(last.frame.insetBy(dx: -dp(16), dy: 0), animated: !HQMotion.reduced)
         }
     }
 
@@ -223,13 +223,13 @@ final class TrayTileView: UIView {
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let failedBadge = UIImageView()
     private let waitingBadge = UIImageView()
-    private let removeButton = UIButton(type: .custom)
+    private let removeButton = UIButton(type: .custom).hqPad()
     #if !targetEnvironment(macCatalyst)
     private let removeTip = UIToolTipInteraction()
     #endif
     /// The ✕ sits on the page colour: an opaque disc behind the symbol, never the photo showing through it.
     private let removeDisc = UIView()
-    private let tapControl = UIButton(type: .custom)
+    private let tapControl = UIButton(type: .custom).hqPad()
     private var progressToken: TransferProgressCenter.Token?
     private var thumbTask: Task<Void, Never>?
 
@@ -269,7 +269,7 @@ final class TrayTileView: UIView {
         spinner.hidesWhenStopped = true
         card.addSubview(spinner)
         failedBadge.image = UIImage(systemName: "exclamationmark.circle.fill",
-                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 24, weight: .semibold))
+                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(24), weight: .semibold))
         failedBadge.tintColor = ChatPalette.alertRed
         failedBadge.contentMode = .center
         failedBadge.backgroundColor = .clear
@@ -277,7 +277,7 @@ final class TrayTileView: UIView {
         waitingBadge.image = UIImage(systemName: "clock.fill")
         waitingBadge.tintColor = ChatPalette.label2
         waitingBadge.backgroundColor = ChatPalette.page
-        waitingBadge.layer.cornerRadius = 8
+        waitingBadge.layer.cornerRadius = dp(8)
         waitingBadge.clipsToBounds = true
         waitingBadge.contentMode = .scaleAspectFit
         card.addSubview(waitingBadge)
@@ -289,7 +289,7 @@ final class TrayTileView: UIView {
             return PointerEffects.Outline(rect: box, radius: self.card.layer.cornerRadius, strong: false, overlay: true)
         }
         addSubview(tapControl)
-        let x = UIImage(systemName: "xmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
+        let x = UIImage(systemName: "xmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(22), weight: .regular)
             .applying(UIImage.SymbolConfiguration(hierarchicalColor: ChatPalette.label2)))
         removeButton.setImage(x, for: .normal)
         removeButton.addTarget(self, action: #selector(removeTapped), for: .touchUpInside)
@@ -326,7 +326,7 @@ final class TrayTileView: UIView {
         var sizingDetail = detailText
         if a.kind == .file, case .uploading = a.upload { sizingDetail = "Uploading 100%" }
         let detailW = ceil((sizingDetail as NSString).size(withAttributes: [.font: detail.font!]).width)
-        return min(240, max(160, 12 + 40 + 10 + max(nameW + Self.nameTrailing - 12, detailW) + 12))
+        return min(240, max(160, 12 + 40 + 10 + max(nameW + Self.nameTrailing - dp(12), detailW) + 12))
     }
 
     /// [Mac full pass 2026-11-14] Room after the name: on the Mac's one box the ✕ sits inside the tile's top corner
@@ -353,7 +353,7 @@ final class TrayTileView: UIView {
         detail.isHidden = isPhoto
         if !isPhoto {
             icon.image = UIImage(systemName: a.kind == .link ? "link" : MediaKinds.glyph(MediaKinds.kind(ofName: a.name)),
-                                 withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .medium))
+                                 withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(18), weight: .medium))
             name.text = a.kind == .link ? LinkText.display(a.name) : a.name
             detail.text = detailText
         }
@@ -465,29 +465,29 @@ final class TrayTileView: UIView {
         card.frame = bounds
         thumb.frame = card.bounds
         scrim.frame = card.bounds
-        iconBox.frame = CGRect(x: 12, y: (bounds.height - 40) / 2, width: 40, height: 40)
+        iconBox.frame = CGRect(x: dp(12), y: (bounds.height - dp(40)) / 2, width: dp(40), height: dp(40))
         icon.frame = iconBox.bounds
         let textX: CGFloat = 12 + 40 + 10
         let nameH = ceil(name.font.lineHeight), detailH = ceil(detail.font.lineHeight)
-        let top = (bounds.height - nameH - 2 - detailH) / 2
+        let top = (bounds.height - nameH - dp(2) - detailH) / 2
         name.frame = CGRect(x: textX, y: top, width: max(0, bounds.width - textX - Self.nameTrailing), height: nameH)
-        detail.frame = CGRect(x: textX, y: top + nameH + 2, width: max(0, bounds.width - textX - 12), height: detailH)
+        detail.frame = CGRect(x: textX, y: top + nameH + dp(2), width: max(0, bounds.width - textX - 12), height: detailH)
         let ringCenter = attachment?.kind != .image ? CGPoint(x: iconBox.frame.midX, y: iconBox.frame.midY) : CGPoint(x: bounds.midX, y: bounds.midY)
-        ring.frame = CGRect(x: ringCenter.x - 12, y: ringCenter.y - 12, width: 24, height: 24)
+        ring.frame = CGRect(x: ringCenter.x - 12, y: ringCenter.y - 12, width: dp(24), height: dp(24))
         spinner.center = ringCenter
         failedBadge.frame = attachment?.kind != .image ? iconBox.frame : card.bounds
         waitingBadge.frame = attachment?.kind == .image
-            ? CGRect(x: 4, y: bounds.height - 20, width: 16, height: 16)
-            : CGRect(x: iconBox.frame.maxX - 12, y: iconBox.frame.maxY - 12, width: 16, height: 16)
+            ? CGRect(x: dp(4), y: bounds.height - dp(20), width: dp(16), height: dp(16))
+            : CGRect(x: iconBox.frame.maxX - dp(12), y: iconBox.frame.maxY - dp(12), width: dp(16), height: dp(16))
         tapControl.frame = bounds
         // 22 pt glyph at the top-trailing corner, offset (−6, −6) outward; a 44 pt target.
         // [Mac UI check 2026-11-13] V35: over the Mac's one box the ✕ sits inside the tile's corner (4 pt in), where a
         // pointer finds it; outside the corner it hung over the strip's edge.
         let inside = ComposerView.oneBox
-        removeButton.frame = inside ? CGRect(x: bounds.width - 22 - 4 - 11, y: 4 - 11, width: 44, height: 44)
-            : CGRect(x: bounds.width - 22 + 6 - 11, y: -6 - 11, width: 44, height: 44)
-        removeDisc.frame = CGRect(x: 11, y: 11, width: 22, height: 22)
-        removeDisc.layer.cornerRadius = 11
+        removeButton.frame = inside ? CGRect(x: bounds.width - dp(22) - dp(4) - dp(11), y: 4 - 11, width: dp(44), height: dp(44))
+            : CGRect(x: bounds.width - dp(22) + dp(6) - dp(11), y: -6 - 11, width: dp(44), height: dp(44))
+        removeDisc.frame = CGRect(x: dp(11), y: dp(11), width: dp(22), height: dp(22))
+        removeDisc.layer.cornerRadius = dp(11)
         removeButton.sendSubviewToBack(removeDisc)
         PointerEffects.outlineDidLayout(tapControl)
         PointerEffects.outlineDidLayout(removeButton)

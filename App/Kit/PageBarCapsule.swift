@@ -81,7 +81,7 @@ import UIKit
         let page = configuration.page
         if let menu = configuration.filterMenu {
             // [sessions-m9] A UIButton in the bar: the same symbol, size and room as its neighbours, in the same glass group.
-            let button = BarItemButton(type: .system)
+            let button = BarItemButton(type: .system).hqPad()
             button.setImage(UIImage(systemName: "line.3.horizontal.decrease"), for: .normal)
             button.setPreferredSymbolConfiguration(Self.filterGlyph, forImageIn: .normal)   // [mac] Stress test 2026-10-28 #58
             button.showsMenuAsPrimaryAction = true
@@ -334,10 +334,10 @@ private final class BarItemButton: UIButton {
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
         // The glyph as the button lays it out (UIButton's own answer, and its image view's, grow past it at larger text).
-        let glyph = imageRect(forContentRect: CGRect(x: 0, y: 0, width: 1000, height: 1000)).size
-        if item?.hidesSharedBackground == true { return CGSize(width: max(44, glyph.width + 12), height: 44) }
+        let glyph = imageRect(forContentRect: CGRect(x: 0, y: 0, width: dp(1000), height: dp(1000))).size
+        if item?.hidesSharedBackground == true { return CGSize(width: max(44, glyph.width + 12), height: dp(44)) }
         let text = traitCollection.preferredContentSizeCategory
         let side: CGFloat = text > .extraLarge ? 61 / 6 : text == .extraLarge ? 26 / 3 : 7
-        return CGSize(width: glyph.width + 2 * side, height: 36)
+        return CGSize(width: glyph.width + 2 * side, height: dp(36))
     }
 }

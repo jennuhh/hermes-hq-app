@@ -215,7 +215,7 @@ enum CountBadge {
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
         override var intrinsicContentSize: CGSize {
-            let text = label.intrinsicContentSize, side = ceil(label.font.lineHeight + 3)
+            let text = label.intrinsicContentSize, side = ceil(label.font.lineHeight + MacIdiom.pt(3))
             return CGSize(width: max(side, ceil(text.width) + side / 2), height: side)
         }
 

@@ -26,7 +26,7 @@ final class MemoMicControl: UIControl {
         didSet {
             guard onDisc != oldValue else { return }
             glyph.image = UIImage(systemName: "mic", withConfiguration: onDisc ? ComposerGlassButton.discConfiguration
-                                                                            : UIImage.SymbolConfiguration(pointSize: 20, weight: .regular))
+                                                                            : UIImage.SymbolConfiguration(pointSize: MacIdiom.half(20), weight: .regular))
             disc.isHidden = !onDisc || contentHidden
             applyPressed()
             PointerEffects.outlineDidLayout(self)
@@ -57,7 +57,7 @@ final class MemoMicControl: UIControl {
         pressedCircle.alpha = 0
         addSubview(disc)
         addSubview(pressedCircle)
-        glyph.image = UIImage(systemName: "mic", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .regular))
+        glyph.image = UIImage(systemName: "mic", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(20), weight: .regular))
         glyph.tintColor = ChatPalette.composerGlyph
         glyph.contentMode = .center
         glyph.isUserInteractionEnabled = false
@@ -87,7 +87,7 @@ final class MemoMicControl: UIControl {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        pressedCircle.frame = bounds.insetBy(dx: 4, dy: 4)
+        pressedCircle.frame = bounds.insetBy(dx: dp(4), dy: dp(4))
         pressedCircle.layer.cornerRadius = pressedCircle.bounds.width / 2
         disc.bounds = CGRect(origin: .zero, size: pressedCircle.frame.size)   // (the press scales it: no frame)
         disc.center = CGPoint(x: pressedCircle.frame.midX, y: pressedCircle.frame.midY)

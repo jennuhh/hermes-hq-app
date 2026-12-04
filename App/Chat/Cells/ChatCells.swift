@@ -189,10 +189,10 @@ class ChatBaseCell: UITableViewCell {
             spokenBar = nil
             return
         }
-        let bar = UIView(frame: CGRect(x: 5, y: 2, width: 3, height: max(0, contentView.bounds.height - 4)))
+        let bar = UIView(frame: CGRect(x: dp(5), y: dp(2), width: dp(3), height: max(0, contentView.bounds.height - dp(4))))
         bar.autoresizingMask = [.flexibleHeight]
         bar.backgroundColor = tintColor
-        bar.layer.cornerRadius = 1.5
+        bar.layer.cornerRadius = dp(1.5)
         bar.isUserInteractionEnabled = false
         bar.accessibilityIdentifier = "chat.spoken-bar"
         bar.isAccessibilityElement = true
@@ -792,9 +792,9 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
             if HQAccessibility.buttonShapes { showMoreLook[.underlineStyle] = NSUnderlineStyle.single.rawValue }
             showMoreLabel.attributedText = NSAttributedString(string: "Show More", attributes: showMoreLook)
             let lineH = style.timeLineHeight
-            showMoreLabel.frame = CGRect(x: 10, y: frame.height - ChatMetrics.timeBottom - lineH, width: max(0, frame.width - 20), height: lineH)
+            showMoreLabel.frame = CGRect(x: dp(10), y: frame.height - ChatMetrics.timeBottom - lineH, width: max(0, frame.width - dp(20)), height: lineH)
             let wordsW = min(showMoreLabel.frame.width, ceil(showMoreLabel.attributedText?.size().width ?? 0))
-            showMorePlate.frame = CGRect(x: 10 - 6, y: showMoreLabel.frame.minY - 2, width: wordsW + 12, height: lineH + 4)
+            showMorePlate.frame = CGRect(x: 10 - 6, y: showMoreLabel.frame.minY - dp(2), width: wordsW + 12, height: lineH + dp(4))
             showMorePlate.layer.cornerRadius = showMorePlate.frame.height / 2
         } else {
             showMore.isHidden = true
@@ -1158,8 +1158,8 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     func debugSelect() {
         let pieces = visiblePieces()
         guard let first = pieces.first, let last = pieces.last, let textSelector else { return }
-        let from = first.convert(CGPoint(x: 2, y: 4), to: bubble)
-        let to = last.convert(CGPoint(x: last.bounds.width * 0.6, y: last.bounds.height - 4), to: bubble)
+        let from = first.convert(CGPoint(x: dp(2), y: dp(4)), to: bubble)
+        let to = last.convert(CGPoint(x: last.bounds.width * 0.6, y: last.bounds.height - dp(4)), to: bubble)
         guard textSelector.begin(at: from) else { return }
         textSelector.move(to: to)
         if textSelector.hasSelection { becomeFirstResponder() }
@@ -1197,7 +1197,7 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     /// Past the threshold: letting go begins the reply (the haptic marks each crossing).
     private var replyArmed = false
     private static let replyThreshold: CGFloat = 72
-    private static let replyIconSide: CGFloat = 34
+    private static let replyIconSide: CGFloat = MacIdiom.pt(34)
 
     /// The row slid `dx` (≤ 0) to the left, finger for finger. It shifts the contentView's bounds, not its transform:
     /// the cell re-lays out its contentView's frame on every pass, which wipes out a translation in the transform.
@@ -1538,7 +1538,7 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         rowButton.layer.addSublayer(caret)
         spinner.isHidden = true
         rowButton.addSubview(spinner)
-        rowButton.layer.cornerRadius = 10
+        rowButton.layer.cornerRadius = dp(10)
         rowButton.layer.cornerCurve = .continuous
         glyph.fillColor = nil
         glyph.lineWidth = 1.6
@@ -1589,7 +1589,7 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         addGestureRecognizer(links)
         linkTap = links
         liveDot.backgroundColor = ChatPalette.tint
-        liveDot.layer.cornerRadius = 3.5
+        liveDot.layer.cornerRadius = dp(3.5)
         liveDot.isHidden = true
         liveDot.isUserInteractionEnabled = false
         rowButton.addSubview(liveDot)
@@ -1672,10 +1672,10 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         metaLabel.textColor = t.metaIsError ? ChatPalette.red : onPill ? ChatPalette.label : ChatPalette.label2
         let metaW = t.meta.map { ceil(($0 as NSString).size(withAttributes: [.font: style.toolMeta]).width) } ?? 0
         let titleX = ChatMetrics.toolRowPadH + g + ChatMetrics.toolGap
-        let metaX = chevron.frame.minX - 8 - metaW
+        let metaX = chevron.frame.minX - dp(8) - metaW
         metaLabel.frame = CGRect(x: metaX, y: 0, width: metaW, height: h)
-        titleLabel.frame = CGRect(x: titleX, y: 0, width: max(0, (t.meta == nil ? chevron.frame.minX - 8 : metaX - 8) - titleX), height: h)
-        spinner.frame = glyph.frame.insetBy(dx: -2, dy: -2)
+        titleLabel.frame = CGRect(x: titleX, y: 0, width: max(0, (t.meta == nil ? chevron.frame.minX - dp(8) : metaX - 8) - titleX), height: h)
+        spinner.frame = glyph.frame.insetBy(dx: -dp(2), dy: -dp(2))
         rowButton.accessibilityLabel = (t.spokenTitle ?? t.title) + (t.meta.map { ", " + $0 } ?? "")
         // A run of one opens its step sheet; longer runs open in place.
         rowButton.accessibilityValue = t.single ? nil : (t.expanded ? "Expanded" : "Collapsed")
@@ -1690,7 +1690,7 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         }
         // [backdrop] A capsule as tall as the words (as a day's or a notice's), centred in the row's 40 pt press area. A
         // press shades it (`pressDown`), not the taller row.
-        let pillH = min(h, ceil(max(style.tool.lineHeight, g)) + 8)
+        let pillH = min(h, ceil(max(style.tool.lineHeight, g)) + MacIdiom.pt(8))
         placeBacking(rowButton.frame.insetBy(dx: 0, dy: ((h - pillH) / 2).rounded()), radius: pillH / 2)
         setLive(t.live)
 
@@ -1850,7 +1850,7 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     private func link(at gr: UIGestureRecognizer) -> URL? {
         guard !card.isHidden, !thoughtText.isHidden else { return nil }
         let p = gr.location(in: thoughtText)
-        return thoughtText.bounds.insetBy(dx: -6, dy: -6).contains(p) ? thoughtText.link(at: p) : nil
+        return thoughtText.bounds.insetBy(dx: -dp(6), dy: -dp(6)).contains(p) ? thoughtText.link(at: p) : nil
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -1978,9 +1978,9 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         liveDot.isHidden = !still
         if still {
             let d: CGFloat = 7
-            let end = (metaLabel.text?.isEmpty == false ? metaLabel.frame.minX : chevron.frame.minX) - 8
+            let end = (metaLabel.text?.isEmpty == false ? metaLabel.frame.minX : chevron.frame.minX) - dp(8)
             liveDot.frame = CGRect(x: end - d, y: ((rowButton.bounds.height - d) / 2).rounded(), width: d, height: d)
-            titleLabel.frame.size.width = max(0, min(titleLabel.frame.width, liveDot.frame.minX - 8 - titleLabel.frame.minX))
+            titleLabel.frame.size.width = max(0, min(titleLabel.frame.width, liveDot.frame.minX - dp(8) - titleLabel.frame.minX))
         }
     }
 
@@ -2066,7 +2066,7 @@ final class ChatLineCell: ChatBaseCell {
 
     private func link(at gr: UIGestureRecognizer) -> URL? {
         let p = gr.location(in: text)
-        return text.bounds.insetBy(dx: -6, dy: -6).contains(p) ? text.link(at: p) : nil
+        return text.bounds.insetBy(dx: -dp(6), dy: -dp(6)).contains(p) ? text.link(at: p) : nil
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -2100,7 +2100,7 @@ final class ChatLineCell: ChatBaseCell {
         text.frame = l.frame
         text.set(layout: l.text)
         text.alpha = 1
-        placeBacking(Self.wordsFrame(l).insetBy(dx: -8, dy: -3), radius: 12)
+        placeBacking(Self.wordsFrame(l).insetBy(dx: -dp(8), dy: -dp(3)), radius: 12)
         text.traitOverrides[PillInkTrait.self] = showsBacking   // [backdrop] its grey words in strong ink on the pill
         accessibilityLabel = l.text.text.string
         accessibilityCustomActions = linkActions(l.text.text)
@@ -2120,7 +2120,7 @@ final class ChatLineCell: ChatBaseCell {
             tap.isHidden = false
             tap.frame = frame
             tapPlate.isHidden = false
-            tapPlate.frame = Self.wordsFrame(l).insetBy(dx: -8, dy: -3)
+            tapPlate.frame = Self.wordsFrame(l).insetBy(dx: -dp(8), dy: -dp(3))
             tapPlate.layer.cornerRadius = tapPlate.frame.height / 2
             accessibilityTraits = .button
             accessibilityHint = "Checks whether \(HostWord.phrase) got this message"
@@ -2232,10 +2232,10 @@ final class ChatErrorCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     private let glyph = CAShapeLayer()
     private let title = TextDrawView()
     private let reason = TextDrawView()
-    private let closeButton = UIButton(type: .system)
-    private let detailsButton = UIButton(type: .system)
+    private let closeButton = UIButton(type: .system).hqPad()
+    private let detailsButton = UIButton(type: .system).hqPad()
     /// The primary recovery (spec 06 §5.6.1): a capsule of tint 16 % over the cell colour, tint text, a 14 pt glyph.
-    private let retryButton = UIButton(type: .system)
+    private let retryButton = UIButton(type: .system).hqPad()
     private var copyText = ""
 
     /// Tint at 16 % over the error card's fill so the Retry capsule always stands out on the card.
@@ -2262,27 +2262,27 @@ final class ChatErrorCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         card.addSubview(title)
         card.addSubview(reason)
         var close = UIButton.Configuration.plain()
-        close.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold))
+        close.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(14), weight: .semibold))
         close.baseForegroundColor = ChatPalette.tintText
         closeButton.configuration = close
         closeButton.accessibilityLabel = "Close"
         closeButton.addTarget(self, action: #selector(dismissTapped), for: .touchUpInside)
         card.addSubview(closeButton)
         var details = UIButton.Configuration.plain()
-        details.image = UIImage(systemName: "info.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .regular))
+        details.image = UIImage(systemName: "info.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(14), weight: .regular))
         details.imagePadding = 6
         details.baseForegroundColor = ChatPalette.tintText
-        details.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
+        details.contentInsets = NSDirectionalEdgeInsets(top: dp(10), leading: dp(12), bottom: dp(10), trailing: dp(12))
         details.titleLineBreakMode = .byTruncatingTail
         detailsButton.configuration = details
         detailsButton.addTarget(self, action: #selector(detailsTapped), for: .touchUpInside)
         detailsButton.accessibilityIdentifier = "chat.error-details"
         card.addSubview(detailsButton)
         var retry = UIButton.Configuration.plain()
-        retry.image = UIImage(systemName: "arrow.clockwise", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold))
+        retry.image = UIImage(systemName: "arrow.clockwise", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(14), weight: .semibold))
         retry.imagePadding = 6
         retry.baseForegroundColor = ChatPalette.tintText
-        retry.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
+        retry.contentInsets = NSDirectionalEdgeInsets(top: dp(10), leading: dp(12), bottom: dp(10), trailing: dp(12))
         retry.background.backgroundColor = ChatErrorCell.retryFill
         retry.cornerStyle = .capsule
         retry.titleLineBreakMode = .byTruncatingTail
@@ -2411,7 +2411,7 @@ final class ChatWaitingCell: ChatBaseCell {
         contentView.addSubview(capsule)
         for dot in dots {
             dot.backgroundColor = ChatPalette.label2
-            dot.layer.cornerRadius = 3
+            dot.layer.cornerRadius = dp(3)
             capsule.addSubview(dot)
         }
         label.textColor = ChatPalette.label2
@@ -2570,7 +2570,7 @@ final class ChatWaitingCell: ChatBaseCell {
         let time = plain ? "" : Self.elapsed(seconds)
         // [toolnow] A long step's words end in "…" before the timer, which always shows whole (owner, 2026-10-28: the
         // step ran under the timer and off the row).
-        let reserve: CGFloat = time.isEmpty ? 0 : ceil((time as NSString).size(withAttributes: [.font: timerLabel.font as Any]).width) + 5
+        let reserve: CGFloat = time.isEmpty ? 0 : ceil((time as NSString).size(withAttributes: [.font: timerLabel.font as Any]).width) + dp(5)
         if label.text != text || force || (time.isEmpty != (timerLabel.text ?? "").isEmpty) {
             label.text = text
             let natural = ceil(label.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: label.frame.height)).width)
@@ -2581,7 +2581,7 @@ final class ChatWaitingCell: ChatBaseCell {
             timerLabel.text = time
             timerLabel.sizeToFit()
         }
-        timerLabel.frame.origin = CGPoint(x: label.frame.maxX + 5, y: (label.frame.midY - timerLabel.frame.height / 2).rounded())
+        timerLabel.frame.origin = CGPoint(x: label.frame.maxX + dp(5), y: (label.frame.midY - timerLabel.frame.height / 2).rounded())
         let show = !time.isEmpty
         var widened = false
         if show != timerShown || force {
@@ -2612,7 +2612,7 @@ final class ChatWaitingCell: ChatBaseCell {
     private func placePill(force: Bool) {
         let lead = (botFace.flatMap { $0.isHidden ? nil : $0.frame.minX } ?? capsule.frame.minX) - Self.pillInset
         let trail = (timerShown ? timerLabel.frame.maxX : label.frame.maxX) + Self.pillTrail
-        let h = max(capsule.frame.height, ceil(label.font.lineHeight)) + 2 * Self.pillInset
+        let h = max(capsule.frame.height, ceil(label.font.lineHeight)) + MacIdiom.pt(2) * Self.pillInset
         let rect = CGRect(x: lead, y: (capsule.frame.midY - h / 2).rounded(), width: trail - lead, height: h)
         guard force || rect != pillRect else { return }
         pillRect = rect
@@ -2676,12 +2676,12 @@ final class ChatWaitingCell: ChatBaseCell {
 /// Read Aloud · Regenerate · More (docs/spec/3x-talk.md §7.1).
 final class ChatActionsCell: ChatBaseCell {
     static let reuse = "actions"
-    private let readButton = UIButton(type: .custom)
+    private let readButton = UIButton(type: .custom).hqPad()
     private let readSpinner = UIActivityIndicatorView(style: .medium)
     private var readState: ReadAloudCenter.Button?
-    private let copyButton = UIButton(type: .custom)
-    private let regenerateButton = UIButton(type: .custom)
-    private let moreButton = UIButton(type: .custom)
+    private let copyButton = UIButton(type: .custom).hqPad()
+    private let regenerateButton = UIButton(type: .custom).hqPad()
+    private let moreButton = UIButton(type: .custom).hqPad()
     private var copyText = ""
     private var restore: DispatchWorkItem?
     /// [transcript] How long the turn took, at the trailing edge (docs/spec/3x-transcript.md §6.6).
@@ -2699,7 +2699,7 @@ final class ChatActionsCell: ChatBaseCell {
         contentView.addSubview(durationLabel)
         for (button, label, id) in [(copyButton, "Copy", "chat.copy-reply"), (readButton, "Read Aloud", "chat.read-reply"),
                                     (regenerateButton, "Regenerate", "chat.regenerate-reply"), (moreButton, "More", "chat.reply-more")] {
-            button.layer.cornerRadius = 22
+            button.layer.cornerRadius = dp(22)
             button.tintColor = ChatPalette.label2
             button.accessibilityLabel = label
             button.accessibilityIdentifier = id
@@ -2793,8 +2793,8 @@ final class ChatActionsCell: ChatBaseCell {
         // [talk] Read Aloud takes the second place; the others move one 48 pt step along.
         readState = nil
         readButton.setImage(nil, for: .normal)
-        readButton.frame = a.copyFrame.offsetBy(dx: 48, dy: 0)
-        readSpinner.center = CGPoint(x: 22, y: 22)
+        readButton.frame = a.copyFrame.offsetBy(dx: dp(48), dy: 0)
+        readSpinner.center = CGPoint(x: dp(22), y: dp(22))
         refreshReadAloud()
         let step: CGFloat = readButton.isHidden ? 0 : 48
         regenerateButton.setImage(glyph("arrow.clockwise"), for: .normal)   // [a11y] at the current text size
@@ -2802,14 +2802,14 @@ final class ChatActionsCell: ChatBaseCell {
         // MENUS: Regenerate and More beside Copy, when the chat offers them.
         let regenerate = delegate?.chatCellOffersRegenerate ?? false
         regenerateButton.isHidden = !regenerate
-        regenerateButton.frame = a.copyFrame.offsetBy(dx: 48 + step, dy: 0)
+        regenerateButton.frame = a.copyFrame.offsetBy(dx: dp(48) + step, dy: 0)
         let more = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
             guard let self, let menu = self.delegate?.chatCellReplyMore(rowId: self.rowId, source: self.moreButton) else { completion([]); return }
             completion(menu.children)
         }])
         moreButton.menu = more
         moreButton.isHidden = !regenerate
-        moreButton.frame = a.copyFrame.offsetBy(dx: (regenerate ? 96 : 48) + step, dy: 0)
+        moreButton.frame = a.copyFrame.offsetBy(dx: (regenerate ? dp(96) : dp(48)) + step, dy: 0)
         // [transcript] The duration mark.
         buttonsMaxX = (regenerate ? moreButton.frame : readButton.isHidden ? copyButton.frame : readButton.frame).maxX
         buttonsMidY = a.copyFrame.midY
@@ -2827,9 +2827,9 @@ final class ChatActionsCell: ChatBaseCell {
     /// At the trailing edge, level with the buttons; left out when the row is too narrow for the buttons and the mark.
     private func placeDuration() {
         guard let text = durationLabel.text, !text.isEmpty else { durationLabel.isHidden = true; return }
-        let size = durationLabel.sizeThatFits(CGSize(width: 200, height: 44))
+        let size = durationLabel.sizeThatFits(CGSize(width: dp(200), height: dp(44)))
         let column = bounds.width - 2 * ReadableColumn.fit(pane: bounds.width).margin   // [m9/ipad] the readable column
-        let x = column - ChatMetrics.sideInset - 6 - size.width
+        let x = column - ChatMetrics.sideInset - dp(6) - size.width
         durationLabel.isHidden = x < buttonsMaxX + 12
         durationLabel.frame = CGRect(x: x, y: buttonsMidY - size.height / 2, width: size.width, height: size.height).integral
     }
@@ -2948,7 +2948,7 @@ nonisolated enum GlassBubbles {
 
     /// How far past the screen's edges a tall bubble's glass reaches: a row that moves before the next realign (a cell
     /// laid out after the table) still has its glass under it, and the cut stays off screen.
-    static let sliceMargin: CGFloat = 64
+    static let sliceMargin: CGFloat = MacIdiom.pt(64)
 
     /// The part of a bubble its glass covers, in the bubble's terms, and whether it is cut off at the top or bottom.
     struct Slice: Equatable {

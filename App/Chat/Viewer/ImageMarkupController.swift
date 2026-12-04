@@ -249,7 +249,7 @@ final class ImageMarkupCanvasView: UIView {
 
     private func existingPin(near location: CGPoint) -> ImageMarkupPin? {
         let target = imageRect
-        let hitRadius: CGFloat = 24
+        let hitRadius: CGFloat = dp(24)
         for pin in document.pins.reversed() {
             let pt = pin.point.cgPoint(in: target.size)
             let center = CGPoint(x: target.minX + pt.x, y: target.minY + pt.y)
@@ -338,7 +338,7 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
     private let colorsStack = UIStackView()
     private let noteField = UITextField()
     private let pinsBadge = UILabel()
-    private let submitButton = UIButton(type: .system)
+    private let submitButton = UIButton(type: .system).hqPad()
 
     private var toolButtons: [ImageMarkupTool: UIButton] = [:]
     private var colorButtons: [ImageMarkupColor: UIButton] = [:]
@@ -418,18 +418,18 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
         view.addSubview(bottomBar)
 
         NSLayoutConstraint.activate([
-            canvas.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-            canvas.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
-            canvas.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
-            canvas.bottomAnchor.constraint(equalTo: bottomBar.topAnchor, constant: -10),
+            canvas.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: dp(8)),
+            canvas.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: dp(8)),
+            canvas.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -dp(8)),
+            canvas.bottomAnchor.constraint(equalTo: bottomBar.topAnchor, constant: -dp(10)),
             photo.topAnchor.constraint(equalTo: canvas.topAnchor),
             photo.leadingAnchor.constraint(equalTo: canvas.leadingAnchor),
             photo.trailingAnchor.constraint(equalTo: canvas.trailingAnchor),
             photo.bottomAnchor.constraint(equalTo: canvas.bottomAnchor),
 
-            bottomBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
-            bottomBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
-            bottomBar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -8),
+            bottomBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: dp(12)),
+            bottomBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -dp(12)),
+            bottomBar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -dp(8)),
         ])
 
         refreshControls()
@@ -444,7 +444,7 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
 
         let vStack = UIStackView()
         vStack.axis = .vertical
-        vStack.spacing = 10
+        vStack.spacing = dp(10)
         vStack.translatesAutoresizingMaskIntoConstraints = false
         bottomBar.contentView.addSubview(vStack)
 
@@ -452,14 +452,14 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
         toolsStack.axis = .horizontal
         toolsStack.alignment = .center
         toolsStack.distribution = .fillEqually
-        toolsStack.spacing = 6
+        toolsStack.spacing = dp(6)
         for tool in ImageMarkupTool.allCases {
-            let btn = UIButton(type: .system)
+            let btn = UIButton(type: .system).hqPad()
             var cfg = UIButton.Configuration.plain()
             cfg.image = UIImage(systemName: tool.symbol)
             cfg.cornerStyle = .capsule
-            cfg.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10)
-            cfg.background.cornerRadius = 16
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: dp(8), leading: dp(10), bottom: dp(8), trailing: dp(10))
+            cfg.background.cornerRadius = dp(16)
             btn.configuration = cfg
             btn.accessibilityLabel = tool.title
             btn.accessibilityIdentifier = "markup.tool.\(tool.rawValue)"
@@ -480,17 +480,17 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
         // Row 2: Color palette centered cleanly so narrow iPhones never crowd controls
         colorsStack.axis = .horizontal
         colorsStack.alignment = .center
-        colorsStack.spacing = 14
+        colorsStack.spacing = dp(14)
         for color in ImageMarkupColor.allCases {
-            let btn = UIButton(type: .custom)
+            let btn = UIButton(type: .custom).hqPad()
             btn.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([
-                btn.widthAnchor.constraint(equalToConstant: 28),
-                btn.heightAnchor.constraint(equalToConstant: 28),
+                btn.widthAnchor.constraint(equalToConstant: dp(28)),
+                btn.heightAnchor.constraint(equalToConstant: dp(28)),
             ])
             let rgba = color.rgba
             btn.backgroundColor = UIColor(red: rgba.r, green: rgba.g, blue: rgba.b, alpha: 1)
-            btn.layer.cornerRadius = 14
+            btn.layer.cornerRadius = dp(14)
             btn.layer.borderColor = UIColor.white.cgColor
             btn.accessibilityLabel = color.title
             btn.accessibilityIdentifier = "markup.color.\(color.rawValue)"
@@ -512,7 +512,7 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
         let noteRow = UIStackView()
         noteRow.axis = .horizontal
         noteRow.alignment = .center
-        noteRow.spacing = 8
+        noteRow.spacing = dp(8)
 
         noteField.placeholder = "Add edit note (optional)…"
         noteField.font = HQFont.preferred(.subheadline)
@@ -523,17 +523,17 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
             attributes: [.foregroundColor: UIColor.white.withAlphaComponent(0.55)]
         )
         noteField.backgroundColor = UIColor.white.withAlphaComponent(0.12)
-        noteField.layer.cornerRadius = 12
-        noteField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 1))
+        noteField.layer.cornerRadius = dp(12)
+        noteField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: dp(10), height: 1))
         noteField.leftViewMode = .always
-        noteField.rightView = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 1))
+        noteField.rightView = UIView(frame: CGRect(x: 0, y: 0, width: dp(10), height: 1))
         noteField.rightViewMode = .always
         noteField.returnKeyType = .done
         noteField.delegate = self
         noteField.addAction(UIAction { [weak self] _ in self?.refreshControls() }, for: .editingChanged)
         noteField.accessibilityIdentifier = "markup.note"
         noteField.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        noteField.heightAnchor.constraint(greaterThanOrEqualToConstant: 38).isActive = true
+        noteField.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(38)).isActive = true
         noteRow.addArrangedSubview(noteField)
 
         pinsBadge.font = HQFont.style(.caption1, weight: .semibold)
@@ -551,7 +551,7 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
         subCfg.cornerStyle = .capsule
         subCfg.baseBackgroundColor = HQPalette.tint
         subCfg.baseForegroundColor = .white
-        subCfg.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14)
+        subCfg.contentInsets = NSDirectionalEdgeInsets(top: dp(8), leading: dp(14), bottom: dp(8), trailing: dp(14))
         subCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
             var out = a
             out.font = HQFont.style(.subheadline, weight: .semibold)
@@ -568,10 +568,10 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
         vStack.addArrangedSubview(noteRow)
 
         NSLayoutConstraint.activate([
-            vStack.topAnchor.constraint(equalTo: bottomBar.contentView.topAnchor, constant: 12),
-            vStack.bottomAnchor.constraint(equalTo: bottomBar.contentView.bottomAnchor, constant: -12),
-            vStack.leadingAnchor.constraint(equalTo: bottomBar.contentView.leadingAnchor, constant: 14),
-            vStack.trailingAnchor.constraint(equalTo: bottomBar.contentView.trailingAnchor, constant: -14),
+            vStack.topAnchor.constraint(equalTo: bottomBar.contentView.topAnchor, constant: dp(12)),
+            vStack.bottomAnchor.constraint(equalTo: bottomBar.contentView.bottomAnchor, constant: -dp(12)),
+            vStack.leadingAnchor.constraint(equalTo: bottomBar.contentView.leadingAnchor, constant: dp(14)),
+            vStack.trailingAnchor.constraint(equalTo: bottomBar.contentView.trailingAnchor, constant: -dp(14)),
         ])
     }
 

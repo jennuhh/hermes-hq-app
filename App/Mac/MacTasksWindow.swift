@@ -198,7 +198,7 @@ final class TasksSceneDelegate: UIResponder, UIWindowSceneDelegate {
 /// Hosts `TasksViewController` in its own window, expanding cleanly to show an opened task or goal
 /// beside the list (with a draggable divider) when wide, or full-width with a Close button when narrow.
 final class MacTasksWindowController: UIViewController {
-    private static let listWidthKey = "HQMacTasksWindowListWidth"
+    private static let listWidthKey = MacSavedWidth.key("HQMacTasksWindowListWidth")
 
     private(set) var tasksController: TasksViewController
     private(set) var listNav: UINavigationController

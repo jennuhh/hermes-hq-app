@@ -707,7 +707,7 @@ enum TabIcons {
             case (.bot, false):
                 return TabIcons.glyph(pointSize: pointSize, line: line, rect: nil, paths: [moved[0], SVGPathData.path(botHead)] + moved.dropFirst() + cutouts)
             case (.kanban, false):
-                return TabIcons.glyph(pointSize: pointSize, line: line, rect: CGRect(x: 3, y: 3, width: 18, height: 18), paths: cutouts)
+                return TabIcons.glyph(pointSize: pointSize, line: line, rect: CGRect(x: 3, y: 3, width: dp(18), height: dp(18)), paths: cutouts)
             }
         }
 
@@ -821,7 +821,7 @@ enum TabIcons {
         }
         return image
     }()
-    private static let jobsBarSize: CGFloat = 25
+    private static let jobsBarSize: CGFloat = MacIdiom.pt(25)
 
     /// [tabmotion] The symbol `jobs` is drawn from, where it sits in that image, and the image's size.
     static var jobsArt: (symbol: UIImage, origin: CGPoint, size: CGSize) {

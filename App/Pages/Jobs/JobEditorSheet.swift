@@ -290,9 +290,9 @@ struct JobCheckRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 if let icon { icon.opacity(enabled ? 1 : 0.5) }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: dp(2)) {
                     Text(title)
                         .foregroundStyle(enabled ? Color.hqLabel : Color.hqLabel3)
                         .multilineTextAlignment(.leading)
@@ -308,7 +308,7 @@ struct JobCheckRow: View {
                         .accessibilityHidden(true)
                 }
             }
-            .padding(.vertical, note?.isEmpty == false ? 4 : 0)
+            .padding(.vertical, note?.isEmpty == false ? dp(4) : 0)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -352,7 +352,7 @@ struct JobModelPickerView: View {
             }
             switch model.modelsState {
             case .loading:
-                Section { HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, 6) }
+                Section { HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, dp(6)) }
             case .failed:
                 Section {
                     Text("Couldn’t load the models.").foregroundStyle(Color.hqLabel2)

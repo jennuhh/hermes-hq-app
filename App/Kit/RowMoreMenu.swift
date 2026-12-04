@@ -16,8 +16,8 @@ import UIKit
         let anchor = AnchorButton(row: row)
         // The width of a swipe button at the row's end, the row's full height: the menu hangs under (or over) the row,
         // its trailing edge lined up with the row's content, and covers no other row.
-        let width: CGFloat = 44
-        let inset: CGFloat = 16
+        let width: CGFloat = dp(44)
+        let inset: CGFloat = dp(16)
         let frame = row.frame
         let x = row.effectiveUserInterfaceLayoutDirection == .rightToLeft ? frame.minX + inset : frame.maxX - inset - width
         anchor.frame = CGRect(x: x, y: frame.minY, width: width, height: frame.height)
@@ -46,6 +46,7 @@ import UIKit
         init(row: UIView) {
             self.row = row
             super.init(frame: .zero)
+            hqPad()   // [mac-idiom] the app draws this button itself
             showsMenuAsPrimaryAction = true
             isAccessibilityElement = false
             accessibilityIdentifier = "row-more-anchor"

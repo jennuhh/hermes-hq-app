@@ -32,12 +32,12 @@ final class HelpersPanelController: UIViewController {
             body.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
             body.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor),
             body.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor),
-            body.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -12),
+            body.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -dp(12)),
             // Mac polish #61: where the inspector's other empty lines stand (`MacInspector`, the Steps tab).
             empty.titleCentre.constraint(equalTo: view.centerYAnchor, constant: -MacInset.emptyLift),
             empty.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            empty.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 24),
-            empty.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -24),
+            empty.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: dp(24)),
+            empty.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -dp(24)),
         ])
     }
 
@@ -122,20 +122,20 @@ final class InspectorEmptyView: UIView {
         // (the panel a few points wide for a moment as the window was dragged narrow) kept that as its wrapping width
         // and stayed one letter wide (hunt 2026-11-09).
         stack.alignment = .fill
-        stack.spacing = 4
-        stack.setCustomSpacing(10, after: glyph)
+        stack.spacing = dp(4)
+        stack.setCustomSpacing(dp(10), after: glyph)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         // A width of its own (280, less only in a narrower panel): centred with nothing but "no wider than", its
         // wrapping labels could settle one letter wide after the window was dragged narrow (hunt 2026-11-09).
-        let wanted = stack.widthAnchor.constraint(equalToConstant: 280)
+        let wanted = stack.widthAnchor.constraint(equalToConstant: dp(280))
         wanted.priority = .defaultHigh
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.widthAnchor.constraint(lessThanOrEqualToConstant: 280),
+            stack.widthAnchor.constraint(lessThanOrEqualToConstant: dp(280)),
             wanted,
         ])
         isAccessibilityElement = true

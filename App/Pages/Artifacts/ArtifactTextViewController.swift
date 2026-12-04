@@ -97,7 +97,7 @@ final class ArtifactTextViewController: UIViewController, UITextViewDelegate {
         textView.isSelectable = true
         textView.alwaysBounceVertical = true
         textView.backgroundColor = HQPalette.page
-        textView.textContainerInset = UIEdgeInsets(top: 16, left: 16, bottom: 24, right: 16)
+        textView.textContainerInset = UIEdgeInsets(top: dp(16), left: dp(16), bottom: dp(24), right: dp(16))
         textView.adjustsFontForContentSizeCategory = true
         textView.dataDetectorTypes = [.link]
         textView.delegate = self   // [morepages]
@@ -124,7 +124,7 @@ final class ArtifactTextViewController: UIViewController, UITextViewDelegate {
         loadingLabel.accessibilityIdentifier = "artifact.text.loading"
         loadingLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(loadingLabel)
-        NSLayoutConstraint.activate([loadingLabel.topAnchor.constraint(equalTo: spinner.bottomAnchor, constant: 12),
+        NSLayoutConstraint.activate([loadingLabel.topAnchor.constraint(equalTo: spinner.bottomAnchor, constant: dp(12)),
                                      loadingLabel.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
                                      loadingLabel.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor)])
         let share = UIBarButtonItem(image: UIImage(systemName: "square.and.arrow.up"), primaryAction: UIAction { [weak self] _ in self?.share() })
@@ -361,7 +361,7 @@ final class ArtifactTextViewController: UIViewController, UITextViewDelegate {
 
     /// [mac-pages] A note in a window of its own (`MacFileWindow.open(page:)`) can be as wide as the screen: its
     /// formatted text keeps a readable line, centred, instead of running edge to edge. Source and code keep the width.
-    private static let readableWidth: CGFloat = 920
+    private static let readableWidth: CGFloat = MacIdiom.pt(920)
 
     private func fitTextColumn() {
         var inset = textView.textContainerInset
@@ -572,7 +572,7 @@ final class ArtifactTextViewController: UIViewController, UITextViewDelegate {
         guard !rect.isNull, !rect.isInfinite else { textView.scrollRangeToVisible(range); return true }
         let top = -textView.adjustedContentInset.top
         let bottom = max(top, textView.contentSize.height + textView.adjustedContentInset.bottom - textView.bounds.height)
-        let y = min(max(rect.minY - textView.adjustedContentInset.top - 12, top), bottom)
+        let y = min(max(rect.minY - textView.adjustedContentInset.top - dp(12), top), bottom)
         textView.setContentOffset(CGPoint(x: textView.contentOffset.x, y: y), animated: !HQMotion.reduced)
         lastFragment = fragment
         return true
@@ -633,6 +633,6 @@ private struct ArtifactModeStrip: View {
     var body: some View {
         DesktopSegmentStrip(options: [("Preview", 0), ("Source", 1)],
                             selection: Binding(get: { choice.index }, set: { choice.index = $0; changed() }), wholeLabels: true)
-            .frame(minWidth: 180)
+            .frame(minWidth: dp(180))
     }
 }

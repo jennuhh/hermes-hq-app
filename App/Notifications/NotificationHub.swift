@@ -177,7 +177,7 @@ import UIKit
 
     static func roundPNG(_ image: UIImage?) -> Data? {
         guard let image else { return nil }
-        let size = CGSize(width: 120, height: 120), rect = CGRect(origin: .zero, size: size)
+        let size = CGSize(width: dp(120), height: dp(120)), rect = CGRect(origin: .zero, size: size)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         return UIGraphicsImageRenderer(size: size, format: format).pngData { _ in

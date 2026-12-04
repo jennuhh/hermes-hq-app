@@ -932,14 +932,14 @@ final class HermesUpdateController: UIHostingController<HQScaledRoot<HermesUpdat
 
 struct HermesUpdateView: View {
     @Bindable var update: HermesUpdate
-    @ScaledMetric(relativeTo: .title) private var symbolSize: CGFloat = 36
+    @ScaledMetric(relativeTo: .title) private var symbolSize: CGFloat = dp(36)
 
     var body: some View {
         NavigationStack {
             List {
                 Section { header }
                     .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
+                    .listRowInsets(EdgeInsets(top: dp(4), leading: dp(20), bottom: dp(4), trailing: dp(20)))
                     .hqDesktopBareRow()
                 if case .ended(.cantUpdateHere(_, let command?)) = update.phase {
                     Section {
@@ -978,10 +978,10 @@ struct HermesUpdateView: View {
                     // [Mac AAA 2026-11-16] On the Mac a failure's buttons sit in one row, the filled one on the right
                     // (the Mac's order, as the Mac app's own update sheet): stacked, the bar stood taller than the room
                     // the list left it, so the last step sat under Show Update Output.
-                    Group { if DeviceWord.isMac { HStack(spacing: 10) { macButtons } } else { VStack(spacing: 10) { buttons } } }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 8)
-                        .padding(.bottom, 12)
+                    Group { if DeviceWord.isMac { HStack(spacing: dp(10)) { macButtons } } else { VStack(spacing: dp(10)) { buttons } } }
+                        .padding(.horizontal, dp(20))
+                        .padding(.top, dp(8))
+                        .padding(.bottom, dp(12))
                 }
             }
             .navigationTitle(update.kind == .cloud ? "Update Agent" : "Update Hermes")
@@ -1003,7 +1003,7 @@ struct HermesUpdateView: View {
     }
 
     private var header: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: dp(8)) {
             Group {
                 if let symbol = update.symbol {
                     Image(systemName: symbol.name)
@@ -1041,14 +1041,14 @@ struct HermesUpdateView: View {
                     .foregroundStyle(Color(uiColor: HQPalette.glassInk2))
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: DeviceWord.isMac ? 440 : nil)   // [mac] a reading width, not the sheet's whole width
+                    .frame(maxWidth: DeviceWord.isMac ? dp(440) : nil)   // [mac] a reading width, not the sheet's whole width
                     .accessibilityIdentifier("hermes-update.line")
             }
         }
         .frame(maxWidth: .infinity)
         // [mac] Owner 2026-11-07 ("crammed, like we completely forgot to figure out the padding"): room above and below.
-        .padding(.top, DeviceWord.isMac && !UpdateSheetFit.on ? 16 : 6)   // [Mac UI check 2026-11-13] less in a short window
-        .padding(.bottom, DeviceWord.isMac && !UpdateSheetFit.on ? 12 : 6)
+        .padding(.top, DeviceWord.isMac && !UpdateSheetFit.on ? dp(16) : 6)   // [Mac UI check 2026-11-13] less in a short window
+        .padding(.bottom, DeviceWord.isMac && !UpdateSheetFit.on ? dp(12) : 6)
         .contentTransition(.opacity)
     }
 
@@ -1056,7 +1056,7 @@ struct HermesUpdateView: View {
         let shown = Array(update.commits.prefix(UpdateSheetFit.whatsNewLines))   // [sheet-fit]
         return Section {
             ForEach(shown) { commit in
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                     Text("•").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel3).accessibilityHidden(true)
                     Text(commit.summary).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1151,7 +1151,7 @@ struct HermesUpdateView: View {
             Group {
                 // [Mac UI check 2026-11-13] On the Mac one width for every button of the stack (Show Update Output
                 // over Copy Details were two sizes), so they read as one set under the steps.
-                let minWidth: CGFloat? = DeviceWord.isMac ? (row ? 120 : 200) : nil
+                let minWidth: CGFloat? = DeviceWord.isMac ? (row ? dp(120) : dp(200)) : nil
                 if prominent {
                     Button(action: perform) { Text(title).frame(minWidth: minWidth).frame(maxWidth: GlassSheetKit.designed ? .infinity : nil) }
                         .hqProminentButtonStyle()
@@ -1174,7 +1174,7 @@ private struct HermesUpdateStepRow: View {
     var step: HermesUpdate.Step
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(14)) {
             ZStack {
                 switch step.state {
                 case .done:
@@ -1195,7 +1195,7 @@ private struct HermesUpdateStepRow: View {
             // title at 150 %.
             .frame(width: max(24, HQFont.preferred(.title3).lineHeight), height: max(24, HQFont.preferred(.title3).lineHeight))
             .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: dp(2)) {
                 Text(step.title)
                     .font(Font.hq(.body))
                     .foregroundStyle(step.state == .waiting || step.state == .skipped ? Color.hqLabel2 : Color.hqLabel)
@@ -1216,7 +1216,7 @@ private struct HermesUpdateStepRow: View {
                     .foregroundStyle(Color.hqLabel2)
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, dp(3))
         .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.move)), value: step.state)
         .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.move), fades: true), value: step.detail)
         .accessibilityElement(children: .combine)
@@ -1243,8 +1243,8 @@ struct HermesUpdateRow: View {
 
     var body: some View {
         Button { run.show(from: nil) } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: dp(12)) {
+                VStack(alignment: .leading, spacing: dp(3)) {
                     Text(run.isRunning ? run.rowTitle : run.headline).foregroundStyle(Color.hqTintText)
                     if let status = run.isRunning ? run.rowStatus : run.line {
                         Text(status).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
@@ -1255,7 +1255,7 @@ struct HermesUpdateRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if run.isRunning { ProgressView().controlSize(.small) }
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, dp(6))
             .contentShape(Rectangle())
         }
         .accessibilityHint("Shows the update")

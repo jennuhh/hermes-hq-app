@@ -8,7 +8,7 @@ import Foundation
 
 nonisolated enum ArrivalWorld {
     /// The mock's phone: every position below is in these points (390 × 844), mapped onto the real screen by the view.
-    static let phone = (width: 390.0, height: 844.0)
+    static let phone = (width: dp(390.0), height: dp(844.0))
     static let tau = Double.pi * 2
     static let d2r = Double.pi / 180
 

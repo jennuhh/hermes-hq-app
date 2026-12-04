@@ -25,7 +25,7 @@ final class ChatQueueCard: UIView {
 
     private let glass: UIVisualEffectView = {
         let view = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
-        view.cornerConfiguration = .corners(radius: .fixed(20))
+        view.cornerConfiguration = .corners(radius: .fixed(dp(20)))
         return view
     }()
     private let header = UILabel()
@@ -43,7 +43,7 @@ final class ChatQueueCard: UIView {
         let button = QueueRowButton(configuration: config, primaryAction: UIAction { [weak self] _ in
             Haptics.play(.selection)
             self?.onResume?()
-        })
+        }).hqPad()
         button.accessibilityLabel = "Resume queue"
         button.accessibilityIdentifier = "queue.resume"
         button.setContentHuggingPriority(.required, for: .horizontal)
@@ -67,14 +67,14 @@ final class ChatQueueCard: UIView {
         if DeviceWord.isMac {
             backing.isUserInteractionEnabled = false
             backing.backgroundColor = ChatPalette.page
-            backing.layer.cornerRadius = 20
+            backing.layer.cornerRadius = dp(20)
             backing.layer.cornerCurve = .continuous
             addSubview(backing)
         }
         addSubview(glass)
         glass.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
-        stack.spacing = 2
+        stack.spacing = dp(2)
         stack.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(stack)
         header.font = HQFont.preferred(.caption1)
@@ -84,30 +84,30 @@ final class ChatQueueCard: UIView {
         header.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         headerRow.axis = .horizontal
         headerRow.alignment = .center
-        headerRow.spacing = 8
+        headerRow.spacing = dp(8)
         headerRow.isLayoutMarginsRelativeArrangement = true
-        headerRow.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 6)
+        headerRow.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: dp(6))
         headerRow.addArrangedSubview(header)
         headerRow.addArrangedSubview(resume)
         // The row keeps one height with and without Resume, so the card does not jump when the queue pauses.
-        headerRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true
+        headerRow.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(32)).isActive = true
         stack.addArrangedSubview(headerRow)
-        stack.setCustomSpacing(4, after: headerRow)
+        stack.setCustomSpacing(dp(4), after: headerRow)
         NSLayoutConstraint.activate([
             glass.topAnchor.constraint(equalTo: topAnchor),
             glass.leadingAnchor.constraint(equalTo: leadingAnchor),
             glass.trailingAnchor.constraint(equalTo: trailingAnchor),
             glass.bottomAnchor.constraint(equalTo: bottomAnchor),
             {
-                let top = stack.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: 8)
+                let top = stack.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: dp(8))
                 top.priority = .init(999)
                 return top
             }(),
-            stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -6),
+            stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(14)),
+            stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(6)),
         ])
         // Collapsed to zero height while empty: the content gives way instead of fighting the collapse.
-        let bottom = stack.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -6)
+        let bottom = stack.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -dp(6))
         bottom.priority = .init(999)
         bottom.isActive = true
         // Collapsed, the rows are clipped by the glass's own content (never by this view: clipping here cut the glass's
@@ -190,10 +190,10 @@ final class ChatQueueCard: UIView {
             self.expanded.toggle()
             self.rebuildRows()
             self.onResize?()
-        })
+        }).hqPad()
         toggle.contentHorizontalAlignment = .leading
         toggle.accessibilityIdentifier = "queue.showmore"
-        toggle.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
+        toggle.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(36)).isActive = true
         stack.addArrangedSubview(toggle)
     }
 
@@ -207,7 +207,7 @@ final class ChatQueueCard: UIView {
     /// never more than 30 % of the room above the keyboard (88 pt at least), so at large text, in landscape or with
     /// the keyboard up the card stays under the title instead of covering the chat.
     private var restCap: CGFloat {
-        let rows = max(132, (HQFont.preferred(.subheadline).lineHeight * 2 + 12) * 3)
+        let rows = max(132, (HQFont.preferred(.subheadline).lineHeight * 2 + MacIdiom.pt(12)) * 3)
         guard let host = superview else { return rows }
         let room = host.keyboardLayoutGuide.layoutFrame.minY - host.safeAreaInsets.top
         return room > 0 ? min(rows, max(88, room * 0.3)) : rows
@@ -294,11 +294,11 @@ final class ChatQueueCard: UIView {
         }
         let wordsColumn = UIStackView(arrangedSubviews: column)
         wordsColumn.axis = .vertical
-        wordsColumn.spacing = 3   // [ui-sizing] the words and their caption touched at 1
+        wordsColumn.spacing = dp(3)   // [ui-sizing] the words and their caption touched at 1
         let wordsRow = UIStackView(arrangedSubviews: leading + [wordsColumn])
         wordsRow.axis = .horizontal
         wordsRow.alignment = .center
-        wordsRow.spacing = 8   // a photo's thumbnail or the mic glyph stands apart from the words (verify round 1)
+        wordsRow.spacing = dp(8)   // a photo's thumbnail or the mic glyph stands apart from the words (verify round 1)
         let menu = rowMenu(item, sending: isSending)
         // Tapping the words opens the same menu as ⋯ (spec §15.3); nothing here takes the keyboard.
         let body = QueueWordsButton(content: wordsRow)
@@ -308,7 +308,7 @@ final class ChatQueueCard: UIView {
             guard let body else { return nil }
             let box = body.bounds
             guard box.width > 0, box.height > 0 else { return nil }
-            return PointerEffects.Outline(rect: box.insetBy(dx: -4, dy: -2), radius: HQShape.radius(6, .control), strong: false)
+            return PointerEffects.Outline(rect: box.insetBy(dx: -dp(4), dy: -dp(2)), radius: HQShape.radius(6, .control), strong: false)
         }
         body.accessibilityLabel = ([text.text ?? ""] + (captionText.map { [$0] } ?? [])).joined(separator: ", ")
         body.accessibilityHint = "Shows what you can do with this message"
@@ -331,7 +331,7 @@ final class ChatQueueCard: UIView {
             let send = QueueRowButton(configuration: config, primaryAction: UIAction { [weak self] _ in
                 Haptics.play(.selection)
                 self?.onSendNow?(item.id)
-            })
+            }).hqPad()
             send.accessibilityLabel = "Send Now"
             // While a reply runs, Send Now steers: the message joins that reply (owner-approved, one label).
             send.accessibilityHint = running ? "Adds it to the current reply" : nil
@@ -347,17 +347,17 @@ final class ChatQueueCard: UIView {
             let actions = UIStackView(arrangedSubviews: [gap] + trailing)
             actions.axis = .horizontal
             actions.alignment = .center
-            actions.spacing = 2
+            actions.spacing = dp(2)
             let row = UIStackView(arrangedSubviews: [body, actions])
             row.axis = .vertical
-            row.spacing = 2
+            row.spacing = dp(2)
             row.accessibilityIdentifier = "chat.queue.item"
             return row
         }
         let row = UIStackView(arrangedSubviews: [body] + trailing)
         row.axis = .horizontal
         row.alignment = .center
-        row.spacing = 2
+        row.spacing = dp(2)
         row.accessibilityIdentifier = "chat.queue.item"
         return row
     }
@@ -405,31 +405,31 @@ final class ChatQueueCard: UIView {
 
     private func moreButton(_ menu: UIMenu, words: String) -> UIButton {
         var config = UIButton.Configuration.plain()
-        config.image = UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular))
+        config.image = UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(18), weight: .regular))
         config.baseForegroundColor = ChatPalette.label2
         config.contentInsets = .zero
-        let button = QueueRowButton(configuration: config)
+        let button = QueueRowButton(configuration: config).hqPad()
         button.menu = menu
         button.showsMenuAsPrimaryAction = true
         // VoiceOver names the message it is for ("More, Fix the typo"); Voice Control still answers to "More".
         button.accessibilityLabel = QueueWords.moreLabel(words)
         button.accessibilityUserInputLabels = ["More"]
         button.accessibilityIdentifier = "queue.more"
-        button.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        button.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        button.widthAnchor.constraint(equalToConstant: dp(44)).isActive = true
+        button.heightAnchor.constraint(equalToConstant: dp(36)).isActive = true
         return button
     }
 
     private func button(symbol: String, tint: UIColor, label: String, action: @escaping () -> Void) -> UIButton {
         var config = UIButton.Configuration.plain()
-        config.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .regular))
+        config.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(22), weight: .regular))
         config.baseForegroundColor = tint
         config.contentInsets = .zero
-        let button = QueueRowButton(configuration: config, primaryAction: UIAction { _ in action() })
+        let button = QueueRowButton(configuration: config, primaryAction: UIAction { _ in action() }).hqPad()
         button.accessibilityLabel = label
         // 44 pt wide; 36 pt tall in the row (the card keeps its height) with a 44 pt tall touch target.
-        button.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        button.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        button.widthAnchor.constraint(equalToConstant: dp(44)).isActive = true
+        button.heightAnchor.constraint(equalToConstant: dp(36)).isActive = true
         return button
     }
 }
@@ -437,7 +437,7 @@ final class ChatQueueCard: UIView {
 /// A queue row's Send Now / ⋯: its touch target reaches 44 pt tall around the 36 pt row height.
 private final class QueueRowButton: UIButton {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        bounds.insetBy(dx: 0, dy: min(0, (bounds.height - 44) / 2)).contains(point)
+        bounds.insetBy(dx: 0, dy: min(0, (bounds.height - dp(44)) / 2)).contains(point)
     }
 }
 
@@ -449,12 +449,13 @@ private final class QueueWordsButton: UIButton {
     init(content: UIView) {
         self.content = content
         super.init(frame: .zero)
+        hqPad()   // [mac-idiom] the app draws this button itself
         content.isUserInteractionEnabled = false
         content.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
         NSLayoutConstraint.activate([
-            content.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            content.topAnchor.constraint(equalTo: topAnchor, constant: dp(4)),
+            content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(4)),
             content.leadingAnchor.constraint(equalTo: leadingAnchor),
             content.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
@@ -471,6 +472,6 @@ private final class QueueWordsButton: UIButton {
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        bounds.insetBy(dx: 0, dy: min(0, (bounds.height - 44) / 2)).contains(point)
+        bounds.insetBy(dx: 0, dy: min(0, (bounds.height - dp(44)) / 2)).contains(point)
     }
 }

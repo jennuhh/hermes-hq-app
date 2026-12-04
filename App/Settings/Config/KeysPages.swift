@@ -255,8 +255,8 @@ struct EnvKeyRow: View {
             Button {
                 router.push(label, EnvKeyEditor(key: info.key, label: label, model: model))
             } label: {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: dp(12)) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         // [mac] Held, the label in the secondary colour, as a held form row's (`MacFormRow`).
                         Text(label).foregroundStyle(held && DeviceWord.isMac ? Color.hqLabel2 : Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                         Text(stateText).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
@@ -327,7 +327,7 @@ struct EnvNumberRow: View {
         // [mac] Stress test 2026-10-28 round 8: the row is the form row itself (its one height; the field's own width and
         // height, leading text, as `MacNumberField`), with a problem under the field as the config numbers show theirs.
         MacFormRow(label: label) {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: dp(3)) {
                 TextField(prompt, text: $text, prompt: MacField.prompt(prompt))
                     .multilineTextAlignment(.leading)
                     .monospacedDigit()
@@ -395,7 +395,7 @@ struct EnvSwitchRow: View {
                 Haptics.play(.selection)
                 model.setSwitch(info, on)
             }), disabled: model.busy.contains(info.key))
-            .padding(.vertical, base.isEmpty || DeviceWord.isMac ? 0 : 4)   // [mac] Stress test 2026-10-28 round 8: the form's row room
+            .padding(.vertical, base.isEmpty || DeviceWord.isMac ? 0 : dp(4))   // [mac] Stress test 2026-10-28 round 8: the form's row room
             .accessibilityIdentifier("env-switch.\(info.key)")
         } else {
             // Stress test 2026-10-28 #84, round 2 (both): laid out as a switch row (title and note on the left, the
@@ -417,8 +417,8 @@ struct EnvSwitchRow: View {
                         .buttonStyle(MacPopUpButtonStyle())   // [mac] Stress test 2026-10-28 round 8: no second fade
                 }
             } else {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .center, spacing: dp(12)) {
+                VStack(alignment: .leading, spacing: dp(2)) {
                     Text(label).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                     if !text.isEmpty {
                         Text(text).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
@@ -428,7 +428,7 @@ struct EnvSwitchRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 unknownMenu(word: word) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: dp(4)) {
                         Text(word)
                         Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption).weight(.semibold))
                             .accessibilityHidden(true)
@@ -436,7 +436,7 @@ struct EnvSwitchRow: View {
                     .foregroundStyle(Color.hqLabel2)
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, dp(4))
             }
         }
     }

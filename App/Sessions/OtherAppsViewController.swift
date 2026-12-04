@@ -102,7 +102,7 @@ final class OtherAppsViewController: UIViewController, UICollectionViewDelegate 
                 if WorkingArc.ringHidesSeparator(indexPath, ringed: { self?.ringed($0) == true }) {
                     separator.bottomSeparatorVisibility = .hidden
                 }
-                separator.bottomSeparatorInsets = NSDirectionalEdgeInsets(top: 0, leading: ListGutter.side + 40 + 12, bottom: 0, trailing: ListGutter.side)
+                separator.bottomSeparatorInsets = NSDirectionalEdgeInsets(top: 0, leading: ListGutter.side + dp(40) + dp(12), bottom: 0, trailing: ListGutter.side)
                 return separator
             }
             let section = NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
@@ -138,7 +138,7 @@ final class OtherAppsViewController: UIViewController, UICollectionViewDelegate 
                 SessionRowView(session: session, ownerName: owner.name, ownerHead: owner.head,
                                time: ListTime.string(session.lastActive), busy: busy, detail: detail, muted: muted,
                                titleLines: 2, onMore: onMore)
-            }
+            }.hqMargins()
             .margins(.all, 0)
             cell.accessibilityIdentifier = "session-row-\(session.id)"
             cell.configurationUpdateHandler = { cell, state in
@@ -157,7 +157,7 @@ final class OtherAppsViewController: UIViewController, UICollectionViewDelegate 
             let section = self.sections[indexPath.section]
             let title = section.title, source = section.source
             let first = indexPath.section == 0
-            header.contentConfiguration = UIHostingConfiguration { SessionDateHeaderView(title: title, source: source, first: first) }.margins(.all, 0)
+            header.contentConfiguration = UIHostingConfiguration { SessionDateHeaderView(title: title, source: source, first: first) }.hqMargins().margins(.all, 0)
             header.backgroundConfiguration = .clear()
         }
         dataSource = UICollectionViewDiffableDataSource<String, String>(collectionView: collectionView) { collectionView, indexPath, id in

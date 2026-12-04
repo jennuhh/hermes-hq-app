@@ -70,7 +70,7 @@ final class SoulEditorViewController: UIViewController, UITextViewDelegate, Esca
         textView.textColor = HQPalette.label
         textView.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: HQFont.mono(ofSize: 15, weight: .regular))
         textView.adjustsFontForContentSizeCategory = true
-        textView.textContainerInset = UIEdgeInsets(top: 12, left: 16, bottom: 24, right: 16)
+        textView.textContainerInset = UIEdgeInsets(top: dp(12), left: dp(16), bottom: dp(24), right: dp(16))
         textView.alwaysBounceVertical = true
         textView.keyboardDismissMode = .interactive
         textView.isEditable = false
@@ -114,9 +114,9 @@ final class SoulEditorViewController: UIViewController, UITextViewDelegate, Esca
             stack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             stack.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
-            placeholder.topAnchor.constraint(equalTo: textView.topAnchor, constant: 12),
-            placeholder.leadingAnchor.constraint(equalTo: textView.leadingAnchor, constant: 21),
-            placeholder.trailingAnchor.constraint(equalTo: textView.trailingAnchor, constant: -21),
+            placeholder.topAnchor.constraint(equalTo: textView.topAnchor, constant: dp(12)),
+            placeholder.leadingAnchor.constraint(equalTo: textView.leadingAnchor, constant: dp(21)),
+            placeholder.trailingAnchor.constraint(equalTo: textView.trailingAnchor, constant: -dp(21)),
         ])
 
         let center = NotificationCenter.default
@@ -431,7 +431,7 @@ final class SoulNoticeView: UIView {
     private let card = UIView()
     private let titleLabel = UILabel()
     private let reasonLabel = UILabel()
-    private let retry = UIButton(configuration: .tinted())
+    private let retry = UIButton(configuration: .tinted()).hqPad()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -460,19 +460,19 @@ final class SoulNoticeView: UIView {
         let stack = UIStackView(arrangedSubviews: [titleLabel, reasonLabel, retry])
         stack.axis = .vertical
         stack.alignment = .leading
-        stack.spacing = 4
-        stack.setCustomSpacing(10, after: reasonLabel)
+        stack.spacing = dp(4)
+        stack.setCustomSpacing(dp(10), after: reasonLabel)
         stack.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(stack)
         NSLayoutConstraint.activate([
-            card.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            card.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
-            card.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            card.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
-            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
-            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+            card.topAnchor.constraint(equalTo: topAnchor, constant: dp(8)),
+            card.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(4)),
+            card.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(16)),
+            card.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(16)),
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: dp(12)),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -dp(12)),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: dp(16)),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -dp(16)),
         ])
         accessibilityContainerType = .semanticGroup
     }

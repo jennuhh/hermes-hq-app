@@ -145,7 +145,7 @@ import UniformTypeIdentifiers
             guard !action.attributes.contains(.disabled), let controller else { return }
             // Dismissed first: the action may present its own picker or alert from the chat.
             controller.dismiss(animated: true) {
-                let control = UIButton(type: .system)
+                let control = UIButton(type: .system).hqPad()
                 control.addAction(action, for: .touchUpInside)
                 control.sendActions(for: .touchUpInside)
             }
@@ -183,25 +183,25 @@ import UniformTypeIdentifiers
         }
 
         var body: some View {
-            VStack(spacing: 14) {
-                header.padding(.bottom, 2)
+            VStack(spacing: dp(14)) {
+                header.padding(.bottom, dp(2))
                 if let submenu {
                     card(visible(submenu.children))
                 } else {
                     if let photos {
                         if canAttach {
                             ComposerRecentPhotosView { provider in bridge.select(provider, callback: onPhoto) }
-                                .frame(height: 148)
-                                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                                .frame(height: dp(148))
+                                .clipShape(RoundedRectangle(cornerRadius: dp(26), style: .continuous))
                                 .accessibilityIdentifier("composer.plus.recentPhotos")
                         } else if let note = photos.subtitle {
                             Text(note).font(Font(HQFont.style(.footnote))).foregroundStyle(Color.hqMuted)
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, dp(4))
                         }
                     }
                     let quick = visible(tiles)
                     if !quick.isEmpty {
-                        HStack(spacing: 10) {
+                        HStack(spacing: dp(10)) {
                             ForEach(Array(quick.enumerated()), id: \.offset) { _, element in tile(element) }
                         }
                     }
@@ -211,7 +211,7 @@ import UniformTypeIdentifiers
             }
             .padding(.horizontal, SheetCloseDisc.inset)
             .padding(.top, SheetCloseDisc.inset)
-            .padding(.bottom, 20)
+            .padding(.bottom, dp(20))
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bridge.fit($0) }
             .frame(maxHeight: .infinity, alignment: .top)
             .hqGlassSheetPage()   // [glass-audit] the fitted (half-height) sheet sits on the app's glass
@@ -230,12 +230,12 @@ import UniformTypeIdentifiers
 
         @ViewBuilder private func tile(_ element: UIMenuElement) -> some View {
             let look = Self.tileLook((element as? UIAction)?.accessibilityIdentifier, title: element.title)
-            let face = VStack(spacing: 7) {
+            let face = VStack(spacing: dp(7)) {
                 if let image = element.image {
                     Image(uiImage: image.withRenderingMode(.alwaysTemplate))
                         .font(Font(HQFont.scaled(24, like: .body, cap: 30)))
                         .foregroundStyle(look.ink)
-                        .frame(height: 30)
+                        .frame(height: dp(30))
                 }
                 Text(look.word)
                     .font(Font(HQFont.style(.footnote, weight: .medium, cap: 17)))
@@ -243,7 +243,7 @@ import UniformTypeIdentifiers
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
-            .frame(maxWidth: .infinity, minHeight: 86)
+            .frame(maxWidth: .infinity, minHeight: dp(86))
             .contentShape(Rectangle())
             if let action = element as? UIAction {
                 Button { bridge.perform(action) } label: { face }
@@ -298,13 +298,13 @@ import UniformTypeIdentifiers
         private func card(_ items: [UIMenuElement]) -> some View {
             VStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, element in
-                    if index > 0 { Divider().padding(.leading, 62).padding(.trailing, 18) }
+                    if index > 0 { Divider().padding(.leading, dp(62)).padding(.trailing, dp(18)) }
                     rowButton(element)
                 }
             }
-            .background(cardFill, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous)
+            .background(cardFill, in: RoundedRectangle(cornerRadius: dp(26), style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: dp(26), style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: dp(26), style: .continuous)
                 .strokeBorder(Self.cardEdge, lineWidth: HQShape.hairline))
         }
 
@@ -328,13 +328,13 @@ import UniformTypeIdentifiers
         }
 
         private func row(title: String, subtitle: String?, image: UIImage?, trailing: String?) -> some View {
-            HStack(spacing: 16) {
+            HStack(spacing: dp(16)) {
                 if let image {
                     Image(uiImage: image.withRenderingMode(.alwaysTemplate))
                         .font(Font(HQFont.scaled(20, like: .body)))
-                        .frame(width: 30)
+                        .frame(width: dp(30))
                 }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: dp(2)) {
                     Text(title).font(Font(HQFont.scaled(19, like: .body)))
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle).font(Font(HQFont.style(.footnote))).foregroundStyle(Color.hqMuted)
@@ -345,8 +345,8 @@ import UniformTypeIdentifiers
                     Image(systemName: trailing).font(Font(HQFont.scaled(15, weight: .semibold, like: .body))).foregroundStyle(Color.hqMuted)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: dp(60), alignment: .leading)
+            .padding(.horizontal, dp(16))
             .contentShape(Rectangle())
         }
 
@@ -357,8 +357,8 @@ import UniformTypeIdentifiers
                 configuration.label
                     .opacity(enabled ? 1 : 0.4)
                     .background(configuration.isPressed ? Color.hqFill3 : fill,
-                                in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                in: RoundedRectangle(cornerRadius: dp(24), style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: dp(24), style: .continuous)
                         .strokeBorder(Content.cardEdge, lineWidth: HQShape.hairline))
             }
         }
@@ -377,7 +377,7 @@ import UniformTypeIdentifiers
 /// The + button opens the context sheet. [composer-bar]
 /// The composer takes its glass away (a plain glyph on the bar); a press shows the mic's soft circle behind it.
 final class ComposerPlusButton: UIView {
-    let button = UIButton(type: .system)
+    let button = UIButton(type: .system).hqPad()
     private let pressedCircle = ComposerGlassButton.makePressedCircle()
     private let glass: UIVisualEffectView = {
         let effect = UIGlassEffect(style: .regular)
@@ -470,10 +470,10 @@ final class ComposerPlusButton: UIView {
         super.layoutSubviews()
         glass.frame = bounds
         button.frame = glass.contentView.bounds
-        pressedCircle.frame = glass.contentView.bounds.insetBy(dx: 4, dy: 4)
+        pressedCircle.frame = glass.contentView.bounds.insetBy(dx: dp(4), dy: dp(4))
         pressedCircle.layer.cornerRadius = pressedCircle.bounds.width / 2
         disc.isHidden = !usesDisc
-        let discSide: CGFloat = 36
+        let discSide: CGFloat = dp(36)
         disc.bounds = CGRect(x: 0, y: 0, width: discSide, height: discSide)   // (the press scales it: no frame)
         disc.center = CGPoint(x: bounds.midX, y: bounds.midY)
         PointerEffects.outlineDidLayout(button)
@@ -481,7 +481,7 @@ final class ComposerPlusButton: UIView {
 
     /// A 48 pt hit box around the 44 pt slot.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        bounds.insetBy(dx: -2, dy: -2).contains(point)
+        bounds.insetBy(dx: -dp(2), dy: -dp(2)).contains(point)
     }
 
     var isEnabledForAttaching: Bool {

@@ -44,7 +44,7 @@ import UIKit
         guard let chat else { return }
         dock.axis = .vertical
         dock.alignment = .center
-        dock.spacing = 8
+        dock.spacing = dp(8)
         dock.translatesAutoresizingMaskIntoConstraints = false
         dock.accessibilityIdentifier = "room.dock"
         chat.view.insertSubview(dock, belowSubview: jumpButton)
@@ -55,14 +55,14 @@ import UIKit
         hostedApprovalCard.widthAnchor.constraint(equalTo: dock.widthAnchor).isActive = true
         replyChip.widthAnchor.constraint(equalTo: dock.widthAnchor).isActive = true
         mentions.widthAnchor.constraint(equalTo: dock.widthAnchor).isActive = true
-        let sides = [dock.leadingAnchor.constraint(equalTo: chat.view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
-                     chat.view.safeAreaLayoutGuide.trailingAnchor.constraint(equalTo: dock.trailingAnchor, constant: 12)]
+        let sides = [dock.leadingAnchor.constraint(equalTo: chat.view.safeAreaLayoutGuide.leadingAnchor, constant: dp(12)),
+                     chat.view.safeAreaLayoutGuide.trailingAnchor.constraint(equalTo: dock.trailingAnchor, constant: dp(12))]
         // [macpass-chat] On the Mac the @ list stood 7 pt wider each side than the message box under it: it takes the
         // box's edges, as the / drawer does.
         if DeviceWord.isMac { chat.followsDockSides(sides) }
         NSLayoutConstraint.activate(sides + [
             dock.bottomAnchor.constraint(equalTo: chat.composer.topAnchor, constant: -8 - chat.composer.boxRise),   // [macpass-chat] 8 pt clear of the Mac's box, as the / drawer
-            jumpButton.bottomAnchor.constraint(lessThanOrEqualTo: dock.topAnchor, constant: -8),
+            jumpButton.bottomAnchor.constraint(lessThanOrEqualTo: dock.topAnchor, constant: -dp(8)),
         ])
         replyChip.onClose = { [weak self] in self?.room.replyTarget = nil }
         pausedCapsule.onResume = { [weak self] in
@@ -92,7 +92,7 @@ import UIKit
     /// The top of what the dock shows (the transcript ends above it); nil when it shows nothing.
     var dockTop: CGFloat? {
         guard !dock.isHidden, dock.arrangedSubviews.contains(where: { !$0.isHidden }), dock.frame.height > 1 else { return nil }
-        return dock.frame.minY - 4
+        return dock.frame.minY - dp(4)
     }
 
     // MARK: State
@@ -496,7 +496,7 @@ final class RoomReplyChip: UIView {
     private let glass = roomGlass(radius: 18)
     private let header = roomLabel(.footnote, weight: .semibold, color: ChatPalette.tintText)
     private let line = roomLabel(.footnote, color: ChatPalette.label2)
-    private let close = UIButton(type: .system)
+    private let close = UIButton(type: .system).hqPad()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -508,7 +508,7 @@ final class RoomReplyChip: UIView {
         texts.isAccessibilityElement = true
         texts.accessibilityIdentifier = "room.reply"
         glass.contentView.addSubview(texts)
-        close.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)), for: .normal)
+        close.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(13), weight: .semibold)), for: .normal)
         close.tintColor = ChatPalette.label2
         close.accessibilityLabel = "Cancel thread reply"
         close.accessibilityIdentifier = "room.reply.cancel"
@@ -518,14 +518,14 @@ final class RoomReplyChip: UIView {
         NSLayoutConstraint.activate([
             glass.topAnchor.constraint(equalTo: topAnchor), glass.bottomAnchor.constraint(equalTo: bottomAnchor),
             glass.leadingAnchor.constraint(equalTo: leadingAnchor), glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            texts.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 16),
-            texts.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: 9),
-            texts.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -9),
-            texts.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -4),
-            close.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -4),
+            texts.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(16)),
+            texts.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: dp(9)),
+            texts.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -dp(9)),
+            texts.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -dp(4)),
+            close.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(4)),
             close.centerYAnchor.constraint(equalTo: glass.contentView.centerYAnchor),
-            close.widthAnchor.constraint(equalToConstant: 44), close.heightAnchor.constraint(equalToConstant: 44),
-            glass.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
+            close.widthAnchor.constraint(equalToConstant: dp(44)), close.heightAnchor.constraint(equalToConstant: dp(44)),
+            glass.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(48)),
         ])
         texts.accessibilityLabel = ""
         self.texts = texts
@@ -550,8 +550,8 @@ final class RoomPausedCapsule: UIView {
     var onResume: (() -> Void)?
     var onShow: (() -> Void)?
     private let glass = roomGlass(radius: nil)
-    private let words = UIButton(type: .system)
-    private let resume = UIButton(type: .system)
+    private let words = UIButton(type: .system).hqPad()
+    private let resume = UIButton(type: .system).hqPad()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -563,14 +563,14 @@ final class RoomPausedCapsule: UIView {
             .applying(UIImage.SymbolConfiguration(weight: .semibold))
         wordsConfig.imagePadding = 6
         wordsConfig.baseForegroundColor = ChatPalette.label
-        wordsConfig.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 6)
+        wordsConfig.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(16), bottom: 0, trailing: dp(6))
         words.configuration = wordsConfig
         words.accessibilityIdentifier = "room.paused"
         words.maximumContentSizeCategory = .accessibilityLarge
         words.addAction(UIAction { [weak self] _ in self?.onShow?() }, for: .touchUpInside)
         var resumeConfig = UIButton.Configuration.plain()
         resumeConfig.baseForegroundColor = ChatPalette.tintText
-        resumeConfig.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 16)
+        resumeConfig.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(6), bottom: 0, trailing: dp(16))
         resumeConfig.titleLineBreakMode = .byTruncatingTail   // one word: never broken across lines
         resume.configuration = resumeConfig
         resume.accessibilityIdentifier = "room.resume"
@@ -592,7 +592,7 @@ final class RoomPausedCapsule: UIView {
             glass.leadingAnchor.constraint(equalTo: leadingAnchor), glass.trailingAnchor.constraint(equalTo: trailingAnchor),
             row.topAnchor.constraint(equalTo: glass.contentView.topAnchor), row.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
             row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor), row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
         ])
     }
 
@@ -620,7 +620,7 @@ final class RoomContinueCapsule: UIView {
     var onContinue: (() -> Void)?
     private let glass = roomGlass(radius: nil)
     private let label = roomLabel(.subheadline, color: ChatPalette.label)
-    private let button = UIButton(type: .system)
+    private let button = UIButton(type: .system).hqPad()
     private var busy = false
 
     override init(frame: CGRect) {
@@ -629,7 +629,7 @@ final class RoomContinueCapsule: UIView {
         label.text = "Round limit reached"
         var config = UIButton.Configuration.plain()
         config.baseForegroundColor = ChatPalette.tintText
-        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 16)
+        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(8), bottom: 0, trailing: dp(16))
         button.configuration = config
         button.accessibilityIdentifier = "room.continue"
         button.addAction(UIAction { [weak self] _ in self?.onContinue?() }, for: .touchUpInside)
@@ -639,16 +639,16 @@ final class RoomContinueCapsule: UIView {
         let row = UIStackView(arrangedSubviews: [label, button])
         row.axis = .horizontal
         row.alignment = .center
-        row.spacing = 8
+        row.spacing = dp(8)
         row.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(row)
         NSLayoutConstraint.activate([
             glass.topAnchor.constraint(equalTo: topAnchor), glass.bottomAnchor.constraint(equalTo: bottomAnchor),
             glass.leadingAnchor.constraint(equalTo: leadingAnchor), glass.trailingAnchor.constraint(equalTo: trailingAnchor),
             row.topAnchor.constraint(equalTo: glass.contentView.topAnchor), row.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
-            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 16),
+            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(16)),
             row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
         ])
     }
 
@@ -676,8 +676,8 @@ final class RoomHostedApprovalCard: UIView {
     private let glass = roomGlass(radius: 18)
     private let titleLabel = roomLabel(.subheadline, weight: .semibold, color: ChatPalette.label, lines: 2)
     private let detailLabel = roomLabel(.footnote, color: ChatPalette.label2, lines: 4)
-    private let allowButton = UIButton(type: .system)
-    private let denyButton = UIButton(type: .system)
+    private let allowButton = UIButton(type: .system).hqPad()
+    private let denyButton = UIButton(type: .system).hqPad()
     private var currentAction: HostedPendingAction?
     private var lastKey = ""
 
@@ -686,7 +686,7 @@ final class RoomHostedApprovalCard: UIView {
         addSubview(glass)
         var allowCfg = UIButton.Configuration.filled()
         allowCfg.title = "Allow Once"
-        allowCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+        allowCfg.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(12), bottom: dp(6), trailing: dp(12))
         allowButton.configuration = allowCfg
         allowButton.accessibilityIdentifier = "room.approval.allow"
         allowButton.addAction(UIAction { [weak self] _ in
@@ -697,7 +697,7 @@ final class RoomHostedApprovalCard: UIView {
         var denyCfg = UIButton.Configuration.bordered()
         denyCfg.title = "Deny"
         denyCfg.baseForegroundColor = ChatPalette.red
-        denyCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+        denyCfg.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(12), bottom: dp(6), trailing: dp(12))
         denyButton.configuration = denyCfg
         denyButton.accessibilityIdentifier = "room.approval.deny"
         denyButton.addAction(UIAction { [weak self] _ in
@@ -707,19 +707,19 @@ final class RoomHostedApprovalCard: UIView {
 
         let buttons = UIStackView(arrangedSubviews: [allowButton, denyButton, UIView()])
         buttons.axis = .horizontal
-        buttons.spacing = 8
+        buttons.spacing = dp(8)
         let stack = UIStackView(arrangedSubviews: [titleLabel, detailLabel, buttons])
         stack.axis = .vertical
-        stack.spacing = 6
+        stack.spacing = dp(6)
         stack.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(stack)
         NSLayoutConstraint.activate([
             glass.topAnchor.constraint(equalTo: topAnchor), glass.bottomAnchor.constraint(equalTo: bottomAnchor),
             glass.leadingAnchor.constraint(equalTo: leadingAnchor), glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: 12),
-            stack.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -12),
-            stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -14),
+            stack.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: dp(12)),
+            stack.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -dp(12)),
+            stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(14)),
+            stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(14)),
         ])
         accessibilityIdentifier = "room.approval.card"
     }
@@ -777,8 +777,8 @@ final class RoomMentionList: UIView {
         NSLayoutConstraint.activate([
             glass.topAnchor.constraint(equalTo: topAnchor), glass.bottomAnchor.constraint(equalTo: bottomAnchor),
             glass.leadingAnchor.constraint(equalTo: leadingAnchor), glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: 4),
-            scroll.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -4),
+            scroll.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: dp(4)),
+            scroll.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -dp(4)),
             scroll.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor),
             stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
@@ -867,14 +867,14 @@ private final class RoomMentionRow: UIControl {
         addSubview(face)
         addSubview(texts)
         NSLayoutConstraint.activate([
-            face.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            face.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(14)),
             face.centerYAnchor.constraint(equalTo: centerYAnchor),
-            face.widthAnchor.constraint(equalToConstant: 28), face.heightAnchor.constraint(equalToConstant: 28),
-            texts.leadingAnchor.constraint(equalTo: face.trailingAnchor, constant: 10),
-            texts.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -14),
-            texts.topAnchor.constraint(equalTo: topAnchor, constant: 7),
-            texts.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -7),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
+            face.widthAnchor.constraint(equalToConstant: dp(28)), face.heightAnchor.constraint(equalToConstant: dp(28)),
+            texts.leadingAnchor.constraint(equalTo: face.trailingAnchor, constant: dp(10)),
+            texts.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -dp(14)),
+            texts.topAnchor.constraint(equalTo: topAnchor, constant: dp(7)),
+            texts.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(7)),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: dp(48)),
         ])
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -888,7 +888,7 @@ private final class RoomMentionRow: UIControl {
             #else
             radius = HQShape.radius(8, .control)
             #endif
-            return PointerEffects.Outline(rect: self.bounds.insetBy(dx: 4, dy: 1), radius: radius, strong: false)
+            return PointerEffects.Outline(rect: self.bounds.insetBy(dx: dp(4), dy: 1), radius: radius, strong: false)
         }
     }
 
@@ -941,11 +941,11 @@ final class RoomEmptyView: UIView {
         [name, members, hint].forEach(stack.addArrangedSubview)
         stack.axis = .vertical
         stack.alignment = .center
-        stack.spacing = 6
-        stack.setCustomSpacing(12, after: avatar)
-        stack.setCustomSpacing(10, after: members)
+        stack.spacing = dp(6)
+        stack.setCustomSpacing(dp(12), after: avatar)
+        stack.setCustomSpacing(dp(10), after: members)
         addSubview(stack)
-        NSLayoutConstraint.activate([avatar.widthAnchor.constraint(equalToConstant: 56), avatar.heightAnchor.constraint(equalToConstant: 56)])
+        NSLayoutConstraint.activate([avatar.widthAnchor.constraint(equalToConstant: dp(56)), avatar.heightAnchor.constraint(equalToConstant: dp(56))])
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -966,7 +966,7 @@ final class RoomEmptyView: UIView {
         // does; the name stays. Centred in what's left, a little high, like the intro.
         squeezed.forEach { $0.isHidden = false }
         squeezed = []
-        let column = min(320, bounds.width - 64)
+        let column = min(320, bounds.width - dp(64))
         let fitting = { self.stack.systemLayoutSizeFitting(CGSize(width: column, height: UIView.layoutFittingCompressedSize.height),
                                                            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel) }
         var fit = fitting()

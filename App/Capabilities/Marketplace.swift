@@ -327,7 +327,7 @@ final class MarketplaceController: SearchPageHost<HQScaledRoot<MarketplaceView>>
             bar.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -trailing),
             bar.centerYAnchor.constraint(equalTo: box.centerYAnchor),
             box.widthAnchor.constraint(equalToConstant: 250 + trailing),
-            box.heightAnchor.constraint(equalToConstant: 44),
+            box.heightAnchor.constraint(equalToConstant: dp(44)),
         ])
         macSearch = bar
         // [Mac AAA 2026-11-16] In the Desktop Look the look's own 4 pt outlined field (as Sessions' and Jobs' searches),
@@ -343,7 +343,7 @@ final class MarketplaceController: SearchPageHost<HQScaledRoot<MarketplaceView>>
     }
 
     /// How far in from the bar item's end the field's bar stops (measured in the tour pictures).
-    private static let searchEndInset: CGFloat = 15
+    private static let searchEndInset: CGFloat = MacIdiom.pt(15)
     private var macSearch: UISearchBar?
 
     @MainActor required dynamic init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -382,7 +382,7 @@ final class MarketplaceController: SearchPageHost<HQScaledRoot<MarketplaceView>>
         // margins on the Mac, so the field stops where they do (its own stack in the sidebar; the Sort button stays put).
         if DeviceWord.isMac, let bar = navigationController?.navigationBar {
             bar.insetsLayoutMarginsFromSafeArea = false
-            bar.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20)
+            bar.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: dp(20), bottom: 0, trailing: dp(20))
         }
     }
 
@@ -478,9 +478,9 @@ struct MarketplaceView: View {
                 HQHairline(axis: .vertical).ignoresSafeArea(edges: .bottom)
             }
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 26) {
+                LazyVStack(alignment: .leading, spacing: dp(26)) {
                     if !wide {
-                        VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: dp(10)) {
                             kindPicker
                             if model.bots.count > 1 { gridInstallTo }
                         }
@@ -511,8 +511,8 @@ struct MarketplaceView: View {
                 // One inset at every width on the Mac; a wide iPad keeps its 24.
                 .padding(.leading, wide ? Self.wideSide : MacInset.side)
                 .padding(.trailing, (wide ? Self.wideSide : MacInset.side) + ScrollBarLane.listTrailing)
-                .padding(.top, wide ? 20 : 10)
-                .padding(.bottom, 32)
+                .padding(.top, wide ? dp(20) : dp(10))
+                .padding(.bottom, dp(32))
             }
             .modifier(SoftEdgeOnlyScrolled(on: DeviceWord.isMac))
         }
@@ -520,9 +520,9 @@ struct MarketplaceView: View {
         .background(Color(uiColor: HQPalette.groupedPage))
     }
 
-    /// The page is drawn at 77 % on the Mac: this is about 800 pt of window. Narrower (a listing open beside it), the
+    /// In design points (`MacIdiom`): about 800 pt of window on the Mac. Narrower (a listing open beside it), the
     /// side list folds into the segments and chips.
-    private static var sideAt: CGFloat { (1040 * max(1, min(HQFont.scale, 1.25))).rounded() }
+    private static var sideAt: CGFloat { (1040 * max(MacIdiom.design, min(HQFont.scale, 1.25 * MacIdiom.design))).rounded() }
 
     // MARK: The side list
 
@@ -533,7 +533,7 @@ struct MarketplaceView: View {
         let skillRows = skillCategories
         return VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: dp(2)) {
                     // Mac pass round 4: not lit over search results (the store front isn't what shows then); a click
                     // on it while searching goes back to the store front, the search emptied.
                     sideRow("Discover", symbol: "star", count: nil,
@@ -560,20 +560,20 @@ struct MarketplaceView: View {
                         }
                     }
                 }
-                .padding(.leading, 12)
+                .padding(.leading, dp(12))
                 .padding(.trailing, 12 + ScrollBarLane.listTrailing)
-                .padding(.vertical, 16)
+                .padding(.vertical, dp(16))
             }
             if model.bots.count > 1 {
                 HQHairline()
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(6)) {
                     Text("Install To").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
                     installToMenu { popFace(nil, model.botName).frame(maxWidth: .infinity) }
                 }
-                .padding(14)
+                .padding(dp(14))
             }
         }
-        .frame(width: 264)
+        .frame(width: dp(264))
     }
 
     /// Skills' categories with their counts, A to Z with "Other" last.
@@ -591,28 +591,28 @@ struct MarketplaceView: View {
 
     private func sideHead(_ title: String) -> some View {
         Text(title.uppercased()).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
-            .padding(.horizontal, 10).padding(.top, 18).padding(.bottom, 4)
+            .padding(.horizontal, dp(10)).padding(.top, dp(18)).padding(.bottom, dp(4))
             .accessibilityAddTraits(.isHeader)
     }
 
     private func sideRow(_ title: String, symbol: String, count: Int?, on: Bool, id: String, action: @escaping () -> Void) -> some View {
         let shape = RoundedRectangle(cornerRadius: HQShape.radius(8, .control), style: .continuous)
         return Button { HQMotion.withAnimation(.snappy) { action(); state.resetPaging() } } label: {
-            HStack(spacing: 9) {
+            HStack(spacing: dp(9)) {
                 // [Mac AAA 2026-11-16] A wide symbol (Agentic AI's people with waves) ran 3 pt past its column and
                 // all but touched its name: drawn a size down when it doesn't fit, so every name keeps its gap.
                 ViewThatFits(in: .horizontal) {
                     Image(systemName: symbol).font(Font.hq(.subheadline))
                     Image(systemName: symbol).font(Font.hq(.subheadline)).imageScale(.small)
                 }
-                .foregroundStyle(on ? Color.hqTint : Color.hqLabel2).frame(width: 24)
+                .foregroundStyle(on ? Color.hqTint : Color.hqLabel2).frame(width: dp(24))
                 Text(title).font(Font.hq(.subheadline).weight(on && !DeviceWord.isMac ? .semibold : .regular)).foregroundStyle(Color.hqLabel).lineLimit(1)   // [type] Mac: the fill shows the choice
                 Spacer(minLength: 4)
                 if let count {
                     Text(count.formatted()).font(Font.hq(.caption)).monospacedDigit().foregroundStyle(on ? Color.hqTint : Color.hqLabel2)
                 }
             }
-            .padding(.horizontal, 10).padding(.vertical, 7)
+            .padding(.horizontal, dp(10)).padding(.vertical, dp(7))
             .background(on ? Color.hqTint.opacity(0.14) : Color.clear, in: shape)
             .contentShape(Rectangle())
         }
@@ -637,12 +637,12 @@ struct MarketplaceView: View {
         let blurb = state.trimmed.isEmpty ? (plugin?.blurb ?? (category == nil && state.kind == .skills ? "Ready-made know-how your bots load when a task needs it." : nil)) : nil
         // [mac] Mac pass round 3: beside an open plugin at 900 pt the column is ~250 pt, and Sort beside the heading
         // squeezed "Memory" to "Mem-ory" over two lines with its blurb four lines deep. There Sort goes under it.
-        let stacked = Self.titleLines(wide: wide) > 1 && pageWidth > 0 && pageWidth < 420
-        let row = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-            : AnyLayout(HStackLayout(alignment: .lastTextBaseline, spacing: 16))
-        return VStack(alignment: .leading, spacing: 12) {
+        let stacked = Self.titleLines(wide: wide) > 1 && pageWidth > 0 && pageWidth < dp(420)
+        let row = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(10)))
+            : AnyLayout(HStackLayout(alignment: .lastTextBaseline, spacing: dp(16)))
+        return VStack(alignment: .leading, spacing: dp(12)) {
             row {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(title).font(Font.hq(.title).weight(.hqBold)).foregroundStyle(Color.hqLabel).lineLimit(Self.titleLines(wide: wide))
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
@@ -674,15 +674,15 @@ struct MarketplaceView: View {
 
     /// A pop-up button's face: "Sort  Most Stars ⌃".
     private func popFace(_ lead: String?, _ value: String) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: dp(6)) {
             if let lead { Text(lead).foregroundStyle(Color.hqLabel2) }
             Text(value).foregroundStyle(Color.hqLabel).lineLimit(1)
             Spacer(minLength: 0)
             Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption2).weight(.semibold)).foregroundStyle(Color.hqLabel2)
-                .padding(.leading, MacPopUpInsets.chevronGap - 6)
+                .padding(.leading, MacPopUpInsets.chevronGap - dp(6))
         }
         .font(Font.hq(.subheadline))
-        .padding(.leading, MacPopUpInsets.leading).padding(.trailing, MacPopUpInsets.trailing).padding(.vertical, 6)   // [popup-room]
+        .padding(.leading, MacPopUpInsets.leading).padding(.trailing, MacPopUpInsets.trailing).padding(.vertical, dp(6))   // [popup-room]
         .background(Color(uiColor: MacPush.fill), in: RoundedRectangle(cornerRadius: MacField.radius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: MacField.radius, style: .continuous).strokeBorder(Color(uiColor: MacPush.stroke)))
         .contentShape(Rectangle())
@@ -692,14 +692,14 @@ struct MarketplaceView: View {
 
     /// This week's pick large, with its picture whole, and the other picks down its right side.
     private func storeHero(_ picks: [PluginCatalogEntry]) -> some View {
-        let heroContentWidth = max(0, pageWidth - 264 - 2 * Self.wideSide - ScrollBarLane.listTrailing)
-        let sideWidth = min(400, max(280, (heroContentWidth * 0.42).rounded()))
-        let stackSide = heroContentWidth < 760
+        let heroContentWidth = max(0, pageWidth - dp(264) - 2 * Self.wideSide - ScrollBarLane.listTrailing)
+        let sideWidth = min(dp(400), max(dp(280), (heroContentWidth * 0.42).rounded()))
+        let stackSide = heroContentWidth < dp(760)
         let pickH = Self.sidePickHeight
         let heroH = Self.heroHeight
         return Group {
             if stackSide || picks.count <= 1 {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: dp(14)) {
                     MarketplaceHero(entry: picks[0], installed: model.installedPlugin(for: picks[0]) != nil) { install in
                         openPlugin(picks[0], install: install)
                     }
@@ -711,19 +711,19 @@ struct MarketplaceView: View {
                     }
                 }
             } else {
-                HStack(alignment: .top, spacing: 14) {
+                HStack(alignment: .top, spacing: dp(14)) {
                     MarketplaceHero(entry: picks[0], installed: model.installedPlugin(for: picks[0]) != nil) { install in
                         openPlugin(picks[0], install: install)
                     }
                     ScrollView(showsIndicators: false) {
-                        VStack(spacing: 10) {
+                        VStack(spacing: dp(10)) {
                             ForEach(picks.dropFirst()) { entry in
                                 Button { openPlugin(entry) } label: {
-                                    HStack(spacing: 12) {
+                                    HStack(spacing: dp(12)) {
                                         MarketplaceBanner(url: entry.image, name: entry.title, symbol: entry.category.symbol)
                                             .frame(width: min(150, (sideWidth * 0.36).rounded()), height: max(84, (pickH - 20).rounded()))
                                             .clipShape(RoundedRectangle(cornerRadius: HQShape.radius(8, .tile), style: .continuous))
-                                        VStack(alignment: .leading, spacing: 3) {
+                                        VStack(alignment: .leading, spacing: dp(3)) {
                                             Text(entry.title).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel).lineLimit(1)
                                             Text(PluginCatalogEntry.styled(entry.summary)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                                                 .lineLimit(2)
@@ -731,7 +731,7 @@ struct MarketplaceView: View {
                                         }
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                     }
-                                    .padding(10)
+                                    .padding(dp(10))
                                     .frame(minHeight: pickH)
                                     .background(Color(uiColor: HQPalette.card), in: marketplaceCardShape)
                                     .overlay { marketplaceCardShape.strokeBorder(Color(uiColor: MarketplaceHero.edge)) }
@@ -754,9 +754,9 @@ struct MarketplaceView: View {
         .accessibilityIdentifier("marketplace.featured")
     }
 
-    private static var heroHeight: CGFloat { (344 * max(1, HQFont.scale)).rounded() }
+    private static var heroHeight: CGFloat { (344 * max(MacIdiom.design, HQFont.scale)).rounded() }
     /// Three picks and their two 10 pt gaps fill the hero's height.
-    private static var sidePickHeight: CGFloat { ((heroHeight - 20) / 3).rounded() }
+    private static var sidePickHeight: CGFloat { ((heroHeight - dp(20)) / 3).rounded() }
 
     /// Where the card is the page's colour (the Desktop Look, the light iOS look) an outline is its edge.
     private var marketplaceCardShape: RoundedRectangle {
@@ -797,7 +797,7 @@ struct MarketplaceView: View {
     }
 
     private static var wideSide: CGFloat { DeviceWord.isMac ? MacInset.side : 24 }
-    private static let gridColumns = [GridItem(.adaptive(minimum: 350), spacing: 12, alignment: .top)]
+    private static let gridColumns = [GridItem(.adaptive(minimum: 350), spacing: dp(12), alignment: .top)]
 
     /// A titled part of the grid page: its name (and See All), what it is (`about`), what it holds, a line under it.
     /// Owner 2026-11-17 (Mac calls Q16): a shelf's description sits under its title, above its cards, as the page's
@@ -805,9 +805,9 @@ struct MarketplaceView: View {
     private func gridSection<Content: View>(_ title: String, about: String? = nil, note: String? = nil,
                                             seeAll: (title: String, id: String, action: () -> Void)? = nil,
                                             @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
+        VStack(alignment: .leading, spacing: dp(10)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                     if !title.isEmpty {
                         Text(title).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel).accessibilityAddTraits(.isHeader)
                     }
@@ -829,14 +829,14 @@ struct MarketplaceView: View {
     }
 
     private func cards<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        LazyVGrid(columns: Self.gridColumns, alignment: .leading, spacing: 12) { content() }
+        LazyVGrid(columns: Self.gridColumns, alignment: .leading, spacing: dp(12)) { content() }
     }
 
     /// A card of the grid: what it holds on the card's colour, lit under the pointer.
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         content()
-            .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 128, alignment: .topLeading)   // the Mac draws the page at 77 %
+            .padding(dp(14))
+            .frame(maxWidth: .infinity, minHeight: dp(128), alignment: .topLeading)
             .background(Color(uiColor: HQPalette.card), in: marketplaceCardShape)
             .overlay { marketplaceCardShape.strokeBorder(Color(uiColor: MarketplaceHero.edge)) }
             .contentShape(marketplaceCardShape)
@@ -884,10 +884,10 @@ struct MarketplaceView: View {
                            installed: Bool, open: @escaping () -> Void, install: @escaping () -> Void) -> some View {
         card {
             Button(action: open) {
-                HStack(alignment: .top, spacing: 12) {
-                    MarketplaceTile(symbol: symbol, color: color, size: 46)
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
+                HStack(alignment: .top, spacing: dp(12)) {
+                    MarketplaceTile(symbol: symbol, color: color, size: dp(46))
+                    VStack(alignment: .leading, spacing: dp(3)) {
+                        HStack(spacing: dp(6)) {
                             Text(title).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel).lineLimit(1)
                             if let badge { PluginTierBadge(words: badge) }
                         }
@@ -895,8 +895,8 @@ struct MarketplaceView: View {
                             .multilineTextAlignment(.leading)
                         Spacer(minLength: 6)
                         (line ?? Text(" ")).font(Font.hq(.caption)).foregroundStyle(Color(uiColor: HQPalette.cardNote)).lineLimit(1)
-                            .padding(.trailing, 92)   // Install's room
-                            .frame(minHeight: 26)
+                            .padding(.trailing, dp(92))   // Install's room
+                            .frame(minHeight: dp(26))
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -908,11 +908,11 @@ struct MarketplaceView: View {
                 if installed {
                     Label("Installed", systemImage: "checkmark.circle.fill").labelStyle(.titleAndIcon)
                         .font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqGreen)
-                        .frame(minHeight: 26)
+                        .frame(minHeight: dp(26))
                 } else {
                     Button(action: install) {
                         Text("Install").font(Font.hq(.caption).weight(.hqBold)).foregroundStyle(Color.hqTint)
-                            .padding(.horizontal, 14).frame(minHeight: 26)
+                            .padding(.horizontal, dp(14)).frame(minHeight: dp(26))
                             .background(Color.hqTint.opacity(0.14), in: HQPill())
                             .contentShape(HQPill())
                     }
@@ -931,7 +931,7 @@ struct MarketplaceView: View {
     }
 
     private func gridNote(_ words: String, retry: (id: String, action: () async -> Void)? = nil) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: dp(12)) {
             Text(words).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
             if let retry {
                 // [Mac AAA 2026-11-16] the app's push button, as every other Try Again (it drew as a bare blue word)
@@ -1028,9 +1028,9 @@ struct MarketplaceView: View {
     }
 
     private func wordsCard(_ title: String, _ blurb: String, symbol: String) -> some View {
-        HStack(spacing: 12) {
-            MarketplaceTile(symbol: symbol, color: MarketplaceTile.color(for: title), size: 46)
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: dp(12)) {
+            MarketplaceTile(symbol: symbol, color: MarketplaceTile.color(for: title), size: dp(46))
+            VStack(alignment: .leading, spacing: dp(3)) {
                 Text(title).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
                 Text(blurb).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(3).multilineTextAlignment(.leading)
             }
@@ -1104,7 +1104,7 @@ struct MarketplaceView: View {
         Button(action: action) {
             Text("Show \(left.formatted()) More")   // Owner 2026-11-17 (Mac calls Q12): was "Show More (35 left)"
                 .font(Font.hq(.subheadline)).foregroundStyle(Color.hqTint)
-                .padding(.horizontal, 14).padding(.vertical, 7)
+                .padding(.horizontal, dp(14)).padding(.vertical, dp(7))
                 .background(Color(uiColor: HQPalette.card), in: HQPill())
                 .contentShape(HQPill())
         }
@@ -1118,7 +1118,7 @@ struct MarketplaceView: View {
         if let error {
             gridNote("The Marketplace’s \(what) didn’t load. \(error)", retry: ("marketplace.retry.\(what)", retry))
         } else {
-            HStack(spacing: 10) {
+            HStack(spacing: dp(10)) {
                 ProgressView()
                 Text("Loading \(what)…").foregroundStyle(Color.hqLabel2)
             }
@@ -1224,13 +1224,13 @@ struct MarketplaceView: View {
             .hqDesktopBareRow()
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 6, trailing: 0))
+            .listRowInsets(EdgeInsets(top: dp(4), leading: 0, bottom: dp(6), trailing: 0))
             if state.kind != .connectors {   // [connect-find] no Official / Certified / Community for apps
                 chips
                     .hqDesktopBareRow()
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
+                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: dp(4), trailing: 0))
             }
         }
         if model.bots.count > 1 {
@@ -1244,7 +1244,7 @@ struct MarketplaceView: View {
                         .hqDesktopBareRow()
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                        .listRowInsets(EdgeInsets(top: 0, leading: dp(4), bottom: 0, trailing: dp(4)))
                 }
                 .listSectionSpacing(.compact)
             }
@@ -1264,17 +1264,17 @@ struct MarketplaceView: View {
         #if targetEnvironment(macCatalyst)
         // [mac] Mac pass round 3 (FEEL D32): a sideways strip can't be wheeled with a plain mouse, and the chips past
         // the window's edge were out of reach. On the Mac they wrap onto a second line instead.
-        return PagesFlowLayout(spacing: 8, lineSpacing: 8) {
+        return PagesFlowLayout(spacing: dp(8), lineSpacing: 8) {
             chipItems(tiers: tiers, categories: categories, tags: tags, withCategories: withCategories)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, dp(2))
         .frame(maxWidth: .infinity, alignment: .leading)
         #else
         return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: dp(8)) {
                 chipItems(tiers: tiers, categories: categories, tags: tags, withCategories: withCategories)
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, dp(2))
         }
         .scrollClipDisabled()
         #endif
@@ -1313,7 +1313,7 @@ struct MarketplaceView: View {
                     }
                         .font(Font.hq(.subheadline)).foregroundStyle(Color.hqTint).buttonStyle(.plain)
                         // The chips' own height: wrapped lines line up from the top, so Clear sat high beside them.
-                        .padding(.vertical, 8).contentShape(Rectangle())
+                        .padding(.vertical, dp(8)).contentShape(Rectangle())
                         .accessibilityIdentifier("marketplace.clear")
                 }
     }
@@ -1321,9 +1321,9 @@ struct MarketplaceView: View {
     /// The upright line between the chips' groups (a bare Divider lies flat outside an HStack, as in the Mac's wrap).
     @ViewBuilder private var chipDivider: some View {
         #if targetEnvironment(macCatalyst)
-        HQHairline(axis: .vertical, length: 18).padding(.vertical, 6)
+        HQHairline(axis: .vertical, length: 18).padding(.vertical, dp(6))
         #else
-        Divider().frame(height: 18)
+        Divider().frame(height: dp(18))
         #endif
     }
 
@@ -1354,7 +1354,7 @@ struct MarketplaceView: View {
         if !plugsShown && !skillsShown {
             if let error = (plugsMissing ? plugins.error : nil) ?? (skillsMissing ? skills.error : nil) {
                 Section {
-                    Text(error).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true).padding(.vertical, 2)
+                    Text(error).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true).padding(.vertical, dp(2))
                     Button("Try Again") { Task { await plugins.load(force: true); await skills.load(force: true) } }
                         .accessibilityIdentifier("marketplace.retry")
                 }
@@ -1374,7 +1374,7 @@ struct MarketplaceView: View {
                 Section {
                     if found.isEmpty {
                         Text(state.trimmed.isEmpty ? "Nothing here matches these filters." : "Nothing in the Marketplace matches “\(state.trimmed)”.")
-                            .foregroundStyle(Color.hqLabel2).padding(.vertical, 4)
+                            .foregroundStyle(Color.hqLabel2).padding(.vertical, dp(4))
                             .accessibilityIdentifier("marketplace.none")
                     }
                     ForEach(found.prefix(state.limit)) { row($0) }
@@ -1425,15 +1425,15 @@ struct MarketplaceView: View {
         Section {
             if let error {
                 Text("The Marketplace’s \(what) didn’t load. \(error)")
-                    .foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true).padding(.vertical, 2)
+                    .foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true).padding(.vertical, dp(2))
                 Button("Try Again") { Task { await retry() } }
                     .accessibilityIdentifier("marketplace.retry.\(what)")
             } else {
-                HStack(spacing: 10) {
+                HStack(spacing: dp(10)) {
                     ProgressView()
                     Text("Loading \(what)…").foregroundStyle(Color.hqLabel2)
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, dp(2))
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("marketplace.loading.\(what)")
             }
@@ -1462,7 +1462,7 @@ struct MarketplaceView: View {
     @ViewBuilder private var shelves: some View {
         if plugins.entries == nil, let error = plugins.error {
             Section {
-                Text(error).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true).padding(.vertical, 2)
+                Text(error).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true).padding(.vertical, dp(2))
                 Button("Try Again") { Task { await plugins.load(force: true) } }
                     .accessibilityIdentifier("marketplace.retry")
             }
@@ -1486,7 +1486,7 @@ struct MarketplaceView: View {
                     if skills.entries == nil {
                         // Failed or still reading: the shelf stays, saying so (it had vanished).
                         if let error = skills.error {
-                            Text(error).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true).padding(.vertical, 2)
+                            Text(error).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true).padding(.vertical, dp(2))
                             Button("Try Again") { Task { await skills.load(force: true) } }
                                 .accessibilityIdentifier("marketplace.retry.skills")
                         } else {
@@ -1664,12 +1664,12 @@ struct MarketplaceInstallTo: View {
             }
         } label: {
             if compact {
-                HStack(spacing: 4) {
+                HStack(spacing: dp(4)) {
                     Text("\(Text("Install to ").foregroundStyle(Color.hqLabel2))\(Text(model.botName).fontWeight(.semibold).foregroundStyle(Color.hqLabel))")
                     Image(systemName: "chevron.up.chevron.down").imageScale(.small).foregroundStyle(Color.hqLabel2)
                 }
                 .font(Font.hq(.footnote))
-                .frame(minHeight: 32)
+                .frame(minHeight: dp(32))
                 .contentShape(Rectangle())
             } else {
                 SettingsMenuRowFace(label: Text("Install To").foregroundStyle(Color.hqLabel), value: model.botName)
@@ -1703,14 +1703,14 @@ struct MarketplaceChipFace: View {
     var menu = false
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: dp(5)) {
             Text(title).font(Font.hq(.subheadline).weight(on && !DeviceWord.isMac ? .semibold : .regular))   // [type] Mac: the fill shows the choice
             if let count { Text(count.formatted()).font(Font.hq(.footnote)).foregroundStyle(on ? Color.hqTint : Color.hqLabel2) }
             if menu { Image(systemName: "chevron.down").font(Font.hq(.caption2).weight(.semibold)) }
         }
         .foregroundStyle(on ? Color.hqTint : Color.hqLabel)
         // [ui-sizing 2026-11-09] 12 / 8 as the Kanban and Sessions chips (11 / 6, about 30 pt), with a 44 pt touch.
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .padding(.horizontal, dp(12)).padding(.vertical, dp(8))
         .background(on ? Color.hqTint.opacity(0.14) : Color.hqFill3, in: HQPill())
         .fixedSize()
         .contentShape(HQPill().inset(by: -5))
@@ -1727,10 +1727,10 @@ struct SkillCatalogRow: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 ConnectorSymbolTile(name: entry.name, symbol: SkillCatalogRow.symbol(entry), size: 34)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(2)) {
+                    HStack(spacing: dp(6)) {
                         Text(entry.name).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel).lineLimit(1)
                         PluginTierBadge(words: entry.badge)
                     }
@@ -1749,7 +1749,7 @@ struct SkillCatalogRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if chevron { SettingsChevron() }
             }
-            .padding(.vertical, 3)
+            .padding(.vertical, dp(3))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1829,37 +1829,37 @@ struct MarketplaceHero: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: dp(8)) {
                 Text("FEATURED THIS WEEK").font(Font.hq(.caption).weight(.hqBold)).foregroundStyle(Color.hqTint)
                 Text(entry.title).font(Font.hq(.largeTitle).weight(.hqBold)).foregroundStyle(Color.hqLabel)
                     .lineLimit(2).minimumScaleFactor(0.7)
-                HStack(spacing: 6) {
+                HStack(spacing: dp(6)) {
                     if let tier = entry.tierWord { PluginTierBadge(words: tier) }
                     Text("by \(entry.maintainer)").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(1)
                 }
                 Text(PluginCatalogEntry.styled(entry.summary)).font(Font.hq(.body)).foregroundStyle(Color.hqLabel2)
                     .lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
-                HStack(spacing: 10) {
+                HStack(spacing: dp(10)) {
                     if installed {
                         Label("Installed", systemImage: "checkmark.circle.fill").font(Font.hq(.subheadline).weight(.semibold))
                             .foregroundStyle(Color.hqGreen)
                     } else {
                         Button { open(true) } label: {
-                            Text("Install").font(Font.hq(.subheadline).weight(.semibold)).frame(minWidth: 84, minHeight: 30)
+                            Text("Install").font(Font.hq(.subheadline).weight(.semibold)).frame(minWidth: dp(84), minHeight: dp(30))
                         }
                         .hqGlassProminentButtonStyle()
                         .accessibilityIdentifier("marketplace.featured.install-\(entry.name)")
                     }
                     Button { open(false) } label: {
-                        Text("Details").font(Font.hq(.subheadline).weight(.semibold)).frame(minWidth: 84, minHeight: 30)
+                        Text("Details").font(Font.hq(.subheadline).weight(.semibold)).frame(minWidth: dp(84), minHeight: dp(30))
                     }
                     .hqBorderedButtonStyle()
                     .accessibilityIdentifier("marketplace.featured.details-\(entry.name)")
                 }
             }
-            .padding(26)
-            .frame(width: 400, alignment: .leading)
+            .padding(dp(26))
+            .frame(width: dp(400), alignment: .leading)
             .frame(maxHeight: .infinity, alignment: .topLeading)
             Group {
                 if let image {
@@ -1868,10 +1868,10 @@ struct MarketplaceHero: View {
                         .shadow(color: .black.opacity(0.3), radius: 14, y: 6)
                         .transition(.opacity)
                 } else {
-                    MarketplaceTile(symbol: entry.category.symbol, color: entry.category.storeColor, size: 120)
+                    MarketplaceTile(symbol: entry.category.symbol, color: entry.category.storeColor, size: dp(120))
                 }
             }
-            .padding(.vertical, 26).padding(.trailing, 26)
+            .padding(.vertical, dp(26)).padding(.trailing, dp(26))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background {
@@ -1921,7 +1921,7 @@ struct MarketplaceCarousel: View {
                 rowArrow("chevron.right", label: "Next", enabled: at < entries.count - 1) { step(to: at + 1) }
             }
             // [mac] Kept inside the carousel's bounds so the trailing arrow never overhangs into the vertical scroll bar lane.
-            .padding(.horizontal, 8)
+            .padding(.horizontal, dp(8))
         }
         #endif
     }
@@ -1934,7 +1934,7 @@ struct MarketplaceCarousel: View {
     private func rowArrow(_ symbol: String, label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
-                .frame(width: 34, height: 34)
+                .frame(width: dp(34), height: dp(34))
                 .background(.regularMaterial, in: Circle())
                 .overlay { Circle().strokeBorder(Color(uiColor: HQPalette.separator)) }
                 .shadow(color: .black.opacity(0.15), radius: 4, y: 1)
@@ -1952,14 +1952,14 @@ struct MarketplaceCarousel: View {
             // [mac] Clipped to the column (no `scrollClipDisabled`) with a soft edge fade so peeking cards stay clear
             // of the outer pane's vertical scroll bar lane instead of bleeding underneath it.
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(entries) { entry in card(entry).frame(width: 340, height: 318).id(entry.id) }
+                LazyHStack(alignment: .top, spacing: dp(14)) {
+                    ForEach(entries) { entry in card(entry).frame(width: dp(340), height: dp(318)).id(entry.id) }
                 }
                 .scrollTargetLayout()
             }
             .scrollPosition(id: $shown, anchor: .leading)
             .scrollIndicators(.never)
-            .hqScrollEdgeFade(width: 24)
+            .hqScrollEdgeFade(width: dp(24))
             .overlay { rowArrows }
             .accessibilityIdentifier("marketplace.featured")
         } else {
@@ -1968,19 +1968,19 @@ struct MarketplaceCarousel: View {
     }
 
     private var pages: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: dp(8)) {
             TabView(selection: $page) {
                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                    card(entry).tag(index).padding(.horizontal, 2)
+                    card(entry).tag(index).padding(.horizontal, dp(2))
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(height: typeSize.isAccessibilitySize ? 470 : slim ? 136 : 330)
+            .frame(height: typeSize.isAccessibilitySize ? dp(470) : slim ? dp(136) : dp(330))
             if entries.count > 1 {
-                HStack(spacing: 6) {
+                HStack(spacing: dp(6)) {
                     ForEach(entries.indices, id: \.self) { index in
                         Capsule().fill(index == page ? Color.hqTint : Color.hqLabel3.opacity(0.5))
-                            .frame(width: index == page ? 16 : 6, height: 6)
+                            .frame(width: index == page ? dp(16) : dp(6), height: dp(6))
                     }
                 }
                 .animation(HQMotion.swiftUI(.snappy), value: page)
@@ -1995,7 +1995,7 @@ struct MarketplaceCarousel: View {
                 }
             }
         }
-        .padding(.bottom, 4)
+        .padding(.bottom, dp(4))
         .accessibilityIdentifier("marketplace.featured")
     }
 
@@ -2009,12 +2009,12 @@ struct MarketplaceCarousel: View {
     }
 
     private func slimCard(_ entry: PluginCatalogEntry) -> some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: dp(12)) {
             MarketplaceBanner(url: entry.image, name: entry.title, symbol: entry.category.symbol)
-                .frame(width: 96, height: 96)
+                .frame(width: dp(96), height: dp(96))
                 .clipShape(RoundedRectangle(cornerRadius: HQShape.radius(12, .card), style: .continuous))
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: dp(3)) {
+                HStack(spacing: dp(6)) {
                     if let tier = entry.tierWord { PluginTierBadge(words: tier) }
                     Text(entry.maintainer).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
                 }
@@ -2022,27 +2022,27 @@ struct MarketplaceCarousel: View {
                 Text(PluginCatalogEntry.styled(entry.summary)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     if installed(entry) {
                         Label("Installed", systemImage: "checkmark.circle.fill").font(Font.hq(.footnote).weight(.semibold))
                             .foregroundStyle(Color.hqGreen)
                     } else {
                         Button { open(entry, true) } label: {
-                            Text("Install").font(Font.hq(.footnote).weight(.semibold)).frame(minWidth: 56, minHeight: 22)
+                            Text("Install").font(Font.hq(.footnote).weight(.semibold)).frame(minWidth: dp(56), minHeight: dp(22))
                         }
                         .hqGlassProminentButtonStyle()
                         .accessibilityIdentifier("marketplace.featured.install-\(entry.name)")
                     }
                     Button { open(entry, false) } label: {
-                        Text("Details").font(Font.hq(.footnote).weight(.semibold)).frame(minWidth: 56, minHeight: 22)
+                        Text("Details").font(Font.hq(.footnote).weight(.semibold)).frame(minWidth: dp(56), minHeight: dp(22))
                     }
                     .hqBorderedButtonStyle()
                     .accessibilityIdentifier("marketplace.featured.details-\(entry.name)")
                 }
-                .padding(.top, 3)
+                .padding(.top, dp(3))
             }
         }
-        .padding(10)
+        .padding(dp(10))
         .background(Color(uiColor: HQPalette.card), in: RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous))
         .onTapGesture { open(entry, false) }
@@ -2055,8 +2055,8 @@ struct MarketplaceCarousel: View {
             MarketplaceBanner(url: entry.image, name: entry.title, symbol: entry.category.symbol, wholeUpTo: DeviceWord.isMac ? 150 : nil)
                 .frame(height: DeviceWord.isMac ? nil : 150)
                 .clipped()
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: dp(6)) {
+                HStack(spacing: dp(6)) {
                     if let tier = entry.tierWord { PluginTierBadge(words: tier) }
                     Text("by \(entry.maintainer)").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
                 }
@@ -2065,25 +2065,25 @@ struct MarketplaceCarousel: View {
                     .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                 Spacer(minLength: 0)
-                HStack(spacing: 10) {
+                HStack(spacing: dp(10)) {
                     if installed(entry) {
                         Label("Installed", systemImage: "checkmark.circle.fill").font(Font.hq(.subheadline).weight(.semibold))
                             .foregroundStyle(Color.hqGreen)
                     } else {
                         Button { open(entry, true) } label: {
-                            Text("Install").font(Font.hq(.subheadline).weight(.semibold)).frame(minWidth: 70, minHeight: 28)
+                            Text("Install").font(Font.hq(.subheadline).weight(.semibold)).frame(minWidth: dp(70), minHeight: dp(28))
                         }
                         .hqGlassProminentButtonStyle()
                         .accessibilityIdentifier("marketplace.featured.install-\(entry.name)")
                     }
                     Button { open(entry, false) } label: {
-                        Text("Details").font(Font.hq(.subheadline).weight(.semibold)).frame(minWidth: 70, minHeight: 28)
+                        Text("Details").font(Font.hq(.subheadline).weight(.semibold)).frame(minWidth: dp(70), minHeight: dp(28))
                     }
                     .hqBorderedButtonStyle()
                     .accessibilityIdentifier("marketplace.featured.details-\(entry.name)")
                 }
             }
-            .padding(14)
+            .padding(dp(14))
         }
         .background(Color(uiColor: HQPalette.card), in: RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous))
@@ -2117,7 +2117,7 @@ struct MarketplaceBanner: View {
     var body: some View {
         ZStack {
             LinearGradient(colors: [Color.hqTint.opacity(0.85), Color.hqTint.opacity(0.45)], startPoint: .topLeading, endPoint: .bottomTrailing)
-            Image(systemName: symbol).font(.system(size: 44, weight: .light)).foregroundStyle(.white.opacity(0.85))   // a11y-font-ok: a placeholder glyph sized to its picture tile
+            Image(systemName: symbol).font(.system(size: dp(44), weight: .light)).foregroundStyle(.white.opacity(0.85))   // a11y-font-ok: a placeholder glyph sized to its picture tile
             if let image, wholeUpTo != nil {
                 ZStack {
                     Color.clear.overlay { Image(uiImage: image).resizable().scaledToFill().blur(radius: 20).opacity(0.55) }.clipped()
@@ -2168,7 +2168,7 @@ struct MarketplaceBanner: View {
                 }
             }
             guard let full = UIImage(data: data) else { return nil }
-            let width: CGFloat = 900
+            let width: CGFloat = dp(900)
             guard full.size.width > width else { return full.preparingForDisplay() }
             let size = CGSize(width: width, height: full.size.height * width / full.size.width)
             return full.preparingThumbnail(of: size)
@@ -2201,16 +2201,16 @@ struct MarketplaceAnywhere: View {
             Section {
                 ForEach(Self.platforms, id: \.name) { platform in
                     Button { open(context) } label: {
-                        HStack(spacing: 12) {
+                        HStack(spacing: dp(12)) {
                             ConnectorSymbolTile(name: platform.name, symbol: platform.symbol, size: 34)
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: dp(2)) {
                                 Text(platform.name).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
                                 Text(platform.blurb).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             SettingsChevron()
                         }
-                        .padding(.vertical, 3)
+                        .padding(.vertical, dp(3))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -2302,7 +2302,7 @@ struct MarketplaceConnectors: View {
             } else if !all.isEmpty {
                 Section {
                     if shown.isEmpty {
-                        Text("No app matches “\(query)”.").foregroundStyle(Color.hqLabel2).padding(.vertical, 4)
+                        Text("No app matches “\(query)”.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(4))
                     }
                     ForEach(shown) { entry in
                         CatalogRow(entry: entry) { router.push(CatalogAppController(model: model, entry: entry, router: router)) }

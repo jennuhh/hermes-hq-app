@@ -16,10 +16,10 @@ enum QueuedAttachmentSummary {
         let view = UIImageView(image: image)
         view.contentMode = .scaleAspectFill
         view.clipsToBounds = true
-        view.layer.cornerRadius = 6
+        view.layer.cornerRadius = dp(6)
         view.layer.cornerCurve = .continuous
-        view.widthAnchor.constraint(equalToConstant: 28).isActive = true
-        view.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        view.widthAnchor.constraint(equalToConstant: dp(28)).isActive = true
+        view.heightAnchor.constraint(equalToConstant: dp(28)).isActive = true
         view.isAccessibilityElement = false
         return view
     }

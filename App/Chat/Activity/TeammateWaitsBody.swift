@@ -19,23 +19,23 @@ final class TeammateWaitsBody: UIView, ShelfMeasuredBody {
     override init(frame: CGRect) {
         super.init(frame: frame)
         stack.axis = .vertical
-        stack.spacing = 6
+        stack.spacing = dp(6)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: dp(2)),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(6)),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(6)),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(8)),
         ])
         list.axis = .vertical
-        list.spacing = 2
+        list.spacing = dp(2)
         stack.addArrangedSubview(list)
         notice.text = BotDeliveryRow.neverResentNotice
         notice.isHidden = true
         notice.accessibilityIdentifier = "chat.teammates.notice"
         let noticeWrap = UIStackView(arrangedSubviews: [notice])
-        noticeWrap.layoutMargins = UIEdgeInsets(top: 2, left: 10, bottom: 2, right: 10)
+        noticeWrap.layoutMargins = UIEdgeInsets(top: dp(2), left: dp(10), bottom: dp(2), right: dp(10))
         noticeWrap.isLayoutMarginsRelativeArrangement = true
         stack.addArrangedSubview(noticeWrap)
         accessibilityIdentifier = "chat.teammates.list"
@@ -102,8 +102,8 @@ private final class TeammateWaitRow: ShelfRowControl {
     private let age = UILabel()
     private let status = ShelfText.label(ShelfText.footnote, color: ChatPalette.label2, lines: 2)
     private let preview = ShelfText.label(ShelfText.footnote, color: ChatPalette.label2, lines: 2)
-    private let openButton = UIButton(type: .system)
-    private let dismissButton = UIButton(type: .system)
+    private let openButton = UIButton(type: .system).hqPad()
+    private let dismissButton = UIButton(type: .system).hqPad()
     private let col = PassThroughStackView()
     private let divider = UIView()
     private var dividerHeight: NSLayoutConstraint?
@@ -145,7 +145,7 @@ private final class TeammateWaitRow: ShelfRowControl {
         openCfg.baseBackgroundColor = ChatPalette.tint
         openCfg.baseForegroundColor = ChatPalette.tintText
         openCfg.titleTextAttributesTransformer = buttonFont
-        openCfg.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12)
+        openCfg.contentInsets = NSDirectionalEdgeInsets(top: dp(5), leading: dp(12), bottom: dp(5), trailing: dp(12))
         openButton.configuration = openCfg
         openButton.addAction(UIAction { [weak self] _ in
             guard let self, !self.target.isEmpty else { return }
@@ -157,7 +157,7 @@ private final class TeammateWaitRow: ShelfRowControl {
         dismissCfg.title = "Dismiss"
         dismissCfg.baseForegroundColor = ChatPalette.label2
         dismissCfg.titleTextAttributesTransformer = buttonFont
-        dismissCfg.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 10, bottom: 5, trailing: 10)
+        dismissCfg.contentInsets = NSDirectionalEdgeInsets(top: dp(5), leading: dp(10), bottom: dp(5), trailing: dp(10))
         dismissButton.configuration = dismissCfg
         dismissButton.addAction(UIAction { [weak self] _ in
             guard let self, !self.deliveryId.isEmpty else { return }
@@ -170,20 +170,20 @@ private final class TeammateWaitRow: ShelfRowControl {
         let header = UIStackView(arrangedSubviews: [title, age])
         header.axis = .horizontal
         header.alignment = .firstBaseline
-        header.spacing = 8
+        header.spacing = dp(8)
         header.isUserInteractionEnabled = false
 
         let spacer = UIView()
         spacer.isUserInteractionEnabled = false
         let buttons = PassThroughStackView(arrangedSubviews: [openButton, dismissButton, spacer])
         buttons.axis = .horizontal
-        buttons.spacing = 4
+        buttons.spacing = dp(4)
         buttons.alignment = .center
 
         for v: UIView in [header, status, preview, buttons] { col.addArrangedSubview(v) }
         col.axis = .vertical
-        col.spacing = 2
-        col.setCustomSpacing(6, after: preview)
+        col.spacing = dp(2)
+        col.setCustomSpacing(dp(6), after: preview)
         col.translatesAutoresizingMaskIntoConstraints = false
 
         divider.backgroundColor = ChatPalette.separator
@@ -201,17 +201,17 @@ private final class TeammateWaitRow: ShelfRowControl {
         }
 
         NSLayoutConstraint.activate([
-            spinner.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            spinner.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(10)),
             spinner.firstBaselineAnchor.constraint(equalTo: title.firstBaselineAnchor),
-            spinner.widthAnchor.constraint(equalToConstant: 16),
+            spinner.widthAnchor.constraint(equalToConstant: dp(16)),
             mark.centerXAnchor.constraint(equalTo: spinner.centerXAnchor),
             mark.centerYAnchor.constraint(equalTo: title.firstBaselineAnchor, constant: -ShelfText.footnote.capHeight / 2),
-            col.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            col.leadingAnchor.constraint(equalTo: spinner.trailingAnchor, constant: 10),
-            col.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            col.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            col.topAnchor.constraint(equalTo: topAnchor, constant: dp(8)),
+            col.leadingAnchor.constraint(equalTo: spinner.trailingAnchor, constant: dp(10)),
+            col.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(10)),
+            col.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(8)),
             divider.leadingAnchor.constraint(equalTo: col.leadingAnchor),
-            divider.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            divider.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(10)),
             divider.bottomAnchor.constraint(equalTo: bottomAnchor),
             dHeight,
         ])

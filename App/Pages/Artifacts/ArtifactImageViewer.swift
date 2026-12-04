@@ -236,8 +236,8 @@ final class ZoomImagePage: UIViewController, UIScrollViewDelegate {
         NSLayoutConstraint.activate([
             spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor), spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             failure.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            failure.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 32),
-            failure.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -32),
+            failure.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: dp(32)),
+            failure.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -dp(32)),
         ])
         let double = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
         double.numberOfTapsRequired = 2
@@ -277,14 +277,14 @@ final class ZoomImagePage: UIViewController, UIScrollViewDelegate {
         config.title = "Open"
         config.image = UIImage(systemName: "safari")
         config.imagePadding = 6
-        let button = UIButton(configuration: config, primaryAction: UIAction { _ in LinkOpener.openOutside(url) })
+        let button = UIButton(configuration: config, primaryAction: UIAction { _ in LinkOpener.openOutside(url) }).hqPad()
         button.accessibilityIdentifier = "artifact.image.open"
         button.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(button)
         NSLayoutConstraint.activate([
-            button.topAnchor.constraint(equalTo: failure.bottomAnchor, constant: 16),
+            button.topAnchor.constraint(equalTo: failure.bottomAnchor, constant: dp(16)),
             button.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
         ])
     }
 

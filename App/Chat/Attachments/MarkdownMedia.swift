@@ -108,7 +108,7 @@ nonisolated enum MarkdownMedia {
         case .audio: symbol = "waveform"
         case .file: symbol = MediaKinds.glyph(MediaKinds.kind(ofName: ref.attachment.name))
         }
-        let config = UIImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+        let config = UIImage.SymbolConfiguration(pointSize: MacIdiom.half(13), weight: .regular)
         guard let image = UIImage(systemName: symbol, withConfiguration: config)?.withTintColor(color, renderingMode: .alwaysOriginal) else {
             return NSAttributedString()
         }

@@ -17,9 +17,9 @@ final class TalkVisualView: UIView {
         var dot: CGFloat
         var dotGap: CGFloat
         var glyph: CGFloat
-        static let dock = Style(size: CGSize(width: 44, height: 32), barWidth: 4, barGap: 4, full: 28, dot: 7, dotGap: 6, glyph: 22)
-        static let field = Style(size: CGSize(width: 28, height: 24), barWidth: 3, barGap: 2.5, full: 20, dot: 5, dotGap: 4, glyph: 16)
-        static let indicator = Style(size: CGSize(width: 16, height: 12), barWidth: 2, barGap: 1.5, full: 12, dot: 3, dotGap: 2, glyph: 10)
+        static let dock = Style(size: CGSize(width: dp(44), height: dp(32)), barWidth: 4, barGap: 4, full: 28, dot: 7, dotGap: 6, glyph: 22)
+        static let field = Style(size: CGSize(width: dp(28), height: dp(24)), barWidth: 3, barGap: 2.5, full: 20, dot: 5, dotGap: 4, glyph: 16)
+        static let indicator = Style(size: CGSize(width: dp(16), height: dp(12)), barWidth: 2, barGap: 1.5, full: 12, dot: 3, dotGap: 2, glyph: 10)
     }
 
     static let size = Style.dock.size

@@ -32,7 +32,7 @@ struct BotPillRail<Extra: View>: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     // [switch-scrolls] Owner 2026-11-17 (a screenshot, the switch ringed): "I want for this to scroll with
                     // everything else in this row". The Bots | Projects switch is the row's first item and scrolls with
                     // the pills (1053 to 1062 held it still at the row's start while they slid under it).
@@ -66,14 +66,14 @@ struct BotPillRail<Extra: View>: View {
                 // pills sat 8 pt under it ("the top bar is so close to the contents"). They get the room the Mac's
                 // rail already has (`DesktopRows.underBar`).
                 .padding(.top, DesktopRows.underBar)
-                .padding(.bottom, Theme.isDesktop ? 2 : 4)
+                .padding(.bottom, Theme.isDesktop ? dp(2) : dp(4))
                 .hqPickGlassRow()
             }
             .modifier(PillRailScrolls(scroll: scroll))
             // [rail-scroller] Owner 2026-11-18 (Mac screenshot): `.hidden` still shows the scroller with a mouse
             // attached, a grey bar over the pills. `.never` hides it there too; a trackpad swipe still scrolls.
             .scrollIndicators(.never)
-            .hqScrollEdgeFade(width: 20, preservesGlass: true)
+            .hqScrollEdgeFade(width: dp(20), preservesGlass: true)
             .onAppear { show(leading == nil ? picked : nil, proxy) }   // [project-page-return] Sessions: from the switch
             .onChange(of: picked) { _, picked in
                 if reduceMotion {

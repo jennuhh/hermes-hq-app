@@ -51,7 +51,7 @@ final class SelectTextViewController: UIViewController, UITextViewDelegate {
         #endif
         textView.dataDetectorTypes = []
         textView.alwaysBounceVertical = true
-        textView.textContainerInset = UIEdgeInsets(top: 12, left: 16, bottom: 16, right: 16)
+        textView.textContainerInset = UIEdgeInsets(top: dp(12), left: dp(16), bottom: dp(16), right: dp(16))
         textView.textContainer.lineFragmentPadding = 0
         textView.accessibilityIdentifier = "select.text"
         textView.translatesAutoresizingMaskIntoConstraints = false
@@ -73,10 +73,10 @@ final class SelectTextViewController: UIViewController, UITextViewDelegate {
             textView.topAnchor.constraint(equalTo: view.topAnchor),
             textView.leadingAnchor.constraint(equalTo: sides.0),
             textView.trailingAnchor.constraint(equalTo: sides.1),
-            textView.bottomAnchor.constraint(equalTo: errorLabel.topAnchor, constant: -4),
+            textView.bottomAnchor.constraint(equalTo: errorLabel.topAnchor, constant: -dp(4)),
             errorLabel.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
             errorLabel.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
-            errorLabel.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -4),
+            errorLabel.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -dp(4)),
         ])
         let copyAll = UIBarButtonItem(title: "Copy All", primaryAction: UIAction { [weak self] _ in self?.copyAll() })
         copyAll.accessibilityIdentifier = "select.copy-all"
@@ -98,7 +98,7 @@ final class SelectTextViewController: UIViewController, UITextViewDelegate {
         else { return }
         fittedWidth = width
         let text = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        let wanted = (text + view.safeAreaInsets.top + view.safeAreaInsets.bottom + 8).rounded(.up)
+        let wanted = (text + view.safeAreaInsets.top + view.safeAreaInsets.bottom + dp(8)).rounded(.up)
         let height = min(SheetStyle.macTallHeight(window), max(220, wanted))
         guard abs(navigation.preferredContentSize.height - height) > 1 else { return }
         navigation.preferredContentSize = CGSize(width: navigation.preferredContentSize.width, height: height)

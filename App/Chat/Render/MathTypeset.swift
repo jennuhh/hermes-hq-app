@@ -21,7 +21,7 @@ nonisolated enum MathTypeset {
     /// fallbacks (a display formula's source card scrolls sideways).
     static let smallest: CGFloat = 0.5
     /// The widest a display formula is set: a phone bubble's words, or a Mac window's narrowest chat column.
-    static var blockWidth: CGFloat { ProcessInfo.processInfo.isMacCatalystApp ? 520 : 300 }
+    static var blockWidth: CGFloat { ProcessInfo.processInfo.isMacCatalystApp ? dp(520) : 300 }
 
     /// TeX that only typesetting shows as written: stacked, rooted, with limits, or laid out in rows. An inline formula
     /// without any (E = mc², x₁ + x₂, α ≤ β) stays the readable text it was: words that wrap, select and are found

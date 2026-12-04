@@ -38,7 +38,7 @@ struct KanbanBoardColumn: Equatable {
     private var columns: [KanbanBoardColumnView] = []
 
     static let gap: CGFloat = MacSpacing.lg
-    static let topGap: CGFloat = 8
+    static let topGap: CGFloat = MacIdiom.pt(8)
     /// [Mac AAA 2026-11-16] The page's one side inset (`MacInset.side`): the columns stood 4 pt left of "Kanban" over
     /// them, where every other Tool's cards (Status, Usage, Spawn Tree) start on the title's edge.
     static let margin: CGFloat = MacInset.side
@@ -133,7 +133,7 @@ struct KanbanBoardColumn: Equatable {
         panel.layer.cornerCurve = .continuous
         addSubview(panel)
 
-        dot.layer.cornerRadius = 4
+        dot.layer.cornerRadius = dp(4)
         name.text = KanbanModel.label(status)
         name.adjustsFontForContentSizeCategory = true
         name.accessibilityTraits = .header
@@ -148,11 +148,11 @@ struct KanbanBoardColumn: Equatable {
         count.setContentCompressionResistancePriority(.required, for: .horizontal)
         countPill.addSubview(count)
         NSLayoutConstraint.activate([
-            count.topAnchor.constraint(equalTo: countPill.topAnchor, constant: 2),
-            count.bottomAnchor.constraint(equalTo: countPill.bottomAnchor, constant: -2),
-            count.leadingAnchor.constraint(equalTo: countPill.leadingAnchor, constant: 7),
-            count.trailingAnchor.constraint(equalTo: countPill.trailingAnchor, constant: -7),
-            countPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 22),
+            count.topAnchor.constraint(equalTo: countPill.topAnchor, constant: dp(2)),
+            count.bottomAnchor.constraint(equalTo: countPill.bottomAnchor, constant: -dp(2)),
+            count.leadingAnchor.constraint(equalTo: countPill.leadingAnchor, constant: dp(7)),
+            count.trailingAnchor.constraint(equalTo: countPill.trailingAnchor, constant: -dp(7)),
+            countPill.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(22)),
         ])
 
         lock.isHidden = !KanbanModel.isLocked(status)
@@ -162,9 +162,9 @@ struct KanbanBoardColumn: Equatable {
         lock.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         let header = UIStackView(arrangedSubviews: [dot, name, lock, UIView(), countPill])
-        header.spacing = 7
+        header.spacing = dp(7)
         header.alignment = .center
-        header.setCustomSpacing(5, after: name)
+        header.setCustomSpacing(dp(5), after: name)
         header.translatesAutoresizingMaskIntoConstraints = false
         if KanbanModel.isLocked(status) {
             header.addInteraction(UIToolTipInteraction(defaultToolTip: KanbanModel.lockedReason(status)))
@@ -180,7 +180,7 @@ struct KanbanBoardColumn: Equatable {
             let group = NSCollectionLayoutGroup.vertical(layoutSize: size, subitems: [NSCollectionLayoutItem(layoutSize: size)])
             let section = NSCollectionLayoutSection(group: group)
             section.interGroupSpacing = 8
-            section.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 10, bottom: 12, trailing: 10)
+            section.contentInsets = NSDirectionalEdgeInsets(top: dp(8), leading: dp(10), bottom: dp(12), trailing: dp(10))
             return ScrollBarLane.keep(section)
         }
         list = UICollectionView(frame: .zero, collectionViewLayout: layout)
@@ -208,28 +208,28 @@ struct KanbanBoardColumn: Equatable {
         headerDividerHeight = dividerHeight
 
         NSLayoutConstraint.activate([
-            dot.widthAnchor.constraint(equalToConstant: 8),
-            dot.heightAnchor.constraint(equalToConstant: 8),
-            header.topAnchor.constraint(equalTo: topAnchor, constant: 11),
-            header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            dot.widthAnchor.constraint(equalToConstant: dp(8)),
+            dot.heightAnchor.constraint(equalToConstant: dp(8)),
+            header.topAnchor.constraint(equalTo: topAnchor, constant: dp(11)),
+            header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(12)),
             header.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(10 + ScrollBarLane.listTrailing)),
-            headerDivider.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 9),
-            headerDivider.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            headerDivider.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            headerDivider.topAnchor.constraint(equalTo: header.bottomAnchor, constant: dp(9)),
+            headerDivider.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(10)),
+            headerDivider.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(10)),
             dividerHeight,
             list.topAnchor.constraint(equalTo: headerDivider.bottomAnchor),
             list.leadingAnchor.constraint(equalTo: leadingAnchor),
             list.trailingAnchor.constraint(equalTo: trailingAnchor),
             list.bottomAnchor.constraint(equalTo: bottomAnchor),
-            empty.topAnchor.constraint(equalTo: headerDivider.bottomAnchor, constant: 24),
-            empty.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            empty.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            empty.topAnchor.constraint(equalTo: headerDivider.bottomAnchor, constant: dp(24)),
+            empty.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(12)),
+            empty.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(12)),
         ])
 
         let cell = UICollectionView.CellRegistration<UICollectionViewCell, String> { [weak self] cell, _, id in
             guard let self, let row = self.board?.row(id) else { return }
             let chosen = self.board?.selected == id
-            cell.contentConfiguration = UIHostingConfiguration { KanbanCardView(row: row, selected: chosen) }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { KanbanCardView(row: row, selected: chosen) }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
             cell.accessibilityIdentifier = "kanban-task-\(id)"
         }
@@ -443,7 +443,7 @@ struct KanbanCardView: View {
     var selected: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var typeSize
-    static let radius: CGFloat = 10
+    static let radius: CGFloat = MacIdiom.pt(10)
 
     var body: some View {
         let _ = Theme.touch()
@@ -454,7 +454,7 @@ struct KanbanCardView: View {
             ? Color.hqTint.opacity(0.65)
             : Color(uiColor: desktop ? UIColor(Color.hqStroke) : HQPalette.cardEdge)
 
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             Text(row.title.isEmpty ? row.id : row.title)
                 .font(Font.hq(.subheadline).weight(.medium))
                 .foregroundStyle(row.isDone ? Color.hqLabel.opacity(0.78) : Color.hqLabel)
@@ -464,9 +464,9 @@ struct KanbanCardView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             if !row.alertBits.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     ForEach(Array(row.alertBits.enumerated()), id: \.offset) { _, bit in
-                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        HStack(alignment: .firstTextBaseline, spacing: dp(5)) {
                             Image(systemName: "exclamationmark.circle.fill")
                                 .font(Font.hq(.caption2))
                                 .foregroundStyle(Color.hqRed)
@@ -475,8 +475,8 @@ struct KanbanCardView: View {
                                 .foregroundStyle(Color.hqRed)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, dp(7))
+                        .padding(.vertical, dp(4))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background {
                             let badge = RoundedRectangle(cornerRadius: desktop ? HQShape.desktopRadius(.inline) : 6, style: .continuous)
@@ -487,18 +487,18 @@ struct KanbanCardView: View {
                 }
             }
             if let running = row.runningText {
-                HStack(spacing: 5) {
+                HStack(spacing: dp(5)) {
                     Circle()
                         .fill(Color.hqGreen)
-                        .frame(width: 6, height: 6)
+                        .frame(width: dp(6), height: dp(6))
                     Text(running)
                         .font(Font.hq(.caption).weight(.medium))
                         .monospacedDigit()
                         .foregroundStyle(Color.hqGreen)
                         .lineLimit(1)
                 }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3.5)
+                .padding(.horizontal, dp(7))
+                .padding(.vertical, dp(3.5))
                 .background {
                     let badge = RoundedRectangle(cornerRadius: desktop ? HQShape.desktopRadius(.inline) : 6, style: .continuous)
                     badge.fill(Color.hqGreen.opacity(0.10))
@@ -508,8 +508,8 @@ struct KanbanCardView: View {
 
             footer
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, dp(12))
+        .padding(.vertical, dp(10))
         // [Mac UI check 2026-11-13] The chosen card is a soft tint with a crisp edge, as other selections are.
         .background {
             ZStack {
@@ -531,13 +531,13 @@ struct KanbanCardView: View {
 
     @ViewBuilder private var footer: some View {
         if typeSize.isAccessibilitySize {
-            HStack(alignment: .top, spacing: 6) {
+            HStack(alignment: .top, spacing: dp(6)) {
                 face
                 accessibleMeta.padding(.top, 1)
             }
         } else {
-            HStack(alignment: .center, spacing: 6) {
-                HStack(alignment: .center, spacing: 6) {
+            HStack(alignment: .center, spacing: dp(6)) {
+                HStack(alignment: .center, spacing: dp(6)) {
                     face
                     if let who = row.assigneeLabel {
                         Text(who)
@@ -549,12 +549,12 @@ struct KanbanCardView: View {
                 }
                 .layoutPriority(0)
                 Spacer(minLength: 4)
-                HStack(alignment: .center, spacing: 6) {
+                HStack(alignment: .center, spacing: dp(6)) {
                     if row.priority > 0 {
                         KanbanPriorityMark(priority: row.priority, compact: true)
                     }
                     if let comments = row.commentCount {
-                        HStack(spacing: 2.5) {
+                        HStack(spacing: dp(2.5)) {
                             Image(systemName: "bubble.left")
                                 .font(Font.hq(.caption2).weight(.medium))
                             Text("\(comments)").monospacedDigit()
@@ -564,7 +564,7 @@ struct KanbanCardView: View {
                         .fixedSize()
                     }
                     if let age = row.ageText {
-                        HStack(spacing: 3) {
+                        HStack(spacing: dp(3)) {
                             if row.isDone {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(Font.hq(.caption2))
@@ -585,7 +585,7 @@ struct KanbanCardView: View {
 
     @ViewBuilder private var face: some View {
         if let who = row.assignee {
-            HeadImage(raw: row.head, profile: who, size: 18)
+            HeadImage(raw: row.head, profile: who, size: dp(18))
         } else {
             KanbanUnassignedAvatar(size: 18, cornerRadius: HQShape.radius(5, .inline), strokeWidth: 1, dash: [2, 2])
         }

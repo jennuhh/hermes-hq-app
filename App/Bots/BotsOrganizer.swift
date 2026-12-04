@@ -470,7 +470,7 @@ import UIKit
         // [botslist] The question is an action sheet anchored on the section's name (`S/ui-bots/section-delete.ts:4-9`), as
         // Delete Bot's is anchored on its row; Cancel is its escape (parity §3 L152).
         let header = host.headerCell(forSection: id)
-        let anchor = header.map { CGRect(x: 20, y: $0.bounds.midY - 4, width: 120, height: 28) }
+        let anchor = header.map { CGRect(x: dp(20), y: $0.bounds.midY - dp(4), width: dp(120), height: dp(28)) }
         TextPrompt.confirm(title: "Delete “\(record.name)”?",
                            message: message,
                            action: "Delete Section", style: header == nil ? .alert : .actionSheet, from: host,
@@ -637,10 +637,10 @@ extension BotsOrganizer: UICollectionViewDragDelegate, UICollectionViewDropDeleg
         guard let cell = collectionView.cellForItem(at: indexPath) else { return nil }
         let parameters = UIDragPreviewParameters()
         if host?.tileBot(at: indexPath) != nil {
-            parameters.visiblePath = UIBezierPath(roundedRect: cell.bounds, cornerRadius: 22)
+            parameters.visiblePath = UIBezierPath(roundedRect: cell.bounds, cornerRadius: dp(22))
             parameters.backgroundColor = HQPalette.lifted
         } else {
-            parameters.visiblePath = UIBezierPath(roundedRect: cell.bounds.insetBy(dx: 6, dy: 2), cornerRadius: 14)
+            parameters.visiblePath = UIBezierPath(roundedRect: cell.bounds.insetBy(dx: dp(6), dy: dp(2)), cornerRadius: dp(14))
         }
         return parameters
     }
@@ -799,7 +799,7 @@ struct BotSectionHintView: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, ListGutter.side)
-            .padding(.vertical, 12)
+            .padding(.vertical, dp(12))
             .accessibilityIdentifier(identifier)
     }
 }

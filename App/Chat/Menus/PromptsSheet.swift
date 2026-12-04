@@ -217,11 +217,11 @@ struct PromptsView: View {
                     // follows the text in both looks), so the words wrap into even lines instead of two long ones and
                     // "Prompt." alone on the last (a 568 pt measure).
                     .frame(maxWidth: HQFont.scaled(370))
-                    .padding(.top, 6)
+                    .padding(.top, dp(6))
                 Button("New Prompt…") { model.edit(nil) }.hqBorderedButtonStyle()
-                    .padding(.top, 16)
+                    .padding(.top, dp(16))
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, dp(24))
             .frame(maxWidth: .infinity)
         } else if GlassSheetKit.designed {
             // [glass-design] The sheets' one empty state (Commands' measures), its line readable on the glass, and New
@@ -245,13 +245,13 @@ struct SavedPromptRow: View {
     var prompt: SavedPrompt
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: dp(3)) {
             Text(prompt.displayTitle).foregroundStyle(Color.hqLabel).lineLimit(1)
             if !prompt.preview.isEmpty {
                 Text(prompt.preview).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(2)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, dp(2))
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }
@@ -323,7 +323,7 @@ final class PromptEditorViewController: UIViewController, UITextViewDelegate {
         textView.adjustsFontForContentSizeCategory = true
         textView.textColor = HQPalette.label
         textView.backgroundColor = .clear
-        textView.textContainerInset = UIEdgeInsets(top: 10, left: 0, bottom: 10, right: 0)
+        textView.textContainerInset = UIEdgeInsets(top: dp(10), left: 0, bottom: dp(10), right: 0)
         textView.textContainer.lineFragmentPadding = 0
         textView.delegate = self
         textView.accessibilityIdentifier = "prompt.text"
@@ -342,23 +342,23 @@ final class PromptEditorViewController: UIViewController, UITextViewDelegate {
         card.addSubview(placeholder)
         let guide = view.keyboardLayoutGuide
         NSLayoutConstraint.activate([
-            card.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
+            card.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: dp(16)),
             card.leadingAnchor.constraint(equalTo: view.readableContentGuide.leadingAnchor),
             card.trailingAnchor.constraint(equalTo: view.readableContentGuide.trailingAnchor),
-            card.bottomAnchor.constraint(equalTo: guide.topAnchor, constant: -16),
-            titleField.topAnchor.constraint(equalTo: card.topAnchor, constant: 6),
-            titleField.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
-            titleField.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
-            titleField.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            rule.topAnchor.constraint(equalTo: titleField.bottomAnchor, constant: 2),
-            rule.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+            card.bottomAnchor.constraint(equalTo: guide.topAnchor, constant: -dp(16)),
+            titleField.topAnchor.constraint(equalTo: card.topAnchor, constant: dp(6)),
+            titleField.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: dp(16)),
+            titleField.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -dp(16)),
+            titleField.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
+            rule.topAnchor.constraint(equalTo: titleField.bottomAnchor, constant: dp(2)),
+            rule.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: dp(16)),
             rule.trailingAnchor.constraint(equalTo: card.trailingAnchor),
             rule.heightAnchor.constraint(equalToConstant: HQShape.pixel(traitCollection.displayScale)),
             textView.topAnchor.constraint(equalTo: rule.bottomAnchor),
-            textView.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
-            textView.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
-            textView.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -4),
-            placeholder.topAnchor.constraint(equalTo: textView.topAnchor, constant: 10),
+            textView.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: dp(16)),
+            textView.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -dp(16)),
+            textView.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -dp(4)),
+            placeholder.topAnchor.constraint(equalTo: textView.topAnchor, constant: dp(10)),
             placeholder.leadingAnchor.constraint(equalTo: textView.leadingAnchor),
             placeholder.trailingAnchor.constraint(lessThanOrEqualTo: textView.trailingAnchor),
         ])

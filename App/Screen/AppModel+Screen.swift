@@ -36,10 +36,10 @@ private struct ScreenInfoRow: View {
             // Over Bot Info, as Watch Browser opens: closing the Screen comes back to the bot's page (UX study #94).
             if let host { ScreenHooks.open(bot, host) }
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: dp(8)) {
                 // An icon, a title and a line under it, as Watch Browser below (UX study #5).
                 Label {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text(kind.menuTitle).foregroundStyle(Color.hqLabel)
                         Text(Self.subtitle(kind)).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                     }
@@ -50,7 +50,7 @@ private struct ScreenInfoRow: View {
                 if ScreenHooks.isLive(bot) { Text("Live").foregroundStyle(Color.hqLabel2) }
                 SettingsChevron()
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, dp(4))
         }
         .accessibilityIdentifier("bot-info.screen")
         .onReceive(NotificationCenter.default.publisher(for: ScreenService.knownChanged)) { _ in seen &+= 1 }

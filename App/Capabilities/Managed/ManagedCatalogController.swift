@@ -113,14 +113,14 @@ struct ManagedCatalogView: View {
         }
         if apps.isEmpty {
             Section {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: dp(8)) {
                     Text("No matching apps").font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
                     if !state.query.isEmpty || state.category != nil {
                         Button("Clear the Search") { state.clear() }
                             .accessibilityIdentifier("managed.catalog.clear")
                     }
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, dp(6))
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("managed.catalog.empty")
             }

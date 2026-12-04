@@ -307,11 +307,11 @@ nonisolated enum PromptFonts {
 }
 
 nonisolated enum PromptLayout {
-    static let cardSide: CGFloat = 16
-    static let headerGap: CGFloat = 8
+    static let cardSide: CGFloat = MacIdiom.pt(16)
+    static let headerGap: CGFloat = MacIdiom.pt(8)
     /// [calm-chat] Wide panes (Mac, iPad) keep interactive cards on a calm left-anchored rail instead of stretching
     /// edge-to-edge across the full 1280 pt Mac column. Narrow phones keep `width - 2 * cardSide`.
-    static var maxCardWidth: CGFloat { DeviceWord.isMac ? 660 : 560 }
+    static var maxCardWidth: CGFloat { DeviceWord.isMac ? dp(660) : 560 }
 
     static func cardWidth(for width: CGFloat) -> CGFloat {
         let available = max(120, width - 2 * cardSide)
@@ -499,7 +499,7 @@ nonisolated enum PromptLayout {
         let innerX = notePadH
         let innerW = cardW - 2 * innerX
         var texts: [PromptPlacedText] = []
-        let cardTop = gap + 6
+        let cardTop = gap + dp(6)
 
         // Every card's header: round mark (terminal / folder / globe, grey once expired) and title.
         let head = noteHeader(approvalTitle(a), glyph: approvalGlyph(a.kind), dim: a.expired, x: side + innerX, y: cardTop + notePadV,
@@ -507,7 +507,7 @@ nonisolated enum PromptLayout {
         texts.append(head.text)
 
         // The line under it: "Command" / "Read-only access" / "Website", "1 / 2", the expiry (trailing, updated in place).
-        var cy: CGFloat = head.maxY - cardTop + 10
+        var cy: CGFloat = head.maxY - cardTop + dp(10)
         let footnote = PromptFonts.font(.footnote, category)
         // The header line is meta: capped at 24 pt so "Command" and the countdown stay readable at AX sizes.
         let meta = PromptFonts.font(.footnote, category, cap: 24)
@@ -521,22 +521,22 @@ nonisolated enum PromptLayout {
         let expiryW = ceil(("Expires within 99 min" as NSString).size(withAttributes: [.font: expiryFont]).width)
         let pos = a.total > 1
             ? TextKitLayout(text("\(a.position) / \(a.total)", PromptFonts.tabular(.caption2, category), ChatPalette.label3), width: nil) : nil
-        let posW = pos.map { $0.size.width + 8 } ?? 0
+        let posW = pos.map { $0.size.width + dp(8) } ?? 0
         // Everything on one line when it fits; otherwise the countdown (and "1 / 2") go on the next line.
-        let oneLine = labelFrame.maxX + 8 + posW + expiryW <= innerX + innerW
+        let oneLine = labelFrame.maxX + dp(8) + posW + expiryW <= innerX + innerW
         var expiryFrame: CGRect
         if oneLine {
             expiryFrame = CGRect(x: trailing - expiryW, y: cy, width: expiryW, height: lineH)
-            trailing = expiryFrame.minX - 8
+            trailing = expiryFrame.minX - dp(8)
         } else {
-            cy += max(lineH, label.size.height) + 2
+            cy += max(lineH, label.size.height) + dp(2)
             expiryFrame = CGRect(x: innerX, y: cy, width: innerW - posW, height: lineH)
         }
         if let pos {
             let frame = CGRect(x: trailing - pos.size.width, y: cy + (lineH - pos.size.height) / 2, width: pos.size.width, height: pos.size.height)
             texts.append(PromptPlacedText(text: pos, frame: frame.offsetBy(dx: side, dy: cardTop)))
         }
-        cy += lineH + 8
+        cy += lineH + dp(8)
 
         // The command/path/website (monospaced for commands and folder paths, ≤ 8 lines), on an inset panel.
         let details = approvalDetails(a)
@@ -554,7 +554,7 @@ nonisolated enum PromptLayout {
                 let more = TextKitLayout(text("Show All", footnote, ChatPalette.tintText), width: nil)
                 let frame = CGRect(x: wordsX, y: cy + 4, width: more.size.width, height: more.size.height)
                 texts.append(PromptPlacedText(text: more, frame: frame.offsetBy(dx: side, dy: cardTop)))
-                showAllFrame = frame.insetBy(dx: -8, dy: -(44 - frame.height) / 2).offsetBy(dx: side, dy: cardTop)
+                showAllFrame = frame.insetBy(dx: -dp(8), dy: -(44 - frame.height) / 2).offsetBy(dx: side, dy: cardTop)
                 cy = frame.maxY
             }
             cy += pad
@@ -576,7 +576,7 @@ nonisolated enum PromptLayout {
         // Actions: one trailing row, or full-width stacked (Run/Allow first) at accessibility sizes or when they don't fit.
         let font = PromptFonts.button(category)
         let order = buttons(a)
-        let h = max(44, ceil(font.lineHeight) + 16)
+        let h = max(44, ceil(font.lineHeight) + MacIdiom.pt(16))
         func titleWidth(_ b: ApprovalButton) -> CGFloat {
             let titleW = ceil((buttonTitle(b, approvalKind: a.kind) as NSString).size(withAttributes: [.font: font]).width)
             // Insets 14 + 14, a little slack for the configuration's own rounding, the chevron and its padding.
@@ -608,7 +608,7 @@ nonisolated enum PromptLayout {
         let card = CGRect(x: side, y: cardTop, width: cardW, height: ceil(cy))
         let buttonsInRow = placed.map { ($0.0, $0.1.offsetBy(dx: side, dy: cardTop)) }
         // 8 pt under the card: at the newest end its buttons sit 16 pt above the composer (§4.2 jump target).
-        let height = ceil(card.maxY + 8)
+        let height = ceil(card.maxY + dp(8))
         let spoken = [approvalTitle(a), "\(metaText): \(details)",
                       (!a.showsDescription && !reason.isEmpty) ? reason : nil,
                       a.expired ? expiredNote(a) : nil].compactMap { $0 }.joined(separator: ". ")
@@ -672,8 +672,8 @@ nonisolated enum PromptLayout {
 
         let answeredRows = card.rows.filter { !$0.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         let allSkipped = answeredRows.isEmpty
-        let textX = side + iconSide + 7
-        let maxTextW = max(60, cardW - iconSide - 7 - 6 - chevW)
+        let textX = side + iconSide + dp(7)
+        let maxTextW = max(60, cardW - iconSide - dp(7) - dp(6) - chevW)
 
         struct Block {
             var question: TextKitLayout
@@ -713,7 +713,7 @@ nonisolated enum PromptLayout {
         var widestText: CGFloat = 0
 
         if singleInline, let only = blocks.first {
-            let singleH = max(32, ceil(only.question.size.height) + 10)
+            let singleH = max(32, ceil(only.question.size.height) + dp(10))
             let lineY = top + ((singleH - only.question.size.height) / 2).rounded()
             texts.append(PromptPlacedText(text: only.question,
                                           frame: CGRect(x: textX, y: lineY, width: only.question.size.width, height: only.question.size.height)))
@@ -722,7 +722,7 @@ nonisolated enum PromptLayout {
             leadY = top + ((singleH - iconSide) / 2).rounded()
             chevY = top + ((singleH - chevW) / 2).rounded()
         } else {
-            let padV: CGFloat = 6
+            let padV: CGFloat = dp(6)
             let firstLineH = max(lineH, iconSide)
             var y = top + padV + max(0, (iconSide - lineH) / 2).rounded()
             for (idx, block) in blocks.enumerated() {
@@ -758,9 +758,9 @@ nonisolated enum PromptLayout {
         )
         let rowWidth = min(cardW, chevSymbol.frame.maxX - side)
         let tapH = max(44, rowH)
-        let toggleFrame = CGRect(x: side - 6, y: top + (rowH - tapH) / 2, width: rowWidth + 12, height: tapH)
-        let pillH = singleInline ? min(rowH, ceil(max(lineH, iconSide)) + 8) : max(24, rowH - 2)
-        let backingFrame = CGRect(x: side - 8, y: top + ((rowH - pillH) / 2).rounded(), width: rowWidth + 16, height: pillH)
+        let toggleFrame = CGRect(x: side - dp(6), y: top + (rowH - tapH) / 2, width: rowWidth + dp(12), height: tapH)
+        let pillH = singleInline ? min(rowH, ceil(max(lineH, iconSide)) + 8) : max(24, rowH - dp(2))
+        let backingFrame = CGRect(x: side - dp(8), y: top + ((rowH - pillH) / 2).rounded(), width: rowWidth + dp(16), height: pillH)
 
         let spokenLead: String = {
             if allSkipped { return card.rows.count == 1 ? "Question skipped" : "\(card.rows.count) questions skipped" }
@@ -776,7 +776,7 @@ nonisolated enum PromptLayout {
         var layout = PromptRowLayout(cardFrame: nil, texts: texts, approval: nil,
                                      symbols: [leadSymbol, chevSymbol], rules: [], accessibility: accessibility)
         layout.foldToggle = toggle
-        return RowLayout(height: ceil(top + rowH + 2), content: .prompt(layout))
+        return RowLayout(height: ceil(top + rowH + dp(2)), content: .prompt(layout))
     }
 
     static let answerNowTitle = "Answer Now"
@@ -804,12 +804,12 @@ nonisolated enum PromptLayout {
                                  category: UIContentSizeCategory, detailLines: Int = 2) -> RowLayout {
         let side = cardSide
         let cardW = cardWidth(for: width), innerW = cardW - 2 * notePadH
-        let top = gap + 6, x = side + notePadH
+        let top = gap + dp(6), x = side + notePadH
         let head = noteHeader(title, glyph: glyph, x: x, y: top + notePadV, width: innerW, category: category)
         let (d, _) = clamped(text(detail, PromptFonts.font(.subheadline, category), detailColor), width: innerW, maxLines: detailLines)
         let dFrame = CGRect(x: x, y: head.maxY + noteHeaderGap, width: innerW, height: d.size.height)
         let card = CGRect(x: side, y: top, width: cardW, height: ceil(dFrame.maxY + notePadV - top))
-        return RowLayout(height: ceil(card.maxY + 6), content: .prompt(PromptRowLayout(
+        return RowLayout(height: ceil(card.maxY + dp(6)), content: .prompt(PromptRowLayout(
             cardFrame: card, texts: [head.text, PromptPlacedText(text: d, frame: dFrame)], approval: nil,
             symbols: [head.symbol], accessibility: "\(title). \(detail)")))
     }
@@ -830,7 +830,7 @@ nonisolated enum PromptLayout {
                            collapseRowId: String? = nil) -> RowLayout {
         let side = cardSide
         let cardW = cardWidth(for: width), innerW = cardW - 2 * notePadH
-        let top = max(0, gap) + 6, x = side + notePadH
+        let top = max(0, gap) + dp(6), x = side + notePadH
         var (title, glyph) = answersTitle(rows)
         if let shownTitle { title = shownTitle }
         let headFont = PromptFonts.font(.subheadline, category, weight: .semibold, cap: 26)
@@ -850,7 +850,7 @@ nonisolated enum PromptLayout {
         let blankFont = PromptFonts.italic(.body, category)
         let mark = ceil(min(28, max(18, answerFont.pointSize * 1.06)))
         let answerX = x + mark + 8
-        var y = head.maxY + noteHeaderGap + 2
+        var y = head.maxY + noteHeaderGap + dp(2)
         var lastLine: (midY: CGFloat, right: CGFloat, blank: Bool)?   // the last answer's first line, for Answer Now
         for (i, row) in rows.enumerated() {
             if i > 0 {
@@ -860,7 +860,7 @@ nonisolated enum PromptLayout {
             }
             let q = TextKitLayout(text(row.question, PromptFonts.font(.subheadline, category), ChatPalette.label2), width: innerW)
             texts.append(PromptPlacedText(text: q, frame: CGRect(x: x, y: y, width: innerW, height: q.size.height)))
-            y += q.size.height + 6
+            y += q.size.height + dp(6)
             let blank = row.answer.isEmpty
             let words = blank ? (row.unanswered ? "No answer" : "Skipped") : row.answer
             let font = blank ? blankFont : answerFont
@@ -878,15 +878,15 @@ nonisolated enum PromptLayout {
         let buttonFont = PromptFonts.button(category)
         if answerNow {
             // One trailing capsule, as a draft card's Send; full width at accessibility sizes.
-            let h = max(44, ceil(buttonFont.lineHeight) + 16)
-            let w = min(innerW, ceil((answerNowTitle as NSString).size(withAttributes: [.font: buttonFont]).width) + 32)
+            let h = max(44, ceil(buttonFont.lineHeight) + MacIdiom.pt(16))
+            let w = min(innerW, ceil((answerNowTitle as NSString).size(withAttributes: [.font: buttonFont]).width) + dp(32))
             if let line = lastLine, line.blank, !category.isAccessibilityCategory, line.right + 16 + w <= x + innerW {
                 // Beside the last "No answer" (owner: no wasted space), centred on its line.
                 // Shorter than the row's own button, so it stays clear of the question above.
-                let inlineH = ceil(buttonFont.lineHeight) + 10
+                let inlineH = ceil(buttonFont.lineHeight) + MacIdiom.pt(10)
                 let frame = CGRect(x: x + innerW - w, y: (line.midY - inlineH / 2).rounded(), width: w, height: inlineH)
                 answerFrame = frame
-                y = max(y, frame.maxY - 4)
+                y = max(y, frame.maxY - dp(4))
             } else {
                 y += 12
                 answerFrame = category.isAccessibilityCategory ? CGRect(x: x, y: y, width: innerW, height: h)
@@ -905,7 +905,7 @@ nonisolated enum PromptLayout {
                                                  frame: CGRect(x: side, y: top, width: cardW, height: headerBandH),
                                                  label: accessibility, expanded: true, backingFrame: nil)
         }
-        return RowLayout(height: ceil(card.maxY + 6), content: .prompt(layout))
+        return RowLayout(height: ceil(card.maxY + dp(6)), content: .prompt(layout))
     }
 }
 
@@ -1078,7 +1078,7 @@ nonisolated extension PromptLayout {
         let strongFont = PromptFonts.font(.footnote, category, weight: .semibold, cap: 22)
         let iconSide = ceil(min(22, max(15, font.pointSize * 1.1)))
         let chevW = ceil(min(18, max(11, font.pointSize * 0.85)))
-        let rowH = max(32, ceil(font.lineHeight) + 10)
+        let rowH = max(32, ceil(font.lineHeight) + MacIdiom.pt(10))
         let top = max(0, gap)
 
         let label = NSMutableAttributedString(attributedString: text(DraftCards.heading(d.draft), strongFont, ChatPalette.label2))
@@ -1087,8 +1087,8 @@ nonisolated extension PromptLayout {
         tail += " · \(status)"
         label.append(text(tail, font, ChatPalette.label2))
 
-        let textX = side + iconSide + 7
-        let maxTextW = max(60, cardW - iconSide - 7 - 6 - chevW)
+        let textX = side + iconSide + dp(7)
+        let maxTextW = max(60, cardW - iconSide - dp(7) - dp(6) - chevW)
         let (lineLayout, _) = clamped(label, width: maxTextW, maxLines: 1)
         let lineY = top + ((rowH - lineLayout.size.height) / 2).rounded()
         let textFrame = CGRect(x: textX, y: lineY, width: lineLayout.size.width, height: lineLayout.size.height)
@@ -1098,15 +1098,15 @@ nonisolated extension PromptLayout {
             style: d.state == .skipped ? .blank : .quiet
         )
         let chevSymbol = PromptSymbol(
-            frame: CGRect(x: textFrame.maxX + 6, y: top + ((rowH - chevW) / 2).rounded(), width: chevW, height: chevW),
+            frame: CGRect(x: textFrame.maxX + dp(6), y: top + ((rowH - chevW) / 2).rounded(), width: chevW, height: chevW),
             name: d.expanded ? "chevron.up" : "chevron.down",
             style: .blank
         )
         let rowWidth = min(cardW, chevSymbol.frame.maxX - side)
         let tapH = max(44, rowH)
-        let toggleFrame = CGRect(x: side - 6, y: top + (rowH - tapH) / 2, width: rowWidth + 12, height: tapH)
-        let pillH = min(rowH, ceil(max(font.lineHeight, iconSide)) + 8)
-        let backingFrame = CGRect(x: side - 8, y: top + ((rowH - pillH) / 2).rounded(), width: rowWidth + 16, height: pillH)
+        let toggleFrame = CGRect(x: side - dp(6), y: top + (rowH - tapH) / 2, width: rowWidth + dp(12), height: tapH)
+        let pillH = min(rowH, ceil(max(font.lineHeight, iconSide)) + MacIdiom.pt(8))
+        let backingFrame = CGRect(x: side - dp(8), y: top + ((rowH - pillH) / 2).rounded(), width: rowWidth + dp(16), height: pillH)
 
         var spoken = [DraftCards.heading(d.draft)]
         if !d.draft.to.isEmpty { spoken.append("To: \(d.draft.to)") }
@@ -1124,12 +1124,12 @@ nonisolated extension PromptLayout {
             var layout = PromptRowLayout(cardFrame: nil, texts: [PromptPlacedText(text: lineLayout, frame: textFrame)],
                                          approval: nil, symbols: [leadSymbol, chevSymbol], rules: [], accessibility: accessibility)
             layout.draft = draft
-            return RowLayout(height: ceil(top + rowH + 2), content: .prompt(layout))
+            return RowLayout(height: ceil(top + rowH + dp(2)), content: .prompt(layout))
         }
 
         // Expanded read-only drawer card right below the quiet toggle line.
         let innerW = cardW - 2 * notePadH
-        let cardTop = top + rowH + 4
+        let cardTop = top + rowH + dp(4)
         let x = side + notePadH
         var y = cardTop + notePadV
         var texts = [PromptPlacedText(text: lineLayout, frame: textFrame)]
@@ -1140,7 +1140,7 @@ nonisolated extension PromptLayout {
             let metaLine = fields.map { "\($0.label): \($0.value)" }.joined(separator: "  ·  ")
             let (meta, _) = clamped(text(metaLine, metaFont, ChatPalette.label2), width: innerW, maxLines: 2)
             texts.append(PromptPlacedText(text: meta, frame: CGRect(x: x, y: y, width: innerW, height: meta.size.height)))
-            y += meta.size.height + 8
+            y += meta.size.height + dp(8)
         }
         let barX = x + 2
         let wx = x + 14, wordsW = max(60, innerW - 14)
@@ -1150,7 +1150,7 @@ nonisolated extension PromptLayout {
         texts.append(PromptPlacedText(text: body, frame: CGRect(x: wx, y: y, width: wordsW, height: body.size.height)))
         y += body.size.height
         let paper = CGRect(x: x, y: paperTop, width: innerW, height: max(1, y - paperTop))
-        let bodyBar = CGRect(x: barX, y: paperTop + 1, width: 2, height: max(10, body.size.height - 2))
+        let bodyBar = CGRect(x: barX, y: paperTop + 1, width: dp(2), height: max(10, body.size.height - dp(2)))
         let card = CGRect(x: side, y: cardTop, width: cardW, height: ceil(y + notePadV - cardTop))
 
         var draft = DraftCardLayout(showAllFrame: nil, showAllTitle: "", buttons: [], buttonFont: PromptFonts.button(category),
@@ -1163,15 +1163,15 @@ nonisolated extension PromptLayout {
         draft.backingFrame = backingFrame
         var layout = PromptRowLayout(cardFrame: card, texts: texts, approval: nil, symbols: symbols, rules: [], accessibility: accessibility)
         layout.draft = draft
-        return RowLayout(height: ceil(card.maxY + 4), content: .prompt(layout))
+        return RowLayout(height: ceil(card.maxY + dp(4)), content: .prompt(layout))
     }
 
     /// Compact two-line receipt card for approved/sent drafts; tapping expands to the full sent message.
     private static func draftReceipt(_ d: DraftCardRow, gap: CGFloat, width: CGFloat, category: UIContentSizeCategory) -> RowLayout {
         let side = cardSide
         let cardW = cardWidth(for: width), innerW = cardW - 2 * notePadH
-        let padV: CGFloat = 11
-        let top = max(0, gap) + 4, x = side + notePadH
+        let padV: CGFloat = dp(11)
+        let top = max(0, gap) + dp(4), x = side + notePadH
         let status = draftStatus(d) ?? "Approved to send"
         let headFont = PromptFonts.font(.subheadline, category, weight: .semibold, cap: 24)
         let subFont = PromptFonts.font(.subheadline, category, cap: 24)
@@ -1223,7 +1223,7 @@ nonisolated extension PromptLayout {
             let previewW = max(60, innerW - mark - 8)
             let (preview, _) = clamped(text(flatBody, PromptFonts.font(.subheadline, category), ChatPalette.label2), width: previewW, maxLines: 1)
             texts.append(PromptPlacedText(text: preview, frame: CGRect(x: titleX, y: y, width: previewW, height: preview.size.height)))
-            bodyBar = CGRect(x: stemX, y: y + 1, width: 2, height: max(12, preview.size.height - 2))
+            bodyBar = CGRect(x: stemX, y: y + 1, width: dp(2), height: max(12, preview.size.height - dp(2)))
             y += preview.size.height
             spoken.append(d.body)
         } else {
@@ -1244,7 +1244,7 @@ nonisolated extension PromptLayout {
                     let val = field.people ? TextKitLayout(text(DraftCards.shownPeople(field.value), valFont, ChatPalette.label), width: valW)
                         : clamped(text(field.value, valFont, ChatPalette.label, wrapAnywhere: !field.strong), width: valW, maxLines: 2).0
                     texts.append(PromptPlacedText(text: val, frame: CGRect(x: titleX + labelW, y: y, width: valW, height: val.size.height)))
-                    y += max(val.size.height, over ? 0 : lbl.size.height) + 4
+                    y += max(val.size.height, over ? 0 : lbl.size.height) + dp(4)
                 }
             }
             if !d.draft.thread.isEmpty {
@@ -1254,7 +1254,7 @@ nonisolated extension PromptLayout {
                                          width: max(60, innerW - mark - 8))
                 let frame = CGRect(x: titleX, y: y, width: link.size.width, height: link.size.height)
                 texts.append(PromptPlacedText(text: link, frame: frame))
-                threadFrame = frame.insetBy(dx: -8, dy: -max(0, (44 - frame.height) / 2))
+                threadFrame = frame.insetBy(dx: -dp(8), dy: -max(0, (44 - frame.height) / 2))
                 y = frame.maxY
                 quote = nil
             }
@@ -1263,7 +1263,7 @@ nonisolated extension PromptLayout {
             let bodyW = max(60, innerW - mark - 8)
             let body = TextKitLayout(text(d.body, PromptFonts.font(.body, category), ChatPalette.label), width: bodyW)
             texts.append(PromptPlacedText(text: body, frame: CGRect(x: titleX, y: y, width: bodyW, height: body.size.height)))
-            bodyBar = CGRect(x: stemX, y: y + 2, width: 2, height: max(12, body.size.height - 4))
+            bodyBar = CGRect(x: stemX, y: y + 2, width: dp(2), height: max(12, body.size.height - dp(4)))
             y += body.size.height
             spoken.append(d.body)
         }
@@ -1288,7 +1288,7 @@ nonisolated extension PromptLayout {
         draft.quote = quote
         var layout = PromptRowLayout(cardFrame: card, texts: texts, approval: nil, symbols: symbols, rules: [], accessibility: accessibility)
         layout.draft = draft
-        return RowLayout(height: ceil(card.maxY + 4), content: .prompt(layout))
+        return RowLayout(height: ceil(card.maxY + dp(4)), content: .prompt(layout))
     }
 
     /// Clean single-surface active draft card: compact header, left accent bar (no nested box), subtle footer divider,
@@ -1296,7 +1296,7 @@ nonisolated extension PromptLayout {
     private static func draftWaiting(_ d: DraftCardRow, gap: CGFloat, width: CGFloat, category: UIContentSizeCategory) -> RowLayout {
         let side = cardSide
         let cardW = cardWidth(for: width), innerW = cardW - 2 * notePadH
-        let top = max(0, gap) + 8, x = side + notePadH
+        let top = max(0, gap) + dp(8), x = side + notePadH
         let title = DraftCards.heading(d.draft) + (d.edited ? " · Edited" : "")
         let fields = DraftCards.fields(d.draft)
 
@@ -1388,20 +1388,20 @@ nonisolated extension PromptLayout {
                 if i > 0 { y += 8 }
                 if let head = block.head {
                     texts.append(PromptPlacedText(text: head, frame: CGRect(x: x + inset, y: y, width: textW, height: head.size.height)))
-                    y += head.size.height + 2
+                    y += head.size.height + dp(2)
                 }
                 texts.append(PromptPlacedText(text: block.words, frame: CGRect(x: x + inset, y: y, width: textW, height: block.words.size.height)))
                 y += block.words.size.height
                 spoken.append([block.message.from, block.message.when, block.words.text.string].filter { !$0.isEmpty }.joined(separator: ", "))
             }
-            quote = CGRect(x: x, y: quoteTop, width: 2.5, height: y - quoteTop)
+            quote = CGRect(x: x, y: quoteTop, width: dp(2.5), height: y - quoteTop)
             if !whole || blocks.count < thread.count {
                 y += 8
                 threadTitle = DraftCards.threadTitle(d.draft)
                 let link = TextKitLayout(text(threadTitle, PromptFonts.font(.subheadline, category, weight: .medium), ChatPalette.tintText), width: innerW)
                 let frame = CGRect(x: x, y: y, width: link.size.width, height: link.size.height)
                 texts.append(PromptPlacedText(text: link, frame: frame))
-                threadFrame = frame.insetBy(dx: -8, dy: -max(0, (44 - frame.height) / 2))
+                threadFrame = frame.insetBy(dx: -dp(8), dy: -max(0, (44 - frame.height) / 2))
                 y = frame.maxY
             }
             y += 14
@@ -1415,7 +1415,7 @@ nonisolated extension PromptLayout {
         let bodyText = text(d.body, PromptFonts.font(.body, category), ChatPalette.label)
         let (body, cut) = clamped(bodyText, width: wordsW, maxLines: d.expanded ? 0 : PromptRows.draftClampLines)
         texts.append(PromptPlacedText(text: body, frame: CGRect(x: wx, y: y, width: wordsW, height: body.size.height)))
-        let bodyBar = CGRect(x: barX, y: y + 2, width: 2.5, height: max(14, body.size.height - 4))
+        let bodyBar = CGRect(x: barX, y: y + 2, width: dp(2.5), height: max(14, body.size.height - dp(4)))
         y += body.size.height
         spoken.append(d.body)
         var showAllFrame: CGRect?
@@ -1424,7 +1424,7 @@ nonisolated extension PromptLayout {
             let more = TextKitLayout(text(showAllTitle, PromptFonts.font(.footnote, category), ChatPalette.tintText), width: nil)
             let frame = CGRect(x: wx, y: y + 6, width: more.size.width, height: more.size.height)
             texts.append(PromptPlacedText(text: more, frame: frame))
-            showAllFrame = frame.insetBy(dx: -8, dy: -(44 - frame.height) / 2)
+            showAllFrame = frame.insetBy(dx: -dp(8), dy: -(44 - frame.height) / 2)
             y = frame.maxY
         }
         let paper = CGRect(x: x, y: paperTop, width: innerW, height: max(1, y - paperTop))
@@ -1437,8 +1437,8 @@ nonisolated extension PromptLayout {
         // Actions: one trailing row (Don't Send, Edit, Send), or full width stacked with Send first.
         let font = PromptFonts.button(category)
         let order: [DraftButton] = [.skip, .edit, .send]
-        let h = max(44, ceil(font.lineHeight) + 16)
-        let widths = order.map { ceil((draftButtonTitle($0) as NSString).size(withAttributes: [.font: font]).width) + 32 }
+        let h = max(44, ceil(font.lineHeight) + MacIdiom.pt(16))
+        let widths = order.map { ceil((draftButtonTitle($0) as NSString).size(withAttributes: [.font: font]).width) + dp(32) }
         let rowW = widths.reduce(0, +) + CGFloat(order.count - 1) * 8
         let stacked = category.isAccessibilityCategory || rowW > innerW
         var placed: [(DraftButton, CGRect)] = []
@@ -1471,6 +1471,6 @@ nonisolated extension PromptLayout {
         draft.quote = quote
         draft.brandFrame = brandFrame
         layout.draft = draft
-        return RowLayout(height: ceil(card.maxY + 10), content: .prompt(layout))
+        return RowLayout(height: ceil(card.maxY + dp(10)), content: .prompt(layout))
     }
 }

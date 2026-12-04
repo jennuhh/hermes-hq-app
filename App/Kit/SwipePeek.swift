@@ -78,7 +78,7 @@ import UIKit
         // Set only now that the peek really runs (`bot-row.tsx:149`).
         UserDefaults.standard.set(true, forKey: key)
         // The strip starts past the trailing edge and slides in as the row's content slides away.
-        let reveal = UIView(frame: CGRect(x: cell.bounds.width, y: 0, width: 60, height: cell.bounds.height))
+        let reveal = UIView(frame: CGRect(x: cell.bounds.width, y: 0, width: dp(60), height: cell.bounds.height))
         reveal.backgroundColor = Theme.inkSwipe(revealColor)   // [paper-ink] as the swipe action it previews
         reveal.isUserInteractionEnabled = false
         reveal.isAccessibilityElement = false
@@ -112,7 +112,7 @@ import UIKit
             // The content's own origin moves, not its transform: the list cell lays its content view out by frame, and a
             // frame set on a transformed view puts it straight back where it was (the peek then showed nothing).
             content.bounds.origin.x = 60
-            reveal.frame.origin.x = cell.bounds.width - 60
+            reveal.frame.origin.x = cell.bounds.width - dp(60)
         } completion: { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + hold) {
                 guard let self, let playing = self.playing, playing.run == run else { return }   // a touch already put it back
@@ -137,7 +137,7 @@ import UIKit
               current.cell === cell || (current.row != nil && current.row == cell.accessibilityIdentifier) else { return }
         let content = cell.contentView
         guard content !== current.content || content.bounds.origin.x == 0 else { return }
-        current.reveal.frame = CGRect(x: cell.bounds.width - 60, y: 0, width: 60, height: cell.bounds.height)
+        current.reveal.frame = CGRect(x: cell.bounds.width - dp(60), y: 0, width: dp(60), height: cell.bounds.height)
         current.cell = cell
         current.content.bounds.origin.x = 0
         current.content.backgroundColor = current.opaque

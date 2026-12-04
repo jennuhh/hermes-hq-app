@@ -234,7 +234,7 @@ struct AppearanceSections: View {
             .revealRow(AppearanceRows.lightOrDark, revealed)
         } else if DeviceWord.isMac {
             // [mac] Stress test 2026-10-28 round 6: the form's bordered pop-up (`MacPopUp`), as on every Settings page.
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 SettingsRowLabel(title: "Light or Dark", macSymbol: "circle.lefthalf.filled")
                 Spacer(minLength: 16)
                 MacPopUp(label: "Light or Dark", selection: $model.appearance, options: AppearanceSetting.allCases) { $0.title }
@@ -315,7 +315,7 @@ struct AppearanceSections: View {
         })
         if DeviceWord.isMac {
             if model.thinkingBarShown {
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     SettingsRowLabel(title: "Thinking Bar", systemImage: "gauge.with.dots.needle.67percent")
                     Spacer(minLength: 16)
                     MacPopUp(label: "Thinking Bar", selection: drive, options: ThinkingDrive.allCases) { $0.title }
@@ -456,7 +456,7 @@ private struct LookModePicker: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: dp(10)) {
             card(title: "Native", isDesktop: false, selected: !desktop)
             card(title: "Hermes", isDesktop: true, selected: desktop)
         }
@@ -470,38 +470,38 @@ private struct LookModePicker: View {
         let miniCorner: CGFloat = isDesktop ? min(9, HQShape.desktopRadius(.card)) : 9
         let miniBubble: CGFloat = min(5.5, HQShape.desktopRadius(.control))
         return Button { pick(isDesktop) } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: dp(8)) {
+                VStack(alignment: .leading, spacing: dp(6)) {
                     if isDesktop {
                         Capsule()
                             .fill(Color.hqLabel2.opacity(0.5))
-                            .frame(width: 68, height: 6)
+                            .frame(width: dp(68), height: dp(6))
                         HStack {
                             Spacer(minLength: 0)
                             RoundedRectangle(cornerRadius: miniBubble, style: .continuous)
                                 .fill(Color.hqTint.opacity(0.18))
                                 .overlay(RoundedRectangle(cornerRadius: miniBubble, style: .continuous).strokeBorder(Color.hqTintText, lineWidth: 1))
-                                .frame(width: 48, height: 11)
+                                .frame(width: dp(48), height: dp(11))
                         }
                     } else {
                         Capsule()
                             .fill(Color.hqBotBubble)
-                            .frame(width: 62, height: 10)
+                            .frame(width: dp(62), height: dp(10))
                         HStack {
                             Spacer(minLength: 0)
                             Capsule()
                                 .fill(Color.hqTint)
-                                .frame(width: 44, height: 10)
+                                .frame(width: dp(44), height: dp(10))
                         }
                     }
                 }
-                .padding(8)
-                .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                .padding(dp(8))
+                .frame(maxWidth: .infinity, minHeight: dp(46), alignment: .leading)
                 .background(Color.hqPage, in: RoundedRectangle(cornerRadius: miniCorner, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: miniCorner, style: .continuous).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
                 .accessibilityHidden(true)
 
-                HStack(spacing: 4) {
+                HStack(spacing: dp(4)) {
                     Text(title)
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
@@ -514,7 +514,7 @@ private struct LookModePicker: View {
                     }
                 }
             }
-            .padding(9)
+            .padding(dp(9))
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(uiColor: Self.cardFill), in: RoundedRectangle(cornerRadius: corner, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous)
@@ -536,7 +536,7 @@ struct UIScaleRow: View {
     var symbol: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: dp(10)) {
             HStack(spacing: 0) {
                 AppearanceControlTitle(title: "UI Scale", symbol: symbol)
                 Spacer(minLength: 0)
@@ -583,13 +583,13 @@ struct DensityRow: View {
         // Where the name no longer fits whole beside the strip (a large UI Scale or text size: it broke mid-word), the
         // strip goes under it at the row's width.
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 AppearanceControlTitle(title: "Density", symbol: symbol)
                 Spacer(minLength: 8)
                 picker.frame(minWidth: stripWidth).fixedSize()
             }
             .frame(minWidth: besideWidth)
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: dp(10)) {
                 HStack(spacing: 0) {
                     AppearanceControlTitle(title: "Density", symbol: symbol)
                     Spacer(minLength: 0)
@@ -620,7 +620,7 @@ struct TopEdgeRow: View {
     var symbol: String?
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: dp(12)) {
             AppearanceControlTitle(title: "Top Edge", symbol: symbol)
             Spacer(minLength: 8)
             HQSegmentedPicker("Top Edge", options: [("Soft", TopEdge.soft), ("Hard", TopEdge.hard)],
@@ -655,8 +655,8 @@ struct HermesCornersRow: View {
         let cardR = HQShape.desktopRadius(.card, base: CGFloat(points))
         let controlR = HQShape.desktopRadius(.control, base: CGFloat(points))
         let pillR = HQShape.desktopRadius(.capsule, base: CGFloat(points))
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(10)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 AppearanceControlTitle(title: "Corners", symbol: symbol)
                 Spacer(minLength: 8)
                 Text("\(points) pt").monospacedDigit().foregroundStyle(Color.hqLabel2)
@@ -674,45 +674,45 @@ struct HermesCornersRow: View {
             }
 
             // Live miniature showing a Hermes card, primary + outlined button, pill chip, and bubble morphing together.
-            HStack(spacing: 8) {
+            HStack(spacing: dp(8)) {
                 Text("Primary")
                     .font(Font.hq(.caption).weight(.semibold))
                     .foregroundStyle(Color.hqOnTint)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, dp(10))
+                    .padding(.vertical, dp(5))
                     .background(Color.hqTint, in: RoundedRectangle(cornerRadius: min(controlR, 13), style: .continuous))
                 Text("Button")
                     .font(Font.hq(.caption))
                     .foregroundStyle(Color.hqLabel)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, dp(10))
+                    .padding(.vertical, dp(5))
                     .background(Color(uiColor: HQPalette.card), in: RoundedRectangle(cornerRadius: min(controlR, 13), style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: min(controlR, 13), style: .continuous)
                         .strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
                 Text("Tag")
                     .font(Font.hq(.caption2).weight(.medium))
                     .foregroundStyle(Color.hqLabel2)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, dp(8))
+                    .padding(.vertical, dp(4))
                     .background(Color.hqFill3, in: RoundedRectangle(cornerRadius: min(pillR, 11), style: .continuous))
                 Spacer(minLength: 0)
                 Text("Hi!")
                     .font(Font.hq(.caption))
                     .foregroundStyle(Color.hqMeText)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, dp(9))
+                    .padding(.vertical, dp(4))
                     .background(Color.hqMeBubble, in: RoundedRectangle(cornerRadius: min(cardR, 13), style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: min(cardR, 13), style: .continuous)
                         .strokeBorder(Color(uiColor: ChatPalette.meBorder), lineWidth: HQShape.hairline))
             }
-            .padding(10)
+            .padding(dp(10))
             .frame(maxWidth: .infinity)
             .background(Color(uiColor: HQPalette.groupedPage), in: RoundedRectangle(cornerRadius: cardR, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: cardR, style: .continuous)
                 .strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
             .accessibilityHidden(true)
 
-            VStack(spacing: 2) {
+            VStack(spacing: dp(2)) {
                 Slider(value: Binding(get: { draft ?? Double(stored) }, set: { value in
                     if Int(value.rounded()) != points { Haptics.play(.selection) }
                     draft = value
@@ -743,8 +743,8 @@ struct HermesCornersRow: View {
                                 .font(Font.hq(.caption2).weight(tick == points ? .semibold : .regular))
                                 .monospacedDigit()
                                 .foregroundStyle(tick == points ? Color.hqLabel : Color.hqLabel3)
-                                .padding(.vertical, 2)
-                                .padding(.horizontal, 4)
+                                .padding(.vertical, dp(2))
+                                .padding(.horizontal, dp(4))
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -753,7 +753,7 @@ struct HermesCornersRow: View {
                         if tick != Self.ticks.last { Spacer(minLength: 0) }
                     }
                 }
-                .padding(.horizontal, 22)
+                .padding(.horizontal, dp(22))
             }
         }
         .hqRowPadding(4)

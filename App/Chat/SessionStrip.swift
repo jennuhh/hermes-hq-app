@@ -90,7 +90,7 @@ nonisolated enum SessionStripLeadingMark: Equatable, Sendable {
 /// Soft Quiet Chip palette and sizing tokens for the Mac strip (`[session-strip-chips]`).
 nonisolated enum SessionStripChipLook {
     /// Vertical inset of the visible chip plate inside the button's full hit target (`32 pt` button → `26 pt` chip).
-    static let verticalInset: CGFloat = 3
+    static let verticalInset: CGFloat = MacIdiom.half(3)
     /// Balanced Mac extra-chat width clamps so 1-word names stay centered and long titles never sprawl across the bar.
     static let macMinWidth: CGFloat = 64
     static let macNarrowestTab: CGFloat = 116
@@ -665,9 +665,9 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     private var shownBot: SessionStripEntry?
     private let scroller = UIScrollView()
     private let row = UIStackView()
-    private let newChat = UIButton(configuration: .glass())
+    private let newChat = UIButton(configuration: .glass()).hqPad()
     /// [bot-chat-sessions] The Mac's "All N": every chat of the bot's, in the inspector's Chats tab.
-    private let allChats = UIButton(configuration: .glass())
+    private let allChats = UIButton(configuration: .glass()).hqPad()
     /// [bot-tabs-seamless] Subtle vertical tick between `All N ›` and `+` on the Mac, and between the scrollable chat
     /// titles and `All N ›` on iPhone/iPad.
     private let rightRule = UIView()
@@ -679,12 +679,12 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     private var phoneShowsAll = false
     // [mac-crisp] The Mac's pills start on the replies' left edge (the row adds 4).
     private lazy var scrollerToLeading = scroller.leadingAnchor.constraint(equalTo: view.leadingAnchor,
-                                                                          constant: tabs ? MacCanvas.readingLeading - 4 : 0)
-    private lazy var scrollerToPinned = scroller.leadingAnchor.constraint(equalTo: leftRule.trailingAnchor, constant: 4)
-    private lazy var scrollerToNew = scroller.trailingAnchor.constraint(equalTo: newChat.leadingAnchor, constant: -6)
+                                                                          constant: tabs ? MacCanvas.readingLeading - dp(4) : 0)
+    private lazy var scrollerToPinned = scroller.leadingAnchor.constraint(equalTo: leftRule.trailingAnchor, constant: dp(4))
+    private lazy var scrollerToNew = scroller.trailingAnchor.constraint(equalTo: newChat.leadingAnchor, constant: -dp(6))
     private lazy var scrollerToAll = tabs
-        ? scroller.trailingAnchor.constraint(equalTo: allChats.leadingAnchor, constant: -6)
-        : scroller.trailingAnchor.constraint(equalTo: phoneRule.leadingAnchor, constant: -4)
+        ? scroller.trailingAnchor.constraint(equalTo: allChats.leadingAnchor, constant: -dp(6))
+        : scroller.trailingAnchor.constraint(equalTo: phoneRule.leadingAnchor, constant: -dp(4))
     private lazy var phoneScrollerToClusterEnd = scroller.trailingAnchor.constraint(equalTo: phoneCluster.trailingAnchor)
     private lazy var phoneAllToClusterEnd = allChats.trailingAnchor.constraint(equalTo: phoneCluster.trailingAnchor)
     private var newChatHeight: NSLayoutConstraint?
@@ -792,7 +792,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     /// [bot-tabs-seamless] Compact Mac strip type: ~12 pt on screen at 100 % UI Scale (subordinate to the bot's name
     /// and model above), floored at `HQFont.macSmallest` and following UI Scale.
     private func macFont(weight: UIFont.Weight) -> UIFont {
-        let grow = max(1, ChatTitleView.macChrome)
+        let grow = max(MacIdiom.design, ChatTitleView.macChrome)
         let raw = HQFont.system(ofSize: HQFont.legibleLiteral(12), weight: weight)
         let cap = 20 * grow
         return raw.pointSize > cap ? raw.withSize(cap) : raw
@@ -865,7 +865,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     /// whenever more chats exist or the row overflows and scrolls.
     private func updatePhoneAllVisibility() {
         guard !tabs else { return }
-        let side: CGFloat = 12
+        let side: CGFloat = dp(12)
         let maxWidth = max(0, view.bounds.width - side)
         let contentWidth = row.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width + 12
         let needsAll = allCount > 0 && (allCount > shown.count || (maxWidth > 0 && contentWidth > maxWidth + 1))
@@ -893,7 +893,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         guard tabs else { return }
         guard !tabCaps.isEmpty, scroller.bounds.width > 0, scroller.bounds.width != fittedFor else { return }
         fittedFor = scroller.bounds.width
-        let chrome = max(1, ChatTitleView.macChrome)
+        let chrome = max(MacIdiom.design, ChatTitleView.macChrome)
         let widest = (SessionStripChipLook.macWidestTab * chrome).rounded()
         let narrowest = (SessionStripChipLook.macNarrowestTab * chrome).rounded()
         let minWidth = (SessionStripChipLook.macMinWidth * chrome).rounded()
@@ -907,11 +907,11 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     /// [bot-tabs-seamless] On the Mac, a compact ~27 pt item inside a ~33 pt sub-row; on iPhone/iPad, a snug ~34 pt
     /// seamless sub-row living inside the unified translucent top banner in both Native and Hermes looks.
     private var pillHeight: CGFloat {
-        tabs ? max(26, ceil(macFont(weight: .medium).lineHeight) + 8)
-             : max(32, ceil(phoneFont(weight: .medium).lineHeight) + 14)
+        tabs ? max(26, ceil(macFont(weight: .medium).lineHeight) + MacIdiom.pt(8))
+             : max(32, ceil(phoneFont(weight: .medium).lineHeight) + MacIdiom.pt(14))
     }
     private var stripHeight: CGFloat {
-        tabs ? pillHeight + 6 : pillHeight + 2
+        tabs ? pillHeight + dp(6) : pillHeight + dp(2)
     }
 
     override func loadView() {
@@ -1007,7 +1007,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         if tabs {
             PointerEffects.surface(allChats, pill: true)
         } else {
-            allChats.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            allChats.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
         }
         allChats.addAction(UIAction { [weak self] _ in self?.showAll() }, for: .primaryActionTriggered)
         host.addSubview(allChats)
@@ -1023,11 +1023,11 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         newChatWidth = newW
         var constraints: [NSLayoutConstraint] = [
             allChats.centerYAnchor.constraint(equalTo: tabs ? view.centerYAnchor : scroller.centerYAnchor),
-            rightRule.trailingAnchor.constraint(equalTo: newChat.leadingAnchor, constant: -6),
+            rightRule.trailingAnchor.constraint(equalTo: newChat.leadingAnchor, constant: -dp(6)),
             rightRule.centerYAnchor.constraint(equalTo: tabs ? view.centerYAnchor : scroller.centerYAnchor),
             rightRule.widthAnchor.constraint(equalToConstant: pixel),
-            rightRule.heightAnchor.constraint(equalToConstant: 12),
-            newChat.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: tabs ? -10 : -14),
+            rightRule.heightAnchor.constraint(equalToConstant: dp(12)),
+            newChat.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: tabs ? dp(-10) : dp(-14)),
             tabs ? newChat.centerYAnchor.constraint(equalTo: view.centerYAnchor)
                 : newChat.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -1),
             newW,
@@ -1036,8 +1036,8 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
             rule.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             rule.heightAnchor.constraint(equalToConstant: pixel),
             newH,
-            row.leadingAnchor.constraint(equalTo: scroller.contentLayoutGuide.leadingAnchor, constant: tabs ? 4 : 6),
-            row.trailingAnchor.constraint(equalTo: scroller.contentLayoutGuide.trailingAnchor, constant: tabs ? -8 : -6),
+            row.leadingAnchor.constraint(equalTo: scroller.contentLayoutGuide.leadingAnchor, constant: tabs ? dp(4) : dp(6)),
+            row.trailingAnchor.constraint(equalTo: scroller.contentLayoutGuide.trailingAnchor, constant: tabs ? dp(-8) : dp(-6)),
             row.topAnchor.constraint(equalTo: scroller.contentLayoutGuide.topAnchor),
             row.bottomAnchor.constraint(equalTo: scroller.contentLayoutGuide.bottomAnchor),
             row.centerYAnchor.constraint(equalTo: scroller.frameLayoutGuide.centerYAnchor),
@@ -1048,13 +1048,13 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
                 pinnedSlot.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: MacCanvas.readingLeading),
                 pinnedSlot.topAnchor.constraint(equalTo: view.topAnchor),
                 pinnedSlot.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-                leftRule.leadingAnchor.constraint(equalTo: pinnedSlot.trailingAnchor, constant: 8),
+                leftRule.leadingAnchor.constraint(equalTo: pinnedSlot.trailingAnchor, constant: dp(8)),
                 leftRule.centerYAnchor.constraint(equalTo: view.centerYAnchor),
                 leftRule.widthAnchor.constraint(equalToConstant: pixel),
-                leftRule.heightAnchor.constraint(equalToConstant: 12),
+                leftRule.heightAnchor.constraint(equalToConstant: dp(12)),
                 scrollerToLeading,
                 scrollerToNew,
-                allChats.trailingAnchor.constraint(equalTo: rightRule.leadingAnchor, constant: -6),
+                allChats.trailingAnchor.constraint(equalTo: rightRule.leadingAnchor, constant: -dp(6)),
                 scroller.topAnchor.constraint(equalTo: view.topAnchor),
                 scroller.bottomAnchor.constraint(equalTo: view.bottomAnchor),
                 macDesktopFrost.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -1071,18 +1071,18 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
             hugContent.priority = UILayoutPriority(740)   // below button compression resistance so titles scroll rather than shrink
             constraints += [
                 phoneCluster.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-                phoneCluster.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 6),
-                phoneCluster.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -6),
+                phoneCluster.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: dp(6)),
+                phoneCluster.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -dp(6)),
                 phoneCluster.topAnchor.constraint(equalTo: view.topAnchor),
-                phoneCluster.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -2),
+                phoneCluster.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -dp(2)),
                 scroller.leadingAnchor.constraint(equalTo: phoneCluster.leadingAnchor),
                 scroller.topAnchor.constraint(equalTo: phoneCluster.topAnchor),
                 scroller.bottomAnchor.constraint(equalTo: phoneCluster.bottomAnchor),
                 phoneScrollerToClusterEnd,
                 phoneRule.centerYAnchor.constraint(equalTo: scroller.centerYAnchor),
                 phoneRule.widthAnchor.constraint(equalToConstant: pixel),
-                phoneRule.heightAnchor.constraint(equalToConstant: 11),
-                allChats.leadingAnchor.constraint(equalTo: phoneRule.trailingAnchor, constant: 4),
+                phoneRule.heightAnchor.constraint(equalToConstant: dp(11)),
+                allChats.leadingAnchor.constraint(equalTo: phoneRule.trailingAnchor, constant: dp(4)),
                 hugContent,
             ]
         }
@@ -1144,13 +1144,13 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         newConfig.cornerStyle = .capsule
         newConfig.image = UIImage(systemName: "plus")
         newConfig.baseForegroundColor = ChatPalette.label
-        newConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10)
+        newConfig.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(10), bottom: dp(6), trailing: dp(10))
         if tabs {
-            let size = (12 * max(1, ChatTitleView.macChrome)).rounded()
+            let size = (12 * max(MacIdiom.design, ChatTitleView.macChrome)).rounded()
             newConfig = .plain()
             newConfig.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: .medium))
             newConfig.baseForegroundColor = ChatPalette.label2
-            newConfig.contentInsets = NSDirectionalEdgeInsets(top: 3, leading: 5, bottom: 3, trailing: 5)
+            newConfig.contentInsets = NSDirectionalEdgeInsets(top: dp(3), leading: dp(5), bottom: dp(3), trailing: dp(5))
         }
         newChat.configuration = newConfig
     }
@@ -1342,10 +1342,10 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         guard shows else { return }
         var config: UIButton.Configuration = .plain()
         config.cornerStyle = .capsule
-        config.contentInsets = tabs ? NSDirectionalEdgeInsets(top: 3, leading: 7, bottom: 3, trailing: 6)
-            : NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 8)
+        config.contentInsets = tabs ? NSDirectionalEdgeInsets(top: dp(3), leading: dp(7), bottom: dp(3), trailing: dp(6))
+            : NSDirectionalEdgeInsets(top: dp(4), leading: dp(6), bottom: dp(4), trailing: dp(8))
         config.attributedTitle = AttributedString("All \(count)", attributes: AttributeContainer([.font: tabs ? macFont(weight: .medium) : phoneFont(weight: .medium)]))
-        let chevronSize: CGFloat = tabs ? (9.5 * max(1, ChatTitleView.macChrome)).rounded() : 9.5
+        let chevronSize: CGFloat = tabs ? (9.5 * max(MacIdiom.design, ChatTitleView.macChrome)).rounded() : 9.5
         config.image = UIImage(systemName: "chevron.right",
                                withConfiguration: UIImage.SymbolConfiguration(pointSize: chevronSize, weight: .semibold))
         config.imagePlacement = .trailing
@@ -1388,11 +1388,11 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         let pill = row.convert(pillView.frame, to: scroller)
         let most = max(0, scroller.contentSize.width - scroller.bounds.width)
         guard most > 0 else { return }
-        if pill.minX >= scroller.contentOffset.x + 8 && pill.maxX <= scroller.contentOffset.x + scroller.bounds.width - 8 {
+        if pill.minX >= scroller.contentOffset.x + 8 && pill.maxX <= scroller.contentOffset.x + scroller.bounds.width - dp(8) {
             return
         }
         let leading = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
-            ? max(0, most - (scroller.contentSize.width - pill.maxX - 56)) : pill.minX - 56
+            ? max(0, most - (scroller.contentSize.width - pill.maxX - dp(56))) : pill.minX - dp(56)
         scroller.setContentOffset(CGPoint(x: min(most, max(0, leading)), y: 0), animated: false)
         placeFade()
     }
@@ -1403,11 +1403,11 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     /// state (no bottom underline).
     private func tab(_ entry: SessionStripEntry) -> UIButton {
         let live = entry.working || entry.unread
-        let chrome = max(1, ChatTitleView.macChrome)
+        let chrome = max(MacIdiom.design, ChatTitleView.macChrome)
         let insetV = SessionStripChipLook.verticalInset
         let chipRadius = HQShape.radius(6, .control)
         var config = UIButton.Configuration.plain()
-        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10)
+        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(10), bottom: 0, trailing: dp(10))
         config.imagePadding = 6
         config.titleLineBreakMode = .byTruncatingTail
         let weight: UIFont.Weight = entry.current ? .semibold : (live ? .medium : .regular)
@@ -1424,7 +1424,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         config.background.strokeColor = SessionStripChipLook.stroke(current: entry.current, live: live)
         config.background.strokeWidth = SessionStripChipLook.strokeWidth(for: traitCollection)
         config.background.backgroundInsets = NSDirectionalEdgeInsets(top: insetV, leading: 0, bottom: insetV, trailing: 0)
-        let button = UIButton(configuration: config)
+        let button = UIButton(configuration: config).hqPad()
         button.contentHorizontalAlignment = .center
         button.isPointerInteractionEnabled = true
         button.heightAnchor.constraint(equalToConstant: stripHeight).isActive = true
@@ -1535,19 +1535,19 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     private func phoneTab(_ entry: SessionStripEntry) -> UIButton {
         let live = entry.working || entry.unread
         var config = UIButton.Configuration.plain()
-        config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(6), bottom: dp(4), trailing: dp(6))
         config.titleLineBreakMode = .byTruncatingTail
         config.attributedTitle = AttributedString(entry.title, attributes: AttributeContainer([.font: phoneFont(weight: live ? .medium : .regular)]))
         config.baseForegroundColor = live ? ChatPalette.label : ChatPalette.label2
         if entry.working { config.image = SessionStrip.dot(SessionStrip.workingColor, side: 6) }
         else if entry.unread { config.image = SessionStrip.dot(SessionStrip.unreadColor, side: 6) }
         config.imagePadding = 6
-        let button = UIButton(configuration: config)
+        let button = UIButton(configuration: config).hqPad()
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         button.setContentHuggingPriority(.required, for: .horizontal)
         button.heightAnchor.constraint(equalToConstant: pillHeight).isActive = true
-        button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        let limit = button.widthAnchor.constraint(lessThanOrEqualToConstant: 220)
+        button.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
+        let limit = button.widthAnchor.constraint(lessThanOrEqualToConstant: dp(220))
         limit.isActive = true
         tabCaps.append((button, limit))
         return button

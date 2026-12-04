@@ -119,7 +119,7 @@ struct ChatSections: View {
                 AppLog.note("settings", "File Changes set to \(value.rawValue)")
             })
             if DeviceWord.isMac {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                     SettingsRowLabel(title: "File Changes", systemImage: "doc.badge.ellipsis", subtitle: ChatRowNotes.showFileChanges)
                     Spacer(minLength: 16)
                     MacPopUp(label: "File Changes", selection: fileChanges, options: FileChangesLook.allCases) { $0.title }
@@ -191,7 +191,7 @@ struct ChatSections: View {
             })
             let linkChoices = LinkOpener.choices(installed: model.linkBrowsers)
             if DeviceWord.isMac {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                     SettingsRowLabel(title: SettingsSearch.openLinksInLabel, systemImage: "safari", subtitle: ChatRowNotes.openLinksIn)
                     Spacer(minLength: 16)
                     MacPopUp(label: SettingsSearch.openLinksInLabel, selection: linkChoice, options: linkChoices) {
@@ -232,7 +232,7 @@ struct ChatSections: View {
                 SendWhileBusy.chosen = value
             })
             if DeviceWord.isMac {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                     SettingsRowLabel(title: SettingsSearch.sendWhileBusyLabel, systemImage: "text.line.last.and.arrowtriangle.forward",
                                      subtitle: ChatRowNotes.sendWhileBusy(mac: true))
                     Spacer(minLength: 16)
@@ -269,7 +269,7 @@ struct ChatSections: View {
             // With a gateway connected, Largest Attachment lives in Chat Behavior › Attachments on both iOS and Mac.
             if model.configStore == nil {
                 if DeviceWord.isMac {
-                    HStack(spacing: 12) {
+                    HStack(spacing: dp(12)) {
                         SettingsRowLabel(title: "Largest Attachment", systemImage: "paperclip")
                         Spacer(minLength: 16)
                         MacIntField(value: Binding(get: { model.attachmentLimit }, set: { value in
@@ -289,7 +289,7 @@ struct ChatSections: View {
                 }
             }
             if DeviceWord.isMac {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                     SettingsRowLabel(title: "⌘N Opens", systemImage: "command",
                                      subtitle: ChatRowNotes.newChatMode(botChat: model.newChatKeyMode == .botChat))
                     Spacer(minLength: 16)
@@ -301,7 +301,7 @@ struct ChatSections: View {
                         .hqMacSettingsControl()
                 }
                 .revealRow(ChatSettingsRows.newChatMode, revealed)
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     SettingsRowLabel(title: "⌘N Bot", systemImage: "square.and.pencil")
                     Spacer(minLength: 16)
                     MacPopUp(label: "⌘N Bot", selection: Binding(get: { model.newChatKeyBot }, set: { id in
@@ -313,7 +313,7 @@ struct ChatSections: View {
                 }
                 .revealRow(ChatSettingsRows.newChatKey, revealed)
                 if model.newChatKeyMode == .session, model.newChatKeyProjects.count > 1 {
-                    HStack(spacing: 12) {
+                    HStack(spacing: dp(12)) {
                         SettingsRowLabel(title: "⌘N Project", systemImage: "folder.badge.plus")
                         Spacer(minLength: 16)
                         MacPopUp(label: "⌘N Project", selection: Binding(get: { model.newChatKeyProject }, set: { key in
@@ -366,7 +366,7 @@ struct ChatSections: View {
                 .accessibilityIdentifier("settings.tips")
                 .revealRow(ChatSettingsRows.tips, revealed)
                 #if targetEnvironment(macCatalyst)
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                     SettingsRowLabel(
                         title: "Share Menu",
                         systemImage: "square.and.arrow.up",
@@ -396,7 +396,7 @@ struct ChatSections: View {
             .revealRow(ChatSettingsRows.waitForModels, revealed)
             if model.services.account != nil {
                 if DeviceWord.isMac {
-                    HStack(spacing: 12) {
+                    HStack(spacing: dp(12)) {
                         SettingsRowLabel(title: "Favorite & Recent Models", systemImage: "star")
                         Spacer(minLength: 16)
                         Button("Clear Model Favorites…") { actions.confirmClearModels() }

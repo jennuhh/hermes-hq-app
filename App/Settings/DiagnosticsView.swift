@@ -98,11 +98,11 @@ struct DiagnosticsView: View {
                 // part of the paragraph above them. As two rows each took the page's one row height (round 9's 59 pt),
                 // which put 47 pt between the intro and the buttons and 25 between the buttons and the crash line.
                 Section {
-                    VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: dp(18)) {
                         introText
                         // [mac] Stress test 2026-10-28 #51 (review): two push buttons side by side under the intro, not
                         // two rows drawn as links.
-                        HStack(spacing: 8) {
+                        HStack(spacing: dp(8)) {
                             Button(action: copyDiagnostics) {
                                 Text("Copy Diagnostics").hidden()
                                     .overlay { Text(copied ? "Copied" : "Copy Diagnostics").fixedSize() }
@@ -115,7 +115,7 @@ struct DiagnosticsView: View {
                         }
                         .hqMacBordered()   // [mac] Stress test 2026-10-28 #55 (round 6): the Mac push button
                     }
-                    .padding(.bottom, 5)
+                    .padding(.bottom, dp(5))
                     .modifier(MacPageNote())
                 } footer: { HQSectionFooter {
                     Text(LogSharing.summary())
@@ -166,7 +166,7 @@ struct DiagnosticsView: View {
             if !snapshot.reports.isEmpty {
                 Section {
                     ForEach(Array(snapshot.reports.enumerated()), id: \.offset) { _, report in
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: dp(4)) {
                             Text("\(report.kind) · \(DiagnosticsReport.dateTime(report.at))")
                                 .font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
                             Text(report.text.components(separatedBy: "\n").dropFirst().joined(separator: "\n"))
@@ -229,7 +229,7 @@ struct DiagnosticsView: View {
                 Spacer(minLength: 12)
                 Text(row.value).foregroundStyle(Color.hqLabel2).multilineTextAlignment(.trailing)
             }
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: dp(3)) {
                 Text(label).foregroundStyle(Color.hqLabel)
                 Text(row.value).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
             }
@@ -239,7 +239,7 @@ struct DiagnosticsView: View {
     }
 
     private func stackedRow(top: String, bottom: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: dp(3)) {
             Text(top).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
             Text(bottom).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
         }
@@ -258,7 +258,7 @@ struct DiagnosticsView: View {
 
     private func errorRow(_ group: DiagnosticsReport.ErrorGroup) -> some View {
         let meta = DiagnosticsReport.errorMeta(group)
-        return VStack(alignment: .leading, spacing: 3) {
+        return VStack(alignment: .leading, spacing: dp(3)) {
             Text(group.message)
                 .font(Font.hq(.footnote).monospaced())
                 .foregroundStyle(Color.hqLabel)

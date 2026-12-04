@@ -18,7 +18,7 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
     private var lastPagerWidth: CGFloat = 0
     private var isLayingOutPager = false
     private var submitted = false
-    private static let photoHeight: CGFloat = 260
+    private static let photoHeight: CGFloat = MacIdiom.pt(260)
 
     init(product: ShoppingCards.Product, asks: Set<ShoppingCards.Ask>, onAsk: @escaping (ShoppingCards.Ask) -> Void) {
         self.product = product
@@ -53,7 +53,7 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
         scroll.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll)
         stack.axis = .vertical
-        stack.spacing = 6
+        stack.spacing = dp(6)
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -61,10 +61,10 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 8),
-            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -16),
-            stack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: dp(8)),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -dp(16)),
+            stack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: dp(16)),
+            stack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -dp(16)),
         ])
         build()
     }
@@ -91,9 +91,9 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
     /// The height the page needs at `width` (its own detent reads it).
     func fittedHeight(width: CGFloat) -> CGFloat {
         loadViewIfNeeded()
-        let size = stack.systemLayoutSizeFitting(CGSize(width: max(120, width - 32), height: UIView.layoutFittingCompressedSize.height),
+        let size = stack.systemLayoutSizeFitting(CGSize(width: max(120, width - dp(32)), height: UIView.layoutFittingCompressedSize.height),
                                                  withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
-        return ceil(size.height) + 8 + 16
+        return ceil(size.height) + dp(8) + dp(16)
     }
 
     // MARK: Content
@@ -211,7 +211,7 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
         dots.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(dots)
         NSLayoutConstraint.activate([dots.centerXAnchor.constraint(equalTo: box.centerXAnchor),
-                                     dots.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -2)])
+                                     dots.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -dp(2))])
         if urls.count > 1 {
             let arrows = PhotoPagerArrows(in: box, identifier: "shopping.photo") { [weak self] forward in
                 guard let self else { return }
@@ -279,7 +279,7 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
         if let asked = ShoppingCards.askedText(asks) {
             // Asked already: a quiet line in the buttons' place (one place per action; the message is in the chat).
             let line = UIStackView()
-            line.spacing = 6
+            line.spacing = dp(6)
             line.alignment = .center
             let mark = UIImageView(image: UIImage(systemName: "checkmark.circle.fill"))
             mark.tintColor = ChatPalette.tint
@@ -296,7 +296,7 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
         if product.buyable, product.price != nil {
             add(button("Notify Me of a Price Drop", ask: .watchPrice, filled: false), after: 18)
         } else if let last = stack.arrangedSubviews.last {
-            stack.setCustomSpacing(18, after: last)
+            stack.setCustomSpacing(dp(18), after: last)
         }
     }
 
@@ -305,7 +305,7 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
         // card-coloured capsule with the tint's words; both 44 pt, the same on every glass sheet.
         var c: UIButton.Configuration = filled ? .hqSheetProminent() : .hqSheetAction()
         c.title = title
-        let b = UIButton(configuration: c, primaryAction: UIAction { [weak self] _ in self?.ask(ask) })
+        let b = UIButton(configuration: c, primaryAction: UIAction { [weak self] _ in self?.ask(ask) }).hqPad()
         b.accessibilityIdentifier = "shopping.\(ask.rawValue.replacingOccurrences(of: " ", with: "-"))"
         #if targetEnvironment(macCatalyst)
         PointerEffects.button(b)
@@ -349,7 +349,7 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
                 rule.heightAnchor.constraint(equalToConstant: HQShape.pixel(traitCollection.displayScale)).isActive = true
                 let holder = UIView()
                 holder.addSubview(rule)
-                NSLayoutConstraint.activate([rule.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 14),
+                NSLayoutConstraint.activate([rule.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: dp(14)),
                                              rule.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
                                              rule.topAnchor.constraint(equalTo: holder.topAnchor),
                                              rule.bottomAnchor.constraint(equalTo: holder.bottomAnchor)])
@@ -365,10 +365,10 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
         content.translatesAutoresizingMaskIntoConstraints = false
         holder.addSubview(content)
         NSLayoutConstraint.activate([
-            content.topAnchor.constraint(equalTo: holder.topAnchor, constant: 10),
-            content.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -10),
-            content.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 14),
-            content.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -14),
+            content.topAnchor.constraint(equalTo: holder.topAnchor, constant: dp(10)),
+            content.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -dp(10)),
+            content.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: dp(14)),
+            content.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -dp(14)),
         ])
         return holder
     }
@@ -376,7 +376,7 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
     /// "Colour  Navy", "Weight  1.2 kg".
     private func row(_ name: String, _ value: String) -> UIView {
         let line = UIStackView()
-        line.spacing = 12
+        line.spacing = dp(12)
         let n = label(name, HQFont.style(.subheadline), ChatPalette.label2)
         n.setContentHuggingPriority(.required, for: .horizontal)
         n.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -391,7 +391,7 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
 
     private func bullet(_ text: String, symbol: String, tint: UIColor) -> UIView {
         let line = UIStackView()
-        line.spacing = 10
+        line.spacing = dp(10)
         line.alignment = .firstBaseline
         let font = HQFont.style(.subheadline)
         let mark = UIImageView(image: UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(font: font)))
@@ -412,7 +412,7 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
         words.spacing = 1
         words.isUserInteractionEnabled = false
         let top = UIStackView()
-        top.spacing = 8
+        top.spacing = dp(8)
         top.alignment = .firstBaseline
         // A long name wraps under itself rather than end in "…" (large text, a narrow window).
         let store = label(offer.store, HQFont.style(.subheadline, weight: .semibold), ChatPalette.label, lines: 0)

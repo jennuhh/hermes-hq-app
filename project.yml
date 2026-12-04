@@ -56,6 +56,10 @@ settings:
     HQ_DEVICE_FAMILY_universal: "1,2"
     HQ_DEVICE_FAMILY_iphone: "1"
     HQ_DEVICE_FAMILY: $(HQ_DEVICE_FAMILY_$(HQ_DEVICES))
+    # [mac-idiom] The Mac build draws with the Mac idiom ("Optimize Interface for Mac"): UIDeviceFamily 2,6 in
+    # the Catalyst Info.plist, so the window is drawn at 100 % on whole pixels instead of the iPad layout at 77 %.
+    # iPhone and iPad builds are unchanged (their SDKs are iphoneos / iphonesimulator).
+    "HQ_DEVICE_FAMILY[sdk=macosx*]": "2,6"
   configs:
     Debug:
       HQ_APS_ENVIRONMENT: development

@@ -61,7 +61,7 @@ final class PageSkeletonView: UIView {
         for (bar, row) in zip(bars, rows) {
             bar.frame = CGRect(x: side, y: y, width: (room * row.width).rounded(), height: row.height)
             bar.layer.cornerRadius = row.radius
-            bar.isHidden = bar.frame.maxY > bounds.height - 8
+            bar.isHidden = bar.frame.maxY > bounds.height - dp(8)
             y = bar.frame.maxY + row.gap
         }
         // The light shows only on the bars.

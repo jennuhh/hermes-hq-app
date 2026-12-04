@@ -64,10 +64,10 @@ private struct TerminalInfoRow: View {
         Button {
             if let host { TerminalHooks.open(from: host) }
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: dp(8)) {
                 // An icon, a title and a line under it, as the Screen and Watch Browser rows.
                 Label {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text("Terminal").foregroundStyle(Color.hqLabel)
                         Text("Type commands on its computer").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                     }
@@ -77,7 +77,7 @@ private struct TerminalInfoRow: View {
                 Spacer(minLength: 8)
                 SettingsChevron()
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, dp(4))
         }
         .accessibilityIdentifier("bot-info.terminal")
     }

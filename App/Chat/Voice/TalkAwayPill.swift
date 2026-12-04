@@ -38,9 +38,9 @@ nonisolated enum TalkPillContent: Equatable, Sendable {
 @MainActor final class TalkAwayPill: UIView {
     /// Posted when the pill shows, hides or moves (the Bots list keeps its last rows clear of it).
     static let changed = Notification.Name("hq.talk.pill.changed")
-    static let height: CGFloat = 44
+    static let height: CGFloat = MacIdiom.pt(44)
     /// How much of a list the pill covers, with its gap: screens under it add this much bottom inset.
-    static let clearance: CGFloat = 52
+    static let clearance: CGFloat = MacIdiom.pt(52)
 
     private(set) static weak var current: TalkAwayPill?
     static var isShowing: Bool { current?.shown != nil }
@@ -75,7 +75,7 @@ nonisolated enum TalkPillContent: Equatable, Sendable {
     private let glyph = UIImageView()
     private let label = UILabel()
     private let open = UIControl()
-    private let endButton = UIButton(type: .system)
+    private let endButton = UIButton(type: .system).hqPad()
     private let row = UIStackView()
     private var shown: TalkPillContent?
     private var wanted: TalkPillContent?
@@ -94,7 +94,7 @@ nonisolated enum TalkPillContent: Equatable, Sendable {
         addSubview(capsule)
 
         dot.backgroundColor = .systemGreen
-        dot.layer.cornerRadius = 4
+        dot.layer.cornerRadius = dp(4)
         dot.translatesAutoresizingMaskIntoConstraints = false
         glyph.contentMode = .center
         glyph.setContentHuggingPriority(.required, for: .horizontal)
@@ -109,9 +109,9 @@ nonisolated enum TalkPillContent: Equatable, Sendable {
         lead.addSubview(glyph)
         glyph.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            lead.widthAnchor.constraint(equalToConstant: 20),
-            dot.widthAnchor.constraint(equalToConstant: 8),
-            dot.heightAnchor.constraint(equalToConstant: 8),
+            lead.widthAnchor.constraint(equalToConstant: dp(20)),
+            dot.widthAnchor.constraint(equalToConstant: dp(8)),
+            dot.heightAnchor.constraint(equalToConstant: dp(8)),
             dot.centerXAnchor.constraint(equalTo: lead.centerXAnchor),
             dot.centerYAnchor.constraint(equalTo: lead.centerYAnchor),
             glyph.centerXAnchor.constraint(equalTo: lead.centerXAnchor),
@@ -119,7 +119,7 @@ nonisolated enum TalkPillContent: Equatable, Sendable {
         ])
         let words = UIStackView(arrangedSubviews: [lead, label])
         words.axis = .horizontal
-        words.spacing = 6
+        words.spacing = dp(6)
         words.alignment = .center
         words.isUserInteractionEnabled = false
         words.translatesAutoresizingMaskIntoConstraints = false
@@ -141,8 +141,8 @@ nonisolated enum TalkPillContent: Equatable, Sendable {
             return PointerEffects.Outline(rect: box, radius: radius, corners: corners, strong: false)
         }
         NSLayoutConstraint.activate([
-            words.leadingAnchor.constraint(equalTo: open.leadingAnchor, constant: 14),
-            words.trailingAnchor.constraint(equalTo: open.trailingAnchor, constant: -4),
+            words.leadingAnchor.constraint(equalTo: open.leadingAnchor, constant: dp(14)),
+            words.trailingAnchor.constraint(equalTo: open.trailingAnchor, constant: -dp(4)),
             words.centerYAnchor.constraint(equalTo: open.centerYAnchor),
         ])
 
@@ -150,7 +150,7 @@ nonisolated enum TalkPillContent: Equatable, Sendable {
         end.title = "End"
         // The tint, as the bar's End capsule in the chat: the same action looks the same on every screen.
         end.baseForegroundColor = ChatPalette.tint
-        end.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 16)
+        end.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(10), bottom: 0, trailing: dp(16))
         end.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var outgoing = incoming
             outgoing.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: HQFont.system(ofSize: 15, weight: .semibold), maximumPointSize: 22)
@@ -335,7 +335,7 @@ nonisolated enum TalkPillContent: Equatable, Sendable {
         if let docked = AppRoot.tabs(window)?.view.subviews.last(where: { $0 is DesktopTabBar }) as? DesktopTabBar,
            !docked.isHidden, !docked.coveredByPage, docked.alpha > 0.01 {
             let bar = docked.convert(docked.bounds, to: self)
-            if bar.minY < bounds.maxY - 1, bar.maxX > bounds.midX - 100, bar.minX < bounds.midX + 100 { return bar.minY }
+            if bar.minY < bounds.maxY - 1, bar.maxX > bounds.midX - dp(100), bar.minX < bounds.midX + dp(100) { return bar.minY }
         }
         #endif
         if let tabs = root as? UITabBarController, !tabs.tabBar.isHidden, tabs.tabBar.window != nil, tabs.tabBar.alpha > 0.01,
@@ -348,11 +348,11 @@ nonisolated enum TalkPillContent: Equatable, Sendable {
 
     private func place(animated: Bool) {
         bottom = anchor()
-        let limit = max(120, bounds.width - 32)
+        let limit = max(120, bounds.width - dp(32))
         let fit = row.systemLayoutSizeFitting(CGSize(width: limit, height: Self.height), withHorizontalFittingPriority: .fittingSizeLevel,
                                               verticalFittingPriority: .required)
         let width = min(limit, max(160, ceil(fit.width)))
-        let frame = CGRect(x: ((bounds.width - width) / 2).rounded(), y: bottom - 8 - Self.height, width: width, height: Self.height)
+        let frame = CGRect(x: ((bounds.width - width) / 2).rounded(), y: bottom - dp(8) - Self.height, width: width, height: Self.height)
         let transform = capsule.transform
         let apply = {
             self.capsule.transform = .identity

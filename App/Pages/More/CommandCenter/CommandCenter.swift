@@ -288,7 +288,7 @@ struct CommandCenterStatusFailed: View {
 
     var body: some View {
         Section {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: dp(8)) {
                 Label("Couldn’t Load Status", systemImage: "exclamationmark.triangle")
                     .font(Font.hq(.headline))
                 Text(reason).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
@@ -297,7 +297,7 @@ struct CommandCenterStatusFailed: View {
                     .hqBorderedButtonStyle()
                     .accessibilityIdentifier("more.page.retry")
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, dp(6))
         } header: { HQSectionLabel { Text("Status") } }
     }
 }
@@ -312,12 +312,12 @@ struct CommandCenterSystem: View {
         if let status = model.status {
             if model.statusRefreshFailed {
                 Section {
-                    HStack(spacing: 12) {
+                    HStack(spacing: dp(12)) {
                         Text("Couldn’t refresh. Showing the last status.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Button("Try Again") { Task { await model.loadStatus() } }.hqBorderedButtonStyle()
                     }
-                    .padding(.vertical, 3)
+                    .padding(.vertical, dp(3))
                     .accessibilityIdentifier("command-center.refresh-failed")
                 }
             }
@@ -327,7 +327,7 @@ struct CommandCenterSystem: View {
                 // The value goes under its label at accessibility sizes, like the LabeledContent rows around it (side by
                 // side both words broke mid-word).
                 let stacked = typeSize.isAccessibilitySize
-                let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())
+                let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(4))) : AnyLayout(HStackLayout())
                 layout {
                     Text("Messaging").foregroundStyle(Color.hqLabel)
                     if !stacked { Spacer(minLength: 12) }
@@ -396,8 +396,8 @@ struct CommandCenterSystem: View {
     /// [mac-ui-issues] The name, the status and the chevron share one line (the chevron sat 6 px above "Error"), and an
     /// error runs under them at the row's whole width (it wrapped at half the row, beside the status).
     private func platformRow(_ platform: GatewayStatusReport.Platform, chevron: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: dp(3)) {
+            HStack(spacing: dp(12)) {
                 Text(platform.name).foregroundStyle(Color.hqLabel)
                 Spacer(minLength: 8)
                 MoreStatusLine(text: platform.words, color: platform.isUp ? .green : (platform.isDown ? Color.hqRed : Color.hqLabel2))
@@ -407,7 +407,7 @@ struct CommandCenterSystem: View {
                 Text(error).font(Font.hq(.footnote)).foregroundStyle(Color.hqRed).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.vertical, platform.error == nil ? 0 : 6)
+        .padding(.vertical, platform.error == nil ? 0 : dp(6))
     }
 
     @ViewBuilder var restartRow: some View {
@@ -415,8 +415,8 @@ struct CommandCenterSystem: View {
             // [mac] Stress test 2026-10-28 #51: a push button at the row's trailing edge; it asks first, so "…".
             // [mac] Stress test 2026-10-28 #10 (then Command Center): the button sat alone at the right of an empty row above
             // Recent Logs. It is now a labelled row, "Gateway" leading with what a restart does, the button trailing.
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: dp(12)) {
+                VStack(alignment: .leading, spacing: dp(2)) {
                     Text("Gateway").foregroundStyle(Color.hqLabel)
                     Text("Restarting stops replies for a moment.")
                         .hqMacFont(MacType.footnoteFont)
@@ -431,7 +431,7 @@ struct CommandCenterSystem: View {
             }
         } else if model.restart.phase == .idle {
             Button { model.askRestart() } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     MaintenanceMark(symbol: "arrow.clockwise")
                     Text("Restart Gateway").foregroundStyle(Color.hqLabel)
                     Spacer(minLength: 0)
@@ -441,10 +441,10 @@ struct CommandCenterSystem: View {
                 .disabled(!model.canStartAction)
                 .accessibilityIdentifier("command-center.restart")
         } else {
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: dp(12)) {
                 // [status-tidy] The busy row keeps its mark, as the rows around it.
                 if !DeviceWord.isMac { MaintenanceMark(symbol: "arrow.clockwise") }
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: dp(8)) {
                     if model.restart.isBusy {
                         Text("Restart Gateway").foregroundStyle(Color.hqLabel2)
                     } else {
@@ -455,7 +455,7 @@ struct CommandCenterSystem: View {
                     GatewayRestartProgress(run: model.restart)
                 }
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, dp(6))
         }
     }
 
@@ -485,7 +485,7 @@ struct CommandCenterSystem: View {
             let recheck = (check == nil || check?.couldNotCheck == true) && model.updateChecked
             if let run = model.updateRun {
                 // [update-flow] "Updating Studio…" and the step under way; a tap brings the same sheet back.
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     if !DeviceWord.isMac { MaintenanceMark(symbol: "arrow.up.circle", tint: true) }   // [status-tidy]
                     HermesUpdateRow(run: run)
                 }
@@ -496,7 +496,7 @@ struct CommandCenterSystem: View {
             } else if DeviceWord.isMac, recheck {
                 // [mac] Stress test 2026-10-28 round 6: Check Again was a bare blue text row of its own under the status
                 // it rechecks. On the Mac it is a push button at the trailing end of that status's row.
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     updateLabel(check, tint: false)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("command-center.update")
@@ -531,9 +531,9 @@ struct CommandCenterSystem: View {
     }
 
     private func updateLabel(_ check: HermesUpdateCheck?, tint: Bool) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: dp(12)) {
             if !DeviceWord.isMac { MaintenanceMark(symbol: "arrow.up.circle", tint: tint) }
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: dp(3)) {
                 Text("Update Hermes")
                     .foregroundStyle(tint ? Color.hqTint : Color.hqLabel)
                     .fixedSize(horizontal: false, vertical: true)
@@ -542,7 +542,7 @@ struct CommandCenterSystem: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 6)
+        .padding(.vertical, dp(6))
         .contentShape(Rectangle())
     }
 }
@@ -566,9 +566,9 @@ struct CommandCenterMaintenance: View {
             }
             ForEach(MaintenanceAction.allCases) { action in
                 Button { model.run(action) } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: dp(12)) {
                         if !DeviceWord.isMac { MaintenanceMark(symbol: action.symbol) }
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: dp(3)) {
                             Text(action.title).foregroundStyle(DeviceWord.isMac ? Color.hqTint : Color.hqLabel)
                             Text(action.detail).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -576,7 +576,7 @@ struct CommandCenterMaintenance: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         if model.maintenance.isBusy, model.maintenanceAction == action { ProgressView().controlSize(.small) }
                     }
-                    .padding(.vertical, DeviceWord.isMac ? 12 : 6)
+                    .padding(.vertical, DeviceWord.isMac ? dp(12) : 6)
                     .contentShape(Rectangle())
                 }
                 .disabled(!model.canStartMaintenance)
@@ -584,7 +584,7 @@ struct CommandCenterMaintenance: View {
             }
             if oneList {
                 Button { model.openLogs() } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: dp(12)) {
                         MaintenanceMark(symbol: "doc.text")
                         Text("Recent Logs").foregroundStyle(Color.hqLabel)
                         Spacer(minLength: 0)
@@ -597,7 +597,7 @@ struct CommandCenterMaintenance: View {
         } header: { HQSectionLabel {
             Text("Maintenance")   // [status-page] the page's own word for its second part (was "Diagnostics" on its tab)
         } } footer: { HQSectionFooter {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: dp(6)) {
                 if oneList, let message = system.updateFootnote { Text(message) }
                 if !model.online { Text(MorePages.offlineFooter) } else { Text("These run on \(HostWord.phrase). Nothing is sent anywhere else.") }
             }
@@ -625,7 +625,7 @@ struct MaintenanceMark: View {
             .font(Font.hq(.subheadline).weight(.medium))
             .foregroundStyle(tint ? Color.hqTint : Color.hqLabel2)
             .frame(width: HQFont.scaled(28), height: HQFont.scaled(28))
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.hqFill3))
+            .background(RoundedRectangle(cornerRadius: dp(7), style: .continuous).fill(Color.hqFill3))
             .accessibilityHidden(true)
     }
 }

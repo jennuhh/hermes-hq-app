@@ -281,15 +281,15 @@ struct OnePasswordAllowView: View {
 
     private var waiting: some View {
         Section {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 ProgressView()
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: dp(3)) {
                     Text("Click Allow in 1Password").font(Font.hq(.body).weight(.semibold))
                     Text("1Password is asking on \(HostWord.phrase). Allow it there with a click or Touch ID.")
                         .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, dp(4))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("onepassword.waiting")
         } footer: { HQSectionFooter {
@@ -307,7 +307,7 @@ struct OnePasswordAllowView: View {
                     Haptics.play(.selection)
                     model.movePrivate = on
                 })) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text(OnePasswordAllowWire.moveTitle(own.name)).foregroundStyle(Color.hqLabel)
                         Text(OnePasswordAllowWire.logins(own.logins)).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                     }
@@ -363,7 +363,7 @@ struct OnePasswordAllowView: View {
     }
 
     private func row(_ title: String, detail: String?, on: Bool) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: dp(10)) {
             Text(title).foregroundStyle(Color.hqLabel).lineLimit(1)
             Spacer(minLength: 8)
             if let detail { Text(detail).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(1) }

@@ -206,9 +206,9 @@ final class AttachmentDropOverlay: UIView {
         layer.addSublayer(outline)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (self: Self, _: UITraitCollection) in self.apply() }
 
-        card.cornerConfiguration = .corners(radius: .fixed(22))
+        card.cornerConfiguration = .corners(radius: .fixed(dp(22)))
         icon.contentMode = .scaleAspectFit
-        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 30, weight: .medium)
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: MacIdiom.half(30), weight: .medium)
         title.font = HQFont.preferred(.headline)
         title.textAlignment = .center
         detail.font = HQFont.preferred(.subheadline)
@@ -218,20 +218,20 @@ final class AttachmentDropOverlay: UIView {
         let stack = UIStackView(arrangedSubviews: [icon, title, detail])
         stack.axis = .vertical
         stack.alignment = .center
-        stack.spacing = 6
+        stack.spacing = dp(6)
         stack.translatesAutoresizingMaskIntoConstraints = false
         card.contentView.addSubview(stack)
         card.translatesAutoresizingMaskIntoConstraints = false
         addSubview(card)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: card.contentView.topAnchor, constant: 20),
-            stack.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor, constant: -20),
-            stack.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor, constant: 28),
-            stack.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor, constant: -28),
+            stack.topAnchor.constraint(equalTo: card.contentView.topAnchor, constant: dp(20)),
+            stack.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor, constant: -dp(20)),
+            stack.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor, constant: dp(28)),
+            stack.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor, constant: -dp(28)),
             card.centerXAnchor.constraint(equalTo: centerXAnchor),
             card.centerYAnchor.constraint(equalTo: centerYAnchor),
-            card.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -48),
-            card.widthAnchor.constraint(greaterThanOrEqualToConstant: 220),
+            card.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -dp(48)),
+            card.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(220)),
         ])
     }
 
@@ -239,8 +239,8 @@ final class AttachmentDropOverlay: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let inset = bounds.insetBy(dx: 10, dy: 10)
-        outline.path = UIBezierPath(roundedRect: inset, cornerRadius: 18).cgPath
+        let inset = bounds.insetBy(dx: dp(10), dy: dp(10))
+        outline.path = UIBezierPath(roundedRect: inset, cornerRadius: dp(18)).cgPath
     }
 
     override func tintColorDidChange() {

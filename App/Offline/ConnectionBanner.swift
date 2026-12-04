@@ -14,9 +14,9 @@
 import UIKit
 
 @MainActor final class ConnectionBanner {
-    static let maxWidth: CGFloat = 440
+    static let maxWidth: CGFloat = MacIdiom.pt(440)
     static var sideInset: CGFloat { DeviceWord.isMac ? MacCanvas.readingLeading : 12 }
-    static let verticalPadding: CGFloat = 13
+    static let verticalPadding: CGFloat = MacIdiom.pt(13)
     static let fade: TimeInterval = 0.2
     /// How long one sentence stays before it leaves by itself.
     static let stay: TimeInterval = 6
@@ -135,7 +135,7 @@ import UIKit
         let motion = up && !HQMotion.reduced
         UIView.animate(withDuration: Self.fade, delay: 0, options: [.beginFromCurrentState, .curveEaseIn]) {
             banner.alpha = 0
-            if motion { banner.transform = CGAffineTransform(translationX: 0, y: -(banner.frame.maxY + 8)) }
+            if motion { banner.transform = CGAffineTransform(translationX: 0, y: -(banner.frame.maxY + dp(8))) }
         } completion: { _ in banner.removeFromSuperview() }
     }
 
@@ -143,7 +143,7 @@ import UIKit
         let safe = window.safeAreaInsets
         let width = min(window.bounds.width - Self.sideInset * 2 - safe.left - safe.right, Self.maxWidth)
         banner.transform = .identity
-        var top = safe.top + 2
+        var top = safe.top + dp(2)
         #if targetEnvironment(macCatalyst)
         // [keys] 2026-11-14 (Mac full pass, round 3): on the Mac the window's safe area ends at the title bar, so the
         // notice sat over the chat's title and its bar buttons (Sessions' and the Tools pages' too) for its seconds on
@@ -174,7 +174,7 @@ import UIKit
             if view is BannerView || view.isHidden { continue }
             if let bar = view as? UINavigationBar {
                 let frame = bar.convert(bar.bounds, to: window)
-                if frame.height > 0, frame.minY < window.safeAreaInsets.top + 80, shown(bar) { bottom = max(bottom ?? 0, frame.maxY) }
+                if frame.height > 0, frame.minY < window.safeAreaInsets.top + dp(80), shown(bar) { bottom = max(bottom ?? 0, frame.maxY) }
                 continue
             }
             views += view.subviews
@@ -240,7 +240,7 @@ import UIKit
         /// [mac] The ✕ (nil on iPhone and iPad, where the swipe up hides the notice).
         private(set) var close: UIButton?
         var onClose: (() -> Void)?
-        static let closeSize: CGFloat = 22
+        static let closeSize: CGFloat = MacIdiom.pt(22)
         /// What the ✕ takes from the sentence's width: itself and its gap, less the plain trailing padding (0 without one).
         private var closeRoom: CGFloat { close == nil ? 0 : Self.closeSize + 8 + 12 - 18 }
 
@@ -277,23 +277,23 @@ import UIKit
             glass.contentView.addSubview(symbol)
             glass.contentView.addSubview(label)
             let padding = ConnectionBanner.verticalPadding
-            var trailing = label.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -18)
+            var trailing = label.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(18))
             if DeviceWord.isMac {
                 var config = UIButton.Configuration.plain()
                 config.image = UIImage(systemName: "xmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(textStyle: .body, scale: .medium))
                 config.baseForegroundColor = HQPalette.label2
                 config.contentInsets = .zero
-                let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onClose?() })
+                let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onClose?() }).hqPad()
                 button.accessibilityIdentifier = "connection.banner.close"
                 button.toolTip = "Hide"
                 button.translatesAutoresizingMaskIntoConstraints = false
                 glass.contentView.addSubview(button)
                 close = button
-                trailing = label.trailingAnchor.constraint(equalTo: button.leadingAnchor, constant: -8)
+                trailing = label.trailingAnchor.constraint(equalTo: button.leadingAnchor, constant: -dp(8))
                 NSLayoutConstraint.activate([
                     button.widthAnchor.constraint(equalToConstant: Self.closeSize),
                     button.heightAnchor.constraint(equalToConstant: Self.closeSize),
-                    button.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -12),
+                    button.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(12)),
                     button.centerYAnchor.constraint(equalTo: glass.contentView.centerYAnchor),
                 ])
             }
@@ -302,9 +302,9 @@ import UIKit
                 glass.bottomAnchor.constraint(equalTo: bottomAnchor),
                 glass.leadingAnchor.constraint(equalTo: leadingAnchor),
                 glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-                symbol.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 18),
+                symbol.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(18)),
                 symbol.centerYAnchor.constraint(equalTo: label.centerYAnchor),
-                label.leadingAnchor.constraint(equalTo: symbol.trailingAnchor, constant: 10),
+                label.leadingAnchor.constraint(equalTo: symbol.trailingAnchor, constant: dp(10)),
                 trailing,
                 label.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: padding),
                 label.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -padding),
@@ -323,7 +323,7 @@ import UIKit
         /// [mac] The ✕ (with a little slack round it) is the only part that takes a click.
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
             guard let close, alpha > 0.01 else { return nil }
-            return close.bounds.insetBy(dx: -6, dy: -6).contains(close.convert(point, from: self)) ? close : nil
+            return close.bounds.insetBy(dx: -dp(6), dy: -dp(6)).contains(close.convert(point, from: self)) ? close : nil
         }
 
         /// The notice's type: the subheadline at the user's text size, up to the first accessibility size.
@@ -345,7 +345,7 @@ import UIKit
         /// its width first; without it a label measures itself as one line and the sentence would be cut.
         func height(for width: CGFloat) -> CGFloat {
             let symbolWidth = ceil(symbol.intrinsicContentSize.width)
-            let textWidth = max(60, width - 18 - symbolWidth - 10 - 18 - closeRoom)
+            let textWidth = max(60, width - dp(18) - symbolWidth - dp(10) - dp(18) - closeRoom)
             label.preferredMaxLayoutWidth = textWidth
             let text = label.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
             return ceil(text.height) + ConnectionBanner.verticalPadding * 2
@@ -354,7 +354,7 @@ import UIKit
         /// One line is a capsule; a wrapped sentence gets 22 pt continuous corners.
         func shape() {
             let oneLine = label.font.lineHeight * 1.5
-            glass.cornerConfiguration = label.bounds.height <= oneLine ? .capsule() : .corners(radius: .fixed(22))
+            glass.cornerConfiguration = label.bounds.height <= oneLine ? .capsule() : .corners(radius: .fixed(dp(22)))
         }
     }
 }
@@ -382,7 +382,7 @@ import UIKit
         guard let pan = gesture as? UIPanGestureRecognizer, let view = pan.view, let frame = frame() else { return false }
         let velocity = pan.velocity(in: view), moved = pan.translation(in: view), now = pan.location(in: view)
         let start = CGPoint(x: now.x - moved.x, y: now.y - moved.y)
-        return frame.insetBy(dx: -8, dy: -8).contains(start) && velocity.y < 0 && abs(velocity.y) > abs(velocity.x)
+        return frame.insetBy(dx: -dp(8), dy: -dp(8)).contains(start) && velocity.y < 0 && abs(velocity.y) > abs(velocity.x)
     }
 
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }

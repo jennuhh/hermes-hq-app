@@ -95,7 +95,7 @@ import UIKit
         view.layer.shadowColor = UIColor.black.cgColor
         view.layer.shadowOpacity = show ? (dark ? 0.28 : 0.10) : 0
         view.layer.shadowRadius = 5
-        view.layer.shadowOffset = CGSize(width: 0, height: 1.5)
+        view.layer.shadowOffset = CGSize(width: 0, height: dp(1.5))
         view.layer.shadowPath = show && !view.bounds.isEmpty ? UIBezierPath(roundedRect: view.bounds, cornerRadius: view.layer.cornerRadius).cgPath : nil
     }
     nonisolated static let sidebarUnfocused = UIColor { @Sendable traits in

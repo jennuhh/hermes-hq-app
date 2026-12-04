@@ -28,7 +28,7 @@ struct ProjectRepositoryPage: View {
         List { Group {
             if loadFailed {
                 Section {
-                    HStack(spacing: 10) {
+                    HStack(spacing: dp(10)) {
                         Image(systemName: "exclamationmark.triangle")
                             .foregroundStyle(Color.hqOrange)
                             .accessibilityHidden(true)
@@ -185,7 +185,7 @@ struct ProjectRepositoryPage: View {
             Button {
                 withAnimation(HQMotion.swiftUI(.smooth(duration: HQMotion.pane))) { othersOpen.toggle() }
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     label.frame(maxWidth: .infinity, alignment: .leading)
                     MacChevron().rotationEffect(.degrees(othersOpen ? 90 : 0))
                 }
@@ -222,8 +222,8 @@ struct ProjectRepositoryPage: View {
             Haptics.play(.selection)
             pick()
         } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) { label() }
+            HStack(spacing: dp(12)) {
+                VStack(alignment: .leading, spacing: dp(2)) { label() }
                 Spacer(minLength: 8)
                 if picked { Image(systemName: "checkmark").foregroundStyle(Color.hqTintText).fontWeight(.semibold) }
             }

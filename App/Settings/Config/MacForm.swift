@@ -9,7 +9,7 @@
 import SwiftUI
 import UIKit
 
-/// [mac] The form's measures. App points: the Mac draws them at 77 %, and they grow with the look's base and UI Scale
+/// [mac] The form's measures. Design points (`MacIdiom`: × 0.77 on the screen), and they grow with the look's base and UI Scale
 /// as the text does (`HQFont.scaled`).
 @MainActor enum MacForm {
     /// The readable width a settings page is capped to: about 640 pt on the screen at 100 % in both looks, growing with
@@ -28,7 +28,7 @@ import UIKit
     /// [macpass-settings2] The least side inset of a form page pushed inside a sheet (Bot Info › Brain's Default
     /// Model, Context Window, Fallback Models and Auxiliary Models): the sheet's own inset-grouped cards sit this far
     /// in (20 on the screen), where the form's 20 pt put the pushed page's cards 15 from the sheet's edge.
-    static let sheetSide: CGFloat = 26
+    static let sheetSide: CGFloat = MacIdiom.pt(26)
     /// [mac] #8 (review): an inset-grouped UITableView page (More › Files and Changes) at the same readable width: its
     /// sections are inset by the table's layout margins. Call from `viewDidLayoutSubviews`; nothing off the Mac.
     static func capReadableWidth(_ table: UITableView) {
@@ -50,7 +50,7 @@ import UIKit
         let state = ThemeTable.current.state
         return (260 * CGFloat(state.uiScalePercent) / 100 * CGFloat(ThemeState.macBase(desktopLook: true))).rounded()
     }
-    static let columnGap: CGFloat = 16
+    static let columnGap: CGFloat = MacIdiom.pt(16)
     /// [Mac UI check 2026-11-13] The slot a number field's unit stands in, as wide as the longest unit word: with the
     /// controls at the row's trailing edge, the fields of a card share one right edge whatever their unit ("%",
     /// "characters") or none.
@@ -59,14 +59,14 @@ import UIKit
     }
     /// [mac] Stress test 2026-10-28 round 7: the one gap between a radio and its title on every page (Voice Model's rows
     /// had 16 against the others' 8, so their titles started 7 px further right).
-    static let radioGap: CGFloat = 8
+    static let radioGap: CGFloat = MacIdiom.pt(8)
     /// One height for every row, with or without a symbol or a switch (#93).
-    static var rowHeight: CGFloat { (HQFont.preferred(.body).lineHeight + 22).rounded() }
+    static var rowHeight: CGFloat { (HQFont.preferred(.body).lineHeight + MacIdiom.pt(22)).rounded() }
     /// [mac] Stress test 2026-10-28 round 8: the room above and under a row's content once the form takes the list's own
     /// row insets away (`hqMacFormRowHeight`). A one-line row (a control as tall as `controlHeight` at most) stays inside
     /// `rowHeight`; a row with help under it grows by its lines and keeps about the room it had.
-    static let rowPad: CGFloat = 6
-    static let multilineRowPad: CGFloat = 10
+    static let rowPad: CGFloat = MacIdiom.pt(6)
+    static let multilineRowPad: CGFloat = MacIdiom.pt(10)
     /// [mac] Stress test 2026-10-28 round 9: the one height of every one-line row on the Settings root and its pages,
     /// whatever its control (a chevron, a value, a switch, a pop-up, a field, an Add row). Round 8 took the list's row
     /// insets off some kinds (chevron and value rows went to 44 pt) and left them on the others (switch and pop-up rows
@@ -79,9 +79,11 @@ import UIKit
     /// own room above and under a row (11 pt each, the iPhone's) is `settingsRowInset` on every Settings row instead, set
     /// once on the list, so the rows are still one height whatever their control: about 36 pt on the screen at 100 %.
     static var settingsRowHeight: CGFloat { controlHeight + 2 * settingsRowInset }
-    static let settingsRowInset: CGFloat = 8
+    /// [mac-idiom] 6.5 on the screen under the Mac idiom (measured): at 6 the rows came out a point shorter than the iPad
+    /// idiom's, whose controls and lines are a little taller at 77 %.
+    static let settingsRowInset: CGFloat = MacIdiom.on ? 6.5 : 8
     /// One gap between cards, whether or not the card above has a footer (#102).
-    static let sectionGap: CGFloat = 22
+    static let sectionGap: CGFloat = MacIdiom.pt(22)
     /// [mac] Stress test 2026-10-28 round 8: a size in window points that is the same in both looks: `value` at the
     /// Desktop Look's Mac base and UI Scale, as `labelWidth` and `switchHeight` are. `HQFont.scaled` takes the look's own
     /// base (× 1.3 Desktop Look, × 1.15 iOS look), so a box sized with it was about 12 % smaller in the iOS look.
@@ -94,7 +96,7 @@ import UIKit
     static var numberWidth: CGFloat { fixed(96) }
     /// [mac] Stress test 2026-10-28 round 8: one height for a field and a pop-up button (fields were 34 pt beside 32 pt
     /// pop-ups): a line of the form's text and 4 pt above and under it, as the pop-up's face has.
-    static var controlHeight: CGFloat { HQFont.preferred(.body).lineHeight.rounded(.up) + 8 }
+    static var controlHeight: CGFloat { HQFont.preferred(.body).lineHeight.rounded(.up) + MacIdiom.pt(8) }
     /// [mac] Stress test 2026-10-28 round 9: how far a control (`controlHeight`) stands above and under a line of the
     /// form's text centred on it.
     static var controlOverhang: CGFloat { ((controlHeight - HQFont.preferred(.body).lineHeight) / 2).rounded(.down) }
@@ -209,7 +211,12 @@ extension View {
 private struct MacSettingsRowInsets: ViewModifier {
     @Environment(\.macSettingsForm) private var settings
     func body(content: Content) -> some View {
-        if settings { content.listRowInsets(.vertical, MacForm.settingsRowInset) } else { content }
+        if settings {
+            // [mac-idiom] The list's own side room is the same 16 points in both idioms, so under the Mac idiom (100 %)
+            // it came out 3.5 pt wider than at the iPad idiom's 77 %: the iPad's on the screen.
+            content.listRowInsets(.vertical, MacForm.settingsRowInset)
+                .listRowInsets(.horizontal, MacIdiom.on ? dp(16) : nil)
+        } else { content }
     }
 }
 
@@ -254,7 +261,7 @@ struct MacSwitchStyle: ToggleStyle {
         // [mac] Stress test 2026-10-28 round 8: the switch sits on the title's line, as a form row's switch does (Detailed
         // Logging's was centred on its title and note, between the two lines). On a one-line row it is centred as before.
         let line = HQFont.preferred(.body).lineHeight
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: dp(12)) {
             MacSwitchLabel { configuration.label }
             // [mac] Stress test 2026-10-28 round 9: centred on the title's line and no taller than it, so a switch row
             // with a note under its title is its lines and the list's room, as a row that opens a page with the same
@@ -324,7 +331,7 @@ struct MacSwitch: View {
             Circle()
                 .fill(enabled || isOn ? Color.white : Color.hqLabel3)
                 .shadow(color: .black.opacity(enabled ? 0.25 : 0), radius: 0.5, y: 0.5)
-                .padding(enabled || isOn ? 2 : 4)
+                .padding(enabled || isOn ? dp(2) : dp(4))
         }
         .frame(width: (height * 1.72).rounded(), height: height)
         .contentShape(Capsule())
@@ -356,7 +363,7 @@ struct MacFormRow<Control: View>: View {
     var body: some View {
         let labelWidth = column > 0 ? column : MacForm.labelWidth
         if trailing {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: dp(3)) {
                 HStack(alignment: .center, spacing: MacForm.columnGap) {
                     Text(label)
                         .foregroundStyle(labelColor)
@@ -385,7 +392,7 @@ struct MacFormRow<Control: View>: View {
     private var hasHelp: Bool { !(help ?? "").isEmpty }
 
     private func columns(_ labelWidth: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: dp(3)) {
             HStack(alignment: .center, spacing: MacForm.columnGap) {
                 Text(label)
                     .foregroundStyle(labelColor)
@@ -489,12 +496,12 @@ private struct MacRowHover: ViewModifier {
         // A Settings row has the list's `settingsRowInset` above and under it (so the hover fill reaches out into the
         // inset, leaving 2 pt clear of the row's edge). A non-Settings `hqMacFormRowHeight` row strips vertical list
         // insets and sets `minHeight: rowHeight`, so the fill insets 2 pt inside its full row bounds instead.
-        let verticalPad: CGFloat = settings ? -(MacForm.settingsRowInset - 2) : 2
+        let verticalPad: CGFloat = settings ? -(MacForm.settingsRowInset - dp(2)) : 2
         content
             .background {
                 RoundedRectangle(cornerRadius: MacSelection.radius, style: .continuous)
                     .fill(Color(uiColor: MacHover.rowFill))
-                    .padding(.horizontal, -12)
+                    .padding(.horizontal, -dp(12))
                     .padding(.vertical, verticalPad)
                     .opacity(over && enabled ? 1 : 0)
                     .allowsHitTesting(false)
@@ -588,7 +595,7 @@ struct MacConfigFieldRow: View {
                 store.set(field.key, .string($0))
             }
         default:
-            HStack(spacing: 10) {
+            HStack(spacing: dp(10)) {
                 // Mac polish #91: the summary takes the column's room and the button the row's end, so the Edit… and
                 // Choose… buttons down a card stand in one column ("None Edit…" and "2 Items Edit…" started apart).
                 Text(ConfigUnits.summary(field))
@@ -634,8 +641,8 @@ struct MacNumberField: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: dp(3)) {
+            HStack(spacing: dp(6)) {
                 TextField(automatic ? "Automatic" : ConfigUnits.none, text: $text,
                           prompt: MacField.prompt(automatic ? "Automatic" : ConfigUnits.none))
                     // [mac] Stress test 2026-10-28 round 8: leading, as the pop-ups in the same column are (a macOS
@@ -740,8 +747,8 @@ struct MacTextField: View {
 enum MacPushKind { case plain, prominent, destructive }
 
 @MainActor enum MacPush {
-    /// About 6 pt on the screen (the Mac draws the app at 77 %).
-    static let radius: CGFloat = 7.5
+    /// About 6 pt on the screen (7.5 design points, `MacIdiom`).
+    static let radius: CGFloat = MacIdiom.half(7.5)
     /// [desktop-radius] The Desktop Look's push button corner, scaling from sharp 0 through 7.5 (at 4 pt) up to a capsule.
     static var desktopShapeRadius: CGFloat {
         let base = HQShape.desktopRadius(.card)
@@ -753,7 +760,7 @@ enum MacPushKind { case plain, prominent, destructive }
     /// [Mac UI check 2026-11-13] The corner the button draws now: the Desktop Look's `desktopShapeRadius`; in the iOS look a
     /// capsule, as its soft rounded cards' other controls are (square grey bezels sat hard inside them).
     static var shapeRadius: CGFloat { Theme.isDesktop ? desktopShapeRadius : (MacForm.controlHeight / 2).rounded(.up) }
-    static let insets = NSDirectionalEdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12)
+    static let insets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(12), bottom: dp(4), trailing: dp(12))
 
     /// The control fill: the card colour in the iOS look's light mode (white, as a Mac's push button), the look's
     /// third fill otherwise (a lighter grey than the page in dark, the Desktop Look's raised box).
@@ -863,7 +870,7 @@ struct MacAddRemoveButtons: View {
         let _ = Theme.touch()
         // [mac] Stress test 2026-10-28 round 8: one size in both looks (`MacForm.fixed`). `HQFont.scaled(22)` took the
         // look's own Mac base, so the pair was 58 × 28 in the Desktop Look and 52 × 26 in the iOS look.
-        let side = MacForm.fixed(22)
+        let side = MacForm.fixed(dp(22))
         // [Mac UI check 2026-11-13] A pill in the iOS look, as the push buttons are (`MacPush.shapeRadius`).
         let shape = RoundedRectangle(cornerRadius: Theme.isDesktop ? MacField.radius : side / 2, style: .continuous)
         HStack(spacing: 0) {
@@ -977,7 +984,7 @@ extension View {
             // [mac] Stress test 2026-10-28 round 8: the pop-up's height (`MacForm.controlHeight`); the field's own 4 pt
             // above and under its text made it 34 pt beside 32 pt pop-ups.
             self.textFieldStyle(.plain)
-            .padding(.horizontal, 7)
+            .padding(.horizontal, dp(7))
             .frame(minHeight: MacForm.controlHeight)
             .background(RoundedRectangle(cornerRadius: MacField.radius, style: .continuous).fill(MacField.fill))
             .overlay(RoundedRectangle(cornerRadius: MacField.radius, style: .continuous).strokeBorder(MacField.stroke, lineWidth: HQShape.hairline))
@@ -1010,11 +1017,11 @@ extension View {
 /// had each picked their own 5–10 pt, which put the words and the chevrons against the edge.
 @MainActor enum MacPopUpInsets {
     /// From the box's left edge to its first word or picture.
-    static let leading: CGFloat = 12
+    static let leading: CGFloat = MacIdiom.pt(12)
     /// From the chevrons to the box's right edge.
-    static let trailing: CGFloat = 10
+    static let trailing: CGFloat = MacIdiom.pt(10)
     /// Between the words and the chevrons.
-    static let chevronGap: CGFloat = 8
+    static let chevronGap: CGFloat = MacIdiom.pt(8)
     /// The same room for a UIKit pop-up (`UIButton.Configuration.contentInsets`), `vertical` above and under.
     static func content(vertical: CGFloat = 4) -> NSDirectionalEdgeInsets {
         NSDirectionalEdgeInsets(top: vertical, leading: leading, bottom: vertical, trailing: trailing)
@@ -1059,7 +1066,7 @@ struct MacPopUpFace: View {
         }
         .padding(.leading, MacPopUpInsets.leading)
         .padding(.trailing, MacPopUpInsets.trailing)
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
         .frame(minHeight: MacForm.controlHeight)   // [mac] Stress test 2026-10-28 round 8: one height with the fields
         .background(RoundedRectangle(cornerRadius: MacField.radius, style: .continuous).fill(MacField.fill))
         .overlay(RoundedRectangle(cornerRadius: MacField.radius, style: .continuous).strokeBorder(MacField.stroke, lineWidth: HQShape.hairline))
@@ -1202,7 +1209,7 @@ struct HQOptionRowLabel: View {
                 Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.hqTint)
             }
         }
-        .padding(.vertical, DeviceWord.isMac ? 0 : 4)
+        .padding(.vertical, DeviceWord.isMac ? 0 : dp(4))
         .contentShape(Rectangle())
     }
 }
@@ -1218,7 +1225,7 @@ struct MacIntField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: dp(6)) {
             TextField(label, text: $text, prompt: MacField.prompt(label))
                 .multilineTextAlignment(.leading)   // [mac] Stress test 2026-10-28 round 8: as the column's pop-ups
                 .monospacedDigit()
