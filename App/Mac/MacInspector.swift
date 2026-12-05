@@ -322,7 +322,7 @@ final class MacInspector: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = HQPalette.paneGroupedPage
+        view.backgroundColor = HQPalette.panePage
         view.accessibilityIdentifier = "mac.inspector"
         edge.backgroundColor = HQPalette.paneLine
         edge.isUserInteractionEnabled = false
@@ -545,8 +545,8 @@ final class MacInspector: UIViewController {
         browserRow.isHidden = !browser
         taskTitle.isHidden = !Self.taskMode
         holderTop.constant = browser ? 0 : dp(8)
-        // Under transparent Mac glass, keep the Inspector header seamless with the canvas/pane surface so it doesn't
-        // paint a mismatched opaque band above `paneGroupedPage` in Hermes Look.
+        // Under transparent Mac glass, keep the Inspector header seamless with the canvas surface so it doesn't
+        // paint a mismatched opaque band above `panePage` in Hermes Look.
         band.isHidden = !desktop || MacGlassShell.isTransparencyEnabled
         band.backgroundColor = .clear
         bandFrost.color = MacGlassShell.canvasBaseColor

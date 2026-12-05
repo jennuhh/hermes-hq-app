@@ -572,7 +572,7 @@ final class WorkspaceTextPage: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = HQPalette.page
+        view.backgroundColor = HQPalette.panePage
         textView.isEditable = false
         textView.isSelectable = true
         textView.backgroundColor = .clear
