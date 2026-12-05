@@ -709,7 +709,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
     /// Body, kept between 16 and 28 pt (spec 06 §10: the composer's text at accessibility sizes is capped at 28).
     private func composerFont(_ style: ChatStyle) -> UIFont {
-        style.body.withSize(min(28, max(16, style.body.pointSize)))
+        style.body.withSize(min(dp(28), max(dp(16), style.body.pointSize)))
     }
 
     var text: String {
@@ -745,13 +745,13 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     var currentSideInset: CGFloat { appliedSide < 0 ? sideInset.rounded() : appliedSide }
     /// [desktoplook2] How far the look's one box reaches past the row on each side (`layoutDesktopBox`): the cards
     /// docked above it reach as far, so their edges line up with the box's.
-    var boxOutset: CGFloat { Self.oneBox ? 4 : 0 }
+    var boxOutset: CGFloat { Self.oneBox ? dp(4) : 0 }
     /// [Mac AAA rest 2026-11-17] How far the reply / edit banner reaches past the row: to the box's edges on the Mac
     /// only; the iPhone's and iPad's Desktop Look box keeps its banner 4 pt inside, as before the Mac polish.
     private var bannerOutset: CGFloat { DeviceWord.isMac ? boxOutset : 0 }
     /// How far that box rises over the composer's own top (`layoutDesktopBox`: 3 pt above the row): a card resting on
     /// the composer keeps its gap from the box, not from the bounds hidden under it.
-    var boxRise: CGFloat { Self.oneBox ? 3 - boxTrim : 0 }
+    var boxRise: CGFloat { Self.oneBox ? dp(3) - boxTrim : 0 }
 
     /// [Mac AAA 2026-11-16] The plain box's top comes down by what one line of text measures over the 54 pt control
     /// row, so the box is even round the ☰, +, model name, mic and circle: one line measured 56, the box was centred on
@@ -771,7 +771,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             probe.text = "Message"
             oneLineFit = (key, ceil(probe.sizeThatFits(CGSize(width: dp(400), height: CGFloat.greatestFiniteMagnitude)).height))
         }
-        return max(0, min(3, (oneLineFit?.height ?? 0) - ChatMetrics.control))
+        return max(0, min(dp(3), (oneLineFit?.height ?? 0) - ChatMetrics.control))
     }
     private var oneLineFit: (key: String, height: CGFloat)?
 
@@ -885,8 +885,8 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             let p = primaryButton.frame
             // [Mac AAA 2026-11-16] Clear of the circle's own edge (its 36 pt, not 28): beside Send the chip stood 5 px
             // from the circle, against 13 from the mic's glyph.
-            let circleHalf = Self.macPlainBox ? MacMessageBox.circle / 2 : 14
-            let end = (micShown ? micCenter.x - 12 : p.midX - circleHalf) - 8
+            let circleHalf = Self.macPlainBox ? MacMessageBox.circle / 2 : dp(14)
+            let end = (micShown ? micCenter.x - dp(12) : p.midX - circleHalf) - dp(8)
             let h = Self.macChipHeight
             modelChip.frame = CGRect(x: (end - macChip).rounded(), y: (p.midY - h / 2).rounded(), width: macChip, height: h)
         } else if chipShown, let last = leadingViews.last {
@@ -1102,7 +1102,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     private var micInset: CGFloat { micShown ? dp(20) : 0 }
 
     /// [desktoplook] The primary slot moves 4 pt in so its smaller circle sits as far from the box's edge as ☰ does.
-    private var primaryInset: CGFloat { Self.oneBox ? 4 : 0 }
+    private var primaryInset: CGFloat { Self.oneBox ? dp(4) : 0 }
 
     /// Where the field starts and how wide it is in a row `width` wide at side inset `side`. [composer-bar] The bar
     /// spans the row. [desktoplook] ☰ and + before the field, unless the recorder has the whole row.
@@ -1123,7 +1123,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// desktop's composer icons (24 px, 4 px apart; owner 2026-10-15), and the field starts one step after the last.
     /// Their slots overlap by 8 pt; the later view (+ over ☰, + over the field's padding) takes it.
     /// [composer-expand] On their discs (in one row or two) they stand 8 pt apart, a 44 pt step.
-    private var leadingStep: CGFloat { Self.oneBox ? 32 : barScaled(44) }
+    private var leadingStep: CGFloat { Self.oneBox ? dp(32) : barScaled(44) }
 
     /// Where the text starts in a field `fieldW` wide and how wide it is. [composer-bar] It starts 10 pt past the last
     /// leading disc and ends 8 pt clear of the circle, or 10 pt clear of the mic's disc while the mic shows.
@@ -1154,10 +1154,10 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
     private var textInsets: UIEdgeInsets {
         let line = textView.font?.lineHeight ?? 20
-        let v = max(8, ((ChatMetrics.control - line) / 2).rounded(.down))
+        let v = max(dp(8), ((ChatMetrics.control - line) / 2).rounded(.down))
         // [mac-message-box] The words' capitals stand above the middle of their line, so centred by the line they sat
         // 3 pt above the ☰, +, model name and mic (measured: capitals' middle 987.5, the glyphs' 990.5). One line only.
-        let drop: CGFloat = Self.macPlainBox && !expanded ? min(MacMessageBox.textDrop, v - 8) : 0
+        let drop: CGFloat = Self.macPlainBox && !expanded ? min(MacMessageBox.textDrop, v - dp(8)) : 0
         if drop > 0 { return UIEdgeInsets(top: v + drop, left: 0, bottom: v - drop, right: 0) }
         // [composer-expand] Two rows: the buttons' row below keeps its own room.
         // Owner 2026-10-31 ("it feels cluttered"): 16 pt above the text and 12 pt between it and the discs.
@@ -1712,7 +1712,7 @@ final class PrimaryButton: UIControl {
     private var drawn: CGRect {
         if ComposerView.oneBox {
             // [mac-talk-glyph] The Mac's plain box: a 36 pt circle, the box's one filled button (28 in the Desktop Look).
-            let side: CGFloat = ComposerView.macPlainBox ? MacMessageBox.circle : 28
+            let side: CGFloat = ComposerView.macPlainBox ? MacMessageBox.circle : dp(28)
             return bounds.insetBy(dx: (bounds.width - side) / 2, dy: (bounds.height - side) / 2)
         }
         let inset = (bounds.width * 4 / 44).rounded()
@@ -1762,18 +1762,18 @@ final class PrimaryButton: UIControl {
                 symbolMask.contentsScale = window?.screen.scale ?? traitCollection.displayScale
             }
         } else if kind == .stop {
-            let side: CGFloat = desk ? 9 : 12
-            glyph.path = UIBezierPath(roundedRect: CGRect(x: (s - side) / 2, y: (s - side) / 2, width: side, height: side), cornerRadius: 2.5).cgPath
+            let side: CGFloat = desk ? dp(9) : dp(12)
+            glyph.path = UIBezierPath(roundedRect: CGRect(x: (s - side) / 2, y: (s - side) / 2, width: side, height: side), cornerRadius: dp(2.5)).cgPath
             glyph.lineWidth = 0
         } else if kind == .stopDictation || showsSaveCheck {
             // A 20 pt tick (15 in the look), drawn like the arrow: a 24-unit path at stroke 2.6.
-            let glyphSize: CGFloat = desk ? 15 : 20, scale = glyphSize / 24
+            let glyphSize: CGFloat = desk ? dp(15) : dp(20), scale = glyphSize / 24
             var t = CGAffineTransform(translationX: (s - glyphSize) / 2, y: (s - glyphSize) / 2).scaledBy(x: scale, y: scale)
             glyph.path = SVGPath.parse("M5 12.5 9.5 17 19 7").copy(using: &t)
             glyph.lineWidth = 2.6 * scale
         } else {
             // A 20 pt arrow (15 in the look): the 24-unit path at stroke 2.6, scaled to it.
-            let glyphSize: CGFloat = desk ? 15 : 20, scale = glyphSize / 24
+            let glyphSize: CGFloat = desk ? dp(15) : dp(20), scale = glyphSize / 24
             var t = CGAffineTransform(translationX: (s - glyphSize) / 2, y: (s - glyphSize) / 2).scaledBy(x: scale, y: scale)
             glyph.path = SVGPath.parse("M12 20V5M5.5 11.5 12 5l6.5 6.5").copy(using: &t)
             glyph.lineWidth = 2.6 * scale

@@ -74,7 +74,7 @@ final class TextDrawView: UIView {
             for mark in findHighlights {
                 (mark.current ? ChatFindHighlight.currentColor : ChatFindHighlight.matchColor).setFill()
                 for box in textKit.rects(for: mark.range) {
-                    let path = UIBezierPath(roundedRect: box.insetBy(dx: -1.5, dy: 0), cornerRadius: 4)
+                    let path = UIBezierPath(roundedRect: box.insetBy(dx: -dp(1.5), dy: 0), cornerRadius: dp(4))
                     path.fill()
                     if mark.current {
                         ChatFindHighlight.matchInk.setStroke()
@@ -276,7 +276,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
         layer.borderColor = ring.withAlphaComponent(0.1).cgColor
         layer.shadowOpacity = 0.08
         layer.shadowOffset = CGSize(width: 0, height: dp(10))
-        layer.shadowRadius = 14
+        layer.shadowRadius = dp(14)
         guard !HQMotion.decorativeStill, AppVisibility.shared.isVisible else { layer.removeAnimation(forKey: "glow"); return }
         if Self.entered.insert(key).inserted {
             let rise = CABasicAnimation(keyPath: "transform.translation.y")   // HQMotion.reduced checked above

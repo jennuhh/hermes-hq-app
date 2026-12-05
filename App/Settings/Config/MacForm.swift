@@ -244,7 +244,7 @@ private struct MacFormPage: ViewModifier {
             // about 100 on some pages and 117 on others).
             .contentMargins(.top, MacInset.top, for: .scrollContent)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .environment(\.macFormLabelWidth, max(120, column))
+            .environment(\.macFormLabelWidth, max(dp(120), column))
             .listSectionSpacing(MacForm.sectionGap)
             .toggleStyle(MacSwitchStyle())
     }
@@ -804,7 +804,7 @@ enum MacPushKind { case plain, prominent, destructive }
         case .plain, .destructive:
             config.background.backgroundColor = fill
             config.background.strokeColor = stroke
-            config.background.strokeWidth = 1
+            config.background.strokeWidth = HQShape.hairline
             config.baseForegroundColor = kind == .destructive ? HQPalette.red : HQPalette.label
         }
         return config
@@ -1023,7 +1023,7 @@ extension View {
     /// Between the words and the chevrons.
     static let chevronGap: CGFloat = MacIdiom.pt(8)
     /// The same room for a UIKit pop-up (`UIButton.Configuration.contentInsets`), `vertical` above and under.
-    static func content(vertical: CGFloat = 4) -> NSDirectionalEdgeInsets {
+    static func content(vertical: CGFloat = dp(4)) -> NSDirectionalEdgeInsets {
         NSDirectionalEdgeInsets(top: vertical, leading: leading, bottom: vertical, trailing: trailing)
     }
 }

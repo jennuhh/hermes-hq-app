@@ -234,7 +234,7 @@ import UIKit
 
         panel.layer.cornerCurve = .continuous
         panel.layer.shadowColor = UIColor.black.cgColor
-        panel.layer.shadowRadius = 18
+        panel.layer.shadowRadius = dp(18)
         panel.layer.shadowOffset = CGSize(width: 0, height: dp(8))
         panel.accessibilityViewIsModal = true
         view.addSubview(panel)

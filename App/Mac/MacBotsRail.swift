@@ -396,6 +396,7 @@ final class MacRailHead: UIControl {
     /// sidebars do (a place's row always has its tooltip, Mac polish #50). A working row keeps its step there.
     override func layoutSubviews() {
         super.layoutSubviews()
+        if inRow { MacSelection.updateLensShadowPath(self) }
         guard inRow, stepTip == nil else { return }
         let cut = name.bounds.width > 0 && name.intrinsicContentSize.width > name.bounds.width + 0.5
         let tip = cut ? item.name : nil
@@ -901,6 +902,11 @@ final class MacSidebarChat: UIControl {
         recolor()
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        MacSelection.updateLensShadowPath(backing)
+    }
+
     override var isHighlighted: Bool { didSet { recolor() } }
 
     func recolor() {
@@ -1151,16 +1157,16 @@ final class MacSidebarEmptyHint: UIView {
             // The lift: wide and soft, below the card.
             layer.shadowColor = UIColor.black.cgColor
             layer.shadowOffset = CGSize(width: 0, height: dp(10))
-            layer.shadowRadius = 24
+            layer.shadowRadius = dp(24)
             // Where it meets the window: tight.
             contact.layer.shadowColor = UIColor.black.cgColor
-            contact.layer.shadowOffset = CGSize(width: 0, height: 1)
-            contact.layer.shadowRadius = 2
+            contact.layer.shadowOffset = CGSize(width: 0, height: dp(1))
+            contact.layer.shadowRadius = dp(2)
             contact.layer.cornerCurve = .continuous
             contact.backgroundColor = .clear
             addSubview(contact)
             panel.layer.cornerCurve = .continuous
-            panel.layer.borderWidth = 1 / max(UIScreen.main.scale, 1)
+            panel.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
             panel.clipsToBounds = true
             addSubview(panel)
             sheen.startPoint = CGPoint(x: 0.5, y: 0)

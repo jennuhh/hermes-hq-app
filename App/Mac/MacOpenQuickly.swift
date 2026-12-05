@@ -108,7 +108,7 @@ import UIKit
 
         panel.layer.cornerCurve = .continuous
         panel.layer.shadowColor = UIColor.black.cgColor
-        panel.layer.shadowRadius = 24
+        panel.layer.shadowRadius = dp(24)
         panel.layer.shadowOffset = CGSize(width: 0, height: dp(10))
         panel.translatesAutoresizingMaskIntoConstraints = false
         glassBack.isUserInteractionEnabled = false
@@ -127,7 +127,7 @@ import UIKit
 
         // The field in its own box, ringed in the accent while it has the caret (both looks).
         fieldBox.layer.cornerCurve = .continuous
-        fieldBox.layer.borderWidth = 2
+        fieldBox.layer.borderWidth = HQShape.line(2)
         fieldBox.translatesAutoresizingMaskIntoConstraints = false
         panel.addSubview(fieldBox)
         glass.tintColor = HQPalette.label2

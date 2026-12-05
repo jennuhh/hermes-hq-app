@@ -1568,9 +1568,9 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
             let box = self.rowButton.bounds
             guard box.width > 0, box.height > 0 else { return nil }
             let contentH = max(self.titleLabel.bounds.height, self.glyph.bounds.height)
-            let h = min(box.height, max(26, ceil(contentH) + 8))
+            let h = min(box.height, max(dp(26), ceil(contentH) + dp(8)))
             let rect = CGRect(x: 0, y: ((box.height - h) / 2).rounded(), width: box.width, height: h)
-            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(8, .control), strong: false)
+            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(dp(8), .control), strong: false)
         }
         rowButton.addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
         #endif
@@ -2774,7 +2774,7 @@ final class ChatActionsCell: ChatBaseCell {
         // [ui-sizing 2026-11-09] × UI Scale too (iPhone and iPad): at 150 % they stayed 17 pt under 25 pt words.
         let scaled = UIFontMetrics(forTextStyle: .body).scaledValue(for: 17, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
             * HQFont.glyphScale
-        return min(26, max(17, scaled.rounded()))
+        return min(dp(26), max(dp(17), scaled.rounded()))
     }
 
     private func glyph(_ name: String) -> UIImage? {

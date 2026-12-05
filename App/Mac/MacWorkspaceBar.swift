@@ -201,7 +201,7 @@ final class MacWorkspaceBar: UIView {
         super.layoutSubviews()
         let h = bounds.height
         let chrome = MacSidebar.chrome
-        let btnSize = min(h - 8, (34 * chrome).rounded())
+        let btnSize = min(h - dp(8), (34 * chrome).rounded())
         let midY = MacGlassShell.chromeMidY(in: self, height: h)
 
         var x: CGFloat = MacSpacing.md
@@ -230,7 +230,7 @@ final class MacWorkspaceBar: UIView {
         let addFrame = CGRect(x: bounds.width - trailingPad - btnSize, y: (midY - btnSize / 2).rounded(), width: btnSize, height: btnSize)
         addButton.frame = addFrame
 
-        let stripHeight = min(h - 4, max(36, (34 * chrome).rounded() + 4))
+        let stripHeight = min(h - dp(4), max(dp(36), (34 * chrome).rounded() + dp(4)))
         let scrollWidth = max(0, addFrame.minX - MacSpacing.md - x)
         scrollHost.frame = CGRect(x: x, y: (midY - stripHeight / 2).rounded(), width: scrollWidth, height: stripHeight)
         scroll.frame = scrollHost.bounds
@@ -253,7 +253,7 @@ final class MacWorkspaceBar: UIView {
             if scrollHost.layer.mask != nil { scrollHost.layer.mask = nil }
             return
         }
-        let fade = min(28, width / 3) / width
+        let fade = min(dp(28), width / 3) / width
         let clear = UIColor.clear.cgColor, solid = UIColor.black.cgColor
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -505,7 +505,7 @@ final class MacWorkspaceBar: UIView {
         }
         var displayItems: [TabItem] = []
         displayItems.reserveCapacity(openTabs.count)
-        let botIcon: UIImage? = needBotIds.isEmpty ? nil : TabIcons.bot(pointSize: 13.5, line: 0.08)
+        let botIcon: UIImage? = needBotIds.isEmpty ? nil : TabIcons.bot(pointSize: (13.5 * MacSidebar.chrome).rounded(), line: 0.08)
 
         for record in openTabs {
             let dest = destination(for: record)
@@ -1398,17 +1398,17 @@ private final class WorkspaceTabButton: UIControl {
         MacTitleBarClick.markInteractive(closeButton)
         addSubview(closeButton)
 
-        let trailingPad: CGFloat = item.closable ? 30 : 12
+        let trailingPad: CGFloat = item.closable ? dp(30) : dp(12)
         // [breathing-room] 264 (was 224): a chat's name was cut short ("Fix the login redir…") beside free room.
         let maxW: CGFloat = ((item.closable ? 264 : 164) * chrome).rounded()
         let minW: CGFloat = (96 * chrome).rounded()
-        let tabH: CGFloat = min(MacGlassShell.topBarHeight - 8, (34 * chrome).rounded())
+        let tabH: CGFloat = min(MacGlassShell.topBarHeight - dp(8), (34 * chrome).rounded())
         let closeSide = min(MacCanvas.accessoryTargetSize, tabH)
         PointerEffects.outline(closeButton) { [weak closeButton] in
             guard let closeButton else { return nil }
             let box = closeButton.bounds
             guard box.width > 0, box.height > 0 else { return nil }
-            let side = min(max(18, min(box.width, box.height) - 10), (22 * MacSidebar.chrome).rounded())
+            let side = min(max(dp(18), min(box.width, box.height) - dp(10)), (22 * MacSidebar.chrome).rounded())
             let rect = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
             return PointerEffects.Outline(rect: rect, radius: HQShape.radius(side / 2, .control))
         }
@@ -1442,6 +1442,13 @@ private final class WorkspaceTabButton: UIControl {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if isDragging, !bg.bounds.isEmpty {
+            bg.layer.shadowPath = UIBezierPath(roundedRect: bg.bounds, cornerRadius: dp(9)).cgPath
+        }
+    }
 
     override var isHighlighted: Bool { didSet { recolor() } }
 
@@ -1538,9 +1545,9 @@ private final class WorkspaceTabButton: UIControl {
             bg.layer.borderColor = (dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 0, alpha: 0.08)).cgColor
             bg.layer.shadowColor = UIColor.black.cgColor
             bg.layer.shadowOpacity = dark ? 0.26 : 0.12
-            bg.layer.shadowRadius = 5
+            bg.layer.shadowRadius = dp(5)
             bg.layer.shadowOffset = CGSize(width: 0, height: dp(1.5))
-            bg.layer.shadowPath = UIBezierPath(roundedRect: bg.bounds, cornerRadius: dp(9)).cgPath
+            bg.layer.shadowPath = bg.bounds.isEmpty ? nil : UIBezierPath(roundedRect: bg.bounds, cornerRadius: dp(9)).cgPath
         } else if active {
             bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 1, alpha: 0.78)
             bg.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)

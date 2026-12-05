@@ -321,7 +321,7 @@ struct SessionsHeaderView: View {
         .background {
             let shape = RoundedRectangle(cornerRadius: SessionsMacControl.radius, style: .continuous)
             shape.fill(scopeHover ? Color.hqLabel.opacity(0.16) : Color.clear)
-                .overlay { shape.strokeBorder(Color.hqStroke, lineWidth: 1) }
+                .overlay { shape.strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline) }
         }
         .fixedSize(horizontal: false, vertical: true)   // a long project's name is cut, not the counts after it
         .accessibilityHidden(true)
@@ -1276,7 +1276,7 @@ struct SessionsPillsSwitch: View {
     /// segment, never the tint. [switch-sides] Each segment goes to its own view, the one shown to its home, as on the
     /// iPhone.
     private var macBody: some View {
-        let inner = SessionsMacControl.radius - 2
+        let inner = SessionsMacControl.radius - dp(2)
         return HStack(spacing: 0) {
             ForEach([SessionPills.bots, .projects], id: \.self) { view in
                 let here = model.pills == view

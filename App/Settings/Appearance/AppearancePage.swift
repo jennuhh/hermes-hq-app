@@ -466,9 +466,9 @@ private struct LookModePicker: View {
     }
 
     private func card(title: String, isDesktop: Bool, selected: Bool) -> some View {
-        let corner: CGFloat = desktop ? HQShape.radius(12, .card) : 12
-        let miniCorner: CGFloat = isDesktop ? min(9, HQShape.desktopRadius(.card)) : 9
-        let miniBubble: CGFloat = min(5.5, HQShape.desktopRadius(.control))
+        let corner: CGFloat = desktop ? HQShape.radius(dp(12), .card) : dp(12)
+        let miniCorner: CGFloat = isDesktop ? min(dp(9), HQShape.desktopRadius(.card)) : dp(9)
+        let miniBubble: CGFloat = min(dp(5.5), HQShape.desktopRadius(.control))
         return Button { pick(isDesktop) } label: {
             VStack(alignment: .leading, spacing: dp(8)) {
                 VStack(alignment: .leading, spacing: dp(6)) {
@@ -480,7 +480,7 @@ private struct LookModePicker: View {
                             Spacer(minLength: 0)
                             RoundedRectangle(cornerRadius: miniBubble, style: .continuous)
                                 .fill(Color.hqTint.opacity(0.18))
-                                .overlay(RoundedRectangle(cornerRadius: miniBubble, style: .continuous).strokeBorder(Color.hqTintText, lineWidth: 1))
+                                .overlay(RoundedRectangle(cornerRadius: miniBubble, style: .continuous).strokeBorder(Color.hqTintText, lineWidth: HQShape.hairline))
                                 .frame(width: dp(48), height: dp(11))
                         }
                     } else {
@@ -518,7 +518,7 @@ private struct LookModePicker: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(uiColor: Self.cardFill), in: RoundedRectangle(cornerRadius: corner, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .strokeBorder(selected ? Color.hqTintText : Color.hqStroke, lineWidth: selected ? 2 : HQShape.hairline))
+                .strokeBorder(selected ? Color.hqTintText : Color.hqStroke, lineWidth: selected ? HQShape.line(2) : HQShape.hairline))
             .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -575,7 +575,7 @@ struct DensityRow: View {
     /// A row's label reports no width of its own to `ViewThatFits`, so the name is measured here.
     private var besideWidth: CGFloat {
         let name = ("Density" as NSString).size(withAttributes: [.font: HQFont.preferred(.body)]).width.rounded(.up)
-        return (symbol == nil ? 0 : HQFont.scaled(52) * max(1, HQFont.dynamicRatio(nil))) + name + 12 + stripWidth
+        return (symbol == nil ? 0 : HQFont.scaled(52) * max(1, HQFont.dynamicRatio(nil))) + name + dp(12) + stripWidth
     }
 
     var body: some View {
@@ -585,7 +585,7 @@ struct DensityRow: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: dp(12)) {
                 AppearanceControlTitle(title: "Density", symbol: symbol)
-                Spacer(minLength: 8)
+                Spacer(minLength: dp(8))
                 picker.frame(minWidth: stripWidth).fixedSize()
             }
             .frame(minWidth: besideWidth)
@@ -622,7 +622,7 @@ struct TopEdgeRow: View {
     var body: some View {
         HStack(spacing: dp(12)) {
             AppearanceControlTitle(title: "Top Edge", symbol: symbol)
-            Spacer(minLength: 8)
+            Spacer(minLength: dp(8))
             HQSegmentedPicker("Top Edge", options: [("Soft", TopEdge.soft), ("Hard", TopEdge.hard)],
                               selection: Binding(get: { state.topEdge }, set: { next in
                                   guard next != state.topEdge else { return }

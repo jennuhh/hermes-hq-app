@@ -50,7 +50,7 @@ final class MacSidebarHeader: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let topH = MacGlassShell.topBarHeight
-        let btnSize = min(topH - 8, (34 * MacSidebar.chrome).rounded())
+        let btnSize = min(topH - dp(8), (34 * MacSidebar.chrome).rounded())
         let midY = MacGlassShell.chromeMidY(in: self, height: topH)
         let inset = MacSidebar.inset
 

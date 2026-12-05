@@ -1257,7 +1257,7 @@ private struct MacSettingsRowMark: ViewModifier {
             content
                 .background(Color.white.opacity(dark ? 0.17 : 0.62), in: shape)
                 .overlay(shape.strokeBorder(Color.white.opacity(dark ? 0.16 : 0.9), lineWidth: HQShape.hairline))
-                .shadow(color: .black.opacity(dark ? 0.28 : 0.10), radius: 5, y: 1.5)
+                .shadow(color: .black.opacity(dark ? 0.28 : 0.10), radius: dp(5), y: dp(1.5))
         } else {
             content.background(on ? fill : Color.clear, in: shape)
         }

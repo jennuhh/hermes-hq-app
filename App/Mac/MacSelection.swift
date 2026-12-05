@@ -32,7 +32,7 @@ import UIKit
     /// The box's room inside its row and its corners: the Desktop Look's 4 pt radius is its brand, the iOS look's
     /// rounder one matches its cards and HeroSpace's soft rounded sidebar pills.
     static var insets: NSDirectionalEdgeInsets { DesktopRows.pressInset }
-    static var radius: CGFloat { Theme.isDesktop ? DesktopRows.radius : 10 }
+    static var radius: CGFloat { Theme.isDesktop ? DesktopRows.radius : dp(10) }
 
     /// [sidebar-intent] Whether the window is the one in front. Behind another window (or another app) its one accent
     /// mark stayed as bright as in front, the loudest thing on a screen it no longer had; a Mac's source lists go
@@ -94,9 +94,16 @@ import UIKit
         view.layer.borderColor = show ? (dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 1, alpha: 0.9)).cgColor : nil
         view.layer.shadowColor = UIColor.black.cgColor
         view.layer.shadowOpacity = show ? (dark ? 0.28 : 0.10) : 0
-        view.layer.shadowRadius = 5
+        view.layer.shadowRadius = dp(5)
         view.layer.shadowOffset = CGSize(width: 0, height: dp(1.5))
-        view.layer.shadowPath = show && !view.bounds.isEmpty ? UIBezierPath(roundedRect: view.bounds, cornerRadius: view.layer.cornerRadius).cgPath : nil
+        updateLensShadowPath(view)
+    }
+    /// Keeps a lens view's `shadowPath` matched to its live bounds (called from `layoutSubviews`, since `recolor()` can
+    /// run before Auto Layout sizes the row, leaving `shadowPath == nil` and dropping an alpha shadow on subviews).
+    @MainActor static func updateLensShadowPath(_ view: UIView) {
+        view.layer.shadowPath = view.layer.shadowOpacity > 0 && !view.bounds.isEmpty
+            ? UIBezierPath(roundedRect: view.bounds, cornerRadius: view.layer.cornerRadius).cgPath
+            : nil
     }
     nonisolated static let sidebarUnfocused = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark

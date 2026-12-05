@@ -2286,7 +2286,13 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         edgeHost.topEdgeEffect.isHidden = true   // [Mac AAA 2026-11-17] in both looks (see `viewDidLoad`'s still view)
         view.setNeedsLayout()   // The transcript clip follows the header appearance.
         updateBarBacking()
-        if desktop { clear = ThemeChrome.solidBar(frosted: true) }
+        if desktop {
+            clear = ThemeChrome.solidBar(frosted: true)
+            // [mac-ui-audit] When the session strip sits directly under the bar in Hermes Look, the strip draws the
+            // one horizontal rule at its foot (aligned with the inspector's rule); hide the bar's own rule so two
+            // parallel lines don't stack.
+            if visibleSessionStripHeight > 0 { clear?.shadowColor = .clear }
+        }
         // [mac] Stress test 2026-10-28 #57 (round 2): in the iOS look the chat pane's bar drew a hairline under it and
         // the list pane's bar beside it none. The system's own bar, without its line, so the two pane headers match.
         if !desktop {
@@ -5761,6 +5767,18 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         }
         #if targetEnvironment(macCatalyst)
         updateTopBand()
+        if Theme.isDesktop {
+            let wantClear = visibleSessionStripHeight > 0
+            let hasClear = navigationItem.standardAppearance?.shadowColor == .clear
+            if wantClear != hasClear {
+                let look = ThemeChrome.solidBar(frosted: true)
+                if wantClear { look.shadowColor = .clear }
+                navigationItem.standardAppearance = look
+                navigationItem.scrollEdgeAppearance = look
+                navigationItem.compactAppearance = look
+                navigationItem.compactScrollEdgeAppearance = look
+            }
+        }
         // [mac-ui-audit] The side panel's rule follows the strip's line (`MacInspector.stripHeight`): the split lays out again.
         var holder = parent
         while let next = holder, !(next is RootSplitController) { holder = next.parent }

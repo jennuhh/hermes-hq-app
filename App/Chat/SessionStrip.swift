@@ -837,7 +837,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
             if scroller.layer.mask != nil { scroller.layer.mask = nil }
             return
         }
-        let reach: CGFloat = min(22, width * 0.25)
+        let reach: CGFloat = min(dp(22), width * 0.25)
         let clear = UIColor.clear.cgColor, solid = UIColor.black.cgColor
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -898,7 +898,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         let narrowest = (SessionStripChipLook.macNarrowestTab * chrome).rounded()
         let minWidth = (SessionStripChipLook.macMinWidth * chrome).rounded()
         let wants = tabCaps.map { min(widest, max(minWidth, ceil($0.tab.intrinsicContentSize.width))) }
-        let room = scroller.bounds.width - 12 - row.spacing * CGFloat(max(0, row.arrangedSubviews.count - 1))
+        let room = scroller.bounds.width - dp(12) - row.spacing * CGFloat(max(0, row.arrangedSubviews.count - 1))
         let cap = SessionStripRules.macTabCap(wants: wants, room: room, widest: widest, narrowest: narrowest)
         for item in tabCaps where item.cap.constant != cap { item.cap.constant = cap }
     }
@@ -907,7 +907,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     /// [bot-tabs-seamless] On the Mac, a compact ~27 pt item inside a ~33 pt sub-row; on iPhone/iPad, a snug ~34 pt
     /// seamless sub-row living inside the unified translucent top banner in both Native and Hermes looks.
     private var pillHeight: CGFloat {
-        tabs ? max(26, ceil(macFont(weight: .medium).lineHeight) + MacIdiom.pt(8))
+        tabs ? max(dp(26), ceil(macFont(weight: .medium).lineHeight) + MacIdiom.pt(8))
              : max(32, ceil(phoneFont(weight: .medium).lineHeight) + MacIdiom.pt(14))
     }
     private var stripHeight: CGFloat {
@@ -1020,14 +1020,14 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         allChats.addAction(UIAction { [weak self] _ in self?.showAll() }, for: .primaryActionTriggered)
         host.addSubview(allChats)
         row.axis = .horizontal
-        row.spacing = tabs ? 6 : 2
+        row.spacing = tabs ? dp(6) : 2
         row.alignment = .center
         row.translatesAutoresizingMaskIntoConstraints = false
         scroller.addSubview(row)
         let pixel = HQShape.pixel(traitCollection.displayScale)
         let newH = newChat.heightAnchor.constraint(equalToConstant: tabs ? pillHeight : 44)
         newChatHeight = newH
-        let newW = newChat.widthAnchor.constraint(equalToConstant: tabs ? max(28, pillHeight) : 44)
+        let newW = newChat.widthAnchor.constraint(equalToConstant: tabs ? max(dp(28), pillHeight) : 44)
         newChatWidth = newW
         var constraints: [NSLayoutConstraint] = [
             allChats.centerYAnchor.constraint(equalTo: tabs ? view.centerYAnchor : scroller.centerYAnchor),
@@ -1113,7 +1113,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
                 self.allChatsHeight?.constant = self.pillHeight
                 if self.tabs {
                     self.newChatHeight?.constant = self.pillHeight
-                    self.newChatWidth?.constant = max(28, self.pillHeight)
+                    self.newChatWidth?.constant = max(dp(28), self.pillHeight)
                 }
                 self.shownBot = nil
                 self.shown = []      // the pills again, in the look's colours
@@ -1129,7 +1129,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
             strip.allChatsHeight?.constant = strip.pillHeight
             if strip.tabs {
                 strip.newChatHeight?.constant = strip.pillHeight
-                strip.newChatWidth?.constant = max(28, strip.pillHeight)
+                strip.newChatWidth?.constant = max(dp(28), strip.pillHeight)
             }
             strip.shownBot = nil
             strip.shown = []
@@ -1396,7 +1396,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         let pill = row.convert(pillView.frame, to: scroller)
         let most = max(0, scroller.contentSize.width - scroller.bounds.width)
         guard most > 0 else { return }
-        if pill.minX >= scroller.contentOffset.x + 8 && pill.maxX <= scroller.contentOffset.x + scroller.bounds.width - dp(8) {
+        if pill.minX >= scroller.contentOffset.x + dp(8) && pill.maxX <= scroller.contentOffset.x + scroller.bounds.width - dp(8) {
             return
         }
         let leading = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
@@ -1413,10 +1413,10 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         let live = entry.working || entry.unread
         let chrome = max(MacIdiom.design, ChatTitleView.macChrome)
         let insetV = SessionStripChipLook.verticalInset
-        let chipRadius = HQShape.radius(6, .control)
+        let chipRadius = HQShape.radius(dp(6), .control)
         var config = UIButton.Configuration.plain()
         config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(10), bottom: 0, trailing: dp(10))
-        config.imagePadding = 6
+        config.imagePadding = dp(6)
         config.titleLineBreakMode = .byTruncatingTail
         let weight: UIFont.Weight = entry.current ? .semibold : (live ? .medium : .regular)
         let face = macFont(weight: weight)
@@ -1454,7 +1454,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
             let box = button.bounds
             guard box.width > 2, box.height > insetV * 2 else { return nil }
             let rect = box.inset(by: UIEdgeInsets(top: insetV, left: 0, bottom: insetV, right: 0))
-            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(6, .control))
+            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(dp(6), .control))
         }
         let botTip = entry.isBotChat ? "\(entry.title) — Bot Chat" : entry.title
         button.toolTip = entry.detail.isEmpty ? botTip : entry.title + "\n" + entry.detail

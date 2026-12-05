@@ -148,7 +148,7 @@ final class RootSplitController: UIViewController {
         macCanvasShadow.isOpaque = false
         macCanvasShadow.layer.shadowColor = UIColor.black.cgColor
         macCanvasShadow.layer.shadowOffset = CGSize(width: 0, height: dp(2))
-        macCanvasShadow.layer.shadowRadius = 12
+        macCanvasShadow.layer.shadowRadius = dp(12)
         view.addSubview(macCanvasShadow)
         macCanvas.autoresizingMask = []
         macCanvas.clipsToBounds = true

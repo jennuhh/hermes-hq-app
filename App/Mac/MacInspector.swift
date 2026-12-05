@@ -916,7 +916,7 @@ private final class NativeInspectorTabs: UIView {
         guard button.bounds.width > 0 else { return nil }
         let rect = button.convert(button.bounds, to: target)
         let titleWidth = button.titleLabel?.intrinsicContentSize.width ?? rect.width
-        let width = min(rect.width, max(titleWidth + dp(12), 32))
+        let width = min(rect.width, max(titleWidth + dp(12), dp(32)))
         return CGRect(x: rect.midX - width / 2, y: 0, width: width, height: dp(2))
     }
 

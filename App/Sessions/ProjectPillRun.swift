@@ -167,7 +167,7 @@ struct ProjectPillRun: View {
                 .opacity(lifted && !Theme.isDesktop ? 1 : 0)
         }
         .scaleEffect(lifted && !reduceMotion ? 1.08 : 1)
-        .shadow(color: .black.opacity(lifted ? 0.22 : 0), radius: 10, y: 4)
+        .shadow(color: .black.opacity(lifted ? 0.22 : 0), radius: dp(10), y: dp(4))
         .animation(reduceMotion ? nil : Self.spring, value: lifted)
         .offset(x: lift(project.key))
         // The pill last carried stays in front: put back behind as it was let go, its glass was drawn afresh (it folded

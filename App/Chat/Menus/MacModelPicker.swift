@@ -147,7 +147,7 @@ final class MacThinkingSteps: UIControl {
         knob.isUserInteractionEnabled = false
         knob.layer.borderWidth = 3
         knob.layer.shadowOffset = CGSize(width: 0, height: 1)
-        knob.layer.shadowRadius = 3
+        knob.layer.shadowRadius = dp(3)
         knob.layer.shadowOpacity = 0.35
         addSubview(knob)
         ring.isUserInteractionEnabled = false

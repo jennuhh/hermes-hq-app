@@ -77,7 +77,7 @@ final class MemoMicControl: UIControl {
             if self.onDisc {
                 return PointerEffects.Outline(rect: self.disc.frame, radius: self.disc.frame.height / 2)
             }
-            let side = min(30, min(box.width, box.height))
+            let side = min(dp(30), min(box.width, box.height))
             let rect = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
             return PointerEffects.Outline(rect: rect, radius: HQShape.radius(side / 2, .control))
         }

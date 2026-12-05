@@ -203,11 +203,11 @@ private final class PointerFillView: UIView {}
                         radius = config.background.cornerRadius
                     }
                 case .small:
-                    if radius == 0 { radius = config.background.cornerRadius > 0 ? config.background.cornerRadius : 6 }
+                    if radius == 0 { radius = config.background.cornerRadius > 0 ? config.background.cornerRadius : dp(6) }
                 case .medium:
-                    if radius == 0 { radius = config.background.cornerRadius > 0 ? config.background.cornerRadius : 8 }
+                    if radius == 0 { radius = config.background.cornerRadius > 0 ? config.background.cornerRadius : dp(8) }
                 case .large:
-                    if radius == 0 { radius = config.background.cornerRadius > 0 ? config.background.cornerRadius : 12 }
+                    if radius == 0 { radius = config.background.cornerRadius > 0 ? config.background.cornerRadius : dp(12) }
                 case .dynamic:
                     if radius == 0 {
                         if plate is UIVisualEffectView {

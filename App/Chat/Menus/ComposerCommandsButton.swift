@@ -80,7 +80,7 @@ final class ComposerGlassButton: UIVisualEffectView {
                 let frame = self.convert(self.disc.frame, from: self.contentView)
                 return PointerEffects.Outline(rect: frame, radius: frame.height / 2, plate: self.contentView)
             }
-            let side = min(30, min(box.width, box.height))
+            let side = min(dp(30), min(box.width, box.height))
             let rect = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
             return PointerEffects.Outline(rect: self.convert(rect, from: self.contentView),
                                           radius: HQShape.radius(side / 2, .control), plate: self.contentView)

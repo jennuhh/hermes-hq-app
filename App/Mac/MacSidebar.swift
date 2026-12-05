@@ -27,7 +27,7 @@ final class MacSidebar: UIView {
         let room = windowWidth > 0 ? windowWidth - PaneLayout.minWidth : .greatestFiniteMagnitude
         return max(narrowestOpen, min(wanted, widestOpen, room))
     }
-    static var narrowestOpen: CGFloat { (160 + 88 * chrome).rounded() }   // [mac-layout] room for a bot's name and its step
+    static var narrowestOpen: CGFloat { (dp(160) + 88 * chrome).rounded() }   // [mac-layout] room for a bot's name and its step
     static var widestOpen: CGFloat { (520 * chrome).rounded() }
     static let openWidthKey = MacSavedWidth.key("HQMacSidebarOpenWidth")
     /// At 100 %: about 220 pt on the screen, matching the airy frosted sidebar proportion. Kept in window points at
@@ -79,7 +79,7 @@ final class MacSidebar: UIView {
         let centeredWidth = (69 + 9) / MacTypeSteps.catalyst
         return max(centeredWidth, 2 * contentInset + MacBotsRail.tileSide)
     }
-    static var namedRailWidth: CGFloat { max(136, (2 * contentInset + 116 * chrome).rounded()) }
+    static var namedRailWidth: CGFloat { max(dp(136), (2 * contentInset + 116 * chrome).rounded()) }
     static let railNamedKey = "HQMacRailNamed"
     static var railNamed: Bool {
         get { storedRailNamed }
@@ -2856,6 +2856,11 @@ private final class Row: UIControl {
         layer.cornerRadius = MacSelection.radius
         MacSelection.lens(self, on: isMarked && !tiled)   // [mac-inside-glass]
         accessibilityTraits = isMarked ? [.button, .selected] : .button
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        MacSelection.updateLensShadowPath(self)
     }
 
     override func tintColorDidChange() {
