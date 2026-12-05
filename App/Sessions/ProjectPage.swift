@@ -191,7 +191,7 @@ struct ProjectPageHeader: View {
             let shape = RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous)
             shape
                 .fill(Color(uiColor: Self.fill))
-                .overlay { if Theme.isDesktop { shape.strokeBorder(Color(uiColor: HQPalette.stroke), lineWidth: 1) } }
+                .overlay { if Theme.isDesktop { shape.strokeBorder(Color(uiColor: HQPalette.stroke), lineWidth: HQShape.hairline) } }
                 .accessibilityHidden(true)
         }
     }
@@ -411,7 +411,7 @@ struct ProjectPageHeader: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, dp(6))
             .background(shape.fill(picked ? chipFill : Color.clear))
-            .overlay(shape.strokeBorder(picked ? Color.hqLabel.opacity(0.22) : Color.clear, lineWidth: 1))
+            .overlay(shape.strokeBorder(picked ? Color.hqLabel.opacity(0.22) : Color.clear, lineWidth: HQShape.hairline))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -1719,11 +1719,19 @@ final class PrimaryButton: UIControl {
         return bounds.insetBy(dx: inset, dy: inset)
     }
 
+    private var primaryShapePath: UIBezierPath {
+        if Theme.isDesktop {
+            let r = min(drawn.width / 2, max(dp(5), DesktopRows.radius))
+            return UIBezierPath(roundedRect: drawn, cornerRadius: r)
+        }
+        return UIBezierPath(ovalIn: drawn)
+    }
+
     private func circlePreview() -> UITargetedPreview? {
         guard window != nil else { return nil }
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = .clear
-        parameters.visiblePath = UIBezierPath(ovalIn: drawn)
+        parameters.visiblePath = primaryShapePath
         return UITargetedPreview(view: self, parameters: parameters)
     }
 
@@ -1733,7 +1741,7 @@ final class PrimaryButton: UIControl {
         disc.frame = drawn
         disc.isHidden = ComposerView.oneBox || paperSolidTalk
         circle.frame = bounds
-        circle.path = UIBezierPath(ovalIn: drawn).cgPath
+        circle.path = primaryShapePath.cgPath
         glyph.frame = bounds
         let s = bounds.width
         // The 36 pt circle's glyphs (owner 2026-10-24: "too small"); the Desktop Look's 28 pt circle keeps the smaller ones.

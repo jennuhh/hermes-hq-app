@@ -118,6 +118,12 @@ nonisolated struct ThemeSet: Sendable, Hashable {
     var groupedPageIsSystem: Bool {
         !state.desktopLook && (state.skinID == SkinCatalog.defaultID || state.skinID == SkinCatalog.iosID)
     }
+
+    /// True when the user is on the default system/Nous skin (regardless of Native vs. Hermes Look) so
+    /// MacGlassShell keeps consistent outer-shell vibrancy and canvas tones across both looks.
+    var isDefaultSkin: Bool {
+        state.skinID == SkinCatalog.defaultID || state.skinID == SkinCatalog.iosID
+    }
 }
 
 nonisolated enum ThemeResolver {
@@ -152,17 +158,19 @@ nonisolated enum ThemeResolver {
         let page = pick(RGBA(hex: 0xFEFEFE), RGBA(hex: 0x0D1015))
         let separator = pick(RGBA(60, 60, 67, 0.29), RGBA(84, 84, 88, 0.6))
         let groupedCard = pick(RGBA(hex: 0xF2F2F7), RGBA(hex: 0x1C1C1E))
-        let tint = pick(RGBA(hex: 0x0053FD), RGBA(hex: 0x4A84FE))
+        // Unified macOS/iOS native blue family (211° hue): eliminates the #0053FD vs #007AFF clash against native toggles
+        // while keeping WCAG AA (>= 4.5:1) on tintText (#0066D6, 5.1:1) and white-on-meBubble (#006EE6, 4.64:1).
+        let tint = pick(RGBA(hex: 0x007AFF), RGBA(hex: 0x4A84FE))
         let decisionCard = pick(RGBA(hex: 0xFFFFFF), RGBA(hex: 0x1A1D22))
         let decisionEdge = pick(RGBA(31, 35, 40, 0.10), RGBA(255, 255, 255, 0.11))
         let decisionTagBg = tint.alpha(dark ? 0.18 : 0.12)
         let decisionGround = decisionCard.over(page)
-        let decisionTagFg = ThemeMath.readable(pick(RGBA(hex: 0x0040DD), RGBA(hex: 0x0A84FF)),
+        let decisionTagFg = ThemeMath.readable(pick(RGBA(hex: 0x0066D6), RGBA(hex: 0x0A84FF)),
                                                text: dark ? .white : .black,
                                                on: [decisionTagBg.over(decisionGround), decisionGround], ratio: 4.5)
         return ThemeTokens(
             page: page, label: ink.alpha(0.94), label2: ink.alpha(0.74), label3: ink.alpha(0.36),
-            tint: tint, tintText: pick(RGBA(hex: 0x0040DD), RGBA(hex: 0x0A84FF)), onTint: .white,
+            tint: tint, tintText: pick(RGBA(hex: 0x0066D6), RGBA(hex: 0x0A84FF)), onTint: .white,
             separator: separator,
             fill1: pick(RGBA(120, 120, 128, 0.2), RGBA(120, 120, 128, 0.36)),
             fill2: pick(RGBA(120, 120, 128, 0.16), RGBA(120, 120, 128, 0.32)),
@@ -182,13 +190,13 @@ nonisolated enum ThemeResolver {
             decisionEdge: decisionEdge,
             decisionTagBg: decisionTagBg,
             decisionTagFg: decisionTagFg,
-            meBubble: pick(RGBA(hex: 0x0053FD), RGBA(hex: 0x3863BF)), meText: .white,
+            meBubble: pick(RGBA(hex: 0x006EE6), RGBA(hex: 0x3863BF)), meText: .white,
             meTime: pick(RGBA.white.alpha(0.85), RGBA.white.alpha(0.88)),
             codeFill: pick(RGBA(116, 116, 128, 0.08), RGBA(hex: 0x1F2023)),
             codeFillOnBubble: pick(RGBA(223.6, 223.6, 226.4), RGBA(hex: 0x1F2023)),
             codeText: pick(RGBA(hex: 0x1F2328), RGBA(hex: 0xA1ABB5)),
             grouped: pick(RGBA(hex: 0xF6F8FA), RGBA(hex: 0x010409)),
-            statusWorking: pick(RGBA(hex: 0x0040DD), RGBA(hex: 0xE6EDF3, alpha: 0.94)),
+            statusWorking: pick(RGBA(hex: 0x0066D6), RGBA(hex: 0xE6EDF3, alpha: 0.94)),
             editor: groupedCard, elevated: groupedCard, sidebar: pick(RGBA(hex: 0xF6F8FA), RGBA(hex: 0x010409)),
             strokePrimary: separator, strokeSecondary: separator, strokeTertiary: separator,
             meBorder: RGBA(unit: 0, 0, 0, 0), composerBorder: separator, composerGlyph: ink.alpha(0.74), caret: tint,
@@ -548,6 +556,12 @@ nonisolated enum ThemeResolver {
         var rowActive = tinted(8, 5)
         var meBubble = dark ? (seeds.userBubble ?? seeds.popover).mix(46, neutralCard) : (seeds.userBubble ?? seeds.popover)
         var meBorder = seeds.userBubbleBorder ?? seeds.border
+        // On default Dark Hermes Look, give user messages a subtle tinted fill matching Hermes Light's visual weight
+        // instead of a hollow near-black box.
+        if dark, !contrast, (skinID == SkinCatalog.defaultID || skinID == SkinCatalog.iosID) {
+            meBubble = accent.mixOklab(16, page)
+            meBorder = accent.mixOklab(46, page)
+        }
         // Repair skins (such as Everforest) whose seed border equals the page background so the message box keeps an edge.
         let bubbleGround = meBubble.over(pageGround)
         if meBorder.over(pageGround).contrast(with: pageGround) < 1.15 &&

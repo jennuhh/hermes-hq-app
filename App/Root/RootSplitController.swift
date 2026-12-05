@@ -303,23 +303,31 @@ final class RootSplitController: UIViewController {
     }
 
     #if targetEnvironment(macCatalyst)
-    private func macShellFrames(_ rect: CGRect, fullWidthCanvas: Bool = false) -> (sidebar: CGRect, topBar: CGRect, canvas: CGRect) {
+    private func macShellFrames(_ rect: CGRect, sidebarWidthOverride: CGFloat? = nil) -> (sidebar: CGRect, topBar: CGRect, canvas: CGRect) {
         let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        let (strip, rightArea) = rect.divided(atDistance: min(Self.macSidebarWidth, rect.width), from: rightToLeft ? .maxXEdge : .minXEdge)
+        let sw = sidebarWidthOverride ?? Self.macSidebarWidth
+        let (strip, rightArea) = rect.divided(atDistance: min(sw, rect.width), from: rightToLeft ? .maxXEdge : .minXEdge)
         let inset = MacGlassShell.canvasInset
         let topH = MacGlassShell.topBarHeight
         let x = rightToLeft ? rightArea.minX + inset : rightArea.minX
         let w = max(0, rightArea.width - inset)
         let topBar = CGRect(x: x, y: rightArea.minY, width: w, height: topH)
-        let canvas: CGRect
-        if fullWidthCanvas {
-            // Single-focus Settings layout: hide the outer app sidebar so Settings' own sidebar is the only sidebar
-            // in the window, expanding the Settings canvas cleanly across the full width under the top bar.
-            canvas = CGRect(x: rect.minX + inset, y: rect.minY + topH, width: max(0, rect.width - inset * 2), height: max(0, rect.height - topH - inset))
-        } else {
-            canvas = CGRect(x: x, y: rightArea.minY + topH, width: w, height: max(0, rightArea.height - topH - inset))
-        }
+        let canvas = CGRect(x: x, y: rightArea.minY + topH, width: w, height: max(0, rightArea.height - topH - inset))
         return (strip, topBar, canvas)
+    }
+
+    /// Comfortable width for the frosted-glass Settings sidebar (matches open `macSidebar` or widens cleanly if the
+    /// user opened Settings from the collapsed 64 pt icon rail).
+    private var macSettingsSidebarWidth: CGFloat {
+        max(Self.macSidebarWidth, (262 * MacSidebar.chrome).rounded())
+    }
+
+    /// Places the frosted Settings sidebar directly on the behind-window glass shell right beneath the traffic lights,
+    /// sharing the exact vertical baseline as the detail page inside `macCanvas`.
+    private func macSettingsSidebarFrame(from shell: (sidebar: CGRect, topBar: CGRect, canvas: CGRect)) -> CGRect {
+        let topH = MacGlassShell.topBarHeight
+        return CGRect(x: shell.sidebar.minX, y: shell.sidebar.minY + topH,
+                      width: shell.sidebar.width, height: max(0, shell.sidebar.height - topH))
     }
 
     private func restyleMacCanvas() {
@@ -504,7 +512,7 @@ final class RootSplitController: UIViewController {
         #if targetEnvironment(macCatalyst)
         if settingsTransitioning { return }
         if let macSettings {
-            let shell = macShellFrames(windowRect, fullWidthCanvas: true)
+            let shell = macShellFrames(windowRect, sidebarWidthOverride: macSettingsSidebarWidth)
             let baseTop = view.safeAreaInsets.top - additionalSafeAreaInsets.top
             let wantTop = max(0, shell.canvas.minY + MacGlassShell.canvasTopInset - baseTop)
             if abs(additionalSafeAreaInsets.top - wantTop) > 0.5 { additionalSafeAreaInsets.top = wantTop }
@@ -530,8 +538,12 @@ final class RootSplitController: UIViewController {
             hairline.isHidden = true
             grip.isHidden = true
             inspector.view.isHidden = true
-            if macSettings.containerController.view.frame != canvasBounds {
-                macSettings.containerController.view.frame = canvasBounds
+            let settingsSidebarRect = macSettingsSidebarFrame(from: shell)
+            if macSettings.sidebarNav.view.frame != settingsSidebarRect {
+                macSettings.sidebarNav.view.frame = settingsSidebarRect
+            }
+            if macSettings.paneStack.view.frame != canvasBounds {
+                macSettings.paneStack.view.frame = canvasBounds
             }
             (presentedViewController?.presentationController as? PanePresentation)?.containerView?.setNeedsLayout()
             return
@@ -1262,9 +1274,10 @@ final class RootSplitController: UIViewController {
         settingsTransitionID += 1
         let transitionID = settingsTransitionID
 
-        let shell = macShellFrames(windowRect, fullWidthCanvas: true)
+        let shell = macShellFrames(windowRect, sidebarWidthOverride: macSettingsSidebarWidth)
         let canvasBounds = CGRect(origin: .zero, size: shell.canvas.size)
-        macSidebar.isHidden = true
+        let settingsSidebarRect = macSettingsSidebarFrame(from: shell)
+        if macWorkspaceBar.frame != shell.topBar { macWorkspaceBar.frame = shell.topBar }
         if macCanvasShadow.frame != shell.canvas { macCanvasShadow.frame = shell.canvas }
         if macCanvas.frame != canvasBounds { macCanvas.frame = canvasBounds }
         if lastCanvasShadowBounds != canvasBounds {
@@ -1283,24 +1296,39 @@ final class RootSplitController: UIViewController {
         }
         macSettings = controller
 
-        // Pre-frame the two-pane Settings container to `macCanvas`'s exact bounds BEFORE adding it so neither
-        // column ever lays out at .zero or shifts the outer shell.
-        let containerView = controller.containerController.view!
-        containerView.autoresizingMask = []
-        containerView.frame = canvasBounds
+        // Mount the Settings nav directly on the outer frosted-glass sidebar shell (replacing `macSidebar`) and mount
+        // only the active Settings detail page inside the floating rounded `macCanvas` card.
+        let sidebarView = controller.sidebarNav.view!
+        sidebarView.autoresizingMask = []
+        sidebarView.frame = settingsSidebarRect
+
+        let detailView = controller.paneStack.view!
+        detailView.autoresizingMask = []
+        detailView.frame = canvasBounds
 
         let doAnimate = animated && !HQMotion.reduced && view.window != nil
-        if doAnimate { containerView.alpha = 0 }
+        if doAnimate {
+            sidebarView.alpha = 0
+            detailView.alpha = 0
+        } else {
+            macSidebar.isHidden = true
+        }
 
-        addChild(controller.containerController)
-        macCanvas.insertSubview(containerView, belowSubview: inspector.view)
-        controller.containerController.didMove(toParent: self)
+        addChild(controller.sidebarNav)
+        view.insertSubview(sidebarView, aboveSubview: macSidebar)
+        controller.sidebarNav.didMove(toParent: self)
+
+        addChild(controller.paneStack)
+        macCanvas.insertSubview(detailView, belowSubview: inspector.view)
+        controller.paneStack.didMove(toParent: self)
 
         UIView.performWithoutAnimation {
             controller.mountInitialPage()
             controller.start()
-            containerView.setNeedsLayout()
-            containerView.layoutIfNeeded()
+            sidebarView.setNeedsLayout()
+            sidebarView.layoutIfNeeded()
+            detailView.setNeedsLayout()
+            detailView.layoutIfNeeded()
         }
         if let then { then(controller.router) }
 
@@ -1308,11 +1336,15 @@ final class RootSplitController: UIViewController {
         if doAnimate {
             settingsTransitioning = true
             HQMotion.animate(HQMotion.quick, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], changes: {
+                self.macSidebar.alpha = 0
                 for v in canvasPanes where !v.isHidden { v.alpha = 0 }
-                containerView.alpha = 1
+                sidebarView.alpha = 1
+                detailView.alpha = 1
             }, completion: { _ in
                 guard self.settingsTransitionID == transitionID else { return }
                 self.settingsTransitioning = false
+                self.macSidebar.isHidden = true
+                self.macSidebar.alpha = 1
                 for v in canvasPanes {
                     v.isHidden = true
                     v.alpha = 1
@@ -1326,10 +1358,10 @@ final class RootSplitController: UIViewController {
         }
         macSidebar.selectionChanged()
         macWorkspaceBar.sync()
-        AppLog.note("mac", "settings: opened in main canvas")
+        AppLog.note("mac", "settings: opened on frosted sidebar + main canvas")
     }
 
-    /// Exits in-canvas Settings and restores the user's chats, list, and inspector untouched.
+    /// Exits in-window Settings and restores the user's sidebar, chats, list, and inspector untouched.
     func closeMacSettings(animated: Bool = true) {
         guard let controller = macSettings else { return }
         settingsTransitionID += 1
@@ -1341,11 +1373,15 @@ final class RootSplitController: UIViewController {
         }
         macSettings = nil
 
-        let containerView = controller.containerController.view!
+        let sidebarView = controller.sidebarNav.view!
+        let detailView = controller.paneStack.view!
         func tearDownSettings() {
-            controller.containerController.willMove(toParent: nil)
-            containerView.removeFromSuperview()
-            controller.containerController.removeFromParent()
+            controller.sidebarNav.willMove(toParent: nil)
+            sidebarView.removeFromSuperview()
+            controller.sidebarNav.removeFromParent()
+            controller.paneStack.willMove(toParent: nil)
+            detailView.removeFromSuperview()
+            controller.paneStack.removeFromParent()
         }
 
         let canvasPanes: [UIView] = [tabs.view, detail.view, hairline, grip, inspector.view]
@@ -1357,15 +1393,19 @@ final class RootSplitController: UIViewController {
                 applyLayout()
             }
             let revealed = canvasPanes.filter { !$0.isHidden }
+            macSidebar.alpha = 0
             for v in revealed { v.alpha = 0 }
             settingsTransitioning = true
             HQMotion.animate(HQMotion.quick, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], changes: {
-                containerView.alpha = 0
+                sidebarView.alpha = 0
+                detailView.alpha = 0
+                self.macSidebar.alpha = 1
                 for v in revealed { v.alpha = 1 }
             }, completion: { _ in
                 tearDownSettings()
                 guard self.settingsTransitionID == transitionID else { return }
                 self.settingsTransitioning = false
+                self.macSidebar.alpha = 1
                 for v in canvasPanes { v.alpha = 1 }
                 self.placePanes()
                 if let previous = self.settingsPreviousResponder as? UIView, previous.window != nil, !previous.isHidden {

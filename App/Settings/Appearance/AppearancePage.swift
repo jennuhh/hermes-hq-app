@@ -475,14 +475,20 @@ private struct LookModePicker: View {
             VStack(alignment: .leading, spacing: dp(8)) {
                 VStack(alignment: .leading, spacing: dp(6)) {
                     if isDesktop {
-                        Capsule()
-                            .fill(Color.hqLabel2.opacity(0.5))
-                            .frame(width: dp(68), height: dp(6))
+                        // Plain borderless text lines matching Hermes Look's actual flat bot replies (not a pill bubble).
+                        VStack(alignment: .leading, spacing: dp(3)) {
+                            RoundedRectangle(cornerRadius: dp(1.5), style: .continuous)
+                                .fill(Color.hqLabel2.opacity(0.62))
+                                .frame(width: dp(68), height: dp(3.5))
+                            RoundedRectangle(cornerRadius: dp(1.5), style: .continuous)
+                                .fill(Color.hqLabel2.opacity(0.38))
+                                .frame(width: dp(46), height: dp(3))
+                        }
                         HStack {
                             Spacer(minLength: 0)
                             RoundedRectangle(cornerRadius: miniBubble, style: .continuous)
                                 .fill(Color.hqTint.opacity(0.18))
-                                .overlay(RoundedRectangle(cornerRadius: miniBubble, style: .continuous).strokeBorder(Color.hqTintText, lineWidth: HQShape.hairline))
+                                .overlay(RoundedRectangle(cornerRadius: miniBubble, style: .continuous).strokeBorder(Color.hqTint.opacity(0.55), lineWidth: HQShape.hairline))
                                 .frame(width: dp(48), height: dp(11))
                         }
                     } else {
@@ -511,7 +517,7 @@ private struct LookModePicker: View {
                     if selected {
                         Image(systemName: "checkmark")
                             .font(Font.hq(.caption).weight(.bold))
-                            .foregroundStyle(Color.hqTintText)
+                            .foregroundStyle(desktop ? Color.hqTintText : Color.hqTint)
                             .accessibilityHidden(true)
                     }
                 }
@@ -520,7 +526,7 @@ private struct LookModePicker: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(uiColor: Self.cardFill), in: RoundedRectangle(cornerRadius: corner, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .strokeBorder(selected ? Color.hqTintText : Color.hqStroke, lineWidth: selected ? HQShape.line(2) : HQShape.hairline))
+                .strokeBorder(selected ? (desktop ? Color.hqTintText : Color.hqTint) : Color.hqStroke, lineWidth: selected ? HQShape.line(2) : HQShape.hairline))
             .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         }
         .buttonStyle(.plain)

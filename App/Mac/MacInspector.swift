@@ -545,7 +545,9 @@ final class MacInspector: UIViewController {
         browserRow.isHidden = !browser
         taskTitle.isHidden = !Self.taskMode
         holderTop.constant = browser ? 0 : dp(8)
-        band.isHidden = !desktop
+        // Under transparent Mac glass, keep the Inspector header seamless with the canvas/pane surface so it doesn't
+        // paint a mismatched opaque band above `paneGroupedPage` in Hermes Look.
+        band.isHidden = !desktop || MacGlassShell.isTransparencyEnabled
         band.backgroundColor = .clear
         bandFrost.color = MacGlassShell.canvasBaseColor
         strip?.view.isHidden = !desktop || Self.taskMode || thread || browser

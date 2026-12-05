@@ -141,9 +141,9 @@ private final class HeaderIconButton: UIControl {
         let dark = traitCollection.userInterfaceStyle == .dark
         icon.tintColor = isPointerOver ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.68 : 0.60)
         if isHighlighted {
-            bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.09)
+            bg.backgroundColor = HQPalette.label.withAlphaComponent(dark ? 0.14 : 0.09)
         } else if isPointerOver {
-            bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.055)
+            bg.backgroundColor = HQPalette.label.withAlphaComponent(dark ? 0.08 : 0.055)
         } else {
             bg.backgroundColor = .clear
         }

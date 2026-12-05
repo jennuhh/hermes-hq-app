@@ -220,8 +220,8 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         #expect(light.label == RGBA(hex: 0x1F2328, alpha: 0.94) && dark.label == RGBA(hex: 0xE6EDF3, alpha: 0.94))
         #expect(light.label2 == RGBA(hex: 0x1F2328, alpha: 0.74) && dark.label2 == RGBA(hex: 0xE6EDF3, alpha: 0.74))
         #expect(light.label3 == RGBA(hex: 0x1F2328, alpha: 0.36) && dark.label3 == RGBA(hex: 0xE6EDF3, alpha: 0.36))
-        #expect(light.tint == RGBA(hex: 0x0053FD) && dark.tint == RGBA(hex: 0x4A84FE))
-        #expect(light.tintText == RGBA(hex: 0x0040DD) && dark.tintText == RGBA(hex: 0x0A84FF))
+        #expect(light.tint == RGBA(hex: 0x007AFF) && dark.tint == RGBA(hex: 0x4A84FE))
+        #expect(light.tintText == RGBA(hex: 0x0066D6) && dark.tintText == RGBA(hex: 0x0A84FF))
         #expect(light.onTint == .white && dark.onTint == .white)
         #expect(light.separator == RGBA(60, 60, 67, 0.29) && dark.separator == RGBA(84, 84, 88, 0.6))
         #expect(light.fill1 == RGBA(120, 120, 128, 0.2) && dark.fill1 == RGBA(120, 120, 128, 0.36))
@@ -244,14 +244,14 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         #expect(light.alertRed == RGBA(hex: 0xFF3B30) && dark.alertRed == RGBA(hex: 0xFF453A))
         #expect(light.muted == RGBA(hex: 0x8E8E93) && dark.muted == RGBA(hex: 0x8E8E93))
         #expect(light.botBubble == RGBA(hex: 0xE9E9EB) && dark.botBubble == RGBA(hex: 0x26282C))
-        #expect(light.meBubble == RGBA(hex: 0x0053FD) && dark.meBubble == RGBA(hex: 0x3863BF))
+        #expect(light.meBubble == RGBA(hex: 0x006EE6) && dark.meBubble == RGBA(hex: 0x3863BF))
         #expect(light.meText == .white && dark.meText == .white)
         #expect(light.meTime == RGBA.white.alpha(0.85) && dark.meTime == RGBA.white.alpha(0.88))
         #expect(light.codeFill == RGBA(116, 116, 128, 0.08) && dark.codeFill == RGBA(hex: 0x1F2023))
         #expect(light.codeFillOnBubble == RGBA(223.6, 223.6, 226.4) && dark.codeFillOnBubble == RGBA(hex: 0x1F2023))
         #expect(light.codeText == RGBA(hex: 0x1F2328) && dark.codeText == RGBA(hex: 0xA1ABB5))
         #expect(light.grouped == RGBA(hex: 0xF6F8FA) && dark.grouped == RGBA(hex: 0x010409))
-        #expect(light.statusWorking == RGBA(hex: 0x0040DD) && dark.statusWorking == RGBA(hex: 0xE6EDF3, alpha: 0.94))
+        #expect(light.statusWorking == RGBA(hex: 0x0066D6) && dark.statusWorking == RGBA(hex: 0xE6EDF3, alpha: 0.94))
     }
 
     /// A stored High Contrast does nothing while the look is off (C4). [density] UI Scale applies in both looks.
@@ -278,7 +278,7 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
             return String(format: "%02X%02X%02X/%.2f", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()), a)
         }
         #expect(hex(HQPalette.page, light) == "FEFEFE/1.00" && hex(HQPalette.page, dark) == "0D1015/1.00")
-        #expect(hex(HQPalette.tint, light) == "0053FD/1.00" && hex(ChatPalette.tint, dark) == "4A84FE/1.00")
+        #expect(hex(HQPalette.tint, light) == "007AFF/1.00" && hex(ChatPalette.tint, dark) == "4A84FE/1.00")
         #expect(hex(ChatPalette.meBubble, dark) == "3863BF/1.00" && hex(ChatPalette.botBubble, light) == "E9E9EB/1.00")
         #expect(hex(HQPalette.label2, light) == "1F2328/0.74")
     }
@@ -1916,7 +1916,7 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         }
         var blue = ThemeState.default
         blue.messageColour = .preset(.blue)
-        #expect(ThemeResolver.resolve(blue).light.meBubble == RGBA(hex: 0x0053FD), "the app's blue (5.7:1) is untouched")
+        #expect(ThemeResolver.resolve(blue).light.meBubble == RGBA(hex: 0x006EE6), "the app's blue (4.64:1) is untouched")
     }
 
     /// [white-text] Owner 2026-11-17, from three ways drawn for him: "White text on every face". Every face, named colour

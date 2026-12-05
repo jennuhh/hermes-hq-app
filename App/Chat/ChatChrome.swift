@@ -641,10 +641,9 @@ final class ChatTitleView: UIView {
             glass.backgroundColor = .clear
             glass.layer.borderWidth = 0
             rule.backgroundColor = HQPalette.tintText.resolvedColor(with: traitCollection).cgColor
-            let size = 13 * HQFont.dynamicRatio(traitCollection) * HQFont.scale
-            let font = HQFont.system(ofSize: 13 * HQFont.dynamicRatio(traitCollection), weight: .semibold)
-            nameLabel.attributedText = nameText(title.uppercased(),
-                                                attributes: [.font: font, .foregroundColor: ChatPalette.label, .kern: size * 0.06])
+            let font = HQFont.system(ofSize: 13.5 * HQFont.dynamicRatio(traitCollection), weight: .semibold)
+            nameLabel.attributedText = nameText(title,
+                                                attributes: [.font: font, .foregroundColor: ChatPalette.label])
             desktopDrawn = true
         } else if desktopDrawn {
             desktopDrawn = false

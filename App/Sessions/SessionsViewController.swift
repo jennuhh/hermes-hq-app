@@ -164,9 +164,11 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         return drop
     }()
     private var barCapsule: PageBarCapsule?
-    /// Compact `All Bots ⌄` scope picker folded into the Mac navigation bar when no Projects switch is shown.
+    /// Compact `All Bots ⌄` scope picker and 1-click `New`/`Working` status toggles folded into the Mac navigation bar
+    /// when no Projects switch is shown.
     private var macScopeItem: UIBarButtonItem?
     private var macScopeButton: UIButton?
+    private var macStatusItems: [UIBarButtonItem] = []
     /// [Mac full pass 2026-11-14] The Mac's "All Bots ⌄", in the bar where Jobs, Artifacts and Tasks have theirs (it
     /// stood in a row of its own under the bar, the one list that put it there).
     /// [ipad-polish] The bar's compose button while this list is the page on show: New Chat hangs off it in two panes.
@@ -2855,16 +2857,17 @@ extension SessionsViewController {
         if headerChanged { view.setNeedsLayout() }
     }
 
-    /// Mounts or updates the inline Mac `All Bots ⌄` scope button in the navigation bar beside Filter and Search
-    /// so Sessions doesn't waste an entire mostly-empty sub-row when there is no Bots/Projects switch.
+    /// Mounts or updates the inline Mac `All Bots ⌄` scope button and 1-click `New`/`Working` status filter pills in
+    /// the navigation bar beside Filter and Search so Sessions doesn't waste a mostly-empty sub-row when there is no
+    /// Bots/Projects switch while preserving 1-click unread/working filtering.
     private func updateMacBarScope(shown: Bool) {
         guard DeviceWord.isMac else { return }
-        if !shown {
-            if let item = macScopeItem, var items = navigationItem.rightBarButtonItems,
-               let idx = items.firstIndex(where: { $0 === item }) {
-                items.remove(at: idx)
-                navigationItem.rightBarButtonItems = items
-            }
+        var items = navigationItem.rightBarButtonItems ?? []
+        let managed = Set(([macScopeItem].compactMap { $0 } + macStatusItems).map(ObjectIdentifier.init))
+        items.removeAll { managed.contains(ObjectIdentifier($0)) }
+        macStatusItems = []
+        guard shown else {
+            navigationItem.rightBarButtonItems = items
             return
         }
         let button: UIButton
@@ -2912,13 +2915,43 @@ extension SessionsViewController {
         config.background.strokeWidth = HQShape.hairline
         button.configuration = config
         button.sizeToFit()
-        if let item = macScopeItem {
-            var items = navigationItem.rightBarButtonItems ?? []
-            if !items.contains(where: { $0 === item }) {
-                items.append(item)
-                navigationItem.rightBarButtonItems = items
+        if let item = macScopeItem { items.append(item) }
+        for chip in headerModel.shownStatus {
+            let count = headerModel.statusChips[chip] ?? 0
+            let picked = headerModel.status == chip
+            let word = chip == .new ? "new" : "working"
+            let dotColor: UIColor = chip == .new ? HQPalette.tint : HQPalette.orange
+            let statusBtn = UIButton(type: .custom).hqPad()
+            statusBtn.isPointerInteractionEnabled = true
+            statusBtn.accessibilityIdentifier = "sessions.chip.status.\(chip.rawValue)"
+            statusBtn.accessibilityLabel = "\(chip == .new ? "New" : "Working"), \(count) \(count == 1 ? "chat" : "chats")"
+            statusBtn.toolTip = chip == .new ? "Chats with a reply you haven’t read" : "Chats a bot is working in"
+            var sc = UIButton.Configuration.plain()
+            sc.attributedTitle = AttributedString("\(count) \(word)", attributes: AttributeContainer([
+                .font: HQFont.face(ofSize: HQFont.preferred(.footnote).pointSize, weight: picked ? .semibold : .medium),
+            ]))
+            sc.image = UIImage(systemName: "circle.fill",
+                               withConfiguration: UIImage.SymbolConfiguration(pointSize: dp(6), weight: .regular))?
+                .withTintColor(dotColor.resolvedColor(with: traitCollection), renderingMode: .alwaysOriginal)
+            sc.imagePadding = dp(5)
+            sc.baseForegroundColor = chip == .new ? HQPalette.tintText : HQPalette.orange
+            sc.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(8), bottom: dp(4), trailing: dp(8))
+            sc.cornerStyle = .capsule
+            sc.background.backgroundColor = dotColor.withAlphaComponent(picked ? 0.22 : 0.12)
+            statusBtn.configuration = sc
+            statusBtn.addAction(UIAction { [weak self] _ in
+                self?.pickStatus(picked ? nil : chip)
+            }, for: .touchUpInside)
+            PointerEffects.outline(statusBtn) { [weak statusBtn] in
+                guard let statusBtn, statusBtn.bounds.width > 0, statusBtn.bounds.height > 0 else { return nil }
+                return PointerEffects.Outline(rect: statusBtn.bounds, radius: statusBtn.bounds.height / 2, strong: false)
             }
+            statusBtn.sizeToFit()
+            let barItem = UIBarButtonItem(customView: statusBtn)
+            macStatusItems.append(barItem)
+            items.append(barItem)
         }
+        navigationItem.rightBarButtonItems = items
     }
 
     /// Mark All as Read (§5.6): both unread sources of every listed chat, and (as the web does) every bot's own chat.

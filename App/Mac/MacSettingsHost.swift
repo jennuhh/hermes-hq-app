@@ -233,19 +233,23 @@ enum MacSettingsSection: Hashable, Identifiable {
 final class MacSettingsNavigationController: UINavigationController {
     private var tokens: [NSObjectProtocol] = []
     private let solidSurface: UIColor
+    private let isFrostedSidebar: Bool
 
-    init(solidSurface: UIColor = HQPalette.groupedPage) {
+    init(solidSurface: UIColor = HQPalette.groupedPage, isFrostedSidebar: Bool = false) {
         self.solidSurface = solidSurface
+        self.isFrostedSidebar = isFrostedSidebar
         super.init(nibName: nil, bundle: nil)
     }
 
-    init(rootViewController: UIViewController, solidSurface: UIColor) {
+    init(rootViewController: UIViewController, solidSurface: UIColor, isFrostedSidebar: Bool = false) {
         self.solidSurface = solidSurface
+        self.isFrostedSidebar = isFrostedSidebar
         super.init(rootViewController: rootViewController)
     }
 
     required init?(coder aDecoder: NSCoder) {
         self.solidSurface = HQPalette.groupedPage
+        self.isFrostedSidebar = false
         super.init(coder: aDecoder)
     }
 
@@ -271,10 +275,9 @@ final class MacSettingsNavigationController: UINavigationController {
     }
 
     func applyBarAppearance() {
-        // [mac-inside-glass] Owner 2026-12-01: Settings takes the chat's glass. On the half-clear card the column and
-        // the pages draw no surface of their own (the pages keep `paneGroupedPage`'s faint tint), so the desktop's
-        // colour comes through as in a chat; otherwise both stay solid, as before.
-        let glass = MacGlassShell.clearCanvas(traitCollection)
+        // When mounted as the outer frosted glass sidebar (`isFrostedSidebar`), stay completely transparent so the
+        // behind-window macOS vibrancy shell (`macBackdrop`) shows through just like `MacSidebar` and System Settings.
+        let glass = isFrostedSidebar || MacGlassShell.clearCanvas(traitCollection)
         if glass { traitOverrides.remove(MacGlassCanvasTrait.self) } else { traitOverrides[MacGlassCanvasTrait.self] = false }
         view.isOpaque = !glass
         view.backgroundColor = glass ? .clear : solidSurface
@@ -285,7 +288,7 @@ final class MacSettingsNavigationController: UINavigationController {
         rest.titleTextAttributes = [.foregroundColor: HQPalette.label, .font: MacType.pageTitle]
 
         let scrolled = rest.copy()
-        scrolled.backgroundColor = glass ? MacGlassShell.canvasPageBarVeilColor : solidSurface
+        scrolled.backgroundColor = isFrostedSidebar ? nil : (glass ? MacGlassShell.canvasPageBarVeilColor : solidSurface)
 
         navigationBar.scrollEdgeAppearance = rest
         navigationBar.compactScrollEdgeAppearance = rest
@@ -417,9 +420,9 @@ final class MacSettingsSplitViewController: UIViewController {
     }
 }
 
-/// Coordinates in-window Mac Settings inside `RootSplitController`: owns the two-pane `containerController`
-/// (grouped Settings nav + detail `UINavigationController`) mounted inside `macCanvas`, leaving the far-left
-/// `MacSidebar`, `MacWorkspaceBar`, and hidden chat panes underneath completely untouched.
+/// Coordinates in-window Mac Settings inside `RootSplitController`: mounts `sidebarNav` directly on the outer
+/// frosted-glass sidebar slot (replacing `macSidebar` in place, matching macOS System Settings) and mounts only
+/// `paneStack` inside the floating rounded `macCanvas` card.
 @MainActor
 final class MacSettingsController {
     let model: SettingsRootModel
@@ -429,7 +432,6 @@ final class MacSettingsController {
     let paneStack = MacSettingsNavigationController()
     let sidebarNav: MacSettingsNavigationController
     let sidebarController: UIViewController
-    let containerController: MacSettingsSplitViewController
     var onClose: (() -> Void)?
 
     private var timer: Timer?
@@ -466,23 +468,40 @@ final class MacSettingsController {
             onOpenResult: { resultHandler?($0) }
         )
         let host = UIHostingController(rootView: HQScaledRoot(sidebarView))
-        host.title = "Settings"
+        host.title = nil
         host.navigationItem.largeTitleDisplayMode = .never
-        let closeItem = UIBarButtonItem(
-            image: UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(13), weight: .semibold)),
-            primaryAction: UIAction { _ in closeHandler?() }
-        )
-        closeItem.accessibilityIdentifier = "mac-settings.back"
-        closeItem.accessibilityLabel = "Close Settings"
-        host.navigationItem.rightBarButtonItem = closeItem
+        let backButton = UIButton(type: .system).hqPad()
+        var backConfig = UIButton.Configuration.plain()
+        backConfig.image = UIImage(systemName: "chevron.left",
+                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: dp(12), weight: .semibold))
+        backConfig.attributedTitle = AttributedString("Back to App", attributes: AttributeContainer([
+            .font: MacSidebar.font(16, weight: .medium),
+        ]))
+        backConfig.imagePadding = dp(5)
+        backConfig.baseForegroundColor = HQPalette.label
+        backConfig.contentInsets = NSDirectionalEdgeInsets(top: dp(5), leading: dp(4), bottom: dp(5), trailing: dp(8))
+        backButton.configuration = backConfig
+        backButton.isPointerInteractionEnabled = true
+        backButton.accessibilityIdentifier = "mac-settings.back"
+        backButton.accessibilityLabel = "Back to App"
+        backButton.toolTip = "Back to App (Esc)"
+        backButton.addAction(UIAction { _ in closeHandler?() }, for: .touchUpInside)
+        PointerEffects.outline(backButton) { [weak backButton] in
+            guard let backButton, backButton.bounds.width > 0, backButton.bounds.height > 0 else { return nil }
+            return PointerEffects.Outline(rect: backButton.bounds, radius: MacSelection.radius, strong: false)
+        }
+        backButton.sizeToFit()
+        let backItem = UIBarButtonItem(customView: backButton)
+        backItem.accessibilityIdentifier = "mac-settings.back"
+        host.navigationItem.leftBarButtonItem = backItem
+        host.navigationItem.rightBarButtonItem = nil
         host.view.isOpaque = false
-        host.view.backgroundColor = MacGlassShell.settingsColumnColor
+        host.view.backgroundColor = .clear
         host.view.accessibilityIdentifier = "mac-settings.sidebar"
         self.sidebarController = host
 
-        let nav = MacSettingsNavigationController(rootViewController: host, solidSurface: MacGlassShell.canvasBaseColor)
+        let nav = MacSettingsNavigationController(rootViewController: host, solidSurface: .clear, isFrostedSidebar: true)
         self.sidebarNav = nav
-        self.containerController = MacSettingsSplitViewController(sidebarNav: nav, paneStack: paneStack)
 
         router.navigation = paneStack
         router.jump = { [weak self] category in
@@ -523,7 +542,6 @@ final class MacSettingsController {
     func mountInitialPage() {
         guard !didMountInitialPage else { return }
         didMountInitialPage = true
-        MacWindow.pageBar(sidebarController)
         sidebarNav.applyBarAppearance()
         let startSection = pendingInitialSection ?? initialAvailableSection()
         let override = pendingRootOverride
@@ -929,7 +947,7 @@ private struct MacSettingsSidebarView: View {
             }
             .scrollIndicators(.hidden)
         }
-        .background(Color(uiColor: MacGlassShell.settingsColumnColor).ignoresSafeArea())
+        .background(Color.clear)
     }
 
     // MARK: Capsule Search
@@ -979,7 +997,7 @@ private struct MacSettingsSidebarView: View {
         .padding(.horizontal, dp(12))
         .frame(minHeight: (36 * MacSidebar.chrome).rounded())
         .background(Color.hqLabel.opacity(scheme == .dark ? 0.10 : 0.065), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.hqLabel.opacity(scheme == .dark ? 0.18 : 0.14), lineWidth: 0.75))
+        .overlay(Capsule().strokeBorder(Color.hqLabel.opacity(scheme == .dark ? 0.16 : 0.12), lineWidth: HQShape.hairline))
     }
 
     // MARK: Gateway Row
@@ -1242,8 +1260,8 @@ private struct MacSettingsSidebarView: View {
         }
     }
 }
-/// [mac-inside-glass] A chosen Settings row: the accent fill, or on the glass card the sidebar's lit lens
-/// (`MacSelection.lens`), so Settings and the bots' list mark a row the same way.
+/// [mac-inside-glass] Unified sidebar selection mark matching `MacSelection.sidebarSelected` / `MacSelection.lens`
+/// so Settings and the main app sidebar speak the exact same visual language in Light, Dark, and custom skins.
 private struct MacSettingsRowMark: ViewModifier {
     let on: Bool
     let fill: Color
@@ -1252,12 +1270,14 @@ private struct MacSettingsRowMark: ViewModifier {
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        if on, MacSelection.lensApplies(UITraitCollection.current) {
-            let dark = scheme == .dark
+        let dark = scheme == .dark
+        let isDefaultSkin = Theme.shared.state.skinID == SkinCatalog.defaultID || Theme.shared.state.skinID == SkinCatalog.iosID
+        let glassNative = MacGlassShell.isTransparencyEnabled && !Theme.isDesktop && isDefaultSkin
+        if on, glassNative {
             content
-                .background(Color.white.opacity(dark ? 0.17 : 0.62), in: shape)
-                .overlay(shape.strokeBorder(Color.white.opacity(dark ? 0.16 : 0.9), lineWidth: HQShape.hairline))
-                .shadow(color: .black.opacity(dark ? 0.28 : 0.10), radius: dp(5), y: dp(1.5))
+                .background(dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08), in: shape)
+                .overlay(shape.strokeBorder(dark ? Color.white.opacity(0.13) : Color.clear, lineWidth: HQShape.hairline))
+                .shadow(color: .black.opacity(dark ? 0.16 : 0), radius: dp(3.5), y: dp(1))
         } else {
             content.background(on ? fill : Color.clear, in: shape)
         }

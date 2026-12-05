@@ -1237,9 +1237,26 @@ final class MacSidebarEmptyHint: UIView {
 
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-        /// White in light; in dark a raised grey a step over the window's own, as macOS draws a popover.
-        private nonisolated static let fill = UIColor { @Sendable traits in traits.userInterfaceStyle == .dark ? UIColor(white: 0.19, alpha: 1) : .white }
-        private nonisolated static let edge = UIColor { @Sendable traits in traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.09) }
+        /// Skin-derived elevated popover fill and hairline edge (keeps neutral raised grey on default skins and
+        /// inherits warm/tinted hues on custom skins such as Rosé Pine or Sepia).
+        private nonisolated static let fill = UIColor { @Sendable traits in
+            let dark = traits.userInterfaceStyle == .dark
+            let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
+            if !set.isDefaultSkin {
+                let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+                return set.tokens(dark: dark, increaseContrast: high).lifted.uiColor
+            }
+            return dark ? UIColor(white: 0.19, alpha: 1) : .white
+        }
+        private nonisolated static let edge = UIColor { @Sendable traits in
+            let dark = traits.userInterfaceStyle == .dark
+            let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
+            if !set.isDefaultSkin {
+                let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+                return set.tokens(dark: dark, increaseContrast: high).strokeSecondary.uiColor
+            }
+            return dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.09)
+        }
 
         private func recolor() {
             let dark = traitCollection.userInterfaceStyle == .dark

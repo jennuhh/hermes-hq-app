@@ -518,10 +518,17 @@ final class MacSidebar: UIView {
         addButton.isPointerInteractionEnabled = true
         footOutline(addButton)
         addButton.accessibilityIdentifier = "mac-sidebar.add"
-        addButton.accessibilityLabel = "Add to Sidebar"
-        addButton.toolTip = "Add to Sidebar"
+        addButton.accessibilityLabel = "New Bot or Add to Sidebar"
+        addButton.toolTip = "New Bot or Add to Sidebar"
         addButton.showsMenuAsPrimaryAction = true
-        addButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { done in done(SidebarEditing.addMenuItems()) }])
+        addButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+            var groups: [UIMenuElement] = []
+            if let compose = self?.tabs?.botsViewController.organizer?.composeMenu(), !compose.isEmpty {
+                groups.append(UIMenu(options: .displayInline, children: compose))
+            }
+            groups.append(UIMenu(title: "Add to Sidebar", options: .displayInline, children: SidebarEditing.addMenuItems()))
+            done(groups)
+        }])
         addSubview(addButton)
         settingsButton.translatesAutoresizingMaskIntoConstraints = false
         settingsButton.isPointerInteractionEnabled = true
@@ -1219,13 +1226,12 @@ final class MacSidebar: UIView {
             }
         }
         let botHeadings = arranged.compactMap { $0 as? MacSidebarHeading }
-        if open, let firstHeading = botHeadings.first, let organizer = bots.organizer {
-            firstHeading.setInlineAdd(label: tabs.botsViewController.createLabel) { [weak organizer] in organizer?.composeMenu() ?? [] }
-            for other in botHeadings.dropFirst() { other.setInlineAdd(label: nil, menu: nil) }
-        } else {
-            for heading in botHeadings { heading.setInlineAdd(label: nil, menu: nil) }
+        for heading in botHeadings { heading.setInlineAdd(label: nil, menu: nil) }
+        // In the collapsed icon rail, keep the centered + tile below the avatars; when open, creation lives in the
+        // single unified footer + button (avoiding both a faceless + New Bot row and an ambiguous + inside Pinned).
+        if !open {
             if railAdd == nil, let organizer = bots.organizer {
-                railAdd = MacRailAdd(titled: open, label: tabs.botsViewController.createLabel) { [weak organizer] in organizer?.composeMenu() ?? [] }
+                railAdd = MacRailAdd(titled: false, label: tabs.botsViewController.createLabel) { [weak organizer] in organizer?.composeMenu() ?? [] }
             }
             if let railAdd { arranged.append(railAdd); signature.append("+") }
         }
@@ -2535,7 +2541,7 @@ extension MacSidebar: UIContextMenuInteractionDelegate, UIDragInteractionDelegat
         let canvas: UIView = host === foot ? footScroll : scroll
         if dropLine.superview !== canvas { canvas.addSubview(dropLine) }
         dropLine.frame = host.convert(CGRect(x: dp(6), y: y - 1, width: host.bounds.width - dp(12), height: dp(2)), to: canvas)
-        dropLine.layer.cornerRadius = 1
+        dropLine.layer.cornerRadius = dp(1)
         dropLine.backgroundColor = tintColor
         dropLine.isHidden = false
         canvas.bringSubviewToFront(dropLine)
@@ -2708,7 +2714,7 @@ extension MacSidebar: UIContextMenuInteractionDelegate, UIDragInteractionDelegat
         if dropLine.superview !== scroll { scroll.addSubview(dropLine) }
         // Above the first head it would sit on the scroll view's clipped edge: just inside it.
         dropLine.frame = stack.convert(CGRect(x: dp(6), y: max(y - 1, 0), width: stack.bounds.width - dp(12), height: dp(2)), to: scroll)
-        dropLine.layer.cornerRadius = 1
+        dropLine.layer.cornerRadius = dp(1)
         dropLine.backgroundColor = tintColor
         dropLine.isHidden = false
         scroll.bringSubviewToFront(dropLine)

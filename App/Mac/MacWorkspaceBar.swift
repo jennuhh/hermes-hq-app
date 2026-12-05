@@ -1286,13 +1286,20 @@ private final class BarIconButton: UIControl {
         if refreshSymbol { applySymbol() }
         pill.layer.cornerRadius = HQShape.radius(MacRadius.control, .control)
         let dark = traitCollection.userInterfaceStyle == .dark
+        let customSkin = !ThemeTable.set(generation: traitCollection[ThemeGenerationTrait.self]).isDefaultSkin
         iconView.tintColor = (hovered || isSelectedState) ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.68 : 0.58)
         if isHighlighted {
-            pill.backgroundColor = dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.09)
+            pill.backgroundColor = customSkin
+                ? HQPalette.label.withAlphaComponent(dark ? 0.14 : 0.09)
+                : (dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.09))
         } else if isSelectedState {
-            pill.backgroundColor = dark ? UIColor(white: 1, alpha: 0.11) : UIColor(white: 1, alpha: 0.65)
+            pill.backgroundColor = customSkin
+                ? HQPalette.card.withAlphaComponent(dark ? 0.85 : 0.80)
+                : (dark ? UIColor(white: 1, alpha: 0.11) : UIColor(white: 1, alpha: 0.65))
         } else if hovered {
-            pill.backgroundColor = dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.055)
+            pill.backgroundColor = customSkin
+                ? HQPalette.label.withAlphaComponent(dark ? 0.08 : 0.055)
+                : (dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.055))
         } else {
             pill.backgroundColor = .clear
         }
@@ -1539,28 +1546,41 @@ private final class WorkspaceTabButton: UIControl {
         closeButton.tintColor = HQPalette.label2
         closeButton.alpha = (item.closable && hovered && !isDragging) ? 0.85 : 0
 
+        let customSkin = !ThemeTable.set(generation: traitCollection[ThemeGenerationTrait.self]).isDefaultSkin
         if isDragging {
-            bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.18) : UIColor(white: 1, alpha: 0.92)
+            bg.backgroundColor = customSkin
+                ? HQPalette.card.withAlphaComponent(dark ? 0.94 : 0.96)
+                : (dark ? UIColor(white: 1, alpha: 0.18) : UIColor(white: 1, alpha: 0.92))
             bg.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
-            bg.layer.borderColor = (dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 0, alpha: 0.08)).cgColor
+            bg.layer.borderColor = (customSkin
+                ? HQPalette.stroke.resolvedColor(with: traitCollection)
+                : (dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 0, alpha: 0.08))).cgColor
             bg.layer.shadowColor = UIColor.black.cgColor
             bg.layer.shadowOpacity = dark ? 0.26 : 0.12
             bg.layer.shadowRadius = dp(5)
             bg.layer.shadowOffset = CGSize(width: 0, height: dp(1.5))
             bg.layer.shadowPath = bg.bounds.isEmpty ? nil : UIBezierPath(roundedRect: bg.bounds, cornerRadius: dp(9)).cgPath
         } else if active {
-            bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 1, alpha: 0.78)
+            bg.backgroundColor = customSkin
+                ? HQPalette.card.withAlphaComponent(dark ? 0.82 : 0.88)
+                : (dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 1, alpha: 0.88))
             bg.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
-            bg.layer.borderColor = (dark ? UIColor(white: 1, alpha: 0.11) : UIColor(white: 0, alpha: 0.05)).cgColor
+            bg.layer.borderColor = (customSkin
+                ? HQPalette.stroke.resolvedColor(with: traitCollection)
+                : (dark ? UIColor(white: 1, alpha: 0.11) : UIColor(white: 0, alpha: 0.07))).cgColor
             bg.layer.shadowOpacity = 0
             bg.layer.shadowPath = nil
         } else if isHighlighted {
-            bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.10) : UIColor(white: 0, alpha: 0.07)
+            bg.backgroundColor = customSkin
+                ? HQPalette.label.withAlphaComponent(dark ? 0.11 : 0.07)
+                : (dark ? UIColor(white: 1, alpha: 0.10) : UIColor(white: 0, alpha: 0.07))
             bg.layer.borderWidth = 0
             bg.layer.shadowOpacity = 0
             bg.layer.shadowPath = nil
         } else if hovered {
-            bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.07) : UIColor(white: 0, alpha: 0.045)
+            bg.backgroundColor = customSkin
+                ? HQPalette.label.withAlphaComponent(dark ? 0.07 : 0.045)
+                : (dark ? UIColor(white: 1, alpha: 0.07) : UIColor(white: 0, alpha: 0.045))
             bg.layer.borderWidth = 0
             bg.layer.shadowOpacity = 0
             bg.layer.shadowPath = nil

@@ -165,9 +165,9 @@ enum MacGlassShell {
     nonisolated static let fallbackShellColor = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
-        if set.groupedPageIsSystem {
-            return dark ? UIColor(red: 0.10, green: 0.105, blue: 0.12, alpha: 1)
-                        : UIColor(red: 0.915, green: 0.922, blue: 0.938, alpha: 1)
+        if set.isDefaultSkin {
+            return dark ? UIColor(red: 0.11, green: 0.112, blue: 0.122, alpha: 1)
+                        : UIColor(red: 0.905, green: 0.912, blue: 0.928, alpha: 1)
         }
         let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
         let page = set.tokens(dark: dark, increaseContrast: high).page.uiColor
@@ -179,20 +179,20 @@ enum MacGlassShell {
     nonisolated static let glassVeilColor = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
-        if set.groupedPageIsSystem {
+        if set.isDefaultSkin {
             // Enough veil that the frame stays a dark (or light) surface on any wallpaper: at 0.08 a yellow desktop
             // turned the dark sidebar mustard (109/101/42 under white names and the blue "Working…"), and a black
             // one turned the light sidebar mid grey. The desktop's hue still shows clearly, more than in the canvas.
-            return dark ? UIColor(red: 0.04, green: 0.048, blue: 0.065, alpha: 0.40)
-                        : UIColor(red: 0.99, green: 0.994, blue: 1.0, alpha: 0.34)
+            return dark ? UIColor(red: 0.055, green: 0.058, blue: 0.068, alpha: 0.42)
+                        : UIColor(red: 0.94, green: 0.945, blue: 0.955, alpha: 0.42)
         }
         let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
         let page = set.tokens(dark: dark, increaseContrast: high).page.uiColor
         if dark {
             // A skin's frame is the skin's colour first and the desktop second, so it stays one piece with its canvas.
-            return adjusted(page, delta: -0.02).withAlphaComponent(0.52)
+            return adjusted(page, delta: -0.02).withAlphaComponent(0.56)
         }
-        return page.withAlphaComponent(0.50)
+        return page.withAlphaComponent(0.54)
     }
 
     /// Opaque base tone of the floating content canvas (used by `canvasSurfaceColor` and scrolled header frosts
@@ -202,9 +202,9 @@ enum MacGlassShell {
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
         let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
         let page = set.tokens(dark: dark, increaseContrast: high).page.uiColor
-        if set.groupedPageIsSystem {
+        if set.isDefaultSkin {
             if dark {
-                let lift: CGFloat = set.state.desktopLook ? 0.010 : 0.014
+                let lift: CGFloat = set.state.desktopLook ? 0.012 : 0.016
                 return adjusted(page, delta: lift)
             }
             return .white
@@ -224,18 +224,15 @@ enum MacGlassShell {
         }
         let base = canvasBaseColor.resolvedColor(with: traits)
         if clearCanvas(traits) {
-            // [mac-inside-glass] Owner 2026-12-01 ("I think I like A. Let's try it."): the card half clear, the
-            // desktop's colour through it, each reply on a frosted card of its own (`replyFrostColor`).
-            if set.state.desktopLook { return base.withAlphaComponent(dark ? 0.60 : 0.66) }
-            return base.withAlphaComponent(dark ? 0.50 : 0.56)
+            // Keep Dark subtly translucent while giving Light Mode crisp bright figure-ground separation over the
+            // grey frosted sidebar (instead of washing out to muddy #E2E4E6 grey-on-grey).
+            if set.state.desktopLook { return base.withAlphaComponent(dark ? 0.64 : 0.88) }
+            return base.withAlphaComponent(dark ? 0.56 : 0.86)
         }
-        if set.groupedPageIsSystem {
-            // "Just a touch" (owner, 2026-11-27): at 0.64 / 0.72 the white card read cream beside the frame
-            // and a busy desktop tinted the whole chat. Dark stops at 0.76: lower, a bright desktop lifts the canvas
-            // to within a few steps of the bot bubbles' grey.
-            return base.withAlphaComponent(dark ? 0.76 : 0.84)
+        if set.isDefaultSkin {
+            return base.withAlphaComponent(dark ? 0.78 : 0.90)
         }
-        return base.withAlphaComponent(dark ? 0.78 : 0.84)
+        return base.withAlphaComponent(dark ? 0.80 : 0.88)
     }
 
     /// [mac-inside-glass] Whether the card is the half-clear one: Window Transparency on, no skin, and either the
@@ -251,15 +248,28 @@ enum MacGlassShell {
         return noSkin && (set.state.desktopLook || !set.state.appliedPlainReplies)
     }
 
-    /// [mac-inside-glass] A reply's frosted card on the half-clear canvas: the canvas's own tone, most of the way
-    /// solid, so the words read on any desktop (the window's material has already blurred what is behind).
+    /// [mac-inside-glass] A reply's frosted card on the glass canvas: derives from the active skin's `botBubble`
+    /// on custom/warm skins, and uses a calm neutral frosted bubble on default skins (soft grey over bright Light
+    /// canvas so replies stand cleanly apart without washing out).
     nonisolated static let replyFrostColor = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
-        return dark ? UIColor(red: 0.135, green: 0.142, blue: 0.165, alpha: 0.70) : UIColor(white: 1, alpha: 0.76)
+        let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
+        if !set.isDefaultSkin {
+            let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+            return set.tokens(dark: dark, increaseContrast: high).botBubble.uiColor.withAlphaComponent(dark ? 0.86 : 0.90)
+        }
+        return dark ? UIColor(red: 0.145, green: 0.150, blue: 0.165, alpha: 0.78)
+                    : UIColor(red: 0.925, green: 0.933, blue: 0.946, alpha: 0.92)
     }
     /// Its lit edge.
     nonisolated static let replyFrostEdge = UIColor { @Sendable traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.10) : UIColor(white: 1, alpha: 0.85)
+        let dark = traits.userInterfaceStyle == .dark
+        let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
+        if !set.isDefaultSkin {
+            let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+            return set.tokens(dark: dark, increaseContrast: high).strokeSecondary.uiColor
+        }
+        return dark ? UIColor(white: 1, alpha: 0.10) : UIColor(white: 0, alpha: 0.055)
     }
 
     /// [mac-inside-glass] The Settings column's surface: none on the half-clear card, the card's base otherwise.
@@ -294,13 +304,16 @@ enum MacGlassShell {
 
     /// Crisp glass seam separating the floating canvas card from the translucent outer shell.
     nonisolated static let canvasBorderColor = UIColor { @Sendable traits in
-        // [mac-inside-glass] The half-clear card's lit rim, as a pane of glass has.
-        if clearCanvas(traits) {
-            return traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 1, alpha: 0.80)
+        let dark = traits.userInterfaceStyle == .dark
+        let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
+        if !set.isDefaultSkin {
+            let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+            return set.tokens(dark: dark, increaseContrast: high).strokeSecondary.uiColor
         }
-        return traits.userInterfaceStyle == .dark
-            ? UIColor(white: 1, alpha: 0.115)
-            : UIColor(white: 0, alpha: 0.08)
+        if clearCanvas(traits) {
+            return dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.085)
+        }
+        return dark ? UIColor(white: 1, alpha: 0.115) : UIColor(white: 0, alpha: 0.08)
     }
 
     nonisolated private static func adjusted(_ color: UIColor, delta: CGFloat) -> UIColor {

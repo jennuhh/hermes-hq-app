@@ -126,7 +126,7 @@ struct ColourSwatchRow: View {
                 .frame(width: Self.size, height: Self.size)
                 // [Mac AAA 2026-11-16] A choice with no one colour (Bot's Face) is the reply bubble's own fill, which in
                 // dark is the card's: it read as a stray speck. A hairline gives it the swatch's shape.
-                .overlay { if swatch.colour == nil { Circle().strokeBorder(Color.hqLabel3, lineWidth: 1) } }
+                .overlay { if swatch.colour == nil { Circle().strokeBorder(Color.hqLabel3, lineWidth: HQShape.hairline) } }
                 .overlay {
                     Image(systemName: on ? "checkmark" : swatch.symbol ?? "checkmark")
                         .font(.system(size: dp(12), weight: .bold))   // a11y-font-ok: a mark inside the fixed-size swatch circle
