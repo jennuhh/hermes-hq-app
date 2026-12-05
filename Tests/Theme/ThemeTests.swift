@@ -307,7 +307,7 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         #expect(HQFont.mono(ofSize: 12) == UIFont.monospacedSystemFont(ofSize: 12, weight: .regular))
         #expect(HQFont.monoDigit(ofSize: 12, weight: .semibold) == UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold))
         #expect(HQFont.scaled(36) == 36)
-        #expect(ChatMetrics.bubbleRadius == 12 && ChatMetrics.codeRadius == 10)
+        #expect(ChatMetrics.bubbleRadius == 18 && ChatMetrics.codeRadius == 10)
         #expect(ChatMetrics.insetCardRadius == 14 && ChatMetrics.fieldRadius == 18)
         #expect(HQShape.gutter(16) == 16 && HQShape.radius(14, .card) == 14)
         #expect(ThemeTable.layoutTag == "", "layout cache keys are what they always were")
@@ -1113,12 +1113,12 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
     @Test func theChoiceSurvivesAReloadAndTwelveIsStoredAsNothing() {
         let suite = defaults()
         let store = ThemeStore(defaults: suite)
-        #expect(store.load().bubbleCorners == 12)
+        #expect(store.load().bubbleCorners == 18)
         store.setBubbleCorners(20)
         #expect(ThemeStore(defaults: suite).load().bubbleCorners == 20)
         store.setBubbleCorners(0)
         #expect(store.load().bubbleCorners == 0, "square is a choice, not garbage")
-        store.setBubbleCorners(12)
+        store.setBubbleCorners(18)
         #expect(suite.object(forKey: "hqn.theme.bubbleCorners") == nil)
         store.setBubbleCorners(99)
         #expect(store.load().bubbleCorners == 24, "set clamps to the slider's range")
@@ -1131,7 +1131,7 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         let store = ThemeStore(defaults: suite)
         for bad: Any in [-1, 25, 9999, "18", Double.nan, Double.infinity, 1e300] {
             suite.set(bad, forKey: "hqn.theme.bubbleCorners")
-            #expect(store.load().bubbleCorners == 12, "\(bad)")
+            #expect(store.load().bubbleCorners == 18, "\(bad)")
         }
         suite.set(17.6, forKey: "hqn.theme.bubbleCorners")
         #expect(store.load().bubbleCorners == 18)
@@ -1160,7 +1160,7 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         let store = ThemeStore(defaults: suite)
         #expect(store.load().desktopCorners == 4)
         store.setBubbleCorners(16, desktop: true)
-        #expect(ThemeStore(defaults: suite).load().desktopCorners == 16 && store.load().bubbleCorners == 12)
+        #expect(ThemeStore(defaults: suite).load().desktopCorners == 16 && store.load().bubbleCorners == 18)
         store.setBubbleCorners(4, desktop: true)
         #expect(suite.object(forKey: "hqn.theme.desktopCorners") == nil)
         for bad: Any in [-1, 25, "8", Double.nan] {
@@ -1260,7 +1260,7 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
             #expect(ThemeTable.layoutTag != "", "cached layouts made at 12 aren't reused")
         }
         ThemeTable.$testSet.withValue(ThemeResolver.resolve(.default)) {
-            #expect(ChatMetrics.bubbleRadius == 12 && ThemeTable.layoutTag == "")
+            #expect(ChatMetrics.bubbleRadius == 18 && ThemeTable.layoutTag == "")
         }
     }
 
@@ -1287,6 +1287,14 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
             #expect(!reply.contains(pt), "all four corners rounded equally at \(pt)")
         }
         #expect(!reply.contains(CGPoint(x: -1, y: 59)), "no leading tail hangs outside")
+        // Sand grouped inner corners: a consecutive user bubble tightens its speaking-side corner to 6 pt on iOS & Mac.
+        ThemeTable.$testSet.withValue(ThemeResolver.resolve(.default)) {
+            let solo = BubbleShape.path(BubbleShape.Key(width: 200, height: 60, mine: true, joinsAbove: false, joinsBelow: false, tail: false))
+            let joined = BubbleShape.path(BubbleShape.Key(width: 200, height: 60, mine: true, joinsAbove: false, joinsBelow: true, tail: false))
+            let probe = CGPoint(x: 196, y: 56) // inside 6 pt arc, outside 18 pt arc
+            #expect(!solo.contains(probe), "solo 18 pt bottom-trailing corner clips probe")
+            #expect(joined.contains(probe), "grouped 6 pt bottom-trailing corner keeps probe inside")
+        }
     }
 
     /// The time keeps the gap to the curve it has at 12 pt, whatever the corner (owner 2026-10-29, at 24: "the time is
@@ -1366,17 +1374,17 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         ThemeTable.$testSet.withValue(ThemeResolver.resolve(look)) { #expect(!GlassBubbles.applies) }
     }
 
-    /// Every corner is Theme › Bubble Corners: joined ones and glass's tail corner too (owner 2026-11-02).
+    /// Outer corners match Theme › Bubble Corners; consecutive grouped bubbles tighten speaking-side inner corners to 6 pt.
     @Test func everyCornerMatchesTheChoice() {
         let tail = BubbleShape.Key(width: 200, height: 80, mine: false, joinsAbove: true, joinsBelow: false, tail: true)
         #expect(tail.withoutTail == BubbleShape.Key(width: 200, height: 80, mine: false, joinsAbove: true, joinsBelow: false, tail: false))
         ThemeTable.$testSet.withValue(ThemeResolver.resolve(.default)) {
             let reply = GlassBubbles.corners(tail)
-            #expect(reply.topLeft == 12 && reply.bottomLeft == 12 && reply.topRight == 12 && reply.bottomRight == 12)
+            #expect(reply.topLeft == 6 && reply.bottomLeft == 18 && reply.topRight == 18 && reply.bottomRight == 18)
             let mine = GlassBubbles.corners(BubbleShape.Key(width: 200, height: 80, mine: true, joinsAbove: true, joinsBelow: true, tail: true))
-            #expect(mine.topLeft == 12 && mine.bottomLeft == 12 && mine.topRight == 12 && mine.bottomRight == 12)
-            #expect(ChatMetrics.timeCorner(mine: true, joinsBelow: false, tail: true) == 12)
-            #expect(ChatMetrics.timeCorner(mine: true, joinsBelow: true, tail: false) == 12)
+            #expect(mine.topLeft == 18 && mine.bottomLeft == 18 && mine.topRight == 6 && mine.bottomRight == 6)
+            #expect(ChatMetrics.timeCorner(mine: true, joinsBelow: false, tail: true) == 18)
+            #expect(ChatMetrics.timeCorner(mine: true, joinsBelow: true, tail: false) == 18)
             let pill = GlassBubbles.corners(BubbleShape.Key(width: 200, height: 16, mine: true, joinsAbove: false, joinsBelow: false, tail: false))
             #expect(pill.topLeft == 8, "no bigger than half the bubble")
         }

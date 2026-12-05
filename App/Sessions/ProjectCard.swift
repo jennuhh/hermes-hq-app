@@ -111,8 +111,8 @@ enum ProjectCardSlice {
     /// The folder's box on the page (a closed project): a small piece of card. On a soft card, a shade of the ink.
     static var boxOnPage: UIColor { soft ? SoftCard.rowPressed : fill }
     static var line: UIColor { HQPalette.separator }
-    /// The Desktop Look outlines its cards (it has no glass and no shadows); the iOS look's card is fill alone.
-    static var edge: UIColor? { Theme.isDesktop ? HQPalette.stroke : nil }
+    /// Whisper-quiet Sand hairline border on open project cards in standard look; full stroke in Desktop Look.
+    static var edge: UIColor? { Theme.isDesktop ? HQPalette.stroke : (soft ? nil : ChatPalette.strokeSecondary) }
     static let edgeWidth: CGFloat = 1
 
     /// The piece of card behind a cell: the card's fill (the press's while pressed), its corners where the slice has them.
@@ -196,7 +196,8 @@ final class ProjectCardSliceView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let edge = ProjectCard.edge
-        let box = ProjectCard.box(for: slice, in: bounds).insetBy(dx: edge != nil && !edged ? ProjectCard.edgeWidth : 0, dy: 0)
+        let strokeW: CGFloat = Theme.isDesktop ? ProjectCard.edgeWidth : HQShape.pixel(traitCollection.displayScale)
+        let box = ProjectCard.box(for: slice, in: bounds).insetBy(dx: edge != nil && !edged ? strokeW : 0, dy: 0)
         let radius = ProjectCard.radius
         let rounded = UIBezierPath(roundedRect: box, cornerRadius: radius).cgPath
         CATransaction.begin()
@@ -214,7 +215,8 @@ final class ProjectCardSliceView: UIView {
         markLayer.path = mark == nil ? nil : rounded
         markLayer.fillColor = mark?.resolvedColor(with: traitCollection).cgColor
         if let edge, edged {
-            edgeLayer.path = UIBezierPath(roundedRect: box.insetBy(dx: ProjectCard.edgeWidth / 2, dy: ProjectCard.edgeWidth / 2), cornerRadius: radius).cgPath
+            edgeLayer.lineWidth = strokeW
+            edgeLayer.path = UIBezierPath(roundedRect: box.insetBy(dx: strokeW / 2, dy: strokeW / 2), cornerRadius: radius).cgPath
             edgeLayer.strokeColor = edge.resolvedColor(with: traitCollection).cgColor
         } else {
             edgeLayer.path = nil

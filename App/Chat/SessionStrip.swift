@@ -1415,7 +1415,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         let live = entry.working || entry.unread
         let chrome = max(MacIdiom.design, ChatTitleView.macChrome)
         let insetV = SessionStripChipLook.verticalInset
-        let chipRadius = HQShape.radius(MacIdiom.on ? 8 : dp(6), .control)
+        let chipRadius = HQShape.radius(MacIdiom.on ? 8 : dp(8), .control)
         var config = UIButton.Configuration.plain()
         config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(10), bottom: 0, trailing: dp(10))
         config.imagePadding = dp(6)

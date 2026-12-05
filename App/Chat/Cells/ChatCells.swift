@@ -259,11 +259,9 @@ final class BubbleShapeView: UIView {
     /// on the chats' picture. It takes rounded corners only, so no tail, as glass.
     private var card: SoftCardSurface?
     private var drawsCard = false
-    #if targetEnvironment(macCatalyst)
     /// Subtle Sand top-down specular micro-sheen masked to the bubble outline.
     private var sheenLayer: CAGradientLayer?
     private var sheenMask: CAShapeLayer?
-    #endif
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -325,9 +323,7 @@ final class BubbleShapeView: UIView {
         lastPathKey = key
         lastPathGen = gen
         shapeLayer.path = BubbleShape.path(key)
-        #if targetEnvironment(macCatalyst)
         sheenMask?.path = shapeLayer.path
-        #endif
         if drawsGlass { shapeGlass(key) }
         if drawsCard { placeCard() }
         if drawsTint {
@@ -341,7 +337,6 @@ final class BubbleShapeView: UIView {
         placeGlass()
         placeCard()
         edge?.frame = bounds
-        #if targetEnvironment(macCatalyst)
         if let sheenLayer {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -349,7 +344,6 @@ final class BubbleShapeView: UIView {
             sheenMask?.frame = bounds
             CATransaction.commit()
         }
-        #endif
         if drawsTint {
             tint?.frame = bounds
             alignTint()
@@ -541,6 +535,7 @@ final class BubbleShapeView: UIView {
             setTinted(false)
             if drawsCard { drawsCard = false }
             card?.isHidden = true
+            sheenLayer?.isHidden = true
             applyGlass()
             return
         }
@@ -554,6 +549,7 @@ final class BubbleShapeView: UIView {
         }
         if cardy {
             setTinted(false)
+            sheenLayer?.isHidden = true
             applyCard()
             return
         }
@@ -562,6 +558,7 @@ final class BubbleShapeView: UIView {
         if wantsTint {
             setTinted(true)
             if applyTint() {
+                sheenLayer?.isHidden = true
                 alignTint()
                 return
             }
@@ -571,9 +568,7 @@ final class BubbleShapeView: UIView {
             shapeLayer.fillColor = UIColor.clear.cgColor
             shapeLayer.lineWidth = 0
             shapeLayer.strokeColor = nil
-            #if targetEnvironment(macCatalyst)
             sheenLayer?.isHidden = true
-            #endif
             return
         }
         // [desktoplook] Replies have no bubble (text straight on the page); your message is a bordered box
@@ -581,9 +576,7 @@ final class BubbleShapeView: UIView {
         // and an edge of the text at an eighth (owner, 2026-10-26: half, a third and a fifth were still too heavy,
         // and the full fill looked like the composer's field).
         if Theme.isDesktop {
-            #if targetEnvironment(macCatalyst)
             sheenLayer?.isHidden = true
-            #endif
             let mine = fill == ChatPalette.meBubble
             let boxedReply = isReply && !mine && !HQShape.plainReplies
             let plainReply = fill == ChatPalette.botBubble && !boxedReply
@@ -601,10 +594,10 @@ final class BubbleShapeView: UIView {
             }
             return
         }
-        #if targetEnvironment(macCatalyst)
         let dark = traitCollection.userInterfaceStyle == .dark
         let isBot = fill == ChatPalette.botBubble
         let isUser = fill == ChatPalette.meBubble
+        #if targetEnvironment(macCatalyst)
         // [mac-inside-glass] On the Mac's canvas, replies take Sand's neutral fill + 0.5pt hairline + top-down specular sheen.
         if isBot, traitCollection[MacGlassCanvasTrait.self], MacGlassShell.clearCanvas(traitCollection) {
             shapeLayer.fillColor = MacGlassShell.replyFrostColor.resolvedColor(with: traitCollection).cgColor
@@ -613,8 +606,10 @@ final class BubbleShapeView: UIView {
             updateSpecularSheen(show: true, topAlpha: dark ? 0.035 : 0.30)
             return
         }
+        #endif
         shapeLayer.fillColor = fill.resolvedColor(with: traitCollection).cgColor
         if traitCollection.accessibilityContrast == .high || HQAccessibility.overrides.contrast {
+            // Increase Contrast: bubbles gain an edge (spec 06 §1.2).
             shapeLayer.lineWidth = HQShape.hairline
             shapeLayer.strokeColor = (isUser
                 ? UIColor(white: 0, alpha: 0.3) : ChatPalette.label3).resolvedColor(with: traitCollection).cgColor
@@ -625,33 +620,22 @@ final class BubbleShapeView: UIView {
             updateSpecularSheen(show: isBot, topAlpha: dark ? 0.035 : 0.25)
         } else if isUser || isBot {
             shapeLayer.lineWidth = HQShape.pixel(traitCollection.displayScale)
+            #if targetEnvironment(macCatalyst)
+            let botEdge = MacGlassShell.replyFrostEdge.resolvedColor(with: traitCollection)
+            #else
+            let botEdge = ChatPalette.strokeSecondary.resolvedColor(with: traitCollection)
+            #endif
             shapeLayer.strokeColor = (isUser
-                ? UIColor(white: 1, alpha: dark ? 0.10 : 0.14)
-                : MacGlassShell.replyFrostEdge.resolvedColor(with: traitCollection)).cgColor
-            updateSpecularSheen(show: true, topAlpha: isUser ? (dark ? 0.08 : 0.10) : (dark ? 0.035 : 0.28))
+                ? UIColor(white: 1, alpha: dark ? 0.11 : 0.15)
+                : botEdge).cgColor
+            updateSpecularSheen(show: true, topAlpha: isUser ? (dark ? 0.08 : 0.10) : (dark ? 0.035 : 0.25))
         } else {
             shapeLayer.lineWidth = 0
             shapeLayer.strokeColor = nil
             updateSpecularSheen(show: false, topAlpha: 0)
         }
-        #else
-        shapeLayer.fillColor = fill.resolvedColor(with: traitCollection).cgColor
-        if traitCollection.accessibilityContrast == .high || HQAccessibility.overrides.contrast {
-            // Increase Contrast: bubbles gain an edge (spec 06 §1.2).
-            shapeLayer.lineWidth = HQShape.hairline
-            shapeLayer.strokeColor = (fill == ChatPalette.meBubble
-                ? UIColor(white: 0, alpha: 0.3) : ChatPalette.label3).resolvedColor(with: traitCollection).cgColor
-        } else if let line = replyLine {
-            shapeLayer.lineWidth = replyLineWidth
-            shapeLayer.strokeColor = line.cgColor
-        } else {
-            shapeLayer.lineWidth = 0
-            shapeLayer.strokeColor = nil
-        }
-        #endif
     }
 
-    #if targetEnvironment(macCatalyst)
     private func updateSpecularSheen(show: Bool, topAlpha: CGFloat) {
         guard show, topAlpha > 0 else {
             sheenLayer?.isHidden = true
@@ -678,7 +662,6 @@ final class BubbleShapeView: UIView {
         grad.colors = [UIColor(white: 1, alpha: topAlpha).cgColor, UIColor(white: 1, alpha: 0).cgColor]
         CATransaction.commit()
     }
-    #endif
 }
 
 final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
@@ -3009,10 +2992,17 @@ nonisolated enum GlassBubbles {
         return RGBA(unit: Double(r), Double(g), Double(b), Double(a))
     }
 
-    /// The outline's corners in screen terms (`BubbleShape`): glass has no tail, so all four are Theme › Bubble Corners.
+    /// The outline's corners in screen terms (`BubbleShape`): outer corners match Theme › Bubble Corners, and
+    /// consecutive grouped messages tighten their shared speaking-side corners to Sand's `6 pt`.
     static func corners(_ key: BubbleShape.Key) -> (topLeft: CGFloat, topRight: CGFloat, bottomLeft: CGFloat, bottomRight: CGFloat) {
         let round = min(ChatMetrics.bubbleRadius, min(key.width, key.height) / 2)
-        return (round, round, round, round)
+        guard round >= 12, key.joinsAbove || key.joinsBelow else { return (round, round, round, round) }
+        let inner = min(6, round)
+        let tl = (!key.mine && key.joinsAbove) ? inner : round
+        let tr = (key.mine && key.joinsAbove) ? inner : round
+        let bl = (!key.mine && key.joinsBelow) ? inner : round
+        let br = (key.mine && key.joinsBelow) ? inner : round
+        return (tl, tr, bl, br)
     }
 
     // MARK: [reply-backing] Tall bubbles

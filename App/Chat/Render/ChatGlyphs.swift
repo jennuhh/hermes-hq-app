@@ -248,8 +248,8 @@ nonisolated enum BubbleShape {
     nonisolated(unsafe) private static var cachedRadius: CGFloat = -1
     private static let lock = NSLock()
 
-    /// Standard bubbles round all four corners to `ChatMetrics.bubbleRadius`; on Mac, consecutive grouped messages
-    /// tighten their shared speaking-side corners to Sand's `6 pt` (`joinsAbove` / `joinsBelow`).
+    /// Standard bubbles round outer corners to `ChatMetrics.bubbleRadius` and tighten consecutive grouped inner
+    /// speaking-side corners to Sand's `6 pt` (`joinsAbove` / `joinsBelow`) on both iOS and Mac.
     static func path(_ key: Key) -> CGPath {
         // [desktoplook] The Desktop Look's box: no tail, never joined corners (not cached: the cache holds the standard
         // look's shapes). [desktop-corners] Its corners are the look's own Corners (the desktop's 4 pt unless another
@@ -261,7 +261,7 @@ nonisolated enum BubbleShape {
             return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
         }
         let r = ChatMetrics.bubbleRadius
-        let grouped = DeviceWord.isMac && r >= 12 && (key.joinsAbove || key.joinsBelow)
+        let grouped = r >= 12 && (key.joinsAbove || key.joinsBelow)
         let cacheKey = Key(width: key.width, height: key.height,
                            mine: grouped ? key.mine : false,
                            joinsAbove: grouped ? key.joinsAbove : false,

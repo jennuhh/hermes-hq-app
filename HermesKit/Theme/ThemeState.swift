@@ -54,8 +54,8 @@ nonisolated struct ThemeState: Sendable, Hashable {
 
     static let `default` = ThemeState()
     static let scalePresets = [90, 100, 110, 125, 150]
-    /// The chat bubbles' corner in the iOS look (spec 06 §2.2), and how far the slider on the Theme page goes.
-    static let defaultBubbleCorners = 12
+    /// The chat bubbles' corner in the standard look (Sand 18 pt pill bubbles), and how far the slider on the Theme page goes.
+    static let defaultBubbleCorners = 18
     static let bubbleCornerRange = 0...24
     /// [desktop-corners] The desktop's own box corner (phone-ui-desktop.css:59-66), on the same slider.
     static let defaultDesktopCorners = 4

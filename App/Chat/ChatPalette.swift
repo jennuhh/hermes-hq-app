@@ -112,21 +112,13 @@ nonisolated enum ChatMetrics {
     /// The transcript's side gutter. [breathing-room] 24 on the Mac (`MacCanvas.readingLeading`): 16 was 12 pt on its
     /// screen, and the messages and the message box sat nearly on the chat's edge.
     static let sideInset: CGFloat = DeviceWord.isMac ? MacCanvas.readingLeading : 16
-    /// Sand 18 pt pill bubbles by default on Mac (respecting any explicit Theme › Bubble Corners pick);
-    /// iOS keeps its 12 pt default, and Desktop Look keeps its sharp radius.
-    static var bubbleRadius: CGFloat {
-        let corners = ThemeTable.bubbleCorners
-        #if targetEnvironment(macCatalyst)
-        if !ThemeTable.current.state.desktopLook, corners == ThemeState.defaultBubbleCorners {
-            return MacIdiom.on ? 18 : 23
-        }
-        #endif
-        return dp(CGFloat(corners))
-    }
-    /// Exact Sand prose bubble padding on Mac (7 pt V × 12 pt H around 22 pt line height = 36 pt single-line pill).
-    static let bubblePadV: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 7 : 9) : 9
-    /// Exact Sand horizontal bubble padding on Mac (12 pt).
-    static let bubblePadH: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 12 : 16) : 15
+    /// Sand 18 pt pill bubbles by default on iOS and Mac (respecting any explicit Theme › Bubble Corners pick);
+    /// Desktop Look keeps its sharp 4 pt radius.
+    static var bubbleRadius: CGFloat { dp(CGFloat(ThemeTable.bubbleCorners)) }
+    /// Sand prose bubble padding (7×12 pt on Mac, 8×14 pt on iOS for sleek pill proportions).
+    static let bubblePadV: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 7 : 9) : 8
+    /// Sand horizontal bubble padding (12 pt on Mac, 14 pt on iOS).
+    static let bubblePadH: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 12 : 16) : 14
     /// [mac] 560 pt max bubble width on Mac (exact Sand `min(80%, 560px)`).
     static let userMaxWidth: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 560 : 728) : 320
     /// [mac] Replies cap at 560 pt inside the centered 960 pt transcript column.
@@ -136,7 +128,7 @@ nonisolated enum ChatMetrics {
     /// iPhone), leaving conversational breathing room on the opposite edge while Hermes Look, plain replies, and wide
     /// tables keep the full column.
     static let replyMaxFraction: CGFloat = 0.88
-    static let runGap: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 3 : 4) : 4
+    static let runGap: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 3 : 4) : 3
     static let turnGap: CGFloat = MacIdiom.on ? 6 : MacIdiom.pt(6)
     /// [calm-chat] Clear breathing room between speakers (Sand `--cursor-spacing-3`: 12–14 pt).
     static let speakerGap: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 14 : 18) : 14
@@ -163,7 +155,7 @@ nonisolated enum ChatMetrics {
             let u = r - a - q, v = r - b - q
             return u > 0 && v > 0 ? r - q - (u * u + v * v).squareRoot() : min(a, b)
         }
-        let standard = CGFloat(ThemeState.defaultBubbleCorners)
+        let standard: CGFloat = 12
         let want = gap(standard)
         guard r > standard, gap(r) < want else { return 0 }
         // Moving in by d leaves (u - d, v - d) to the curve's centre, which may be at most `reach` away.
