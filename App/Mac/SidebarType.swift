@@ -58,12 +58,12 @@ struct SidebarType {
     var botRowCompact: CGFloat
 
     static let current = SidebarType(
-        row: 19.5, rowCompact: 18, markedWeight: .semibold, chatTitle: 17, chatTitleCompact: 15.5,
+        row: 19.5, rowCompact: 18, markedWeight: .medium, chatTitle: 17, chatTitleCompact: 15.5,
         search: 17, shortcut: 14.5, heading: 14.5,
         count: 16, time: 14.5, status: 14.5, gatewayName: 14.5, gatewaySecondary: false, hint: 15,
         more: 15.5, moreWeight: .medium,
         railPlace: 13.5, railHead: 14.5, railPlaceLeast: 13.5 * 0.8, railHeadLeast: 14.5 * 0.85,
-        icon: 18, face: 34, faceCompact: 28, placeRow: 37, placeRowCompact: 32, botRow: 43.5, botRowCompact: 38)
+        icon: 18, face: 34, faceCompact: 28, placeRow: 41, placeRowCompact: 34, botRow: 47, botRowCompact: 40)
 
     /// 13 pt rows are 17 here, 11 pt small words 14.25, the named rail 14 (10.8 pt) and never under 13.65 (10.5 pt).
     /// Rows stay 37 (28.5 pt on the screen; with the 2 pt gap a whole 30 px, `MacSidebar.openRowHeight`), the bots'

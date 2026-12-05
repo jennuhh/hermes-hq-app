@@ -259,6 +259,11 @@ final class BubbleShapeView: UIView {
     /// on the chats' picture. It takes rounded corners only, so no tail, as glass.
     private var card: SoftCardSurface?
     private var drawsCard = false
+    #if targetEnvironment(macCatalyst)
+    /// Subtle Sand top-down specular micro-sheen masked to the bubble outline.
+    private var sheenLayer: CAGradientLayer?
+    private var sheenMask: CAShapeLayer?
+    #endif
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -320,6 +325,9 @@ final class BubbleShapeView: UIView {
         lastPathKey = key
         lastPathGen = gen
         shapeLayer.path = BubbleShape.path(key)
+        #if targetEnvironment(macCatalyst)
+        sheenMask?.path = shapeLayer.path
+        #endif
         if drawsGlass { shapeGlass(key) }
         if drawsCard { placeCard() }
         if drawsTint {
@@ -333,6 +341,15 @@ final class BubbleShapeView: UIView {
         placeGlass()
         placeCard()
         edge?.frame = bounds
+        #if targetEnvironment(macCatalyst)
+        if let sheenLayer {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            sheenLayer.frame = bounds
+            sheenMask?.frame = bounds
+            CATransaction.commit()
+        }
+        #endif
         if drawsTint {
             tint?.frame = bounds
             alignTint()
@@ -554,6 +571,9 @@ final class BubbleShapeView: UIView {
             shapeLayer.fillColor = UIColor.clear.cgColor
             shapeLayer.lineWidth = 0
             shapeLayer.strokeColor = nil
+            #if targetEnvironment(macCatalyst)
+            sheenLayer?.isHidden = true
+            #endif
             return
         }
         // [desktoplook] Replies have no bubble (text straight on the page); your message is a bordered box
@@ -561,6 +581,9 @@ final class BubbleShapeView: UIView {
         // and an edge of the text at an eighth (owner, 2026-10-26: half, a third and a fifth were still too heavy,
         // and the full fill looked like the composer's field).
         if Theme.isDesktop {
+            #if targetEnvironment(macCatalyst)
+            sheenLayer?.isHidden = true
+            #endif
             let mine = fill == ChatPalette.meBubble
             let boxedReply = isReply && !mine && !HQShape.plainReplies
             let plainReply = fill == ChatPalette.botBubble && !boxedReply
@@ -579,14 +602,39 @@ final class BubbleShapeView: UIView {
             return
         }
         #if targetEnvironment(macCatalyst)
-        // [mac-inside-glass] On the Mac's half-clear card a reply is a frosted card with a lit edge.
-        if fill == ChatPalette.botBubble, traitCollection[MacGlassCanvasTrait.self], MacGlassShell.clearCanvas(traitCollection) {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let isBot = fill == ChatPalette.botBubble
+        let isUser = fill == ChatPalette.meBubble
+        // [mac-inside-glass] On the Mac's canvas, replies take Sand's neutral fill + 0.5pt hairline + top-down specular sheen.
+        if isBot, traitCollection[MacGlassCanvasTrait.self], MacGlassShell.clearCanvas(traitCollection) {
             shapeLayer.fillColor = MacGlassShell.replyFrostColor.resolvedColor(with: traitCollection).cgColor
-            shapeLayer.lineWidth = HQShape.hairline
+            shapeLayer.lineWidth = HQShape.pixel(traitCollection.displayScale)
             shapeLayer.strokeColor = MacGlassShell.replyFrostEdge.resolvedColor(with: traitCollection).cgColor
+            updateSpecularSheen(show: true, topAlpha: dark ? 0.035 : 0.30)
             return
         }
-        #endif
+        shapeLayer.fillColor = fill.resolvedColor(with: traitCollection).cgColor
+        if traitCollection.accessibilityContrast == .high || HQAccessibility.overrides.contrast {
+            shapeLayer.lineWidth = HQShape.hairline
+            shapeLayer.strokeColor = (isUser
+                ? UIColor(white: 0, alpha: 0.3) : ChatPalette.label3).resolvedColor(with: traitCollection).cgColor
+            updateSpecularSheen(show: false, topAlpha: 0)
+        } else if let line = replyLine {
+            shapeLayer.lineWidth = replyLineWidth
+            shapeLayer.strokeColor = line.cgColor
+            updateSpecularSheen(show: isBot, topAlpha: dark ? 0.035 : 0.25)
+        } else if isUser || isBot {
+            shapeLayer.lineWidth = HQShape.pixel(traitCollection.displayScale)
+            shapeLayer.strokeColor = (isUser
+                ? UIColor(white: 1, alpha: dark ? 0.10 : 0.14)
+                : MacGlassShell.replyFrostEdge.resolvedColor(with: traitCollection)).cgColor
+            updateSpecularSheen(show: true, topAlpha: isUser ? (dark ? 0.08 : 0.10) : (dark ? 0.035 : 0.28))
+        } else {
+            shapeLayer.lineWidth = 0
+            shapeLayer.strokeColor = nil
+            updateSpecularSheen(show: false, topAlpha: 0)
+        }
+        #else
         shapeLayer.fillColor = fill.resolvedColor(with: traitCollection).cgColor
         if traitCollection.accessibilityContrast == .high || HQAccessibility.overrides.contrast {
             // Increase Contrast: bubbles gain an edge (spec 06 §1.2).
@@ -600,7 +648,37 @@ final class BubbleShapeView: UIView {
             shapeLayer.lineWidth = 0
             shapeLayer.strokeColor = nil
         }
+        #endif
     }
+
+    #if targetEnvironment(macCatalyst)
+    private func updateSpecularSheen(show: Bool, topAlpha: CGFloat) {
+        guard show, topAlpha > 0 else {
+            sheenLayer?.isHidden = true
+            return
+        }
+        let grad = sheenLayer ?? {
+            let made = CAGradientLayer()
+            made.startPoint = CGPoint(x: 0.5, y: 0)
+            made.endPoint = CGPoint(x: 0.5, y: 1)
+            let mask = CAShapeLayer()
+            mask.fillColor = UIColor.white.cgColor
+            made.mask = mask
+            layer.insertSublayer(made, at: 0)
+            sheenLayer = made
+            sheenMask = mask
+            return made
+        }()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        grad.isHidden = false
+        grad.frame = bounds
+        sheenMask?.frame = bounds
+        sheenMask?.path = shapeLayer.path
+        grad.colors = [UIColor(white: 1, alpha: topAlpha).cgColor, UIColor(white: 1, alpha: 0).cgColor]
+        CATransaction.commit()
+    }
+    #endif
 }
 
 final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {

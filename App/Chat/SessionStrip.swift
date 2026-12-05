@@ -109,15 +109,15 @@ nonisolated enum SessionStripChipLook {
     static let liveFill = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
-        let alpha: CGFloat = high ? (dark ? 0.15 : 0.11) : (dark ? 0.065 : 0.048)
+        let alpha: CGFloat = high ? (dark ? 0.14 : 0.10) : (dark ? 0.05 : 0.04)
         return ChatPalette.label.resolvedColor(with: traits).withAlphaComponent(alpha)
     }
 
     static let activeFill = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
-        let alpha: CGFloat = high ? (dark ? 0.26 : 0.20) : (dark ? 0.16 : 0.12)
-        return ChatPalette.tint.resolvedColor(with: traits).withAlphaComponent(alpha)
+        let alpha: CGFloat = high ? (dark ? 0.22 : 0.18) : (dark ? 0.085 : 0.08)
+        return ChatPalette.label.resolvedColor(with: traits).withAlphaComponent(alpha)
     }
 
     static let quietStroke = UIColor { @Sendable traits in
@@ -1415,15 +1415,15 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         let live = entry.working || entry.unread
         let chrome = max(MacIdiom.design, ChatTitleView.macChrome)
         let insetV = SessionStripChipLook.verticalInset
-        let chipRadius = HQShape.radius(dp(6), .control)
+        let chipRadius = HQShape.radius(MacIdiom.on ? 8 : dp(6), .control)
         var config = UIButton.Configuration.plain()
         config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(10), bottom: 0, trailing: dp(10))
         config.imagePadding = dp(6)
         config.titleLineBreakMode = .byTruncatingTail
-        let weight: UIFont.Weight = entry.current ? .semibold : (live ? .medium : .regular)
+        let weight: UIFont.Weight = (entry.current || live) ? .medium : .regular
         let face = macFont(weight: weight)
         config.attributedTitle = AttributedString(entry.title, attributes: AttributeContainer([.font: face]))
-        let iconInk: UIColor = entry.current ? ChatPalette.tintText : ChatPalette.label2
+        let iconInk: UIColor = entry.current ? ChatPalette.label : ChatPalette.label2
         let slotSide = (12 * chrome).rounded()
         config.image = SessionStrip.chipMark(for: entry, slotSide: slotSide, iconInk: iconInk, traits: traitCollection)
         config.imageColorTransformer = UIConfigurationColorTransformer { _ in iconInk }

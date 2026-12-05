@@ -53,14 +53,14 @@ import UIKit
 /// [mac] #53: one page inset. Sides and the gap under the bar, for More pages, sheets, search fields over cards and the
 /// chat's column; and how far above the middle an empty state sits.
 nonisolated enum MacInset {
-    static let side: CGFloat = MacIdiom.pt(20)
-    static let top: CGFloat = MacIdiom.pt(16)
+    static let side: CGFloat = MacIdiom.on ? 16 : 20
+    static let top: CGFloat = MacIdiom.on ? 12 : 16
     /// The gap under the bar on the Mac; `otherwise` (the page's own) elsewhere.
     static func top(otherwise: CGFloat) -> CGFloat { DeviceWord.isMac ? top : otherwise }
     /// Room above a section header in the iOS look, so the footer before it doesn't run into it (#52).
-    static let headerGap: CGFloat = MacIdiom.pt(10)
+    static let headerGap: CGFloat = MacIdiom.on ? 8 : 10
     /// Empty and error states are centred this far above the middle of the space they have (#9).
-    static let emptyLift: CGFloat = MacIdiom.pt(40)
+    static let emptyLift: CGFloat = MacIdiom.on ? 32 : 40
     /// [mac-ten] The widest an empty state's words run before they wrap (about 430 pt on the screen at 100 %): a long
     /// line under the title is two centred lines, not one line across a wide window.
     @MainActor static var emptyMeasure: CGFloat { HQFont.scaled(480) }
@@ -84,46 +84,45 @@ nonisolated enum MacInset {
 /// pill, so rows, titles and the chat's column all start 24 in (about 18.5 pt on the screen).
 nonisolated enum MacCanvas {
     /// Unified leading edge for list-pane titles and row content (`Bots`, `Sessions`, `Jobs`, `Tasks`).
-    static let leading: CGFloat = MacIdiom.pt(24)
+    static let leading: CGFloat = MacIdiom.on ? 20 : 24
     /// Selection pill inset inside list panes (`leading / 2`).
-    static let selectionInset: CGFloat = MacIdiom.pt(12)
+    static let selectionInset: CGFloat = MacIdiom.on ? 10 : 12
     /// Whole-page tools leading edge (`Kanban` board, `Usage`, `Status`, `More`).
     static let pageLeading: CGFloat = MacInset.side
-    /// Reading panes leading edge (`Chat`, `Files`, the terminal), the same 24 as the lists'.
-    static let readingLeading: CGFloat = MacIdiom.pt(24)
-    /// Top safe-area inset inside `macCanvas` so navigation bars clear the 15 pt top corner arc.
-    static let topInset: CGFloat = MacIdiom.pt(18)
-    /// Continuous corner radius of `macCanvas`.
-    static let cornerRadius: CGFloat = MacIdiom.pt(15)
-    /// Standard chrome/toolbar button target size on Mac (36 app pt ≈ 27.7 screen pt).
-    static let chromeButtonSize: CGFloat = MacIdiom.pt(36)
-    /// Standard in-row / tab close / accessory hit area on Mac (32 app pt ≈ 24.6 screen pt).
-    static let accessoryTargetSize: CGFloat = MacIdiom.pt(32)
-    /// Standard sidebar row height on Mac (37 app pt ≈ 28.5 screen pt).
-    static let sidebarRowHeight: CGFloat = MacIdiom.pt(37)
+    /// Reading panes leading edge (`Chat`, `Files`, the terminal), the same 20 pt rail as lists.
+    static let readingLeading: CGFloat = MacIdiom.on ? 20 : 24
+    /// Top safe-area inset inside `macCanvas` so navigation bars clear the 14 pt top corner arc.
+    static let topInset: CGFloat = MacIdiom.on ? 14 : 18
+    /// Continuous corner radius of `macCanvas` (concentric with macOS window chrome).
+    static let cornerRadius: CGFloat = MacIdiom.on ? 14 : 15
+    /// Standard chrome/toolbar button target size on Mac (28 screen pt).
+    static let chromeButtonSize: CGFloat = MacIdiom.on ? 28 : 36
+    /// Standard in-row / tab close / accessory hit area on Mac (24 screen pt).
+    static let accessoryTargetSize: CGFloat = MacIdiom.on ? 24 : 32
+    /// Standard sidebar row height on Mac (32 screen pt, matching Sand menu/row rhythm).
+    static let sidebarRowHeight: CGFloat = MacIdiom.on ? 32 : 37
 }
 
-/// Unified Mac spacing scale. Every token in this file is given in design points (tuned on the iPad idiom's 77 %) and
-/// lands on the same size on the screen under the Mac idiom (`MacIdiom.pt`).
+/// Unified Mac spacing scale snapped to a native 2pt/4pt grid under the Mac idiom (zero 0.77× rounding drift).
 nonisolated enum MacSpacing {
-    static let xs2: CGFloat = MacIdiom.half(2)
-    static let xs: CGFloat = MacIdiom.pt(4)
-    static let sm: CGFloat = MacIdiom.pt(6)
-    static let md: CGFloat = MacIdiom.pt(8)
-    static let lg: CGFloat = MacIdiom.pt(12)
-    static let xl: CGFloat = MacIdiom.pt(16)
-    static let xl2: CGFloat = MacIdiom.pt(20)
-    static let xl3: CGFloat = MacIdiom.pt(24)
-    static let xl4: CGFloat = MacIdiom.pt(32)
+    static let xs2: CGFloat = 2
+    static let xs: CGFloat = 4
+    static let sm: CGFloat = 6
+    static let md: CGFloat = 8
+    static let lg: CGFloat = MacIdiom.on ? 10 : 12
+    static let xl: CGFloat = MacIdiom.on ? 12 : 16
+    static let xl2: CGFloat = MacIdiom.on ? 16 : 20
+    static let xl3: CGFloat = MacIdiom.on ? 20 : 24
+    static let xl4: CGFloat = MacIdiom.on ? 24 : 32
 }
 
-/// Unified Mac corner-radius scale (app pts).
+/// Unified concentric Mac corner-radius scale snapped to Sand's native radius ladder (`6 / 8 / 12 / 14 / 18`).
 nonisolated enum MacRadius {
-    static let chip: CGFloat = MacIdiom.pt(6)
-    static let control: CGFloat = MacIdiom.pt(8)
-    static let card: CGFloat = MacIdiom.pt(12)
-    static let canvas: CGFloat = MacIdiom.pt(15)
-    static let composer: CGFloat = MacIdiom.pt(20)
+    static let chip: CGFloat = 6
+    static let control: CGFloat = 8
+    static let card: CGFloat = 12
+    static let canvas: CGFloat = MacIdiom.on ? 14 : 15
+    static let composer: CGFloat = MacIdiom.on ? 18 : 20
 }
 
 /// Unified Mac SF Symbol sizing in design points (`MacIdiom.design`) that follows UI Scale.
@@ -457,22 +456,23 @@ private struct MacListedEmptyHeight: ViewModifier {
 /// done right"; see `ComposerView.macPlainBox`). The page one step lighter (darker in light), opaque, so the chat
 /// under it never shows through; one line all round, in the label at a tenth; no shadow, no glass.
 nonisolated enum MacMessageBox {
-    static let radius: CGFloat = MacIdiom.pt(20)
+    static let radius: CGFloat = MacIdiom.on ? 18 : 20
     /// How far the words drop so their capitals stand on the middle line of the ☰, +, model name and mic.
-    static let textDrop: CGFloat = MacIdiom.half(3)
+    static let textDrop: CGFloat = MacIdiom.on ? 2 : 3
     static let fill = UIColor { @Sendable traits in
-        mix(ChatPalette.page.resolvedColor(with: traits), ChatPalette.label.resolvedColor(with: traits),
-            traits.userInterfaceStyle == .dark ? 0.07 : 0.04)
+        traits.userInterfaceStyle == .dark
+            ? ChatPalette.elevated.resolvedColor(with: traits)
+            : HQPalette.lifted.resolvedColor(with: traits)
     }
     static let line = UIColor { @Sendable traits in
         ChatPalette.label.resolvedColor(with: traits).withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.10 : 0.12)
     }
     /// [Mac AAA 2026-11-16] Under the pointer: half a step up from the resting line, short of typing's.
     static let lineHover = UIColor { @Sendable traits in
-        ChatPalette.label.resolvedColor(with: traits).withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.15 : 0.17)
+        ChatPalette.label.resolvedColor(with: traits).withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.16 : 0.18)
     }
     static let lineTyping = UIColor { @Sendable traits in
-        ChatPalette.label.resolvedColor(with: traits).withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.20 : 0.24)
+        ChatPalette.label.resolvedColor(with: traits).withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.22 : 0.24)
     }
 
     /// The box's filled circle (Talk, Send, Stop): the iPhone's 36 pt circle in its 44 pt bar, here in a 54 pt row.

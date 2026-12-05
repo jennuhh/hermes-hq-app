@@ -24,8 +24,8 @@ enum MacBotsRail {
     static var tileSide: CGFloat { face + 8 }
     /// [rail-tile] Neutral, a step lighter than the glass in dark and darker in light (Slack's), whatever the accent: the
     /// head's own colours stay the loudest thing in it. The folded rail's places wear it too (`MacSidebar`'s rows).
-    nonisolated static let tileFill = UIColor { @Sendable traits in traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.09) }
-    static let tileRadius: CGFloat = MacIdiom.pt(10)
+    nonisolated static let tileFill = UIColor { @Sendable traits in traits.userInterfaceStyle == .dark ? UIColor(white: 245 / 255, alpha: 0.085) : UIColor(white: 28 / 255, alpha: 0.08) }
+    static let tileRadius: CGFloat = MacIdiom.on ? 10 : MacIdiom.pt(10)
     /// [mac-layout] The open sidebar's bot row (owner 2026-11-03 "I like the bots in the sidebar"): a face and its name
     /// on one line, Slack's channel rows, at the places' own row height.
     /// [density] Theme › Density › Compact (the iOS look) makes them smaller, as it does the iPhone's Bots rows.
@@ -483,7 +483,7 @@ final class MacRailHead: UIControl {
             backgroundColor = MacSelection.fill(selected: isMarked, pressed: isHighlighted, in: .sidebar) ?? (hovered ? MacSidebar.rowHover : .clear)
             layer.cornerRadius = MacSelection.radius
             MacSelection.lens(self, on: isMarked)   // [mac-inside-glass]
-            name.font = MacSidebar.font(MacBotsRail.nameSize, weight: unread ? .semibold : isMarked ? MacSidebar.scheme.markedWeight : .regular)
+            name.font = MacSidebar.font(MacBotsRail.nameSize, weight: unread ? .semibold : MacSidebar.scheme.markedWeight)
             status.font = MacSidebar.font(MacSidebar.tidy ? MacSidebar.scheme.status : 13)
             // Mac polish #52: the accent word on the open row's accent mark read at about 3:1; there it takes the label's.
             status.textColor = isMarked ? HQPalette.label : waits ? HQPalette.orange : HQPalette.tint
@@ -491,7 +491,7 @@ final class MacRailHead: UIControl {
         }
         tile.backgroundColor = isMarked ? Self.tileFill : isHighlighted ? MacSelection.grey : hovered ? Self.hoverFill : .clear
         let type = MacSidebar.scheme
-        name.font = MacSidebar.font(type.railHead, weight: isMarked ? type.markedWeight : .regular)
+        name.font = MacSidebar.font(type.railHead, weight: type.markedWeight)
         name.minimumScaleFactor = MacSidebar.shrink(name.font, least: type.railHeadLeast / type.railHead)   // Mac polish #54
     }
 

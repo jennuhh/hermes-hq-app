@@ -1563,24 +1563,24 @@ private final class WorkspaceTabButton: UIControl {
         } else if active {
             bg.backgroundColor = customSkin
                 ? HQPalette.card.withAlphaComponent(dark ? 0.82 : 0.88)
-                : (dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 1, alpha: 0.88))
+                : (dark ? UIColor(white: 245 / 255, alpha: 0.085) : UIColor(white: 1, alpha: 0.94))
             bg.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
             bg.layer.borderColor = (customSkin
                 ? HQPalette.stroke.resolvedColor(with: traitCollection)
-                : (dark ? UIColor(white: 1, alpha: 0.11) : UIColor(white: 0, alpha: 0.07))).cgColor
+                : (dark ? UIColor(white: 245 / 255, alpha: 0.08) : UIColor(white: 28 / 255, alpha: 0.09))).cgColor
             bg.layer.shadowOpacity = 0
             bg.layer.shadowPath = nil
         } else if isHighlighted {
             bg.backgroundColor = customSkin
                 ? HQPalette.label.withAlphaComponent(dark ? 0.11 : 0.07)
-                : (dark ? UIColor(white: 1, alpha: 0.10) : UIColor(white: 0, alpha: 0.07))
+                : (dark ? UIColor(white: 245 / 255, alpha: 0.10) : UIColor(white: 28 / 255, alpha: 0.08))
             bg.layer.borderWidth = 0
             bg.layer.shadowOpacity = 0
             bg.layer.shadowPath = nil
         } else if hovered {
             bg.backgroundColor = customSkin
                 ? HQPalette.label.withAlphaComponent(dark ? 0.07 : 0.045)
-                : (dark ? UIColor(white: 1, alpha: 0.07) : UIColor(white: 0, alpha: 0.045))
+                : (dark ? UIColor(white: 245 / 255, alpha: 0.06) : UIColor(white: 28 / 255, alpha: 0.06))
             bg.layer.borderWidth = 0
             bg.layer.shadowOpacity = 0
             bg.layer.shadowPath = nil

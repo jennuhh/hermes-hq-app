@@ -454,11 +454,11 @@ private final class ButtonPointer: NSObject, UIPointerInteractionDelegate {
 #if targetEnvironment(macCatalyst)
 /// [mac] The hover the Mac doesn't draw: one fill view per list, moved to the row under the pointer.
 @MainActor final class MacHover: NSObject {
-    /// Faint enough that a row's text and the selected row's own colour read through it, light and dark.
-    static let rowFill = tone(0.05)
+    /// Faint enough that a row's text and the selected row's own colour read through it, light and dark (Sand: 6% ink).
+    static let rowFill = tone(0.06)
     static let buttonFill = tone(0.08)
     /// While the mouse button is down: the same fill, deeper (a row's, a card's; a small button's).
-    static let rowPressFill = tone(0.1)
+    static let rowPressFill = tone(0.10)
     static let buttonPressFill = tone(0.14)
 
     /// [Mac AAA 2026-11-16] Under Increase Contrast a 5 % fill is all but invisible: the fills there are twice as deep.

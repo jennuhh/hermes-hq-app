@@ -2946,7 +2946,7 @@ private final class Row: UIControl {
         icon.tintColor = isMarked ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.62 : 0.58)
         label.textColor = isTool && !isMarked && !folded && MacSidebar.tidy ? HQPalette.label.withAlphaComponent(Self.toolInk) : HQPalette.label
         let type = MacSidebar.scheme
-        label.font = MacSidebar.font(named ? type.railPlace : MacSidebar.placeSize, weight: isMarked ? .medium : .regular)
+        label.font = MacSidebar.font(named ? type.railPlace : MacSidebar.placeSize, weight: .medium)
         label.minimumScaleFactor = MacSidebar.shrink(label.font, least: named ? type.railPlaceLeast / type.railPlace : 0.85)
         count.textColor = HQPalette.label.withAlphaComponent(dark ? 0.56 : 0.52)
         dot.backgroundColor = tintColor

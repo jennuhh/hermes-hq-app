@@ -220,7 +220,7 @@ nonisolated enum MessageColour: Sendable, Hashable {
         func seed(dark: Bool) -> RGBA? {
             func pick(_ light: UInt32, _ darkValue: UInt32) -> RGBA { RGBA(hex: dark ? darkValue : light) }
             return switch self {
-            case .blue: pick(0x006EE6, 0x3863BF)      // the app's own blue (`ThemeResolver.base`)
+            case .blue: pick(0x126FD4, 0x116DD2)      // the app's own blue (`ThemeResolver.base`)
             case .indigo: pick(0x5856D6, 0x625BBF)
             case .purple: pick(0x9A45D6, 0x8A49B8)
             case .pink: pick(0xCE3F71, 0xAF3A62)

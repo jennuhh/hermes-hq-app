@@ -216,23 +216,26 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         let set = ThemeResolver.resolve(.default)
         #expect(set.forcedDark == nil)
         let light = set.light, dark = set.dark
-        #expect(light.page == RGBA(hex: 0xFEFEFE) && dark.page == RGBA(hex: 0x0D1015))
-        #expect(light.label == RGBA(hex: 0x1F2328, alpha: 0.94) && dark.label == RGBA(hex: 0xE6EDF3, alpha: 0.94))
-        #expect(light.label2 == RGBA(hex: 0x1F2328, alpha: 0.74) && dark.label2 == RGBA(hex: 0xE6EDF3, alpha: 0.74))
-        #expect(light.label3 == RGBA(hex: 0x1F2328, alpha: 0.36) && dark.label3 == RGBA(hex: 0xE6EDF3, alpha: 0.36))
-        #expect(light.tint == RGBA(hex: 0x007AFF) && dark.tint == RGBA(hex: 0x4A84FE))
-        #expect(light.tintText == RGBA(hex: 0x0066D6) && dark.tintText == RGBA(hex: 0x0A84FF))
+        #expect(light.page == RGBA(hex: 0xFFFFFF) && dark.page == RGBA(hex: 0x161616))
+        #expect(light.label == RGBA(hex: 0x1C1C1C) && dark.label == RGBA(hex: 0xF5F5F5))
+        #expect(light.label2 == RGBA(hex: 0x1C1C1C, alpha: 0.68) && dark.label2 == RGBA(hex: 0xF5F5F5, alpha: 0.66))
+        #expect(light.label3 == RGBA(hex: 0x1C1C1C, alpha: 0.50) && dark.label3 == RGBA(hex: 0xF5F5F5, alpha: 0.48))
+        #expect(light.tint == RGBA(hex: 0x126FD4) && dark.tint == RGBA(hex: 0x4D9BFF))
+        #expect(light.tintText == RGBA(hex: 0x0B6DD3) && dark.tintText == RGBA(hex: 0x4D9BFF))
         #expect(light.onTint == .white && dark.onTint == .white)
-        #expect(light.separator == RGBA(60, 60, 67, 0.29) && dark.separator == RGBA(84, 84, 88, 0.6))
-        #expect(light.fill1 == RGBA(120, 120, 128, 0.2) && dark.fill1 == RGBA(120, 120, 128, 0.36))
-        #expect(light.fill2 == RGBA(120, 120, 128, 0.16) && dark.fill2 == RGBA(120, 120, 128, 0.32))
-        #expect(light.fill2OnPage == RGBA(232.6, 232.6, 233.8) && dark.fill2OnPage == RGBA(47.2, 49.3, 55.2))
-        #expect(light.fill3 == RGBA(118, 118, 128, 0.12) && dark.fill3 == RGBA(118, 118, 128, 0.24))
-        #expect(light.fill4 == RGBA(116, 116, 128, 0.08) && dark.fill4 == RGBA(118, 118, 128, 0.18))
-        #expect(light.cellPressed == RGBA(hex: 0xD1D1D6) && dark.cellPressed == RGBA(hex: 0x2C2C2E))
-        #expect(light.groupedCard == RGBA(hex: 0xF2F2F7) && dark.groupedCard == RGBA(hex: 0x1C1C1E))
-        #expect(light.lifted == RGBA(hex: 0xFFFFFF) && dark.lifted == RGBA(hex: 0x1C1C1E))
-        #expect(light.searchFill == RGBA(118, 118, 128, 0.12) && dark.searchFill == RGBA(118, 118, 128, 0.12))
+        #expect(light.separator == RGBA(hex: 0x1C1C1C, alpha: 0.12) && dark.separator == RGBA(hex: 0xF5F5F5, alpha: 0.10))
+        #expect(light.strokePrimary == RGBA(hex: 0x1C1C1C, alpha: 0.24) && dark.strokePrimary == RGBA(hex: 0xF5F5F5, alpha: 0.22))
+        #expect(light.strokeSecondary == RGBA(hex: 0x1C1C1C, alpha: 0.12) && dark.strokeSecondary == RGBA(hex: 0xF5F5F5, alpha: 0.10))
+        #expect(light.strokeTertiary == RGBA(hex: 0x1C1C1C, alpha: 0.08) && dark.strokeTertiary == RGBA(hex: 0xF5F5F5, alpha: 0.06))
+        #expect(light.fill1 == RGBA(hex: 0x1C1C1C, alpha: 0.14) && dark.fill1 == RGBA(hex: 0xF5F5F5, alpha: 0.16))
+        #expect(light.fill2 == RGBA(hex: 0x1C1C1C, alpha: 0.10) && dark.fill2 == RGBA(hex: 0xF5F5F5, alpha: 0.12))
+        #expect(light.fill2OnPage == light.fill2.over(light.page) && dark.fill2OnPage == dark.fill2.over(dark.page))
+        #expect(light.fill3 == RGBA(hex: 0x1C1C1C, alpha: 0.07) && dark.fill3 == RGBA(hex: 0xF5F5F5, alpha: 0.08))
+        #expect(light.fill4 == RGBA(hex: 0x1C1C1C, alpha: 0.04) && dark.fill4 == RGBA(hex: 0xF5F5F5, alpha: 0.04))
+        #expect(light.cellPressed == RGBA(hex: 0xE5E5E5) && dark.cellPressed == RGBA(hex: 0x292929))
+        #expect(light.groupedCard == RGBA(hex: 0xF5F5F5) && dark.groupedCard == RGBA(hex: 0x1F1F1F))
+        #expect(light.lifted == RGBA(hex: 0xFFFFFF) && dark.lifted == RGBA(hex: 0x1F1F1F))
+        #expect(light.searchFill == RGBA(hex: 0x1C1C1C, alpha: 0.06) && dark.searchFill == RGBA(hex: 0xF5F5F5, alpha: 0.06))
         for (mode, tokens) in [("light", light), ("dark", dark)] {
             let page = tokens.page.over(.white)
             for ground in [page, tokens.groupedCard.over(page), tokens.botBubble.over(page)] {
@@ -241,17 +244,17 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
                 #expect(tokens.green.over(ground).contrast(with: ground) >= 4.5 - 0.01, "Nous \(mode) green")
             }
         }
-        #expect(light.alertRed == RGBA(hex: 0xFF3B30) && dark.alertRed == RGBA(hex: 0xFF453A))
-        #expect(light.muted == RGBA(hex: 0x8E8E93) && dark.muted == RGBA(hex: 0x8E8E93))
-        #expect(light.botBubble == RGBA(hex: 0xE9E9EB) && dark.botBubble == RGBA(hex: 0x26282C))
-        #expect(light.meBubble == RGBA(hex: 0x006EE6) && dark.meBubble == RGBA(hex: 0x3863BF))
+        #expect(light.alertRed == RGBA(hex: 0xE72E3B) && dark.alertRed == RGBA(hex: 0xFF6463))
+        #expect(light.muted == RGBA(hex: 0x7A7A7A) && dark.muted == RGBA(hex: 0x8C8C8C))
+        #expect(light.botBubble == RGBA(hex: 0xF2F2F2) && dark.botBubble == RGBA(hex: 0x1F1F1F))
+        #expect(light.meBubble == RGBA(hex: 0x126FD4) && dark.meBubble == RGBA(hex: 0x116DD2))
         #expect(light.meText == .white && dark.meText == .white)
         #expect(light.meTime == RGBA.white.alpha(0.85) && dark.meTime == RGBA.white.alpha(0.88))
-        #expect(light.codeFill == RGBA(116, 116, 128, 0.08) && dark.codeFill == RGBA(hex: 0x1F2023))
-        #expect(light.codeFillOnBubble == RGBA(223.6, 223.6, 226.4) && dark.codeFillOnBubble == RGBA(hex: 0x1F2023))
-        #expect(light.codeText == RGBA(hex: 0x1F2328) && dark.codeText == RGBA(hex: 0xA1ABB5))
-        #expect(light.grouped == RGBA(hex: 0xF6F8FA) && dark.grouped == RGBA(hex: 0x010409))
-        #expect(light.statusWorking == RGBA(hex: 0x0066D6) && dark.statusWorking == RGBA(hex: 0xE6EDF3, alpha: 0.94))
+        #expect(light.codeFill == RGBA(hex: 0x1C1C1C, alpha: 0.04) && dark.codeFill == RGBA(hex: 0x1A1A1A))
+        #expect(light.codeFillOnBubble == light.codeFill.over(light.botBubble) && dark.codeFillOnBubble == RGBA(hex: 0x1A1A1A))
+        #expect(light.codeText == RGBA(hex: 0x1C1C1C) && dark.codeText == RGBA(hex: 0xC8C8C8))
+        #expect(light.grouped == RGBA(hex: 0xF5F5F5) && dark.grouped == RGBA(hex: 0x0E0E0E))
+        #expect(light.statusWorking == RGBA(hex: 0x0B6DD3) && dark.statusWorking == RGBA(hex: 0xF5F5F5))
     }
 
     /// A stored High Contrast does nothing while the look is off (C4). [density] UI Scale applies in both looks.
@@ -277,10 +280,10 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
             colour.resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a)
             return String(format: "%02X%02X%02X/%.2f", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()), a)
         }
-        #expect(hex(HQPalette.page, light) == "FEFEFE/1.00" && hex(HQPalette.page, dark) == "0D1015/1.00")
-        #expect(hex(HQPalette.tint, light) == "007AFF/1.00" && hex(ChatPalette.tint, dark) == "4A84FE/1.00")
-        #expect(hex(ChatPalette.meBubble, dark) == "3863BF/1.00" && hex(ChatPalette.botBubble, light) == "E9E9EB/1.00")
-        #expect(hex(HQPalette.label2, light) == "1F2328/0.74")
+        #expect(hex(HQPalette.page, light) == "FFFFFF/1.00" && hex(HQPalette.page, dark) == "161616/1.00")
+        #expect(hex(HQPalette.tint, light) == "126FD4/1.00" && hex(ChatPalette.tint, dark) == "4D9BFF/1.00")
+        #expect(hex(ChatPalette.meBubble, dark) == "116DD2/1.00" && hex(ChatPalette.botBubble, light) == "F2F2F2/1.00")
+        #expect(hex(HQPalette.label2, light) == "1C1C1C/0.68")
     }
 
     @MainActor @Test func fontsAndShapesAreTheSystemsWithTheLookOff() {
@@ -1916,7 +1919,7 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         }
         var blue = ThemeState.default
         blue.messageColour = .preset(.blue)
-        #expect(ThemeResolver.resolve(blue).light.meBubble == RGBA(hex: 0x006EE6), "the app's blue (4.64:1) is untouched")
+        #expect(ThemeResolver.resolve(blue).light.meBubble == RGBA(hex: 0x126FD4), "the app's blue (5.0:1) is untouched")
     }
 
     /// [white-text] Owner 2026-11-17, from three ways drawn for him: "White text on every face". Every face, named colour
@@ -2075,7 +2078,7 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         let light = ThemeResolver.resolve(black).light
         #expect(light.meBubble == RGBA(hex: 0x0A0A0A) && light.meText == .white, "a black face's chat is black, with white text")
         let dark = ThemeResolver.resolve(black).dark
-        #expect(dark.meBubble == RGBA(hex: 0x363B44) && dark.meText == .white, "in dark, a cool slate charcoal with white text")
+        #expect(dark.meBubble == RGBA(hex: 0x3E3E3E) && dark.meText == .white, "in dark, a pure neutral charcoal with white text")
         for skin in SkinCatalog.all {
             var skinBlack = ThemeState(skinID: skin.id)
             skinBlack.messageColour = head.messageColour

@@ -553,6 +553,10 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         backgroundColor = .clear
         desktopBox.isUserInteractionEnabled = false      // [desktoplook2] the one-box composer's box
         #if targetEnvironment(macCatalyst)
+        desktopBoxShadow.isUserInteractionEnabled = false
+        desktopBoxShadow.backgroundColor = .clear
+        desktopBoxShadow.isHidden = true
+        addSubview(desktopBoxShadow)
         desktopBox.clipsToBounds = true
         DesktopLayout.keepOwnLook(desktopBox)
         #endif
@@ -919,6 +923,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     // desktop's.
 
     #if targetEnvironment(macCatalyst)
+    private let desktopBoxShadow = UIView()
     private let desktopBox = UIVisualEffectView()
     #else
     private let desktopBox = UIView()
@@ -981,6 +986,9 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     private func applySurfaces(side: CGFloat, rowTop: CGFloat) {
         let desktop = Self.oneBox
         desktopBox.isHidden = !desktop
+        #if targetEnvironment(macCatalyst)
+        desktopBoxShadow.isHidden = !desktop
+        #endif
         // ☰ and + never draw glass of their own: they sit on the bar or in the box. [desktoplook3] A leading button that
         // holds its glass inside (the + circle) is flattened too.
         let leadingGlass = leadingViews.flatMap { view -> [UIVisualEffectView] in
@@ -1001,7 +1009,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             // Soften scrolling text only inside the rounded input, so it stays distinct from the draft.
             if macFrostBox {
                 if desktopBox.effect == nil { desktopBox.effect = UIBlurEffect(style: .systemThinMaterial) }
-                desktopBox.contentView.backgroundColor = MacGlassShell.replyFrostColor
+                desktopBox.contentView.backgroundColor = MacGlassShell.composerFrostColor
             } else {
                 if desktopBox.effect != nil { desktopBox.effect = nil }
                 desktopBox.contentView.backgroundColor = fill
@@ -1014,7 +1022,16 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             // capsule at one line.
             desktopBox.layer.cornerRadius = Theme.isDesktop ? min(ChatMetrics.bubbleRadius, box.height / 2) : Self.macBoxRadius
             desktopBox.layer.cornerCurve = .continuous
-            desktopBox.layer.borderWidth = HQShape.hairline
+            desktopBox.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
+            #if targetEnvironment(macCatalyst)
+            let dark = traitCollection.userInterfaceStyle == .dark
+            desktopBoxShadow.frame = box
+            desktopBoxShadow.layer.shadowColor = UIColor.black.cgColor
+            desktopBoxShadow.layer.shadowOpacity = dark ? 0.34 : 0.085
+            desktopBoxShadow.layer.shadowRadius = dark ? 10 : 8
+            desktopBoxShadow.layer.shadowOffset = CGSize(width: 0, height: dark ? 3 : 2)
+            desktopBoxShadow.layer.shadowPath = UIBezierPath(roundedRect: desktopBoxShadow.bounds, cornerRadius: desktopBox.layer.cornerRadius).cgPath
+            #endif
             // The desktop's surface keeps its quiet line (styles.css:1997, stroke-secondary); typing steps it up to the
             // bar's own outline, never the accent (a blue ring read as a web form field, owner 2026-10-15).
             // [mac-message-box] The iOS look's box: one even line all round, a step stronger while typing.

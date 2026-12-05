@@ -1275,9 +1275,7 @@ private struct MacSettingsRowMark: ViewModifier {
         let glassNative = MacGlassShell.isTransparencyEnabled && !Theme.isDesktop && isDefaultSkin
         if on, glassNative {
             content
-                .background(dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08), in: shape)
-                .overlay(shape.strokeBorder(dark ? Color.white.opacity(0.13) : Color.clear, lineWidth: HQShape.hairline))
-                .shadow(color: .black.opacity(dark ? 0.16 : 0), radius: dp(3.5), y: dp(1))
+                .background(dark ? Color(white: 245 / 255).opacity(0.085) : Color(white: 28 / 255).opacity(0.08), in: shape)
         } else {
             content.background(on ? fill : Color.clear, in: shape)
         }

@@ -112,27 +112,34 @@ nonisolated enum ChatMetrics {
     /// The transcript's side gutter. [breathing-room] 24 on the Mac (`MacCanvas.readingLeading`): 16 was 12 pt on its
     /// screen, and the messages and the message box sat nearly on the chat's edge.
     static let sideInset: CGFloat = DeviceWord.isMac ? MacCanvas.readingLeading : 16
-    /// 12 pt unless Theme › Bubble Corners says otherwise; joined corners are the same. [desktop-corners] The Desktop
-    /// Look's own Corners there (4 pt, the desktop's, unless another was picked).
-    static var bubbleRadius: CGFloat { dp(CGFloat(ThemeTable.bubbleCorners)) }   // [mac-idiom] design points
-    /// 8 pt padding + the 1 pt (transparent) border, top and bottom. [mac] 11: ~8.5 on the screen at 77 %.
-    static let bubblePadV: CGFloat = DeviceWord.isMac ? MacIdiom.half(11) : 9
-    /// 14 pt padding + 1 pt border at the sides. [mac] 18: ~14 on the screen at 77 %.
-    static let bubblePadH: CGFloat = DeviceWord.isMac ? MacIdiom.pt(18) : 15
-    /// [mac] 728 (560 on the screen, Grok Bot's bubbles) in its 1280 column (`ReadableColumn`).
-    static let userMaxWidth: CGFloat = DeviceWord.isMac ? MacIdiom.pt(728) : 320
-    /// [mac] A reply stops at the old readable column's text width while the column itself is Grok Bot's 960 pt.
-    static let replyMaxWidth: CGFloat = DeviceWord.isMac ? MacIdiom.pt(728) : .greatestFiniteMagnitude
+    /// Sand 18 pt pill bubbles by default on Mac (respecting any explicit Theme › Bubble Corners pick);
+    /// iOS keeps its 12 pt default, and Desktop Look keeps its sharp radius.
+    static var bubbleRadius: CGFloat {
+        let corners = ThemeTable.bubbleCorners
+        #if targetEnvironment(macCatalyst)
+        if !ThemeTable.current.state.desktopLook, corners == ThemeState.defaultBubbleCorners {
+            return MacIdiom.on ? 18 : 23
+        }
+        #endif
+        return dp(CGFloat(corners))
+    }
+    /// Exact Sand prose bubble padding on Mac (7 pt V × 12 pt H around 22 pt line height = 36 pt single-line pill).
+    static let bubblePadV: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 7 : 9) : 9
+    /// Exact Sand horizontal bubble padding on Mac (12 pt).
+    static let bubblePadH: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 12 : 16) : 15
+    /// [mac] 560 pt max bubble width on Mac (exact Sand `min(80%, 560px)`).
+    static let userMaxWidth: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 560 : 728) : 320
+    /// [mac] Replies cap at 560 pt inside the centered 960 pt transcript column.
+    static let replyMaxWidth: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 560 : 728) : .greatestFiniteMagnitude
     static let userMaxFraction: CGFloat = 0.8
     /// Bubbled replies in the iOS look stop at 88% of the column (~60 pt trailing margin / ~81% of screen width on
     /// iPhone), leaving conversational breathing room on the opposite edge while Hermes Look, plain replies, and wide
     /// tables keep the full column.
     static let replyMaxFraction: CGFloat = 0.88
-    static let runGap: CGFloat = DeviceWord.isMac ? MacIdiom.half(5) : 4
-    static let turnGap: CGFloat = MacIdiom.pt(6)
-    /// [calm-chat] Clear breathing room between speakers (including across cards and user replies) so turns separate
-    /// visually beside the 4 pt run gap and 6 pt same-turn gap.
-    static let speakerGap: CGFloat = DeviceWord.isMac ? MacIdiom.pt(18) : 14
+    static let runGap: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 3 : 4) : 4
+    static let turnGap: CGFloat = MacIdiom.on ? 6 : MacIdiom.pt(6)
+    /// [calm-chat] Clear breathing room between speakers (Sand `--cursor-spacing-3`: 12–14 pt).
+    static let speakerGap: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 14 : 18) : 14
     static let runSeconds: TimeInterval = 300
     static let dayGapSeconds: TimeInterval = 1800
     /// Time inside a bubble: 12 pt from the trailing edge, 7 pt from the bottom.
@@ -225,12 +232,12 @@ nonisolated enum ChatMetrics {
     // keyboard's keys, 7 pt in, and keeps 11 pt clear of the keyboard's round top (owner 2026-10-20: the box sat on the
     // curve and its corners clashed with the keyboard's).
     @MainActor static var composerSideUp: CGFloat { Theme.boxComposer ? 11 : 8 }
-    /// [mac] 21: Grok Bot's composer sits 16 pt above the window's foot.
-    static let composerBottomDown: CGFloat = DeviceWord.isMac ? MacIdiom.pt(21) : 29
+    /// [mac] Exact Sand 16 pt margin above the window's foot.
+    static let composerBottomDown: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 16 : 21) : 29
     @MainActor static var composerBottomUp: CGFloat { Theme.boxComposer ? 14 : 8 }
-    static let composerGap: CGFloat = MacIdiom.pt(6)
-    /// [mac] The same near-capsule on the Mac's taller field.
-    static var fieldRadius: CGFloat { HQShape.radius(DeviceWord.isMac ? MacIdiom.pt(25) : 18, .field) }   // [desktoplook]
+    static let composerGap: CGFloat = MacIdiom.on ? 6 : MacIdiom.pt(6)
+    /// [mac] Exact Sand 18 pt composer radius.
+    static var fieldRadius: CGFloat { HQShape.radius(DeviceWord.isMac ? (MacIdiom.on ? 18 : 24) : 18, .field) }   // [desktoplook]
     static let fieldPadH: CGFloat = MacIdiom.pt(14)
     static let fieldMaxLines = 6
     static let glassSpacing: CGFloat = MacIdiom.pt(6)

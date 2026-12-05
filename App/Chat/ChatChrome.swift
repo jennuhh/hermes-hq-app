@@ -500,8 +500,18 @@ final class ChatTitleView: UIView {
             guard let self else { return nil }
             let box = self.bounds
             guard box.width > 0, box.height > 0 else { return nil }
-            return PointerEffects.Outline(rect: box, radius: HQShape.radius(6, .control), strong: false)
+            return PointerEffects.Outline(rect: box, radius: HQShape.radius(MacIdiom.on ? 10 : 6, .control), strong: false)
         }
+        #if targetEnvironment(macCatalyst)
+        islandChevron.image = UIImage(systemName: "chevron.right",
+                                      withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold))
+        islandChevron.tintColor = ChatPalette.label3
+        islandChevron.contentMode = .center
+        islandChevron.alpha = 0
+        islandChevron.isUserInteractionEnabled = false
+        glass.contentView.addSubview(islandChevron)
+        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(handleIslandHover(_:))))
+        #endif
         layer.addSublayer(rule)
         updateFont()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ChatTitleView, _) in
@@ -537,8 +547,35 @@ final class ChatTitleView: UIView {
         1
         #endif
     }
-    private var faceSide: CGFloat { min((34 * Self.macChrome).rounded(), Self.rowHeight - dp(4)) }
+    private var faceSide: CGFloat {
+        #if targetEnvironment(macCatalyst)
+        min((28 * Self.macChrome).rounded(), Self.rowHeight - dp(6))
+        #else
+        min((34 * Self.macChrome).rounded(), Self.rowHeight - dp(4))
+        #endif
+    }
     private var desktopFaceSide: CGFloat { (22 * Self.macChrome).rounded() }
+    #if targetEnvironment(macCatalyst)
+    private let islandChevron = UIImageView()
+    private var islandHovered = false
+    @objc private func handleIslandHover(_ recognizer: UIHoverGestureRecognizer) {
+        let inside = recognizer.state == .began || recognizer.state == .changed
+        guard inside != islandHovered else { return }
+        islandHovered = inside
+        let showChevron = inside && !Theme.isDesktop && menu == nil
+        let targetAlpha: CGFloat = showChevron ? 1 : 0
+        let targetShift: CGAffineTransform = showChevron ? .identity : CGAffineTransform(translationX: -4, y: 0)
+        if HQMotion.reduced {
+            islandChevron.alpha = targetAlpha
+            islandChevron.transform = .identity
+        } else {
+            UIView.animate(withDuration: 0.14, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+                self.islandChevron.alpha = targetAlpha
+                self.islandChevron.transform = targetShift
+            }
+        }
+    }
+    #endif
 
     private func updateFont() {
         // [Mac AAA 2026-11-16] The caps grow with UI Scale on the Mac (22 and 18 at 100 %), or the name stopped at 22.
@@ -585,11 +622,12 @@ final class ChatTitleView: UIView {
             if hasSubtitle { nameW = max(nameW, ceil(subtitleLabel.intrinsicContentSize.width)) }
             return CGSize(width: min(maxWidth, 10 + accessoryW + nameW + 10), height: Self.rowHeight)
         }
-        let accessoryW: CGFloat = showsAccessory ? faceSide + dp(10) : 0
-        let pad: CGFloat = showsAccessory ? 5 : 14
+        let accessoryW: CGFloat = showsAccessory ? faceSide + (MacIdiom.on ? 8 : dp(10)) : 0
+        let pad: CGFloat = showsAccessory ? (MacIdiom.on ? 6 : 5) : 14
+        let trailingPad: CGFloat = MacIdiom.on ? 18 : 14
         var nameW = ceil(nameLabel.intrinsicContentSize.width)
         if hasSubtitle { nameW = max(nameW, ceil(subtitleLabel.intrinsicContentSize.width)) }
-        return CGSize(width: min(maxWidth, pad + accessoryW + nameW + 14), height: Self.rowHeight)
+        return CGSize(width: min(maxWidth, pad + accessoryW + nameW + trailingPad), height: Self.rowHeight)
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize { intrinsicContentSize }
@@ -606,14 +644,15 @@ final class ChatTitleView: UIView {
         nameLabel.textAlignment = alignment
         subtitleLabel.textAlignment = alignment
         if Theme.isDesktop { layoutDesktop(); return }
-        var x: CGFloat = showsAccessory ? 5 : 14
+        var x: CGFloat = showsAccessory ? (MacIdiom.on ? 6 : 5) : 14
         accessory?.isHidden = !showsAccessory
         if let accessory, showsAccessory {
             let side = faceSide
             accessory.frame = CGRect(x: x, y: (bounds.height - side) / 2, width: side, height: side)
-            x += side + dp(10)
+            x += side + (MacIdiom.on ? 8 : dp(10))
         }
-        let width = max(0, bounds.width - x - 14)
+        let trailingPad: CGFloat = MacIdiom.on ? 18 : 14
+        let width = max(0, bounds.width - x - trailingPad)
         if hasSubtitle, let nameFont = nameLabel.font, let subFont = subtitleLabel.font {
             // Name over the bot's name, centred as a pair in the 44 pt glass.
             let nameH = ceil(nameFont.lineHeight), subH = ceil(subFont.lineHeight)
@@ -623,6 +662,11 @@ final class ChatTitleView: UIView {
         } else {
             nameLabel.frame = CGRect(x: x, y: 0, width: width, height: bounds.height)
         }
+        #if targetEnvironment(macCatalyst)
+        let chevSize: CGFloat = 12
+        islandChevron.frame = CGRect(x: bounds.width - chevSize - 4, y: (bounds.height - chevSize) / 2, width: chevSize, height: chevSize)
+        islandChevron.isHidden = Theme.isDesktop || menu != nil
+        #endif
     }
 
     // MARK: [desktoplook2] The desktop's open tab (phone-ui-desktop.css:230-236): no box, the name in tracked
