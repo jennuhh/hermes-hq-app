@@ -96,45 +96,47 @@ nonisolated enum SessionStripChipLook {
     static let macNarrowestTab: CGFloat = 116
     static let macWidestTab: CGFloat = 200
 
+    /// Quiet flat sub-bar palette: inactive items sit borderless on the bar (lighting on pointer hover), live items get
+    /// a subtle neutral tint, and the current chat wears a single soft accent wash so the strip stays visually secondary
+    /// to the window Workspace Tab Bar above it. High Contrast restores explicit hairlines.
     static let quietFill = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
-        let alpha: CGFloat = high ? (dark ? 0.12 : 0.085) : (dark ? 0.07 : 0.055)
+        let alpha: CGFloat = high ? (dark ? 0.10 : 0.075) : 0
         return ChatPalette.label.resolvedColor(with: traits).withAlphaComponent(alpha)
     }
 
     static let liveFill = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
-        let alpha: CGFloat = high ? (dark ? 0.16 : 0.12) : (dark ? 0.105 : 0.08)
+        let alpha: CGFloat = high ? (dark ? 0.15 : 0.11) : (dark ? 0.065 : 0.048)
         return ChatPalette.label.resolvedColor(with: traits).withAlphaComponent(alpha)
     }
 
     static let activeFill = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
-        let alpha: CGFloat = high ? (dark ? 0.26 : 0.20) : (dark ? 0.17 : 0.13)
+        let alpha: CGFloat = high ? (dark ? 0.26 : 0.20) : (dark ? 0.16 : 0.12)
         return ChatPalette.tint.resolvedColor(with: traits).withAlphaComponent(alpha)
     }
 
     static let quietStroke = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
-        let alpha: CGFloat = high ? (dark ? 0.28 : 0.24) : (dark ? 0.11 : 0.09)
+        let alpha: CGFloat = high ? (dark ? 0.24 : 0.20) : 0
         return ChatPalette.label.resolvedColor(with: traits).withAlphaComponent(alpha)
     }
 
     static let liveStroke = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
-        let alpha: CGFloat = high ? (dark ? 0.34 : 0.30) : (dark ? 0.15 : 0.12)
+        let alpha: CGFloat = high ? (dark ? 0.30 : 0.26) : 0
         return ChatPalette.label.resolvedColor(with: traits).withAlphaComponent(alpha)
     }
 
     static let activeStroke = UIColor { @Sendable traits in
-        let dark = traits.userInterfaceStyle == .dark
         let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
-        let alpha: CGFloat = high ? 0.65 : (dark ? 0.44 : 0.38)
+        let alpha: CGFloat = high ? 0.58 : 0
         return ChatPalette.tint.resolvedColor(with: traits).withAlphaComponent(alpha)
     }
 

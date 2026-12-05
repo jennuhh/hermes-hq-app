@@ -71,8 +71,9 @@ import UIKit
     /// Calm translucent neutral pill selection for rows sitting on the frosted glass sidebar shell.
     nonisolated static let sidebarSelected = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
-        // [mac-inside-glass] A lit lens on the glass frame, the open tab's twin (`lens`).
-        if lensApplies(traits) { return dark ? UIColor(white: 1, alpha: 0.17) : UIColor(white: 1, alpha: 0.62) }
+        // [mac-inside-glass] Dark keeps a subtle lit glass pill; Light uses a soft native translucent tint
+        // instead of a heavy opaque white slab over light glass.
+        if lensApplies(traits) { return dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.08) }
         return dark ? UIColor(white: 1, alpha: 0.13) : UIColor(white: 0, alpha: 0.075)
     }
     /// [mac-inside-glass] The sidebar's open row is a lens (lit fill, hairline, soft shadow) while the frame is glass
@@ -90,12 +91,12 @@ import UIKit
         let traits = view.traitCollection
         let show = on && emphasized(.sidebar) && lensApplies(traits)
         let dark = traits.userInterfaceStyle == .dark
-        view.layer.borderWidth = show ? HQShape.pixel(traits.displayScale) : 0
-        view.layer.borderColor = show ? (dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 1, alpha: 0.9)).cgColor : nil
+        view.layer.borderWidth = show && dark ? HQShape.pixel(traits.displayScale) : 0
+        view.layer.borderColor = show && dark ? UIColor(white: 1, alpha: 0.13).cgColor : nil
         view.layer.shadowColor = UIColor.black.cgColor
-        view.layer.shadowOpacity = show ? (dark ? 0.28 : 0.10) : 0
-        view.layer.shadowRadius = dp(5)
-        view.layer.shadowOffset = CGSize(width: 0, height: dp(1.5))
+        view.layer.shadowOpacity = show ? (dark ? 0.18 : 0.0) : 0
+        view.layer.shadowRadius = dp(4)
+        view.layer.shadowOffset = CGSize(width: 0, height: dp(1))
         updateLensShadowPath(view)
     }
     /// Keeps a lens view's `shadowPath` matched to its live bounds (called from `layoutSubviews`, since `recolor()` can

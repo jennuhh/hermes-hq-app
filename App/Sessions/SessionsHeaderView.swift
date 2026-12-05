@@ -78,9 +78,11 @@ final class SessionsHeaderModel {
     }
 
     var isEmpty: Bool { !hasRail && strip == nil }
-    /// The rail shows with a second bot, a status chip, or the Bots | Projects switch. [mac-switch] Owner 2026-11-17
-    /// (picked "B" of three drawings): on the Mac too, the iPhone's own row under the bar (it had an "All Bots ⌄" pop-up).
-    var hasRail: Bool { hasPills || !shownStatus.isEmpty || showsSwitch }
+    /// When true on Mac (no Projects switch shown), the scope picker lives inline in the navigation bar beside Filter
+    /// and Search instead of occupying a mostly-empty sub-row beneath the bar.
+    var macBarHoldsScope = false
+    /// The rail shows with a second bot, a status chip, or the Bots | Projects switch (unless hosted inline in the Mac bar).
+    var hasRail: Bool { !macBarHoldsScope && (hasPills || !shownStatus.isEmpty || showsSwitch) }
     /// [projects-switch] Owner 2026-11-15: the project view was three taps into Filter. With projects to show, the rail
     /// starts with a Bots | Projects switch (one tap; Group By follows it).
     var showsSwitch = false

@@ -164,6 +164,9 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         return drop
     }()
     private var barCapsule: PageBarCapsule?
+    /// Compact `All Bots ⌄` scope picker folded into the Mac navigation bar when no Projects switch is shown.
+    private var macScopeItem: UIBarButtonItem?
+    private var macScopeButton: UIButton?
     /// [Mac full pass 2026-11-14] The Mac's "All Bots ⌄", in the bar where Jobs, Artifacts and Tasks have theirs (it
     /// stood in a row of its own under the bar, the one list that put it there).
     /// [ipad-polish] The bar's compose button while this list is the page on show: New Chat hangs off it in two panes.
@@ -468,6 +471,21 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             list.contentInsets.trailing += lane
             // A header (its Edit, See All; an open card's top) lays itself out across the list: it narrows with its rows.
             list.boundarySupplementaryItems.forEach { $0.contentInsets.trailing += lane }
+            // On wide Mac windows, constrain the list to a comfortable centered reading column so session titles and
+            // right-aligned timestamps don't float ~1000 px apart across blank space.
+            if DeviceWord.isMac, !BackdropCards.on(self) {
+                let width = environment.container.effectiveContentSize.width
+                let maxReading: CGFloat = dp(860)
+                if width > maxReading + dp(60) {
+                    let sidePad = min(dp(140), ((width - maxReading) / 2).rounded(.down))
+                    list.contentInsets.leading += sidePad
+                    list.contentInsets.trailing += sidePad
+                    list.boundarySupplementaryItems.forEach {
+                        $0.contentInsets.leading += sidePad
+                        $0.contentInsets.trailing += sidePad
+                    }
+                }
+            }
             if let self {
                 // [backdrop-cards] On Soft Cards a section is a soft card. The projects, which stand one under the other
                 // with "Projects" over the first, share one card, open or closed (an open one draws no card of its own
@@ -2825,8 +2843,82 @@ extension SessionsViewController {
         // project's New Chat, which the sidebar's is not.
         if DeviceWord.isMac { barCapsule?.composeItem?.isHidden = !isProjectPage }
         if DeviceWord.isMac, headerModel.onPage != isProjectPage { headerModel.onPage = isProjectPage; headerChanged = true }   // [mac-top]
+        if DeviceWord.isMac {
+            let inlineScope = !showsSwitch && headerModel.hasPills && !isProjectPage
+            if headerModel.macBarHoldsScope != inlineScope {
+                headerModel.macBarHoldsScope = inlineScope
+                headerChanged = true
+            }
+            updateMacBarScope(shown: inlineScope)
+        }
         barCapsule?.composeItem?.accessibilityLabel = composeIn.map { "New Chat in \($0)" + (composeBot.map { " with \($0)" } ?? "") } ?? "New Chat"
         if headerChanged { view.setNeedsLayout() }
+    }
+
+    /// Mounts or updates the inline Mac `All Bots ⌄` scope button in the navigation bar beside Filter and Search
+    /// so Sessions doesn't waste an entire mostly-empty sub-row when there is no Bots/Projects switch.
+    private func updateMacBarScope(shown: Bool) {
+        guard DeviceWord.isMac else { return }
+        if !shown {
+            if let item = macScopeItem, var items = navigationItem.rightBarButtonItems,
+               let idx = items.firstIndex(where: { $0 === item }) {
+                items.remove(at: idx)
+                navigationItem.rightBarButtonItems = items
+            }
+            return
+        }
+        let button: UIButton
+        if let existing = macScopeButton {
+            button = existing
+        } else {
+            let made = UIButton(type: .system).hqPad()
+            made.showsMenuAsPrimaryAction = true
+            made.isPointerInteractionEnabled = true
+            made.accessibilityIdentifier = "sessions.mac.scope"
+            made.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+                guard let self else { done([]); return }
+                let dark = self.traitCollection.userInterfaceStyle == .dark
+                let scale = max(self.traitCollection.displayScale, 2)
+                done(self.headerModel.scopeMenuElements(dark: dark, scale: scale))
+            }])
+            PointerEffects.outline(made) { [weak made] in
+                guard let made, made.bounds.width > 0, made.bounds.height > 0 else { return nil }
+                return PointerEffects.Outline(rect: made.bounds, radius: SessionsMacControl.radius, strong: false)
+            }
+            macScopeButton = made
+            let item = UIBarButtonItem(customView: made)
+            macScopeItem = item
+            button = made
+        }
+        let title = SessionsHeaderModel.scopeTitle(
+            projects: headerModel.pills == .projects,
+            pickedProjects: headerModel.pickedProjects,
+            labels: headerModel.projects.map { ($0.key, $0.label) },
+            bot: headerModel.picked.flatMap { id in headerModel.bots.first { $0.id == id }?.name }
+        )
+        var config = UIButton.Configuration.plain()
+        config.attributedTitle = AttributedString(title, attributes: AttributeContainer([
+            .font: HQFont.face(ofSize: HQFont.preferred(.footnote).pointSize, weight: .medium),
+        ]))
+        config.image = UIImage(systemName: "chevron.down",
+                               withConfiguration: UIImage.SymbolConfiguration(pointSize: dp(9.5), weight: .semibold))
+        config.imagePlacement = .trailing
+        config.imagePadding = dp(5)
+        config.baseForegroundColor = HQPalette.label
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(9), bottom: dp(4), trailing: dp(8))
+        config.background.backgroundColor = HQPalette.fill3
+        config.background.cornerRadius = SessionsMacControl.radius
+        config.background.strokeColor = HQPalette.stroke
+        config.background.strokeWidth = HQShape.hairline
+        button.configuration = config
+        button.sizeToFit()
+        if let item = macScopeItem {
+            var items = navigationItem.rightBarButtonItems ?? []
+            if !items.contains(where: { $0 === item }) {
+                items.append(item)
+                navigationItem.rightBarButtonItems = items
+            }
+        }
     }
 
     /// Mark All as Read (§5.6): both unread sources of every listed chat, and (as the web does) every bot's own chat.

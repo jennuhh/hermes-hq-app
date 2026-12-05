@@ -303,7 +303,7 @@ final class RootSplitController: UIViewController {
     }
 
     #if targetEnvironment(macCatalyst)
-    private func macShellFrames(_ rect: CGRect) -> (sidebar: CGRect, topBar: CGRect, canvas: CGRect) {
+    private func macShellFrames(_ rect: CGRect, fullWidthCanvas: Bool = false) -> (sidebar: CGRect, topBar: CGRect, canvas: CGRect) {
         let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
         let (strip, rightArea) = rect.divided(atDistance: min(Self.macSidebarWidth, rect.width), from: rightToLeft ? .maxXEdge : .minXEdge)
         let inset = MacGlassShell.canvasInset
@@ -311,7 +311,14 @@ final class RootSplitController: UIViewController {
         let x = rightToLeft ? rightArea.minX + inset : rightArea.minX
         let w = max(0, rightArea.width - inset)
         let topBar = CGRect(x: x, y: rightArea.minY, width: w, height: topH)
-        let canvas = CGRect(x: x, y: rightArea.minY + topH, width: w, height: max(0, rightArea.height - topH - inset))
+        let canvas: CGRect
+        if fullWidthCanvas {
+            // Single-focus Settings layout: hide the outer app sidebar so Settings' own sidebar is the only sidebar
+            // in the window, expanding the Settings canvas cleanly across the full width under the top bar.
+            canvas = CGRect(x: rect.minX + inset, y: rect.minY + topH, width: max(0, rect.width - inset * 2), height: max(0, rect.height - topH - inset))
+        } else {
+            canvas = CGRect(x: x, y: rightArea.minY + topH, width: w, height: max(0, rightArea.height - topH - inset))
+        }
         return (strip, topBar, canvas)
     }
 
@@ -497,13 +504,13 @@ final class RootSplitController: UIViewController {
         #if targetEnvironment(macCatalyst)
         if settingsTransitioning { return }
         if let macSettings {
-            let shell = macShellFrames(windowRect)
+            let shell = macShellFrames(windowRect, fullWidthCanvas: true)
             let baseTop = view.safeAreaInsets.top - additionalSafeAreaInsets.top
             let wantTop = max(0, shell.canvas.minY + MacGlassShell.canvasTopInset - baseTop)
             if abs(additionalSafeAreaInsets.top - wantTop) > 0.5 { additionalSafeAreaInsets.top = wantTop }
             if macBackdrop.frame != windowRect { macBackdrop.frame = windowRect }
             if macSidebar.frame != shell.sidebar { macSidebar.frame = shell.sidebar }
-            if macSidebar.isHidden { macSidebar.isHidden = false }
+            if !macSidebar.isHidden { macSidebar.isHidden = true }
             if macWorkspaceBar.frame != shell.topBar { macWorkspaceBar.frame = shell.topBar }
             if macCanvasShadow.frame != shell.canvas { macCanvasShadow.frame = shell.canvas }
             let canvasBounds = CGRect(origin: .zero, size: shell.canvas.size)
@@ -1255,8 +1262,15 @@ final class RootSplitController: UIViewController {
         settingsTransitionID += 1
         let transitionID = settingsTransitionID
 
-        let shell = macShellFrames(windowRect)
+        let shell = macShellFrames(windowRect, fullWidthCanvas: true)
         let canvasBounds = CGRect(origin: .zero, size: shell.canvas.size)
+        macSidebar.isHidden = true
+        if macCanvasShadow.frame != shell.canvas { macCanvasShadow.frame = shell.canvas }
+        if macCanvas.frame != canvasBounds { macCanvas.frame = canvasBounds }
+        if lastCanvasShadowBounds != canvasBounds {
+            lastCanvasShadowBounds = canvasBounds
+            macCanvasShadow.layer.shadowPath = UIBezierPath(roundedRect: canvasBounds, cornerRadius: MacGlassShell.canvasCornerRadius).cgPath
+        }
 
         // Ensure canvas top safe-area inset is already settled BEFORE mounting Settings so both columns'
         // UINavigationBars and SwiftUI Lists render at their exact final vertical position on frame 0.
@@ -1336,6 +1350,7 @@ final class RootSplitController: UIViewController {
 
         let canvasPanes: [UIView] = [tabs.view, detail.view, hairline, grip, inspector.view]
         let doAnimate = animated && !HQMotion.reduced && view.window != nil
+        macSidebar.isHidden = false
         if doAnimate {
             settingsTransitioning = false
             UIView.performWithoutAnimation {

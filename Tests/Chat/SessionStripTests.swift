@@ -316,11 +316,11 @@ struct SessionStripTests {
             let qs = alpha(SessionStripChipLook.stroke(current: false, live: false), style: style, contrast: .normal)
             let ls = alpha(SessionStripChipLook.stroke(current: false, live: true), style: style, contrast: .normal)
             let `as` = alpha(SessionStripChipLook.stroke(current: true, live: false), style: style, contrast: .normal)
-            #expect(qf > 0 && qf < lf && lf < af)
-            #expect(qs > 0 && qs < ls && ls < `as`)
+            #expect(qf == 0 && lf > 0 && lf < af)
+            #expect(qs == 0 && ls == 0 && `as` == 0)
             let hcQs = alpha(SessionStripChipLook.stroke(current: false, live: false), style: style, contrast: .high)
             let hcAs = alpha(SessionStripChipLook.stroke(current: true, live: false), style: style, contrast: .high)
-            #expect(hcQs > qs && hcAs > `as`)
+            #expect(hcQs > 0 && hcAs > hcQs)
         }
     }
 }

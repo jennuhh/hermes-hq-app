@@ -250,6 +250,7 @@ final class MacInspector: UIViewController {
             guard isViewLoaded, bandBottom != oldValue else { return }
             bandHeight.constant = bandBottom + (bandBottom > 0 ? stripHeight : 0)
             placeRule()
+            alignTabs()
         }
     }
     /// [Mac AAA 2026-11-16] The rule under the tabs ends the window's top row where the chat's bar does (the bar's
@@ -266,6 +267,7 @@ final class MacInspector: UIViewController {
             guard isViewLoaded, stripHeight != oldValue else { return }
             bandHeight.constant = bandBottom + (bandBottom > 0 ? stripHeight : 0)   // the Desktop Look's band runs on with the strip's frost
             placeRule()
+            alignTabs()
             view.setNeedsLayout()
         }
     }
@@ -282,13 +284,19 @@ final class MacInspector: UIViewController {
     /// panel's own points); with no bar on show they keep the 12 pt.
     var barMiddle: CGFloat = 0 { didSet { if isViewLoaded, barMiddle != oldValue { alignTabs() } } }
     private lazy var tabsOnBar = tabsRow.centerYAnchor.constraint(equalTo: view.topAnchor, constant: 0)
+    private lazy var tabsAboveRule = tabsRow.bottomAnchor.constraint(equalTo: rule.topAnchor, constant: -dp(4))
     private lazy var tabsUnderToolbar = tabsRow.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: dp(12))
     private func alignTabs() {
-        let onBar = barMiddle > 0
+        let showsTabStrip = !Self.taskMode && threadChat == nil && browserView == nil
+        let dockOnRule = showsTabStrip && bandBottom > 0 && stripHeight > 0
+        let onBar = !dockOnRule && barMiddle > 0
+        tabsAboveRule.constant = Theme.isDesktop ? -dp(7) : -dp(3)
         tabsOnBar.constant = barMiddle
+        if !dockOnRule { tabsAboveRule.isActive = false }
         if !onBar { tabsOnBar.isActive = false }
-        tabsUnderToolbar.isActive = !onBar
+        tabsUnderToolbar.isActive = !dockOnRule && !onBar
         tabsOnBar.isActive = onBar
+        tabsAboveRule.isActive = dockOnRule
     }
     private let empty = InspectorEmptyView(symbol: "info.circle", title: "", hint: "")
     private(set) var themeObserver: NSObjectProtocol?
@@ -484,7 +492,7 @@ final class MacInspector: UIViewController {
         tabUnderline.isHidden = tabs.isHidden
         guard !tabs.isHidden, let target = tabs.underlineFrame(in: view) else { return }
         let height: CGFloat = dp(2)
-        let foot = bandBottom > 0 && stripHeight > 0 ? bandBottom : rule.frame.minY
+        let foot = rule.frame.minY
         let frame = CGRect(x: target.minX, y: foot - height, width: target.width, height: height)
         guard frame.width > 0, rule.frame.minY > 0 else { return }
         if animated && tabUnderline.frame.width > 0 && !HQMotion.reduced {
@@ -541,6 +549,7 @@ final class MacInspector: UIViewController {
         band.backgroundColor = .clear
         bandFrost.color = MacGlassShell.canvasBaseColor
         strip?.view.isHidden = !desktop || Self.taskMode || thread || browser
+        alignTabs()
         placeTabUnderline(animated: false)
     }
 
@@ -961,7 +970,9 @@ private struct InspectorTabStrip: View {
                             selection: Binding(get: { choice.index }, set: { choice.index = $0; picked($0) }),
                             // [mac-crisp] Whole labels with room each side: shared equal cells squeezed "Helpers"
                             // against its borders (and could shrink it below the others' size).
-                            wholeLabels: true)
+                            wholeLabels: true,
+                            // Concentric continuous corners inside the rounded Mac floating canvas card.
+                            cornerRadius: max(DesktopRows.radius, dp(8)))
             .accessibilityElement(children: .contain)
     }
 }

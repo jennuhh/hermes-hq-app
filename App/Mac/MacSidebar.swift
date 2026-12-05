@@ -320,6 +320,13 @@ final class MacSidebar: UIView {
     /// turns the heading's own chevron, and the rows under it glide from where they were.
     private var headings: [String: MacSidebarHeading] = [:]
     private weak var toolsHeading: MacSidebarHeading?
+    private weak var moreToolsButton: UIButton?
+    private static let toolsExpandedKey = "HQMacSidebarToolsExpanded"
+    private static let pinnedToolsCount = 4
+    private static var toolsExpanded: Bool {
+        get { UserDefaults.standard.bool(forKey: toolsExpandedKey) }
+        set { UserDefaults.standard.set(newValue, forKey: toolsExpandedKey) }
+    }
     /// When the sidebar came on show: its lists glide to a row only once it has been up a moment (`glidesScroll`).
     private var shownAt: CFTimeInterval = .greatestFiniteMagnitude
     /// HeroSpace-inspired open sidebar header: traffic-light-aligned Search/Compose icons + Workspace/Gateway Switcher pill.
@@ -387,6 +394,9 @@ final class MacSidebar: UIView {
     private let gatewayArrows = UIImageView()
     private let gatewayNews = UIView()
     private let gatewayButton = UIButton(type: .custom).hqPad()
+    /// Crisp 1 px hairline separating the scrolled places/Tools list from the bottom status & action bar.
+    private let footerBarRule = UIView()
+    private var footerBarRuleHeight: NSLayoutConstraint!
     static let connectionChanged = Notification.Name("HQMacSidebarConnectionChanged")
     private var connectionToken: NSObjectProtocol?
     private var settingsSize: [NSLayoutConstraint] = []
@@ -525,7 +535,7 @@ final class MacSidebar: UIView {
         gatewayDot.isUserInteractionEnabled = false
         gatewayDot.layer.cornerRadius = dp(3.5)
         gatewayName.translatesAutoresizingMaskIntoConstraints = false
-        gatewayName.lineBreakMode = .byTruncatingMiddle
+        gatewayName.lineBreakMode = .byTruncatingTail
         gatewayName.accessibilityIdentifier = "mac-sidebar.gateway"
         gatewayName.isUserInteractionEnabled = true   // its tooltip
         gatewayName.addInteraction(gatewayTip)
@@ -561,17 +571,25 @@ final class MacSidebar: UIView {
         addSubview(gatewayDot)
         addSubview(gatewayLine)
         addSubview(gatewayButton)
+        footerBarRule.translatesAutoresizingMaskIntoConstraints = false
+        footerBarRule.isUserInteractionEnabled = false
+        addSubview(footerBarRule)
+        footerBarRuleHeight = footerBarRule.heightAnchor.constraint(equalToConstant: HQShape.pixel(traitCollection.displayScale))
         // [sidebar-feel] The gateway's name in the name column, under the bots' and places' names (it started 2 pt
         // right of them), its dot before it. Short of required: folded, the name is hidden and has no room.
         gatewayLeading = gatewayLine.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.contentInset + MacBotsRail.nameLeading)
         gatewayLeading.priority = .required - 1
         NSLayoutConstraint.activate([
+            footerBarRule.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.contentInset + dp(2)),
+            footerBarRule.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(Self.contentInset + dp(2))),
+            footerBarRule.bottomAnchor.constraint(equalTo: toggle.topAnchor, constant: -dp(6)),
+            footerBarRuleHeight,
             gatewayDot.widthAnchor.constraint(equalToConstant: dp(7)), gatewayDot.heightAnchor.constraint(equalToConstant: dp(7)),
             gatewayDot.trailingAnchor.constraint(equalTo: gatewayLine.leadingAnchor, constant: -dp(6)),
             gatewayDot.centerYAnchor.constraint(equalTo: toggle.centerYAnchor),
             gatewayLeading,
             gatewayLine.centerYAnchor.constraint(equalTo: toggle.centerYAnchor),
-            gatewayLine.trailingAnchor.constraint(lessThanOrEqualTo: settingsButton.leadingAnchor, constant: -dp(10)),
+            gatewayLine.trailingAnchor.constraint(lessThanOrEqualTo: settingsButton.leadingAnchor, constant: -dp(6)),
             // The switcher's click and hover: from just before the dot to just past the line, the foot's buttons' height.
             gatewayButton.leadingAnchor.constraint(equalTo: gatewayDot.leadingAnchor, constant: -dp(6)),
             gatewayButton.trailingAnchor.constraint(equalTo: gatewayLine.trailingAnchor, constant: dp(6)),
@@ -600,16 +618,16 @@ final class MacSidebar: UIView {
         // [mac-audit #12] Owner 2026-11-02: one pixel of the window's own display (traitCollection), not the main
         // screen's: a Mac window on a 1x external display next to a 2x built-in one drew a blurred two-pixel line.
         edgeWidth = edge.widthAnchor.constraint(equalToConstant: HQShape.pixel(traitCollection.displayScale))
-        // [sidebar-usage] The usage block ends where the foot's rows did, and the rows end at its top.
-        footBottom = usage.bottomAnchor.constraint(equalTo: toggle.topAnchor, constant: -dp(6))
+        // [sidebar-usage] The usage block ends above the footer hairline so scrolled rows never ghost behind footer icons.
+        footBottom = usage.bottomAnchor.constraint(equalTo: toggle.topAnchor, constant: -dp(12))
         usageGap = footScroll.bottomAnchor.constraint(equalTo: usage.topAnchor)
         usageEmpty = usage.heightAnchor.constraint(equalToConstant: 0)
         // The gear: beside the + open, centred above the toggle folded (the foot's rows then end above the gear).
-        settingsBesideAdd = [settingsButton.trailingAnchor.constraint(equalTo: addButton.leadingAnchor, constant: -dp(2)),
+        settingsBesideAdd = [settingsButton.trailingAnchor.constraint(equalTo: addButton.leadingAnchor, constant: -dp(4)),
                              settingsButton.centerYAnchor.constraint(equalTo: toggle.centerYAnchor)]
         settingsAboveToggle = [settingsButton.centerXAnchor.constraint(equalTo: toggle.centerXAnchor),
                                settingsButton.bottomAnchor.constraint(equalTo: toggle.topAnchor, constant: -dp(2))]
-        footAboveSettings = usage.bottomAnchor.constraint(equalTo: settingsButton.topAnchor, constant: -dp(6))
+        footAboveSettings = usage.bottomAnchor.constraint(equalTo: settingsButton.topAnchor, constant: -dp(10))
         // Mac polish #5: the foot is drawn whole when it fits (its own height, short of required), and the bots keep
         // their least (all but required, so a window shorter than every minimum breaks nothing).
         footWhole = footScroll.heightAnchor.constraint(equalTo: foot.heightAnchor)
@@ -1006,8 +1024,47 @@ final class MacSidebar: UIView {
         if let last = stack.arrangedSubviews.last { stack.setCustomSpacing(Self.aboveHeading + lift, after: last) }   // as over the bots' headings
         let heading = MacSidebarHeading(title: "Tools", key: "tools", below: even) { [weak self] in self?.foldTools() }
         toolsHeading = heading
+        moreToolsButton = nil
         stack.addArrangedSubview(heading)
-        toolRows.forEach { $0.isHidden = heading.isFolded; stack.addArrangedSubview($0) }
+        let expanded = Self.toolsExpanded
+        let overflowCount = max(0, toolRows.count - Self.pinnedToolsCount)
+        for (idx, row) in toolRows.enumerated() {
+            let overflowHidden = idx >= Self.pinnedToolsCount && !expanded && !row.isMarked
+            row.isHidden = heading.isFolded || overflowHidden
+            stack.addArrangedSubview(row)
+        }
+        if overflowCount > 0 {
+            let more = makeMoreToolsButton(overflowCount: overflowCount, expanded: expanded)
+            more.isHidden = heading.isFolded
+            moreToolsButton = more
+            stack.addArrangedSubview(more)
+        }
+    }
+
+    private func makeMoreToolsButton(overflowCount: Int, expanded: Bool) -> UIButton {
+        var config = UIButton.Configuration.plain()
+        config.title = expanded ? "Show Less" : "\(overflowCount) more"
+        config.attributedTitle = AttributedString(expanded ? "Show Less" : "\(overflowCount) more",
+                                                  attributes: AttributeContainer([.font: Self.font(Self.sized(13.5, Self.scheme.heading), weight: .medium)]))
+        config.image = UIImage(systemName: expanded ? "chevron.up" : "chevron.down",
+                               withConfiguration: MacGlyph.close(weight: .semibold))
+        config.imagePlacement = .trailing
+        config.imagePadding = dp(4)
+        config.baseForegroundColor = HQPalette.label2
+        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: Self.contentLeading, bottom: 0, trailing: Self.edgeInset)
+        let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+            Self.toolsExpanded.toggle()
+            self?.foldTools()
+        }).hqPad()
+        button.contentHorizontalAlignment = .leading
+        button.isPointerInteractionEnabled = true
+        button.accessibilityIdentifier = "mac-sidebar.tools-more"
+        button.heightAnchor.constraint(equalToConstant: Self.openRowHeight).isActive = true
+        PointerEffects.outline(button) { [weak button] in
+            guard let button, button.bounds.width > 0, button.bounds.height > 0 else { return nil }
+            return PointerEffects.Outline(rect: button.bounds, radius: MacSelection.radius, strong: false)
+        }
+        return button
     }
 
     /// [sidebar-feel] Tools' heading clicked: the places' list slides down over its rows like a drawer closing (or up
@@ -1018,6 +1075,7 @@ final class MacSidebar: UIView {
         guard let heading = toolsHeading else { return rebuild() }
         let hide = heading.isFolded
         let tools = rows.filter { $0.isTool && $0.superview != nil }
+        let expanded = Self.toolsExpanded
         heading.showFold(animated: true)
         let glides = window != nil && !HQMotion.reduced
         let boxes = glides ? glideBoxes.map(\.frame) : []
@@ -1031,7 +1089,23 @@ final class MacSidebar: UIView {
                 leaving.append(ghost)
             }
         }
-        for row in tools where row.isHidden != hide { row.isHidden = hide }
+        for (idx, row) in tools.enumerated() {
+            let overflowHidden = idx >= Self.pinnedToolsCount && !expanded && !row.isMarked
+            let wantHidden = hide || overflowHidden
+            if row.isHidden != wantHidden { row.isHidden = wantHidden }
+        }
+        if let more = moreToolsButton {
+            more.isHidden = hide
+            let overflowCount = max(0, tools.count - Self.pinnedToolsCount)
+            var config = more.configuration ?? .plain()
+            let label = expanded ? "Show Less" : "\(overflowCount) more"
+            config.attributedTitle = AttributedString(label,
+                                                      attributes: AttributeContainer([.font: Self.font(Self.sized(13.5, Self.scheme.heading), weight: .medium)]))
+            config.image = UIImage(systemName: expanded ? "chevron.up" : "chevron.down",
+                                   withConfiguration: MacGlyph.close(weight: .semibold))
+            config.baseForegroundColor = HQPalette.label2
+            more.configuration = config
+        }
         if glides {
             glideRows([], from: [:], leaving: leaving, boxes: boxes, in: tools.first?.superview, fades: false)
         } else {
@@ -1144,10 +1218,17 @@ final class MacSidebar: UIView {
                 }
             }
         }
-        if railAdd == nil, let organizer = bots.organizer {
-            railAdd = MacRailAdd(titled: open, label: tabs.botsViewController.createLabel) { [weak organizer] in organizer?.composeMenu() ?? [] }
+        let botHeadings = arranged.compactMap { $0 as? MacSidebarHeading }
+        if open, let firstHeading = botHeadings.first, let organizer = bots.organizer {
+            firstHeading.setInlineAdd(label: tabs.botsViewController.createLabel) { [weak organizer] in organizer?.composeMenu() ?? [] }
+            for other in botHeadings.dropFirst() { other.setInlineAdd(label: nil, menu: nil) }
+        } else {
+            for heading in botHeadings { heading.setInlineAdd(label: nil, menu: nil) }
+            if railAdd == nil, let organizer = bots.organizer {
+                railAdd = MacRailAdd(titled: open, label: tabs.botsViewController.createLabel) { [weak organizer] in organizer?.composeMenu() ?? [] }
+            }
+            if let railAdd { arranged.append(railAdd); signature.append("+") }
         }
-        if let railAdd { arranged.append(railAdd); signature.append("+") }
         let joined = signature.joined(separator: " ")
         let structureChanged = joined != botsSignature
         if structureChanged {
@@ -1533,10 +1614,12 @@ final class MacSidebar: UIView {
         let switching = switcher ? gateways?.switchingTo.flatMap { id in rows.first { $0.id == id }?.title } : nil
         let news = switcher && switching == nil && (gateways?.otherNews ?? 0) > 0
         let title = switching.map { "Switching to \($0)…" } ?? current
+        let displayTitle = switching == nil ? Self.compactGatewayTitle(title) : title
         let state = tabs.services.connection
         let toggleWidth = (32 * Self.chrome).rounded()
-        gatewayLeading.constant = max(Self.contentInset + MacBotsRail.nameLeading, Self.contentInset + toggleWidth + dp(22))
-        gatewayName.text = title
+        gatewayLeading.constant = Self.contentInset + toggleWidth + dp(18)
+        gatewayName.text = displayTitle
+        footerBarRule.isHidden = Self.isCollapsed
         // [macpass-sidebar] Type pass: 14.5 (11.2 pt on the screen), the size of the headings and a bot's step line; at 14
         // the gateway's name was 10.8 pt, the one word in the sidebar under the 11 pt floor `sized` keeps.
         gatewayName.font = Self.font(Self.sized(14, Self.scheme.gatewayName))
@@ -1579,6 +1662,19 @@ final class MacSidebar: UIView {
 
     private func gatewaysChanged() {
         showGateway()
+    }
+
+    /// Strips a long possessive owner prefix (`alex's Mac Studio` -> `Mac Studio`) so the narrow sidebar footer
+    /// stays crisp and readable without middle-truncating into garbled words; the full name stays in the tooltip.
+    private static func compactGatewayTitle(_ raw: String) -> String {
+        guard raw.count > 14 else { return raw }
+        for sep in ["'s ", "\u{2019}s "] {
+            if let range = raw.range(of: sep) {
+                let tail = raw[range.upperBound...].trimmingCharacters(in: .whitespaces)
+                if tail.count >= 4 { return tail }
+            }
+        }
+        return raw
     }
 
 
@@ -2147,6 +2243,9 @@ final class MacSidebar: UIView {
         addButton.tintColor = iconInk
         settingsButton.tintColor = iconInk
         dropLine.backgroundColor = tintColor
+        footerBarRule.backgroundColor = HQPalette.paneLine
+        footerBarRule.isHidden = Self.isCollapsed
+        footerBarRuleHeight.constant = HQShape.pixel(traitCollection.displayScale)
         selectionChanged()
         rows.forEach { $0.recolor() }
         foldedTools?.recolor()

@@ -299,7 +299,7 @@ struct AppearanceSections: View {
 
     /// Shown in the iOS look only: the Desktop Look keeps its plain pages.
     private func backgroundsRow(_ state: ThemeState) -> some View {
-        NavRow(title: "Backgrounds", systemImage: "photo.on.rectangle", value: BackdropWords.summary) {
+        NavRow(title: "Backgrounds", systemImage: "photo.on.rectangle", value: BackdropWords.summary ?? "None") {
             SettingsNavigator.openRoot("backgrounds", router: router)
         }
         .accessibilityIdentifier("settings.backgrounds-row")
@@ -466,8 +466,10 @@ private struct LookModePicker: View {
     }
 
     private func card(title: String, isDesktop: Bool, selected: Bool) -> some View {
-        let corner: CGFloat = desktop ? HQShape.radius(dp(12), .card) : dp(12)
-        let miniCorner: CGFloat = isDesktop ? min(dp(9), HQShape.desktopRadius(.card)) : dp(9)
+        let cardPad: CGFloat = dp(7)
+        let corner: CGFloat = desktop ? HQShape.radius(dp(11), .card) : dp(11)
+        // Concentric inner preview radius (`outer - inset`) so nested borders run parallel inside each Look card.
+        let miniCorner: CGFloat = isDesktop ? max(dp(3), min(dp(6), HQShape.desktopRadius(.card))) : max(dp(4), corner - cardPad + dp(1))
         let miniBubble: CGFloat = min(dp(5.5), HQShape.desktopRadius(.control))
         return Button { pick(isDesktop) } label: {
             VStack(alignment: .leading, spacing: dp(8)) {
@@ -514,7 +516,7 @@ private struct LookModePicker: View {
                     }
                 }
             }
-            .padding(dp(9))
+            .padding(cardPad)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(uiColor: Self.cardFill), in: RoundedRectangle(cornerRadius: corner, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous)
@@ -535,30 +537,52 @@ struct UIScaleRow: View {
     var state: ThemeState
     var symbol: String?
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: dp(10)) {
-            HStack(spacing: 0) {
-                AppearanceControlTitle(title: "UI Scale", symbol: symbol)
-                Spacer(minLength: 0)
-            }
-            if !state.desktopLook {
-                // Native rounded iOS segmented control in the iOS look on every device (iPhone, iPad, Mac).
-                HQSegmentedPicker("UI Scale", options: ThemeState.scalePresets.map { ("\($0)%", $0) },
-                                  selection: Binding(get: { state.uiScalePercent }, set: { percent in
-                                      guard percent != state.uiScalePercent else { return }
-                                      Haptics.play(.selection)
-                                      Theme.shared.setUIScale(percent)
-                                  }), ticks: false)
-                    .labelsHidden()
-                    .accessibilityIdentifier("theme.uiScale")
-            } else {
-                ScaleSegments(selected: state.uiScalePercent) { percent in
-                    Haptics.play(.selection)
-                    Theme.shared.setUIScale(percent)
-                }
+    @ViewBuilder private var picker: some View {
+        if !state.desktopLook {
+            // Native rounded segmented control in the Native look (compact right-aligned on Mac, matching Density).
+            HQSegmentedPicker("UI Scale", options: ThemeState.scalePresets.map { ("\($0)%", $0) },
+                              selection: Binding(get: { state.uiScalePercent }, set: { percent in
+                                  guard percent != state.uiScalePercent else { return }
+                                  Haptics.play(.selection)
+                                  Theme.shared.setUIScale(percent)
+                              }), ticks: false, wholeLabels: DeviceWord.isMac)
+                .labelsHidden()
+                .accessibilityIdentifier("theme.uiScale")
+        } else {
+            ScaleSegments(selected: state.uiScalePercent) { percent in
+                Haptics.play(.selection)
+                Theme.shared.setUIScale(percent)
             }
         }
-        .hqRowPadding(4)   // [mac] Stress test 2026-10-28 round 9: the list's one room on the Mac
+    }
+
+    var body: some View {
+        if DeviceWord.isMac {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: dp(12)) {
+                    AppearanceControlTitle(title: "UI Scale", symbol: symbol)
+                    Spacer(minLength: dp(8))
+                    picker.frame(minWidth: HQFont.scaled(276)).fixedSize()
+                }
+                VStack(alignment: .leading, spacing: dp(10)) {
+                    HStack(spacing: 0) {
+                        AppearanceControlTitle(title: "UI Scale", symbol: symbol)
+                        Spacer(minLength: 0)
+                    }
+                    picker
+                }
+                .hqRowPadding(4)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: dp(10)) {
+                HStack(spacing: 0) {
+                    AppearanceControlTitle(title: "UI Scale", symbol: symbol)
+                    Spacer(minLength: 0)
+                }
+                picker
+            }
+            .hqRowPadding(4)
+        }
     }
 }
 

@@ -677,6 +677,9 @@ final class MacSidebarHeading: UIControl {
     var sectionId: String?
     private let label = UILabel()
     private let chevron = UIImageView()
+    private var addButton: UIButton?
+    private var labelToChevron: NSLayoutConstraint?
+    private var labelToAdd: NSLayoutConstraint?
     private var hovered = false
     var isFolded: Bool { Self.folded.contains(key) }
 
@@ -695,6 +698,8 @@ final class MacSidebarHeading: UIControl {
         chevron.translatesAutoresizingMaskIntoConstraints = false
         chevron.contentMode = .center
         for view in [label, chevron] { view.isUserInteractionEnabled = false; addSubview(view) }
+        let toChevron = label.trailingAnchor.constraint(lessThanOrEqualTo: chevron.leadingAnchor, constant: -dp(6))
+        labelToChevron = toChevron
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: MacSidebar.headingHeight + below),
             // [sidebar-feel] On the faces' left edge: at 10 the name started 2 px in from the faces under it.
@@ -702,7 +707,7 @@ final class MacSidebarHeading: UIControl {
             // 3 under it where it was 5: the name sat exactly midway between the group above and its own (9 px
             // each way); it now leans to its own.
             label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3 - below),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: chevron.leadingAnchor, constant: -dp(6)),
+            toChevron,
             chevron.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -MacSidebar.edgeInset),
             chevron.centerYAnchor.constraint(equalTo: label.centerYAnchor),
         ])
@@ -748,9 +753,55 @@ final class MacSidebarHeading: UIControl {
     private func tint() {
         label.textColor = hovered ? HQPalette.label : HQPalette.label2
         chevron.tintColor = hovered ? HQPalette.label2 : MacSidebar.quietInk   // [Mac AAA 2026-11-16] label 3 was 2.1:1
+        addButton?.tintColor = hovered ? HQPalette.label : HQPalette.label2
         let dim: CGFloat = isHighlighted ? 0.55 : 1
         label.alpha = dim
         chevron.alpha = dim
+    }
+
+    /// Optional inline trailing `+` action menu (e.g. New Bot on the first bots section heading, replacing the
+    /// faceless indented `+ New Bot` row at the bottom of the bots list).
+    func setInlineAdd(label actionLabel: String?, menu: (() -> [UIMenuElement])?) {
+        guard let actionLabel, let menu else {
+            labelToAdd?.isActive = false
+            labelToAdd = nil
+            addButton?.removeFromSuperview()
+            addButton = nil
+            labelToChevron?.isActive = true
+            return
+        }
+        let button: UIButton
+        if let existing = addButton {
+            button = existing
+        } else {
+            let made = UIButton(type: .system).hqPad()
+            made.translatesAutoresizingMaskIntoConstraints = false
+            made.isPointerInteractionEnabled = true
+            made.showsMenuAsPrimaryAction = true
+            PointerEffects.outline(made) { [weak made] in
+                guard let made, made.bounds.width > 0, made.bounds.height > 0 else { return nil }
+                return PointerEffects.Outline(rect: made.bounds, radius: HQShape.radius(dp(5), .control), strong: false)
+            }
+            addSubview(made)
+            let toAdd = label.trailingAnchor.constraint(lessThanOrEqualTo: made.leadingAnchor, constant: -dp(4))
+            labelToChevron?.isActive = false
+            labelToAdd = toAdd
+            NSLayoutConstraint.activate([
+                toAdd,
+                made.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -dp(4)),
+                made.centerYAnchor.constraint(equalTo: label.centerYAnchor),
+                made.widthAnchor.constraint(equalToConstant: dp(20)),
+                made.heightAnchor.constraint(equalToConstant: dp(20)),
+            ])
+            addButton = made
+            button = made
+        }
+        button.accessibilityIdentifier = "mac-rail.add"
+        button.accessibilityLabel = actionLabel
+        button.toolTip = actionLabel
+        button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { done in done(menu()) }])
+        button.setImage(UIImage(systemName: "plus", withConfiguration: MacGlyph.close(weight: .semibold)), for: .normal)
+        button.tintColor = hovered ? HQPalette.label : HQPalette.label2
     }
 
     func recolor() {
@@ -758,6 +809,7 @@ final class MacSidebarHeading: UIControl {
         // One drawing, turned: down while the group is open, to the side folded (`showFold` turns it in a click).
         chevron.image = UIImage(systemName: "chevron.down",
                                 withConfiguration: MacGlyph.close(weight: .semibold))
+        addButton?.setImage(UIImage(systemName: "plus", withConfiguration: MacGlyph.close(weight: .semibold)), for: .normal)
         tint()
         showFold(animated: false)
         accessibilityLabel = title

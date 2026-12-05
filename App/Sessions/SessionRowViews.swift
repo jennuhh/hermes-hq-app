@@ -198,7 +198,16 @@ struct SessionRowView: View {
     private func freshBody(_ fresh: Fresh) -> some View {
         let line: CGFloat = desk ? HQFont.scaled(DesktopRows.roomy ? 24 : 22) : Density.ios(24, 20)
         let status = fresh == .recent ? cardStatus : nil
+        let showLeadingDot = DeviceWord.isMac && !nested
+        let hasDot = session.status == .needsInput || session.unread
         return HStack(alignment: .top, spacing: desk ? DesktopRows.gap : ProjectCard.columnGap) {
+            if showLeadingDot {
+                Circle()
+                    .fill(hasDot ? (session.status == .needsInput ? Color.hqOrange : Color.hqTint) : .clear)
+                    .frame(width: dp(7), height: dp(7))
+                    .frame(height: line)
+                    .accessibilityHidden(true)
+            }
             if faces {
                 HeadImage(raw: ownerHead, profile: session.profile, size: desk ? HQFont.scaled(DesktopRows.roomy ? 22 : 18) : Density.ios(22, 18), working: session.isRunning,
                           moods: session.isRunning)
@@ -221,6 +230,13 @@ struct SessionRowView: View {
                                   : desk ? Font.hq(DesktopRows.titleStyle).weight(session.unread ? .semibold : .regular) : titleFont)
                             .foregroundStyle(Color.hqLabel)
                             .lineLimit(large ? 3 : 1)
+                        if DeviceWord.isMac, !nested, !ownerName.isEmpty {
+                            Text("· \(ownerName)")
+                                .font(Font.hq(.footnote))
+                                .foregroundStyle(Color.hqLabel2)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
                         if let color = session.color {
                             Circle().fill(Color(uiColor: SessionsOrganizer.uiColor(color)))
                                 .frame(width: dp(9), height: dp(9))
@@ -230,9 +246,9 @@ struct SessionRowView: View {
                     }
                     HStack(alignment: .center, spacing: dp(8)) {
                         trailingText
-                        // [card-gutters] Room for the dot only while there is one: a read chat's time ends on the
-                        // row's edge, as a project's (every time stood 16 pt short of it).
-                        if session.status == .needsInput || session.unread {
+                        // On Mac the unread/needs-input dot sits on a fixed leading rail so every timestamp shares one
+                        // crisp vertical right axis; iOS/nested rows keep the trailing dot.
+                        if !showLeadingDot && hasDot {
                             Circle()
                                 .fill(session.status == .needsInput ? Color.hqOrange : Color.hqTint)
                                 .frame(width: dp(8), height: dp(8))
