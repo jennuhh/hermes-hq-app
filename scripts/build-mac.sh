@@ -40,17 +40,6 @@ grep -v -E '^(note:|\s*$)|appintentsmetadataprocessor' build/last-mac-build.log 
 echo "xcodebuild mac build exit $STATUS"
 [[ $STATUS -eq 0 ]] || exit $STATUS
 APP="$DD/Build/Products/$CONFIG-maccatalyst/Hermes HQ.app"
-if [[ $CONFIG == Release ]]; then
-  python3 scripts/optimize-mac-bundle.py "$APP"
-  SIGN_ID=$(codesign -dvv "$APP" 2>&1 | sed -n 's/^Authority=\(.*\)$/\1/p' | head -1)
-  if [[ -n $SIGN_ID ]]; then
-    ENT_TMP=$(mktemp)
-    codesign -d --entitlements :- "$APP" 2>/dev/null > "$ENT_TMP"
-    [[ -d "$APP/Contents/Frameworks/WebRTC.framework" ]] && codesign --force --sign "$SIGN_ID" --options runtime --timestamp=none "$APP/Contents/Frameworks/WebRTC.framework"
-    codesign --force --sign "$SIGN_ID" --options runtime --timestamp=none --entitlements "$ENT_TMP" "$APP"
-    rm -f "$ENT_TMP"
-  fi
-fi
 echo "app: $APP"
 if [[ $ACTION == run ]]; then
   pkill -x 'Hermes HQ' 2>/dev/null && sleep 1 || true

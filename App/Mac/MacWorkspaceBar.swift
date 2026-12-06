@@ -1291,15 +1291,15 @@ private final class BarIconButton: UIControl {
         if isHighlighted {
             pill.backgroundColor = customSkin
                 ? HQPalette.label.withAlphaComponent(dark ? 0.14 : 0.09)
-                : (dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.09))
+                : (dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 0, alpha: 0.08))
         } else if isSelectedState {
             pill.backgroundColor = customSkin
                 ? HQPalette.card.withAlphaComponent(dark ? 0.85 : 0.80)
-                : (dark ? UIColor(white: 1, alpha: 0.11) : UIColor(white: 1, alpha: 0.65))
+                : (dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 1, alpha: 0.68))
         } else if hovered {
             pill.backgroundColor = customSkin
                 ? HQPalette.label.withAlphaComponent(dark ? 0.08 : 0.055)
-                : (dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.055))
+                : (dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.06))
         } else {
             pill.backgroundColor = .clear
         }
@@ -1343,20 +1343,20 @@ private final class WorkspaceTabButton: UIControl {
         MacHover.drawsOwnHover(self)
 
         bg.isUserInteractionEnabled = false
-        bg.layer.cornerRadius = dp(9)
+        bg.layer.cornerRadius = dp(10)
         bg.layer.cornerCurve = .continuous
         bg.translatesAutoresizingMaskIntoConstraints = false
         addSubview(bg)
 
         stack.axis = .horizontal
         stack.alignment = .center
-        stack.spacing = dp(5)
+        stack.spacing = dp(6)
         stack.isUserInteractionEnabled = false
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
 
         dot.translatesAutoresizingMaskIntoConstraints = false
-        dot.layer.cornerRadius = dp(2.75)
+        dot.layer.cornerRadius = dp(4)
         dot.widthAnchor.constraint(equalToConstant: dp(5.5)).isActive = true
         dot.heightAnchor.constraint(equalToConstant: dp(5.5)).isActive = true
 
@@ -1427,7 +1427,7 @@ private final class WorkspaceTabButton: UIControl {
             bg.bottomAnchor.constraint(equalTo: bottomAnchor),
             bg.leadingAnchor.constraint(equalTo: leadingAnchor),
             bg.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(11)),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(12)),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -trailingPad),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
             closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(2)),
@@ -1453,7 +1453,7 @@ private final class WorkspaceTabButton: UIControl {
     override func layoutSubviews() {
         super.layoutSubviews()
         if isDragging, !bg.bounds.isEmpty {
-            bg.layer.shadowPath = UIBezierPath(roundedRect: bg.bounds, cornerRadius: dp(9)).cgPath
+            bg.layer.shadowPath = UIBezierPath(roundedRect: bg.bounds, cornerRadius: dp(10)).cgPath
         }
     }
 
@@ -1554,20 +1554,20 @@ private final class WorkspaceTabButton: UIControl {
             bg.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
             bg.layer.borderColor = (customSkin
                 ? HQPalette.stroke.resolvedColor(with: traitCollection)
-                : (dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 0, alpha: 0.08))).cgColor
+                : (dark ? UIColor(white: 1, alpha: 0.18) : UIColor(white: 0, alpha: 0.08))).cgColor
             bg.layer.shadowColor = UIColor.black.cgColor
             bg.layer.shadowOpacity = dark ? 0.26 : 0.12
-            bg.layer.shadowRadius = dp(5)
+            bg.layer.shadowRadius = dp(6)
             bg.layer.shadowOffset = CGSize(width: 0, height: dp(1.5))
-            bg.layer.shadowPath = bg.bounds.isEmpty ? nil : UIBezierPath(roundedRect: bg.bounds, cornerRadius: dp(9)).cgPath
+            bg.layer.shadowPath = bg.bounds.isEmpty ? nil : UIBezierPath(roundedRect: bg.bounds, cornerRadius: dp(10)).cgPath
         } else if active {
             bg.backgroundColor = customSkin
                 ? HQPalette.card.withAlphaComponent(dark ? 0.82 : 0.88)
-                : (dark ? UIColor(white: 245 / 255, alpha: 0.085) : UIColor(white: 1, alpha: 0.94))
+                : (dark ? UIColor(white: 245 / 255, alpha: 0.08) : UIColor(white: 1, alpha: 0.92))
             bg.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
             bg.layer.borderColor = (customSkin
                 ? HQPalette.stroke.resolvedColor(with: traitCollection)
-                : (dark ? UIColor(white: 245 / 255, alpha: 0.08) : UIColor(white: 28 / 255, alpha: 0.09))).cgColor
+                : (dark ? UIColor(white: 245 / 255, alpha: 0.08) : UIColor(white: 28 / 255, alpha: 0.08))).cgColor
             bg.layer.shadowOpacity = 0
             bg.layer.shadowPath = nil
         } else if isHighlighted {

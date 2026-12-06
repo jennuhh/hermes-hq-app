@@ -184,7 +184,7 @@ struct ProjectPillRun: View {
                 .font(Font.hq(.body))
                 .foregroundStyle(Color.hqLabel)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, dp(18))
+                .padding(.horizontal, dp(20))
                 .padding(.vertical, dp(12))
                 .contentShape(Rectangle())
         }

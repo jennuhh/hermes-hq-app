@@ -135,7 +135,7 @@ final class ChatBlocksViewController: UIViewController {
         }
         if actionsFirst, let row = actionRow() {
             stack.addArrangedSubview(row)
-            stack.setCustomSpacing(dp(18), after: row)
+            stack.setCustomSpacing(dp(20), after: row)
         }
         for block in blocks {
             let label = UILabel()
@@ -147,7 +147,7 @@ final class ChatBlocksViewController: UIViewController {
             stack.setCustomSpacing(dp(6), after: label)
             let card = ChatCopyBlock(text: block.text, mono: block.mono)
             stack.addArrangedSubview(card)
-            stack.setCustomSpacing(dp(18), after: card)
+            stack.setCustomSpacing(dp(20), after: card)
         }
         if !actionsFirst, let row = actionRow() { stack.addArrangedSubview(row) }
     }
@@ -992,9 +992,9 @@ private final class ChatInfoFormCell: UITableViewCell {
         beside = [
             labelWidth,
             label.firstBaselineAnchor.constraint(equalTo: value.firstBaselineAnchor),
-            label.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -dp(9)),
+            label.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -dp(10)),
             column.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: dp(12)),
-            column.topAnchor.constraint(equalTo: contentView.topAnchor, constant: dp(9)),
+            column.topAnchor.constraint(equalTo: contentView.topAnchor, constant: dp(10)),
         ]
         above = [
             label.trailingAnchor.constraint(lessThanOrEqualTo: margins.trailingAnchor),
@@ -1005,7 +1005,7 @@ private final class ChatInfoFormCell: UITableViewCell {
         NSLayoutConstraint.activate([
             label.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
             column.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
-            column.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -dp(9)),
+            column.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -dp(10)),
         ] + beside)
         isAccessibilityElement = true
     }

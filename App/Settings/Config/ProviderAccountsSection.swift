@@ -102,9 +102,9 @@ struct ProviderAccountsSection: View {
                             .textCase(nil)
                             .tracking(0)
                             .foregroundStyle(Color.hqTint)
-                            .padding(.horizontal, dp(7))
+                            .padding(.horizontal, dp(8))
                             .padding(.vertical, dp(2))
-                            .background(Capsule().fill(Color.hqTint.opacity(0.14)))
+                            .background(Capsule().fill(Color.hqTint.opacity(0.12)))
                             .accessibilityIdentifier("provider-accounts.auto-switch-badge")
                     }
                 }
@@ -143,7 +143,7 @@ struct ProviderAccountsSection: View {
                             .font(Font.hq(.caption2).weight(.semibold))
                             .foregroundStyle(Color.hqLabel2)
                             .padding(.horizontal, dp(6))
-                            .padding(.vertical, dp(1.5))
+                            .padding(.vertical, dp(2))
                             .background(Capsule().fill(Color.hqTint.opacity(0.12)))
                             .accessibilityIdentifier("provider-page.account.inherited")
                     }
@@ -338,7 +338,7 @@ private struct ProviderAccountRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: dp(12)) {
             VStack(alignment: .leading, spacing: dp(4)) {
-                HStack(alignment: .center, spacing: dp(7)) {
+                HStack(alignment: .center, spacing: dp(8)) {
                     Circle()
                         .fill(dotColor)
                         .frame(width: dp(8), height: dp(8))
@@ -350,15 +350,15 @@ private struct ProviderAccountRow: View {
                         .font(Font.hq(.caption2).weight(.medium))
                         .foregroundStyle(Color.hqLabel2)
                         .padding(.horizontal, dp(6))
-                        .padding(.vertical, dp(1.5))
+                        .padding(.vertical, dp(2))
                         .background(Capsule().fill(Color.hqFill3))
                     if showActiveBadge && item.isPrimary {
                         Text("Active")
                             .font(Font.hq(.caption2).weight(.semibold))
                             .foregroundStyle(Color(uiColor: .systemGreen))
                             .padding(.horizontal, dp(6))
-                            .padding(.vertical, dp(1.5))
-                            .background(Capsule().fill(Color(uiColor: .systemGreen).opacity(0.14)))
+                            .padding(.vertical, dp(2))
+                            .background(Capsule().fill(Color(uiColor: .systemGreen).opacity(0.12)))
                     }
                     Spacer(minLength: 0)
                 }
@@ -368,11 +368,11 @@ private struct ProviderAccountRow: View {
                     .monospacedDigit()
                     .foregroundStyle(item.tone == .limited || item.tone == .expired ? dotColor : Color.hqLabel2)
                     .lineLimit(2)
-                    .padding(.leading, dp(15))
+                    .padding(.leading, dp(16))
 
                 if let left = item.leftFraction, !removing {
                     UsageBar(left: left, height: dp(4))
-                        .padding(.leading, dp(15))
+                        .padding(.leading, dp(16))
                         .padding(.top, 1)
                 }
             }
@@ -429,7 +429,7 @@ struct ProviderPoolStrategyPicker: View {
                                     .foregroundStyle(Color.hqLabel2)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                            .padding(.vertical, dp(3))
+                            .padding(.vertical, dp(4))
                             .contentShape(Rectangle())
                         }
                         .disabled(readOnly)

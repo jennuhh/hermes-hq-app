@@ -250,7 +250,7 @@ final class DictationBars: UIView {
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         for bar in layers {
-            bar.cornerRadius = dp(1.5)
+            bar.cornerRadius = dp(2)
             bar.backgroundColor = tintColor.cgColor
             layer.addSublayer(bar)
         }

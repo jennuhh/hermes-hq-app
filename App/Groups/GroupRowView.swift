@@ -73,7 +73,7 @@ struct GroupRowView: View {
                     .padding(.top, large ? dp(4) : 0)
                 VStack(alignment: .leading, spacing: desk || Density.compact ? dp(1) : dp(4)) {   // [ui-sizing] Compact, as a bot row
                     HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
-                        HStack(alignment: .firstTextBaseline, spacing: dp(5)) {
+                        HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                             Text(room.name)
                                 .font(Font.hq(desk ? DesktopRows.titleStyle : Density.compact ? .callout : .body).weight(.semibold))
                                 .foregroundStyle(Color.hqLabel)

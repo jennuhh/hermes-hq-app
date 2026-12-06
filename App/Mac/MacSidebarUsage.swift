@@ -265,7 +265,7 @@ final class MacSidebarUsage: UIView {
     /// own steps). The sidebar's own ink while fine, not the accent: nothing here asks to be looked at until it should.
     fileprivate static func ink(_ gauge: UsageGauge) -> UIColor {
         switch SidebarUsage.level(gauge) {
-        case .fine: HQPalette.label.withAlphaComponent(0.58)
+        case .fine: HQPalette.label.withAlphaComponent(0.56)
         case .warning: HQPalette.orange
         case .low: HQPalette.red
         }
@@ -328,7 +328,7 @@ private final class UsagePlan: UIControl {
             let name = UILabel()
             name.text = SidebarUsage.shortTitle(gauge)
             name.font = nameFont
-            name.textColor = HQPalette.label.withAlphaComponent(0.74)
+            name.textColor = HQPalette.label.withAlphaComponent(0.68)
             name.lineBreakMode = .byClipping
             let bar = UsageBarView(left: gauge.left, ink: MacSidebarUsage.ink(gauge))
             let figure = UILabel()
@@ -336,7 +336,7 @@ private final class UsagePlan: UIControl {
             figure.font = figureFont
             figure.textAlignment = .right
             figure.lineBreakMode = .byClipping
-            figure.textColor = SidebarUsage.level(gauge) == .fine ? HQPalette.label.withAlphaComponent(0.74) : MacSidebarUsage.ink(gauge)
+            figure.textColor = SidebarUsage.level(gauge) == .fine ? HQPalette.label.withAlphaComponent(0.68) : MacSidebarUsage.ink(gauge)
             let line = UIStackView(arrangedSubviews: [name, bar, figure])
             line.axis = .horizontal
             line.alignment = .center
@@ -422,7 +422,7 @@ private final class UsageRing: UIControl {
         let valueSize: CGFloat = text.count >= 4 ? 9 : 10.5
         value.font = HQFont.monoDigit(ofSize: (valueSize * chrome).rounded(), weight: .semibold)
         let warn = row.tightest.map { SidebarUsage.level($0) != .fine } ?? true
-        value.textColor = warn ? ink : HQPalette.label.withAlphaComponent(0.86)
+        value.textColor = warn ? ink : HQPalette.label.withAlphaComponent(0.8)
         // [breathing-room] The % sign smaller than the figure (as the battery ring does), so "41%" doesn't fill the
         // ring's inside edge to edge.
         if text.hasSuffix("%"), let font = value.font {
@@ -460,17 +460,17 @@ private final class UsageRing: UIControl {
         let boxWidth = min(railInner, max(side + dp(18), railInner))
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: boxWidth),
-            ringHost.topAnchor.constraint(equalTo: topAnchor, constant: dp(3)),
+            ringHost.topAnchor.constraint(equalTo: topAnchor, constant: dp(4)),
             ringHost.centerXAnchor.constraint(equalTo: centerXAnchor),
             ringHost.widthAnchor.constraint(equalToConstant: side),
             ringHost.heightAnchor.constraint(equalToConstant: side),
             value.centerXAnchor.constraint(equalTo: ringHost.centerXAnchor),
             value.centerYAnchor.constraint(equalTo: ringHost.centerYAnchor),
             value.widthAnchor.constraint(lessThanOrEqualTo: ringHost.widthAnchor, constant: -(line * 2) - (8 * chrome).rounded()),   // [breathing-room] 4 pt clear of the ring's inside
-            caption.topAnchor.constraint(equalTo: ringHost.bottomAnchor, constant: dp(3)),
+            caption.topAnchor.constraint(equalTo: ringHost.bottomAnchor, constant: dp(4)),
             caption.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(2)),
             caption.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(2)),
-            caption.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(3)),
+            caption.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(4)),
         ])
 
         layer.cornerRadius = MacSelection.radius
@@ -617,7 +617,7 @@ private struct SidebarUsagePanelView: View {
     }
 
     private var sheet: some View {
-            VStack(alignment: .leading, spacing: dp(18)) {
+            VStack(alignment: .leading, spacing: dp(20)) {
                 HStack(alignment: .center, spacing: dp(8)) {
                     Text("Plan Usage").font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                     Spacer()
@@ -678,7 +678,7 @@ private struct SidebarUsagePanelView: View {
                         .accessibilityIdentifier("mac-sidebar.usage.open-page")
                 }
             }
-            .padding(dp(18))
+            .padding(dp(20))
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

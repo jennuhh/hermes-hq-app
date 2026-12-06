@@ -233,8 +233,8 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
             pill.centerXAnchor.constraint(equalTo: panel.centerXAnchor),
             banner.leadingAnchor.constraint(equalTo: pill.contentView.leadingAnchor, constant: dp(14)),
             banner.trailingAnchor.constraint(equalTo: pill.contentView.trailingAnchor, constant: -dp(14)),
-            banner.topAnchor.constraint(equalTo: pill.contentView.topAnchor, constant: dp(7)),
-            banner.bottomAnchor.constraint(equalTo: pill.contentView.bottomAnchor, constant: -dp(7)),
+            banner.topAnchor.constraint(equalTo: pill.contentView.topAnchor, constant: dp(8)),
+            banner.bottomAnchor.constraint(equalTo: pill.contentView.bottomAnchor, constant: -dp(8)),
         ])
 
         installMenu()
@@ -872,8 +872,8 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
         var config: UIButton.Configuration
         if Theme.isDesktop {
             config = .filled()
-            config.baseBackgroundColor = UIColor(white: 0.22, alpha: 0.94)
-            config.background.strokeColor = UIColor(white: 1, alpha: 0.14)
+            config.baseBackgroundColor = UIColor(white: 0.22, alpha: 0.92)
+            config.background.strokeColor = UIColor(white: 1, alpha: 0.12)
             config.background.strokeWidth = 1
             config.cornerStyle = .fixed
             config.background.cornerRadius = DesktopRows.radius
@@ -1140,7 +1140,7 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
             config.secondaryButton = style
             config.secondaryButtonProperties.primaryAction = UIAction { _ in secondary.action() }
         }
-        config.background.backgroundColor = dim ? Self.background.withAlphaComponent(0.82) : Self.background
+        config.background.backgroundColor = dim ? Self.background.withAlphaComponent(0.8) : Self.background
         return config
     }
 

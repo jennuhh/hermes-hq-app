@@ -341,7 +341,7 @@ final class RootSplitController: UIViewController {
         macCanvasShadow.layer.shadowOffset = CGSize(width: 0, height: dark ? 3 : 2)
         macCanvasShadow.layer.shadowRadius = dark ? 14 : 12
         macCanvasShadow.layer.shadowOpacity = dark ? 0.30 : 0.075
-        hairline.backgroundColor = dark ? UIColor(white: 1, alpha: 0.07) : UIColor(white: 0, alpha: 0.06)
+        hairline.backgroundColor = dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.06)
         macBackdrop.refresh()
     }
     #endif

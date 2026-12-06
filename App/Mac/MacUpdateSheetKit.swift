@@ -40,7 +40,7 @@ struct MacUpdateSheet<Header: View, Middle: View, Buttons: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             header
                 .padding(.horizontal, dp(24))
-                .padding(.top, dp(22))
+                .padding(.top, dp(24))
                 .padding(.bottom, dp(16))
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
             if showsMiddle {
@@ -248,7 +248,7 @@ struct MacUpdateStepRow: View {
             }
         }
         .padding(.horizontal, dp(12))
-        .padding(.vertical, dp(9))
+        .padding(.vertical, dp(10))
         .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.move)), value: mark)
         .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.move), fades: true), value: detail)
         .accessibilityElement(children: .combine)
@@ -285,7 +285,7 @@ struct MacUpdateNotes: View {
             Text(title)
                 .font(Font.hq(.footnote).weight(.semibold))
                 .foregroundStyle(Color.hqLabel2)
-            let list = VStack(alignment: .leading, spacing: dp(7)) {
+            let list = VStack(alignment: .leading, spacing: dp(8)) {
                 if let intro {
                     Text(intro).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel)
                         .fixedSize(horizontal: false, vertical: true)

@@ -18,8 +18,8 @@ struct WhatsNewView: View {
         ScrollView {
             VStack(spacing: 0) {
                 header
-                    .padding(.top, dp(22))
-                    .padding(.bottom, dp(22))
+                    .padding(.top, dp(24))
+                    .padding(.bottom, dp(24))
 
                 VStack(alignment: .leading, spacing: dp(16)) {
                     ForEach(Array(release.features.enumerated()), id: \.element.id) { index, feature in
@@ -73,9 +73,9 @@ struct WhatsNewView: View {
             Text("Version \(release.versionLabel)")
                 .font(Font.hq(.caption).weight(.semibold))
                 .foregroundStyle(Color.hqTintText)
-                .padding(.horizontal, dp(11))
+                .padding(.horizontal, dp(12))
                 .padding(.vertical, dp(4))
-                .background(Color.hqTint.opacity(0.14), in: HQPill())
+                .background(Color.hqTint.opacity(0.12), in: HQPill())
                 .accessibilityIdentifier("whats-new.version")
 
             Text(release.title)
@@ -102,7 +102,7 @@ struct WhatsNewView: View {
         return HStack(alignment: .top, spacing: dp(14)) {
             if !typeSize.isAccessibilitySize {
                 RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .fill(accentColor.opacity(0.14))
+                    .fill(accentColor.opacity(0.12))
                     .frame(width: min(badgeSide, 52), height: min(badgeSide, 52))
                     .overlay {
                         Image(systemName: feature.symbol)
@@ -112,7 +112,7 @@ struct WhatsNewView: View {
                     .accessibilityHidden(true)
             }
 
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(feature.title)
                     .font(Font.hq(.headline))
                     .foregroundStyle(Color.hqLabel)

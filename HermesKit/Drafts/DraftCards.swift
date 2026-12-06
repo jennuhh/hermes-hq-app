@@ -95,27 +95,18 @@ nonisolated enum DraftCards {
         guard call.name == tool, call.state != .failed, let text = call.argsText,
               let args = ChatJSON.parse(string: text)?.object else { return nil }
         let body = trimmed(args["body"])
-        let rawApp = trimmed(args["app"])
-        guard !body.isEmpty, !rawApp.isEmpty else { return nil }
-        let rawTo = trimmed(args["to"]), rawSubject = trimmed(args["subject"])
-        let draftId = id(app: rawApp, to: rawTo, subject: rawSubject, body: body)
-        let app = oneLine(rawApp), to = oneLine(rawTo), subject = oneLine(rawSubject)
+        let app = trimmed(args["app"])
+        guard !body.isEmpty, !app.isEmpty else { return nil }
+        let to = trimmed(args["to"]), subject = trimmed(args["subject"])
         let cc = recipients(args["cc"]), bcc = recipients(args["bcc"])
-        var draft = Draft(id: draftId, app: app, to: to, cc: cc, bcc: bcc, subject: subject, body: body)
+        var draft = Draft(id: id(app: app, to: to, subject: subject, body: body), app: app, to: to, cc: cc, bcc: bcc, subject: subject, body: body)
         let parts = split(app: app)
-        draft.appName = oneLine(parts.name)
-        draft.via = oneLine(parts.via)
-        let from = oneLine(trimmed(args["from"]))
-        draft.from = from.isEmpty ? oneLine(parts.from) : from
+        draft.appName = parts.name
+        draft.via = parts.via
+        let from = trimmed(args["from"])
+        draft.from = from.isEmpty ? parts.from : from
         draft.thread = thread(args["thread"])
         return draft
-    }
-
-    private static func oneLine(_ text: String) -> String {
-        text.split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
     }
 
     /// Reads an optional recipient list (`cc` / `bcc`): a string, or an array of strings, as one line joined by
@@ -289,9 +280,8 @@ nonisolated enum DraftCards {
         guard message.role == .user, message.sender == nil, message.job == nil else { return false }
         let text = message.parts.compactMap { if case .text(let t) = $0 { return t } else { return nil } }
             .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.hasPrefix(markLead) || text.hasPrefix(AskCards.markLead) || text.hasPrefix(ClarifyLate.markLead)
-            || text.hasPrefix(ShoppingCards.orderLead) || text.hasPrefix(ShoppingCards.productLead)
-            || text.hasPrefix(TravelCards.lead) || text.hasPrefix(ProactiveDeckCards.markLead) { return false }
+        if text.hasPrefix(markLead) || text.hasPrefix("[Hermes HQ ask ") || text.hasPrefix("[Hermes HQ question ")
+            || text.hasPrefix("[Hermes HQ order ") || text.hasPrefix(TravelCards.lead) { return false }
         return true
     }
 
@@ -420,20 +410,12 @@ nonisolated enum DraftCards {
     static func sendMessage(_ draft: Draft, body: String) -> String {
         let final = body.trimmingCharacters(in: .whitespacesAndNewlines)
         let edited = final != draft.body
-        let safeApp = oneLine(name(draft))
-        let safeTo = oneLine(draft.to)
-        let safePlace = safeTo.isEmpty ? safeApp : "\(safeTo) (\(safeApp))"
-        let safeFrom = oneLine(draft.from)
-        let safeVia = oneLine(draft.via)
-        let safeCc = oneLine(draft.cc)
-        let safeBcc = oneLine(draft.bcc)
-        let safeSubject = oneLine(draft.subject)
         var lines = ["[Hermes HQ draft \(draft.id): send]",
-                     (edited ? editedLead : "") + (safeTo.isEmpty ? "Send this on \(safeApp)" : "Send this to \(safePlace)")
-                         + (safeFrom.isEmpty ? "" : " from \(safeFrom)") + (safeVia.isEmpty ? "" : " (\(safeVia))") + written]
-        if !safeCc.isEmpty { lines.append("Cc: \(safeCc)") }
-        if !safeBcc.isEmpty { lines.append("Bcc: \(safeBcc)") }
-        if !safeSubject.isEmpty { lines.append("Subject: \(safeSubject)") }
+                     (edited ? editedLead : "") + (draft.to.isEmpty ? "Send this on \(name(draft))" : "Send this to \(place(draft))")
+                         + (draft.from.isEmpty ? "" : " from \(draft.from)") + (draft.via.isEmpty ? "" : " (\(draft.via))") + written]
+        if !draft.cc.isEmpty { lines.append("Cc: \(draft.cc)") }
+        if !draft.bcc.isEmpty { lines.append("Bcc: \(draft.bcc)") }
+        if !draft.subject.isEmpty { lines.append("Subject: \(draft.subject)") }
         return lines.joined(separator: "\n") + "\n\n" + final
     }
 
@@ -461,10 +443,7 @@ nonisolated enum DraftCards {
         guard let found = answer(in: text) else { return nil }
         switch found.answer {
         case .skip: return "Don’t send it"
-        case .send:
-            let lines = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n", omittingEmptySubsequences: false)
-            let second = lines.count > 1 ? String(lines[1]) : ""
-            return second.hasPrefix(editedLead) ? "Send it with my edits" : "Send it"
+        case .send: return text.contains("]\n" + editedLead) ? "Send it with my edits" : "Send it"
         }
     }
 

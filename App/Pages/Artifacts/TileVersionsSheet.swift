@@ -323,8 +323,8 @@ private struct TileVersionRow: View {
                                     .font(Font.hq(.caption2).weight(.semibold))
                                     .foregroundStyle(Color.hqTintText)
                                     .padding(.horizontal, dp(6))
-                                    .padding(.vertical, dp(1.5))
-                                    .background(Capsule().fill(Color.hqTint.opacity(0.16)))
+                                    .padding(.vertical, dp(2))
+                                    .background(Capsule().fill(Color.hqTint.opacity(0.18)))
                             }
                         }
                         Text(version.words)

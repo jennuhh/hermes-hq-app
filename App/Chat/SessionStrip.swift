@@ -1160,7 +1160,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
             newConfig = .plain()
             newConfig.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: .medium))
             newConfig.baseForegroundColor = ChatPalette.label2
-            newConfig.contentInsets = NSDirectionalEdgeInsets(top: dp(3), leading: dp(5), bottom: dp(3), trailing: dp(5))
+            newConfig.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(6), bottom: dp(4), trailing: dp(6))
         }
         newChat.configuration = newConfig
     }
@@ -1352,7 +1352,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         guard shows else { return }
         var config: UIButton.Configuration = .plain()
         config.cornerStyle = .capsule
-        config.contentInsets = tabs ? NSDirectionalEdgeInsets(top: dp(3), leading: dp(7), bottom: dp(3), trailing: dp(6))
+        config.contentInsets = tabs ? NSDirectionalEdgeInsets(top: dp(4), leading: dp(8), bottom: dp(4), trailing: dp(6))
             : NSDirectionalEdgeInsets(top: dp(4), leading: dp(6), bottom: dp(4), trailing: dp(8))
         config.attributedTitle = AttributedString("All \(count)", attributes: AttributeContainer([.font: tabs ? macFont(weight: .medium) : phoneFont(weight: .medium)]))
         let chevronSize: CGFloat = tabs ? (9.5 * max(MacIdiom.design, ChatTitleView.macChrome)).rounded() : 9.5

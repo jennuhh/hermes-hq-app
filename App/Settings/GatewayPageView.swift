@@ -636,7 +636,7 @@ struct GatewayRowView: View {
             // the ✓ sat at the far end, about 600 pt from the gateway it marked.
             HStack(alignment: .firstTextBaseline, spacing: DeviceWord.isMac ? MacForm.radioGap : 0) {
             HQRadioMark(selected: row.isCurrent)
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(SettingsRootModel.wrappable(row.title))
                     .font(Font.hq(.body))
                     .foregroundStyle(Color.hqLabel)

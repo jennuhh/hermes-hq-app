@@ -797,15 +797,15 @@ struct SubagentsView: View {
         } label: {
             HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : 12) {
                 HQRadioMark(selected: selected)
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     HStack(spacing: dp(6)) {
                         Text(title)
                             .font(Font.hq(.body))
                             .foregroundStyle(available ? Color.hqLabel : Color.hqLabel2)
                         if selected && state.isBlocked {
-                            statusPill("Not running", foreground: Color.hqOrange, fill: Color.hqOrange.opacity(0.14))
+                            statusPill("Not running", foreground: Color.hqOrange, fill: Color.hqOrange.opacity(0.12))
                         } else if selected {
-                            statusPill("In use", foreground: Color.hqGreen, fill: Color.hqGreen.opacity(0.14))
+                            statusPill("In use", foreground: Color.hqGreen, fill: Color.hqGreen.opacity(0.12))
                         } else if (!available && DelegationMode.isPluginMode(mode)) || isThirdParty {
                             statusPill("Plugin", foreground: Color.hqLabel2, fill: Color.hqFill3)
                         }
@@ -835,7 +835,7 @@ struct SubagentsView: View {
         Text(title)
             .font(Font.hq(.caption2).weight(.semibold))
             .foregroundStyle(foreground)
-            .padding(.horizontal, dp(7))
+            .padding(.horizontal, dp(8))
             .padding(.vertical, dp(2))
             .background(Capsule().fill(fill))
     }
@@ -1119,13 +1119,13 @@ struct SubagentsView: View {
             openRouteEditor(route: route, state: routing.state ?? DelegationRoutingState())
         } label: {
             HStack(alignment: .center, spacing: dp(12)) {
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     HStack(spacing: dp(6)) {
                         Text(route.name)
                             .font(Font.hq(.body).monospaced().weight(.medium))
                             .foregroundStyle(Color.hqLabel)
                         if isDefault {
-                            statusPill("Default", foreground: Color.hqTintText, fill: Color.hqTint.opacity(0.14))
+                            statusPill("Default", foreground: Color.hqTintText, fill: Color.hqTint.opacity(0.12))
                         }
                     }
                     if !route.description.isEmpty {
@@ -1284,7 +1284,7 @@ struct SubagentsView: View {
                                 .font(Font.hq(.body).monospaced())
                                 .foregroundStyle(Color.hqLabel)
                             if isActive {
-                                statusPill("Active", foreground: Color.hqGreen, fill: Color.hqGreen.opacity(0.14))
+                                statusPill("Active", foreground: Color.hqGreen, fill: Color.hqGreen.opacity(0.12))
                             }
                             Spacer(minLength: 8)
                             if isApplying {
@@ -1502,9 +1502,9 @@ private struct ProfileRouteRow: View {
                         Text("Default")
                             .font(Font.hq(.caption2).weight(.semibold))
                             .foregroundStyle(Color.hqTintText)
-                            .padding(.horizontal, dp(7))
+                            .padding(.horizontal, dp(8))
                             .padding(.vertical, dp(2))
-                            .background(Capsule().fill(Color.hqTint.opacity(0.14)))
+                            .background(Capsule().fill(Color.hqTint.opacity(0.12)))
                     }
                 }
             }

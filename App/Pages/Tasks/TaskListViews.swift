@@ -98,7 +98,7 @@ struct TaskMoreRow: View {
         .font(Font.hq(.footnote))
         .foregroundStyle(Color.hqTintText)
         // In line with the tasks' names (the circle's 22 pt and its 12 pt gap).
-        .padding(.leading, ListGutter.side + dp(22) + dp(12))
+        .padding(.leading, ListGutter.side + dp(24) + dp(12))
         .padding(.trailing, ListGutter.side)
         .padding(.vertical, dp(8))
         .frame(maxWidth: .infinity, minHeight: dp(36), alignment: .leading)
@@ -120,7 +120,7 @@ struct TaskCardButtonStyle: ButtonStyle {
             .font(Font.hq(.footnote).weight(.semibold))
             .lineLimit(1)
             .padding(.horizontal, dp(12))
-            .padding(.vertical, dp(7))
+            .padding(.vertical, dp(8))
             .opacity(configuration.isPressed ? 0.6 : 1)
             .opacity(enabled ? 1 : 0.45)
         if DeviceWord.isMac || Theme.isDesktop {
@@ -175,7 +175,7 @@ struct TaskOfferCard: View {
         let offer = model.offer
         let lines = offer.asksMove || offer.tasks.isEmpty ? offer.move.map { ($0.title, String?.none) } : offer.tasks.map { ($0.title, $0.due) }
         VStack(alignment: .leading, spacing: dp(8)) {
-            HStack(alignment: .firstTextBaseline, spacing: dp(7)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 if let color = model.color {
                     TaskListDot(color: color, size: 8)
                         .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + HQFont.preferred(.subheadline).capHeight / 2 }
@@ -197,7 +197,7 @@ struct TaskOfferCard: View {
                     .foregroundStyle(Color.hqLabel2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            VStack(alignment: .leading, spacing: dp(5)) {
+            VStack(alignment: .leading, spacing: dp(6)) {
                 ForEach(Array(lines.prefix(TaskOfferCardModel.shown).enumerated()), id: \.offset) { _, line in
                     HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                         Image(systemName: "circle")
@@ -222,13 +222,13 @@ struct TaskOfferCard: View {
                     Text("+\(lines.count - TaskOfferCardModel.shown) more")
                         .font(Font.hq(.caption))
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.leading, dp(22))
+                        .padding(.leading, dp(24))
                 }
             }
             PagesFlowLayout(spacing: dp(8), lineSpacing: 8) {
                 ForEach(model.buttons, id: \.self) { button in
                     Button { tap(button) } label: {
-                        HStack(spacing: dp(5)) {
+                        HStack(spacing: dp(6)) {
                             if model.busy, button.main { ProgressView().controlSize(.mini) }
                             Text(button.title)
                         }
@@ -244,7 +244,7 @@ struct TaskOfferCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(TaskCardBackground())
         .padding(.horizontal, DeviceWord.isMac ? ListGutter.side : 16)
-        .padding(.vertical, dp(5))
+        .padding(.vertical, dp(6))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tasks.offer.\(offer.list)")
     }
@@ -264,7 +264,7 @@ struct TaskCloseOfferCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: dp(10)) {
-            HStack(alignment: .firstTextBaseline, spacing: dp(7)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 Image(systemName: "checkmark.circle")
                     .font(Font.hq(.footnote).weight(.semibold))
                     .foregroundStyle(TodoInk.color(.ready))
@@ -455,7 +455,7 @@ struct TaskListEditView: View {
                     model.save()
                 } label: {
                     Image(systemName: icon)
-                        .font(.system(size: HQFont.scaled(16), weight: .medium))   // a11y-font-ok: an icon inside its tile; both follow UI Scale
+                        .font(.system(size: HQFont.scaled(16), weight: .medium))   // a11y-font-ok, scale-ok: an icon inside its tile; both follow UI Scale
                         .foregroundStyle(picked ? Color.hqOnTint : Color.hqLabel)
                         .frame(width: HQFont.scaled(36), height: HQFont.scaled(36))
                         .background(Circle().fill(picked ? (color?.ink ?? Color.hqTint) : Color.hqFill3))

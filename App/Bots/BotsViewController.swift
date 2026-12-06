@@ -641,7 +641,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
                 cell.contentConfiguration = UIHostingConfiguration {
                     BotSectionHeaderView(title: section.title ?? "", count: section.bots.count + section.rooms.count, collapsed: collapsed,
                                          unit: section.rooms.isEmpty ? ("bot", "bots") : ("chat", "chats"), actions: actions)
-                        .background(highlighted ? Color.hqTint.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: dp(12), style: .continuous))
+                        .background(highlighted ? Color.hqTint.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: dp(12), style: .continuous))
                 }.hqMargins()
                 .margins(.all, 0)
                 .minSize(height: BackdropCards.live ? 0 : nil)   // [soft-cards] on a card the name is 34 pt, under a list row's 44 pt least
@@ -652,7 +652,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
                 cell.contentConfiguration = UIHostingConfiguration {
                     BotSectionHeaderView(title: section.title ?? "", count: section.bots.count + section.rooms.count, collapsed: collapsed,
                                          unit: section.rooms.isEmpty ? ("bot", "bots") : ("chat", "chats"))
-                        .background(highlighted ? Color.hqTint.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: dp(12), style: .continuous))
+                        .background(highlighted ? Color.hqTint.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: dp(12), style: .continuous))
                 }.hqMargins()
                 .margins(.all, 0)
                 .minSize(height: BackdropCards.live ? 0 : nil)   // [soft-cards] on a card the name is 34 pt, under a list row's 44 pt least
@@ -664,7 +664,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
                 let highlighted = self.organizer?.dropTarget == id
                 cell.contentConfiguration = UIHostingConfiguration {
                     BotSectionHeaderView(title: section.title ?? "", count: count, collapsed: collapsed, unit: ("group chat", "group chats"))
-                        .background(highlighted ? Color.hqTint.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: dp(12), style: .continuous))
+                        .background(highlighted ? Color.hqTint.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: dp(12), style: .continuous))
                 }.hqMargins()
                 .margins(.all, 0)
                 .minSize(height: BackdropCards.live ? 0 : nil)   // [soft-cards] on a card the name is 34 pt, under a list row's 44 pt least

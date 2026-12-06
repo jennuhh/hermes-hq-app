@@ -50,14 +50,14 @@ struct ConnectorAdvancedView: View {
                 case .missing:
                     Text("This connector is not in your gateway’s configuration."
                          + (page.server?.plugin.map { " It comes from the \($0) plugin." } ?? ""))
-                        .foregroundStyle(Color.hqLabel2).padding(.vertical, dp(3))
+                        .foregroundStyle(Color.hqLabel2).padding(.vertical, dp(4))
                         .accessibilityIdentifier("connector-config-missing")
                 case .failed:
                     VStack(alignment: .leading, spacing: dp(8)) {
                         Text("Couldn’t load the configuration.").foregroundStyle(Color.hqLabel2)
                         Button("Try Again") { Task { await load() } }.hqBorderedButtonStyle()
                     }
-                    .padding(.vertical, dp(3))
+                    .padding(.vertical, dp(4))
                 }
             } header: { HQSectionLabel {
                 Text("Configuration")

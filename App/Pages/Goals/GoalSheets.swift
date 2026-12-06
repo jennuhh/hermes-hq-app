@@ -120,7 +120,7 @@ struct GoalUpdateView: View {
                 .padding(.bottom, dp(14))
                 .accessibilityIdentifier("goal.update.was")
         }
-        .padding(.horizontal, dp(18))
+        .padding(.horizontal, dp(20))
         .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }

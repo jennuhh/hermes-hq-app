@@ -703,8 +703,8 @@ final class ModelRowCell: UITableViewCell {
         }
         // 9 pt top and bottom: a one-line row is 40 pt, and titles still wrap at the larger text sizes.
         NSLayoutConstraint.activate([
-            labels.topAnchor.constraint(equalTo: contentView.topAnchor, constant: dp(9)),
-            labels.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -dp(9)),
+            labels.topAnchor.constraint(equalTo: contentView.topAnchor, constant: dp(10)),
+            labels.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -dp(10)),
             check.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor, constant: -dp(4)),
             check.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             check.widthAnchor.constraint(equalToConstant: Self.checkColumn),

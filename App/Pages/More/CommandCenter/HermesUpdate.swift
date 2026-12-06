@@ -1216,7 +1216,7 @@ private struct HermesUpdateStepRow: View {
                     .foregroundStyle(Color.hqLabel2)
             }
         }
-        .padding(.vertical, dp(3))
+        .padding(.vertical, dp(4))
         .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.move)), value: step.state)
         .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.move), fades: true), value: step.detail)
         .accessibilityElement(children: .combine)
@@ -1244,7 +1244,7 @@ struct HermesUpdateRow: View {
     var body: some View {
         Button { run.show(from: nil) } label: {
             HStack(spacing: dp(12)) {
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(run.isRunning ? run.rowTitle : run.headline).foregroundStyle(Color.hqTintText)
                     if let status = run.isRunning ? run.rowStatus : run.line {
                         Text(status).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)

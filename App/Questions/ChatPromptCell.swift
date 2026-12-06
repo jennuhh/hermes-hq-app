@@ -106,10 +106,10 @@ final class ChatPromptCell: ChatBaseCell {
         paper.layer.cornerRadius = dp(12); paper.layer.cornerCurve = .continuous
         card.addSubview(paper)
         quote.isUserInteractionEnabled = false; quote.isHidden = true
-        quote.layer.cornerRadius = dp(1.5)
+        quote.layer.cornerRadius = dp(2)
         card.addSubview(quote)
         bodyBar.isUserInteractionEnabled = false; bodyBar.isHidden = true
-        bodyBar.layer.cornerRadius = 1.25
+        bodyBar.layer.cornerRadius = 2
         card.addSubview(bodyBar)
         draftDivider.isUserInteractionEnabled = false; draftDivider.isHidden = true
         draftDivider.backgroundColor = ChatPalette.separator
@@ -241,14 +241,14 @@ final class ChatPromptCell: ChatBaseCell {
             if let bar = l.draft?.bodyBar {
                 bodyBar.frame = bar.offsetBy(dx: -frame.minX, dy: -frame.minY)
                 bodyBar.backgroundColor = (l.draft?.bodyBarTint == true)
-                    ? ChatPalette.tint.withAlphaComponent(0.55)
+                    ? ChatPalette.tint.withAlphaComponent(0.56)
                     : ChatPalette.separator
             }
             draftDivider.isHidden = l.draft?.footerDivider == nil
             if let div = l.draft?.footerDivider {
                 let hair = HQShape.pixel(traitCollection.displayScale)
                 draftDivider.frame = CGRect(x: div.minX - frame.minX, y: div.minY - frame.minY, width: div.width, height: hair)
-                draftDivider.backgroundColor = ChatPalette.separator.withAlphaComponent(0.55)
+                draftDivider.backgroundColor = ChatPalette.separator.withAlphaComponent(0.56)
             }
         } else {
             card.isHidden = true

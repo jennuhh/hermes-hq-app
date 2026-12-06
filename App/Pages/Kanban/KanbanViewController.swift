@@ -1369,7 +1369,7 @@ struct KanbanAboutView: View {
                             .fill(KanbanTone.color(status))
                             .frame(width: dp(9), height: dp(9))
                             .padding(.top, dp(6))
-                        VStack(alignment: .leading, spacing: dp(3)) {
+                        VStack(alignment: .leading, spacing: dp(4)) {
                             HStack(spacing: dp(6)) {
                                 Text(KanbanModel.label(status))
                                     .font(Font.hq(.body).weight(.semibold))
@@ -1387,7 +1387,7 @@ struct KanbanAboutView: View {
                                 .lineSpacing(1.5)
                         }
                     }
-                    .padding(.vertical, dp(3))
+                    .padding(.vertical, dp(4))
                 }
             }
             Section {

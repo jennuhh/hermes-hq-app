@@ -150,8 +150,8 @@ struct KanbanBoardColumn: Equatable {
         NSLayoutConstraint.activate([
             count.topAnchor.constraint(equalTo: countPill.topAnchor, constant: dp(2)),
             count.bottomAnchor.constraint(equalTo: countPill.bottomAnchor, constant: -dp(2)),
-            count.leadingAnchor.constraint(equalTo: countPill.leadingAnchor, constant: dp(7)),
-            count.trailingAnchor.constraint(equalTo: countPill.trailingAnchor, constant: -dp(7)),
+            count.leadingAnchor.constraint(equalTo: countPill.leadingAnchor, constant: dp(8)),
+            count.trailingAnchor.constraint(equalTo: countPill.trailingAnchor, constant: -dp(8)),
             countPill.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(22)),
         ])
 
@@ -162,9 +162,9 @@ struct KanbanBoardColumn: Equatable {
         lock.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         let header = UIStackView(arrangedSubviews: [dot, name, lock, UIView(), countPill])
-        header.spacing = dp(7)
+        header.spacing = dp(8)
         header.alignment = .center
-        header.setCustomSpacing(dp(5), after: name)
+        header.setCustomSpacing(dp(6), after: name)
         header.translatesAutoresizingMaskIntoConstraints = false
         if KanbanModel.isLocked(status) {
             header.addInteraction(UIToolTipInteraction(defaultToolTip: KanbanModel.lockedReason(status)))
@@ -210,10 +210,10 @@ struct KanbanBoardColumn: Equatable {
         NSLayoutConstraint.activate([
             dot.widthAnchor.constraint(equalToConstant: dp(8)),
             dot.heightAnchor.constraint(equalToConstant: dp(8)),
-            header.topAnchor.constraint(equalTo: topAnchor, constant: dp(11)),
+            header.topAnchor.constraint(equalTo: topAnchor, constant: dp(12)),
             header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(12)),
             header.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(10 + ScrollBarLane.listTrailing)),
-            headerDivider.topAnchor.constraint(equalTo: header.bottomAnchor, constant: dp(9)),
+            headerDivider.topAnchor.constraint(equalTo: header.bottomAnchor, constant: dp(10)),
             headerDivider.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(10)),
             headerDivider.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(10)),
             dividerHeight,
@@ -249,19 +249,19 @@ struct KanbanBoardColumn: Equatable {
 
     /// A quiet recessed lane: cards sit crisply on it in both light and dark, across Native and themed skins.
     private static let panelFill = UIColor { @Sendable traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.042) : UIColor(white: 0, alpha: 0.032)
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.04) : UIColor(white: 0, alpha: 0.04)
     }
 
     private static let panelBorder = UIColor { @Sendable traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.075) : UIColor(white: 0, alpha: 0.065)
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.06)
     }
 
     private static let countPillFill = UIColor { @Sendable traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.085) : UIColor(white: 0, alpha: 0.065)
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.06)
     }
 
     private static let dividerTone = UIColor { @Sendable traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.07) : UIColor(white: 0, alpha: 0.06)
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.06)
     }
 
     /// Multiplies a dynamic colour's resolved alpha rather than replacing it (so translucent tokens like `label3` stay muted).
@@ -295,7 +295,7 @@ struct KanbanBoardColumn: Equatable {
 
         panel.layer.cornerRadius = desktop ? HQShape.desktopRadius(.card) : MacRadius.card
         if dropping {
-            panel.backgroundColor = HQPalette.tint.withAlphaComponent(0.085)
+            panel.backgroundColor = HQPalette.tint.withAlphaComponent(0.08)
             panel.layer.borderWidth = HQShape.line(2)
             panel.layer.borderColor = HQPalette.tint.resolvedColor(with: traitCollection).cgColor
         } else {
@@ -319,11 +319,11 @@ struct KanbanBoardColumn: Equatable {
 
         count.font = HQFont.digits(13, weight: isBlockedActive || isRunningActive ? .semibold : .medium, like: .footnote)
         if isBlockedActive {
-            countPill.backgroundColor = HQPalette.red.withAlphaComponent(0.14)
+            countPill.backgroundColor = HQPalette.red.withAlphaComponent(0.12)
             count.textColor = HQPalette.red
         } else if isRunningActive {
             let green = UIColor(Color.hqGreen)
-            countPill.backgroundColor = green.withAlphaComponent(0.14)
+            countPill.backgroundColor = green.withAlphaComponent(0.12)
             count.textColor = green
         } else if isEmpty {
             countPill.backgroundColor = .clear
@@ -451,13 +451,13 @@ struct KanbanCardView: View {
         let shape = RoundedRectangle(cornerRadius: desktop ? HQShape.desktopRadius(.control) : Self.radius, style: .continuous)
         let cardFill: Color = desktop ? Color.hqGroupedCard : Color(uiColor: HQPalette.card)
         let strokeColor: Color = selected
-            ? Color.hqTint.opacity(0.65)
+            ? Color.hqTint.opacity(0.68)
             : Color(uiColor: desktop ? UIColor(Color.hqStroke) : HQPalette.cardEdge)
 
         VStack(alignment: .leading, spacing: dp(8)) {
             Text(row.title.isEmpty ? row.id : row.title)
                 .font(Font.hq(.subheadline).weight(.medium))
-                .foregroundStyle(row.isDone ? Color.hqLabel.opacity(0.78) : Color.hqLabel)
+                .foregroundStyle(row.isDone ? Color.hqLabel.opacity(0.8) : Color.hqLabel)
                 .lineSpacing(1.5)
                 .lineLimit(4)
                 .fixedSize(horizontal: false, vertical: true)
@@ -466,7 +466,7 @@ struct KanbanCardView: View {
             if !row.alertBits.isEmpty {
                 VStack(alignment: .leading, spacing: dp(4)) {
                     ForEach(Array(row.alertBits.enumerated()), id: \.offset) { _, bit in
-                        HStack(alignment: .firstTextBaseline, spacing: dp(5)) {
+                        HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                             Image(systemName: "exclamationmark.circle.fill")
                                 .font(Font.hq(.caption2))
                                 .foregroundStyle(Color.hqRed)
@@ -475,19 +475,19 @@ struct KanbanCardView: View {
                                 .foregroundStyle(Color.hqRed)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        .padding(.horizontal, dp(7))
+                        .padding(.horizontal, dp(8))
                         .padding(.vertical, dp(4))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background {
                             let badge = RoundedRectangle(cornerRadius: desktop ? HQShape.desktopRadius(.inline) : 6, style: .continuous)
                             badge.fill(Color.hqRed.opacity(0.10))
-                                .overlay(badge.strokeBorder(Color.hqRed.opacity(0.22), lineWidth: HQShape.hairline))
+                                .overlay(badge.strokeBorder(Color.hqRed.opacity(0.24), lineWidth: HQShape.hairline))
                         }
                     }
                 }
             }
             if let running = row.runningText {
-                HStack(spacing: dp(5)) {
+                HStack(spacing: dp(6)) {
                     Circle()
                         .fill(Color.hqGreen)
                         .frame(width: dp(6), height: dp(6))
@@ -497,12 +497,12 @@ struct KanbanCardView: View {
                         .foregroundStyle(Color.hqGreen)
                         .lineLimit(1)
                 }
-                .padding(.horizontal, dp(7))
-                .padding(.vertical, dp(3.5))
+                .padding(.horizontal, dp(8))
+                .padding(.vertical, dp(4))
                 .background {
                     let badge = RoundedRectangle(cornerRadius: desktop ? HQShape.desktopRadius(.inline) : 6, style: .continuous)
                     badge.fill(Color.hqGreen.opacity(0.10))
-                        .overlay(badge.strokeBorder(Color.hqGreen.opacity(0.20), lineWidth: HQShape.hairline))
+                        .overlay(badge.strokeBorder(Color.hqGreen.opacity(0.18), lineWidth: HQShape.hairline))
                 }
             }
 
@@ -514,7 +514,7 @@ struct KanbanCardView: View {
         .background {
             ZStack {
                 shape.fill(cardFill)
-                if selected { shape.fill(Color.hqTint.opacity(0.13)) }
+                if selected { shape.fill(Color.hqTint.opacity(0.12)) }
             }
         }
         .overlay(shape.strokeBorder(strokeColor, lineWidth: selected ? HQShape.line(1.5) : HQShape.hairline))
@@ -554,7 +554,7 @@ struct KanbanCardView: View {
                         KanbanPriorityMark(priority: row.priority, compact: true)
                     }
                     if let comments = row.commentCount {
-                        HStack(spacing: dp(2.5)) {
+                        HStack(spacing: dp(2)) {
                             Image(systemName: "bubble.left")
                                 .font(Font.hq(.caption2).weight(.medium))
                             Text("\(comments)").monospacedDigit()
@@ -564,11 +564,11 @@ struct KanbanCardView: View {
                         .fixedSize()
                     }
                     if let age = row.ageText {
-                        HStack(spacing: dp(3)) {
+                        HStack(spacing: dp(4)) {
                             if row.isDone {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(Font.hq(.caption2))
-                                    .foregroundStyle(Color.hqGreen.opacity(0.85))
+                                    .foregroundStyle(Color.hqGreen.opacity(0.8))
                             }
                             Text(age)
                                 .font(Font.hq(.caption))

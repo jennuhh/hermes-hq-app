@@ -254,7 +254,7 @@ final class DesktopTabBar: UIView {
     /// The selection behind the selected tab: a soft grey pill (measured: 7 % black over the light capsule, the page's
     /// near-black in dark).
     nonisolated static let selectionFill = UIColor { @Sendable traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 0, alpha: 0.5) : UIColor(white: 0, alpha: 0.075)
+        traits.userInterfaceStyle == .dark ? UIColor(white: 0, alpha: 0.56) : UIColor(white: 0, alpha: 0.08)
     }
     /// [paper-solid] The selected tab on Paper's solid capsule: its soft grey (as its picked pill), lighter in dark.
     nonisolated static let paperSelection = UIColor { @Sendable traits in
@@ -590,15 +590,15 @@ private final class TabButton: UIControl {
             badgeLeading.priority = .defaultHigh
             self.badgeLeading = badgeLeading
             NSLayoutConstraint.activate([
-                icon.centerXAnchor.constraint(equalTo: centerXAnchor), icon.topAnchor.constraint(equalTo: topAnchor, constant: dp(7)),
+                icon.centerXAnchor.constraint(equalTo: centerXAnchor), icon.topAnchor.constraint(equalTo: topAnchor, constant: dp(8)),
                 icon.heightAnchor.constraint(equalToConstant: dp(22)), icon.widthAnchor.constraint(equalToConstant: dp(30)),
                 label.heightAnchor.constraint(lessThanOrEqualToConstant: dp(16)),
-                label.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: dp(3)),
+                label.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: dp(4)),
                 label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(2)), label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(2)),
                 badgeLeading,
                 badgeLabel.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: dp(4)),
                 badgeLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -dp(4)),
-                badgeLabel.centerYAnchor.constraint(equalTo: icon.topAnchor, constant: dp(3)),
+                badgeLabel.centerYAnchor.constraint(equalTo: icon.topAnchor, constant: dp(4)),
                 badgeLabel.heightAnchor.constraint(equalToConstant: dp(16)), badgeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(16)),
             ])
             badgeLabel.layer.cornerRadius = dp(8)

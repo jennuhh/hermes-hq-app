@@ -6,11 +6,10 @@ nonisolated struct FlightsCardRow: Sendable, Hashable {
     var flights: TravelCards.Flights
     var rowId: String
     var messageId: String
-    /// Flight id → asks already sent for this card in this chat.
+    /// Flight id → asks already sent in this chat.
     var asked: [String: Set<TravelCards.Ask>]
     var expanded: Bool
-    var cardKey: String = ""
-    /// True while a booking ask has been sent for any flight in this card.
+    /// True while a booking ask has been sent for any flight in this card (auto-hides other Book buttons).
     var bookingInFlight: Bool { asked.values.contains { $0.contains(.book) } }
 
     func asks(_ flight: TravelCards.Flight) -> Set<TravelCards.Ask> { asked[flight.id] ?? [] }
@@ -20,10 +19,9 @@ nonisolated struct HotelsCardRow: Sendable, Hashable {
     var hotels: TravelCards.Hotels
     var rowId: String
     var messageId: String
-    /// Hotel id → asks already sent for this card in this chat.
+    /// Hotel id → asks already sent in this chat.
     var asked: [String: Set<TravelCards.Ask>]
     var expanded: Bool
-    var cardKey: String = ""
     var bookingInFlight: Bool { asked.values.contains { $0.contains(.book) } }
 
     func asks(_ hotel: TravelCards.Hotel) -> Set<TravelCards.Ask> { asked[hotel.id] ?? [] }
@@ -41,18 +39,18 @@ nonisolated extension PromptRows {
         case TravelCards.flightsTool:
             guard let flights = TravelCards.flights(call) else { return nil }
             let id = "\(message.id)|flights\(call.id)"
-            let cardKey = "\(message.id)|\(call.id)"
-            let asked = input.travel.asked(for: cardKey, ids: flights.flights.map(\.id))
+            var asked: [String: Set<TravelCards.Ask>] = [:]
+            for f in flights.flights { if let a = input.travel.asked[f.id] { asked[f.id] = a } }
             let card = FlightsCardRow(flights: flights, rowId: id, messageId: message.id,
-                                      asked: asked, expanded: input.expanded.contains(id), cardKey: cardKey)
+                                      asked: asked, expanded: input.expanded.contains(id))
             return row(id: id, messageId: message.id, kind: .flights(card), scope: input.scope)
         case TravelCards.hotelsTool:
             guard let hotels = TravelCards.hotels(call) else { return nil }
             let id = "\(message.id)|hotels\(call.id)"
-            let cardKey = "\(message.id)|\(call.id)"
-            let asked = input.travel.asked(for: cardKey, ids: hotels.hotels.map(\.id))
+            var asked: [String: Set<TravelCards.Ask>] = [:]
+            for h in hotels.hotels { if let a = input.travel.asked[h.id] { asked[h.id] = a } }
             let card = HotelsCardRow(hotels: hotels, rowId: id, messageId: message.id,
-                                     asked: asked, expanded: input.expanded.contains(id), cardKey: cardKey)
+                                     asked: asked, expanded: input.expanded.contains(id))
             return row(id: id, messageId: message.id, kind: .hotels(card), scope: input.scope)
         default:
             return nil

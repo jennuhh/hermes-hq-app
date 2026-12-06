@@ -22,7 +22,7 @@ struct PRVerdictMark: View {
                 .foregroundStyle(Color.hqRed)
         case .running:
             ZStack {
-                Circle().stroke(ink.opacity(0.3), lineWidth: dp(1.5))
+                Circle().stroke(ink.opacity(0.32), lineWidth: dp(1.5))
                 Circle().trim(from: 0, to: 0.25).stroke(ink, style: StrokeStyle(lineWidth: dp(1.5), lineCap: .round))
             }
             .frame(width: HQFont.scaled(8), height: HQFont.scaled(8))
@@ -39,7 +39,7 @@ struct PRVerdictView: View {
     var ink: Color
 
     var body: some View {
-        HStack(spacing: dp(3)) {
+        HStack(spacing: dp(4)) {
             PRVerdictMark(verdict: verdict, ink: ink)
             if let words = verdict.words {
                 Text(verbatim: words)

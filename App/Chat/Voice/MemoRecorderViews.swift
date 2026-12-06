@@ -67,7 +67,7 @@ final class MemoHoldRow: UIView {
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         dot.backgroundColor = ChatPalette.alertRed
-        dot.layer.cornerRadius = dp(5)
+        dot.layer.cornerRadius = dp(6)
         addSubview(dot)
         timer.font = MemoRecorderStyle.timerFont(cap: 22, base: .headline)
         timer.textColor = ChatPalette.label
@@ -759,7 +759,7 @@ final class MemoRecorderOverlay: UIView {
 
     private func applyGlowColors() {
         let red = ChatPalette.alertRed.resolvedColor(with: traitCollection)
-        haloGlow.colors = [red.withAlphaComponent(0.5).cgColor, red.withAlphaComponent(0.24).cgColor,
+        haloGlow.colors = [red.withAlphaComponent(0.56).cgColor, red.withAlphaComponent(0.24).cgColor,
                            red.withAlphaComponent(0.08).cgColor, red.withAlphaComponent(0).cgColor]
     }
 

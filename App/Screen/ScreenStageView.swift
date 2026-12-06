@@ -59,7 +59,7 @@ final class ScreenStageView: UIView {
         dimLayer.actions = ["hidden": NSNull(), "bounds": NSNull(), "position": NSNull()]
         layer.addSublayer(dimLayer)
         ring.fillColor = UIColor.white.cgColor
-        ring.strokeColor = UIColor.black.withAlphaComponent(0.6).cgColor
+        ring.strokeColor = UIColor.black.withAlphaComponent(0.56).cgColor
         ring.lineWidth = HQShape.hairline
         ring.path = UIBezierPath(ovalIn: CGRect(x: -7, y: -7, width: 14, height: 14)).cgPath
         ring.opacity = 0

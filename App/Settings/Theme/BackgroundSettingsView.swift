@@ -130,7 +130,7 @@ private struct BackdropThumb: View {
     var body: some View {
         let backdrop = place == .app ? Backdrop.app : Backdrop.chats
         let traits = UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
-        RoundedRectangle(cornerRadius: dp(5), style: .continuous)
+        RoundedRectangle(cornerRadius: dp(6), style: .continuous)
             .fill(backdrop.drawn?.source == nil ? Color.hqFill3 : Color.hqPage)
             .overlay {
                 if let source = backdrop.drawn?.source {
@@ -141,8 +141,8 @@ private struct BackdropThumb: View {
                     Image(systemName: "photo").font(Font.hqSystem(size: HQFont.legibleLiteral(11))).foregroundStyle(Color.hqLabel3)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: dp(5), style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: dp(5), style: .continuous).strokeBorder(Color.hqStroke, lineWidth: HQShape.line(0.5)))
+            .clipShape(RoundedRectangle(cornerRadius: dp(6), style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: dp(6), style: .continuous).strokeBorder(Color.hqStroke, lineWidth: HQShape.line(0.5)))
             .accessibilityHidden(true)
     }
 }
@@ -326,8 +326,8 @@ struct BackgroundPage: View {
                         Text("Blur")
                             .font(Font.hq(.footnote).weight(.semibold))
                             .foregroundStyle(backdrop.blur ? Color.hqOnTint : Color.hqLabel)
-                            .padding(.horizontal, dp(11))
-                            .padding(.vertical, dp(5))
+                            .padding(.horizontal, dp(12))
+                            .padding(.vertical, dp(6))
                             .background(backdrop.blur ? Color.hqTint : Color.hqFill3, in: Capsule())
                     }
                     .buttonStyle(.plain)
@@ -374,8 +374,8 @@ struct BackgroundPage: View {
                 }
             }
         }
-        .padding(.horizontal, dp(13))
-        .padding(.vertical, dp(11))
+        .padding(.horizontal, dp(14))
+        .padding(.vertical, dp(12))
         .background(Color(uiColor: HQPalette.card), in: RoundedRectangle(cornerRadius: dp(14), style: .continuous))
     }
 
@@ -507,7 +507,7 @@ private struct BackdropGrid: View {
                         if preset == .solidTint {
                             Image(systemName: "paintpalette.fill")
                                 .font(Font.hq(.title3))
-                                .foregroundStyle(scheme == .dark ? Color.white.opacity(0.68) : Color.black.opacity(0.42))
+                                .foregroundStyle(scheme == .dark ? Color.white.opacity(0.68) : Color.black.opacity(0.4))
                         }
                     }
                 }
@@ -538,7 +538,7 @@ private struct BackdropGrid: View {
                                 center: .center
                             )
                             Circle()
-                                .fill(Color.black.opacity(0.38))
+                                .fill(Color.black.opacity(0.4))
                                 .frame(width: dp(28), height: dp(28))
                                 .overlay {
                                     Image(systemName: "plus")
@@ -609,7 +609,7 @@ private struct BackdropTile<Face: View>: View {
                 .overlay { face }
                 .clipShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Self.radius, style: .continuous).strokeBorder(Color.hqStroke, lineWidth: HQShape.line(0.5)))
-                .padding(dp(3))
+                .padding(dp(4))
                 .overlay(RoundedRectangle(cornerRadius: Self.radius + 3, style: .continuous)
                     .strokeBorder(selected ? Color.hqTintText : Color.clear, lineWidth: dp(2)))
                 .overlay(alignment: .bottomTrailing) {
@@ -618,7 +618,7 @@ private struct BackdropTile<Face: View>: View {
                             .font(Font.hq(.body))
                             .symbolRenderingMode(.palette)
                             .foregroundStyle(Color.hqOnTint, Color.hqTintText)
-                            .padding(dp(7))
+                            .padding(dp(8))
                     }
                 }
             Text(name)
@@ -749,7 +749,7 @@ private struct BackdropPreview: View {
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel)
                         .padding(.horizontal, dp(8))
-                        .padding(.vertical, dp(3))
+                        .padding(.vertical, dp(4))
                         .background(.thinMaterial, in: .capsule)
                     BubbleCornersPreview(radius: CGFloat(Theme.shared.state.bubbleCorners),
                                          style: BubbleStyles.shown(Theme.shared.state.bubbleStyle),

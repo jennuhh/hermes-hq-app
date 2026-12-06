@@ -207,7 +207,7 @@ struct BrowserCloudSettingsView: View {
         .overlay(alignment: .bottom) {
             if let working = model.working {
                 HStack(spacing: dp(10)) { ProgressView(); Text(working).font(Font.hq(.subheadline)) }
-                    .padding(.horizontal, dp(18)).padding(.vertical, dp(12))
+                    .padding(.horizontal, dp(20)).padding(.vertical, dp(12))
                     .hqGlassEffect(in: .capsule)
                     .padding(.bottom, dp(24))
                     .accessibilityIdentifier("settings.cloud.working")

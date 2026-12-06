@@ -254,7 +254,7 @@ struct SpawnTreeView: View {
             Section {
                 if model.refreshFailed {
                     Text("Couldn’t refresh. Showing the last list.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                        .padding(.vertical, dp(3))
+                        .padding(.vertical, dp(4))
                         .accessibilityIdentifier("spawn-tree.refresh-failed")
                 }
                 Text(model.tree.header)
@@ -355,7 +355,7 @@ struct SpawnRow: View {
     private var content: some View {
         HStack(alignment: .top, spacing: dp(10)) {
             glyph.frame(width: glyphWidth, height: glyphWidth).padding(.top, 1).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(row.record.goal ?? "Subagent").foregroundStyle(Color.hqLabel).lineLimit(2)
                     .multilineTextAlignment(.leading)
                 Text(SpawnTree.detail(row.record, now: now))
@@ -365,7 +365,7 @@ struct SpawnRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if opens {
                 SettingsChevron()
-                    .padding(.top, dp(3)).accessibilityHidden(true)
+                    .padding(.top, dp(4)).accessibilityHidden(true)
             }
         }
         .padding(.vertical, dp(12))

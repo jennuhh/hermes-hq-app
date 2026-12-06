@@ -79,7 +79,7 @@ final class ChatPlaceholderView: UIView {
         lines.forEach { $0.layer.cornerRadius = 8 }
         shimmer.startPoint = CGPoint(x: 0, y: 0.5)
         shimmer.endPoint = CGPoint(x: 1, y: 0.5)
-        shimmer.colors = [UIColor.black.withAlphaComponent(0.55).cgColor, UIColor.black.cgColor, UIColor.black.withAlphaComponent(0.55).cgColor]
+        shimmer.colors = [UIColor.black.withAlphaComponent(0.56).cgColor, UIColor.black.cgColor, UIColor.black.withAlphaComponent(0.56).cgColor]
         shimmer.locations = [0, 0.5, 1]
         skeleton.layer.mask = shimmer
         skeleton.isAccessibilityElement = true
@@ -130,7 +130,7 @@ final class ChatPlaceholderView: UIView {
                 .applying(UIImage.SymbolConfiguration(weight: .medium))
             config.imagePadding = 6
             config.cornerStyle = .capsule
-            config.contentInsets = NSDirectionalEdgeInsets(top: dp(10), leading: dp(18), bottom: dp(10), trailing: dp(18))
+            config.contentInsets = NSDirectionalEdgeInsets(top: dp(10), leading: dp(20), bottom: dp(10), trailing: dp(20))
             config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
                 var outgoing = incoming
                 outgoing.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: HQFont.system(ofSize: 15, weight: .semibold))
@@ -172,7 +172,7 @@ final class ChatPlaceholderView: UIView {
         stack.setCustomSpacing(dp(4), after: titleLabel)
         stack.setCustomSpacing(dp(16), after: bodyLabel)
         stack.setCustomSpacing(dp(4), after: capsules)
-        stack.setCustomSpacing(dp(18), after: nameButton)
+        stack.setCustomSpacing(dp(20), after: nameButton)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: ChatPlaceholderView, _) in
             view.fitCapsuleCorners()
             view.setNeedsLayout()

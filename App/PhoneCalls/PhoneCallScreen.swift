@@ -204,7 +204,7 @@ struct PhoneCallScreen: View {
                         ScrollView {
                             questionCard(question, call: call)
                                 .padding(.horizontal, dp(12))
-                                .padding(.vertical, dp(5))
+                                .padding(.vertical, dp(6))
                                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { questionHeight = $0 }
                         }
                         .scrollBounceBehavior(.basedOnSize)
@@ -235,7 +235,7 @@ struct PhoneCallScreen: View {
         let waiting = call.question != nil && call.state != .ending
         return HStack(spacing: dp(12)) {
             PhoneMarkView(mark: waiting ? .warning : .phone, size: dp(38))
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(waiting ? "Waiting on you" : call.statusText)
                     .font(Font.hq(.headline)).accessibilityIdentifier("phone.call.status")
                 Text(waiting ? "They are holding" : call.recorded ? "Recorded" : "Not recorded")
@@ -319,7 +319,7 @@ struct PhoneCallScreen: View {
         }
         .padding(dp(14)).phoneCard(radius: 22)
         .overlay { RoundedRectangle(cornerRadius: HQShape.radius(22, .card)).strokeBorder(Color(uiColor: PhoneCardColors.attention), lineWidth: dp(2)).allowsHitTesting(false) }
-        .shadow(color: Color(uiColor: PhoneCardColors.attention).opacity(0.22), radius: 12, y: 5)
+        .shadow(color: Color(uiColor: PhoneCardColors.attention).opacity(0.24), radius: 12, y: 5)
         .padding(.horizontal, typeSize.isAccessibilitySize ? dp(12) : 0)
     }
 
@@ -350,9 +350,9 @@ struct PhoneCallScreen: View {
                                 .accessibilityIdentifier("phone.tell.send")
                         }
                     }
-                    .padding(.horizontal, dp(15)).frame(minHeight: dp(44))
+                    .padding(.horizontal, dp(16)).frame(minHeight: dp(44))
                     .background(Color.phoneCardFill, in: .capsule)
-                    .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+                    .shadow(color: .black.opacity(0.08), radius: 4, y: 1)
                     .disabled(call.state == .ending || call.sendingMessage)
                     Button("Hang up", systemImage: "phone.down.fill", role: .destructive) { armHangUp() }
                         .labelStyle(.iconOnly)
@@ -360,7 +360,7 @@ struct PhoneCallScreen: View {
                         .foregroundStyle(Color(uiColor: PhoneCardColors.onRed))
                         .frame(width: dp(54), height: dp(54))
                         .background(Color.hqRed, in: .circle)
-                        .shadow(color: Color.hqRed.opacity(0.35), radius: 8, y: 4)
+                        .shadow(color: Color.hqRed.opacity(0.32), radius: 8, y: 4)
                         .buttonStyle(.plain)
                         .disabled(call.state == .ending)
                 }
@@ -419,8 +419,8 @@ struct PhoneCallScreen: View {
             }
         }
         .padding(.horizontal, dp(14)).padding(.vertical, big ? dp(12) : dp(6))
-        .background(Color.phoneCardFill, in: .rect(cornerRadius: big ? dp(22) : dp(29)))
-        .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+        .background(Color.phoneCardFill, in: .rect(cornerRadius: big ? dp(22) : dp(32)))
+        .shadow(color: .black.opacity(0.08), radius: 4, y: 1)
         .transition(.opacity)
     }
 
@@ -508,7 +508,7 @@ private struct PhoneRingingMark: View {
     var body: some View {
         ZStack {
             Circle().fill(Color.hqGreen.opacity(0.12)).frame(width: dp(150), height: dp(150))
-            Circle().fill(Color.hqGreen.opacity(0.19)).frame(width: dp(132), height: dp(132))
+            Circle().fill(Color.hqGreen.opacity(0.18)).frame(width: dp(132), height: dp(132))
                 .scaleEffect(pulse && !reduceMotion ? 1.1 : 0.95)
             PhoneMarkView(mark: .phone, size: dp(74))
         }
@@ -592,14 +592,14 @@ struct PhoneConversation: View {
         let assistant = line.speaker == .assistant
         let speaker = PhoneCallPresentation.speaker(line, botName: botName, calleeName: calleeName, callingOwner: callingOwner)
         let alignment: HorizontalAlignment = owner ? .center : assistant ? .trailing : .leading
-        return VStack(alignment: alignment, spacing: dp(3)) {
+        return VStack(alignment: alignment, spacing: dp(4)) {
             if !owner {
                 Text(speaker).font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel2).padding(.horizontal, dp(6))
             }
             Text(owner ? "\(speaker): \(line.text)" : line.text)
                 .font(Font.hq(owner ? .footnote : .subheadline))
                 .foregroundStyle(assistant ? Color(uiColor: PhoneCardColors.onAccent) : Color.hqLabel)
-                .padding(.horizontal, dp(13)).padding(.vertical, dp(9))
+                .padding(.horizontal, dp(14)).padding(.vertical, dp(10))
                 .background(owner ? Color.hqFill3 : assistant ? Color.hqTint : Color.phoneCardFill,
                             in: .rect(cornerRadius: HQShape.radius(owner ? dp(12) : dp(18), .card)))
         }
@@ -694,7 +694,7 @@ private struct PhoneCallSummary: View {
                     VStack(spacing: dp(8)) {
                         ForEach(PhoneCallPresentation.facts(call, sendsResults: sendsResults)) { fact in
                             let layout = typeSize.isAccessibilitySize
-                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(3))) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(4))) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
                             layout {
                                 Text(fact.id).frame(maxWidth: .infinity, alignment: .leading)
                                 Text(fact.value).foregroundStyle(Color.hqLabel2)
@@ -728,7 +728,7 @@ private struct PhoneCallSummary: View {
                 .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
         }
         .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-        .padding(dp(18)).frame(maxWidth: .infinity, minHeight: dp(145))
+        .padding(dp(20)).frame(maxWidth: .infinity, minHeight: dp(145))
         .phoneCard(radius: 22)
     }
 

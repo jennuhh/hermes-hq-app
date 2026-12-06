@@ -116,7 +116,7 @@ final class PhotoFramerController: UIViewController, UIGestureRecognizerDelegate
 
         for (glyph, size) in [(smallGlyph, 16.0), (largeGlyph, 24.0)] {
             glyph.image = UIImage(systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: .regular))
-            glyph.tintColor = UIColor.white.withAlphaComponent(0.75)
+            glyph.tintColor = UIColor.white.withAlphaComponent(0.8)
             glyph.contentMode = .center
             glyph.isAccessibilityElement = false
             zoomRow.addSubview(glyph)
@@ -449,9 +449,9 @@ private final class FramerWindowView: UIView {
         super.init(frame: frame)
         isAccessibilityElement = false
         dim.fillRule = .evenOdd
-        dim.fillColor = UIColor.black.withAlphaComponent(0.6).cgColor
+        dim.fillColor = UIColor.black.withAlphaComponent(0.56).cgColor
         line.fillColor = nil
-        line.strokeColor = UIColor.white.withAlphaComponent(0.55).cgColor
+        line.strokeColor = UIColor.white.withAlphaComponent(0.56).cgColor
         for shape in [dim, line] {
             shape.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "lineWidth": NSNull()]
             layer.addSublayer(shape)

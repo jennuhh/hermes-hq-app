@@ -382,7 +382,7 @@ struct ManagedAppView: View {
                     ProgressView()
                     Text("Finish the sign-in in your browser.").foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.vertical, dp(3))
+                .padding(.vertical, dp(4))
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("managed-connecting")
                 if operation.link != nil {
@@ -399,7 +399,7 @@ struct ManagedAppView: View {
                     Text(target.detail.isEmpty ? (target.state == .expired ? "Links stay open for a short while. Start again to get a new one." : "Nothing was connected.") : target.detail)
                         .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.vertical, dp(3))
+                .padding(.vertical, dp(4))
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("managed-connect-ended")
                 if !managed.readOnly {
@@ -567,7 +567,7 @@ struct ManagedAppView: View {
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .accessibilityIdentifier("managed-org-admin")
                 }
-                .padding(.vertical, dp(3))
+                .padding(.vertical, dp(4))
             }
         }
         Section {
@@ -575,19 +575,19 @@ struct ManagedAppView: View {
             case .idle, .reading:
                 HStack(spacing: dp(10)) { ProgressView(); Text("Reading the tool list").foregroundStyle(Color.hqLabel2) }
             case .signedOut:
-                Text("Sign in to Nous to read the tool list.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(3))
+                Text("Sign in to Nous to read the tool list.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(4))
             case .gone:
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text("\(app.name) left the catalog.").foregroundStyle(Color.hqLabel)
                     Text("Hermes cannot call it any more.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 }
-                .padding(.vertical, dp(3))
+                .padding(.vertical, dp(4))
             case .unavailable(let reason):
                 VStack(alignment: .leading, spacing: dp(8)) {
                     Text(reason).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
                     Button("Try Again") { Task { await page.readTools() } }.hqBorderedButtonStyle().accessibilityIdentifier("managed-tools-retry")
                 }
-                .padding(.vertical, dp(3))
+                .padding(.vertical, dp(4))
             case .loaded:
                 toolRows(app, managed)
             }
@@ -634,7 +634,7 @@ struct ManagedAppView: View {
         }
         ForEach(page.shownTools) { tool in
             HStack(spacing: dp(16)) {
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(tool.name).font(Font.hq(.body)).foregroundStyle(tool.deprecated ? Color.hqLabel2 : Color.hqLabel)
                     if !tool.description.isEmpty {
                         Text(tool.description).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(2)
@@ -655,7 +655,7 @@ struct ManagedAppView: View {
                     Text("Off").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 }
             }
-            .padding(.vertical, dp(3))
+            .padding(.vertical, dp(4))
             .accessibilityElement(children: .contain)
         }
         if page.deprecatedCount > 0 {
@@ -677,7 +677,7 @@ struct AccountRow: View {
 
     var body: some View {
         HStack(spacing: dp(12)) {
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(account.name).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
                 if account.alias != nil, !account.label.isEmpty {
                     Text(account.label).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(1)
@@ -685,7 +685,7 @@ struct AccountRow: View {
                 if let words = account.statusWords {
                     Text(words).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(tint)
                         .padding(.horizontal, dp(8)).padding(.vertical, dp(2))
-                        .background(tint.opacity(0.14), in: Capsule())
+                        .background(tint.opacity(0.12), in: Capsule())
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -136,7 +136,7 @@ final class MenusSkeletonCell: UITableViewCell {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         selectionStyle = .none
         bar.backgroundColor = HQPalette.fill3
-        bar.layer.cornerRadius = dp(5)
+        bar.layer.cornerRadius = dp(6)
         bar.layer.cornerCurve = .continuous
         contentView.addSubview(bar)
         isAccessibilityElement = false

@@ -136,7 +136,7 @@ struct ProactivityRadioRow: View {
             HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center,
                    spacing: DeviceWord.isMac ? MacForm.radioGap : dp(16)) {
                 HQRadioMark(selected: selected)
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(title).foregroundStyle(Color.hqLabel)
                     Text(detail)
                         .font(Font.hq(.footnote))
@@ -736,7 +736,7 @@ struct ProactivityGuidancePage: View {
                     .padding(.horizontal, dp(10))
                     .padding(.vertical, dp(6))
                     .background(
-                        Capsule().fill(added ? Color.hqFill3.opacity(0.6) : Color.hqFill3)
+                        Capsule().fill(added ? Color.hqFill3.opacity(0.56) : Color.hqFill3)
                     )
                 }
                 .buttonStyle(.plain)

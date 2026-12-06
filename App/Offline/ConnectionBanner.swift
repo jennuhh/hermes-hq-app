@@ -277,7 +277,7 @@ import UIKit
             glass.contentView.addSubview(symbol)
             glass.contentView.addSubview(label)
             let padding = ConnectionBanner.verticalPadding
-            var trailing = label.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(18))
+            var trailing = label.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(20))
             if DeviceWord.isMac {
                 var config = UIButton.Configuration.plain()
                 config.image = UIImage(systemName: "xmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(textStyle: .body, scale: .medium))
@@ -302,7 +302,7 @@ import UIKit
                 glass.bottomAnchor.constraint(equalTo: bottomAnchor),
                 glass.leadingAnchor.constraint(equalTo: leadingAnchor),
                 glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-                symbol.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(18)),
+                symbol.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(20)),
                 symbol.centerYAnchor.constraint(equalTo: label.centerYAnchor),
                 label.leadingAnchor.constraint(equalTo: symbol.trailingAnchor, constant: dp(10)),
                 trailing,

@@ -49,8 +49,8 @@ nonisolated enum MathTypeset {
             out = out.replacingOccurrences(of: "\\begin{\(from)}", with: "\\begin{\(to)}")
                 .replacingOccurrences(of: "\\end{\(from)}", with: "\\end{\(to)}")
         }
-        // An array is a matrix without its optional alignment & column letters; a box and a brace have no drawing here, their content does.
-        out = out.replacingOccurrences(of: #"\\begin\{array\}(?:\s*\[[^\]]*\])?\s*\{[^{}]*\}"#, with: #"\\begin{matrix}"#, options: .regularExpression)
+        // An array is a matrix without its column letters; a box and a brace have no drawing here, their content does.
+        out = out.replacingOccurrences(of: #"\\begin\{array\}\s*\{[^{}]*\}"#, with: #"\\begin{matrix}"#, options: .regularExpression)
             .replacingOccurrences(of: "\\end{array}", with: "\\end{matrix}")
         for name in ["\\boxed", "\\underbrace", "\\overbrace", "\\displaystyle", "\\textstyle"] {
             out = out.replacingOccurrences(of: name, with: "")
@@ -206,33 +206,28 @@ nonisolated final class MathAttachment: NSTextAttachment, @unchecked Sendable {
 
     /// The formula in `color` as it resolves now (the row draws under its own traits).
     func picture(_ color: UIColor) -> UIImage? {
-        let traits = UITraitCollection.current
-        let ink = color.resolvedColor(with: traits)
+        let ink = color.resolvedColor(with: UITraitCollection.current)
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         ink.getRed(&r, green: &g, blue: &b, alpha: &a)
-        let colorKey = "\(Int(r * 255)).\(Int(g * 255)).\(Int(b * 255)).\(Int(a * 255))"
-        let scale = max(1, traits.displayScale)
-        let localKey = "\(colorKey)@\(Int((scale * 100).rounded()))"
+        let key = "\(Int(r * 255)).\(Int(g * 255)).\(Int(b * 255)).\(Int(a * 255))"
         lock.lock()
-        if let known = drawn[localKey] {
+        if let known = drawn[key] {
             lock.unlock()
             return known
         }
         lock.unlock()
-        if let shared = MathTypeset.cachedImage(latex: latex, size: size, block: block, colorKey: colorKey, scale: scale) {
+        let scale = UITraitCollection.current.displayScale
+        if let shared = MathTypeset.cachedImage(latex: latex, size: size, block: block, colorKey: key, scale: scale) {
             lock.lock()
             if drawn.count > 4 { drawn.removeAll() }
-            drawn[localKey] = shared
+            drawn[key] = shared
             lock.unlock()
             return shared
         }
         guard let display = MathTypeset.line(latex, size: size, block: block) else { return nil }
         let renderSize = bounds.size
         let floor = (descent + Self.pad).rounded(.up)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = scale
-        format.opaque = false
-        let image = UIGraphicsImageRenderer(size: renderSize, format: format).image { context in
+        let image = UIGraphicsImageRenderer(size: renderSize).image { context in
             let cg = context.cgContext
             cg.saveGState()
             cg.translateBy(x: 0, y: renderSize.height)
@@ -240,10 +235,10 @@ nonisolated final class MathAttachment: NSTextAttachment, @unchecked Sendable {
             display.draw(in: cg, at: CGPoint(x: Self.pad, y: floor), color: ink)
             cg.restoreGState()
         }
-        MathTypeset.storeImage(image, latex: latex, size: size, block: block, colorKey: colorKey, scale: scale)
+        MathTypeset.storeImage(image, latex: latex, size: size, block: block, colorKey: key, scale: scale)
         lock.lock()
         if drawn.count > 4 { drawn.removeAll() }
-        drawn[localKey] = image
+        drawn[key] = image
         lock.unlock()
         return image
     }

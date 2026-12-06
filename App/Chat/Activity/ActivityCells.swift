@@ -288,7 +288,7 @@ final class DelegateCardCell: ChatBaseCell {
             border.lineWidth = max(HQShape.pixel(traitCollection.displayScale), 1)
             layer.addSublayer(border)
             status.contentMode = .scaleAspectFit
-            dot.layer.cornerRadius = dp(3)
+            dot.layer.cornerRadius = dp(4)
             for v: UIView in [breathe, status, dot, goal, meta, timer, agent, ticker] { addSubview(v) }
             agent.tintColor = ChatPalette.label3
             agent.contentMode = .scaleAspectFit
@@ -1462,7 +1462,7 @@ final class TasksAddedCell: ChatBaseCell {
 
     private func setButton(_ button: UIButton, _ title: String, font: UIFont) {
         button.setAttributedTitle(NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.tintText]), for: .normal)
-        button.setAttributedTitle(NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.tintText.withAlphaComponent(0.5)]), for: .highlighted)
+        button.setAttributedTitle(NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.tintText.withAlphaComponent(0.56)]), for: .highlighted)
     }
 
     private func paintHeader() {
@@ -1825,7 +1825,7 @@ final class TasksOfferCell: ChatBaseCell {
         button.isHidden = title == nil
         guard let title else { return }
         button.setAttributedTitle(NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.tintText]), for: .normal)
-        button.setAttributedTitle(NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.tintText.withAlphaComponent(0.5)]), for: .highlighted)
+        button.setAttributedTitle(NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.tintText.withAlphaComponent(0.56)]), for: .highlighted)
         button.setAttributedTitle(NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.label3]), for: .disabled)
         button.accessibilityLabel = title
     }
@@ -2099,7 +2099,7 @@ final class TaskCloseCell: ChatBaseCell {
         if showsUndo {
             let font = t.font
             undoButton.setAttributedTitle(NSAttributedString(string: "Undo", attributes: [.font: font, .foregroundColor: ChatPalette.tintText]), for: .normal)
-            undoButton.setAttributedTitle(NSAttributedString(string: "Undo", attributes: [.font: font, .foregroundColor: ChatPalette.tintText.withAlphaComponent(0.5)]), for: .highlighted)
+            undoButton.setAttributedTitle(NSAttributedString(string: "Undo", attributes: [.font: font, .foregroundColor: ChatPalette.tintText.withAlphaComponent(0.56)]), for: .highlighted)
             undoButton.setAttributedTitle(NSAttributedString(string: "Undo", attributes: [.font: font, .foregroundColor: ChatPalette.label3]), for: .disabled)
             undoButton.accessibilityLabel = "Undo"
             undoButton.accessibilityHint = "Puts the task back on your list"

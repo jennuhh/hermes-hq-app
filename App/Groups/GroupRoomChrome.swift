@@ -519,8 +519,8 @@ final class RoomReplyChip: UIView {
             glass.topAnchor.constraint(equalTo: topAnchor), glass.bottomAnchor.constraint(equalTo: bottomAnchor),
             glass.leadingAnchor.constraint(equalTo: leadingAnchor), glass.trailingAnchor.constraint(equalTo: trailingAnchor),
             texts.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(16)),
-            texts.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: dp(9)),
-            texts.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -dp(9)),
+            texts.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: dp(10)),
+            texts.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -dp(10)),
             texts.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -dp(4)),
             close.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(4)),
             close.centerYAnchor.constraint(equalTo: glass.contentView.centerYAnchor),
@@ -872,8 +872,8 @@ private final class RoomMentionRow: UIControl {
             face.widthAnchor.constraint(equalToConstant: dp(28)), face.heightAnchor.constraint(equalToConstant: dp(28)),
             texts.leadingAnchor.constraint(equalTo: face.trailingAnchor, constant: dp(10)),
             texts.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -dp(14)),
-            texts.topAnchor.constraint(equalTo: topAnchor, constant: dp(7)),
-            texts.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(7)),
+            texts.topAnchor.constraint(equalTo: topAnchor, constant: dp(8)),
+            texts.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(8)),
             heightAnchor.constraint(greaterThanOrEqualToConstant: dp(48)),
         ])
         isAccessibilityElement = true

@@ -192,7 +192,7 @@ class ChatBaseCell: UITableViewCell {
         let bar = UIView(frame: CGRect(x: dp(5), y: dp(2), width: dp(3), height: max(0, contentView.bounds.height - dp(4))))
         bar.autoresizingMask = [.flexibleHeight]
         bar.backgroundColor = tintColor
-        bar.layer.cornerRadius = dp(1.5)
+        bar.layer.cornerRadius = dp(2)
         bar.isUserInteractionEnabled = false
         bar.accessibilityIdentifier = "chat.spoken-bar"
         bar.isAccessibilityElement = true
@@ -451,7 +451,7 @@ final class BubbleShapeView: UIView {
     /// [tinted-dark] `card`: a dark tinted bubble, which is a soft card and takes Soft Cards' hairline where the skin
     /// draws no line of its own.
     private func drawEdge(contrast: Bool, mine: Bool, card: Bool = false) {
-        let own = contrast ? (mine ? UIColor(white: 0, alpha: 0.3) : ChatPalette.label3).resolvedColor(with: traitCollection) : replyLine
+        let own = contrast ? (mine ? UIColor(white: 0, alpha: 0.32) : ChatPalette.label3).resolvedColor(with: traitCollection) : replyLine
         let cardLine = own == nil && card
         let colour = own ?? (card ? SoftCard.edge.resolvedColor(with: traitCollection) : nil)
         guard let colour else {
@@ -595,7 +595,7 @@ final class BubbleShapeView: UIView {
             // Increase Contrast: bubbles gain an edge (spec 06 §1.2).
             shapeLayer.lineWidth = HQShape.hairline
             shapeLayer.strokeColor = (isUser
-                ? UIColor(white: 0, alpha: 0.3) : ChatPalette.label3).resolvedColor(with: traitCollection).cgColor
+                ? UIColor(white: 0, alpha: 0.32) : ChatPalette.label3).resolvedColor(with: traitCollection).cgColor
         } else if let line = replyLine {
             shapeLayer.lineWidth = replyLineWidth
             shapeLayer.strokeColor = line.cgColor
@@ -1158,7 +1158,7 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     /// highlight too: the white read as a grey, stuck selection there (Mac polish #74).
     static func selectionColor(mine: Bool, desktopLook: Bool) -> UIColor {
         // [paper-ink] Your words' own ink at 35 %: white on a tint bubble as before, dark on Paper's light box.
-        mine && !desktopLook ? ChatPalette.meText.withAlphaComponent(0.35) : DesktopFrost.tint(ChatPalette.tint)
+        mine && !desktopLook ? ChatPalette.meText.withAlphaComponent(0.32) : DesktopFrost.tint(ChatPalette.tint)
     }
 
     /// The point (bubble coordinates) is on the message's words.
@@ -1690,7 +1690,7 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         addGestureRecognizer(links)
         linkTap = links
         liveDot.backgroundColor = ChatPalette.tint
-        liveDot.layer.cornerRadius = dp(3.5)
+        liveDot.layer.cornerRadius = dp(4)
         liveDot.isHidden = true
         liveDot.isUserInteractionEnabled = false
         rowButton.addSubview(liveDot)
@@ -2316,7 +2316,7 @@ final class RetryCapsule: UIControl {
 
     private func recolor() {
         let accent = ChatPalette.tint.resolvedColor(with: traitCollection)
-        border.strokeColor = accent.withAlphaComponent(0.35).cgColor
+        border.strokeColor = accent.withAlphaComponent(0.32).cgColor
         glyph.tintColor = accent
         label.textColor = accent
     }
@@ -2512,7 +2512,7 @@ final class ChatWaitingCell: ChatBaseCell {
         contentView.addSubview(capsule)
         for dot in dots {
             dot.backgroundColor = ChatPalette.label2
-            dot.layer.cornerRadius = dp(3)
+            dot.layer.cornerRadius = dp(4)
             capsule.addSubview(dot)
         }
         label.textColor = ChatPalette.label2

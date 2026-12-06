@@ -43,7 +43,7 @@ struct JobRowView: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
             face
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                     Text(row.title)
                         .font(Font.hq(.callout))
@@ -65,7 +65,7 @@ struct JobRowView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(.vertical, Theme.isDesktop ? dp(12) : dp(9))   // [compact] iOS look: 3 pt less a side (owner 2026-10-17)
+        .padding(.vertical, Theme.isDesktop ? dp(12) : dp(10))   // [compact] iOS look: 3 pt less a side (owner 2026-10-17)
         .padding(.leading, ListGutter.side)
         .padding(.trailing, ListGutter.side)
         .frame(minHeight: Theme.isDesktop ? dp(56) : dp(52), alignment: .leading)
@@ -179,11 +179,11 @@ struct JobSectionHeaderView: View {
             if section == .completed, open, let toggle {
                 // A 44 pt target inside the header's own padding (UX study #169), so the header keeps its height.
                 Button(action: toggle) {
-                    Text("Hide").padding(.top, dp(18)).padding(.bottom, dp(6)).contentShape(Rectangle())
+                    Text("Hide").padding(.top, dp(20)).padding(.bottom, dp(6)).contentShape(Rectangle())
                 }
                     .font(Font.hq(.subheadline))
                     .foregroundStyle(Color.hqTint)
-                    .padding(.top, -dp(18)).padding(.bottom, -dp(6))
+                    .padding(.top, -dp(20)).padding(.bottom, -dp(6))
             }
         }
         .padding(.horizontal, onCard ? ListGutter.side + BackdropCards.side : ListGutter.side)
@@ -485,7 +485,7 @@ struct BlueprintRowView: View {
 
     var body: some View {
         HStack(spacing: dp(12)) {
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(blueprint.title)
                     .font(Font.hq(.body))
                     .foregroundStyle(Color.hqLabel)

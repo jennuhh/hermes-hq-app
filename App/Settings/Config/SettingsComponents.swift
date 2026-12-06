@@ -101,7 +101,7 @@ struct SaveFailureSection: View {
                         .foregroundStyle(Color.hqLabel2)
                         .textSelection(.enabled)
                 }
-                HStack(spacing: dp(18)) {
+                HStack(spacing: dp(20)) {
                     if detail != nil, !showDetail {
                         Button("Details") { showDetail = true }
                     }

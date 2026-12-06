@@ -650,7 +650,7 @@ final class UpdateCardCell: UITableViewCell, UIContextMenuInteractionDelegate {
         card.layer.borderWidth = edge == nil ? 0 : HQShape.hairline
         card.layer.borderColor = edge
         wash.layer.cornerRadius = radius
-        wash.backgroundColor = ChatPalette.tint.withAlphaComponent(0.16)
+        wash.backgroundColor = ChatPalette.tint.withAlphaComponent(0.18)
         // A face is its own badge; a glyph sits on the cards' fill, inside their edge.
         badge.backgroundColor = faced ? .clear : fill
         badge.layer.borderWidth = faced || edge == nil ? 0 : 1
@@ -822,8 +822,8 @@ final class UpdateStepRow: UIControl {
             glyphHost.heightAnchor.constraint(equalToConstant: side),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: dp(7)),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(7)),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: dp(8)),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(8)),
             heightAnchor.constraint(greaterThanOrEqualToConstant: dp(36)),
             rule.topAnchor.constraint(equalTo: topAnchor),
             rule.leadingAnchor.constraint(equalTo: words.leadingAnchor),

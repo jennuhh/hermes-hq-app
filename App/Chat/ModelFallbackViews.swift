@@ -525,7 +525,7 @@ private final class ModelFallbackPillControl: UIButton {
         layer.cornerRadius = Theme.isDesktop ? min(HQShape.desktopRadius(.capsule), bounds.height / 2) : bounds.height / 2
         layer.cornerCurve = .continuous
         let edge = ChatPalette.promptEdge.resolvedColor(with: traitCollection)
-        let fallbackEdge = ChatPalette.separator.resolvedColor(with: traitCollection).withAlphaComponent(0.35)
+        let fallbackEdge = ChatPalette.separator.resolvedColor(with: traitCollection).withAlphaComponent(0.32)
         layer.borderColor = (edge.cgColor.alpha > 0 ? edge : fallbackEdge).cgColor
         layer.borderWidth = max(HQShape.pixel(traitCollection.displayScale), 1)
     }
@@ -653,7 +653,7 @@ private struct ModelFallbackSheetView: View {
                 actionButtons
                 technicalSection
             }
-            .padding(.horizontal, dp(18))
+            .padding(.horizontal, dp(20))
             .padding(.top, dp(10))
             .padding(.bottom, dp(28))
         }
@@ -665,7 +665,7 @@ private struct ModelFallbackSheetView: View {
             ZStack {
                 Circle()
                     .fill(accentColor.opacity(0.18))
-                    .overlay(Circle().strokeBorder(accentColor.opacity(0.42), lineWidth: 1))
+                    .overlay(Circle().strokeBorder(accentColor.opacity(0.4), lineWidth: 1))
                 Image(systemName: "exclamationmark.triangle.fill")
                     .hqSymbolFont(16, weight: .semibold, cap: 22)
                     .foregroundStyle(accentColor)
@@ -691,8 +691,8 @@ private struct ModelFallbackSheetView: View {
                 .font(Font.hq(.footnote).weight(.semibold))
                 .strikethrough(true, color: Color.hqLabel2)
                 .foregroundStyle(Color.hqLabel2)
-                .padding(.horizontal, dp(9))
-                .padding(.vertical, dp(5))
+                .padding(.horizontal, dp(10))
+                .padding(.vertical, dp(6))
                 .background(Color.hqFill3, in: RoundedRectangle(cornerRadius: dp(8), style: .continuous))
                 .lineLimit(1)
 
@@ -704,9 +704,9 @@ private struct ModelFallbackSheetView: View {
             Text(detail.fallbackName)
                 .font(Font.hq(.footnote).weight(.semibold))
                 .foregroundStyle(Color.hqLabel)
-                .padding(.horizontal, dp(9))
-                .padding(.vertical, dp(5))
-                .background(accentColor.opacity(0.16), in: RoundedRectangle(cornerRadius: dp(8), style: .continuous))
+                .padding(.horizontal, dp(10))
+                .padding(.vertical, dp(6))
+                .background(accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: dp(8), style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: dp(8), style: .continuous)
                         .strokeBorder(accentColor.opacity(0.4), lineWidth: 1)
@@ -720,12 +720,12 @@ private struct ModelFallbackSheetView: View {
                 .foregroundStyle(Color.hqLabel2)
                 .lineLimit(1)
         }
-        .padding(.horizontal, dp(13))
+        .padding(.horizontal, dp(14))
         .padding(.vertical, dp(12))
         .background(cardSurface, in: RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous)
-                .strokeBorder(Color.hqStroke.opacity(0.55), lineWidth: 0.75)
+                .strokeBorder(Color.hqStroke.opacity(0.56), lineWidth: 0.75)
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(detail.primaryName) switched to \(detail.fallbackName). \(detail.routeStatus)")
@@ -757,7 +757,7 @@ private struct ModelFallbackSheetView: View {
                         Text(copiedCommand ? "Copied" : "Copy")
                             .font(Font.hq(.caption).weight(.semibold))
                             .foregroundStyle(Color.hqLabel)
-                            .padding(.horizontal, dp(11))
+                            .padding(.horizontal, dp(12))
                             .padding(.vertical, dp(6))
                             .background(Color.hqFill3, in: RoundedRectangle(cornerRadius: dp(8), style: .continuous))
                     }
@@ -765,8 +765,8 @@ private struct ModelFallbackSheetView: View {
                     .accessibilityIdentifier("fallback.sheet.copy-command")
                 }
                 .padding(.horizontal, dp(12))
-                .padding(.vertical, dp(9))
-                .background(codeSurface, in: RoundedRectangle(cornerRadius: dp(11), style: .continuous))
+                .padding(.vertical, dp(10))
+                .background(codeSurface, in: RoundedRectangle(cornerRadius: dp(12), style: .continuous))
 
                 if let onRunInTerminal {
                     let runnable = detail.runnableCommand
@@ -780,7 +780,7 @@ private struct ModelFallbackSheetView: View {
                             onRunInTerminal(nil)
                         }
                     } label: {
-                        HStack(spacing: dp(7)) {
+                        HStack(spacing: dp(8)) {
                             Image(systemName: "apple.terminal")
                                 .font(Font.hq(.subheadline).weight(.semibold))
                             Text(runnable != nil ? "Run in Terminal" : "Copy & Open Terminal")
@@ -815,7 +815,7 @@ private struct ModelFallbackSheetView: View {
                     onSetEnvVar(envVar)
                 } label: {
                     if envIsPrimary {
-                        HStack(spacing: dp(7)) {
+                        HStack(spacing: dp(8)) {
                             Image(systemName: "key.fill")
                                 .font(Font.hq(.subheadline).weight(.semibold))
                             Text(buttonTitle)
@@ -829,7 +829,7 @@ private struct ModelFallbackSheetView: View {
                         .padding(.horizontal, dp(12))
                         .background(Color.hqTint, in: Capsule())
                     } else {
-                        HStack(spacing: dp(7)) {
+                        HStack(spacing: dp(8)) {
                             Image(systemName: "key.fill")
                                 .font(Font.hq(.footnote).weight(.semibold))
                                 .foregroundStyle(Color.hqTintText)
@@ -857,7 +857,7 @@ private struct ModelFallbackSheetView: View {
         .background(cardSurface, in: RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous)
-                .strokeBorder(Color.hqStroke.opacity(0.55), lineWidth: 0.75)
+                .strokeBorder(Color.hqStroke.opacity(0.56), lineWidth: 0.75)
         )
     }
 
@@ -871,7 +871,7 @@ private struct ModelFallbackSheetView: View {
                     .frame(minHeight: hasPrimaryFixAction ? dp(42) : dp(44))
                     .background(hasPrimaryFixAction ? cardSurface : Color.hqTint, in: Capsule())
                     .overlay(
-                        Capsule().strokeBorder(hasPrimaryFixAction ? Color.hqStroke.opacity(0.6) : Color.clear, lineWidth: 0.75)
+                        Capsule().strokeBorder(hasPrimaryFixAction ? Color.hqStroke.opacity(0.56) : Color.clear, lineWidth: 0.75)
                     )
             }
             .buttonStyle(.plain)
@@ -888,7 +888,7 @@ private struct ModelFallbackSheetView: View {
                             .frame(maxWidth: .infinity)
                             .frame(minHeight: dp(42))
                             .background(cardSurface, in: Capsule())
-                            .overlay(Capsule().strokeBorder(Color.hqStroke.opacity(0.6), lineWidth: 0.75))
+                            .overlay(Capsule().strokeBorder(Color.hqStroke.opacity(0.56), lineWidth: 0.75))
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("fallback.sheet.providers")
@@ -906,7 +906,7 @@ private struct ModelFallbackSheetView: View {
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: dp(42))
                         .background(cardSurface, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color.hqStroke.opacity(0.6), lineWidth: 0.75))
+                        .overlay(Capsule().strokeBorder(Color.hqStroke.opacity(0.56), lineWidth: 0.75))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("fallback.sheet.copy-details")
@@ -922,7 +922,7 @@ private struct ModelFallbackSheetView: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(dp(12))
-                .background(codeSurface, in: RoundedRectangle(cornerRadius: dp(11), style: .continuous))
+                .background(codeSurface, in: RoundedRectangle(cornerRadius: dp(12), style: .continuous))
                 .padding(.top, dp(8))
         } label: {
             Text("Technical details")

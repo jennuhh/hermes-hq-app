@@ -90,11 +90,11 @@ struct KanbanUnassignedAvatar: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         ZStack {
-            shape.fill(Color.hqFill3.opacity(0.45))
-            shape.strokeBorder(Color.hqLabel3.opacity(0.7), style: StrokeStyle(lineWidth: strokeWidth, dash: dash))
+            shape.fill(Color.hqFill3.opacity(0.4))
+            shape.strokeBorder(Color.hqLabel3.opacity(0.68), style: StrokeStyle(lineWidth: strokeWidth, dash: dash))
             Image(systemName: "person.fill")
                 .hqSymbolFont(max(9, (size * 0.44).rounded()), weight: .medium, cap: size * 0.55)
-                .foregroundStyle(Color.hqLabel3.opacity(0.75))
+                .foregroundStyle(Color.hqLabel3.opacity(0.8))
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
@@ -116,12 +116,12 @@ struct KanbanPriorityMark: View {
         }
         .font(Font.hq(compact ? .caption2 : .footnote).weight(.semibold))
         .foregroundStyle(high ? Color.hqOrange : Color.hqLabel2)
-        .padding(.horizontal, compact ? dp(5) : dp(6))
-        .padding(.vertical, compact ? dp(1.5) : dp(2))
+        .padding(.horizontal, compact ? dp(6) : dp(6))
+        .padding(.vertical, compact ? dp(2) : dp(2))
         .background {
             let radius = Theme.isDesktop ? HQShape.desktopRadius(.inline) : 5
             RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(high ? Color.hqOrange.opacity(0.13) : Color.hqFill3.opacity(0.75))
+                .fill(high ? Color.hqOrange.opacity(0.12) : Color.hqFill3.opacity(0.8))
         }
         .fixedSize()
     }
@@ -143,7 +143,7 @@ struct KanbanRowView: View {
                 HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                     Text(row.title.isEmpty ? row.id : row.title)
                         .font(Font.hq(.body).weight(.medium))
-                        .foregroundStyle(row.isDone ? Color.hqLabel.opacity(0.78) : Color.hqLabel)
+                        .foregroundStyle(row.isDone ? Color.hqLabel.opacity(0.8) : Color.hqLabel)
                         .lineSpacing(1.5)
                         .lineLimit(typeSize.isAccessibilitySize ? 6 : 3)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -152,7 +152,7 @@ struct KanbanRowView: View {
                             if row.isDone {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(Font.hq(.caption2))
-                                    .foregroundStyle(Color.hqGreen.opacity(0.85))
+                                    .foregroundStyle(Color.hqGreen.opacity(0.8))
                             }
                             edgeText(age)
                         }
@@ -162,12 +162,12 @@ struct KanbanRowView: View {
                 HStack(alignment: .center, spacing: dp(8)) {
                     meta.frame(maxWidth: .infinity, alignment: .leading)
                     if edged && (row.priority > 0 || edgeComments != nil) {
-                        HStack(spacing: dp(7)) {
+                        HStack(spacing: dp(8)) {
                             if row.priority > 0 {
                                 KanbanPriorityMark(priority: row.priority, compact: true)
                             }
                             if let count = edgeComments {
-                                HStack(spacing: dp(3)) {
+                                HStack(spacing: dp(4)) {
                                     Image(systemName: "bubble.left")
                                         .font(Font.hq(.caption2).weight(.medium))
                                     Text("\(count)").monospacedDigit()
@@ -182,7 +182,7 @@ struct KanbanRowView: View {
                 }
             }
         }
-        .padding(.vertical, Theme.isDesktop ? dp(13) : dp(11))   // [compact] iOS look: balanced calm rhythm
+        .padding(.vertical, Theme.isDesktop ? dp(14) : dp(12))   // [compact] iOS look: balanced calm rhythm
         .padding(.horizontal, Self.side)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
@@ -216,7 +216,7 @@ struct KanbanRowView: View {
             let bits = flowBits
             ForEach(Array(bits.enumerated()), id: \.offset) { index, bit in
                 let isRunBit = row.isRunning && index > 0 && !bit.alert && bit.edge == nil
-                HStack(alignment: .center, spacing: dp(3)) {
+                HStack(alignment: .center, spacing: dp(4)) {
                     if bit.alert {
                         Image(systemName: "exclamationmark.circle.fill")
                             .font(Font.hq(.caption2))
@@ -312,10 +312,10 @@ struct KanbanChipView: View {
             Text("\(count)")
                 .font(Font.hq(.footnote).weight(selected || alert ? .semibold : .medium))
                 .monospacedDigit()
-                .foregroundStyle(solid ? Theme.pickedPillInk.opacity(0.78) : selected ? Color.hqTintText.opacity(0.9) : alert ? Color.hqRed : empty ? Color.hqLabel3 : Color.hqLabel2)
+                .foregroundStyle(solid ? Theme.pickedPillInk.opacity(0.8) : selected ? Color.hqTintText.opacity(0.92) : alert ? Color.hqRed : empty ? Color.hqLabel3 : Color.hqLabel2)
         }
         .lineLimit(1)
-        .padding(.horizontal, dp(13))
+        .padding(.horizontal, dp(14))
         .frame(height: height)
         .modifier(KanbanChipShape(selected: selected, alert: alert, empty: empty))   // [desktoplook2] outlined in the look
         .accessibilityElement(children: .ignore)
@@ -335,7 +335,7 @@ private struct KanbanChipShape: ViewModifier {
         if Theme.isDesktop {
             let shape = RoundedRectangle(cornerRadius: HQShape.desktopRadius(.control), style: .continuous)
             let fill: Color = selected ? Color(uiColor: HQPalette.cellPressed) : alert ? Color.hqRed.opacity(0.10) : .clear
-            let stroke: Color = selected ? Color.hqTintText : alert ? Color.hqRed.opacity(0.5) : Color.hqStroke.opacity(empty ? 0.65 : 1)
+            let stroke: Color = selected ? Color.hqTintText : alert ? Color.hqRed.opacity(0.56) : Color.hqStroke.opacity(empty ? 0.65 : 1)
             content
                 .background(fill, in: shape)
                 .overlay(shape.strokeBorder(stroke, lineWidth: HQShape.hairline))
@@ -353,13 +353,13 @@ private struct KanbanChipShape: ViewModifier {
                 .contentShape(Capsule())
         } else {
             let fill: Color = selected
-                ? (Theme.inkIcons != nil ? Color.hqTint : Color.hqTint.opacity(0.16))
-                : alert ? Color.hqRed.opacity(0.11)
-                : empty ? Color.hqFill3.opacity(0.58)
+                ? (Theme.inkIcons != nil ? Color.hqTint : Color.hqTint.opacity(0.18))
+                : alert ? Color.hqRed.opacity(0.12)
+                : empty ? Color.hqFill3.opacity(0.56)
                 : Color.hqFill3
             let stroke: Color = selected
-                ? (Theme.inkIcons != nil ? .clear : Color.hqTint.opacity(0.34))
-                : alert ? Color.hqRed.opacity(0.28)
+                ? (Theme.inkIcons != nil ? .clear : Color.hqTint.opacity(0.32))
+                : alert ? Color.hqRed.opacity(0.32)
                 : empty ? .clear
                 : Color(uiColor: HQPalette.cardEdge)
             content

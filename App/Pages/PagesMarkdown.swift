@@ -36,7 +36,7 @@ nonisolated enum PagesMarkdown {
         let out = NSMutableAttributedString()
         func gap() {
             guard out.length > 0 else { return }
-            out.append(NSAttributedString(string: "\n", attributes: [.font: HQFont.system(ofSize: 6)])) // a11y-font-ok: a spacer line, not text
+            out.append(NSAttributedString(string: "\n", attributes: [.font: HQFont.system(ofSize: 6)])) // a11y-font-ok, scale-ok: a spacer line, not text
         }
         for (index, block) in rendered.blocks.enumerated() {
             if index > 0 { out.append(NSAttributedString(string: "\n")); gap() }

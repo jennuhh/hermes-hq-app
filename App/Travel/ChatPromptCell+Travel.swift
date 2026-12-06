@@ -56,6 +56,10 @@ extension ChatPromptCell {
             guard let self, let row = self.travelViews.flightsRow else { return }
             self.handler?.travelOpenFlight(row, index: index)
         }
+        view.onBookFlight = { [weak self] index in
+            guard let self, let row = self.travelViews.flightsRow else { return }
+            self.handler?.travelAskFlight(row, index: index, ask: .book)
+        }
         view.onFollowUp = { [weak self] text in
             guard let self, let row = self.travelViews.flightsRow else { return }
             self.handler?.travelFollowUp(rowId: row.rowId, text: text)

@@ -337,7 +337,7 @@ struct GroupBotsPickerView: View {
                 if model.loading {
                     ForEach(0..<3, id: \.self) { _ in
                         HStack(spacing: dp(12)) {
-                            Circle().fill(Color.hqLabel3.opacity(0.3)).frame(width: dp(40), height: dp(40))
+                            Circle().fill(Color.hqLabel3.opacity(0.32)).frame(width: dp(40), height: dp(40))
                             Text("Loading bot name").redacted(reason: .placeholder)
                         }
                         .padding(.vertical, dp(4))

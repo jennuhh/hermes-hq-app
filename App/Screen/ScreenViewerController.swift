@@ -999,9 +999,9 @@ final class ScreenStatePanel: UIView {
         primary.addAction(UIAction { [weak self] _ in self?.onPrimary?() }, for: .primaryActionTriggered)
         secondary.addAction(UIAction { [weak self] _ in self?.onSecondary?() }, for: .primaryActionTriggered)
         for view in [spinner, title, body, footnote, code, secondary, primary] as [UIView] { stack.addArrangedSubview(view) }
-        stack.setCustomSpacing(dp(18), after: code)
-        stack.setCustomSpacing(dp(22), after: body)
-        stack.setCustomSpacing(dp(22), after: footnote)
+        stack.setCustomSpacing(dp(20), after: code)
+        stack.setCustomSpacing(dp(24), after: body)
+        stack.setCustomSpacing(dp(24), after: footnote)
         apply()
     }
 
@@ -1013,7 +1013,7 @@ final class ScreenStatePanel: UIView {
         backgroundColor = model.overPicture ? .clear : HQPalette.plainPage   // #78
         isUserInteractionEnabled = !model.overPicture
         let text: UIColor = model.overPicture ? .white : HQPalette.label
-        let quiet: UIColor = model.overPicture ? UIColor.white.withAlphaComponent(0.85) : HQPalette.label2
+        let quiet: UIColor = model.overPicture ? UIColor.white.withAlphaComponent(0.8) : HQPalette.label2
         spinner.isHidden = !model.spinner
         spinner.color = model.overPicture ? .white : nil
         if model.spinner { spinner.startAnimating() } else { spinner.stopAnimating() }

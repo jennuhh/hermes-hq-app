@@ -101,7 +101,7 @@ struct SkillCatalogEntryView: View {
                 VStack(alignment: .leading, spacing: dp(10)) {
                     HStack(alignment: .center, spacing: dp(14)) {
                         ConnectorSymbolTile(name: entry.name, symbol: SkillCatalogRow.symbol(entry), size: 56)
-                        VStack(alignment: .leading, spacing: dp(5)) {
+                        VStack(alignment: .leading, spacing: dp(6)) {
                             Text(entry.name).font(Font.hq(.title3).weight(.hqBold)).foregroundStyle(Color.hqLabel)
                                 .fixedSize(horizontal: false, vertical: true)
                             HStack(spacing: dp(6)) {
@@ -208,11 +208,11 @@ struct SkillCatalogEntryView: View {
     }
 
     private func detail(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: dp(3)) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             Text(label).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
             Text(value).foregroundStyle(Color.hqLabel).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.vertical, dp(3))
+        .padding(.vertical, dp(4))
         .accessibilityElement(children: .combine)
     }
 

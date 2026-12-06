@@ -337,7 +337,7 @@ import UIKit.UIGestureRecognizerSubclass
             face.clipsToBounds = true
             face.layer.cornerRadius = dp(20)
             face.layer.cornerCurve = .continuous
-            initial.font = HQFont.system(ofSize: 16, weight: .semibold)
+            initial.font = HQFont.system(ofSize: 16, weight: .semibold)   // scale-ok: an initial sized to its circle, not text
             initial.textColor = .white
             initial.textAlignment = .center
             initial.frame = CGRect(x: 0, y: 0, width: dp(40), height: dp(40))

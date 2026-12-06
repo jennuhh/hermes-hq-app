@@ -317,7 +317,7 @@ struct CommandCenterSystem: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Button("Try Again") { Task { await model.loadStatus() } }.hqBorderedButtonStyle()
                     }
-                    .padding(.vertical, dp(3))
+                    .padding(.vertical, dp(4))
                     .accessibilityIdentifier("command-center.refresh-failed")
                 }
             }
@@ -396,7 +396,7 @@ struct CommandCenterSystem: View {
     /// [mac-ui-issues] The name, the status and the chevron share one line (the chevron sat 6 px above "Error"), and an
     /// error runs under them at the row's whole width (it wrapped at half the row, beside the status).
     private func platformRow(_ platform: GatewayStatusReport.Platform, chevron: Bool) -> some View {
-        VStack(alignment: .leading, spacing: dp(3)) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             HStack(spacing: dp(12)) {
                 Text(platform.name).foregroundStyle(Color.hqLabel)
                 Spacer(minLength: 8)
@@ -533,7 +533,7 @@ struct CommandCenterSystem: View {
     private func updateLabel(_ check: HermesUpdateCheck?, tint: Bool) -> some View {
         HStack(spacing: dp(12)) {
             if !DeviceWord.isMac { MaintenanceMark(symbol: "arrow.up.circle", tint: tint) }
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text("Update Hermes")
                     .foregroundStyle(tint ? Color.hqTint : Color.hqLabel)
                     .fixedSize(horizontal: false, vertical: true)
@@ -568,7 +568,7 @@ struct CommandCenterMaintenance: View {
                 Button { model.run(action) } label: {
                     HStack(spacing: dp(12)) {
                         if !DeviceWord.isMac { MaintenanceMark(symbol: action.symbol) }
-                        VStack(alignment: .leading, spacing: dp(3)) {
+                        VStack(alignment: .leading, spacing: dp(4)) {
                             Text(action.title).foregroundStyle(DeviceWord.isMac ? Color.hqTint : Color.hqLabel)
                             Text(action.detail).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -625,7 +625,7 @@ struct MaintenanceMark: View {
             .font(Font.hq(.subheadline).weight(.medium))
             .foregroundStyle(tint ? Color.hqTint : Color.hqLabel2)
             .frame(width: HQFont.scaled(28), height: HQFont.scaled(28))
-            .background(RoundedRectangle(cornerRadius: dp(7), style: .continuous).fill(Color.hqFill3))
+            .background(RoundedRectangle(cornerRadius: dp(8), style: .continuous).fill(Color.hqFill3))
             .accessibilityHidden(true)
     }
 }

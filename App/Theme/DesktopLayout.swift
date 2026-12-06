@@ -175,7 +175,7 @@ struct DesktopOutlinedButtonStyle: ButtonStyle {
         configuration.label
             .foregroundStyle(Color.hqLabel)
             .padding(.horizontal, dp(12))
-            .padding(.vertical, dp(7))
+            .padding(.vertical, dp(8))
             .background(configuration.isPressed ? Color(uiColor: HQPalette.cellPressed) : Color.clear,
                         in: RoundedRectangle(cornerRadius: DesktopRows.radius))
             .overlay(RoundedRectangle(cornerRadius: DesktopRows.radius).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
@@ -199,7 +199,7 @@ struct RowActionButtonStyle: ButtonStyle {
             .font(font ?? Font.hq(.subheadline).weight(.semibold))
             .foregroundStyle(prominent ? Color.hqOnTint : Color.hqTintText)
             .padding(.horizontal, dp(12))
-            .padding(.vertical, dp(5))
+            .padding(.vertical, dp(6))
             .background(prominent ? AnyShapeStyle(Color.hqTint) : AnyShapeStyle(Color.hqFill3), in: Capsule())
             .opacity(configuration.isPressed ? 0.6 : enabled ? 1 : 0.45)
             .frame(minHeight: dp(44))
@@ -214,7 +214,7 @@ struct DesktopProminentButtonStyle: ButtonStyle {
         configuration.label
             .foregroundStyle(Color.hqOnTint)
             .padding(.horizontal, dp(14))
-            .padding(.vertical, dp(7))
+            .padding(.vertical, dp(8))
             .background(Color.hqTint.opacity(configuration.isPressed ? 0.8 : 1), in: RoundedRectangle(cornerRadius: DesktopRows.radius))
             .opacity(enabled ? 1 : 0.45)
             .contentShape(RoundedRectangle(cornerRadius: DesktopRows.radius))
@@ -621,7 +621,7 @@ private struct PickGlass<S: InsettableShape>: ViewModifier {
                     .background(shape.fill(selected && prominent ? picked : Color.clear))
                     .overlay(shape.strokeBorder(Color.hqTint, lineWidth: selected && !prominent ? 2 : 0))
             } else {
-                let fill: Color = selected ? (prominent ? ink : paper != nil ? Color(uiColor: HQPalette.card) : Color.hqTint.opacity(0.16))
+                let fill: Color = selected ? (prominent ? ink : paper != nil ? Color(uiColor: HQPalette.card) : Color.hqTint.opacity(0.18))
                     : Color(uiColor: HQPalette.card)
                 content
                     .background(shape.fill(fill))
@@ -632,7 +632,7 @@ private struct PickGlass<S: InsettableShape>: ViewModifier {
             // In the dark the glass lifts the tint, and white words on a chosen chip read 3.3:1; a third darker, 7.5:1.
             // [paper-glass] Not in an ink skin: Paper's dark accent is ivory under dark words, and darkened it went a muddy grey.
             let ink = prominent && scheme == .dark && Theme.inkIcons == nil ? Color.hqTint.mix(with: .black, by: 0.3) : Color.hqTint
-            let tint: Color? = selected ? (prominent ? ink : Color.hqTint.opacity(0.16)) : glassTint
+            let tint: Color? = selected ? (prominent ? ink : Color.hqTint.opacity(0.18)) : glassTint
             // The ring rides on the content, under the glass's own layer: an overlay after it vanished in a container.
             content.overlay(shape.strokeBorder(Color.hqTint, lineWidth: selected && !prominent ? 2 : 0))
                 .glassEffect(Glass.regular.tint(tint).interactive(!still), in: shape)

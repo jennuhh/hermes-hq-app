@@ -196,7 +196,7 @@ final class MacSidebar: UIView {
     /// section's hint). Label 3 measured 2.1:1 on the iOS look's light panel (2.6:1 dark), short of the owner's "well
     /// above 2:1" for the sidebar's dim text; half the label's ink is about 3.3:1 light and 3.9:1 dark, still a clear
     /// step under label 2 (5.7:1), which "Search" and the headings keep.
-    nonisolated static let quietInk = UIColor { @Sendable traits in HQPalette.label.resolvedColor(with: traits).withAlphaComponent(0.5) }
+    nonisolated static let quietInk = UIColor { @Sendable traits in HQPalette.label.resolvedColor(with: traits).withAlphaComponent(0.56) }
     /// The faint fill under the pointer, on every row of the sidebar.
     /// [Mac AAA 2026-11-16] The app's shared row hover (`MacHover.rowFill`: the same 5 %, twice as deep under Increase
     /// Contrast), not a copy of its own.
@@ -540,7 +540,7 @@ final class MacSidebar: UIView {
         addSubview(settingsButton)
         gatewayDot.translatesAutoresizingMaskIntoConstraints = false
         gatewayDot.isUserInteractionEnabled = false
-        gatewayDot.layer.cornerRadius = dp(3.5)
+        gatewayDot.layer.cornerRadius = dp(4)
         gatewayName.translatesAutoresizingMaskIntoConstraints = false
         gatewayName.lineBreakMode = .byTruncatingTail
         gatewayName.accessibilityIdentifier = "mac-sidebar.gateway"
@@ -552,7 +552,7 @@ final class MacSidebar: UIView {
         gatewayArrows.setContentHuggingPriority(.required, for: .horizontal)
         gatewayArrows.setContentCompressionResistancePriority(.required, for: .horizontal)
         gatewayNews.isUserInteractionEnabled = false
-        gatewayNews.layer.cornerRadius = dp(3)
+        gatewayNews.layer.cornerRadius = dp(4)
         gatewayNews.widthAnchor.constraint(equalToConstant: dp(6)).isActive = true
         gatewayNews.heightAnchor.constraint(equalToConstant: dp(6)).isActive = true
         gatewayLine.axis = .horizontal
@@ -1629,7 +1629,7 @@ final class MacSidebar: UIView {
         // [macpass-sidebar] Type pass: 14.5 (11.2 pt on the screen), the size of the headings and a bot's step line; at 14
         // the gateway's name was 10.8 pt, the one word in the sidebar under the 11 pt floor `sized` keeps.
         gatewayName.font = Self.font(Self.sized(14, Self.scheme.gatewayName))
-        gatewayName.textColor = Self.scheme.gatewaySecondary ? HQPalette.label2 : HQPalette.label.withAlphaComponent(0.74)
+        gatewayName.textColor = Self.scheme.gatewaySecondary ? HQPalette.label2 : HQPalette.label.withAlphaComponent(0.68)
         // [Mac AAA 2026-11-16] Differentiate Without Colour: the colour alone told the states apart. Then reaching the
         // gateway is a ring and being cut off a square, beside the connected dot.
         let shapes = HQAccessibility.differentiateWithoutColour
@@ -2351,7 +2351,7 @@ final class MacSidebar: UIView {
         HQPalette.label.resolvedColor(with: traits).getRed(&ink.r, green: &ink.g, blue: &ink.b, alpha: &ink.a)
         let t: CGFloat = dark ? 0.14 : 0.10
         return UIColor(red: page.r + (ink.r - page.r) * t, green: page.g + (ink.g - page.g) * t,
-                       blue: page.b + (ink.b - page.b) * t, alpha: 0.85)
+                       blue: page.b + (ink.b - page.b) * t, alpha: 0.8)
     }
 
     /// The strip's colour: the solid panel (`panelColor`); while the glass panel floats, the page beside it shows round it.
@@ -2541,7 +2541,7 @@ extension MacSidebar: UIContextMenuInteractionDelegate, UIDragInteractionDelegat
         let canvas: UIView = host === foot ? footScroll : scroll
         if dropLine.superview !== canvas { canvas.addSubview(dropLine) }
         dropLine.frame = host.convert(CGRect(x: dp(6), y: y - 1, width: host.bounds.width - dp(12), height: dp(2)), to: canvas)
-        dropLine.layer.cornerRadius = dp(1)
+        dropLine.layer.cornerRadius = dp(2)
         dropLine.backgroundColor = tintColor
         dropLine.isHidden = false
         canvas.bringSubviewToFront(dropLine)
@@ -2714,7 +2714,7 @@ extension MacSidebar: UIContextMenuInteractionDelegate, UIDragInteractionDelegat
         if dropLine.superview !== scroll { scroll.addSubview(dropLine) }
         // Above the first head it would sit on the scroll view's clipped edge: just inside it.
         dropLine.frame = stack.convert(CGRect(x: dp(6), y: max(y - 1, 0), width: stack.bounds.width - dp(12), height: dp(2)), to: scroll)
-        dropLine.layer.cornerRadius = dp(1)
+        dropLine.layer.cornerRadius = dp(2)
         dropLine.backgroundColor = tintColor
         dropLine.isHidden = false
         scroll.bringSubviewToFront(dropLine)

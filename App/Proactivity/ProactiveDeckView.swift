@@ -189,8 +189,6 @@ nonisolated enum ProactiveDeckLayout {
         switch state {
         case .began, .changed: return .follow
         case .ended:
-            if translationX > swipeDistance && velocityX < -swipeSpeed { return .back }
-            if translationX < -swipeDistance && velocityX > swipeSpeed { return .back }
             if translationX > swipeDistance || velocityX > swipeSpeed { return .start }
             if translationX < -swipeDistance || velocityX < -swipeSpeed { return .hide }
             return .back
@@ -494,7 +492,7 @@ nonisolated enum ProactiveDeckLayout {
         swipeOverlay.frame = frontCard.bounds
         swipeOverlay.layer.cornerRadius = cardRadius
         swipeIconCircle.frame = CGRect(x: dp(20), y: dp(20), width: dp(42), height: dp(42))
-        swipeIconCircle.layer.cornerRadius = dp(21)
+        swipeIconCircle.layer.cornerRadius = dp(22)
         swipeIconView.frame = swipeIconCircle.bounds.insetBy(dx: dp(10), dy: dp(10))
         swipeTextLabel.frame = CGRect(x: dp(22), y: swipeIconCircle.frame.maxY + dp(10), width: dp(120), height: dp(24))
 
@@ -502,19 +500,13 @@ nonisolated enum ProactiveDeckLayout {
 
         // Accessibility
         frontCard.isAccessibilityElement = false
-        introLabel.isAccessibilityElement = !introPill.isHidden
-        countLabel.isAccessibilityElement = !countLabel.isHidden
         titleLabel.isAccessibilityElement = true
         titleLabel.accessibilityLabel = "\(top.title). \(top.pitch)" + (top.source.map { " \($0)." } ?? "")
         pitchLabel.isAccessibilityElement = false
         sourceLabel.isAccessibilityElement = false
         hideButton.accessibilityLabel = "Hide \(top.title)"
         startButton.accessibilityLabel = "Start \(top.title)"
-        var spokenElements: [Any] = []
-        if !introPill.isHidden { spokenElements.append(introLabel) }
-        if !countLabel.isHidden { spokenElements.append(countLabel) }
-        spokenElements.append(contentsOf: [titleLabel, hideButton, startButton])
-        accessibilityElements = spokenElements
+        accessibilityElements = [titleLabel, hideButton, startButton]
     }
 
     private func configureButtons(font: UIFont) {
@@ -548,7 +540,7 @@ nonisolated enum ProactiveDeckLayout {
         let isDark = traitCollection.userInterfaceStyle == .dark
         let highContrast = traitCollection.accessibilityContrast == .high || HQAccessibility.overrides.contrast
         let edge = ChatPalette.decisionEdge.resolvedColor(with: traitCollection)
-        let fallbackEdge = ChatPalette.separator.resolvedColor(with: traitCollection).withAlphaComponent(0.35)
+        let fallbackEdge = ChatPalette.separator.resolvedColor(with: traitCollection).withAlphaComponent(0.32)
         let strokeColor = edge.cgColor.alpha > 0 ? edge.cgColor : fallbackEdge.cgColor
         let cardRadius: CGFloat = Theme.isDesktop ? HQShape.radius(12, .card) : 22
         let badgeRadius: CGFloat = Theme.isDesktop ? 6 : 11
@@ -591,7 +583,7 @@ nonisolated enum ProactiveDeckLayout {
         if showElevation, !iconBadge.bounds.isEmpty {
             iconBadge.layer.shadowColor = amber.cgColor
             iconBadge.layer.shadowOpacity = isDark ? 0.34 : 0.42
-            iconBadge.layer.shadowRadius = 7
+            iconBadge.layer.shadowRadius = 8
             iconBadge.layer.shadowOffset = CGSize(width: 0, height: dp(3))
             iconBadge.layer.shadowPath = UIBezierPath(roundedRect: iconBadge.bounds, cornerRadius: badgeRadius).cgPath
         } else {
@@ -670,7 +662,7 @@ nonisolated enum ProactiveDeckLayout {
             swipeTextLabel.textColor = UIColor.systemGreen.resolvedColor(with: traitCollection)
             swipeTextLabel.frame = CGRect(x: dp(22), y: swipeIconCircle.frame.maxY + dp(10), width: dp(120), height: dp(24))
         } else {
-            swipeOverlay.backgroundColor = ChatPalette.fill3.withAlphaComponent(0.85)
+            swipeOverlay.backgroundColor = ChatPalette.fill3.withAlphaComponent(0.8)
             swipeIconCircle.backgroundColor = ChatPalette.label3
             swipeIconCircle.frame = CGRect(x: max(20, w - 62), y: dp(20), width: dp(42), height: dp(42))
             swipeIconView.image = UIImage(systemName: "eye.slash.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(16), weight: .bold))
@@ -726,7 +718,6 @@ nonisolated enum ProactiveDeckLayout {
     func land(_ leaving: Flight, finished: Bool) {
         guard flight == leaving else { return }
         flight = nil
-        animatingOut = false
         guard Self.lands(leaving, finished: finished, on: row), let row,
               let task = row.pendingTasks.first(where: { $0.id == leaving.taskId }) else {
             rest()
@@ -738,11 +729,6 @@ nonisolated enum ProactiveDeckLayout {
             onStart?(row, task)
         } else {
             onHide?(row, task)
-        }
-        // If the handler refused (e.g., view-only room) and left this same card on top, bring it back cleanly
-        // instead of leaving the deck blank with an invisible off-screen front card.
-        if self.row?.rowId == row.rowId && self.row?.pendingTasks.first?.id == leaving.taskId && frontCard.alpha < 0.5 {
-            rest()
         }
     }
 }

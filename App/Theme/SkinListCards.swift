@@ -92,7 +92,7 @@ import UIKit
     fileprivate static let rowCard = UIColor { @Sendable traits in
         #if targetEnvironment(macCatalyst)
         if traits.userInterfaceStyle == .dark, traits[MacGlassCanvasTrait.self], MacGlassShell.clearCanvas(traits) {
-            return UIColor(white: 1, alpha: 0.075)
+            return UIColor(white: 1, alpha: 0.08)
         }
         #endif
         return HQPalette.card.resolvedColor(with: traits)

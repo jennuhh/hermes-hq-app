@@ -56,7 +56,7 @@ import UIKit
 
     /// Every other row's faint band, inset and rounded as the selection's box is.
     nonisolated static let stripe = UIColor { @Sendable traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.035) : UIColor(white: 0, alpha: 0.03)
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.04) : UIColor(white: 0, alpha: 0.04)
     }
 
     /// Where the trailing columns start in a row `width` wide: each column's leading x, left to right.

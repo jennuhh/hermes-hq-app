@@ -205,7 +205,7 @@ struct PhoneSetupCheckView: View {
                     HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                         Image(systemName: symbol(row.state)).foregroundStyle(tint(row.state))
                             .accessibilityLabel(label(row.state))
-                        VStack(alignment: .leading, spacing: dp(3)) {
+                        VStack(alignment: .leading, spacing: dp(4)) {
                             Text(row.sentence)
                             if let fix = row.fix { Text(fix).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2) }
                         }

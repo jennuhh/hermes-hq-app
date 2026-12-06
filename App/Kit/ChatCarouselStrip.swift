@@ -114,8 +114,7 @@ nonisolated struct ChatCarouselMetrics: Sendable, Equatable {
         let maxFit = max(1, Int(floor((cardWidth + spacing) / max(1, minWideTile + spacing))))
         let columns = min(safeCount, maxFit)
         let rawTile = floor((cardWidth - CGFloat(columns - 1) * spacing) / CGFloat(columns))
-        let effectiveMin = min(minWideTile, cardWidth)
-        let tileW = min(maxWideTile, max(effectiveMin, rawTile))
+        let tileW = min(maxWideTile, max(minWideTile, rawTile))
         let viewportW = CGFloat(columns) * tileW + CGFloat(columns - 1) * spacing
         let contentW = CGFloat(safeCount) * tileW + CGFloat(safeCount - 1) * spacing
         return ChatCarouselMetrics(

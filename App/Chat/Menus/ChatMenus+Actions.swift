@@ -408,8 +408,7 @@ extension ChatMenus {
         guard let screen, let message = session.messages.first(where: { $0.id == messageId }) else { return }
         screen.cancelQueueEdit()  // [composer] a queued message's edit gives way (its draft comes back first)
         screen.replyQuote = nil   // Edit takes the banner from a reply
-        let rawOriginal = ChatTranscript.messageText(message)
-        let original = RosterPreview.cardBubbleWords(rawOriginal) ?? rawOriginal
+        let original = ChatTranscript.messageText(message)
         let draft = screen.composer.text
         let banner = ComposerEditBanner(removesLater: hasLaterMessages(after: messageId))
         banner.onCancel = { [weak self, weak screen] in
@@ -722,7 +721,7 @@ final class ComposerEditBanner: UIView, ComposerFieldWatching {
         if isCapsule != capsule {
             capsule = isCapsule
             glass.cornerConfiguration = isCapsule ? .capsule() : .corners(radius: .fixed(dp(22)))
-            veil.cornerConfiguration = isCapsule ? .capsule() : .corners(radius: .fixed(dp(21)))
+            veil.cornerConfiguration = isCapsule ? .capsule() : .corners(radius: .fixed(dp(22)))
         }
     }
 }

@@ -301,7 +301,7 @@ private struct MacAddOnChangesCard: View {
     private var hiddenCount: Int { max(0, item.lines.count - Self.previewLimit) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: dp(7)) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: dp(2)) {
                     Text(item.title)

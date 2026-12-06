@@ -17,12 +17,12 @@ struct HubSection: View {
                         ProgressView()
                         Text("Searching the Skills Hub…").foregroundStyle(Color.hqLabel2)
                     }
-                    .padding(.vertical, dp(3))
+                    .padding(.vertical, dp(4))
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("skills.hub.searching")
                 } else if let results {
                     if results.isEmpty {
-                        Text("No matching skills found in the hub.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(3))
+                        Text("No matching skills found in the hub.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(4))
                             .accessibilityIdentifier("skills.hub.none")
                     }
                     ForEach(results) { skill in
@@ -66,7 +66,7 @@ struct HubSkillRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: dp(16)) {
-            VStack(alignment: .leading, spacing: Theme.isDesktop ? dp(3) : dp(1)) {
+            VStack(alignment: .leading, spacing: Theme.isDesktop ? dp(4) : dp(1)) {
                 Text(DisplayName.title(skill.name)).font(Font.hq(.body).weight(SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)
                 if !skill.description.isEmpty {
                     Text(skill.description).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
@@ -74,8 +74,8 @@ struct HubSkillRow: View {
                 }
                 HStack(spacing: dp(6)) {
                     Text(skill.trustWord).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(trustTint)
-                        .padding(.horizontal, dp(7)).padding(.vertical, 1)
-                        .background(trustTint.opacity(0.14), in: Capsule())
+                        .padding(.horizontal, dp(8)).padding(.vertical, 1)
+                        .background(trustTint.opacity(0.12), in: Capsule())
                     Text(([skill.sourceWord] + (skill.repo.map { [$0] } ?? [])).joined(separator: " · "))
                         .font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
                 }
@@ -97,7 +97,7 @@ struct HubSkillRow: View {
                     .accessibilityIdentifier("skill-hub-get-\(skill.name)")
             }
         }
-        .padding(.vertical, Theme.isDesktop ? dp(3) : 0) // [compact] iOS look: the list row's own inset only
+        .padding(.vertical, Theme.isDesktop ? dp(4) : 0) // [compact] iOS look: the list row's own inset only
     }
 
     /// Community stands out (orange); trusted and built-in read as plain.

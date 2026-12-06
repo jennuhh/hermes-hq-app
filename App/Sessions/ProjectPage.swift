@@ -205,7 +205,7 @@ struct ProjectPageHeader: View {
         // Keep the Mac’s chat total in the subtitle; activity belongs in the chips below it.
         let chatTotal = DeviceWord.isMac && total > 0 ? "\(total) \(total == 1 ? "chat" : "chats")" : ""
         let meta = [place, chatTotal].filter { !$0.isEmpty }.joined(separator: " · ")
-        return VStack(alignment: .leading, spacing: carded ? dp(5) : dp(6)) {
+        return VStack(alignment: .leading, spacing: carded ? dp(6) : dp(6)) {
             // [sessions-ux] Owner 2026-11-10 ("There should be one go-to"): no New Chat here. The bar's Compose, a thumb
             // away, starts the chat in this project (and says so: "New Chat in <project>"); the capsule beside the
             // name was a second button for the same thing.
@@ -252,7 +252,7 @@ struct ProjectPageHeader: View {
             }
             if coding {
                 codingPipelineBar
-                    .padding(.top, carded ? dp(4) : dp(5))
+                    .padding(.top, carded ? dp(4) : dp(6))
             } else {
                 // Owner 2026-11-15 (picked from four drawings): the three counts always, in the same places, a zero dimmed.
                 // [project-header-card] Where the three don't fit on one line (the largest text sizes: "0 Nee…", "1 N…") they
@@ -347,7 +347,7 @@ struct ProjectPageHeader: View {
                 let label = "\(status), \(count) loaded \(count == 1 ? "chat" : "chats")"
                 let picked = selectedPR == state
                 Button { onPRPick(state) } label: {
-                HStack(spacing: dp(3)) {
+                HStack(spacing: dp(4)) {
                     Image(uiImage: SessionPRGlyph.image(state))
                         .renderingMode(.template)
                         .resizable().frame(width: dp(14), height: dp(14))
@@ -411,7 +411,7 @@ struct ProjectPageHeader: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, dp(6))
             .background(shape.fill(picked ? chipFill : Color.clear))
-            .overlay(shape.strokeBorder(picked ? Color.hqLabel.opacity(0.22) : Color.clear, lineWidth: HQShape.hairline))
+            .overlay(shape.strokeBorder(picked ? Color.hqLabel.opacity(0.24) : Color.clear, lineWidth: HQShape.hairline))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -473,7 +473,7 @@ struct ProjectPageHeader: View {
             chip(ready, "New", id: "ready", words: showLabel("ready", ready)) { Circle().fill(Color.hqTint).frame(width: dp(7), height: dp(7)) }
             chip(working, "Working", id: "working", words: showLabel("working", working)) {
                 ZStack {
-                    Circle().stroke(Color.hqLabel.opacity(0.25), lineWidth: dp(2))
+                    Circle().stroke(Color.hqLabel.opacity(0.24), lineWidth: dp(2))
                     Circle().trim(from: 0, to: 0.25).stroke(Color.hqLabel, style: StrokeStyle(lineWidth: dp(2), lineCap: .round))
                 }.frame(width: dp(9), height: dp(9))
             }
@@ -498,14 +498,14 @@ struct ProjectPageHeader: View {
         return Button {
             onJump(id)
         } label: {
-            HStack(spacing: dp(5)) {
+            HStack(spacing: dp(6)) {
                 mark()
                 Text(words ? "\(count) \(word)" : "\(count)")
                     .font(Font.hq(.caption).weight(.medium)).monospacedDigit()
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
             }
-            .padding(.horizontal, dp(9))
+            .padding(.horizontal, dp(10))
             .frame(minHeight: HQFont.scaled(24))
             .background(Capsule().fill(chipFill))
             // [page-count-chips] Lit while the page is narrowed to it: the tint's ring, as a picked pill says "on".
@@ -773,7 +773,7 @@ struct ProjectStateMark: View {
         case .ready: Circle().fill(Color.hqTint).frame(width: dp(7), height: dp(7))
         case .working:
             ZStack {
-                Circle().stroke(Color.hqLabel.opacity(0.25), lineWidth: dp(2))
+                Circle().stroke(Color.hqLabel.opacity(0.24), lineWidth: dp(2))
                 Circle().trim(from: 0, to: 0.25).stroke(Color.hqLabel, style: StrokeStyle(lineWidth: dp(2), lineCap: .round))
             }.frame(width: dp(9), height: dp(9))
         case .quiet: EmptyView()

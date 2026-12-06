@@ -64,7 +64,7 @@ struct OfflineView: View {
     }
 
     private func cardView(_ card: OfflineCopy.Card) -> some View {
-        VStack(alignment: .leading, spacing: dp(3)) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             Text(card.name)
                 .font(Font.hq(.headline))
                 .foregroundStyle(Color.hqLabel)
@@ -80,7 +80,7 @@ struct OfflineView: View {
         }
         .lineSpacing(2)
         // Both lines can wrap: explicit vertical padding (13 pt), never the text's own height alone.
-        .padding(.vertical, dp(13))
+        .padding(.vertical, dp(14))
         .padding(.horizontal, dp(16))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(uiColor: HQPalette.groupedCard), in: RoundedRectangle(cornerRadius: HQShape.radius(20, .card), style: .continuous))

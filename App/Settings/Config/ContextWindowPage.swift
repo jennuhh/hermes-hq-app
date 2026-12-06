@@ -100,7 +100,7 @@ struct ContextWindowView: View {
                         .foregroundStyle(selected ? Color.hqTintText : Color.hqLabel)
                         .frame(maxWidth: .infinity, minHeight: dp(40))
                         .background(RoundedRectangle(cornerRadius: HQShape.radius(12, .card), style: .continuous)
-                            .fill(selected ? Color.hqTint.opacity(0.16) : Color.hqFill3))
+                            .fill(selected ? Color.hqTint.opacity(0.18) : Color.hqFill3))
                         .overlay(RoundedRectangle(cornerRadius: HQShape.radius(12, .card), style: .continuous)
                             .strokeBorder(selected ? Color.hqTint : Color.clear, lineWidth: dp(1.5)))
                         .contentShape(Rectangle())
@@ -123,7 +123,7 @@ struct ContextWindowView: View {
         } label: {
             HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : 12) {
                 HQRadioMark(selected: selected)
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(title).foregroundStyle(Color.hqLabel)
                         .font(Font.hq(.body))
                     if let detail {

@@ -206,7 +206,7 @@ import UIKit
             let shape = UIBezierPath(roundedRect: rect, cornerRadius: body * 0.2237)
             let cg = context.cgContext
             cg.saveGState()
-            cg.setShadow(offset: CGSize(width: 0, height: 10), blur: 28, color: UIColor.black.withAlphaComponent(0.3).cgColor)
+            cg.setShadow(offset: CGSize(width: 0, height: 10), blur: 28, color: UIColor.black.withAlphaComponent(0.32).cgColor)
             UIColor.black.setFill()
             shape.fill()
             cg.restoreGState()

@@ -3322,7 +3322,7 @@ struct ArtifactTileView: View {
             .overlay(alignment: .topTrailing) {
                 if pinned {
                     Image(systemName: "pin.fill").hqSymbolFont(10, weight: .semibold, cap: 14).foregroundStyle(.white)
-                        .frame(width: dp(20), height: dp(20)).background(Circle().fill(Color.hqOrange)).padding(dp(5))
+                        .frame(width: dp(20), height: dp(20)).background(Circle().fill(Color.hqOrange)).padding(dp(6))
                         .accessibilityHidden(true)
                 }
             }

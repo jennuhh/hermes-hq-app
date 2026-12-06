@@ -300,11 +300,10 @@ nonisolated final class TranscriptCache: Sendable {
             var c = m
             c.parts = m.parts.map { part in
                 // [drafts] A draft call keeps its words: its card is drawn from them (cut, it would draw as a plain step).
-                // [shopping] [travel] So do product, order, flight and hotel cards. [asks] And ask cards. [proactive-deck] And a task deck's
+                // [shopping] So do product and order cards. [asks] And ask cards. [proactive-deck] And a task deck's
                 // call (its cards are on `call.card`, which no rung of the ladder cuts).
                 guard case .tool(var call) = part, call.name != DraftCards.tool, !ShoppingCards.tools.contains(call.name),
-                      !TravelCards.tools.contains(call.name), call.name != AskCards.tool,
-                      call.name != ProactiveDeckCards.tool else { return part }
+                      call.name != AskCards.tool, call.name != ProactiveDeckCards.tool else { return part }
                 call.argsText = call.argsText.map { ChatText.clip($0, max: 512) }
                 return .tool(call)
             }

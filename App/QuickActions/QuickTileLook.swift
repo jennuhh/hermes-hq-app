@@ -122,7 +122,7 @@ struct QuickTileFace: View {
             }
         }
         .padding(.horizontal, short ? dp(12) : dp(14))
-        .padding(.vertical, short ? dp(9) : dp(12))
+        .padding(.vertical, short ? dp(10) : dp(12))
         .opacity(dimmed ? 0.4 : 1)
     }
 

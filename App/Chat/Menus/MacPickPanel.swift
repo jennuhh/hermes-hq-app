@@ -571,7 +571,7 @@ import UIKit
             let mid = min(max(anchorFrame.midX, panel.frame.minX + corner), panel.frame.maxX - corner)
             let over = MacPanelTail.overlap
             // [Mac AAA 2026-11-17] Its tip 3 pt clear of the box's line (at the gap's full 8 it all but touched it).
-            tail.frame = CGRect(x: (mid - side / 2).rounded(), y: panel.frame.maxY - over, width: side, height: min(Self.tailHeight, gap - dp(3)) + over)
+            tail.frame = CGRect(x: (mid - side / 2).rounded(), y: panel.frame.maxY - over, width: side, height: min(Self.tailHeight, gap - dp(4)) + over)
         }
     }
 
@@ -1085,7 +1085,7 @@ final class MacPanelTail: UIView {
 
     /// The glass's rim as it shows round the panel: a soft dark line in the light look, a faint light one in the dark.
     static func rim(_ traits: UITraitCollection) -> UIColor {
-        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.2) : UIColor(white: 0, alpha: 0.2)
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.18) : UIColor(white: 0, alpha: 0.18)
     }
 
     override func draw(_ rect: CGRect) {

@@ -97,7 +97,7 @@ struct ToolCallsSettingsView: View {
             } label: {
                 HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : 12) {
                     HQRadioMark(selected: selection.wrappedValue == value)   // [mac] Stress test 2026-10-28 #51 (round 6): the shared radio, one size
-                    VStack(alignment: .leading, spacing: dp(3)) {
+                    VStack(alignment: .leading, spacing: dp(4)) {
                         Text(value[keyPath: title]).foregroundStyle(DeviceWord.isMac ? AnyShapeStyle(Color.hqLabel) : AnyShapeStyle(.primary))
                             .font(Font.hq(.body))   // [mac] #51 (round 6): the app's body (this host drew the system body)
                         if let detail {

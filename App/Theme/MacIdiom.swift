@@ -140,9 +140,9 @@ struct HQPadBorderedStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .padding(.horizontal, dp(14))
-            .padding(.vertical, dp(7))
+            .padding(.vertical, dp(8))
             .foregroundStyle(prominent ? AnyShapeStyle(Color.white) : AnyShapeStyle(.tint))
-            .background(prominent ? AnyShapeStyle(.tint) : AnyShapeStyle(.tint.opacity(0.15)), in: Capsule())
+            .background(prominent ? AnyShapeStyle(.tint) : AnyShapeStyle(.tint.opacity(0.18)), in: Capsule())
             .opacity(configuration.isPressed ? 0.75 : (enabled ? 1 : 0.45))
             .contentShape(Capsule())
     }

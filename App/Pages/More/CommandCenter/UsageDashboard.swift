@@ -130,7 +130,7 @@ struct UsageDashboard: View {
                 } else if metric == .tokens {
                     HStack(spacing: dp(14)) {
                         key("Read", Color.hqTint)
-                        key("Written", Color.hqTint.opacity(0.45))
+                        key("Written", Color.hqTint.opacity(0.4))
                     }
                 }
             }
@@ -224,7 +224,7 @@ struct UsageDashChart: View {
                     BarMark(x: .value("Day", day.date, unit: .day), y: .value("Tokens", day.input))
                         .foregroundStyle(Color.hqTint).opacity(dim)
                     BarMark(x: .value("Day", day.date, unit: .day), y: .value("Tokens", day.output))
-                        .foregroundStyle(Color.hqTint.opacity(0.45)).opacity(dim)
+                        .foregroundStyle(Color.hqTint.opacity(0.4)).opacity(dim)
                 } else {
                     BarMark(x: .value("Day", day.date, unit: .day), y: .value("Sessions", day.sessions))
                         .foregroundStyle(Color.hqTint).opacity(dim)

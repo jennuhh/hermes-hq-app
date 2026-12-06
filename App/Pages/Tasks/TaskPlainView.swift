@@ -428,7 +428,7 @@ struct TaskPlainView: View {
                                 .accessibilityIdentifier("task.bot-state")
                         }
                     } else if task.whoKind == .me, !task.isDone {
-                        HStack(spacing: dp(3)) {
+                        HStack(spacing: dp(4)) {
                             Text("Assign")
                             Image(systemName: "chevron.up.chevron.down").imageScale(.small)
                         }
@@ -467,7 +467,7 @@ struct TaskPlainView: View {
                         Text(goal.title).foregroundStyle(Color.hqLabel).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                         Spacer(minLength: 8)
                         if let milestone {
-                            HStack(spacing: dp(3)) {
+                            HStack(spacing: dp(4)) {
                                 Text(milestone).lineLimit(1)
                                 Image(systemName: "chevron.right").imageScale(.small).accessibilityHidden(true)
                             }
@@ -591,7 +591,7 @@ struct TaskPlainView: View {
         // "+ More" never stands for one thing alone: that one is shown as its own word.
         let count = items.count - shown == 1 ? items.count : min(shown, items.count)
         let rest = Array(items.dropFirst(count))
-        return HStack(spacing: dp(18)) {
+        return HStack(spacing: dp(20)) {
             ForEach(items.prefix(count), id: \.self) { item in moreWord(item) }
             if !rest.isEmpty {
                 Menu {
@@ -683,7 +683,7 @@ struct TaskPlainView: View {
                         PagesHaptics.selection()
                         HQMotion.withAnimation(.snappy) { notesOpen.toggle() }
                     } label: {
-                        HStack(spacing: dp(3)) {
+                        HStack(spacing: dp(4)) {
                             Text(notesOpen ? "Less" : "More")
                             Image(systemName: notesOpen ? "chevron.up" : "chevron.down").imageScale(.small)
                         }
@@ -956,7 +956,7 @@ struct TaskTagPill: View {
             .font(Font.hq(.footnote))
             .foregroundStyle(Color.hqLabel)
             .lineLimit(1)
-            .padding(.horizontal, dp(9)).padding(.vertical, dp(3))
+            .padding(.horizontal, dp(10)).padding(.vertical, dp(4))
             .background(Capsule().fill(Color(uiColor: TaskPanel.band)))
     }
 }
@@ -1065,7 +1065,7 @@ struct TaskTeammate: View {
     private func browserAskCard(name: String, profile: String, words: String) -> some View {
         let ink = TodoInk.color(.needsYou)
         return VStack(alignment: .leading, spacing: dp(8)) {
-            HStack(spacing: dp(7)) {
+            HStack(spacing: dp(8)) {
                 HeadImage(raw: model.head(profile), profile: profile, size: dp(18)).frame(width: dp(18), height: dp(18)).accessibilityHidden(true)
                 Text("\(name) needs you in its browser")
                     .font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(ink)
@@ -1106,7 +1106,7 @@ struct TaskTeammate: View {
         let ink = TodoInk.color(tone)
         let since = TodoWords.stateTime(task, now: Date())
         return VStack(alignment: .leading, spacing: dp(8)) {
-            HStack(spacing: dp(7)) {
+            HStack(spacing: dp(8)) {
                 HeadImage(raw: model.head(profile), profile: profile, size: dp(18)).frame(width: dp(18), height: dp(18)).accessibilityHidden(true)
                 Text(task.status == "needs_you" ? "\(name) asks" : "\(name) finished its part")
                     .font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(ink)

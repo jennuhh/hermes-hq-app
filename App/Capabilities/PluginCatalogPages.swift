@@ -181,7 +181,7 @@ struct PluginCatalogRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if chevron && !edged { SettingsChevron() }
             }
-            .padding(.vertical, dp(3))
+            .padding(.vertical, dp(4))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -215,7 +215,7 @@ struct PluginTierBadge: View {
         }
         .font(Font.hq(.caption2).weight(.semibold)).foregroundStyle(color)
         .padding(.horizontal, dp(6)).padding(.vertical, 1)
-        .background(color.opacity(0.14), in: Capsule())
+        .background(color.opacity(0.12), in: Capsule())
         .fixedSize()
     }
 }
@@ -443,7 +443,7 @@ struct PluginCatalogEntryView: View {
                 Section {
                     Text(PluginCatalogEntry.styled(disclosure)).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
-                        .padding(.vertical, dp(3))
+                        .padding(.vertical, dp(4))
                         .accessibilityIdentifier("plugin-catalog.shares")
                 } header: { HQSectionLabel { Text("What It Shares") } } footer: { HQSectionFooter {
                     Text(entry.fromHQ ? "As Hermes HQ, who made it, describes it." : "From the plugin’s catalog listing, which Nous checks.")
@@ -486,7 +486,7 @@ struct PluginCatalogEntryView: View {
             VStack(alignment: .leading, spacing: dp(10)) {
                 HStack(alignment: .center, spacing: dp(14)) {
                     ConnectorSymbolTile(name: entry.name, symbol: entry.category.symbol, size: 56)
-                    VStack(alignment: .leading, spacing: dp(5)) {
+                    VStack(alignment: .leading, spacing: dp(6)) {
                         Text(entry.title).font(Font.hq(.title3).weight(.hqBold)).foregroundStyle(Color.hqLabel)
                             .fixedSize(horizontal: false, vertical: true)
                         ViewThatFits(in: .horizontal) {
@@ -643,11 +643,11 @@ struct PluginCatalogEntryView: View {
     }
 
     private func detail(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: dp(3)) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             Text(label).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
             Text(value).foregroundStyle(Color.hqLabel).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.vertical, dp(3))
+        .padding(.vertical, dp(4))
         .accessibilityElement(children: .combine)
     }
 

@@ -1469,9 +1469,9 @@ final class ThinkingBar: UIControl {
 
     private func restyle() {
         let t = traitCollection
-        track.strokeColor = ChatPalette.label.resolvedColor(with: t).withAlphaComponent(0.13).cgColor
+        track.strokeColor = ChatPalette.label.resolvedColor(with: t).withAlphaComponent(0.12).cgColor
         lit.strokeColor = ChatPalette.tint.resolvedColor(with: t).cgColor
-        litStops.fillColor = ChatPalette.onTint.resolvedColor(with: t).withAlphaComponent(0.9).cgColor
+        litStops.fillColor = ChatPalette.onTint.resolvedColor(with: t).withAlphaComponent(0.92).cgColor
         darkStops.fillColor = ChatPalette.label.resolvedColor(with: t).withAlphaComponent(0.32).cgColor
         knob.backgroundColor = ChatPalette.tint
         knob.layer.borderColor = ChatPalette.onTint.resolvedColor(with: t).cgColor
@@ -2263,12 +2263,12 @@ final class FactColumn: UIControl {
     var leadsTo: String? { didSet { if leadsTo != oldValue { relabel() } } }
     private let valueLabel = FitLabel()
     private let captionLabel = FitLabel()
-    private static let inset = UIEdgeInsets(top: dp(10), left: dp(6), bottom: dp(11), right: dp(6))
+    private static let inset = UIEdgeInsets(top: dp(10), left: dp(6), bottom: dp(12), right: dp(6))
     /// [session-context] Owner 2026-11-20, on the tiles under the Context card: "taking up Way too much space". On the
     /// sheet a tile is one line in the Context card's grammar, what it is leading and its value trailing ("Price ...
     /// Included ›"), 44 pt tall; it stacks as before only when the two won't sit side by side (a long price, the
     /// accessibility sizes, the Status dot).
-    private static let rowInset = UIEdgeInsets(top: dp(11), left: dp(14), bottom: dp(11), right: dp(14))
+    private static let rowInset = UIEdgeInsets(top: dp(12), left: dp(14), bottom: dp(12), right: dp(14))
     private var stackedValue = NSAttributedString(), stackedCaption = NSAttributedString()
     private var rowValue = NSAttributedString(), rowCaption = NSAttributedString()
     private var inRow = false
@@ -2443,7 +2443,7 @@ final class ContextCard: UIControl {
     private let bar = UIView()
     private static let barHeight: CGFloat = MacIdiom.pt(6)
 
-    private var inset: UIEdgeInsets { onSheet ? ThinkingCard.inset : UIEdgeInsets(top: dp(11), left: dp(14), bottom: dp(13), right: dp(14)) }
+    private var inset: UIEdgeInsets { onSheet ? ThinkingCard.inset : UIEdgeInsets(top: dp(12), left: dp(14), bottom: dp(14), right: dp(14)) }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -2499,7 +2499,7 @@ final class ContextCard: UIControl {
             figure.append(NSAttributedString(attachment: NSTextAttachment(image: chevron.withTintColor(ChatPalette.label2, renderingMode: .alwaysOriginal))))
         }
         figureLabel.attributedText = figure
-        track.backgroundColor = ChatPalette.label.withAlphaComponent(0.13)
+        track.backgroundColor = ChatPalette.label.withAlphaComponent(0.12)
         bar.backgroundColor = accent
         isUserInteractionEnabled = tapOpens
         accessibilityValue = context?.spoken
@@ -2601,7 +2601,7 @@ final class PanelRow: UIButton {
     private let chevrons: UIImageView?
     private let toggle: UISwitch?
     private var symbol: String
-    private static let inset = UIEdgeInsets(top: dp(11), left: dp(14), bottom: dp(11), right: dp(14))
+    private static let inset = UIEdgeInsets(top: dp(12), left: dp(14), bottom: dp(12), right: dp(14))
     private static let iconWidth: CGFloat = MacIdiom.pt(26)
 
     init(symbol: String, name: String, end: End) {

@@ -216,7 +216,7 @@ struct PeekAlert {
             heading.alignment = .firstBaseline
             line.font = ReplyPeek.mac ? HQFont.scaled(15, like: .subheadline, cap: 24) : HQFont.scaled(15, like: .subheadline, cap: 22)
             line.adjustsFontForContentSizeCategory = true   // [a11y] follows a live text-size change
-            line.textColor = .label.withAlphaComponent(0.78)   // system-ink-ok: on the system's untinted glass
+            line.textColor = .label.withAlphaComponent(0.8)   // system-ink-ok: on the system's untinted glass
             line.numberOfLines = ReplyPeek.mac ? 3 : 2
             line.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
             line.accessibilityIdentifier = "reply-peek.line"
@@ -299,7 +299,7 @@ struct PeekAlert {
         /// under the glass (`BackedGlassCard`) already follows.
         func shape(height: CGFloat) {
             if height <= ReplyPeek.height + 0.5 { cornerConfiguration = .capsule() }
-            else { cornerConfiguration = .corners(radius: .fixed(ReplyPeek.mac ? ModelPanelView.radius : 26)) }
+            else { cornerConfiguration = .corners(radius: .fixed(ReplyPeek.mac ? ModelPanelView.radius : 28)) }
         }
 
         func fill(_ alert: PeekAlert, others: Int) {

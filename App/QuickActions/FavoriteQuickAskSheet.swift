@@ -216,13 +216,13 @@ struct FavoritePresetThumbnail: View {
             switch preset {
             case .commandCenter:
                 // 4-up mini strip + Needs You + Today + Bot + 2-up Gateway/Usage
-                HStack(spacing: dp(3)) {
+                HStack(spacing: dp(4)) {
                     miniDot(Color.hqRed); miniDot(Color.hqGreen); miniDot(Color.hqTint); miniDot(Color(uiColor: QuickTileLook.color(.teal)))
                 }
                 wideBlock(accent: Color.hqOrange, height: dp(16))
                 wideBlock(accent: Color.hqTint, height: dp(16))
                 wideBlock(accent: Color.hqLabel3, height: dp(12))
-                HStack(spacing: dp(3)) {
+                HStack(spacing: dp(4)) {
                     smallBlock(accent: Color.hqGreen)
                     smallBlock(accent: Color.hqTint)
                 }
@@ -231,13 +231,13 @@ struct FavoritePresetThumbnail: View {
                 wideBlock(accent: Color.hqOrange, height: dp(28))
                 wideBlock(accent: Color.hqGreen, height: dp(16))
                 wideBlock(accent: Color.hqTint, height: dp(14))
-                HStack(spacing: dp(3)) {
+                HStack(spacing: dp(4)) {
                     smallBlock(accent: Color(uiColor: QuickTileLook.color(.teal)))
                     smallBlock(accent: Color.hqRed)
                 }
             case .voiceFirst:
                 // 2-up Memo/Talk + Wide Ask + Wide Chat + Wide Bot
-                HStack(spacing: dp(3)) {
+                HStack(spacing: dp(4)) {
                     smallBlock(accent: Color.hqRed)
                     smallBlock(accent: Color.hqGreen)
                 }
@@ -246,7 +246,7 @@ struct FavoritePresetThumbnail: View {
                 wideBlock(accent: Color.hqLabel3, height: dp(16))
             case .builderOps:
                 // 2-up Gateway/Usage + Wide Active + Wide Jobs + Wide Kanban
-                HStack(spacing: dp(3)) {
+                HStack(spacing: dp(4)) {
                     smallBlock(accent: Color.hqGreen)
                     smallBlock(accent: Color.hqTint)
                 }
@@ -266,7 +266,7 @@ struct FavoritePresetThumbnail: View {
 
     private func miniDot(_ color: Color) -> some View {
         RoundedRectangle(cornerRadius: dp(4), style: .continuous)
-            .fill(color.opacity(0.85))
+            .fill(color.opacity(0.8))
             .frame(maxWidth: .infinity)
             .frame(height: dp(11))
     }
@@ -274,22 +274,22 @@ struct FavoritePresetThumbnail: View {
     private func wideBlock(accent: Color, height: CGFloat) -> some View {
         HStack(spacing: dp(4)) {
             Circle().fill(accent).frame(width: dp(5), height: dp(5))
-            RoundedRectangle(cornerRadius: dp(2)).fill(Color.hqLabel3.opacity(0.45)).frame(height: dp(3))
+            RoundedRectangle(cornerRadius: dp(2)).fill(Color.hqLabel3.opacity(0.4)).frame(height: dp(3))
             Spacer(minLength: 4)
         }
-        .padding(.horizontal, dp(5))
+        .padding(.horizontal, dp(6))
         .frame(maxWidth: .infinity)
         .frame(height: height)
-        .background(RoundedRectangle(cornerRadius: dp(5), style: .continuous).fill(Color(uiColor: HQPalette.card)))
+        .background(RoundedRectangle(cornerRadius: dp(6), style: .continuous).fill(Color(uiColor: HQPalette.card)))
     }
 
     private func smallBlock(accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: dp(3)) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             Circle().fill(accent).frame(width: dp(5), height: dp(5))
-            RoundedRectangle(cornerRadius: dp(2)).fill(Color.hqLabel3.opacity(0.45)).frame(height: dp(3))
+            RoundedRectangle(cornerRadius: dp(2)).fill(Color.hqLabel3.opacity(0.4)).frame(height: dp(3))
         }
         .padding(dp(4))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: dp(5), style: .continuous).fill(Color(uiColor: HQPalette.card)))
+        .background(RoundedRectangle(cornerRadius: dp(6), style: .continuous).fill(Color(uiColor: HQPalette.card)))
     }
 }

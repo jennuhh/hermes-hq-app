@@ -170,7 +170,7 @@ private struct InteractivePullRequestDiffView: View {
                 }
                 .background(Color.hqGroupedCard)
                 .clipShape(RoundedRectangle(cornerRadius: HQShape.radius(12, .control), style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: HQShape.radius(12, .control), style: .continuous).strokeBorder(Color.hqStroke.opacity(0.6), lineWidth: 0.5))
+                .overlay(RoundedRectangle(cornerRadius: HQShape.radius(12, .control), style: .continuous).strokeBorder(Color.hqStroke.opacity(0.56), lineWidth: 0.5))
                 .padding(.horizontal, DeviceWord.isMac ? dp(16) : 14)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("step.diff")
@@ -185,8 +185,8 @@ private struct InteractivePullRequestDiffView: View {
         let canComment = onComment != nil && line.kind != .hunk && line.number != nil
         let isSelected = selectedLineID == line.id
         let rowBg: Color = switch line.kind {
-        case .added: Color.hqGreen.opacity(0.14)
-        case .removed: Color.hqRed.opacity(0.14)
+        case .added: Color.hqGreen.opacity(0.12)
+        case .removed: Color.hqRed.opacity(0.12)
         case .hunk: Color.hqTint.opacity(0.08)
         case .context: .clear
         }
@@ -211,14 +211,14 @@ private struct InteractivePullRequestDiffView: View {
                 if canComment {
                     Image(systemName: isSelected ? "bubble.left.fill" : "plus.bubble")
                         .hqSymbolFont(11, cap: 18)
-                        .foregroundStyle(isSelected ? Color.hqTint : Color.hqLabel3.opacity(0.6))
+                        .foregroundStyle(isSelected ? Color.hqTint : Color.hqLabel3.opacity(0.56))
                         .padding(.top, dp(2))
                         .accessibilityHidden(true)
                 }
             }
             .padding(.horizontal, dp(10))
             .padding(.vertical, dp(6))
-            .background(isSelected ? Color.hqTint.opacity(0.16) : rowBg)
+            .background(isSelected ? Color.hqTint.opacity(0.18) : rowBg)
             .contentShape(Rectangle())
 
             if canComment {
@@ -256,9 +256,9 @@ private struct InteractivePullRequestDiffView: View {
 
                     TextField("Ask \(targetBot) about this line…", text: $draftNote, axis: .vertical)
                         .font(Font.hq(.subheadline))
-                        .padding(dp(9))
-                        .background(Color.hqPage, in: RoundedRectangle(cornerRadius: dp(9), style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: dp(9), style: .continuous).strokeBorder(Color.hqTint.opacity(0.45), lineWidth: 1))
+                        .padding(dp(10))
+                        .background(Color.hqPage, in: RoundedRectangle(cornerRadius: dp(10), style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: dp(10), style: .continuous).strokeBorder(Color.hqTint.opacity(0.4), lineWidth: 1))
                         .accessibilityIdentifier("prcard.diffComment.field")
 
                     HStack {
@@ -276,7 +276,7 @@ private struct InteractivePullRequestDiffView: View {
                                 .font(Font.hq(.caption).weight(.bold))
                                 .foregroundStyle(Color.hqOnTint)
                                 .padding(.horizontal, dp(12))
-                                .padding(.vertical, dp(7))
+                                .padding(.vertical, dp(8))
                                 .background(trimmed.isEmpty ? Color.hqLabel3 : Color.hqTint, in: Capsule())
                         }
                         .buttonStyle(.plain)

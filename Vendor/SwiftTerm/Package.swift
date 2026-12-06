@@ -22,10 +22,7 @@ let package = Package(
             name: "SwiftTerm",
             path: "Sources/SwiftTerm",
             exclude: ["Mac/README.md", "Apple/Metal/Shaders.metal"],
-            swiftSettings: [
-                .swiftLanguageMode(.v6),
-                .unsafeFlags(["-Osize"], .when(configuration: .release)),
-            ]
+            swiftSettings: [.swiftLanguageMode(.v6)]
         ),
     ]
 )

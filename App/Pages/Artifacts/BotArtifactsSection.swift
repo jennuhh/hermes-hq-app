@@ -203,7 +203,7 @@ struct BotArtifactsSection: View {
         let page = BotArtifactsModel.isPage(record)
         let fill = picture.flatMap { page ? PinPictures.edgeColor($0) : nil }.map { Color(uiColor: $0) } ?? Color.hqFill3
         let shape = RoundedRectangle(cornerRadius: HQShape.radius(10, .card), style: .continuous)
-        return VStack(alignment: .leading, spacing: dp(5)) {
+        return VStack(alignment: .leading, spacing: dp(6)) {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
@@ -226,7 +226,7 @@ struct BotArtifactsSection: View {
                 .overlay(alignment: .bottomLeading) {
                     if page {
                         Image(systemName: "safari").hqSymbolFont(DeviceWord.isMac ? MacGlyph.closeSize : 10, weight: .semibold, cap: DeviceWord.isMac ? 20 : 14).foregroundStyle(.white)
-                            .padding(dp(4)).background(Circle().fill(Color.black.opacity(0.45))).padding(dp(5))
+                            .padding(dp(4)).background(Circle().fill(Color.black.opacity(0.4))).padding(dp(6))
                     }
                 }
             // The name stops growing at the largest standard size (VoiceOver reads it whole).

@@ -133,7 +133,7 @@ struct TodoRowView: View {
                 .lineLimit(1)
                 // Up to its width, and no more than the name leaves: at the table's narrowest the name keeps its own.
                 .frame(minWidth: 0, maxWidth: TodoTable.details, alignment: .leading)
-            HStack(spacing: dp(7)) {
+            HStack(spacing: dp(8)) {
                 if let profile = row.face {
                     HeadImage(raw: row.head, profile: profile, size: TodoTable.face).frame(width: TodoTable.face, height: TodoTable.face)
                         .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + HQFont.preferred(.subheadline).capHeight / 2 }
@@ -218,7 +218,7 @@ struct TodoRowView: View {
                     }
                 }
                 if let said {
-                    HStack(alignment: .firstTextBaseline, spacing: dp(5)) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                         if let profile = row.face { lineFace(profile) }
                         Text(said)
                             .font(Font.hq(.footnote))
@@ -400,7 +400,7 @@ struct TodoGroupHeaderView: View {
                         Button("Next Week", systemImage: "calendar", action: reschedule.nextWeek)
                         Button("Choose Date…", systemImage: "calendar.badge.plus", action: reschedule.pick)
                     } label: {
-                        HStack(spacing: dp(3)) {
+                        HStack(spacing: dp(4)) {
                             Text("Reschedule")
                             Image(systemName: "chevron.down").font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : Font.hq(.caption2).weight(.semibold)).accessibilityHidden(true)
                         }
@@ -427,7 +427,7 @@ struct TodoGroupHeaderView: View {
                 }
             }
             .padding(.horizontal, onCard ? ListGutter.side + BackdropCards.side : ListGutter.side)
-            .padding(.top, onCard ? dp(13) : dp(16))
+            .padding(.top, onCard ? dp(14) : dp(16))
             .padding(.bottom, note == nil ? dp(4) : dp(2))
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
@@ -509,8 +509,8 @@ struct TodoWeekStrip: View {
                             Text("Today")
                                 .font(Font.hq(.caption).weight(.semibold))
                                 .foregroundStyle(Color.hqTintText)
-                                .padding(.horizontal, dp(9)).padding(.vertical, dp(3))
-                                .background(Capsule().fill(Color.hqTint.opacity(0.14)))
+                                .padding(.horizontal, dp(10)).padding(.vertical, dp(4))
+                                .background(Capsule().fill(Color.hqTint.opacity(0.12)))
                                 .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
@@ -542,14 +542,14 @@ struct TodoWeekStrip: View {
                         .accessibilityIdentifier("tasks.week.next")
                     }
                 }
-                .padding(.horizontal, dp(18))
+                .padding(.horizontal, dp(20))
                 .padding(.top, dp(4))
             }
             HStack(spacing: 0) {
                 ForEach(days, id: \.key) { day in
                     let targeted = dropTarget == day.key
                     Button { pick(day.key) } label: {
-                        VStack(spacing: dp(3)) {
+                        VStack(spacing: dp(4)) {
                             Text(day.weekday.uppercased())
                                 .font(Font.hq(.caption2).weight(.semibold))
                                 .foregroundStyle(targeted ? Color.hqTintText : Color.hqLabel2)
@@ -633,15 +633,15 @@ struct TaskActiveFiltersBar: View {
 
     private func chip(_ title: String, symbol: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: dp(5)) {
+            HStack(spacing: dp(6)) {
                 Image(systemName: symbol).imageScale(.small).accessibilityHidden(true)
                 Text(title).lineLimit(1)
                 Image(systemName: "xmark").font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : Font.hq(.caption2).weight(.semibold)).accessibilityHidden(true)
             }
             .font(Font.hq(.footnote).weight(.medium))
             .foregroundStyle(Color.hqTintText)
-            .padding(.horizontal, dp(10)).padding(.vertical, dp(5))
-            .background(Capsule().fill(Color.hqTint.opacity(0.14)))
+            .padding(.horizontal, dp(10)).padding(.vertical, dp(6))
+            .background(Capsule().fill(Color.hqTint.opacity(0.12)))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

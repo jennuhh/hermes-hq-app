@@ -243,7 +243,7 @@ struct GoalTeamView: View {
                         Text("Done")
                             .font(Font.hq(.subheadline).weight(.semibold))
                             .foregroundStyle(Color.hqOnTint)
-                            .padding(.horizontal, dp(18))
+                            .padding(.horizontal, dp(20))
                             .frame(minHeight: dp(36))
                             .background(Capsule().fill(Color.hqTint))
                             .contentShape(Capsule())
@@ -254,7 +254,7 @@ struct GoalTeamView: View {
                 .padding(.top, dp(12))
                 .padding(.bottom, dp(14))
             }
-            .padding(.leading, dp(18))
+            .padding(.leading, dp(20))
             .padding(.trailing, 18 + ScrollBarLane.listTrailing)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)

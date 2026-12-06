@@ -290,7 +290,7 @@ final class MacInspector: UIViewController {
         let showsTabStrip = !Self.taskMode && threadChat == nil && browserView == nil
         let dockOnRule = showsTabStrip && bandBottom > 0 && stripHeight > 0
         let onBar = !dockOnRule && barMiddle > 0
-        tabsAboveRule.constant = Theme.isDesktop ? -dp(7) : -dp(3)
+        tabsAboveRule.constant = Theme.isDesktop ? -dp(8) : -dp(4)
         tabsOnBar.constant = barMiddle
         if !dockOnRule { tabsAboveRule.isActive = false }
         if !onBar { tabsOnBar.isActive = false }
@@ -336,7 +336,7 @@ final class MacInspector: UIViewController {
         tabsRow.axis = .vertical
         tabsRow.addArrangedSubview(tabs)
         tabUnderline.backgroundColor = HQPalette.tint
-        tabUnderline.layer.cornerRadius = dp(1.5)
+        tabUnderline.layer.cornerRadius = dp(2)
         tabUnderline.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         tabUnderline.isUserInteractionEnabled = false
         taskTitle.font = HQFont.preferred(.subheadline).pagesWeight(.semibold)   // [Mac AAA 2026-11-16] the theme's face, not the system's

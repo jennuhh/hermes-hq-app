@@ -125,7 +125,7 @@ struct PluginsSections: View {
         let _ = model.kanbanTick
         let on = model.kanbanShown
         return Toggle(isOn: Binding(get: { on }, set: { model.setKanbanShown($0) })) {
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text("Show in Hermes HQ").foregroundStyle(Color.hqLabel)
                 Text(on ? "A task board your bots work from. It’s the Kanban tab." : "A task board your bots work from. Turn it on to add a Kanban tab.")
                     .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
@@ -133,7 +133,7 @@ struct PluginsSections: View {
         }
         .accessibilityLabel("Show Kanban in Hermes HQ")
         .accessibilityIdentifier("plugin-kanban-show")
-        .padding(.vertical, dp(3))
+        .padding(.vertical, dp(4))
     }
 }
 
@@ -153,7 +153,7 @@ struct PluginRow: View {
         HStack(alignment: .center, spacing: dp(12)) {
             Button(action: open) {
                 HStack(spacing: dp(8)) {
-                    VStack(alignment: .leading, spacing: dp(3)) {
+                    VStack(alignment: .leading, spacing: dp(4)) {
                         Text("\(Text(plugin.title).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel))\(Text(plugin.version.isEmpty ? "" : "  \(plugin.version)").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2))")
                         if !plugin.description.isEmpty {
                             Text(plugin.description).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
@@ -197,7 +197,7 @@ struct PluginRow: View {
                     .accessibilityIdentifier("plugin-switch-\(key)")
             }
         }
-        .padding(.vertical, Theme.isDesktop ? dp(3) : 0) // [compact] iOS look: the list row's own inset only
+        .padding(.vertical, Theme.isDesktop ? dp(4) : 0) // [compact] iOS look: the list row's own inset only
     }
 }
 
@@ -437,7 +437,7 @@ struct PluginPageView: View {
                         if !plugin.version.isEmpty { Text("Version \(plugin.version)").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2) }
                         if let source = plugin.sourceWords { Text(source).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2) }
                     }
-                    .padding(.vertical, dp(3))
+                    .padding(.vertical, dp(4))
                     if let key = plugin.key, !page.readOnly {
                         Toggle("On for \(page.bot)", isOn: Binding(get: { plugin.enabled }, set: { page.parent.setPlugin(plugin, enabled: $0) }))
                             .disabled(page.parent.pluginBusy.contains(plugin.name))
@@ -560,7 +560,7 @@ struct PluginPageView: View {
                 .filter { !$0.isEmpty }.joined(separator: " ")
             if !caption.isEmpty { Text(caption).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true) }
         }
-        .padding(.vertical, dp(3))
+        .padding(.vertical, dp(4))
     }
 
     private func label(_ field: PluginField) -> some View {

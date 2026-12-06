@@ -1485,7 +1485,7 @@ final class HeadView: UIView {
             var out: [CALayer] = lines.enumerated().map { index, line in
                 let count = line.last - line.first + 1
                 let bar = CALayer()
-                bar.backgroundColor = UIColor.white.withAlphaComponent(0.75).cgColor
+                bar.backgroundColor = UIColor.white.withAlphaComponent(0.8).cgColor
                 bar.anchorPoint = CGPoint(x: 0, y: 0.5)
                 bar.frame = CGRect(x: CGFloat(line.first) * pitch, y: CGFloat(line.row) * pitch, width: 0, height: pitch)
                 let start = Double(index) * MatrixAct.lineLength
@@ -1545,7 +1545,7 @@ final class HeadView: UIView {
             let length = MatrixAct.stopLength, travel = 0.35, period = Double(stops.count) * length
             let spot = CAGradientLayer()
             spot.type = .radial
-            spot.colors = [white, UIColor.white.withAlphaComponent(0.6).cgColor, clear]
+            spot.colors = [white, UIColor.white.withAlphaComponent(0.56).cgColor, clear]
             spot.locations = [0, 0.42, 1]
             spot.startPoint = CGPoint(x: 0.5, y: 0.5)
             spot.endPoint = CGPoint(x: 1, y: 1)

@@ -144,8 +144,8 @@ private struct CronInboxRow: View {
                             .font(Font.hq(.caption2).weight(.semibold))
                             .foregroundStyle(Color.hqTint)
                             .padding(.horizontal, dp(6))
-                            .padding(.vertical, dp(1.5))
-                            .background(Capsule().fill(Color.hqTint.opacity(0.14)))
+                            .padding(.vertical, dp(2))
+                            .background(Capsule().fill(Color.hqTint.opacity(0.12)))
                     }
                     Spacer(minLength: 4)
                     if !timeLabel.isEmpty {
@@ -163,7 +163,7 @@ private struct CronInboxRow: View {
                 }
             }
         }
-        .padding(.vertical, dp(3))
+        .padding(.vertical, dp(4))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.jobName)\(item.unread ? ", unread" : "")\(item.running ? ", running" : "")\(item.preview.isEmpty ? "" : ", \(item.preview)")")
     }

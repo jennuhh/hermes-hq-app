@@ -67,7 +67,7 @@ struct ConnectorRow: View {
                     .accessibilityIdentifier("mcp-switch-\(server.name)")
             }
         }
-        .padding(.vertical, Theme.isDesktop ? dp(3) : 0) // [compact] iOS look: the list row's own inset only
+        .padding(.vertical, Theme.isDesktop ? dp(4) : 0) // [compact] iOS look: the list row's own inset only
     }
 }
 
@@ -584,7 +584,7 @@ struct ConnectorPageView: View {
                         router.push(ConnectorAdvancedController(page: page, router: router))
                     } label: {
                         HStack {
-                            VStack(alignment: .leading, spacing: dp(3)) {
+                            VStack(alignment: .leading, spacing: dp(4)) {
                                 Text("Advanced").foregroundStyle(Color.hqLabel)
                                 Text("The configuration and logs").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                             }
@@ -652,7 +652,7 @@ struct ConnectorPageView: View {
             Section {
                 if let reason = page.reason {
                     Text(reason).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
-                        .padding(.vertical, dp(3))
+                        .padding(.vertical, dp(4))
                         .accessibilityIdentifier("connector-page-reason")
                 }
                 if signIn {
@@ -693,13 +693,13 @@ struct ConnectorPageView: View {
     @ViewBuilder private func tools(_ server: McpServer) -> some View {
         Section {
             if !server.enabled {
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text("\(page.parent.title(of: server)) is off.").foregroundStyle(Color.hqLabel)
                     Text("Turn it on with the switch above to read the tools it brings.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 }
-                .padding(.vertical, dp(3))
+                .padding(.vertical, dp(4))
             } else if page.status == .needsAuth {
-                Text("Sign in to \(page.parent.title(of: server)) to read its tools.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(3))
+                Text("Sign in to \(page.parent.title(of: server)) to read its tools.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(4))
             } else {
                 switch page.toolsState {
                 case .idle, .reading:
@@ -709,7 +709,7 @@ struct ConnectorPageView: View {
                         Text("Tool list unavailable.").foregroundStyle(Color.hqLabel2)
                         Button("Try Again") { page.check() }.hqBorderedButtonStyle().accessibilityIdentifier("mcp-tools-retry")
                     }
-                    .padding(.vertical, dp(3))
+                    .padding(.vertical, dp(4))
                 case .loaded:
                     toolRows
                 }
@@ -785,7 +785,7 @@ struct ConnectorPageView: View {
                         }
                         .font(Font.hq(.footnote).weight(.semibold))
                         .foregroundStyle(Color.hqTint)
-                        .padding(.horizontal, dp(10)).padding(.vertical, dp(5))
+                        .padding(.horizontal, dp(10)).padding(.vertical, dp(6))
                         .background(Color.hqTint.opacity(0.12), in: .capsule)
                     }
                     .disabled(page.saving)
@@ -854,7 +854,7 @@ struct ConnectorPageView: View {
                     Text("Off").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 }
             }
-            .padding(.vertical, levels ? dp(4) : dp(3))
+            .padding(.vertical, levels ? dp(4) : dp(4))
         }
     }
 
@@ -866,7 +866,7 @@ struct ConnectorPageView: View {
             Text(title)
                 .font(Font.hq(.caption).weight(.semibold))
                 .foregroundStyle(active ? Color.hqOnTint : Color.hqLabel2)
-                .padding(.horizontal, dp(10)).padding(.vertical, dp(5))
+                .padding(.horizontal, dp(10)).padding(.vertical, dp(6))
                 .background(active ? Color.hqTint : Color.hqFill3, in: .capsule)
                 .hqPointerFill(Capsule())
         }
@@ -889,7 +889,7 @@ struct ConnectorPageView: View {
             }
         }
         .foregroundStyle(tint)
-        .padding(.horizontal, dp(8)).padding(.vertical, dp(3))
-        .background(tint.opacity(0.13), in: .capsule)
+        .padding(.horizontal, dp(8)).padding(.vertical, dp(4))
+        .background(tint.opacity(0.12), in: .capsule)
     }
 }

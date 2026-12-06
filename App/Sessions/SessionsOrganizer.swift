@@ -1160,8 +1160,8 @@ private struct NewChatProjectRow: View {
                     Text("Last used")
                         .font(Font.hq(.caption2).weight(.semibold))
                         .foregroundStyle(Color.hqTintText)
-                        .padding(.horizontal, dp(8)).padding(.vertical, dp(3))
-                        .background(Color.hqTint.opacity(0.16), in: RoundedRectangle(cornerRadius: dp(7), style: .continuous))
+                        .padding(.horizontal, dp(8)).padding(.vertical, dp(4))
+                        .background(Color.hqTint.opacity(0.18), in: RoundedRectangle(cornerRadius: dp(8), style: .continuous))
                 }
             }
             .padding(.vertical, lines > 1 ? dp(6) : 0)

@@ -37,7 +37,7 @@ struct ToolsetsSections: View {
                         .disabled(!model.toolToggling.isEmpty)
                         .accessibilityHint("Turn every tool on or off")
                         .accessibilityIdentifier("toolset-switch-all")
-                        .padding(.vertical, dp(3))
+                        .padding(.vertical, dp(4))
                     }
                     ForEach(shown) { toolset in
                         ToolsetRow(toolset: toolset, meta: model.toolMeta(toolset), busy: model.toolToggling.contains(toolset.name),
@@ -78,7 +78,7 @@ struct ToolsetRow: View {
         HStack(alignment: .center, spacing: dp(16)) {
             Button(action: open) {
                 HStack(spacing: dp(8)) {
-                    VStack(alignment: .leading, spacing: dp(3)) {
+                    VStack(alignment: .leading, spacing: dp(4)) {
                         Text(toolset.label).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                         if !toolset.description.isEmpty {
                             Text(toolset.description).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
@@ -103,7 +103,7 @@ struct ToolsetRow: View {
                     .accessibilityIdentifier("toolset-switch-\(toolset.name)")
             }
         }
-        .padding(.vertical, Theme.isDesktop ? dp(3) : 0) // [compact] iOS look: the list row's own inset only
+        .padding(.vertical, Theme.isDesktop ? dp(4) : 0) // [compact] iOS look: the list row's own inset only
     }
 }
 
@@ -371,11 +371,11 @@ struct ToolsetPageView: View {
                         if !toolset.configured {
                             Text("Needs keys").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqOrange)
                                 .padding(.horizontal, dp(10)).padding(.vertical, dp(4))
-                                .background(Color.hqOrange.opacity(0.15), in: Capsule())
+                                .background(Color.hqOrange.opacity(0.18), in: Capsule())
                                 .accessibilityIdentifier("toolset-needs-keys")
                         }
                     }
-                    .padding(.vertical, dp(3))
+                    .padding(.vertical, dp(4))
                     if !page.readOnly {
                         Toggle("On for \(page.bot)", isOn: Binding(get: { toolset.enabled }, set: { page.parent.setToolset(toolset, enabled: $0) }))
                             .disabled(page.parent.toolToggling.contains(toolset.name))

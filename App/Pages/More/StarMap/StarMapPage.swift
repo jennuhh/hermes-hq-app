@@ -184,7 +184,7 @@ private struct StarMapRow: View {
 
     var body: some View {
         HStack(spacing: dp(12)) {
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(node.label).font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
                 Text(StarMapRules.usedLine(node.useCount)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
             }
@@ -339,7 +339,7 @@ struct StarMapNodeSheet: View {
             Spacer(minLength: 8)
             Text(value).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel).multilineTextAlignment(.trailing)
         }
-        .padding(.vertical, dp(7))
+        .padding(.vertical, dp(8))
         .accessibilityElement(children: .combine)
     }
 

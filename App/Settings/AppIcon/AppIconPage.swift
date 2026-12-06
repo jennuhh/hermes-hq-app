@@ -30,7 +30,7 @@ struct AppIconPage: View {
             }
             Section {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: iconSide + 18, maximum: iconSide + 40), spacing: dp(12), alignment: .top)],
-                          alignment: .center, spacing: dp(18)) {
+                          alignment: .center, spacing: dp(20)) {
                     ForEach(AppIconChoice.all) { choice in
                         tile(choice)
                     }
@@ -66,7 +66,7 @@ struct AppIconPage: View {
                                 .font(.system(size: iconSide * 0.3, weight: .semibold))   // a11y-font-ok: checkmark badge sized to its icon preview
                                 .symbolRenderingMode(.palette)
                                 .foregroundStyle(Color.hqOnTint, Color.hqTint)   // [paper-ink]
-                                .background(Circle().fill(Color.hqGroupedCard).padding(-dp(2.5)))
+                                .background(Circle().fill(Color.hqGroupedCard).padding(-dp(2)))
                                 .offset(x: iconSide * 0.08, y: iconSide * 0.08)
                                 .transition(.hqMotion(.scale(scale: 0.6).combined(with: .opacity)))
                         }
@@ -141,7 +141,7 @@ struct AppIconPreview: View {
             if let image = AppIcons.picture(choice, dark: look.isDark(onDark: scheme == .dark), pixels: Int((side * scale).rounded(.up))) {
                 Image(uiImage: image).resizable().interpolation(.high)
             } else {
-                Color.hqLabel2.opacity(0.2)
+                Color.hqLabel2.opacity(0.18)
             }
         }
         .frame(width: side, height: side)

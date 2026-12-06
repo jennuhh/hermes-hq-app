@@ -505,7 +505,7 @@ struct GoalPlainView: View {
     }
 
     private func quietLine(number: Bool, date: Bool, why: Bool, steps: Bool) -> some View {
-        HStack(spacing: dp(18)) {
+        HStack(spacing: dp(20)) {
             if number { quiet("+ Number", id: "goal.number.add") { model.editNumber() } }
             if date { quiet("+ Date", id: "goal.date.add") { model.pickDate() } }
             if why { quiet("+ Why", id: "goal.why.add") { model.editWhy() } }

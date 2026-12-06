@@ -609,7 +609,7 @@ nonisolated private struct BlockBuilder {
                     block(child)
                     for index in at..<out.count {
                         switch out[index] {
-                        case .code, .quote, .mermaid: indents[index] = head
+                        case .code, .quote: indents[index] = head
                         default: break
                         }
                     }
@@ -761,9 +761,7 @@ nonisolated private struct BlockBuilder {
         var attrs = attributes(ctx)
         let base = attrs[.font] as? UIFont ?? style.body
         let color = attrs[.foregroundColor] as? UIColor ?? theme.text
-        let needsTypeset = MathTypeset.needsTypesetting(formula.source)
-        let cachedReadable = needsTypeset ? nil : MathText.readable(formula.source, block: false)
-        if needsTypeset || cachedReadable == nil,
+        if MathTypeset.needsTypesetting(formula.source) || MathText.readable(formula.source, block: false) == nil,
            let set = MathTypeset.attachment(formula.source, block: false, base: base,
                                             maxHeight: (base.lineHeight * MathTypeset.inlineHeightRatio).rounded(),
                                             maxWidth: MathTypeset.blockWidth) {
@@ -774,7 +772,7 @@ nonisolated private struct BlockBuilder {
             if let link = ctx.link { out.addAttribute(.chatLink, value: link, range: full) }
             return out
         }
-        guard let readable = cachedReadable ?? MathText.readable(formula.source, block: false) else {
+        guard let readable = MathText.readable(formula.source, block: false) else {
             attrs[.font] = style.inlineCode.withSize(base.pointSize * style.inlineCode.pointSize / max(1, style.body.pointSize))
             attrs[.mathFormula] = true
             if ctx.link == nil { attrs[.chatCopy] = formula.source }
@@ -837,17 +835,7 @@ nonisolated private struct BlockBuilder {
                                                                           .foregroundColor: ctx.color ?? theme.text])
                 : NSMutableAttributedString(attributedString: text.attributedSubstring(from: range))
             let full = NSRange(location: 0, length: out.length)
-            var hasMathAttachment = false
-            out.enumerateAttribute(.attachment, in: full) { val, _, stop in
-                if val is MathAttachment { hasMathAttachment = true; stop.pointee = true }
-            }
-            if hasMathAttachment {
-                let openPara = (para.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
-                openPara.maximumLineHeight = 0
-                out.addAttribute(.paragraphStyle, value: openPara, range: full)
-            } else {
-                out.addAttribute(.paragraphStyle, value: para, range: full)
-            }
+            out.addAttribute(.paragraphStyle, value: para, range: full)
             out.addAttribute(.baselineOffset, value: offset, range: full)
             return out
         }
@@ -1133,9 +1121,9 @@ nonisolated enum MarkdownPreprocess {
                 if line.hasPrefix(f) && line.trimmingCharacters(in: CharacterSet(charactersIn: String(f.first!))).isEmpty { fence = nil }
                 continue
             }
-            if let opened = MathText.opensCodeFence(line) {
+            if line.hasPrefix("```") || line.hasPrefix("~~~") {
                 if raw.first?.isWhitespace == false { release() }
-                fence = opened
+                fence = String(line.prefix(while: { $0 == line.first }))
                 out.append(raw)
                 continue
             }
@@ -1191,8 +1179,8 @@ nonisolated enum MarkdownPreprocess {
                 if line.hasPrefix(f) && line.trimmingCharacters(in: CharacterSet(charactersIn: String(f.first!))).isEmpty { fence = nil }
                 return raw
             }
-            if let opened = MathText.opensCodeFence(line) {
-                fence = opened
+            if line.hasPrefix("```") || line.hasPrefix("~~~") {
+                fence = String(line.prefix(while: { $0 == line.first }))
                 return raw
             }
             guard raw.contains("http"), raw.contains("_") || raw.contains("~"), !raw.hasPrefix("    "), !raw.hasPrefix("\t") else { return raw }
@@ -1292,8 +1280,8 @@ nonisolated enum UserMarkdown {
                 if trimmed.hasPrefix(f) && trimmed.trimmingCharacters(in: CharacterSet(charactersIn: String(f.first!))).isEmpty { fence = nil }
                 continue
             }
-            if let opened = MathText.opensCodeFence(trimmed) {
-                fence = opened
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                fence = String(trimmed.prefix(while: { $0 == trimmed.first }))
                 out.append(trimmed)
                 continue
             }

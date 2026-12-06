@@ -336,7 +336,7 @@ struct BotRowView: View {
                 BotAvatar(bot: bot, size: DesktopRows.face)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
-                        HStack(alignment: .firstTextBaseline, spacing: dp(5)) {
+                        HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                             Text(bot.name)
                                 .font(Font.hq(DesktopRows.titleStyle).weight(.semibold))
                                 .foregroundStyle(Color.hqLabel)
@@ -354,7 +354,7 @@ struct BotRowView: View {
                             .fixedSize()
                     }
                     let line = BotList.secondLine(bot)
-                    HStack(alignment: .center, spacing: dp(5)) {
+                    HStack(alignment: .center, spacing: dp(6)) {
                         previewText(line)
                             .font(Font.hq(DesktopRows.previewStyle))
                             .foregroundStyle(line.tone == .tint ? Color.hqTintText : line.tone == .attention ? Color.hqOrange : Color.hqLabel2)
@@ -415,7 +415,7 @@ struct BotRowView: View {
 
     private var topLine: some View {
         HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
-            HStack(alignment: .firstTextBaseline, spacing: dp(5)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                 Text(bot.name)
                     .font(Font.hq(Density.compact ? .callout : .body).weight(.semibold))
                     .foregroundStyle(Color.hqLabel)

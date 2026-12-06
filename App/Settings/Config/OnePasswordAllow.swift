@@ -283,7 +283,7 @@ struct OnePasswordAllowView: View {
         Section {
             HStack(spacing: dp(12)) {
                 ProgressView()
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text("Click Allow in 1Password").font(Font.hq(.body).weight(.semibold))
                     Text("1Password is asking on \(HostWord.phrase). Allow it there with a click or Touch ID.")
                         .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)

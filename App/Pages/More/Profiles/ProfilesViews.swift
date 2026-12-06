@@ -134,7 +134,7 @@ struct ProfileRowView: View {
                     HStack(spacing: dp(12)) {
                         HeadImage(raw: model.bot(row)?.head, profile: row.name, size: dp(40))
                             .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: dp(3)) {
+                        VStack(alignment: .leading, spacing: dp(4)) {
                             Text(title)
                                 .font(Font.hq(.body))
                                 .foregroundStyle(Color.hqLabel)
@@ -337,7 +337,7 @@ struct ProfileDetailView: View {
                 Spacer(minLength: 12)
                 Text(value).foregroundStyle(Color.hqLabel2).lineLimit(1)
             }
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(label).foregroundStyle(Color.hqLabel)
                 Text(value).foregroundStyle(Color.hqLabel2)
             }
@@ -360,7 +360,7 @@ struct ProfileDetailView: View {
 
     /// The folder: its path under the label, wrapping (a large text size must not cut the profile's own name); hold to copy.
     private func folder(_ path: String) -> some View {
-        VStack(alignment: .leading, spacing: dp(3)) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             Text("Folder").foregroundStyle(Color.hqLabel)
             Text(path)
                 .font(Font.hq(.footnote).monospaced())

@@ -257,7 +257,7 @@ final class UndoPill: UIView {
             dot.isHidden = true
             button.isHidden = true
             row.isLayoutMarginsRelativeArrangement = true
-            row.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(10), leading: 0, bottom: dp(10), trailing: dp(18))
+            row.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(10), leading: 0, bottom: dp(10), trailing: dp(20))
         }
         row.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(row)
@@ -268,7 +268,7 @@ final class UndoPill: UIView {
             glass.trailingAnchor.constraint(equalTo: trailingAnchor),
             row.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
             row.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
-            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(18)),
+            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(20)),
             row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor),
             heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
         ])

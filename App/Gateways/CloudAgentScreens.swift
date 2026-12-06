@@ -109,7 +109,7 @@ private struct CloudAgentDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 CloudAgentHeader(agent: agent, busy: busy, failure: model.actionFailure[agent.id])
-                    .padding(.bottom, dp(26))
+                    .padding(.bottom, dp(28))
 
                 // [cloud-desktop] The agent's own Hermes Desktop (Hermes 0.23's Webapp), inside the app.
                 let webapp = model.webappStatus[agent.id]
@@ -121,13 +121,13 @@ private struct CloudAgentDetail: View {
                                    id: "cloud-agent.desktop") { model.onRoute?(.desktop(agent.id)) }
                         .cloudCard()
                         .disabled(busy != nil || webappBlocked)
-                        .padding(.bottom, dp(22))
+                        .padding(.bottom, dp(24))
                 }
 
                 CloudLabel(text: CloudCopy.cost)
                 CloudCostCard(agent: agent, spend: model.spend[agent.id], up: up)
 
-                CloudLabel(text: CloudCopy.power).padding(.top, dp(22))
+                CloudLabel(text: CloudCopy.power).padding(.top, dp(24))
                 VStack(spacing: 0) {
                     if agent.isStopped, !agent.isSleeping {
                         CloudActionRow(symbol: "play.fill", tint: Color.green, title: CloudCopy.startWord, detail: CloudCopy.startDetail(size),
@@ -152,7 +152,7 @@ private struct CloudAgentDetail: View {
                 .cloudCard()
                 .disabled(busy != nil)
 
-                CloudLabel(text: CloudCopy.settingsLabel).padding(.top, dp(22))
+                CloudLabel(text: CloudCopy.settingsLabel).padding(.top, dp(24))
                 VStack(spacing: 0) {
                     Button { model.askRename(agent) } label: {
                         CloudValueLabel(title: CloudCopy.name, value: agent.name)
@@ -192,7 +192,7 @@ private struct CloudAgentDetail: View {
 
                 let rows = details
                 if !rows.isEmpty {
-                    CloudLabel(text: CloudCopy.detailsLabel).padding(.top, dp(22))
+                    CloudLabel(text: CloudCopy.detailsLabel).padding(.top, dp(24))
                     VStack(spacing: 0) {
                         ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                             if index > 0 { SettingsHairline().padding(.leading, dp(16)) }
@@ -548,7 +548,7 @@ struct CloudResizePage: View {
                     .padding(dp(16))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .cloudCard()
-                    .padding(.top, dp(18))
+                    .padding(.top, dp(20))
                     .transition(.hqMotion(.opacity))
                 }
             }
@@ -655,7 +655,7 @@ struct CloudVariablesPage: View {
                     .padding(.horizontal, dp(16))
                     .padding(.top, dp(8))
 
-                CloudLabel(text: CloudCopy.addVariable).padding(.top, dp(22))
+                CloudLabel(text: CloudCopy.addVariable).padding(.top, dp(24))
                 VStack(spacing: 0) {
                     TextField(CloudCopy.variableName, text: $name, prompt: Text(CloudCopy.variableNamePlaceholder))
                         .font(Font.hq(.body).monospaced())
@@ -742,7 +742,7 @@ struct CloudDeletePage: View {
                 .font(Font.hq(.title2).weight(.hqBold))
                 .foregroundStyle(Color.hqLabel)
                 .multilineTextAlignment(.center)
-                .padding(.top, dp(18))
+                .padding(.top, dp(20))
                 .accessibilityAddTraits(.isHeader)
             Text(CloudCopy.deleteLead)
                 .font(Font.hq(.body))

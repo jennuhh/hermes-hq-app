@@ -449,7 +449,7 @@ private struct LookModePicker: View {
     static let cardFill = UIColor { @Sendable traits in
         #if targetEnvironment(macCatalyst)
         if MacGlassShell.clearCanvas(traits) {
-            return traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.06) : UIColor(white: 1, alpha: 0.55)
+            return traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.06) : UIColor(white: 1, alpha: 0.56)
         }
         #endif
         return HQPalette.groupedPage.resolvedColor(with: traits)
@@ -467,7 +467,7 @@ private struct LookModePicker: View {
 
     private func card(title: String, isDesktop: Bool, selected: Bool) -> some View {
         let cardPad: CGFloat = dp(7)
-        let corner: CGFloat = desktop ? HQShape.radius(dp(11), .card) : dp(11)
+        let corner: CGFloat = desktop ? HQShape.radius(dp(12), .card) : dp(12)
         // Concentric inner preview radius (`outer - inset`) so nested borders run parallel inside each Look card.
         let miniCorner: CGFloat = isDesktop ? max(dp(3), min(dp(6), HQShape.desktopRadius(.card))) : max(dp(4), corner - cardPad + dp(1))
         let miniBubble: CGFloat = min(dp(5.5), HQShape.desktopRadius(.control))
@@ -476,19 +476,19 @@ private struct LookModePicker: View {
                 VStack(alignment: .leading, spacing: dp(6)) {
                     if isDesktop {
                         // Plain borderless text lines matching Hermes Look's actual flat bot replies (not a pill bubble).
-                        VStack(alignment: .leading, spacing: dp(3)) {
-                            RoundedRectangle(cornerRadius: dp(1.5), style: .continuous)
-                                .fill(Color.hqLabel2.opacity(0.62))
+                        VStack(alignment: .leading, spacing: dp(4)) {
+                            RoundedRectangle(cornerRadius: dp(2), style: .continuous)
+                                .fill(Color.hqLabel2.opacity(0.56))
                                 .frame(width: dp(68), height: dp(3.5))
-                            RoundedRectangle(cornerRadius: dp(1.5), style: .continuous)
-                                .fill(Color.hqLabel2.opacity(0.38))
+                            RoundedRectangle(cornerRadius: dp(2), style: .continuous)
+                                .fill(Color.hqLabel2.opacity(0.4))
                                 .frame(width: dp(46), height: dp(3))
                         }
                         HStack {
                             Spacer(minLength: 0)
                             RoundedRectangle(cornerRadius: miniBubble, style: .continuous)
                                 .fill(Color.hqTint.opacity(0.18))
-                                .overlay(RoundedRectangle(cornerRadius: miniBubble, style: .continuous).strokeBorder(Color.hqTint.opacity(0.55), lineWidth: HQShape.hairline))
+                                .overlay(RoundedRectangle(cornerRadius: miniBubble, style: .continuous).strokeBorder(Color.hqTint.opacity(0.56), lineWidth: HQShape.hairline))
                                 .frame(width: dp(48), height: dp(11))
                         }
                     } else {
@@ -709,13 +709,13 @@ struct HermesCornersRow: View {
                     .font(Font.hq(.caption).weight(.semibold))
                     .foregroundStyle(Color.hqOnTint)
                     .padding(.horizontal, dp(10))
-                    .padding(.vertical, dp(5))
+                    .padding(.vertical, dp(6))
                     .background(Color.hqTint, in: RoundedRectangle(cornerRadius: min(controlR, 13), style: .continuous))
                 Text("Button")
                     .font(Font.hq(.caption))
                     .foregroundStyle(Color.hqLabel)
                     .padding(.horizontal, dp(10))
-                    .padding(.vertical, dp(5))
+                    .padding(.vertical, dp(6))
                     .background(Color(uiColor: HQPalette.card), in: RoundedRectangle(cornerRadius: min(controlR, 13), style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: min(controlR, 13), style: .continuous)
                         .strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
@@ -729,7 +729,7 @@ struct HermesCornersRow: View {
                 Text("Hi!")
                     .font(Font.hq(.caption))
                     .foregroundStyle(Color.hqMeText)
-                    .padding(.horizontal, dp(9))
+                    .padding(.horizontal, dp(10))
                     .padding(.vertical, dp(4))
                     .background(Color.hqMeBubble, in: RoundedRectangle(cornerRadius: min(cardR, 13), style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: min(cardR, 13), style: .continuous)
@@ -783,7 +783,7 @@ struct HermesCornersRow: View {
                         if tick != Self.ticks.last { Spacer(minLength: 0) }
                     }
                 }
-                .padding(.horizontal, dp(22))
+                .padding(.horizontal, dp(24))
             }
         }
         .hqRowPadding(4)

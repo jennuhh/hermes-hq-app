@@ -82,7 +82,7 @@ struct ConnectorStateBadge: View {
         let tint = tone == .quiet || tone == .busy ? Color.hqLabel2 : tone.dot
         Text(words).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(tint)
             .padding(.horizontal, dp(8)).padding(.vertical, dp(2))
-            .background(tint.opacity(0.14), in: Capsule())
+            .background(tint.opacity(0.12), in: Capsule())
     }
 }
 
@@ -104,7 +104,7 @@ struct ConnectorHeader<Logo: View>: View {
             VStack(alignment: .leading, spacing: dp(10)) {
                 HStack(alignment: .center, spacing: dp(14)) {
                     logo()
-                    VStack(alignment: .leading, spacing: dp(5)) {
+                    VStack(alignment: .leading, spacing: dp(6)) {
                         Text(title).font(Font.hq(.title3).weight(.hqBold)).foregroundStyle(Color.hqLabel)
                             .fixedSize(horizontal: false, vertical: true)
                         if state != nil || kind != nil {

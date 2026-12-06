@@ -151,7 +151,7 @@ struct UsageSections: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button("Try Again") { model.retry() }.hqBorderedButtonStyle()
                 }
-                .padding(.vertical, dp(3))
+                .padding(.vertical, dp(4))
                 .accessibilityIdentifier("more-usage.refresh-failed")
             }
         }
@@ -183,7 +183,7 @@ struct UsageSections: View {
                     Section {
                         ForEach(usage.models.prefix(12)) { row in
                             HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
-                                VStack(alignment: .leading, spacing: dp(3)) {
+                                VStack(alignment: .leading, spacing: dp(4)) {
                                     Text(row.id).foregroundStyle(Color.hqLabel).lineLimit(2)
                                     Text([row.sessions.map { UsageFormat.sessions($0) }, row.cost.map { UsageFormat.cost($0) }]
                                         .compactMap { $0 }.joined(separator: " · "))
@@ -220,7 +220,7 @@ struct UsageSections: View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(12))) : AnyLayout(HStackLayout(spacing: dp(8)))
         layout {
             ForEach(items, id: \.0) { title, value, key in
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(value).font(Font.hq(.title2).weight(.semibold)).foregroundStyle(Color.hqLabel)
                         .lineLimit(1).minimumScaleFactor(0.7).monospacedDigit()
                     Text(title).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)

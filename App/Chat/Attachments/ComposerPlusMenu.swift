@@ -192,7 +192,7 @@ import UniformTypeIdentifiers
                         if canAttach {
                             ComposerRecentPhotosView { provider in bridge.select(provider, callback: onPhoto) }
                                 .frame(height: dp(148))
-                                .clipShape(RoundedRectangle(cornerRadius: dp(26), style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: dp(28), style: .continuous))
                                 .accessibilityIdentifier("composer.plus.recentPhotos")
                         } else if let note = photos.subtitle {
                             Text(note).font(Font(HQFont.style(.footnote))).foregroundStyle(Color.hqMuted)
@@ -230,7 +230,7 @@ import UniformTypeIdentifiers
 
         @ViewBuilder private func tile(_ element: UIMenuElement) -> some View {
             let look = Self.tileLook((element as? UIAction)?.accessibilityIdentifier, title: element.title)
-            let face = VStack(spacing: dp(7)) {
+            let face = VStack(spacing: dp(8)) {
                 if let image = element.image {
                     Image(uiImage: image.withRenderingMode(.alwaysTemplate))
                         .font(Font(HQFont.scaled(24, like: .body, cap: 30)))
@@ -298,13 +298,13 @@ import UniformTypeIdentifiers
         private func card(_ items: [UIMenuElement]) -> some View {
             VStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, element in
-                    if index > 0 { Divider().padding(.leading, dp(62)).padding(.trailing, dp(18)) }
+                    if index > 0 { Divider().padding(.leading, dp(62)).padding(.trailing, dp(20)) }
                     rowButton(element)
                 }
             }
-            .background(cardFill, in: RoundedRectangle(cornerRadius: dp(26), style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: dp(26), style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: dp(26), style: .continuous)
+            .background(cardFill, in: RoundedRectangle(cornerRadius: dp(28), style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: dp(28), style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: dp(28), style: .continuous)
                 .strokeBorder(Self.cardEdge, lineWidth: HQShape.hairline))
         }
 

@@ -92,7 +92,7 @@ struct ThemeSettingsView: View {
                 // (phone-ui-desktop.css:139-148). Not a List: iOS's grouped cards keep their own round corners.
                 ScrollView {
                     // UX #118: no "Theme" label over the grid, under a bar already titled Theme.
-                    VStack(alignment: .leading, spacing: dp(22)) {
+                    VStack(alignment: .leading, spacing: dp(24)) {
                         VStack(alignment: .leading, spacing: dp(8)) {
                             grid(state)
                             gridFooter(state).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
@@ -421,7 +421,7 @@ struct ChatBubblesSettingsView: View {
                             .foregroundStyle(Color.hqTintText)
                     }
                     .padding(.horizontal, dp(12))
-                    .padding(.vertical, dp(9))
+                    .padding(.vertical, dp(10))
                     .background(Color.hqFill3, in: RoundedRectangle(cornerRadius: dp(10), style: .continuous))
                     .contentShape(RoundedRectangle(cornerRadius: dp(10), style: .continuous))
                 }
@@ -511,7 +511,7 @@ private struct BubbleCornersRow: View {
                         if tick != Self.ticks.last { Spacer(minLength: 0) }
                     }
                 }
-                .padding(.horizontal, dp(26))
+                .padding(.horizontal, dp(28))
                 .accessibilityHidden(true)
             }
         }
@@ -631,7 +631,7 @@ struct BubbleCornersPreview: View {
                         .font(Font.hq(.caption))
                         .foregroundStyle(Color.hqLabel2)
                 }
-                .padding(.horizontal, dp(9))
+                .padding(.horizontal, dp(10))
                 .padding(.vertical, dp(4))
                 .background(Color.hqFill3, in: Capsule())
                 .frame(maxWidth: .infinity, alignment: .center)
@@ -646,7 +646,7 @@ struct BubbleCornersPreview: View {
     @ViewBuilder
     private func bubble(_ text: String, time: String, mine: Bool, joinsAbove: Bool = false, joinsBelow: Bool = false) -> some View {
         if plainReply && !mine {
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(text)
                     .font(Font.hq(.body))
                     .foregroundStyle(Color.hqLabel)
@@ -669,7 +669,7 @@ struct BubbleCornersPreview: View {
         let me = meColors
         let colour = mine ? me.fill : Color.hqBotBubble
         let ink = mine ? me.ink : Color.hqLabel
-        let timeInk = mine ? me.ink.opacity(0.76) : Color.hqLabel2
+        let timeInk = mine ? me.ink.opacity(0.8) : Color.hqLabel2
         let uiBubble = mine ? me.uiFill : ChatPalette.botBubble
         let uiInk = mine ? me.uiInk : ChatPalette.label
         let increased = contrast == .increased, overPicture = ground != nil
@@ -762,7 +762,7 @@ private struct DesktopCornersPreview: View {
                 .padding(.horizontal, ChatMetrics.bubblePadH)
                 .padding(.vertical, ChatMetrics.bubblePadV)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.hqBotBubble.opacity(0.5), in: shape)
+                .background(Color.hqBotBubble.opacity(0.56), in: shape)
                 .overlay(shape.strokeBorder(Color.hqLabel.opacity(0.12), lineWidth: HQShape.hairline))
         } else {
             text.frame(maxWidth: .infinity, alignment: .leading)
@@ -783,7 +783,7 @@ private struct DesktopCornersPreview: View {
                         .frame(width: dp(36), height: dp(36)).hqComposerGlass(in: Circle())
                     Spacer()
                     Image(systemName: "waveform").font(.system(size: dp(15), weight: .semibold)).foregroundStyle(Color.hqOnTint)   // a11y-font-ok: as above
-                        .frame(width: dp(36), height: dp(36)).hqComposerGlass(tint: Color.hqTint.opacity(0.7), in: Circle())
+                        .frame(width: dp(36), height: dp(36)).hqComposerGlass(tint: Color.hqTint.opacity(0.68), in: Circle())
                 }
                 .padding(dp(8))
             }
@@ -917,7 +917,7 @@ struct SkinGrid: View {
         // same size twice) in this page's List a moment after a theme change. A lazy grid sizes by the cards it has made
         // so far; in a List row that height can differ from pass to pass. A dozen cards gain nothing from laziness.
         let count = oneColumn ? 1 : 2
-        VStack(alignment: .leading, spacing: dp(18)) {
+        VStack(alignment: .leading, spacing: dp(20)) {
             group(title: "Adaptive (Light & Dark)", skins: adaptive, count: count)
             if !darkOnly.isEmpty {
                 group(title: "Dark Only", skins: darkOnly, count: count)
@@ -1059,7 +1059,7 @@ private struct SkinModeTag: View {
         .foregroundStyle(Color.hqLabel)
         .lineLimit(1)
         .fixedSize()
-        .padding(.horizontal, dp(7))
+        .padding(.horizontal, dp(8))
         .padding(.vertical, dp(2))
         .background(Capsule().fill(Color.hqFill3))
     }
@@ -1081,19 +1081,19 @@ private struct SkinPreview: View {
             VStack(alignment: .leading, spacing: dp(6)) {
                 HStack(spacing: dp(6)) {
                     if accentBar {
-                        RoundedRectangle(cornerRadius: dp(3)).fill(colour(tokens.tint)).frame(minWidth: dp(14), maxWidth: dp(30), minHeight: dp(12), maxHeight: dp(12))
+                        RoundedRectangle(cornerRadius: dp(4)).fill(colour(tokens.tint)).frame(minWidth: dp(14), maxWidth: dp(30), minHeight: dp(12), maxHeight: dp(12))
                         Capsule().fill(colour(tokens.label)).frame(minWidth: dp(10), maxWidth: dp(54), minHeight: dp(6), maxHeight: dp(6))
                     } else {
                     Circle().fill(colour(tokens.tint)).frame(width: dp(12), height: dp(12))
                     Capsule().fill(colour(tokens.label)).frame(width: dp(54), height: dp(6))
                     }
                     Spacer(minLength: 0)
-                    RoundedRectangle(cornerRadius: dp(3)).fill(colour(tokens.meBubble))
+                    RoundedRectangle(cornerRadius: dp(4)).fill(colour(tokens.meBubble))
                         .frame(minWidth: accentBar ? dp(12) : dp(34), maxWidth: dp(34), minHeight: dp(12), maxHeight: dp(12))
-                        .overlay(RoundedRectangle(cornerRadius: dp(3)).strokeBorder(colour(tokens.meBorder), lineWidth: HQShape.hairline))
+                        .overlay(RoundedRectangle(cornerRadius: dp(4)).strokeBorder(colour(tokens.meBorder), lineWidth: HQShape.hairline))
                 }
                 Capsule().fill(colour(tokens.label2)).frame(minWidth: accentBar ? dp(20) : dp(84), maxWidth: dp(84), minHeight: dp(5), maxHeight: dp(5))
-                RoundedRectangle(cornerRadius: dp(3)).fill(colour(tokens.groupedCard.over(tokens.page)))
+                RoundedRectangle(cornerRadius: dp(4)).fill(colour(tokens.groupedCard.over(tokens.page)))
                     .frame(height: dp(14))
             }
             .padding(dp(10))

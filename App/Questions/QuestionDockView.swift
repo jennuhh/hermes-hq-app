@@ -638,7 +638,7 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
         c.baseBackgroundColor = ChatPalette.tint
         c.baseForegroundColor = ChatPalette.onTint   // [paper-ink]
         c.cornerStyle = .capsule
-        c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(22), bottom: 0, trailing: dp(22))
+        c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(24), bottom: 0, trailing: dp(24))
         c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
             var a = a; a.font = HQFont.preferred(.headline); return a
         }
@@ -740,17 +740,17 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
             // Without the foot, the glass under the text section clears the home indicator the same way.
             bareBottom.constant = -(Self.textCardInset + (down ? max(8, safe - 12) : 8))
             if down {
-                card.cornerConfiguration = .corners(topLeftRadius: .fixed(dp(26)), topRightRadius: .fixed(dp(26)),
-                                                    bottomLeftRadius: .containerConcentric(minimum: dp(26)),
-                                                    bottomRightRadius: .containerConcentric(minimum: dp(26)))
+                card.cornerConfiguration = .corners(topLeftRadius: .fixed(dp(28)), topRightRadius: .fixed(dp(28)),
+                                                    bottomLeftRadius: .containerConcentric(minimum: dp(28)),
+                                                    bottomRightRadius: .containerConcentric(minimum: dp(28)))
             } else {
-                card.cornerConfiguration = .uniformCorners(radius: .fixed(dp(26)))
+                card.cornerConfiguration = .uniformCorners(radius: .fixed(dp(28)))
             }
             updateTextCardCorners()
             setNeedsLayout()
         }
         let path = bounds.insetBy(dx: dp(10), dy: dp(10))
-        layer.shadowPath = UIBezierPath(roundedRect: path, cornerRadius: dp(26)).cgPath
+        layer.shadowPath = UIBezierPath(roundedRect: path, cornerRadius: dp(28)).cgPath
         updateHairline()
     }
 
@@ -1220,10 +1220,10 @@ final class RecommendedTag: UIView {
         NSLayoutConstraint.activate([
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(8)),
             label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(8)),
-            label.topAnchor.constraint(equalTo: topAnchor, constant: dp(3)),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(3)),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: dp(4)),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(4)),
         ])
-        layer.cornerRadius = dp(7)
+        layer.cornerRadius = dp(8)
         layer.cornerCurve = .continuous
         isAccessibilityElement = false
         setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -1238,7 +1238,7 @@ final class RecommendedTag: UIView {
 
     private func update() {
         label.textColor = ChatPalette.tintText
-        backgroundColor = ChatPalette.tint.withAlphaComponent(0.16)
+        backgroundColor = ChatPalette.tint.withAlphaComponent(0.18)
     }
 }
 
@@ -1274,7 +1274,7 @@ final class StepBarsView: UIView {
         for (i, bar) in bars.enumerated() {
             bar.frame = CGRect(x: CGFloat(i) * (Self.bar.width + Self.gap), y: (bounds.height - Self.bar.height) / 2,
                                width: Self.bar.width, height: Self.bar.height)
-            bar.backgroundColor = i <= current ? ChatPalette.tint : ChatPalette.label3.withAlphaComponent(0.5)
+            bar.backgroundColor = i <= current ? ChatPalette.tint : ChatPalette.label3.withAlphaComponent(0.56)
         }
     }
 }
@@ -1361,7 +1361,7 @@ final class DockTextField: UIView {
     init(placeholder text: String, accessibility: String, inline: Bool = false, multi: Bool = false, oneTimeCode: Bool = false) {
         self.inline = inline
         self.oneTimeCode = oneTimeCode
-        baseInset = inline ? UIEdgeInsets(top: dp(8), left: dp(4), bottom: dp(8), right: dp(4)) : UIEdgeInsets(top: dp(11), left: dp(14), bottom: dp(11), right: dp(14))
+        baseInset = inline ? UIEdgeInsets(top: dp(8), left: dp(4), bottom: dp(8), right: dp(4)) : UIEdgeInsets(top: dp(12), left: dp(14), bottom: dp(12), right: dp(14))
         let otpField: UITextField? = oneTimeCode ? UITextField() : nil
         self.codeField = otpField
         super.init(frame: .zero)

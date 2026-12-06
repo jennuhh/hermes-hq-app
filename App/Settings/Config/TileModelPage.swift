@@ -49,7 +49,7 @@ struct TileModelView: View {
             } }
             if let activity, activity.totalJobs > 0 {
                 Section {
-                    VStack(alignment: .leading, spacing: dp(3)) {
+                    VStack(alignment: .leading, spacing: dp(4)) {
                         Text(activity.headline)
                             .font(Font.hq(.body).weight(.medium))
                             .foregroundStyle(Color.hqLabel)

@@ -70,8 +70,8 @@ struct SpawnDashboard: View {
                     Text("New subagents are paused on this gateway.").foregroundStyle(Color.hqLabel)
                 }
                 .font(Font.hq(.subheadline))
-                .padding(.horizontal, dp(12)).padding(.vertical, dp(7))
-                .background(Color.hqOrange.opacity(0.16), in: HQPill())   // [Mac AAA 2026-11-16] the Desktop Look's 4 pt box
+                .padding(.horizontal, dp(12)).padding(.vertical, dp(8))
+                .background(Color.hqOrange.opacity(0.18), in: HQPill())   // [Mac AAA 2026-11-16] the Desktop Look's 4 pt box
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("spawn-tree.paused")
             }
@@ -108,7 +108,7 @@ struct SpawnDashboard: View {
                 Text("\(bot.count) \(bot.count == 1 ? "subagent" : "subagents") · \(running) running")
                     .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
             }
-            .padding(.horizontal, dp(18)).padding(.vertical, dp(14))
+            .padding(.horizontal, dp(20)).padding(.vertical, dp(14))
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("spawn-tree.bot.\(bot.id)")
@@ -117,7 +117,7 @@ struct SpawnDashboard: View {
                 line
                 chatBand(chat, profile: bot.id)
                 ForEach(chat.rows) { row in
-                    line.padding(.leading, dp(18))
+                    line.padding(.leading, dp(20))
                     taskRow(row, chat: chat, profile: bot.id)
                 }
             }
@@ -139,7 +139,7 @@ struct SpawnDashboard: View {
             Text("TIME").frame(width: Column.time, alignment: .trailing)
         }
         .font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
-        .padding(.horizontal, dp(18)).padding(.bottom, dp(8))
+        .padding(.horizontal, dp(20)).padding(.bottom, dp(8))
         .accessibilityHidden(true)
     }
 
@@ -158,9 +158,9 @@ struct SpawnDashboard: View {
                     .accessibilityIdentifier("spawn-tree.chat.\(chat.sessionId ?? "none")")
             }
         }
-        .padding(.horizontal, dp(18)).padding(.vertical, dp(8))
+        .padding(.horizontal, dp(20)).padding(.vertical, dp(8))
         .frame(minHeight: dp(44))
-        .background(Color(uiColor: HQPalette.groupedPage).opacity(0.55))
+        .background(Color(uiColor: HQPalette.groupedPage).opacity(0.56))
     }
 
     private func taskRow(_ row: SpawnTree.Row, chat: SpawnTree.Chat, profile: String) -> some View {
@@ -186,7 +186,7 @@ struct SpawnDashboard: View {
                 .frame(width: Column.time, alignment: .trailing)
         }
         .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-        .padding(.horizontal, dp(18)).padding(.vertical, dp(10))
+        .padding(.horizontal, dp(20)).padding(.vertical, dp(10))
         .frame(minHeight: dp(46))
         .contentShape(Rectangle())
         // [Mac AAA 2026-11-16] A right-click on a subagent: what a Mac person reaches for (its chat, its task's words).
@@ -223,7 +223,7 @@ struct SpawnDashboard: View {
             Text(status.word)
         }
         .font(Font.hq(.footnote).weight(.medium)).foregroundStyle(color)
-        .padding(.horizontal, dp(9)).padding(.vertical, dp(4))
-        .background(color.opacity(0.15), in: HQPill())   // [Mac AAA 2026-11-16] the Desktop Look's 4 pt box
+        .padding(.horizontal, dp(10)).padding(.vertical, dp(4))
+        .background(color.opacity(0.18), in: HQPill())   // [Mac AAA 2026-11-16] the Desktop Look's 4 pt box
     }
 }

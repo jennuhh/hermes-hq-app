@@ -71,7 +71,7 @@ import UIKit
     /// Quiet neutral active pill selection matching Sand (`--sand-bg-active`: 8% ink in light and dark).
     nonisolated static let sidebarSelected = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
-        return dark ? UIColor(white: 245 / 255, alpha: 0.085) : UIColor(white: 28 / 255, alpha: 0.08)
+        return dark ? UIColor(white: 245 / 255, alpha: 0.08) : UIColor(white: 28 / 255, alpha: 0.08)
     }
     /// [mac-inside-glass] Retained for callers; Sand uses a calm flat neutral pill with no border box or drop halo.
     nonisolated static func lensApplies(_ traits: UITraitCollection) -> Bool {
@@ -92,11 +92,11 @@ import UIKit
     }
     nonisolated static let sidebarUnfocused = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
-        return dark ? UIColor(white: 245 / 255, alpha: 0.055) : UIColor(white: 28 / 255, alpha: 0.05)
+        return dark ? UIColor(white: 245 / 255, alpha: 0.06) : UIColor(white: 28 / 255, alpha: 0.06)
     }
     nonisolated static let sidebarPressed = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
-        return dark ? UIColor(white: 245 / 255, alpha: 0.12) : UIColor(white: 28 / 255, alpha: 0.11)
+        return dark ? UIColor(white: 245 / 255, alpha: 0.12) : UIColor(white: 28 / 255, alpha: 0.12)
     }
 
     /// Quiet list selection pill: calm neutral active wash on default skins (matching Sand's 8–9% ink), or a

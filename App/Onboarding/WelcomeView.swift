@@ -33,7 +33,7 @@ struct WelcomeView: View {
                         .padding(.top, dp(12))
                 }
                 .frame(maxWidth: .infinity)
-                VStack(alignment: .leading, spacing: dp(18)) {
+                VStack(alignment: .leading, spacing: dp(20)) {
                     ForEach(Array(OnboardingCopy.Welcome.points.enumerated()), id: \.offset) { _, point in
                         HStack(alignment: .top, spacing: dp(14)) {
                             Image(systemName: point.symbol)

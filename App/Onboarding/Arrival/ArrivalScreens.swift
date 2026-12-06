@@ -267,7 +267,7 @@ private struct ArrivalCardBackground: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: HQShape.radius(radius, .card), style: .continuous)
         shape.fill(Color(uiColor: pressed ? HQPalette.cellPressed : HQPalette.groupedCard))
-            .overlay(shape.strokeBorder(pressed ? Color.hqTint : Color.hqLabel.opacity(0.09), lineWidth: pressed ? 2 : 1))
+            .overlay(shape.strokeBorder(pressed ? Color.hqTint : Color.hqLabel.opacity(0.08), lineWidth: pressed ? 2 : 1))
     }
 }
 
@@ -406,7 +406,7 @@ private struct ArrivalChoiceRow: View {
                     .font(Font.hq(.title2))
                     .foregroundStyle(Color.hqTint)
                     .frame(width: min(tile, 72), height: min(tile, 72))
-                    .background(RoundedRectangle(cornerRadius: dp(15), style: .continuous).fill(Color.hqTint.opacity(0.15)))
+                    .background(RoundedRectangle(cornerRadius: dp(16), style: .continuous).fill(Color.hqTint.opacity(0.18)))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: dp(2)) {
                     Text(title).font(Font.hqSystem(size: titleSize, weight: .semibold)).tracking(-0.02 * titleSize).foregroundStyle(Color.hqLabel)
@@ -589,7 +589,7 @@ struct ArrivalNoteView: View {
         }
         .padding(.top, dp(14))
         .padding(.horizontal, dp(16))
-        .padding(.bottom, dp(15))
+        .padding(.bottom, dp(16))
         .background(ArrivalCardBackground(radius: 22))
         .scaleEffect(model.flown && !HQMotion.reduced ? 0.04 : 1)
         .offset(y: model.flown && !HQMotion.reduced ? dp(-300) : 0)
@@ -729,11 +729,11 @@ private struct ArrivalFoundView: View {
     private var pill: some View {
         let reachable = model.reachable && model.waysAreCurrent
         let host = URL(string: SignInAddress.normalize(model.address))?.host() ?? model.address
-        return HStack(spacing: dp(9)) {
+        return HStack(spacing: dp(10)) {
             Circle()
-                .fill(reachable ? Color.hqGreen : Color.hqLabel2.opacity(0.5))
+                .fill(reachable ? Color.hqGreen : Color.hqLabel2.opacity(0.56))
                 .frame(width: dp(9), height: dp(9))
-                .background(Circle().fill((reachable ? Color.hqGreen : Color.clear).opacity(0.22)).padding(-dp(4)))
+                .background(Circle().fill((reachable ? Color.hqGreen : Color.clear).opacity(0.24)).padding(-dp(4)))
                 .accessibilityHidden(true)
             Text(host)
                 .font(Font.hqSystem(size: pillSize, design: .monospaced))
@@ -747,7 +747,7 @@ private struct ArrivalFoundView: View {
             }
         }
         .padding(.vertical, dp(10))
-        .padding(.leading, dp(13))
+        .padding(.leading, dp(14))
         .padding(.trailing, dp(16))
         .background(ArrivalCardBackground(radius: 99))
         .accessibilityElement(children: .combine)
@@ -797,7 +797,7 @@ struct ArrivalHereView: View {
                         .multilineTextAlignment(.center)
                         .accessibilityIdentifier("onboarding.here.others")
                 }
-                .padding(.top, dp(22))
+                .padding(.top, dp(24))
                 .late(beats.others)
             }
         } footer: {

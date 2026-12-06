@@ -378,12 +378,12 @@ import UIKit
         if Theme.isDesktop {
             // The look's raised surface, a step lighter than the page, inside the pop-over's own thin rim: on the
             // page's colour with no rim a pop-over had no edge at all and its rows read as part of the page behind.
-            navigation.view.backgroundColor = ChatPalette.elevated.withAlphaComponent(0.94)
+            navigation.view.backgroundColor = ChatPalette.elevated.withAlphaComponent(0.92)
         } else {
             navigation.traitOverrides[GlassSheetTrait.self] = true
             // Glass alone let a chat's coloured bubbles show through the rows (blue behind a model's price); a veil
             // of the elevated menu surface keeps glass at the edges while separating the popover from the page behind.
-            navigation.view.backgroundColor = ChatPalette.elevated.withAlphaComponent(0.88)
+            navigation.view.backgroundColor = ChatPalette.elevated.withAlphaComponent(0.92)
         }
         // `bar: false`: a pop-over with nothing in its bar but a name its button already says (Chat Info under the
         // chat's title, New Chat under the compose button) starts at its first row.

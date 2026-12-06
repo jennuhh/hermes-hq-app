@@ -1784,7 +1784,7 @@ final class PrimaryButton: UIControl {
             }
         } else if kind == .stop {
             let side: CGFloat = desk ? dp(9) : dp(12)
-            glyph.path = UIBezierPath(roundedRect: CGRect(x: (s - side) / 2, y: (s - side) / 2, width: side, height: side), cornerRadius: dp(2.5)).cgPath
+            glyph.path = UIBezierPath(roundedRect: CGRect(x: (s - side) / 2, y: (s - side) / 2, width: side, height: side), cornerRadius: dp(4)).cgPath
             glyph.lineWidth = 0
         } else if kind == .stopDictation || showsSaveCheck {
             // A 20 pt tick (15 in the look), drawn like the arrow: a 24-unit path at stroke 2.6.
@@ -1825,7 +1825,7 @@ final class PrimaryButton: UIControl {
             // [mac] The iOS look's box: the accent circle with a white glyph, as Messages on the Mac (no glass disc).
             let tint = ChatPalette.tint.resolvedColor(with: t), white = ChatPalette.onTint.resolvedColor(with: t).cgColor
             switch kind {
-            case .disabled: circle.fillColor = tint.withAlphaComponent(0.35).cgColor
+            case .disabled: circle.fillColor = tint.withAlphaComponent(0.32).cgColor
             case .stop, .stopDictation: circle.fillColor = ChatPalette.label.resolvedColor(with: t).cgColor
             default: circle.fillColor = tint.cgColor
             }
@@ -1838,7 +1838,7 @@ final class PrimaryButton: UIControl {
         }
         if Theme.boxComposer {
             let ink = ChatPalette.label.resolvedColor(with: t), ground = ChatPalette.page.resolvedColor(with: t).cgColor
-            circle.fillColor = (kind == .disabled ? ink.withAlphaComponent(0.3) : ink).cgColor
+            circle.fillColor = (kind == .disabled ? ink.withAlphaComponent(0.32) : ink).cgColor
             glyph.fillColor = kind == .stop || kind == .talk ? ground : nil
             glyph.strokeColor = kind == .send || kind == .disabled || kind == .stopDictation ? ground : nil
             symbol.backgroundColor = ground

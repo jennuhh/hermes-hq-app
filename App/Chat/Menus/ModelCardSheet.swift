@@ -114,7 +114,7 @@ import UIKit
 /// and behind the bar a few small stars twinkle, faint at Off and brighter the harder the bot is set to think (the
 /// drive's own sky pours out behind the sheet while the bar is held). Still under Reduce Motion and in Low Power Mode.
 final class ThinkingCard: UIView {
-    static let inset = UIEdgeInsets(top: dp(13), left: dp(16), bottom: dp(16), right: dp(16))
+    static let inset = UIEdgeInsets(top: dp(14), left: dp(16), bottom: dp(16), right: dp(16))
 
     private let sky = UIView()
     private var stars: [CALayer] = []

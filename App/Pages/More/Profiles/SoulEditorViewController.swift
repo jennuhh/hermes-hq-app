@@ -115,8 +115,8 @@ final class SoulEditorViewController: UIViewController, UITextViewDelegate, Esca
             stack.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             stack.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
             placeholder.topAnchor.constraint(equalTo: textView.topAnchor, constant: dp(12)),
-            placeholder.leadingAnchor.constraint(equalTo: textView.leadingAnchor, constant: dp(21)),
-            placeholder.trailingAnchor.constraint(equalTo: textView.trailingAnchor, constant: -dp(21)),
+            placeholder.leadingAnchor.constraint(equalTo: textView.leadingAnchor, constant: dp(20)),
+            placeholder.trailingAnchor.constraint(equalTo: textView.trailingAnchor, constant: -dp(20)),
         ])
 
         let center = NotificationCenter.default

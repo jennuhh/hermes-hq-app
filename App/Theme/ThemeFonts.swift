@@ -402,7 +402,7 @@ extension Font {
 /// or menu still picks icon or title as it would. Nothing on the iPhone and iPad.
 struct HQMacLabelGap: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
-        Label { configuration.title.padding(.leading, 5) } icon: { configuration.icon }
+        Label { configuration.title.padding(.leading, 6) } icon: { configuration.icon }
             .labelStyle(.automatic)
     }
 

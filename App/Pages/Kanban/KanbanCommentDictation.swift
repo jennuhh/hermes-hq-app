@@ -372,7 +372,7 @@ private struct KanbanDictationBars: View {
     var level: Double
 
     var body: some View {
-        HStack(spacing: dp(3)) {
+        HStack(spacing: dp(4)) {
             ForEach(Array(DictationBars.weights.enumerated()), id: \.offset) { _, weight in
                 let height = max(3, DictationBars.height * CGFloat(DictationBars.share(weight: weight, level: level)))
                 Capsule()

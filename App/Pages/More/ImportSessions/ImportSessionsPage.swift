@@ -258,7 +258,7 @@ struct ImportSessionRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: dp(10)) {
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(ForeignSessions.title(session))
                     .font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                     .lineLimit(3)
@@ -551,7 +551,7 @@ struct ImportTurnBubble: View {
                 .textSelection(.enabled)
                 .padding(.vertical, dp(10))
                 .padding(.horizontal, dp(14))
-                .background(mine ? Color.hqTint.opacity(0.16) : Color(uiColor: HQPalette.lifted),
+                .background(mine ? Color.hqTint.opacity(0.18) : Color(uiColor: HQPalette.lifted),
                             in: RoundedRectangle(cornerRadius: HQShape.radius(18, .card), style: .continuous))
         }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)

@@ -117,7 +117,7 @@ struct UpdateHermesView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("update-hermes.recovery")
                 .padding(.top, dp(12))
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(model.name).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                     .accessibilityIdentifier("update-hermes.name")
                 Text(model.release).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)

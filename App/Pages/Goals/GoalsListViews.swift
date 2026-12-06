@@ -129,7 +129,7 @@ struct GoalCard: View {
                         .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.vertical, dp(11))
+                .padding(.vertical, dp(12))
             } else if model.planWaits {
                 // [goals set-up] A plan waits for your answer (its card is on the goal's page and on Today).
                 TaskPlainHairline()
@@ -145,7 +145,7 @@ struct GoalCard: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("goal.card.plan-waits")
                 }
-                .padding(.vertical, dp(11))
+                .padding(.vertical, dp(12))
             }
         }
         .padding(.horizontal, dp(14))
@@ -161,7 +161,7 @@ struct GoalCard: View {
         .hqPointerFill(shape)
         .contentShape(shape)
         .padding(.horizontal, dp(16))
-        .padding(.vertical, dp(5))
+        .padding(.vertical, dp(6))
         // One element: the ring and the line are words in its label, not stops of their own.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(GoalCardWords.label(model.spoken, stall: model.stall,

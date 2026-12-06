@@ -1691,7 +1691,7 @@ final class QuickTileCell: UICollectionViewCell {
         background.cornerRadius = radius
         if !dashed, !bare {
             let card = inSheet ? HQPalette.sheetCard : HQPalette.card
-            background.backgroundColor = dimmed ? card.withAlphaComponent(0.5) : card
+            background.backgroundColor = dimmed ? card.withAlphaComponent(0.56) : card
             if Theme.isDesktop {
                 background.strokeColor = HQPalette.cardEdge
                 background.strokeWidth = 1
@@ -1791,11 +1791,11 @@ private struct FavoriteTopBannerView: View {
                             .foregroundStyle(Color.hqLabel3)
                     }
                     .padding(.horizontal, dp(12))
-                    .padding(.vertical, dp(9))
+                    .padding(.vertical, dp(10))
                     .background(
                         RoundedRectangle(cornerRadius: dp(14), style: .continuous)
                             .fill(Color(uiColor: HQPalette.card))
-                            .overlay(RoundedRectangle(cornerRadius: dp(14), style: .continuous).stroke(Color.hqTint.opacity(0.25), lineWidth: 1))
+                            .overlay(RoundedRectangle(cornerRadius: dp(14), style: .continuous).stroke(Color.hqTint.opacity(0.24), lineWidth: 1))
                     )
                     .contentShape(Rectangle())
                 }
@@ -1825,7 +1825,7 @@ private struct FavoriteTopBannerView: View {
                             .font(Font.hq(.caption).weight(.semibold))
                             .foregroundStyle(Color.hqOnTint)
                             .padding(.horizontal, dp(10))
-                            .padding(.vertical, dp(5))
+                            .padding(.vertical, dp(6))
                             .background(Capsule().fill(Color.hqTint))
                     }
                     .buttonStyle(.plain)
@@ -1842,7 +1842,7 @@ private struct FavoriteTopBannerView: View {
                     .accessibilityIdentifier("favorites.banner.dismiss")
                 }
                 .padding(.horizontal, dp(12))
-                .padding(.vertical, dp(9))
+                .padding(.vertical, dp(10))
                 .background(
                     RoundedRectangle(cornerRadius: dp(14), style: .continuous)
                         .fill(Color(uiColor: HQPalette.card))

@@ -147,7 +147,7 @@ final class MacThinkingSteps: UIControl {
         knob.isUserInteractionEnabled = false
         knob.layer.borderWidth = 3
         knob.layer.shadowOffset = CGSize(width: 0, height: 1)
-        knob.layer.shadowRadius = dp(3)
+        knob.layer.shadowRadius = dp(4)
         knob.layer.shadowOpacity = 0.35
         addSubview(knob)
         ring.isUserInteractionEnabled = false
@@ -175,9 +175,9 @@ final class MacThinkingSteps: UIControl {
 
     private func recolor() {
         let t = traitCollection
-        track.strokeColor = ChatPalette.label.resolvedColor(with: t).withAlphaComponent(0.13).cgColor
+        track.strokeColor = ChatPalette.label.resolvedColor(with: t).withAlphaComponent(0.12).cgColor
         lit.strokeColor = ChatPalette.tint.resolvedColor(with: t).cgColor
-        litDots.fillColor = ChatPalette.onTint.resolvedColor(with: t).withAlphaComponent(0.9).cgColor
+        litDots.fillColor = ChatPalette.onTint.resolvedColor(with: t).withAlphaComponent(0.92).cgColor
         darkDots.fillColor = ChatPalette.label.resolvedColor(with: t).withAlphaComponent(0.32).cgColor
         knob.backgroundColor = ChatPalette.tint
         knob.layer.borderColor = ChatPalette.onTint.resolvedColor(with: t).cgColor
@@ -363,7 +363,7 @@ final class MacThinkingSteps: UIControl {
         approvalReach.lineBreakMode = .byTruncatingTail
         approvalIcon.contentMode = .center
         var config = UIButton.Configuration.plain()
-        config.contentInsets = NSDirectionalEdgeInsets(top: dp(3), leading: dp(7), bottom: dp(3), trailing: dp(4))
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(8), bottom: dp(4), trailing: dp(4))
         config.image = UIImage(systemName: "chevron.up.chevron.down", withConfiguration: UIImage.SymbolConfiguration(font: HQFont.preferred(.caption1).pagesWeight(.semibold)))
         config.imagePlacement = .trailing
         config.imagePadding = 3

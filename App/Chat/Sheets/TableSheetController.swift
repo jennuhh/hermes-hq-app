@@ -906,28 +906,12 @@ final class TableSheetCell: UIView {
         text.frame = CGRect(x: lead, y: 0, width: layout.container.size.width, height: layout.size.height)
         lastLineEnd = layout.lastLineMaxX
         firstLineStart = 0
-        firstLineMinY = 0
-        firstLineHeight = font?.lineHeight ?? 16
-        lastLineMinY = 0
-        lastLineHeight = firstLineHeight
         let glyphs = layout.manager.numberOfGlyphs
-        if glyphs > 0 {
-            let firstRect = layout.manager.lineFragmentUsedRect(forGlyphAt: 0, effectiveRange: nil)
-            firstLineStart = firstRect.minX
-            firstLineMinY = firstRect.minY
-            firstLineHeight = firstRect.height
-            let lastRect = layout.manager.lineFragmentUsedRect(forGlyphAt: glyphs - 1, effectiveRange: nil)
-            lastLineMinY = lastRect.minY
-            lastLineHeight = lastRect.height
-        }
+        if glyphs > 0 { firstLineStart = layout.manager.lineFragmentUsedRect(forGlyphAt: 0, effectiveRange: nil).minX }
         setNeedsLayout()
     }
 
     private var firstLineStart: CGFloat = 0
-    private var firstLineMinY: CGFloat = 0
-    private var firstLineHeight: CGFloat = 16
-    private var lastLineMinY: CGFloat = 0
-    private var lastLineHeight: CGFloat = 16
 
     private var font: UIFont? {
         guard let t = text.textKit?.text, t.length > 0 else { return nil }
@@ -948,13 +932,11 @@ final class TableSheetCell: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard header, let image = chevron.image else { return }
-        // After the last line's words; before the first line when pushed in (right-aligned).
-        let leadingSide = text.frame.minX > 0
-        let x = leadingSide ? text.frame.minX + firstLineStart - 4 - image.size.width
-                            : min(lastLineEnd + 4, bounds.width - image.size.width)
-        let lineY = leadingSide ? firstLineMinY : lastLineMinY
-        let lineH = leadingSide ? firstLineHeight : lastLineHeight
-        chevron.frame = CGRect(x: max(0, x), y: lineY + (lineH - image.size.height) / 2,
+        let lineHeight = font?.lineHeight ?? 16
+        // After the words; before them when they are pushed in (right-aligned).
+        let x = text.frame.minX > 0 ? text.frame.minX + firstLineStart - 4 - image.size.width
+                                    : min(lastLineEnd + 4, bounds.width - image.size.width)
+        chevron.frame = CGRect(x: max(0, x), y: (lineHeight - image.size.height) / 2,
                                width: image.size.width, height: image.size.height).integral
     }
 
@@ -999,7 +981,7 @@ final class TableSheetRowsView: UIView {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         if let marked, marked < lines.count {
             let start = marked == 0 ? top : lines[marked - 1]
-            ChatPalette.tint.resolvedColor(with: traitCollection).withAlphaComponent(0.14).setFill()
+            ChatPalette.tint.resolvedColor(with: traitCollection).withAlphaComponent(0.12).setFill()
             ctx.fill(CGRect(x: 0, y: start, width: bounds.width, height: lines[marked] - start))
         }
         let hairline = HQShape.pixel(traitCollection.displayScale)

@@ -219,7 +219,7 @@ struct PriceRowView: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(row.name).foregroundStyle(Color.hqLabel).lineLimit(2)
                 // Mac polish #68: "No price listed" in the second grey too; the faintest (about 2.1:1 in the iOS look) is
                 // for glyphs and dividers, not words.
@@ -323,7 +323,7 @@ private struct PricesMacSearchBox: ViewModifier {
         if Theme.isDesktop {
             content
                 .padding(.horizontal, dp(8))
-                .padding(.vertical, dp(5))
+                .padding(.vertical, dp(6))
                 .background(RoundedRectangle(cornerRadius: dp(6), style: .continuous).fill(Color.hqGroupedCard))
                 .overlay(RoundedRectangle(cornerRadius: dp(6), style: .continuous).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
         } else {

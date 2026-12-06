@@ -28,7 +28,7 @@ struct ProjectLookMark: View {
                     .font(Font.hqSystem(size: HQFont.scaled(size * 0.78), weight: .semibold))
                     .foregroundStyle(ink ?? colour ?? Color.hqLabel2)
                     .frame(width: HQFont.scaled(size + 4), height: HQFont.scaled(size + 4))
-                    .background { if ink == nil, let colour { Circle().fill(colour.opacity(0.20)) } }
+                    .background { if ink == nil, let colour { Circle().fill(colour.opacity(0.18)) } }
             } else {
                 Image(systemName: (defaultFilled || colour != nil) ? "folder.fill" : "folder")
                     .font(Font.hqSystem(size: HQFont.scaled(size * 0.86), weight: .medium))
@@ -62,7 +62,7 @@ struct ProjectLookMark: View {
         let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { ctx in
             let rect = CGRect(x: 0, y: 0, width: side, height: side)
             if let color {
-                color.withAlphaComponent(0.28).setFill()
+                color.withAlphaComponent(0.32).setFill()
                 UIBezierPath(ovalIn: rect).fill()
             }
             let font = HQFont.system(ofSize: color == nil ? 17 : 13.5)
@@ -126,7 +126,7 @@ struct ProjectLookPreview: View {
             .frame(minHeight: HQFont.scaled(30))
             .background(Capsule().fill(Color(uiColor: HQPalette.sheetCard)))
             .overlay {
-                Capsule().strokeBorder(Color(uiColor: HQPalette.separator).opacity(0.6), lineWidth: HQShape.hairline)
+                Capsule().strokeBorder(Color(uiColor: HQPalette.separator).opacity(0.56), lineWidth: HQShape.hairline)
             }
         }
         .frame(maxWidth: .infinity)
@@ -325,7 +325,7 @@ struct ProjectLookPickerView: View {
                         .font(Font.hqSystem(size: HQFont.scaled(22)))
                         .frame(width: HQFont.scaled(44), height: HQFont.scaled(44))
                         .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous)
-                            .fill(chosen ? accentColor.opacity(0.22) : Color.hqFill3))
+                            .fill(chosen ? accentColor.opacity(0.24) : Color.hqFill3))
                         .overlay {
                             if chosen {
                                 RoundedRectangle(cornerRadius: dp(10), style: .continuous)

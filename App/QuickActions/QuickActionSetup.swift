@@ -942,7 +942,7 @@ struct QuickActionSetupView: View {
                                         .font(Font.hq(.footnote).weight(.medium))
                                         .foregroundStyle(draft.command == cmd ? Color.white : Color.hqLabel)
                                         .padding(.horizontal, dp(10))
-                                        .padding(.vertical, dp(5))
+                                        .padding(.vertical, dp(6))
                                         .background(Capsule().fill(draft.command == cmd ? Color.hqTint : Color.hqFill3))
                                 }
                                 .buttonStyle(.plain)
@@ -1354,7 +1354,7 @@ struct QuickActionSetupView: View {
             Circle()
                 .fill(Color(uiColor: QuickTileLook.color(color)))
                 .frame(width: HQFont.scaled(32), height: HQFont.scaled(32))
-                .padding(dp(3))
+                .padding(dp(4))
                 .overlay { if chosen { Circle().stroke(Color.hqLabel, lineWidth: dp(2)) } }
                 .contentShape(Circle())
         }

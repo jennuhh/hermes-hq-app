@@ -306,7 +306,7 @@ struct EditHeadView: View {
     var body: some View {
         ScrollViewReader { scroller in
             ScrollView {
-                VStack(alignment: .leading, spacing: dp(22)) {
+                VStack(alignment: .leading, spacing: dp(24)) {
                     if let notice = model.notice {
                         Label(notice, systemImage: "exclamationmark.circle.fill")
                             .font(Font.hq(.callout))

@@ -227,13 +227,13 @@ struct GoalTeamFaces: View {
             ForEach(Array(team.prefix(3).enumerated()), id: \.element) { index, bot in
                 HeadImage(raw: look.heads[bot], profile: bot, size: size)
                     .frame(width: size, height: size)
-                    .background(Circle().fill(Color.hqGroupedCard).padding(-dp(1.5)))
+                    .background(Circle().fill(Color.hqGroupedCard).padding(-dp(2)))
                     .overlay(alignment: .bottomTrailing) {
                         if index == 0 && waits {
                             Circle()
                                 .fill(Color.hqOrange)
                                 .frame(width: size * 0.4, height: size * 0.4)
-                                .background(Circle().fill(Color.hqGroupedCard).padding(-dp(1.5)))
+                                .background(Circle().fill(Color.hqGroupedCard).padding(-dp(2)))
                                 .offset(x: dp(2), y: 2)
                                 .accessibilityIdentifier("goal.card.waits")
                         }

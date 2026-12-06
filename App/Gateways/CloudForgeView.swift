@@ -187,11 +187,11 @@ struct CloudForge: View {
                 if still {
                     // Where it will go, faint.
                     ctx.fill(Path(ellipseIn: CGRect(x: home.x - radius * 0.6, y: home.y - radius * 0.6, width: radius * 1.2, height: radius * 1.2)),
-                             with: .color(led.colours[0].opacity(0.35)))
+                             with: .color(led.colours[0].opacity(0.32)))
                 } else {
                     let loose = loosePoint(led, centre: centre, side: side, t: t)
                     ctx.fill(Path(ellipseIn: CGRect(x: loose.x - radius * 0.55, y: loose.y - radius * 0.55, width: radius * 1.1, height: radius * 1.1)),
-                             with: .color(led.colours[1].opacity(0.55)))
+                             with: .color(led.colours[1].opacity(0.56)))
                 }
                 continue
             }

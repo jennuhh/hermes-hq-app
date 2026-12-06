@@ -374,7 +374,7 @@ final class CountBackButton: UIButton {
         config.preferredSymbolConfigurationForImage = DeviceWord.isMac ? MacGlyph.bar(weight: .semibold)
             : UIImage.SymbolConfiguration(textStyle: .body, scale: .large).applying(UIImage.SymbolConfiguration(weight: .semibold))
         config.imagePadding = 6
-        config.contentInsets = NSDirectionalEdgeInsets(top: dp(10), leading: dp(9), bottom: dp(10), trailing: dp(9))   // the bar's 44 pt to tap
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(10), leading: dp(10), bottom: dp(10), trailing: dp(10))   // the bar's 44 pt to tap
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var copy = attributes
             copy.font = HQFont.preferred(.body)

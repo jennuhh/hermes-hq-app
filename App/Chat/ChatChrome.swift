@@ -170,7 +170,7 @@ final class JumpButton: UIView {
         countLabel.textColor = ChatPalette.onTint
         countLabel.backgroundColor = ChatPalette.tint
         countLabel.textAlignment = .center
-        countLabel.layer.cornerRadius = dp(9)
+        countLabel.layer.cornerRadius = dp(10)
         countLabel.layer.masksToBounds = true
         countLabel.isHidden = true
         addSubview(countLabel)
@@ -789,7 +789,7 @@ final class ChatStatusPill: UIView {
         glass.contentView.addSubview(label)
         for _ in 0..<3 {
             let d = UIView()
-            d.layer.cornerRadius = dp(1.5)
+            d.layer.cornerRadius = dp(2)
             glass.contentView.addSubview(d)
             dots.append(d)
         }
@@ -1294,7 +1294,7 @@ final class ChatEdgeStandIn: UIView {
         wash.colors = solid
             ? [page.cgColor, page.cgColor, page.withAlphaComponent(0).cgColor]
             : keeps ? [page.withAlphaComponent(0.5 * veil).cgColor, page.withAlphaComponent(0.25 * veil).cgColor, page.withAlphaComponent(0).cgColor]
-            : [page.withAlphaComponent(0.92).cgColor, page.withAlphaComponent(0.6).cgColor, page.withAlphaComponent(0).cgColor]
+            : [page.withAlphaComponent(0.92).cgColor, page.withAlphaComponent(0.56).cgColor, page.withAlphaComponent(0).cgColor]
         placeStops()
         #if DEBUG
         accessibilityValue = solid ? "opaque=1" : "opaque=0"

@@ -245,7 +245,7 @@ struct SavedPromptRow: View {
     var prompt: SavedPrompt
 
     var body: some View {
-        VStack(alignment: .leading, spacing: dp(3)) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             Text(prompt.displayTitle).foregroundStyle(Color.hqLabel).lineLimit(1)
             if !prompt.preview.isEmpty {
                 Text(prompt.preview).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(2)

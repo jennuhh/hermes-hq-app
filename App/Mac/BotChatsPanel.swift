@@ -243,7 +243,7 @@ private final class BotChatCell: UITableViewCell {
         fill.layer.cornerRadius = dp(6)
         fill.layer.cornerCurve = .continuous
         fill.isUserInteractionEnabled = false
-        dot.layer.cornerRadius = dp(3.5)
+        dot.layer.cornerRadius = dp(4)
         glyph.contentMode = .center
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -287,7 +287,7 @@ private final class BotChatCell: UITableViewCell {
             glyph.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             // A group's name starts where the glyph column does and sits low in its row, near the rows it names.
             headerLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.fillInset + Self.pad),
-            headerLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -dp(5)),
+            headerLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -dp(6)),
         ])
         addInteraction(tip)
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
@@ -334,7 +334,7 @@ private final class BotChatCell: UITableViewCell {
     }
 
     private func updateFill() {
-        fill.backgroundColor = lit ? HQPalette.cellPressed : (hovers && pointerOver) ? HQPalette.cellPressed.withAlphaComponent(0.5) : .clear
+        fill.backgroundColor = lit ? HQPalette.cellPressed : (hovers && pointerOver) ? HQPalette.cellPressed.withAlphaComponent(0.56) : .clear
     }
 
     /// The row under the pointer lights a little, as the sidebar's rows do.

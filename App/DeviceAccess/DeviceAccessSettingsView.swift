@@ -547,7 +547,7 @@ struct DeviceAccessKindView: View {
         } label: {
             HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : 12) {
                 HQRadioMark(selected: selected)
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     // Not `.primary`: inside a list button that resolves to the tint, and the choices read as links.
                     Text(title).foregroundStyle(Color.hqLabel)
                         .font(Font.hq(.body))
@@ -668,7 +668,7 @@ private struct DeviceAccessDraftRow: View {
                 .font(Font.hq(.body))
                 .foregroundStyle(Color.hqTint)
                 .frame(width: dp(24))
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text("To \(draft.to.joined(separator: ", "))")
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
@@ -709,7 +709,7 @@ private struct DeviceAccessRecentRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: dp(3)) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             Text(entry.summary).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
             Text(line).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
         }

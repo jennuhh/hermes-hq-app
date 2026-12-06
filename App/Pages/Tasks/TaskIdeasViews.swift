@@ -42,7 +42,7 @@ private struct IdeaButtonStyle: ButtonStyle {
         } else {
             label
                 .foregroundStyle(Color.hqTintText)
-                .background(Capsule().fill(prominent ? AnyShapeStyle(Color.hqTint.opacity(0.15)) : AnyShapeStyle(Color.hqFill3)))
+                .background(Capsule().fill(prominent ? AnyShapeStyle(Color.hqTint.opacity(0.18)) : AnyShapeStyle(Color.hqFill3)))
                 .contentShape(Capsule())
         }
     }
@@ -189,7 +189,7 @@ struct TaskIdeaCard: View {
         .padding(dp(14))
         .modifier(IdeaCardBackground())
         .padding(.horizontal, dp(16))
-        .padding(.vertical, dp(5))
+        .padding(.vertical, dp(6))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tasks.idea.\(idea.title)")
     }
@@ -211,7 +211,7 @@ struct TaskIdeaCard: View {
 
     @ViewBuilder private var addButtons: some View {
         Button { add(false) } label: {
-            HStack(spacing: dp(5)) {
+            HStack(spacing: dp(6)) {
                 if card.busy { ProgressView().controlSize(.mini) } else { Image(systemName: "plus") }
                 Text("Add")
             }
@@ -274,7 +274,7 @@ struct TaskIdeasHead: View {
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        HStack(spacing: dp(3)) {
+                        HStack(spacing: dp(4)) {
                             Text("Sources")
                                 .font(Font.hq(.footnote).weight(.semibold))
                             Image(systemName: "chevron.right")
@@ -284,7 +284,7 @@ struct TaskIdeasHead: View {
                         .foregroundStyle(Color.hqTintText)
                     }
                     .padding(.horizontal, dp(12))
-                    .padding(.vertical, dp(9))
+                    .padding(.vertical, dp(10))
                     .background {
                         shape.fill(Color.hqOrange.opacity(0.08))
                             .overlay { shape.strokeBorder(Color.hqOrange.opacity(0.24), lineWidth: HQShape.hairline) }
@@ -315,7 +315,7 @@ struct TaskIdeasHead: View {
                         }
                         Button { settings() } label: { Label("Ideas Settings…", systemImage: "gearshape") }
                     } label: {
-                        HStack(spacing: dp(3)) {
+                        HStack(spacing: dp(4)) {
                             Text(looked).font(Font.hq(.footnote))
                             Image(systemName: "chevron.down").font(Font.hq(.caption2).weight(.semibold))
                         }
@@ -362,7 +362,7 @@ struct TaskIdeaRow: View {
         // Up to two lines each (owner 2026-11-12, a screenshot of six ideas all cut short, "Find affordable hourly
         // help for…": "allow a second line maybe so that they don't have an ellipsis"). A short one stays one line.
         // The grey line runs under Add and × to the row's edge, so two lines hold half as much again.
-        VStack(alignment: .leading, spacing: dp(3)) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                 Image(systemName: "sparkle")
                     .font(Font.hq(.footnote).weight(.semibold))
@@ -382,12 +382,12 @@ struct TaskIdeaRow: View {
                     }
                     .font(Font.hq(.footnote).weight(.semibold))
                     .foregroundStyle(Color.hqTintText)
-                    .padding(.horizontal, dp(11)).padding(.vertical, dp(5))
-                    .background(Capsule().fill(Color.hqTint.opacity(0.14)))
+                    .padding(.horizontal, dp(12)).padding(.vertical, dp(6))
+                    .background(Capsule().fill(Color.hqTint.opacity(0.12)))
                     .contentShape(Rectangle().inset(by: -8))
                     // The pill counts as a line of text in the row's height, so the grey line sits as close under a
                     // one-line name as under a two-line one.
-                    .padding(.vertical, -dp(3))
+                    .padding(.vertical, -dp(4))
                 }
                 .buttonStyle(.plain)
                 .disabled(!enabled || card.busy)
@@ -462,7 +462,7 @@ struct TaskIdeasNoteView: View {
                     .accessibilityIdentifier("tasks.ideas.turn-on")
             }
             .padding(.horizontal, dp(20))
-            .padding(.top, dp(22))
+            .padding(.top, dp(24))
             .padding(.bottom, dp(12))
         case .quiet(let text):
             Text(text)

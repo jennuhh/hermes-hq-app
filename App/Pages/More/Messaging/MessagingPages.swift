@@ -254,7 +254,7 @@ struct MessagingCatalogRow: View {
                 .foregroundStyle(Color.hqLabel2)
                 .frame(width: dp(30), height: dp(30))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 HStack(spacing: dp(6)) {
                     Text(item.title)
                         .font(Font.hq(.body))
@@ -341,7 +341,7 @@ struct MessagingRow: View {
                 .foregroundStyle(Color.hqLabel)
                 .frame(width: dp(30), height: dp(30))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(platform.name).font(Font.hq(.body)).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                 MessagingStatusLine(status: platform.status)
             }
@@ -522,7 +522,7 @@ struct MessagingPlatformView: View {
     private func keyRow(_ key: MessagingEnvVar, _ platform: MessagingPlatform) -> some View {
         let value = Text(Self.value(key)).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
         let content = HStack(spacing: dp(12)) {
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(key.label).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                 if !key.description.isEmpty {
                     Text(key.description).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
@@ -567,7 +567,7 @@ struct MessagingPlatformView: View {
             }
             ForEach(waiting) { person in
                 HStack(spacing: dp(12)) {
-                    VStack(alignment: .leading, spacing: dp(3)) {
+                    VStack(alignment: .leading, spacing: dp(4)) {
                         Text(person.name).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                         Text(["Waiting", person.age].compactMap { $0 }.joined(separator: " · "))
                             .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
@@ -586,7 +586,7 @@ struct MessagingPlatformView: View {
             }
             ForEach(approved) { person in
                 HStack(spacing: dp(12)) {
-                    VStack(alignment: .leading, spacing: dp(3)) {
+                    VStack(alignment: .leading, spacing: dp(4)) {
                         Text(person.name).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                         Text("Approved").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     }

@@ -109,7 +109,7 @@ struct GoalShelfView: View {
 
     private var allButton: some View {
         Button(action: all) {
-            HStack(spacing: dp(3)) {
+            HStack(spacing: dp(4)) {
                 Text(GoalShelf.allWords(cards.count))
                 Image(systemName: "chevron.right").font(Font.hq(.caption).weight(.semibold)).accessibilityHidden(true)
             }
@@ -145,7 +145,7 @@ struct GoalShelfCardView: View {
         let shape = RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : 14, style: .continuous)
         let wraps = typeSize.isAccessibilitySize
         Button(action: open) {
-            VStack(alignment: .leading, spacing: dp(7)) {
+            VStack(alignment: .leading, spacing: dp(8)) {
                 // At the accessibility sizes the ring stands over the words, so the name has the card's whole width.
                 let layout = wraps ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(8))) : AnyLayout(HStackLayout(alignment: .center, spacing: dp(10)))
                 layout {
@@ -179,7 +179,7 @@ struct GoalShelfCardView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, dp(12))
-            .padding(.vertical, dp(11))
+            .padding(.vertical, dp(12))
             .frame(width: width, alignment: .leading)
             .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
             .background {
@@ -242,13 +242,13 @@ struct GoalShelfRowView: View {
             }
             #if targetEnvironment(macCatalyst)
             .padding(.horizontal, max(0, 20 - MacSelection.insets.leading))
-            .padding(.vertical, dp(7))
+            .padding(.vertical, dp(8))
             .contentShape(Rectangle())
             .hqPointerFill(RoundedRectangle(cornerRadius: MacSelection.radius, style: .continuous))
             .padding(.horizontal, MacSelection.insets.leading)
             #else
             .padding(.horizontal, dp(20))
-            .padding(.vertical, dp(7))
+            .padding(.vertical, dp(8))
             .contentShape(Rectangle())
             #endif
         }

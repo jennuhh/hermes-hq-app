@@ -124,7 +124,7 @@ private struct PinHoverFill<S: Shape>: View {
     var shape: S
 
     var body: some View {
-        if hover?.on == true { shape.fill(Color.hqLabel.opacity(0.05)).allowsHitTesting(false) }
+        if hover?.on == true { shape.fill(Color.hqLabel.opacity(0.06)).allowsHitTesting(false) }
     }
 }
 
@@ -204,7 +204,7 @@ struct PinTileView: View {
     var body: some View {
         let radius = Self.radius
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        VStack(spacing: dp(5)) {
+        VStack(spacing: dp(6)) {
             Rectangle()
                 .fill(picture.flatMap { fills ? nil : PinPictures.edgeColor($0) }.map { Color(uiColor: $0) } ?? Color(uiColor: ProjectPageHeader.fill))
                 .overlay {
@@ -260,7 +260,7 @@ struct PinTileView: View {
                     }
                 }
                 .overlay(alignment: .topTrailing) {
-                    if !editing { TileHealthMark(health: health).padding(dp(7)) }
+                    if !editing { TileHealthMark(health: health).padding(dp(8)) }
                 }
                 .overlay(alignment: .bottomTrailing) {
                     if editing {
@@ -275,7 +275,7 @@ struct PinTileView: View {
                             .frame(width: TileHealthMark.badge, height: TileHealthMark.badge)
                             .hqTileMark(Circle())
                             .overlay { Circle().strokeBorder(Color.hqStroke, lineWidth: HQShape.line(0.5)) }
-                            .padding(dp(7))
+                            .padding(dp(8))
                             .accessibilityHidden(true)
                     }
                 }
@@ -375,7 +375,7 @@ struct TileHealthMark: View {
                 .foregroundStyle(.white)
                 .frame(width: Self.size, height: Self.size)
                 .background(Color.red, in: Circle())
-                .overlay { Circle().strokeBorder(.white.opacity(0.6), lineWidth: HQShape.hairline) }
+                .overlay { Circle().strokeBorder(.white.opacity(0.56), lineWidth: HQShape.hairline) }
                 .accessibilityIdentifier("tile.health.failed")
         case .late:
             disc(Image(systemName: "clock").font(Self.glyph(11, .semibold)), id: "late")   // a badge
@@ -798,11 +798,11 @@ enum PinActions {
                 for column in 0..<cols {
                     let rect = CGRect(x: CGFloat(column) * (cell + gap), y: CGFloat(row) * (cell + gap), width: cell, height: cell)
                     let filled = row < filledRows && column < filledCols
-                    let path = UIBezierPath(roundedRect: rect.insetBy(dx: filled ? 0 : 0.5, dy: filled ? 0 : 0.5), cornerRadius: 1.5)
+                    let path = UIBezierPath(roundedRect: rect.insetBy(dx: filled ? 0 : 0.5, dy: filled ? 0 : 0.5), cornerRadius: 2)
                     if filled {
                         UIColor.black.setFill(); path.fill()
                     } else {
-                        UIColor.black.withAlphaComponent(0.45).setStroke(); path.lineWidth = 1.0; path.stroke()
+                        UIColor.black.withAlphaComponent(0.4).setStroke(); path.lineWidth = 1.0; path.stroke()
                     }
                 }
             }

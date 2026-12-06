@@ -209,7 +209,7 @@ final class StepDetailViewController: UIViewController {
                 build()
             }
             stack.addArrangedSubview(block)
-            stack.setCustomSpacing(dp(18), after: block)
+            stack.setCustomSpacing(dp(20), after: block)
         }
         let gone = screenshotExpired || detail?.screenshot?.expired == true      // [screen] the Output starts with the note
 
@@ -219,7 +219,7 @@ final class StepDetailViewController: UIViewController {
         if !diff.isEmpty, diff.count <= StepRules.pageSize {
             addLabel("Changes")
             stack.addArrangedSubview(DiffPanel(lines: StepRules.diffLines(diff)))
-            stack.setCustomSpacing(dp(18), after: stack.arrangedSubviews.last!)
+            stack.setCustomSpacing(dp(20), after: stack.arrangedSubviews.last!)
         } else if !diff.isEmpty {
             addSection("Changes", diff)
         }
@@ -240,7 +240,7 @@ final class StepDetailViewController: UIViewController {
             block.onRetry = { [weak self] in self?.loadServerPage(offset: self?.serverPages.last ?? 0) }
             serverBlock = block
             stack.addArrangedSubview(block)
-            stack.setCustomSpacing(dp(18), after: block)
+            stack.setCustomSpacing(dp(20), after: block)
             updateServerPager()
         } else if let detail {
             if detail.stdout != nil || detail.stderr != nil {
@@ -295,7 +295,7 @@ final class StepDetailViewController: UIViewController {
         addLabel(name)
         let block = PagedTextBlock(text: value, mono: mono)
         stack.addArrangedSubview(block)
-        stack.setCustomSpacing(dp(18), after: block)
+        stack.setCustomSpacing(dp(20), after: block)
     }
 
     // MARK: Server output
@@ -805,8 +805,8 @@ final class StepLineCell: UITableViewCell {
         codeLines.translatesAutoresizingMaskIntoConstraints = false
         code.addSubview(codeLines)
         NSLayoutConstraint.activate([
-            codeLines.topAnchor.constraint(equalTo: code.topAnchor, constant: dp(7)),
-            codeLines.bottomAnchor.constraint(equalTo: code.bottomAnchor, constant: -dp(7)),
+            codeLines.topAnchor.constraint(equalTo: code.topAnchor, constant: dp(8)),
+            codeLines.bottomAnchor.constraint(equalTo: code.bottomAnchor, constant: -dp(8)),
             codeLines.leadingAnchor.constraint(equalTo: code.leadingAnchor, constant: dp(10)),
             codeLines.trailingAnchor.constraint(equalTo: code.trailingAnchor, constant: -dp(10)),
         ])

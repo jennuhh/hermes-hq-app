@@ -248,7 +248,7 @@ import UIKit
         view.addSubview(statusTap)
         NSLayoutConstraint.activate([
             statusTap.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            statusTap.centerYAnchor.constraint(equalTo: statusAnchor, constant: dp(7)),
+            statusTap.centerYAnchor.constraint(equalTo: statusAnchor, constant: dp(8)),
             statusTap.widthAnchor.constraint(equalToConstant: dp(260)),
             statusTap.heightAnchor.constraint(equalToConstant: dp(44)),
         ])

@@ -1225,7 +1225,7 @@ private struct AddOnChangesSection: View {
                         ProgressView().controlSize(.small)
                     }
                 }
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(item.title)
                         .font(Font.hq(.body).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
@@ -1360,7 +1360,7 @@ private struct AddOnStepRow: View {
                     .foregroundStyle(Color.hqLabel2)
             }
         }
-        .padding(.vertical, dp(3))
+        .padding(.vertical, dp(4))
         .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.move)), value: step.state)
         .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.move), fades: true), value: step.detail)
         .accessibilityElement(children: .combine)

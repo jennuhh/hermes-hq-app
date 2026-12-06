@@ -234,7 +234,7 @@ struct NewGoalView: View {
                     .font(Font.hq(.footnote))
                     .foregroundStyle(Color.hqLabel2)
                     .lineLimit(1)
-                    .padding(.top, dp(3))
+                    .padding(.top, dp(4))
                     .accessibilityLabel("Will be named \(read.title)")
                     .accessibilityIdentifier("goals.new.read")
             }
@@ -265,7 +265,7 @@ struct NewGoalView: View {
             .padding(.top, dp(12))
             .padding(.bottom, dp(12))
         }
-        .padding(.horizontal, dp(18))
+        .padding(.horizontal, dp(20))
         .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
@@ -318,7 +318,7 @@ struct NewGoalView: View {
             .hqScrollEdgeFade(width: DeviceWord.isMac ? dp(16) : 0)
             // Chips that don't fit run to the sheet's edge on iPhone/iPad; on Mac stay inside the sheet margin.
             .contentMargins(.horizontal, DeviceWord.isMac ? 0 : 18, for: .scrollContent)
-            .padding(.horizontal, DeviceWord.isMac ? 0 : dp(-18))
+            .padding(.horizontal, DeviceWord.isMac ? 0 : dp(-20))
             Text(GoalPlanWith.note(model.team, botName: model.name))
                 .font(Font.hq(.footnote))
                 .foregroundStyle(Color.hqLabel2)

@@ -1376,7 +1376,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             let active = idx == selectedIndex
             let pill = UIView()
             pill.translatesAutoresizingMaskIntoConstraints = false
-            pill.layer.cornerRadius = dp(7)
+            pill.layer.cornerRadius = dp(8)
             pill.layer.cornerCurve = .continuous
             pill.backgroundColor = active ? HQPalette.card : .clear
             pill.layer.borderWidth = active ? HQShape.hairline : 0
@@ -1386,7 +1386,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             var cfg = UIButton.Configuration.plain()
             cfg.title = tab.displayTitle
             cfg.baseForegroundColor = active ? HQPalette.label : HQPalette.label2
-            cfg.contentInsets = NSDirectionalEdgeInsets(top: dp(3), leading: dp(8), bottom: dp(3), trailing: dp(2))
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(8), bottom: dp(4), trailing: dp(2))
             cfg.titleLineBreakMode = .byTruncatingTail
             cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
                 var out = attrs
@@ -1401,7 +1401,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             var xCfg = UIButton.Configuration.plain()
             xCfg.image = UIImage(systemName: "xmark", withConfiguration: DeviceWord.isMac ? MacGlyph.close() : UIImage.SymbolConfiguration(pointSize: MacIdiom.half(9), weight: .bold))
             xCfg.baseForegroundColor = HQPalette.label2
-            xCfg.contentInsets = DeviceWord.isMac ? .zero : NSDirectionalEdgeInsets(top: dp(4), leading: dp(3), bottom: dp(4), trailing: dp(6))
+            xCfg.contentInsets = DeviceWord.isMac ? .zero : NSDirectionalEdgeInsets(top: dp(4), leading: dp(4), bottom: dp(4), trailing: dp(6))
             closeBtn.configuration = xCfg
             closeBtn.translatesAutoresizingMaskIntoConstraints = false
             closeBtn.accessibilityLabel = "Close \(tab.displayTitle)"
@@ -1532,7 +1532,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         config.background.strokeColor = Self.chromeLine
         config.background.strokeWidth = HQShape.hairline
         config.cornerStyle = .medium
-        config.contentInsets = NSDirectionalEdgeInsets(top: dp(5), leading: dp(9), bottom: dp(5), trailing: dp(9))
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(10), bottom: dp(6), trailing: dp(10))
         let notice = UIButton(configuration: config).hqPad()
         notice.accessibilityTraits = .staticText
         notice.isUserInteractionEnabled = false

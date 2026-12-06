@@ -15,7 +15,7 @@ class TalkGlassCard: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         glass.translatesAutoresizingMaskIntoConstraints = false
-        glass.cornerConfiguration = .uniformCorners(radius: .fixed(dp(26)))
+        glass.cornerConfiguration = .uniformCorners(radius: .fixed(dp(28)))
         addSubview(glass)
         NSLayoutConstraint.activate([
             glass.topAnchor.constraint(equalTo: topAnchor),
@@ -38,9 +38,9 @@ class TalkGlassCard: UIView {
         guard down != restsAtBottom else { return }
         restsAtBottom = down
         glass.cornerConfiguration = down
-            ? .corners(topLeftRadius: .fixed(dp(26)), topRightRadius: .fixed(dp(26)), bottomLeftRadius: .containerConcentric(minimum: dp(26)),
-                       bottomRightRadius: .containerConcentric(minimum: dp(26)))
-            : .uniformCorners(radius: .fixed(dp(26)))
+            ? .corners(topLeftRadius: .fixed(dp(28)), topRightRadius: .fixed(dp(28)), bottomLeftRadius: .containerConcentric(minimum: dp(28)),
+                       bottomRightRadius: .containerConcentric(minimum: dp(28)))
+            : .uniformCorners(radius: .fixed(dp(28)))
     }
 
     private var heightCap: NSLayoutConstraint?
@@ -366,7 +366,7 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
     }
 
     private var metrics: Metrics {
-        desktop ? Metrics(control: 34, inset: 6, icon: 32, lead: 12, outset: UIEdgeInsets(top: dp(3), left: dp(4), bottom: dp(3), right: dp(4)))
+        desktop ? Metrics(control: 34, inset: 6, icon: 32, lead: 12, outset: UIEdgeInsets(top: dp(4), left: dp(4), bottom: dp(4), right: dp(4)))
                 : Metrics(control: 36, inset: 4, icon: 34, lead: 12, outset: .zero)
     }
 

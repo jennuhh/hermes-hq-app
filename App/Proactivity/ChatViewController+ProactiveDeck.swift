@@ -195,10 +195,6 @@ extension ChatViewController {
     // MARK: ChatPromptCellHandling
 
     func proactiveDeck(_ card: ProactiveDeckRow, start task: ProactiveDeckCards.Task) {
-        guard composer.viewOnlyReason == nil else {
-            rebuildMessage(card.messageId)
-            return
-        }
         let scope = proactiveDeckScope
         // Only a card this deck holds, and only once: a second Start for it (a late tap, another device got there
         // first) sends no second message.

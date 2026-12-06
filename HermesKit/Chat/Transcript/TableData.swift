@@ -85,16 +85,11 @@ nonisolated enum TableData {
     }
 
     /// Comma-separated rows (RFC 4180: a cell with a comma, quote or line break is quoted, its quotes doubled), what
-    /// Numbers and Excel open as a sheet. Neutralizes leading formula prefixes (`=`, `+`, `@`, or non-numeric `-`) so
-    /// untrusted table cells cannot execute formulas when opened in spreadsheet apps.
+    /// Numbers and Excel open as a sheet.
     static func csv(_ rows: [[String]]) -> String {
         rows.map { row in
             row.map { raw in
-                var cell = TableText.cell(raw)
-                if let first = cell.first, "=+-@\t\r".contains(first) {
-                    let isPlainSignedNumber = (first == "-" || first == "+") && Double(cell.replacingOccurrences(of: ",", with: "")) != nil
-                    if !isPlainSignedNumber { cell = "'" + cell }
-                }
+                let cell = TableText.cell(raw)
                 guard cell.contains(where: { $0 == "," || $0 == "\"" }) else { return cell }
                 return "\"" + cell.replacingOccurrences(of: "\"", with: "\"\"") + "\""
             }.joined(separator: ",")

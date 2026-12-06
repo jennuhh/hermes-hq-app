@@ -396,7 +396,7 @@ struct QuickAddChip: View {
         .foregroundStyle(set ? Color.hqTintText : Color.hqLabel)
         .padding(.horizontal, dp(12))
         .frame(minHeight: dp(34))
-        .background(Capsule().fill(set ? Color.hqTint.opacity(0.14) : Color.hqFill3))
+        .background(Capsule().fill(set ? Color.hqTint.opacity(0.12) : Color.hqFill3))
         .overlay {
             if set { Capsule().strokeBorder(Color.hqTint.opacity(0.32), lineWidth: HQShape.hairline) }
         }
@@ -587,7 +587,7 @@ struct NewTodoView: View {
                 .font(Font.hq(.body))
                 .foregroundStyle(Color.hqLabel)
             Spacer(minLength: 12)
-            HStack(spacing: dp(5)) {
+            HStack(spacing: dp(6)) {
                 Text(value)
                     .font(Font.hq(.subheadline).weight(set ? .medium : .regular))
                     .foregroundStyle(set ? Color.hqTintText : Color.hqLabel2)
@@ -752,7 +752,7 @@ struct NewTodoView: View {
                 .padding(.vertical, dp(6))
         } else {
             ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: dp(18)) { whoPeople(column: false) }.padding(.vertical, dp(6))
+                HStack(alignment: .top, spacing: dp(20)) { whoPeople(column: false) }.padding(.vertical, dp(6))
             }
             .scrollIndicators(.never)
         }
@@ -770,7 +770,7 @@ struct NewTodoView: View {
                         Image(systemName: "person.crop.circle.fill").resizable().frame(width: dp(42), height: dp(42)).foregroundStyle(Color.hqLabel3)
                     }
                 }
-                .padding(dp(3))
+                .padding(dp(4))
                 .overlay(Circle().stroke(selected ? Color.hqTint : .clear, lineWidth: dp(2)))
                 Text(name).font(Font.hq(.caption).weight(selected ? .semibold : .regular)).lineLimit(column ? 2 : 1)
                     .multilineTextAlignment(.center)

@@ -916,7 +916,7 @@ nonisolated enum TextLayout {
         let color = ChatPalette.meTime
         let header = NSMutableAttributedString()
         let config = UIImage.SymbolConfiguration(font: style.timeBold)
-        if let glyph = UIImage(systemName: "waveform", withConfiguration: config)?.withTintColor(.white.withAlphaComponent(0.85),
+        if let glyph = UIImage(systemName: "waveform", withConfiguration: config)?.withTintColor(.white.withAlphaComponent(0.8),
                                                                                                     renderingMode: .alwaysOriginal) {
             let attachment = NSTextAttachment(image: glyph)
             let h = style.timeBold.capHeight

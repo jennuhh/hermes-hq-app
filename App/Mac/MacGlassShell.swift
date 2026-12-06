@@ -181,8 +181,8 @@ enum MacGlassShell {
         let dark = traits.userInterfaceStyle == .dark
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
         if set.isDefaultSkin {
-            return dark ? UIColor(white: 14 / 255, alpha: 0.86)
-                        : UIColor(white: 245 / 255, alpha: 0.88)
+            return dark ? UIColor(white: 14 / 255, alpha: 0.8)
+                        : UIColor(white: 245 / 255, alpha: 0.92)
         }
         let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
         let page = set.tokens(dark: dark, increaseContrast: high).page.uiColor
@@ -190,7 +190,7 @@ enum MacGlassShell {
             // A skin's frame is the skin's colour first and the desktop second, so it stays one piece with its canvas.
             return adjusted(page, delta: -0.02).withAlphaComponent(0.56)
         }
-        return page.withAlphaComponent(0.54)
+        return page.withAlphaComponent(0.56)
     }
 
     /// Opaque base tone of the floating content canvas (Sand pane: `#161616` dark / `#FFFFFF` light on default skins).
@@ -249,7 +249,7 @@ enum MacGlassShell {
             return set.tokens(dark: dark, increaseContrast: high).botBubble.uiColor.withAlphaComponent(dark ? 0.86 : 0.90)
         }
         return dark ? UIColor(white: 31 / 255, alpha: 0.92)
-                    : UIColor(white: 242 / 255, alpha: 0.96)
+                    : UIColor(white: 242 / 255, alpha: 0.92)
     }
     /// Whisper-quiet 0.5pt hairline edge around reply bubbles (Sand quaternary translucent: 6% ink).
     nonisolated static let replyFrostEdge = UIColor { @Sendable traits in
@@ -269,8 +269,8 @@ enum MacGlassShell {
             let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
             return set.tokens(dark: dark, increaseContrast: high).elevated.uiColor.withAlphaComponent(dark ? 0.92 : 0.96)
         }
-        return dark ? UIColor(white: 31 / 255, alpha: 0.96)
-                    : UIColor(white: 1, alpha: 0.98)
+        return dark ? UIColor(white: 31 / 255, alpha: 0.92)
+                    : UIColor(white: 1, alpha: 1.0)
     }
 
     /// [mac-inside-glass] The Settings column's surface: none on the half-clear card, the card's base otherwise.
@@ -300,7 +300,7 @@ enum MacGlassShell {
     /// adds its tint), so it is nudged to where such a page lands.
     nonisolated static let canvasPageBarVeilColor = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
-        return adjusted(canvasBaseColor.resolvedColor(with: traits), delta: dark ? 0.03 : -0.04).withAlphaComponent(0.94)
+        return adjusted(canvasBaseColor.resolvedColor(with: traits), delta: dark ? 0.03 : -0.04).withAlphaComponent(0.92)
     }
 
     /// Crisp hairline seam separating the floating canvas card from the outer shell (Sand secondary border: 10% dark / 10% light).
@@ -311,7 +311,7 @@ enum MacGlassShell {
             let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
             return set.tokens(dark: dark, increaseContrast: high).strokeSecondary.uiColor
         }
-        return dark ? UIColor(white: 245 / 255, alpha: 0.09) : UIColor(white: 28 / 255, alpha: 0.10)
+        return dark ? UIColor(white: 245 / 255, alpha: 0.08) : UIColor(white: 28 / 255, alpha: 0.10)
     }
 
     nonisolated private static func adjusted(_ color: UIColor, delta: CGFloat) -> UIColor {
@@ -351,7 +351,7 @@ enum MacGlassShell {
                 guard let gradient = CGGradient(colorsSpace: nil, colors: [colour.cgColor, colour.withAlphaComponent(0).cgColor] as CFArray, locations: [0, 1]) else { continue }
                 cg.drawRadialGradient(gradient, startCenter: centre, startRadius: 0, endCenter: centre, endRadius: reach, options: [])
             }
-            (dark ? rgb(28, 29, 33).withAlphaComponent(0.50) : rgb(236, 236, 238).withAlphaComponent(0.55)).setFill()
+            (dark ? rgb(28, 29, 33).withAlphaComponent(0.56) : rgb(236, 236, 238).withAlphaComponent(0.56)).setFill()
             context.fill(CGRect(origin: .zero, size: size), blendMode: .normal)
             veil.setFill()
             context.fill(CGRect(origin: .zero, size: size), blendMode: .normal)

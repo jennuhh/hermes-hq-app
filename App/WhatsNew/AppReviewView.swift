@@ -33,8 +33,8 @@ struct AppReviewView: View {
                     Spacer(minLength: 26)
 
                     laurelHero
-                        .padding(.top, dp(18))
-                        .padding(.bottom, dp(18))
+                        .padding(.top, dp(20))
+                        .padding(.bottom, dp(20))
 
                     VStack(spacing: dp(10)) {
                         Text("Help us grow")
@@ -53,10 +53,10 @@ struct AppReviewView: View {
                             .accessibilityIdentifier("review.subtitle")
                     }
                     .padding(.horizontal, dp(24))
-                    .padding(.bottom, dp(22))
+                    .padding(.bottom, dp(24))
 
                     communityProof
-                        .padding(.bottom, dp(26))
+                        .padding(.bottom, dp(28))
 
                     if !reviews.isEmpty {
                         ReviewMarquee(reviews: reviews)
@@ -109,7 +109,7 @@ struct AppReviewView: View {
                 .font(Font.hqSystem(size: min(laurelSize, 58), weight: .regular))
                 .foregroundStyle(Color.hqLabel)
 
-            HStack(spacing: dp(5)) {
+            HStack(spacing: dp(6)) {
                 ForEach(0..<5, id: \.self) { _ in
                     Image(systemName: "star.fill")
                         .font(Font.hqSystem(size: min(heroStarSize, 32), weight: .semibold))
@@ -332,7 +332,7 @@ private struct ReviewQuoteCard: View {
     var body: some View {
         let radius = HQShape.radius(18, .card)
         VStack(alignment: .leading, spacing: dp(10)) {
-            HStack(spacing: dp(3)) {
+            HStack(spacing: dp(4)) {
                 ForEach(0..<max(1, min(5, quote.rating)), id: \.self) { _ in
                     Image(systemName: "star.fill")
                         .hqSymbolFont(12, weight: .semibold, cap: 15)

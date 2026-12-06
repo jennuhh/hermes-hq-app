@@ -390,7 +390,7 @@ final class GoalOfferCell: ChatBaseCell {
 
     private func set(_ button: UIButton, _ title: String, font: UIFont) {
         button.setAttributedTitle(NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.tintText]), for: .normal)
-        button.setAttributedTitle(NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.tintText.withAlphaComponent(0.5)]), for: .highlighted)
+        button.setAttributedTitle(NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.tintText.withAlphaComponent(0.56)]), for: .highlighted)
         button.setAttributedTitle(NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.label3]), for: .disabled)
         button.accessibilityLabel = title
     }
@@ -481,7 +481,7 @@ struct GoalOfferCard: View {
                         .lineLimit(1)
                 }
             }
-            HStack(alignment: .firstTextBaseline, spacing: dp(7)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 Image(systemName: "smallcircle.filled.circle")
                     .font(Font.hq(.footnote).weight(.semibold))
                     .foregroundStyle((model.goal?.tint ?? .blue).ink)
@@ -603,7 +603,7 @@ struct GoalOfferCard: View {
     }
 
     private func answeredLine(_ foot: GoalOfferFoot) -> some View {
-            HStack(spacing: dp(7)) {
+            HStack(spacing: dp(8)) {
                 if foot.good {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(TodoInk.color(.ready)).accessibilityHidden(true)
                 }
@@ -625,7 +625,7 @@ struct GoalOfferCard: View {
 
     private func button(_ item: GoalOfferButton) -> some View {
         Button { tap(item) } label: {
-            HStack(spacing: dp(5)) {
+            HStack(spacing: dp(6)) {
                 if model.busy, item.main { ProgressView().controlSize(.mini) }
                 Text(item.title)
             }
@@ -713,7 +713,7 @@ struct GoalOfferCard: View {
             Text("\(n) more ›").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
         }
         .buttonStyle(.plain)
-        .padding(.leading, dp(22))
+        .padding(.leading, dp(24))
         .accessibilityLabel("\(n) more")
         .accessibilityHint("Shows the whole card")
         .accessibilityIdentifier("goal.offer-card.more")
@@ -896,7 +896,7 @@ struct GoalStallCard: View {
                 .fill(TodoListColor.orange.ink.opacity(0.1))
                 .overlay {
                     RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : 14, style: .continuous)
-                        .strokeBorder(TodoListColor.orange.ink.opacity(0.3), lineWidth: HQShape.hairline)
+                        .strokeBorder(TodoListColor.orange.ink.opacity(0.32), lineWidth: HQShape.hairline)
                 }
         }
         .accessibilityElement(children: .contain)

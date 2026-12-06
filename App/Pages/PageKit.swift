@@ -22,7 +22,7 @@ extension HQPalette {
     /// [Mac AAA 2026-11-16] `Color.hqHeadCount` for UIKit heads (Kanban's columns, Artifacts' Unavailable).
     @MainActor static func headCount(phone: UIColor = HQPalette.label2) -> UIColor {
         guard DeviceWord.isMac else { return phone }
-        return HQAccessibility.increaseContrast ? label2 : label2.withAlphaComponent(0.75)
+        return HQAccessibility.increaseContrast ? label2 : label2.withAlphaComponent(0.8)
     }
 }
 
@@ -248,8 +248,8 @@ final class PagesHUD: UIView {
             glass.leadingAnchor.constraint(equalTo: leadingAnchor), glass.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: dp(10)),
             stack.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -dp(10)),
-            stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(18)),
-            stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(18)),
+            stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(20)),
+            stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(20)),
         ])
         isAccessibilityElement = true
         accessibilityLabel = detail.map { "\(text). \($0)" } ?? text

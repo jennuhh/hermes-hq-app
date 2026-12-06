@@ -125,7 +125,7 @@ struct PhoneGuideView: View {
                 .foregroundStyle(Color.hqTintText)
                 .frame(minWidth: dp(18), alignment: .leading)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(title)
                     .font(Font.hq(.subheadline).weight(.semibold))
                 Text(detail)
@@ -145,7 +145,7 @@ struct PhoneGuideView: View {
                 .foregroundStyle(Color.hqTintText)
                 .frame(minWidth: dp(20))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(title)
                     .font(Font.hq(.subheadline).weight(.semibold))
                 Text(detail)

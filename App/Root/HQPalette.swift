@@ -34,7 +34,7 @@ nonisolated enum HQPalette {
         #if targetEnvironment(macCatalyst)
         if traits[MacGlassCanvasTrait.self], MacGlassShell.isTransparencyEnabled {
             let dark = traits.userInterfaceStyle == .dark
-            return dark ? UIColor(white: 1, alpha: 0.025) : UIColor(white: 0, alpha: 0.022)
+            return dark ? UIColor(white: 1, alpha: 0.04) : UIColor(white: 0, alpha: 0.04)
         }
         #endif
         return groupedPage.resolvedColor(with: traits)
@@ -116,7 +116,7 @@ nonisolated enum HQPalette {
     /// The frosted card itself, for a surface that is always on glass (the model panel) whatever the trait says.
     static let glassPane = UIColor { @Sendable traits in
         if traits.userInterfaceStyle == .dark, ThemeTable.set(generation: traits[ThemeGenerationTrait.self]).groupedPageIsSystem {
-            return UIColor(white: 1, alpha: 0.07)
+            return UIColor(white: 1, alpha: 0.08)
         }
         return solidSheetCard.resolvedColor(with: traits).withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.4 : 0.55)
     }

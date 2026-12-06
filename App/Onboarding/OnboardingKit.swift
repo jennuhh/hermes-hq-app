@@ -185,7 +185,7 @@ struct GuidePage<Content: View, Footer: View>: View {
 
     var body: some View {
         FirstRunScroll {
-            VStack(alignment: .leading, spacing: dp(18)) {
+            VStack(alignment: .leading, spacing: dp(20)) {
                 Text(heading)
                     .font(Font.hq(.title).weight(.hqBold))
                     .foregroundStyle(Color.hqLabel)
@@ -239,7 +239,7 @@ struct GuideSteps: View {
     @ScaledMetric(relativeTo: .body) private var badge: CGFloat = dp(28)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: dp(18)) {
+        VStack(alignment: .leading, spacing: dp(20)) {
             ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                 GuideStepRow(number: index + 1, badge: badge) {
                     GuideParagraph(step, color: .hqLabel).accessibilityHidden(true)
@@ -466,7 +466,7 @@ struct GuideTailnetToggle: View {
         let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(10))) : AnyLayout(HStackLayout(spacing: dp(12)))
         GuideCard {
             layout {
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(OnboardingCopy.Tailnet.toggleTitle).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                     Text(OnboardingCopy.Tailnet.toggleText).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 }
@@ -503,7 +503,7 @@ struct GuideChoiceRow: View {
                     .foregroundStyle(Color.hqTint)
                     .frame(width: min(icon, 58))
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(title).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                     Text(text).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 }

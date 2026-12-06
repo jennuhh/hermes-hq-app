@@ -222,7 +222,7 @@ final class PageCardView: UIControl {
         }
         skeleton.frame = CGRect(x: 0, y: 0, width: w, height: h)
         pinBadge.frame = CGRect(x: w - 30, y: dp(8), width: dp(22), height: dp(22))
-        pinBadge.layer.cornerRadius = dp(11)
+        pinBadge.layer.cornerRadius = dp(12)
         rule.frame = CGRect(x: 0, y: h, width: w, height: HQShape.pixel(traitCollection.displayScale))
         let g: CGFloat = dp(18)
         let lineH = nameLabel.font?.lineHeight ?? 20

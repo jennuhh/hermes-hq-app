@@ -110,7 +110,7 @@ final class BrowserStageView: UIView {
     }
 
     private func styleDragRing() {
-        dragRing.backgroundColor = tintColor.withAlphaComponent(0.22)
+        dragRing.backgroundColor = tintColor.withAlphaComponent(0.24)
         dragRing.layer.borderColor = tintColor.cgColor
     }
 

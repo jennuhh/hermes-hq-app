@@ -1041,8 +1041,8 @@ private struct ProactivityHeaderRow: View {
         let look = look
         let forceStack = typeSize.isAccessibilitySize
         HStack(alignment: .center, spacing: dp(14)) {
-            RoundedRectangle(cornerRadius: dp(11), style: .continuous)
-                .fill(look.ink.opacity(0.15))
+            RoundedRectangle(cornerRadius: dp(12), style: .continuous)
+                .fill(look.ink.opacity(0.18))
                 .frame(width: dp(44), height: dp(44))
                 .overlay {
                     Image(systemName: look.glyph).font(Font.hqSystem(size: 21, weight: .semibold)).foregroundStyle(look.ink)
@@ -1186,7 +1186,7 @@ private struct ProactivityMetricsStrip: View {
                     )
                 }
 
-                HStack(spacing: dp(5)) {
+                HStack(spacing: dp(6)) {
                     Image(systemName: "clock")
                         .font(Font.hq(.caption2))
                         .foregroundStyle(Color.hqLabel3)

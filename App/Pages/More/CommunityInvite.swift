@@ -78,7 +78,7 @@ struct DiscordInviteCard: View {
                         .font(Font.hq(.footnote).weight(.semibold))
                         .foregroundStyle(Color.hqLabel3)
                         .frame(width: dp(28), height: dp(28))
-                        .background(Circle().fill(Color.hqLabel3.opacity(0.15)))
+                        .background(Circle().fill(Color.hqLabel3.opacity(0.18)))
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)

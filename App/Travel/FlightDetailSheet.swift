@@ -48,7 +48,6 @@ private struct FlightDetailView: View {
     let onAsk: (TravelCards.Ask) -> Void
     let onOpenSite: () -> Void
     @State private var rulesExpanded = true
-    @State private var confirmingSwitch = false
     @State private var submitted = false
 
     private func submit(_ ask: TravelCards.Ask) {
@@ -75,27 +74,18 @@ private struct FlightDetailView: View {
         }
         .background(Color(uiColor: HQPalette.sheetPage))
         .accessibilityIdentifier("travel.flight.sheet")
-        .alert("Request this flight instead?", isPresented: $confirmingSwitch) {
-            Button("Book This Flight") { submit(.book) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("You already requested booking for another flight from this search. Ask Hermes to book \(flight.airline) \(flight.routeLabel) instead?")
-        }
     }
 
     private var headerCard: some View {
-        let times = TravelCards.timeRange(flight.departTime, flight.arriveTime)
-        return VStack(alignment: .leading, spacing: dp(10)) {
+        VStack(alignment: .leading, spacing: dp(10)) {
             HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(flight.airline + (flight.flightNumber.isEmpty ? "" : " · \(flight.flightNumber)"))
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.hqLabel2)
-                    if !times.isEmpty {
-                        Text(times)
-                            .font(Font.hq(.title3).weight(.semibold))
-                            .foregroundStyle(Color.hqLabel)
-                    }
+                    Text("\(flight.departTime) – \(flight.arriveTime)")
+                        .font(Font.hq(.title3).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel)
                     Text([flight.duration, flight.stopsLabel, flight.cabin, flight.fareTier].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel2)
@@ -115,8 +105,8 @@ private struct FlightDetailView: View {
                         Text(flight.badge)
                             .font(Font.hq(.caption2).weight(.semibold))
                             .foregroundStyle(Color.hqTint)
-                            .padding(.horizontal, dp(8)).padding(.vertical, dp(3))
-                            .background(Color.hqTint.opacity(0.14), in: .capsule)
+                            .padding(.horizontal, dp(8)).padding(.vertical, dp(4))
+                            .background(Color.hqTint.opacity(0.12), in: .capsule)
                     }
                 }
             }
@@ -142,14 +132,9 @@ private struct FlightDetailView: View {
                             .font(Font.hq(.footnote))
                             .foregroundStyle(Color.hqLabel2)
                     }
-                    let segTimes = TravelCards.timeRange(seg.departTime, seg.arriveTime)
-                    let carrier = [seg.airline, seg.flightNumber].filter { !$0.isEmpty }.joined(separator: " ")
-                    let segSub = [segTimes, carrier].filter { !$0.isEmpty }.joined(separator: " · ")
-                    if !segSub.isEmpty {
-                        Text(segSub)
-                            .font(Font.hq(.footnote))
-                            .foregroundStyle(Color.hqLabel2)
-                    }
+                    Text("\(seg.departTime) – \(seg.arriveTime)" + (seg.flightNumber.isEmpty ? "" : " · \(seg.airline) \(seg.flightNumber)"))
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
                     if !seg.layover.isEmpty {
                         Text(seg.layover)
                             .font(Font.hq(.caption).weight(.medium))
@@ -217,7 +202,7 @@ private struct FlightDetailView: View {
         VStack(alignment: .leading, spacing: dp(8)) {
             if !flight.why.isEmpty {
                 Text("WHY IT FITS").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
-                ForEach(Array(flight.why.enumerated()), id: \.offset) { _, line in
+                ForEach(flight.why, id: \.self) { line in
                     Label(line, systemImage: "checkmark.circle.fill")
                         .font(Font.hq(.subheadline))
                         .foregroundStyle(Color.hqLabel)
@@ -225,7 +210,7 @@ private struct FlightDetailView: View {
             }
             if !flight.caution.isEmpty {
                 Text("THINGS TO NOTE").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqOrange)
-                ForEach(Array(flight.caution.enumerated()), id: \.offset) { _, line in
+                ForEach(flight.caution, id: \.self) { line in
                     Label(line, systemImage: "exclamationmark.triangle.fill")
                         .font(Font.hq(.subheadline))
                         .foregroundStyle(Color.hqLabel)
@@ -247,24 +232,7 @@ private struct FlightDetailView: View {
                     .padding(.vertical, dp(12))
                     .background(Color(uiColor: HQPalette.sheetCard), in: .capsule)
                     .accessibilityIdentifier("travel.flight.booked")
-            } else if bookingLocked {
-                VStack(spacing: dp(6)) {
-                    Text("Another flight from this search was already requested")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqLabel2)
-                        .multilineTextAlignment(.center)
-                    Button {
-                        confirmingSwitch = true
-                    } label: {
-                        Text("Book This Flight Instead")
-                            .font(Font.hq(.subheadline).weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .hqBorderedButtonStyle()
-                    .disabled(submitted)
-                    .accessibilityIdentifier("travel.flight.bookInstead")
-                }
-            } else {
+            } else if !bookingLocked {
                 Button {
                     submit(.book)
                 } label: {

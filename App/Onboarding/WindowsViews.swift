@@ -17,7 +17,7 @@ struct WindowsTailscaleView: View {
         let copy = OnboardingCopy.Windows.self
         GuidePage(id: "onboarding.other-1", heading: copy.heading1, error: links.error) {
             GuideParagraph(copy.lead1)
-            VStack(alignment: .leading, spacing: dp(18)) {
+            VStack(alignment: .leading, spacing: dp(20)) {
                 GuideStepRow(number: 1, badge: badge) {
                     VStack(alignment: .leading, spacing: dp(10)) {
                         GuideParagraph(copy.steps1[0], color: .hqLabel)

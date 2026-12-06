@@ -96,19 +96,9 @@ nonisolated enum MermaidParser {
     static let maxSourceLength = 60_000, maxLines = 600, maxLineLength = 1_200
     static let maxNodes = 160, maxEdges = 400, maxParticipants = 16, maxMessages = 120, maxSlices = 24
 
-    private static let initDirective = try? NSRegularExpression(pattern: #"%%\{[\s\S]*?\}%%"#)
-
     static func parse(_ source: String) -> MermaidDiagram? {
         guard source.utf16.count <= maxSourceLength else { return nil }
-        var normalized = source.replacingOccurrences(of: "\r\n", with: "\n")
-        if normalized.contains("%%{"), let re = initDirective {
-            normalized = re.stringByReplacingMatches(
-                in: normalized,
-                range: NSRange(location: 0, length: (normalized as NSString).length),
-                withTemplate: ""
-            )
-        }
-        let rawLines = withoutFrontMatter(normalized.components(separatedBy: "\n"))
+        let rawLines = withoutFrontMatter(source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n"))
         guard rawLines.count <= maxLines else { return nil }
         let lines = rawLines.compactMap { cleanLine($0) }
         guard let first = lines.first, !lines.contains(where: { $0.utf16.count > maxLineLength }) else { return nil }
@@ -179,27 +169,8 @@ nonisolated enum MermaidParser {
     private static func cleanLine(_ raw: String) -> String? {
         var line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if line.isEmpty || line.hasPrefix("%%") { return nil }
-        // Strip inline `%%` comments ONLY outside double-quoted strings (so `A["50%% done"]` stays intact).
-        var inQuote = false
-        var escaped = false
-        var idx = line.startIndex
-        while idx < line.endIndex {
-            let ch = line[idx]
-            if inQuote {
-                if escaped { escaped = false }
-                else if ch == "\\" { escaped = true }
-                else if ch == "\"" { inQuote = false }
-            } else {
-                if ch == "\"" { inQuote = true }
-                else if ch == "%" {
-                    let next = line.index(after: idx)
-                    if next < line.endIndex && line[next] == "%" {
-                        line = String(line[..<idx]).trimmingCharacters(in: .whitespacesAndNewlines)
-                        break
-                    }
-                }
-            }
-            idx = line.index(after: idx)
+        if let comment = line.range(of: "%%") {
+            line = String(line[..<comment.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return line.isEmpty ? nil : line
     }
@@ -289,16 +260,10 @@ nonisolated enum MermaidParser {
         var out: [String] = []
         var cur = ""
         var inQuote = false
-        var escaped = false
         var depth = 0
         for ch in line {
-            if inQuote {
-                if escaped { escaped = false }
-                else if ch == "\\" { escaped = true }
-                else if ch == "\"" { inQuote = false }
-            } else if ch == "\"" {
-                inQuote = true
-            } else {
+            if ch == "\"" { inQuote.toggle() }
+            if !inQuote {
                 if ch == "[" || ch == "(" || ch == "{" { depth += 1 }
                 else if ch == "]" || ch == ")" || ch == "}" { depth = max(0, depth - 1) }
                 else if ch == ";" && depth == 0 {
@@ -415,17 +380,11 @@ nonisolated enum MermaidParser {
         var clean = ""
         clean.reserveCapacity(line.utf16.count)
         var inQuote = false
-        var escaped = false
         var depth = 0
         for ch in line {
             var hide = inQuote || depth > 0
-            if inQuote {
-                if escaped { escaped = false }
-                else if ch == "\\" { escaped = true }
-                else if ch == "\"" { inQuote = false; hide = true }
-            } else if ch == "\"" {
-                inQuote = true; hide = true
-            } else {
+            if ch == "\"" { inQuote.toggle(); hide = true }
+            else if !inQuote {
                 if ch == "[" || ch == "(" || ch == "{" { depth += 1; hide = true }
                 else if ch == "]" || ch == ")" || ch == "}" { hide = hide || depth > 0; depth = max(0, depth - 1) }
             }
@@ -458,16 +417,10 @@ nonisolated enum MermaidParser {
         var out: [String] = []
         var cur = ""
         var inQuote = false
-        var escaped = false
         var depth = 0
         for ch in segment {
-            if inQuote {
-                if escaped { escaped = false }
-                else if ch == "\\" { escaped = true }
-                else if ch == "\"" { inQuote = false }
-            } else if ch == "\"" {
-                inQuote = true
-            } else {
+            if ch == "\"" { inQuote.toggle() }
+            if !inQuote {
                 if ch == "[" || ch == "(" || ch == "{" { depth += 1 }
                 else if ch == "]" || ch == ")" || ch == "}" { depth = max(0, depth - 1) }
                 else if ch == "&" && depth == 0 {
@@ -483,64 +436,12 @@ nonisolated enum MermaidParser {
         return out
     }
 
-    /// Strips a trailing `:::className` modifier only when `:::` occurs outside quotes and bracketed labels.
-    private static func stripClassSuffix(_ raw: String) -> String {
-        var inQuote = false
-        var escaped = false
-        var depth = 0
-        var idx = raw.startIndex
-        while idx < raw.endIndex {
-            let ch = raw[idx]
-            if inQuote {
-                if escaped { escaped = false }
-                else if ch == "\\" { escaped = true }
-                else if ch == "\"" { inQuote = false }
-            } else if ch == "\"" {
-                inQuote = true
-            } else if ch == "[" || ch == "(" || ch == "{" {
-                depth += 1
-            } else if ch == "]" || ch == ")" || ch == "}" {
-                depth = max(0, depth - 1)
-            } else if depth == 0 && ch == ":" && raw[idx...].hasPrefix(":::") {
-                return String(raw[..<idx]).trimmingCharacters(in: .whitespaces)
-            }
-            idx = raw.index(after: idx)
-        }
-        return raw
-    }
-
-    /// Verifies that symmetric multi-char delimiters (like `((...))`) actually enclose the whole inner content
-    /// instead of falsely matching adjacent balanced groups like `((Foo) + (Bar))`.
-    private static func matchesDelimiters(_ rest: String, open: String, close: String) -> Bool {
-        guard rest.hasPrefix(open), rest.hasSuffix(close), rest.count >= open.count + close.count else { return false }
-        let inner = rest.dropFirst(open.count).dropLast(close.count)
-        guard open.count >= 2, let openChar = open.first, let closeChar = close.last,
-              open.allSatisfy({ $0 == openChar }) && close.allSatisfy({ $0 == closeChar }) else {
-            return true
-        }
-        var inQuote = false
-        var escaped = false
-        var balance = 0
-        for ch in inner {
-            if inQuote {
-                if escaped { escaped = false }
-                else if ch == "\\" { escaped = true }
-                else if ch == "\"" { inQuote = false }
-            } else if ch == "\"" {
-                inQuote = true
-            } else if ch == openChar {
-                balance += 1
-            } else if ch == closeChar {
-                balance -= 1
-                if balance < 0 { return false }
-            }
-        }
-        return balance == 0
-    }
-
     private static func parseNodeToken(_ raw: String) -> (id: String, label: String, shape: MermaidDiagram.NodeShape)? {
-        // Strip trailing class syntax `:::className` outside quoted/bracketed labels.
-        let token = stripClassSuffix(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        // Strip trailing class syntax `:::className`.
+        var token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let cls = token.range(of: ":::") {
+            token = String(token[..<cls.lowerBound]).trimmingCharacters(in: .whitespaces)
+        }
         guard !token.isEmpty else { return nil }
 
         let delimiters: [(open: String, close: String, shape: MermaidDiagram.NodeShape)] = [
@@ -578,7 +479,7 @@ nonisolated enum MermaidParser {
             return (rawId, rawId, .rect)
         }
         for d in delimiters {
-            if matchesDelimiters(rest, open: d.open, close: d.close) {
+            if rest.hasPrefix(d.open) && rest.hasSuffix(d.close) && rest.count >= d.open.count + d.close.count {
                 let inner = rest.dropFirst(d.open.count).dropLast(d.close.count)
                 let label = cleanLabel(String(inner))
                 return (rawId, label.isEmpty ? rawId : label, d.shape)

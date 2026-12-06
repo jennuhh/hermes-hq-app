@@ -738,7 +738,7 @@ private struct UsagePaceLabel: View {
 private struct UsageIconLabelStyle: LabelStyle {
     var icon: Color
     func makeBody(configuration: Configuration) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: dp(5)) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
             configuration.icon.foregroundStyle(icon).imageScale(.small)
             configuration.title
         }
@@ -762,7 +762,7 @@ struct UsageBar: View {
                     .frame(width: left > 0 ? max(height, width * left) : 0)
                 if let elapsed, elapsed > 0.02, elapsed < 0.98 {
                     // An even pace leaves 1 − elapsed: a bar short of the tick is ahead of it.
-                    RoundedRectangle(cornerRadius: 1)
+                    RoundedRectangle(cornerRadius: 2)
                         .fill(Color.hqLabel2)
                         .frame(width: dp(2), height: height + dp(6))
                         .offset(x: width * (1 - elapsed) - 1)
@@ -784,9 +784,9 @@ struct UsageThisChatBadge: View {
             .textCase(nil)
             .tracking(0)   // Desktop Look's headers are letter-spaced capitals; the badge stays a word
             .foregroundStyle(Color.hqTint)
-            .padding(.horizontal, dp(7))
+            .padding(.horizontal, dp(8))
             .padding(.vertical, dp(2))
-            .background(Capsule().fill(Color.hqTint.opacity(0.14)))
+            .background(Capsule().fill(Color.hqTint.opacity(0.12)))
     }
 }
 
@@ -819,7 +819,7 @@ struct UsageHeadlineCard: View {
             : AnyLayout(HStackLayout(alignment: .center, spacing: dp(16)))
         layout {
             ring
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text([block.title, block.account].compactMap { $0 }.joined(separator: " · "))
                     .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                 Text(gauge.title).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
@@ -890,7 +890,7 @@ struct UsageGaugeRow: View {
             UsageBar(left: gauge.left, elapsed: gauge.elapsed)
                 .animation(HQMotion.reduced ? nil : .smooth(duration: 0.35), value: gauge.left)
             HStack(alignment: .center, spacing: dp(8)) {
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     if let reset = resetLine(gauge, now: now) {
                         Text(reset).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).monospacedDigit()
                     }

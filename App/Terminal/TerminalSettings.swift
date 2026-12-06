@@ -94,13 +94,12 @@ import UIKit
 
     private static var hackRegistered = false
 
-    /// Hack is registered for this run the first time it is asked for, not at launch. Shipped LZMA-compressed
-    /// (`.ttf.lzma`, ~1.4 MB a face instead of 2.8 MB) and unpacked once into Caches on first use.
+    /// Hack is registered for this run the first time it is asked for, not at launch (2.8 MB a face).
     private static func registerHack() {
         guard !hackRegistered else { return }
         hackRegistered = true
         for name in ["HackNerdFontMono-Regular", "HackNerdFontMono-Bold"] {
-            guard let url = resolvedHackFontURL(named: name) else {
+            guard let url = Bundle.main.url(forResource: name, withExtension: "ttf") else {
                 AppLog.note("terminal", "font \(name) is missing from the app")
                 continue
             }
@@ -108,28 +107,6 @@ import UIKit
             if !CTFontManagerRegisterFontsForURL(url as CFURL, .process, &error) {
                 AppLog.note("terminal", "font \(name) didn't register: \(error?.takeRetainedValue().localizedDescription ?? "unknown")")
             }
-        }
-    }
-
-    private static func resolvedHackFontURL(named name: String) -> URL? {
-        if let rawURL = Bundle.main.url(forResource: name, withExtension: "ttf") { return rawURL }
-        guard let lzmaURL = Bundle.main.url(forResource: "\(name).ttf", withExtension: "lzma"),
-              let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-        else { return nil }
-        let dir = caches.appendingPathComponent("HQFonts", isDirectory: true)
-        let cached = dir.appendingPathComponent("\(name).ttf")
-        if let size = (try? cached.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 1_000_000 {
-            return cached
-        }
-        do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let compressed = try Data(contentsOf: lzmaURL, options: .mappedIfSafe)
-            let raw = try (compressed as NSData).decompressed(using: .lzma) as Data
-            try raw.write(to: cached, options: .atomic)
-            return cached
-        } catch {
-            AppLog.note("terminal", "font \(name) didn't decompress: \(error.localizedDescription)")
-            return nil
         }
     }
 

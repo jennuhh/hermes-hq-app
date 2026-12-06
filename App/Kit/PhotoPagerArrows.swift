@@ -44,7 +44,7 @@ extension UIKeyCommand {
             config.background.backgroundColor = UIColor(white: 1, alpha: 0.18)
             config.cornerStyle = Theme.isDesktop ? .fixed : .capsule
             config.background.cornerRadius = MacPush.shapeRadius
-            config.contentInsets = NSDirectionalEdgeInsets(top: dp(5), leading: dp(14), bottom: dp(5), trailing: dp(14))
+            config.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(14), bottom: dp(6), trailing: dp(14))
             button.configuration = config
             button.sizeToFit()
             PointerEffects.outline(button) { [weak button] in

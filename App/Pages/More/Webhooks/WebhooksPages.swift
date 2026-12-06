@@ -367,7 +367,7 @@ struct WebhooksListView: View {
             if model.receiverOn, model.routes.isEmpty {
                 // Under the restart notice: the page still says there is nothing here yet.
                 Section {
-                    VStack(alignment: .leading, spacing: dp(3)) {
+                    VStack(alignment: .leading, spacing: dp(4)) {
                         Text("No Webhooks Yet").foregroundStyle(Color.hqLabel)
                         Text("A webhook lets another service start a bot.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                             .fixedSize(horizontal: false, vertical: true)
@@ -409,7 +409,7 @@ struct WebhooksListView: View {
         return layout {
             Button { WebhooksPages.open(route, model: model) } label: {
                 HStack(alignment: large ? .top : .center, spacing: dp(8)) {
-                    VStack(alignment: .leading, spacing: dp(3)) {
+                    VStack(alignment: .leading, spacing: dp(4)) {
                         Text(route.name).font(Font.hq(.body)).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                         Text(route.summary).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(large ? nil : 2)
                             .multilineTextAlignment(.leading)
@@ -552,7 +552,7 @@ struct WebhookDetailView: View {
                 Spacer(minLength: 12)
                 Text(value).foregroundStyle(Color.hqLabel2).multilineTextAlignment(.trailing)
             }
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(title).foregroundStyle(Color.hqLabel)
                 Text(value).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
             }

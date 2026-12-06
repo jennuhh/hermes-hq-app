@@ -151,8 +151,8 @@ final class TerminalTabStrip: UIView {
         let desktop = Theme.isDesktop
         var config = front ? UIButton.Configuration.filled() : UIButton.Configuration.plain()
         config.title = title
-        config.baseBackgroundColor = UIColor(white: 1, alpha: 0.16)
-        config.baseForegroundColor = front ? .white : UIColor(white: 1, alpha: 0.62)
+        config.baseBackgroundColor = UIColor(white: 1, alpha: 0.18)
+        config.baseForegroundColor = front ? .white : UIColor(white: 1, alpha: 0.56)
         config.cornerStyle = desktop ? .fixed : .capsule
         config.background.cornerRadius = desktop ? DesktopRows.radius : 0
         config.titleLineBreakMode = .byTruncatingTail

@@ -100,7 +100,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private let jumpButton = JumpButton()
     private lazy var jumpWidth = jumpButton.widthAnchor.constraint(equalToConstant: ChatMetrics.jumpSize)
     /// [Mac UI check 2026-11-13] V8: the Mac's arrow, from the composer's trailing edge to the box's (`placeMacJump`).
-    private lazy var macJumpTrailing = jumpButton.trailingAnchor.constraint(equalTo: composer.trailingAnchor, constant: -dp(26))
+    private lazy var macJumpTrailing = jumpButton.trailingAnchor.constraint(equalTo: composer.trailingAnchor, constant: -dp(28))
     private lazy var statusPillTop = statusPill.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor,
                                                                      constant: ChatMetrics.statusPillTop)
     private lazy var jumpHeight = jumpButton.heightAnchor.constraint(equalToConstant: ChatMetrics.jumpSize)
@@ -4613,8 +4613,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// `engage: false` ([tasks] an answer tapped on the task's view): the words go out, and the task's view stays.
     /// `scrollToBottom: false` ([asks] answering an inline ask above the fold keeps the user's reading position).
     func sendFromCard(_ text: String, display: String, engage: Bool = true, scrollToBottom shouldScroll: Bool = true) {
-        if composer.viewOnlyReason != nil { return }
-        if let roomChrome, roomChrome.refuses(text) { return }
         leadPinEnded = true   // [tasks] a send: the newest end wins over the task's details
         endLanding()
         if engage { onEngage?(.send) }
@@ -4626,21 +4624,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             if !isAtBottom { scrollToBottom(animated: true) }
             following = true
         }
-        let before = session.messages.last?.id
-        if composer.sendsToQueue { (session as? ChatSendQueueing)?.queuesNextSend = true }
         if let live = session as? LiveChatSession { live.send(text, display: display) } else { session.send(text) }
-        guard let sent = session.messages.last, sent.id != before, sent.role == .user else { return }
-        (session as? ChatChangeFlushing)?.flushChanges()
-        if flushScheduled {
-            syncApply = true
-            flush()
-            syncApply = false
-        }
-        let id = sent.id
-        DispatchQueue.main.asyncAfter(deadline: .now() + ChatRowBuilder.sendingDelay + 0.05) { [weak self] in
-            guard let self, self.session.messages.last(where: { $0.id == id })?.isPending == true else { return }
-            self.rebuildMessage(id)
-        }
     }
 
     private func send(_ text: String) {

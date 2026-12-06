@@ -295,7 +295,7 @@ final class BackgroundTaskRow: ShelfRowControl {
             title.topAnchor.constraint(equalTo: topAnchor, constant: dp(10)),
             title.trailingAnchor.constraint(equalTo: timer.leadingAnchor, constant: -dp(8)),
             timer.firstBaselineAnchor.constraint(equalTo: title.firstBaselineAnchor),
-            timer.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -dp(5)),
+            timer.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -dp(6)),
             chevron.centerYAnchor.constraint(equalTo: title.firstBaselineAnchor, constant: -ShelfText.footnote.capHeight / 2),
             chevron.trailingAnchor.constraint(equalTo: more.leadingAnchor, constant: -dp(2)),
             chevronWidth,
@@ -309,8 +309,8 @@ final class BackgroundTaskRow: ShelfRowControl {
             outputBox.leadingAnchor.constraint(equalTo: title.leadingAnchor),
             outputBox.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(10)),
         ])
-        outputUnderTitle = outputBox.topAnchor.constraint(equalTo: title.bottomAnchor, constant: dp(5))
-        outputUnderDetail = outputBox.topAnchor.constraint(equalTo: detail.bottomAnchor, constant: dp(5))
+        outputUnderTitle = outputBox.topAnchor.constraint(equalTo: title.bottomAnchor, constant: dp(6))
+        outputUnderDetail = outputBox.topAnchor.constraint(equalTo: detail.bottomAnchor, constant: dp(6))
         outputClearMore = outputBox.topAnchor.constraint(greaterThanOrEqualTo: more.bottomAnchor, constant: dp(2))
         outputTrailingEdge = outputBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(10))
         outputTrailingMore = outputBox.trailingAnchor.constraint(equalTo: more.leadingAnchor, constant: -dp(4))
@@ -573,7 +573,7 @@ final class BackgroundTaskDetailView: UIView {
         stopLook.title = "Stop"
         stopLook.titleLineBreakMode = .byClipping
         stopLook.cornerStyle = .capsule
-        stopLook.contentInsets = NSDirectionalEdgeInsets(top: dp(5), leading: dp(10), bottom: dp(5), trailing: dp(11))
+        stopLook.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(10), bottom: dp(6), trailing: dp(12))
         stopLook.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
             var a = a; a.font = ShelfText.footnoteBold; return a
         }

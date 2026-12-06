@@ -156,7 +156,7 @@ struct KanbanAddAttachmentRow: View {
                 Button { model.choosePhoto() } label: { Label("Photo Library", systemImage: "photo.on.rectangle") }
                 Button { model.chooseFile() } label: { Label("Choose File", systemImage: "folder") }
             } label: {
-                HStack(spacing: panel ? dp(9) : dp(11)) {
+                HStack(spacing: panel ? dp(10) : dp(12)) {
                     Image(systemName: "plus.circle.fill")
                         .font(panel ? Font.hq(.body) : Font.hq(.title3))
                         .foregroundStyle(Color.hqTint)

@@ -241,7 +241,7 @@ final class CloudDesktopWebController: UIViewController, WKNavigationDelegate, W
         message.spacing = dp(10)
         message.alignment = .center
         [messageTitle, messageBody, button].forEach(message.addArrangedSubview)
-        message.setCustomSpacing(dp(18), after: messageBody)
+        message.setCustomSpacing(dp(20), after: messageBody)
         message.translatesAutoresizingMaskIntoConstraints = false
         message.isHidden = true
         view.addSubview(message)

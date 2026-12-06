@@ -246,17 +246,12 @@ nonisolated enum ProductCardsLayout {
             var line = CGRect(x: x, y: name.maxY + dp(2), width: w, height: metaH)
             var parts = ProductCardParts(photo: photo, name: name, price: line, meta: .zero)
             guard let p else { return parts }
-            // The name line: the name, then the stock (or the bot's badge) at its end, clamped so they never overlap.
+            // The name line: the name, then the stock (or the bot's badge) at its end.
             if let accessory = listAccessory(p, f) {
                 let aw = measure(accessory)
-                let minNameW = min(w, max(dp(72), w * 0.45))
-                let maxAccessoryW = w - minNameW - trailingGap
-                if maxAccessoryW >= dp(36) {
-                    let clampedAW = min(aw, maxAccessoryW)
-                    parts.accessoryText = accessory
-                    parts.accessory = CGRect(x: x + w - clampedAW, y: name.minY + (nameH - metaH) / 2, width: clampedAW, height: metaH)
-                    name.size.width = max(0, w - clampedAW - trailingGap)
-                }
+                parts.accessoryText = accessory
+                parts.accessory = CGRect(x: x + w - aw, y: name.minY + (nameH - metaH) / 2, width: aw, height: metaH)
+                name.size.width = max(40, w - aw - trailingGap)
             }
             // The second line: price, old price, store, and the rating at its end when all of that fits.
             parts.priceText = listLine(p, f)

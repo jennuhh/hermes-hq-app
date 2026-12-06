@@ -24,7 +24,7 @@ enum MacBotsRail {
     static var tileSide: CGFloat { face + 8 }
     /// [rail-tile] Neutral, a step lighter than the glass in dark and darker in light (Slack's), whatever the accent: the
     /// head's own colours stay the loudest thing in it. The folded rail's places wear it too (`MacSidebar`'s rows).
-    nonisolated static let tileFill = UIColor { @Sendable traits in traits.userInterfaceStyle == .dark ? UIColor(white: 245 / 255, alpha: 0.085) : UIColor(white: 28 / 255, alpha: 0.08) }
+    nonisolated static let tileFill = UIColor { @Sendable traits in traits.userInterfaceStyle == .dark ? UIColor(white: 245 / 255, alpha: 0.08) : UIColor(white: 28 / 255, alpha: 0.08) }
     static let tileRadius: CGFloat = MacIdiom.on ? 10 : MacIdiom.pt(10)
     /// [mac-layout] The open sidebar's bot row (owner 2026-11-03 "I like the bots in the sidebar"): a face and its name
     /// on one line, Slack's channel rows, at the places' own row height.
@@ -272,7 +272,7 @@ final class MacRailHead: UIControl {
             face.centerXAnchor.constraint(equalTo: centerXAnchor),
             // [Mac UI check 2026-11-13] 3 pt above the tile, so the name below it gets room and the head's space to
             // the lines above and below it comes out even.
-            named ? face.topAnchor.constraint(equalTo: topAnchor, constant: dp(3)) : face.centerYAnchor.constraint(equalTo: centerYAnchor),
+            named ? face.topAnchor.constraint(equalTo: topAnchor, constant: dp(4)) : face.centerYAnchor.constraint(equalTo: centerYAnchor),
             face.widthAnchor.constraint(equalToConstant: size + 8), face.heightAnchor.constraint(equalToConstant: size + 8),
             tile.centerXAnchor.constraint(equalTo: face.centerXAnchor), tile.centerYAnchor.constraint(equalTo: face.centerYAnchor),
             tile.widthAnchor.constraint(equalToConstant: MacBotsRail.tileSide), tile.heightAnchor.constraint(equalToConstant: MacBotsRail.tileSide),
@@ -288,7 +288,7 @@ final class MacRailHead: UIControl {
             NSLayoutConstraint.activate([
                 // [rail-tile] Under the tile (the face's box), not across its edge. [Mac UI check 2026-11-13] 5 pt: at 2
                 // the marked head's tile nearly touched its name.
-                name.topAnchor.constraint(equalTo: face.bottomAnchor, constant: dp(5)),
+                name.topAnchor.constraint(equalTo: face.bottomAnchor, constant: dp(6)),
                 name.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(4)),
                 name.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(4)),
             ])
@@ -782,7 +782,7 @@ final class MacSidebarHeading: UIControl {
             made.showsMenuAsPrimaryAction = true
             PointerEffects.outline(made) { [weak made] in
                 guard let made, made.bounds.width > 0, made.bounds.height > 0 else { return nil }
-                return PointerEffects.Outline(rect: made.bounds, radius: HQShape.radius(dp(5), .control), strong: false)
+                return PointerEffects.Outline(rect: made.bounds, radius: HQShape.radius(dp(6), .control), strong: false)
             }
             addSubview(made)
             let toAdd = label.trailingAnchor.constraint(lessThanOrEqualTo: made.leadingAnchor, constant: -dp(4))
@@ -1257,7 +1257,7 @@ final class MacSidebarEmptyHint: UIView {
                 let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
                 return set.tokens(dark: dark, increaseContrast: high).strokeSecondary.uiColor
             }
-            return dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.09)
+            return dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 0, alpha: 0.08)
         }
 
         private func recolor() {

@@ -99,7 +99,7 @@ nonisolated enum SVGPathData {
             .concatenating(CGAffineTransform(rotationAngle: phi))
             .concatenating(CGAffineTransform(translationX: cx, y: cy))
             .concatenating(transform)
-        path.addRelativeArc(center: .zero, radius: 1, startAngle: theta1, delta: delta, transform: unit)
+        path.addRelativeArc(center: .zero, radius: 2, startAngle: theta1, delta: delta, transform: unit)
     }
 
     /// Tokenizer: commands are letters; numbers follow SVG's compact grammar ("-42-9", ".5.5", "1e-3").

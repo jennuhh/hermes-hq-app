@@ -27,7 +27,7 @@ enum PluginPageTheme {
             ("--hq-tint-text", css(HQPalette.tintText)),
             ("--hq-on-tint", css(HQPalette.onTint)),
             ("--hq-fill", css(HQPalette.fill3)),
-            ("--hq-segment", dark ? css(HQPalette.label, alpha: 0.2) : css(HQPalette.lifted)),   // the chosen tab; lifted is the card itself in dark
+            ("--hq-segment", dark ? css(HQPalette.label, alpha: 0.18) : css(HQPalette.lifted)),   // the chosen tab; lifted is the card itself in dark
             ("--hq-red", css(HQPalette.red)),
             ("--hq-orange", css(HQPalette.orange)),
             ("--hq-green", css(ChatPalette.green)),

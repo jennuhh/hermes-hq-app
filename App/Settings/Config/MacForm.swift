@@ -330,7 +330,7 @@ struct MacSwitch: View {
                 }
             Circle()
                 .fill(enabled || isOn ? Color.white : Color.hqLabel3)
-                .shadow(color: .black.opacity(enabled ? 0.25 : 0), radius: 0.5, y: 0.5)
+                .shadow(color: .black.opacity(enabled ? 0.25 : 0), radius: 2, y: 0.5)
                 .padding(enabled || isOn ? dp(2) : dp(4))
         }
         .frame(width: (height * 1.72).rounded(), height: height)
@@ -363,7 +363,7 @@ struct MacFormRow<Control: View>: View {
     var body: some View {
         let labelWidth = column > 0 ? column : MacForm.labelWidth
         if trailing {
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 HStack(alignment: .center, spacing: MacForm.columnGap) {
                     Text(label)
                         .foregroundStyle(labelColor)
@@ -392,7 +392,7 @@ struct MacFormRow<Control: View>: View {
     private var hasHelp: Bool { !(help ?? "").isEmpty }
 
     private func columns(_ labelWidth: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: dp(3)) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             HStack(alignment: .center, spacing: MacForm.columnGap) {
                 Text(label)
                     .foregroundStyle(labelColor)
@@ -641,7 +641,7 @@ struct MacNumberField: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: dp(3)) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             HStack(spacing: dp(6)) {
                 TextField(automatic ? "Automatic" : ConfigUnits.none, text: $text,
                           prompt: MacField.prompt(automatic ? "Automatic" : ConfigUnits.none))
@@ -984,7 +984,7 @@ extension View {
             // [mac] Stress test 2026-10-28 round 8: the pop-up's height (`MacForm.controlHeight`); the field's own 4 pt
             // above and under its text made it 34 pt beside 32 pt pop-ups.
             self.textFieldStyle(.plain)
-            .padding(.horizontal, dp(7))
+            .padding(.horizontal, dp(8))
             .frame(minHeight: MacForm.controlHeight)
             .background(RoundedRectangle(cornerRadius: MacField.radius, style: .continuous).fill(MacField.fill))
             .overlay(RoundedRectangle(cornerRadius: MacField.radius, style: .continuous).strokeBorder(MacField.stroke, lineWidth: HQShape.hairline))
@@ -1008,7 +1008,7 @@ extension View {
     /// than a value, and 3:1 or better on the card. The Desktop Look's third label colour reads at that already. The
     /// iOS look's (the ink at 36 %) was about 2.2:1 on the white card ("Main Model", "Not Signed In"); there it is the
     /// label colour at 55 %, about 3.4:1 on white. HQPalette is unchanged, so the iPhone keeps its colours.
-    static var dimmed: Color { Theme.isDesktop ? Color.hqLabel3 : Color.hqLabel.opacity(0.55) }
+    static var dimmed: Color { Theme.isDesktop ? Color.hqLabel3 : Color.hqLabel.opacity(0.56) }
 }
 
 /// [popup-room] Owner 2026-11-21 (a screenshot of the Sessions project menu: "the box needs to be properly sized. It has

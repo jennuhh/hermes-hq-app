@@ -231,7 +231,7 @@ private struct FavoriteGalleryView: View {
     var body: some View {
         let _ = Theme.touch()
         ScrollView {
-            VStack(alignment: .leading, spacing: dp(22)) {
+            VStack(alignment: .leading, spacing: dp(24)) {
                 if trimmed.isEmpty {
                     customTileHero
                         .padding(.horizontal, dp(16))
@@ -361,7 +361,7 @@ private struct FavoriteGalleryView: View {
                         .font(Font.hq(.title3).weight(.semibold))
                         .foregroundStyle(Color.hqOnTint)
                 }
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text("Build a Custom Tile")
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
@@ -382,7 +382,7 @@ private struct FavoriteGalleryView: View {
             .background(
                 RoundedRectangle(cornerRadius: dp(18), style: .continuous)
                     .fill(Color(uiColor: HQPalette.sheetCard))
-                    .overlay(RoundedRectangle(cornerRadius: dp(18), style: .continuous).stroke(Color.hqTint.opacity(0.28), lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: dp(18), style: .continuous).stroke(Color.hqTint.opacity(0.32), lineWidth: 1))
             )
             .contentShape(Rectangle())
         }

@@ -932,7 +932,7 @@ struct SettingsRootView: View {
         #if targetEnvironment(macCatalyst)
         let selectionColor = Color(uiColor: MacSelection.accent)
         #else
-        let selectionColor = Color.hqTint.opacity(0.13)
+        let selectionColor = Color.hqTint.opacity(0.12)
         #endif
         if results.isEmpty {
             if DeviceWord.isMac {
@@ -1421,7 +1421,7 @@ struct SettingsCategoryColumn: View {
         #if targetEnvironment(macCatalyst)
         Color(uiColor: appearsActive ? MacSelection.accent : MacSelection.grey)
         #else
-        Color.hqTint.opacity(0.3)
+        Color.hqTint.opacity(0.32)
         #endif
     }
     private static var markRadius: CGFloat {
@@ -1656,7 +1656,7 @@ struct GatewayCardView: View {
     }
 
     private var details: some View {
-        VStack(alignment: .leading, spacing: dp(3)) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             if oneLineAddress {
                 // [mac] Stress test 2026-10-28 (leftover): in a 320 pt list "127.0.0.1:9871" broke after its colon;
                 // an address (one word) keeps one line and gives up its middle.
@@ -1712,7 +1712,7 @@ struct GatewayCardView: View {
                             .lineLimit(1)
                             .fixedSize()
                     }
-                    HStack(alignment: .firstTextBaseline, spacing: dp(5)) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                         Circle().fill(model.dotColor).frame(width: dp(7), height: dp(7))
                             .alignmentGuide(.firstTextBaseline) { $0.height / 2 + lift - 0.5 }
                         Text("\(Text(model.stateWords).fontWeight(.medium).foregroundStyle(Color.hqLabel2))\(Text(facts).foregroundStyle(Color(uiColor: HQPalette.cardNote)))")
@@ -1727,7 +1727,7 @@ struct GatewayCardView: View {
     }
 
     private func twoLineStatus<StateView: View>(_ state: StateView) -> some View {
-        VStack(alignment: .leading, spacing: dp(3)) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             state
             // Mac polish #68: label 2 in the iOS look (label 3 read about 2.1:1 on the card); the Desktop Look's 3.
             DotSeparatedText(pieces: model.factPieces)
@@ -1883,7 +1883,7 @@ struct SettingsRowLabel: View {
                             Image(systemName: systemImage).font(Self.tileFont(systemImage, tile: width * 1.2).weight(.regular))
                                 .foregroundStyle(Color.hqLabel).frame(width: width, height: width)
                         } else {
-                            RoundedRectangle(cornerRadius: dp(7), style: .continuous)
+                            RoundedRectangle(cornerRadius: dp(8), style: .continuous)
                                 .fill(Color(uiColor: HQPalette.iconTile))
                                 .frame(width: width, height: width)
                                 .overlay {
@@ -1892,7 +1892,7 @@ struct SettingsRowLabel: View {
                         }
                     } else {
                         let tile = Self.tile(for: symbol ?? systemImage)
-                        RoundedRectangle(cornerRadius: dp(7), style: .continuous)
+                        RoundedRectangle(cornerRadius: dp(8), style: .continuous)
                             .fill(Color(UIColor(hex: tile.colour)))
                             .frame(width: width, height: width)
                             .overlay {

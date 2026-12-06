@@ -69,7 +69,7 @@ nonisolated enum ThreadRows {
 
     /// How far the thread's own rows stand in from the chat's edge, and where its line runs.
     static let indent: CGFloat = MacIdiom.pt(15)
-    static let lineInset: CGFloat = ChatMetrics.sideInset + dp(5)
+    static let lineInset: CGFloat = ChatMetrics.sideInset + dp(6)
     /// 2 pt on the Mac, whose screens are seen from further off (1.5 pt read as a hairline there).
     static let lineWidth: CGFloat = DeviceWord.isMac ? MacIdiom.half(2) : 1.5
 
@@ -145,7 +145,7 @@ nonisolated enum ThreadRows {
             inner.append(ThreadLayout.Inner(row: item, layout: made, frame: CGRect(x: indent, y: y, width: innerWidth, height: made.height)))
             y += made.height
         }
-        let line = CGRect(x: lineInset, y: gap + dp(3), width: lineWidth, height: max(0, y - gap - dp(3)))
+        let line = CGRect(x: lineInset, y: gap + dp(4), width: lineWidth, height: max(0, y - gap - dp(4)))
         return RowLayout(height: y + 2, content: .thread(ThreadLayout(header: header, line: line, inner: inner)))
     }
 }

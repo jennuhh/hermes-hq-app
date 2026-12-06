@@ -37,7 +37,7 @@ final class BubbleMediaView: UIView, MediaTileHost, FileRowHost, UIContextMenuIn
     override init(frame: CGRect) {
         super.init(frame: frame)
         clipsToBounds = false
-        capsule.backgroundColor = UIColor(white: 0, alpha: 0.45)
+        capsule.backgroundColor = UIColor(white: 0, alpha: 0.4)
         capsule.isUserInteractionEnabled = false
         capsule.isHidden = true
         addSubview(capsule)

@@ -225,7 +225,7 @@ struct NewTileView: View {
                                         .foregroundStyle(Color.hqTintText)
                                         .padding(.horizontal, dp(6))
                                         .padding(.vertical, dp(2))
-                                        .background(Capsule().fill(Color.hqTint.opacity(0.14)))
+                                        .background(Capsule().fill(Color.hqTint.opacity(0.12)))
                                 }
                             }
                         }
@@ -282,7 +282,7 @@ struct NewTileView: View {
                 HeadImage(raw: bot.head, profile: bot.id, size: HQFont.scaled(44))
                     .frame(width: HQFont.scaled(44), height: HQFont.scaled(44))
                     .allowsHitTesting(false)
-                    .padding(dp(3))
+                    .padding(dp(4))
                 Text(bot.name)
                     .font(Font.hq(.caption))
                     .foregroundStyle(model.bot == bot.id ? Color.hqTintText : Color.hqLabel2)
@@ -291,7 +291,7 @@ struct NewTileView: View {
             }
             .frame(width: HQFont.scaled(76))   // [ui-sizing] × UI Scale, as its caption: names broke mid-word at 150 %
             .padding(.vertical, dp(4))
-            .background(shape.fill(model.bot == bot.id ? Color.hqTint.opacity(0.14) : .clear))
+            .background(shape.fill(model.bot == bot.id ? Color.hqTint.opacity(0.12) : .clear))
             // The whole card takes the tap: the face is a UIKit view that took it for itself, so
             // only the name chose the bot (owner 2026-11-03).
             .contentShape(shape)
@@ -881,7 +881,7 @@ final class TileMakingCell: UICollectionViewCell {
         stopButton.addAction(UIAction { [weak self] _ in self?.onStop?() }, for: .primaryActionTriggered)
         let words = UIStackView(arrangedSubviews: [title, detail])
         words.axis = .vertical
-        words.spacing = dp(3)
+        words.spacing = dp(4)
         let row = UIStackView(arrangedSubviews: [icon, words, spinner, stopButton, chevron])
         row.axis = .horizontal
         row.alignment = .center

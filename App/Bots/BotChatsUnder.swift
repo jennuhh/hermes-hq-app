@@ -377,7 +377,7 @@ struct BotChatsLine: View {
                 if isHot {
                     let halo = rDot + 2.2
                     context.fill(Path(ellipseIn: CGRect(x: tipX - halo, y: middle - halo, width: halo * 2, height: halo * 2)),
-                                 with: .color(dotColor.opacity(0.22)))
+                                 with: .color(dotColor.opacity(0.24)))
                 }
                 context.fill(Path(ellipseIn: CGRect(x: tipX - rDot, y: middle - rDot, width: rDot * 2, height: rDot * 2)),
                              with: .color(dotColor.opacity(isHot ? 0.98 : 0.78)))
@@ -431,7 +431,7 @@ struct BotChatsLine: View {
                     var stub = Path()
                     stub.move(to: CGPoint(x: lineX, y: 0))
                     stub.addLine(to: CGPoint(x: lineX, y: stubEnd))
-                    context.stroke(stub, with: .color(tint.opacity(0.42)), style: StrokeStyle(lineWidth: 1.5, lineCap: .butt))
+                    context.stroke(stub, with: .color(tint.opacity(0.4)), style: StrokeStyle(lineWidth: 1.5, lineCap: .butt))
                 }
                 let offsets: [(CGFloat, Double)] = [(-3, 0.55), (0.5, 0.38), (4, 0.22)]
                 for (dy, op) in offsets {
@@ -456,7 +456,7 @@ struct BotChatsLine: View {
                         var lower = Path()
                         lower.move(to: CGPoint(x: lineX, y: lowerStart))
                         lower.addLine(to: CGPoint(x: lineX, y: h))
-                        context.stroke(lower, with: .color(tint.opacity(0.44)),
+                        context.stroke(lower, with: .color(tint.opacity(0.4)),
                                        style: StrokeStyle(lineWidth: dp(1.5), lineCap: .butt))
                     }
                 }
@@ -468,7 +468,7 @@ struct BotChatsLine: View {
                 } else {
                     let r: CGFloat = 3.2
                     context.stroke(Path(ellipseIn: CGRect(x: lineX - r, y: middle - r, width: r * 2, height: r * 2)),
-                                   with: .color(tint.opacity(0.82)), lineWidth: dp(1.6))
+                                   with: .color(tint.opacity(0.8)), lineWidth: dp(1.6))
                 }
                 let cx = lineX + reach * 0.72
                 var tick = Path()
@@ -487,20 +487,20 @@ struct BotChatsLine: View {
                 let radii = RectangleCornerRadii(topLeading: first ? 1 : 0, bottomLeading: last ? 1 : 0,
                                                  bottomTrailing: last ? 1 : 0, topTrailing: first ? 1 : 0)
                 let barShade: GraphicsContext.Shading = last
-                    ? .linearGradient(Gradient(colors: [tint.opacity(0.46), tint.opacity(0.18)]),
+                    ? .linearGradient(Gradient(colors: [tint.opacity(0.4), tint.opacity(0.18)]),
                                       startPoint: CGPoint(x: lineX, y: barTop), endPoint: CGPoint(x: lineX, y: barBot))
-                    : .color(tint.opacity(0.46))
+                    : .color(tint.opacity(0.4))
                 context.fill(Path(roundedRect: rect, cornerRadii: radii), with: barShade)
             }
             if emphasized {
                 let pill = CGRect(x: lineX - 1.15, y: max(barTop, middle - 7), width: dp(2.3), height: min(14, content))
-                context.fill(Path(roundedRect: pill, cornerRadius: 1.15), with: .color(tint.opacity(0.95)))
+                context.fill(Path(roundedRect: pill, cornerRadius: 2), with: .color(tint.opacity(0.92)))
             }
             let gx = lineX + max(4.2, min(5.5, reach - 7))
             if more {
                 let r: CGFloat = 1.3
                 context.fill(Path(ellipseIn: CGRect(x: gx + 2.8 - r, y: middle - r, width: r * 2, height: r * 2)),
-                             with: .color(tint.opacity(0.52)))
+                             with: .color(tint.opacity(0.56)))
             } else {
                 let op: Double = emphasized ? 0.98 : (status == .unread || status == .waiting) ? 0.82 : 0.54
                 drawUnified(in: &context, opacity: op) { layer in
@@ -570,7 +570,7 @@ struct BotChatsStyleGlyph: View {
                 var dash = Path()
                 dash.move(to: CGPoint(x: lx + 2, y: mid))
                 dash.addLine(to: CGPoint(x: ex - 4, y: mid))
-                context.stroke(dash, with: .color(tint.opacity(0.45)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                context.stroke(dash, with: .color(tint.opacity(0.4)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
 
             case .branch:
                 context.drawLayer { layer in
@@ -626,7 +626,7 @@ struct BotChatsStyleGlyph: View {
                     nib.move(to: CGPoint(x: lx - 0.9, y: 2))
                     nib.addCurve(to: CGPoint(x: lx + 7, y: mid + 1.2), control1: CGPoint(x: lx - 0.9, y: mid), control2: CGPoint(x: lx + 2.5, y: mid + 1.5))
                     nib.addQuadCurve(to: CGPoint(x: ex, y: mid + 0.4), control: CGPoint(x: ex - 5, y: mid + 0.9))
-                    nib.addArc(center: CGPoint(x: ex, y: mid), radius: 0.4, startAngle: .degrees(90), endAngle: .degrees(-90), clockwise: true)
+                    nib.addArc(center: CGPoint(x: ex, y: mid), radius: 2, startAngle: .degrees(90), endAngle: .degrees(-90), clockwise: true)
                     nib.addQuadCurve(to: CGPoint(x: lx + 7, y: mid - 1.0), control: CGPoint(x: ex - 5, y: mid - 0.9))
                     nib.addCurve(to: CGPoint(x: lx + 0.9, y: 2), control1: CGPoint(x: lx + 3.2, y: mid - 1.1), control2: CGPoint(x: lx + 0.9, y: mid - 2))
                     nib.closeSubpath()
@@ -640,17 +640,17 @@ struct BotChatsStyleGlyph: View {
                 var lower = Path()
                 lower.move(to: CGPoint(x: lx + 2, y: mid + 4.5))
                 lower.addLine(to: CGPoint(x: lx + 2, y: h - 1))
-                context.stroke(upper, with: .color(tint.opacity(0.45)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                context.stroke(lower, with: .color(tint.opacity(0.45)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                context.stroke(upper, with: .color(tint.opacity(0.4)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                context.stroke(lower, with: .color(tint.opacity(0.4)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                 context.stroke(Path(ellipseIn: CGRect(x: lx - 1.5, y: mid - 3.5, width: 7, height: 7)), with: .color(tint), lineWidth: 1.7)
                 var tick = Path()
                 tick.move(to: CGPoint(x: ex - 6, y: mid - 3))
                 tick.addLine(to: CGPoint(x: ex - 2.5, y: mid))
                 tick.addLine(to: CGPoint(x: ex - 6, y: mid + 3))
-                context.stroke(tick, with: .color(tint.opacity(0.75)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                context.stroke(tick, with: .color(tint.opacity(0.8)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
 
             case .rail:
-                context.fill(Path(roundedRect: CGRect(x: lx - 1, y: 2, width: 2.4, height: h - 4), cornerRadius: 1.2), with: .color(tint.opacity(0.62)))
+                context.fill(Path(roundedRect: CGRect(x: lx - 1, y: 2, width: 2.4, height: h - 4), cornerRadius: 2), with: .color(tint.opacity(0.56)))
                 var stem = Path()
                 stem.move(to: CGPoint(x: lx + 6, y: mid - 4.5))
                 stem.addLine(to: CGPoint(x: lx + 6, y: mid - 1.2))
@@ -668,13 +668,13 @@ struct BotChatsStyleGlyph: View {
                 var p = Path()
                 p.move(to: CGPoint(x: lx + 4, y: 2))
                 p.addLine(to: CGPoint(x: lx + 4, y: h - 2))
-                context.stroke(p, with: .color(tint.opacity(0.78)), style: StrokeStyle(lineWidth: 1.7, lineCap: .round))
+                context.stroke(p, with: .color(tint.opacity(0.8)), style: StrokeStyle(lineWidth: 1.7, lineCap: .round))
 
             case .dividers:
                 var v = Path()
                 v.move(to: CGPoint(x: lx, y: 2))
                 v.addLine(to: CGPoint(x: lx, y: h - 2))
-                context.stroke(v, with: .color(tint.opacity(0.72)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                context.stroke(v, with: .color(tint.opacity(0.68)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
                 var sep = Path()
                 sep.move(to: CGPoint(x: lx + 5, y: mid))
                 sep.addLine(to: CGPoint(x: ex, y: mid))

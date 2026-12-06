@@ -29,13 +29,13 @@ struct RosterNoticeCard: View {
                     .foregroundStyle(Color.hqTint)
                     .frame(minHeight: dp(22))
                     // [ui-sizing] A 44 pt touch, 11 pt over and under the line, the card's height as it was.
-                    .padding(.vertical, dp(11))
+                    .padding(.vertical, dp(12))
                     .contentShape(Rectangle())
-                    .padding(.vertical, -dp(11))
+                    .padding(.vertical, -dp(12))
                     .accessibilityIdentifier("bots.notice.retry")
             }
         }
-        .padding(.vertical, dp(13))
+        .padding(.vertical, dp(14))
         .padding(.horizontal, dp(16))
         .background(Color(uiColor: HQPalette.groupedCard), in: RoundedRectangle(cornerRadius: HQShape.radius(16, .card), style: .continuous))
         .padding(.horizontal, ListGutter.side)

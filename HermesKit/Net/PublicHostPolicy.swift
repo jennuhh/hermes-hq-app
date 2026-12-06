@@ -11,12 +11,8 @@ nonisolated enum PublicHostPolicy {
     /// reserved suffix, and (for a numeric host) a plain public dotted quad. Names still need `resolvesPublic`.
     static func publicHTTPS(_ url: URL?) -> Bool {
         guard let url, url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
-              let rawHost = url.host?.lowercased(), !rawHost.contains(":") else { return false }
-        // Strip trailing DNS root dot(s) ("myhost.ts.net.", "printer.local.") so suffix checks can't be bypassed.
-        var host = rawHost
-        while host.hasSuffix(".") { host.removeLast() }
-        guard host.contains("."), !host.hasPrefix("."), !host.contains("..") else { return false }
-        if [".local", ".localhost", ".internal", ".lan", ".home.arpa", ".ts.net"].contains(where: host.hasSuffix) { return false }
+              let host = url.host?.lowercased(), host.contains("."), !host.contains(":") else { return false }
+        if [".local", ".localhost", ".internal", ".home.arpa", ".ts.net"].contains(where: host.hasSuffix) { return false }
         let labels = host.split(separator: ".", omittingEmptySubsequences: false)
         // A numeric last label is an address, never a name (127.1, 0x7f.1, 10.0.1): only a plain dotted quad is read.
         guard let last = labels.last, last.range(of: "^(0x[0-9a-f]*|[0-9]+)$", options: .regularExpression) != nil else { return true }

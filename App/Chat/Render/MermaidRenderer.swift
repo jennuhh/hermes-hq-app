@@ -57,33 +57,13 @@ nonisolated enum MermaidRenderer {
         )
     }
 
-    /// Minimum inline render scale before an overflowing diagram scrolls horizontally inside the inline card,
-    /// keeping node labels crisp (~10 pt) instead of shrinking wide LR flowcharts down to microscopic text.
-    static let minInlineScale: CGFloat = 0.72
-
-    /// Viewport (visible inline card image area) and scrollable canvas sizes for an inline diagram at `maxWidth`.
-    static func inlineCanvasSize(for diagram: MermaidDiagram, maxWidth: CGFloat) -> (viewport: CGSize, canvas: CGSize) {
-        let natural = naturalSize(for: diagram)
-        let targetW = max(180, maxWidth)
-        let fitW = min(1.0, targetW / max(1, natural.width))
-        var scale = max(minInlineScale, fitW)
-        if natural.height * scale > 360 {
-            scale = max(0.35, 360 / max(1, natural.height))
-        }
-        // Cap inline horizontal scroll canvas width so pathological 100-node chains stay fast & bounded in memory.
-        let maxCanvasW = max(targetW, targetW * 2.8)
-        let desiredW = ceil(natural.width * scale)
-        if desiredW > maxCanvasW {
-            scale = maxCanvasW / max(1, natural.width)
-        }
-        let canvasW = max(targetW, min(maxCanvasW, ceil(natural.width * scale)))
-        let canvasH = min(360, max(120, ceil(natural.height * scale)))
-        return (CGSize(width: targetW, height: canvasH), CGSize(width: canvasW, height: canvasH))
-    }
-
     /// Natural aspect-preserving size of the rendered diagram inside an inline chat bubble of width `maxWidth`.
     static func inlineSize(for diagram: MermaidDiagram, maxWidth: CGFloat) -> CGSize {
-        inlineCanvasSize(for: diagram, maxWidth: maxWidth).viewport
+        let natural = naturalSize(for: diagram)
+        let targetW = max(180, maxWidth)
+        let scale = min(1.0, targetW / max(1, natural.width))
+        let h = min(360, max(120, ceil(natural.height * scale)))
+        return CGSize(width: targetW, height: h)
     }
 
     /// Full natural canvas size for the expanded sheet and crisp PNG export.
@@ -110,8 +90,6 @@ nonisolated enum MermaidRenderer {
         var width: Int
         var height: Int
         var dark: Bool
-        var highContrast: Bool
-        var scale: Int
         var theme: Int
     }
 
@@ -152,16 +130,12 @@ nonisolated enum MermaidRenderer {
     static func renderImage(diagram: MermaidDiagram, size: CGSize, traits: UITraitCollection, scale: CGFloat = 2) -> UIImage {
         let w = min(12_000, max(120, Int(ceil(size.width))))
         let h = min(12_000, max(80, Int(ceil(size.height))))
-        let effectiveScale = budgetedScale(max(1, scale), for: CGSize(width: w, height: h))
         let key = CacheKey(source: diagram.source, width: w, height: h,
-                           dark: traits.userInterfaceStyle == .dark,
-                           highContrast: traits.accessibilityContrast == .high,
-                           scale: Int((effectiveScale * 100).rounded()),
-                           theme: traits[ThemeGenerationTrait.self])
+                           dark: traits.userInterfaceStyle == .dark, theme: traits[ThemeGenerationTrait.self])
         if let hit = cacheLock.withLock({ $0[key] }) { return hit }
         let pal = palette(for: traits)
         let format = UIGraphicsImageRendererFormat()
-        format.scale = effectiveScale
+        format.scale = budgetedScale(max(1, scale), for: CGSize(width: w, height: h))
         format.opaque = false
         format.preferredRange = .standard
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: format)
@@ -519,17 +493,14 @@ nonisolated enum MermaidRenderer {
             (sg.title as NSString).draw(at: CGPoint(x: sg.frame.minX + 10, y: sg.frame.minY + 4), withAttributes: titleAttrs)
         }
 
-        // Edges (all paths & arrowheads first, then all edge labels so no later edge stroke can cross a label pill).
+        // Edges
         let horizontal = layout.direction == .leftRight || layout.direction == .rightLeft
         var bypassIndex = 0
         var drawnPairs = Set<[String]>()
-        var edgeLabels: [(label: String, point: CGPoint)] = []
         for edge in edges {
             guard let fromRect = layout.nodeFrames[edge.from], let toRect = layout.nodeFrames[edge.to] else { continue }
             if edge.from == edge.to {
-                if let pt = drawSelfLoop(edge, at: fromRect, horizontal: horizontal, palette: palette, cg: cg), !edge.label.isEmpty {
-                    edgeLabels.append((edge.label, pt))
-                }
+                drawSelfLoop(edge, at: fromRect, horizontal: horizontal, palette: palette, edgeFont: edgeFont, cg: cg)
                 continue
             }
             var (start, end) = edgeEndpoints(from: fromRect, to: toRect, horizontal: horizontal)
@@ -607,12 +578,7 @@ nonisolated enum MermaidRenderer {
             if edge.directed {
                 drawArrowHead(at: end, from: tangentFrom == end ? start : tangentFrom, color: palette.edgeColor, cg: cg)
             }
-            if !edge.label.isEmpty {
-                edgeLabels.append((edge.label, labelPoint))
-            }
-        }
-        for item in edgeLabels {
-            drawEdgeLabel(item.label, at: item.point, font: edgeFont, palette: palette, cg: cg)
+            drawEdgeLabel(edge.label, at: labelPoint, font: edgeFont, palette: palette)
         }
 
         // Nodes
@@ -645,9 +611,9 @@ nonisolated enum MermaidRenderer {
     static let archTiers = 6
     static let archStep: CGFloat = MacIdiom.pt(14)
 
-    /// A node's arrow to itself: a small loop off its side (its top, in a sideways chart); returns its label anchor.
+    /// A node's arrow to itself: a small loop off its side (its top, in a sideways chart), with the words beside it.
     private static func drawSelfLoop(_ edge: MermaidDiagram.FlowEdge, at r: CGRect, horizontal: Bool, palette: Palette,
-                                     cg: CGContext) -> CGPoint? {
+                                     edgeFont: UIFont, cg: CGContext) {
         let start: CGPoint, end: CGPoint, c1: CGPoint, c2: CGPoint, labelPoint: CGPoint
         if horizontal {
             start = CGPoint(x: r.midX - 10, y: r.minY); end = CGPoint(x: r.midX + 10, y: r.minY)
@@ -667,29 +633,25 @@ nonisolated enum MermaidRenderer {
         cg.strokePath()
         cg.restoreGState()
         if edge.directed { drawArrowHead(at: end, from: c2, color: palette.edgeColor, cg: cg) }
-        return labelPoint
+        drawEdgeLabel(edge.label, at: labelPoint, font: edgeFont, palette: palette)
     }
 
-    private static func drawEdgeLabel(_ label: String, at point: CGPoint, font: UIFont, palette: Palette, cg: CGContext) {
+    private static func drawEdgeLabel(_ label: String, at point: CGPoint, font: UIFont, palette: Palette) {
         guard !label.isEmpty else { return }
         let para = NSMutableParagraphStyle()
         para.lineBreakMode = .byTruncatingTail
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: palette.secondaryText, .paragraphStyle: para]
         let natural = (label as NSString).size(withAttributes: attrs)
         let sz = CGSize(width: min(ceil(natural.width), 180), height: ceil(natural.height))
-        let pill = CGRect(x: point.x - sz.width / 2 - 6, y: point.y - sz.height / 2 - 3, width: sz.width + 12, height: sz.height + 6)
-        let patch = UIBezierPath(roundedRect: pill, cornerRadius: 5)
-        cg.saveGState()
+        let pill = CGRect(x: point.x - sz.width / 2 - 5, y: point.y - sz.height / 2 - 2, width: sz.width + 10, height: sz.height + 4)
+        let patch = UIBezierPath(roundedRect: pill, cornerRadius: 6)
         if palette.labelKnockout {
-            cg.setBlendMode(.clear)
-            cg.addPath(patch.cgPath)
-            cg.fillPath()
+            patch.fill(with: .clear, alpha: 1)      // the line gives way to the words; the card shows through
         } else {
             palette.labelPillFill.setFill()
             patch.fill()
         }
-        cg.restoreGState()
-        (label as NSString).draw(in: CGRect(x: pill.minX + 6, y: pill.minY + 3, width: sz.width, height: sz.height), withAttributes: attrs)
+        (label as NSString).draw(in: CGRect(x: pill.minX + 5, y: pill.minY + 2, width: sz.width, height: sz.height), withAttributes: attrs)
     }
 
     private static func edgeEndpoints(from a: CGRect, to b: CGRect, horizontal: Bool) -> (CGPoint, CGPoint) {
@@ -916,7 +878,7 @@ nonisolated enum MermaidRenderer {
             let color = palette.sliceColors[i % palette.sliceColors.count]
             let swatch = CGRect(x: legendX, y: ly + 2, width: 12, height: 12)
             color.setFill()
-            UIBezierPath(roundedRect: swatch, cornerRadius: 3).fill()
+            UIBezierPath(roundedRect: swatch, cornerRadius: 4).fill()
             let share = slice.value / total
             let pct = share.isFinite ? Int((share * 100).rounded()) : 0
             let suffix = showData ? " (\(formatNumber(slice.value)) · \(pct)%)" : " (\(pct)%)"

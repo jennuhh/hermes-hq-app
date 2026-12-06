@@ -7,8 +7,5 @@ let package = Package(
     name: "WallpaperArt",
     platforms: [.iOS(.v26), .macOS(.v26)],
     products: [.library(name: "WallpaperArt", targets: ["WallpaperArt"])],
-    targets: [.target(name: "WallpaperArt", swiftSettings: [
-        .unsafeFlags(["-O"], .when(configuration: .debug)),
-        .unsafeFlags(["-Osize"], .when(configuration: .release)),
-    ])]
+    targets: [.target(name: "WallpaperArt", swiftSettings: [.unsafeFlags(["-O"])])]
 )

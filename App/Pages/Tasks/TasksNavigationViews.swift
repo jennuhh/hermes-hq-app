@@ -205,7 +205,7 @@ struct TasksSmartGridView: View {
                     .font(Font.hq(.body).weight(.semibold))
                     .foregroundStyle(tile.tint)
                     .frame(width: dp(28), height: dp(28))
-                    .background(Circle().fill(tile.tint.opacity(0.14)))
+                    .background(Circle().fill(tile.tint.opacity(0.12)))
                     .accessibilityHidden(true)
                 Spacer(minLength: 6)
                 if let count = tile.count {
@@ -221,7 +221,7 @@ struct TasksSmartGridView: View {
                 .lineLimit(1)
         }
         .padding(.horizontal, dp(12))
-        .padding(.vertical, dp(11))
+        .padding(.vertical, dp(12))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             shape.fill(Color(uiColor: ProjectPageHeader.fill))
@@ -261,7 +261,7 @@ struct TasksOverviewSectionHeader: View {
                     PagesHaptics.selection()
                     action()
                 } label: {
-                    HStack(spacing: dp(3)) {
+                    HStack(spacing: dp(4)) {
                         Image(systemName: "plus")
                             .font(Font.hq(.caption2).weight(.bold))
                             .accessibilityHidden(true)
@@ -305,7 +305,7 @@ struct TasksOverviewListsCard: View {
                                 .font(Font.hq(.subheadline).weight(.semibold))
                                 .foregroundStyle(Color.hqTintText)
                                 .frame(width: dp(30), height: dp(30))
-                                .background(RoundedRectangle(cornerRadius: dp(8), style: .continuous).fill(Color.hqTint.opacity(0.14)))
+                                .background(RoundedRectangle(cornerRadius: dp(8), style: .continuous).fill(Color.hqTint.opacity(0.12)))
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: dp(2)) {
                                 Text("New List")
@@ -398,7 +398,7 @@ struct TasksOverviewListsCard: View {
                 .font(Font.hq(.subheadline).weight(.semibold))
                 .foregroundStyle(tint)
                 .frame(width: dp(30), height: dp(30))
-                .background(RoundedRectangle(cornerRadius: dp(8), style: .continuous).fill(tint.opacity(0.14)))
+                .background(RoundedRectangle(cornerRadius: dp(8), style: .continuous).fill(tint.opacity(0.12)))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: dp(2)) {
                 Text(list.name)
@@ -452,7 +452,7 @@ struct TasksOverviewSuggestedHeader: View {
                 PagesHaptics.selection()
                 onSeeAll()
             } label: {
-                HStack(spacing: dp(3)) {
+                HStack(spacing: dp(4)) {
                     Text("See all")
                         .font(Font.hq(.footnote).weight(.semibold))
                     Image(systemName: "chevron.right")
@@ -518,7 +518,7 @@ struct TasksOverviewSuggestedCard: View {
         }
         .background {
             shape.fill(Color(uiColor: ProjectPageHeader.fill))
-                .overlay { if Theme.isDesktop { shape.strokeBorder(Color.hqOrange.opacity(0.28), lineWidth: HQShape.hairline) } }
+                .overlay { if Theme.isDesktop { shape.strokeBorder(Color.hqOrange.opacity(0.32), lineWidth: HQShape.hairline) } }
         }
         .clipShape(shape)
         .padding(.horizontal, ListGutter.side)
@@ -564,11 +564,11 @@ struct TasksOverviewSuggestedCard: View {
                         }
                         .font(Font.hq(.footnote).weight(.semibold))
                         .foregroundStyle(Color.hqTintText)
-                        .padding(.horizontal, dp(11))
-                        .padding(.vertical, dp(5))
-                        .background(Capsule().fill(Color.hqTint.opacity(0.14)))
+                        .padding(.horizontal, dp(12))
+                        .padding(.vertical, dp(6))
+                        .background(Capsule().fill(Color.hqTint.opacity(0.12)))
                         .contentShape(Rectangle().inset(by: -8))
-                        .padding(.vertical, -dp(3))
+                        .padding(.vertical, -dp(4))
                     }
                     .buttonStyle(.plain)
                     .disabled(!enabled || card.busy)
@@ -644,7 +644,7 @@ struct TasksOverviewSuggestedCard: View {
     private func expandedButtons(_ card: TaskIdeaCardModel) -> some View {
         let idea = card.idea
         Button { onAdd(idea.id, false) } label: {
-            HStack(spacing: dp(5)) {
+            HStack(spacing: dp(6)) {
                 if card.busy { ProgressView().controlSize(.mini) } else { Image(systemName: "plus") }
                 Text("Add")
             }
@@ -652,7 +652,7 @@ struct TasksOverviewSuggestedCard: View {
             .foregroundStyle(Color.hqTintText)
             .padding(.horizontal, dp(12))
             .padding(.vertical, dp(6))
-            .background(Capsule().fill(Color.hqTint.opacity(0.15)))
+            .background(Capsule().fill(Color.hqTint.opacity(0.18)))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -696,7 +696,7 @@ struct TasksOverviewAgentsCard: View {
                             .font(Font.hq(.subheadline).weight(.semibold))
                             .foregroundStyle(Color.hqOrange)
                             .frame(width: dp(30), height: dp(30))
-                            .background(RoundedRectangle(cornerRadius: dp(8), style: .continuous).fill(Color.hqOrange.opacity(0.14)))
+                            .background(RoundedRectangle(cornerRadius: dp(8), style: .continuous).fill(Color.hqOrange.opacity(0.12)))
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: dp(2)) {
                             Text("Suggested")

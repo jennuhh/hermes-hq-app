@@ -183,7 +183,7 @@ struct CapabilitiesView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Button("Try Again") { Task { await model.refresh() } }.hqBorderedButtonStyle()
                     }
-                    .padding(.vertical, dp(3))
+                    .padding(.vertical, dp(4))
                     .accessibilityIdentifier("capabilities.refresh-failed")
                 }
             }
@@ -407,7 +407,7 @@ struct SkillsSections: View {
                                     .font(Font.hq(.subheadline))
                                     .foregroundStyle(Color.hqLabel2)
                             }
-                            .padding(.vertical, dp(3))
+                            .padding(.vertical, dp(4))
                         } else {
                             Button("Update All") { model.updateAllSkills() }
                                 .font(Font.hq(.body).weight(.semibold))
@@ -652,7 +652,7 @@ struct NoticeRow: View {
                     .hqIconLabel("Close")   // [Mac AAA 2026-11-16] its name as the pointer's tip too
             }
         }
-        .padding(.vertical, dp(3))
+        .padding(.vertical, dp(4))
     }
 }
 
@@ -661,7 +661,7 @@ struct InstallNoticeRow: View {
 
     var body: some View {
         HStack(spacing: dp(16)) {
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(notice.title).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
                 Text(notice.message).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
             }
@@ -672,7 +672,7 @@ struct InstallNoticeRow: View {
                 ProgressView()
             }
         }
-        .padding(.vertical, dp(3))
+        .padding(.vertical, dp(4))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("skill-install-progress-\(notice.name)")
     }

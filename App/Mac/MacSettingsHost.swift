@@ -479,7 +479,7 @@ final class MacSettingsController {
         ]))
         backConfig.imagePadding = dp(5)
         backConfig.baseForegroundColor = HQPalette.label
-        backConfig.contentInsets = NSDirectionalEdgeInsets(top: dp(5), leading: dp(4), bottom: dp(5), trailing: dp(8))
+        backConfig.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(4), bottom: dp(6), trailing: dp(8))
         backButton.configuration = backConfig
         backButton.isPointerInteractionEnabled = true
         backButton.accessibilityIdentifier = "mac-settings.back"
@@ -933,7 +933,7 @@ private struct MacSettingsSidebarView: View {
                 .padding(.top, dp(4))
                 .padding(.bottom, dp(10))
             ScrollView {
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     if isSearching {
                         searchResultsList
                     } else {
@@ -1136,13 +1136,13 @@ private struct MacSettingsSidebarView: View {
     }
 
     private func sectionGroup(_ group: MacSettingsGroup, items: [MacSettingsSection]) -> some View {
-        VStack(alignment: .leading, spacing: dp(3)) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             Text(group.title)
                 .font(Font(MacSidebar.font(15.5, weight: .semibold)))
                 .foregroundStyle(headingInk)
                 .padding(.horizontal, MacSidebar.iconLeading)
                 .padding(.top, dp(16))
-                .padding(.bottom, dp(5))
+                .padding(.bottom, dp(6))
             ForEach(items) { item in
                 navRow(item)
             }
@@ -1168,16 +1168,16 @@ private struct MacSettingsSidebarView: View {
                     Text("Beta")
                         .font(Font(MacSidebar.font(14.5, weight: .semibold)))
                         .foregroundStyle(Color.hqLabel.opacity(scheme == .dark ? 0.78 : 0.70))
-                        .padding(.horizontal, dp(7))
+                        .padding(.horizontal, dp(8))
                         .padding(.vertical, dp(2))
                         .background(Color.hqLabel.opacity(scheme == .dark ? 0.14 : 0.09), in: Capsule())
                 } else if let capIssue {
                     Text(capIssue.text)
                         .font(Font(MacSidebar.font(14.5, weight: .semibold)))
                         .foregroundStyle(Color.hqRed)
-                        .padding(.horizontal, dp(7))
+                        .padding(.horizontal, dp(8))
                         .padding(.vertical, dp(2))
-                        .background(Color.hqRed.opacity(0.16), in: Capsule())
+                        .background(Color.hqRed.opacity(0.18), in: Capsule())
                 }
             }
             .padding(.horizontal, MacSidebar.iconLeading)
@@ -1275,7 +1275,7 @@ private struct MacSettingsRowMark: ViewModifier {
         let glassNative = MacGlassShell.isTransparencyEnabled && !Theme.isDesktop && isDefaultSkin
         if on, glassNative {
             content
-                .background(dark ? Color(white: 245 / 255).opacity(0.085) : Color(white: 28 / 255).opacity(0.08), in: shape)
+                .background(dark ? Color(white: 245 / 255).opacity(0.08) : Color(white: 28 / 255).opacity(0.08), in: shape)
         } else {
             content.background(on ? fill : Color.clear, in: shape)
         }

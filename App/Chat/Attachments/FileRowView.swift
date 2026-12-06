@@ -115,12 +115,12 @@ final class FileRowView: UIControl {
         guard let layout else { return }
         if layout.mine {
             // [paper-ink] Your words' own ink: white on a tint bubble, dark on a light one (Paper's paper box).
-            circle.backgroundColor = ChatPalette.meText.resolvedColor(with: traitCollection).withAlphaComponent(0.22)
+            circle.backgroundColor = ChatPalette.meText.resolvedColor(with: traitCollection).withAlphaComponent(0.24)
             glyph.tintColor = ChatPalette.meText
             name.textColor = ChatPalette.meText
             detail.textColor = ChatPalette.meTime
         } else {
-            circle.backgroundColor = ChatPalette.tint.withAlphaComponent(0.15)
+            circle.backgroundColor = ChatPalette.tint.withAlphaComponent(0.18)
             glyph.tintColor = ChatPalette.tintText
             name.textColor = ChatPalette.label
             detail.textColor = ChatPalette.label2
@@ -226,17 +226,17 @@ private final class PaperAttachmentThumb: UIView {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         backgroundColor = UIColor.white
-        layer.cornerRadius = 5
+        layer.cornerRadius = 6
         layer.cornerCurve = .continuous
         layer.borderWidth = 0.5
-        layer.borderColor = UIColor(red: 28 / 255, green: 28 / 255, blue: 28 / 255, alpha: 0.16).cgColor
+        layer.borderColor = UIColor(red: 28 / 255, green: 28 / 255, blue: 28 / 255, alpha: 0.18).cgColor
         layer.shadowColor = UIColor.black.cgColor
         layer.shadowOpacity = 0.18
-        layer.shadowRadius = 2.5
+        layer.shadowRadius = 4
         layer.shadowOffset = CGSize(width: 0, height: 1)
         for line in lines {
-            line.backgroundColor = UIColor(red: 28 / 255, green: 28 / 255, blue: 28 / 255, alpha: 0.22)
-            line.layer.cornerRadius = 1
+            line.backgroundColor = UIColor(red: 28 / 255, green: 28 / 255, blue: 28 / 255, alpha: 0.24)
+            line.layer.cornerRadius = 2
             line.isUserInteractionEnabled = false
             addSubview(line)
         }

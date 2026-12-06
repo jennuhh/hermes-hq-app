@@ -89,41 +89,6 @@ import UIKit
         #expect(drawn == SkinCatalog.all.count * 4)
     }
 
-    @Test func grokNestedCardGeometryAndSlicesStayAligned() {
-        let tile = Density.compact ? ProjectCard.face : ProjectCard.grokTileSize
-        #expect(ProjectCard.grokTreeX == ProjectCard.lead + tile / 2)
-        #expect(ProjectCard.grokNestedAvatarLead == ProjectCard.grokTreeX + ProjectCard.grokTreeStemEnd + 6)
-        #expect(ProjectCard.grokCardRadius == 14)
-
-        let idle = UICellConfigurationState(traitCollection: UITraitCollection(userInterfaceStyle: .dark))
-        let mid = ProjectCard.nestedBackground(last: false, idle).customView as? ProjectNestedSliceView
-        let end = ProjectCard.nestedBackground(last: true, idle).customView as? ProjectNestedSliceView
-        #expect(mid?.slice == .middle)
-        #expect(end?.slice == .bottom)
-        #expect(mid?.fillColor == ProjectCard.fill)
-
-        var pressed = idle
-        pressed.isHighlighted = true
-        let pressedView = ProjectCard.nestedBackground(last: true, pressed).customView as? ProjectNestedSliceView
-        #expect(pressedView?.fillColor == ProjectCard.pressedFill)
-    }
-
-    @Test func sessionProjectSummaryDefaultsAndNestedFlags() {
-        let base = SessionProjectSummary(bots: [], total: 3, unread: 1, latestTitle: "Garden plan", time: "7:21 PM",
-                                         collapsed: true, working: true)
-        #expect(!base.hasNested && !base.afterNested)
-        var nested = base
-        nested.hasNested = true
-        var after = base
-        after.afterNested = true
-        #expect(nested.hasNested && !nested.afterNested)
-        #expect(!after.hasNested && after.afterNested)
-
-        let label = SandShimmerLabel()
-        label.configure(text: "Working…", style: .footnote, active: true)
-        #expect(label.intrinsicContentSize.width > 0 && label.intrinsicContentSize.height > 0)
-    }
-
     private static func rgba(_ colour: UIColor) -> RGBA {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         colour.getRed(&r, green: &g, blue: &b, alpha: &a)

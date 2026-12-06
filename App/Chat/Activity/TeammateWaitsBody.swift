@@ -145,7 +145,7 @@ private final class TeammateWaitRow: ShelfRowControl {
         openCfg.baseBackgroundColor = ChatPalette.tint
         openCfg.baseForegroundColor = ChatPalette.tintText
         openCfg.titleTextAttributesTransformer = buttonFont
-        openCfg.contentInsets = NSDirectionalEdgeInsets(top: dp(5), leading: dp(12), bottom: dp(5), trailing: dp(12))
+        openCfg.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(12), bottom: dp(6), trailing: dp(12))
         openButton.configuration = openCfg
         openButton.addAction(UIAction { [weak self] _ in
             guard let self, !self.target.isEmpty else { return }
@@ -157,7 +157,7 @@ private final class TeammateWaitRow: ShelfRowControl {
         dismissCfg.title = "Dismiss"
         dismissCfg.baseForegroundColor = ChatPalette.label2
         dismissCfg.titleTextAttributesTransformer = buttonFont
-        dismissCfg.contentInsets = NSDirectionalEdgeInsets(top: dp(5), leading: dp(10), bottom: dp(5), trailing: dp(10))
+        dismissCfg.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(10), bottom: dp(6), trailing: dp(10))
         dismissButton.configuration = dismissCfg
         dismissButton.addAction(UIAction { [weak self] _ in
             guard let self, !self.deliveryId.isEmpty else { return }

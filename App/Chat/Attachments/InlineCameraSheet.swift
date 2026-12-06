@@ -130,7 +130,7 @@ nonisolated enum InlineCameraLogic {
             }
             sheet.detents = [fitted]
             sheet.prefersGrabberVisible = false
-            sheet.preferredCornerRadius = 34
+            sheet.preferredCornerRadius = 40
         }
     }
 
@@ -172,11 +172,11 @@ nonisolated enum InlineCameraLogic {
 
         viewfinderBox.translatesAutoresizingMaskIntoConstraints = false
         viewfinderBox.backgroundColor = .black
-        viewfinderBox.layer.cornerRadius = dp(26)
+        viewfinderBox.layer.cornerRadius = dp(28)
         viewfinderBox.layer.cornerCurve = .continuous
         viewfinderBox.clipsToBounds = true
         viewfinderBox.layer.borderWidth = 0.5
-        viewfinderBox.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
+        viewfinderBox.layer.borderColor = UIColor.white.withAlphaComponent(0.12).cgColor
         viewfinderBox.accessibilityIdentifier = "inline-camera.viewfinder"
         view.addSubview(viewfinderBox)
 
@@ -192,7 +192,7 @@ nonisolated enum InlineCameraLogic {
 
         focusReticle.frame = CGRect(x: 0, y: 0, width: dp(64), height: dp(64))
         focusReticle.layer.borderWidth = 1.5
-        focusReticle.layer.borderColor = UIColor.systemYellow.withAlphaComponent(0.9).cgColor
+        focusReticle.layer.borderColor = UIColor.systemYellow.withAlphaComponent(0.92).cgColor
         focusReticle.layer.cornerRadius = dp(10)
         focusReticle.layer.cornerCurve = .continuous
         focusReticle.alpha = 0
@@ -207,7 +207,7 @@ nonisolated enum InlineCameraLogic {
 
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.font = HQFont.style(.footnote, weight: .medium)
-        statusLabel.textColor = UIColor.white.withAlphaComponent(0.75)
+        statusLabel.textColor = UIColor.white.withAlphaComponent(0.8)
         statusLabel.textAlignment = .center
         statusLabel.numberOfLines = 2
         statusLabel.isHidden = true
@@ -235,8 +235,8 @@ nonisolated enum InlineCameraLogic {
         // Zoom pill strip at bottom of viewfinder
         let zoomBackdrop = UIView()
         zoomBackdrop.translatesAutoresizingMaskIntoConstraints = false
-        zoomBackdrop.backgroundColor = UIColor.black.withAlphaComponent(0.48)
-        zoomBackdrop.layer.cornerRadius = dp(15)
+        zoomBackdrop.backgroundColor = UIColor.black.withAlphaComponent(0.4)
+        zoomBackdrop.layer.cornerRadius = dp(16)
         zoomBackdrop.layer.borderWidth = 0.5
         zoomBackdrop.layer.borderColor = UIColor.white.withAlphaComponent(0.18).cgColor
         zoomBackdrop.tag = 901
@@ -315,8 +315,8 @@ nonisolated enum InlineCameraLogic {
             zoomBackdrop.bottomAnchor.constraint(equalTo: viewfinderBox.bottomAnchor, constant: -dp(12)),
             zoomBackdrop.heightAnchor.constraint(equalToConstant: dp(30)),
 
-            zoomPillBar.topAnchor.constraint(equalTo: zoomBackdrop.topAnchor, constant: dp(3)),
-            zoomPillBar.bottomAnchor.constraint(equalTo: zoomBackdrop.bottomAnchor, constant: -dp(3)),
+            zoomPillBar.topAnchor.constraint(equalTo: zoomBackdrop.topAnchor, constant: dp(4)),
+            zoomPillBar.bottomAnchor.constraint(equalTo: zoomBackdrop.bottomAnchor, constant: -dp(4)),
             zoomPillBar.leadingAnchor.constraint(equalTo: zoomBackdrop.leadingAnchor, constant: dp(4)),
             zoomPillBar.trailingAnchor.constraint(equalTo: zoomBackdrop.trailingAnchor, constant: -dp(4)),
 
@@ -356,10 +356,10 @@ nonisolated enum InlineCameraLogic {
             return out
         }
         button.configuration = config
-        button.backgroundColor = UIColor.black.withAlphaComponent(0.50)
-        button.layer.cornerRadius = dp(17)
+        button.backgroundColor = UIColor.black.withAlphaComponent(0.56)
+        button.layer.cornerRadius = dp(18)
         button.layer.borderWidth = 0.5
-        button.layer.borderColor = UIColor.white.withAlphaComponent(0.22).cgColor
+        button.layer.borderColor = UIColor.white.withAlphaComponent(0.24).cgColor
     }
 
     private func configureBottomDisc(_ button: UIButton, symbol: String) {
@@ -373,9 +373,9 @@ nonisolated enum InlineCameraLogic {
 
     private func applyTheme() {
         let dark = traitCollection.userInterfaceStyle == .dark
-        let discBg = dark ? UIColor.white.withAlphaComponent(0.12) : UIColor.black.withAlphaComponent(0.07)
+        let discBg = dark ? UIColor.white.withAlphaComponent(0.12) : UIColor.black.withAlphaComponent(0.08)
         let discFg: UIColor = dark ? .white : .label
-        let discEdge = dark ? UIColor.white.withAlphaComponent(0.16) : UIColor.black.withAlphaComponent(0.10)
+        let discEdge = dark ? UIColor.white.withAlphaComponent(0.18) : UIColor.black.withAlphaComponent(0.10)
         for button in [fullCameraButton, flipButton] {
             button.backgroundColor = discBg
             button.tintColor = discFg
@@ -487,10 +487,10 @@ nonisolated enum InlineCameraLogic {
         flashButton.configuration = flashConfig
         flashButton.backgroundColor = flashMode == .on
             ? UIColor.systemYellow.withAlphaComponent(0.24)
-            : UIColor.black.withAlphaComponent(0.50)
+            : UIColor.black.withAlphaComponent(0.56)
         flashButton.layer.borderColor = (flashMode == .on
-            ? UIColor.systemYellow.withAlphaComponent(0.65)
-            : UIColor.white.withAlphaComponent(0.22)).cgColor
+            ? UIColor.systemYellow.withAlphaComponent(0.68)
+            : UIColor.white.withAlphaComponent(0.24)).cgColor
         flashButton.accessibilityValue = flashMode.title
 
         gridView.isHidden = !showGrid
@@ -520,7 +520,7 @@ nonisolated enum InlineCameraLogic {
             button.setTitle(preset.label, for: .normal)
             button.titleLabel?.font = HQFont.style(.caption2, weight: .semibold)
             button.layer.cornerRadius = dp(12)
-            button.contentEdgeInsets = UIEdgeInsets(top: dp(3), left: dp(8), bottom: dp(3), right: dp(8))
+            button.contentEdgeInsets = UIEdgeInsets(top: dp(4), left: dp(8), bottom: dp(4), right: dp(8))
             button.addTarget(self, action: #selector(zoomPillTapped(_:)), for: .touchUpInside)
             zoomPillBar.addArrangedSubview(button)
         }
@@ -535,7 +535,7 @@ nonisolated enum InlineCameraLogic {
         for case let button as UIButton in zoomPillBar.arrangedSubviews {
             let active = button.tag == bestIndex
             button.backgroundColor = active ? UIColor.white.withAlphaComponent(0.24) : .clear
-            button.setTitleColor(active ? .systemYellow : UIColor.white.withAlphaComponent(0.85), for: .normal)
+            button.setTitleColor(active ? .systemYellow : UIColor.white.withAlphaComponent(0.8), for: .normal)
         }
     }
 
@@ -713,7 +713,7 @@ private final class ShutterControlButton: UIControl {
         addSubview(ring)
 
         inner.isUserInteractionEnabled = false
-        inner.layer.cornerRadius = dp(26)
+        inner.layer.cornerRadius = dp(28)
         addSubview(inner)
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }

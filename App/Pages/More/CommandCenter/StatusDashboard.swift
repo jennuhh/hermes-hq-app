@@ -49,7 +49,7 @@ struct MacDashCard<Trailing: View, Content: View>: View {
             .frame(minHeight: HQFont.scaled(26))
             content()
         }
-        .padding(dp(18))
+        .padding(dp(20))
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(Color(uiColor: HQPalette.card), in: RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous).strokeBorder(Color(uiColor: MacDash.edge)) }
@@ -84,7 +84,7 @@ struct MacDashTile: View {
             }
             Text(note ?? " ").font(Font.hq(.footnote)).foregroundStyle(noteColor).lineLimit(1)
         }
-        .padding(dp(18))
+        .padding(dp(20))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(uiColor: HQPalette.card), in: RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous).strokeBorder(Color(uiColor: MacDash.edge)) }
@@ -105,7 +105,7 @@ struct MacDashPop: View {
                 .padding(.leading, MacPopUpInsets.chevronGap - dp(6))
         }
         .font(Font.hq(.subheadline))
-        .padding(.leading, MacPopUpInsets.leading).padding(.trailing, MacPopUpInsets.trailing).padding(.vertical, dp(5))   // [popup-room]
+        .padding(.leading, MacPopUpInsets.leading).padding(.trailing, MacPopUpInsets.trailing).padding(.vertical, dp(6))   // [popup-room]
         .background(Color(uiColor: MacPush.fill), in: RoundedRectangle(cornerRadius: MacField.radius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: MacField.radius, style: .continuous).strokeBorder(Color(uiColor: MacPush.stroke)))
         .contentShape(Rectangle())
@@ -293,7 +293,7 @@ struct StatusDashboard: View {
                         .padding(.top, dp(12)).padding(.bottom, dp(12))
                         .padding(.leading, dp(12)).padding(.trailing, 12 + ScrollBarLane.listTrailing)
                     }
-                    .background(Color(uiColor: HQPalette.groupedPage).opacity(0.6), in: RoundedRectangle(cornerRadius: HQShape.radius(8, .card), style: .continuous))
+                    .background(Color(uiColor: HQPalette.groupedPage).opacity(0.56), in: RoundedRectangle(cornerRadius: HQShape.radius(8, .card), style: .continuous))
                 }
             }
             .frame(maxWidth: .infinity, minHeight: dp(560), maxHeight: dp(560), alignment: .topLeading)
@@ -313,7 +313,7 @@ struct StatusDashboard: View {
         }
         .padding(dp(24))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: HQPalette.groupedPage).opacity(0.6), in: RoundedRectangle(cornerRadius: HQShape.radius(8, .card), style: .continuous))
+        .background(Color(uiColor: HQPalette.groupedPage).opacity(0.56), in: RoundedRectangle(cornerRadius: HQShape.radius(8, .card), style: .continuous))
     }
 
     private func logLine(_ line: String) -> some View {
@@ -323,7 +323,7 @@ struct StatusDashboard: View {
             .foregroundStyle(level == .error ? Color.hqRed : (level == .warning ? Color.hqOrange : Color.hqLabel))
             .lineLimit(3)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, dp(3))
+            .padding(.vertical, dp(4))
             .contentShape(Rectangle())
             .contextMenu {
                 Button {
@@ -347,7 +347,7 @@ struct StatusDashboard: View {
                     if index > 0 { HQHairline() }
                     let fix = (platform.isDown || !platform.isUp) && model.canOpenMessaging
                     Button { if fix { model.openMessaging() } } label: {
-                        VStack(alignment: .leading, spacing: dp(3)) {
+                        VStack(alignment: .leading, spacing: dp(4)) {
                             HStack(spacing: dp(10)) {
                                 Text(platform.name).font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
                                 Spacer(minLength: 8)
@@ -359,7 +359,7 @@ struct StatusDashboard: View {
                                     .multilineTextAlignment(.leading)
                             }
                         }
-                        .padding(.vertical, dp(9))
+                        .padding(.vertical, dp(10))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -434,7 +434,7 @@ struct StatusDashboard: View {
                                 .accessibilityIdentifier("command-center.maintenance.\(action.rawValue)")
                         }
                     }
-                    .padding(.vertical, dp(9))
+                    .padding(.vertical, dp(10))
                 }
                 if let action = model.maintenanceAction, let words = ActionWords.maintenance(model.maintenance.phase) {
                     HQHairline()
@@ -447,7 +447,7 @@ struct StatusDashboard: View {
                             Text(words.text).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(1)
                             SettingsChevron()
                         }
-                        .padding(.vertical, dp(9))
+                        .padding(.vertical, dp(10))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

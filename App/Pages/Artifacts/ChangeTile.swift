@@ -244,7 +244,7 @@ private struct ChangeTileChip: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: dp(5)) {
+            HStack(spacing: dp(6)) {
                 Image(systemName: on ? "checkmark" : (UIImage(systemName: symbol) != nil ? symbol : "sparkles"))
                     .hqSymbolFont(11, weight: .semibold, cap: 18)
                 Text(label).lineLimit(2).multilineTextAlignment(.leading)
@@ -253,8 +253,8 @@ private struct ChangeTileChip: View {
             .foregroundStyle(on ? Color.hqTintText : Color.hqLabel)
             .padding(.horizontal, dp(10))
             .padding(.vertical, dp(6))
-            .background(Capsule().fill(on ? Color.hqTint.opacity(0.16) : Color.hqFill3))
-            .overlay { Capsule().strokeBorder(on ? Color.hqTint.opacity(0.5) : Color.clear, lineWidth: HQShape.hairline) }
+            .background(Capsule().fill(on ? Color.hqTint.opacity(0.18) : Color.hqFill3))
+            .overlay { Capsule().strokeBorder(on ? Color.hqTint.opacity(0.56) : Color.clear, lineWidth: HQShape.hairline) }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -274,7 +274,7 @@ struct TileChangingVeil: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Color.hqPage.opacity(0.35)
+            Color.hqPage.opacity(0.32)
             HStack(spacing: dp(6)) {
                 ProgressView().controlSize(.mini)
                 Text(words)
@@ -283,7 +283,7 @@ struct TileChangingVeil: View {
                     .lineLimit(1)
             }
             .padding(.horizontal, dp(10))
-            .padding(.vertical, dp(5))
+            .padding(.vertical, dp(6))
             .hqTileMark(Capsule())   // [Mac AAA 2026-11-17] its own tone over any picture
             .overlay { Capsule().strokeBorder(Color.hqStroke, lineWidth: HQShape.line(0.5)) }
             .padding(dp(8))

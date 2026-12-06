@@ -160,17 +160,17 @@ struct TaskTagPickerView: View {
                         ForEach(model.filteredKnown, id: \.self) { tag in
                             let on = model.isSelected(tag)
                             Button { model.toggle(tag) } label: {
-                                HStack(spacing: dp(5)) {
+                                HStack(spacing: dp(6)) {
                                     Image(systemName: "checkmark").font(Font.hq(.caption2).weight(.bold))
                                         .opacity(on ? 1 : 0).accessibilityHidden(true)
                                     Text(tag).lineLimit(1)
                                 }
                                 .font(Font.hq(.footnote).weight(.medium))
                                 .foregroundStyle(on ? Color.hqTintText : Color.hqLabel)
-                                .padding(.horizontal, dp(11)).padding(.vertical, dp(6))
-                                .background(Capsule().fill(on ? Color.hqTint.opacity(0.16) : Color.hqFill3))
+                                .padding(.horizontal, dp(12)).padding(.vertical, dp(6))
+                                .background(Capsule().fill(on ? Color.hqTint.opacity(0.18) : Color.hqFill3))
                                 .overlay {
-                                    if on { Capsule().strokeBorder(Color.hqTint.opacity(0.45), lineWidth: HQShape.hairline) }
+                                    if on { Capsule().strokeBorder(Color.hqTint.opacity(0.4), lineWidth: HQShape.hairline) }
                                 }
                                 .contentShape(Capsule())
                             }

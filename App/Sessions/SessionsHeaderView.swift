@@ -257,7 +257,7 @@ struct SessionsHeaderView: View {
         let word = chip == .new ? "new" : "working"
         let picked = model.status == chip
         return Button { model.onPickStatus(picked ? nil : chip) } label: {
-            HStack(spacing: dp(5)) {
+            HStack(spacing: dp(6)) {
                 StatusChipMark(chip: chip, picked: false)
                 Text(words ? "\(count) \(word)" : "\(count)").lineLimit(1)
             }
@@ -317,12 +317,12 @@ struct SessionsHeaderView: View {
         // [popup-room] Owner 2026-11-21 ("the box needs to be properly sized. It has not room to breathe"): the shared
         // pop-up inset (a picture needs a little less: its own box has air in it), and the switch's full height. It had
         // been `maxHeight` under a vertical `fixedSize`, which sized the box to the words, shorter than the switch.
-        .padding(.leading, picture ? MacPopUpInsets.leading - dp(3) : MacPopUpInsets.leading).padding(.trailing, MacPopUpInsets.trailing)
+        .padding(.leading, picture ? MacPopUpInsets.leading - dp(4) : MacPopUpInsets.leading).padding(.trailing, MacPopUpInsets.trailing)
         .frame(minWidth: dp(64))   // [mac-top] never just its arrows
         .frame(height: SessionsMacControl.height)
         .background {
             let shape = RoundedRectangle(cornerRadius: SessionsMacControl.radius, style: .continuous)
-            shape.fill(scopeHover ? Color.hqLabel.opacity(0.16) : Color.clear)
+            shape.fill(scopeHover ? Color.hqLabel.opacity(0.18) : Color.clear)
                 .overlay { shape.strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline) }
         }
         .fixedSize(horizontal: false, vertical: true)   // a long project's name is cut, not the counts after it
@@ -575,7 +575,7 @@ struct SessionsHeaderView: View {
         }
         .buttonStyle(.plain)
         .opacity(clamped && !(forward ? moreAfter : moreBefore) ? 0.35 : 1)   // [mac] Round 7: an end reached
-        .padding(.bottom, (Theme.isDesktop ? dp(14) : dp(18)) + barLane)   // on the faces, not the names under them
+        .padding(.bottom, (Theme.isDesktop ? dp(14) : dp(20)) + barLane)   // on the faces, not the names under them
         .padding(forward ? .trailing : .leading, clamped ? 0 : dp(2))   // [mac] Stress test 2026-10-28 round 9: the pair ends on the rows' edge
         .accessibilityLabel(forward ? "Show More Bots" : "Show Earlier Bots")
         .accessibilityIdentifier(forward ? "sessions.chips.next" : "sessions.chips.previous")
@@ -702,7 +702,7 @@ struct SessionPill<Face: View>: View {
                 if let detail {
                     Text(detail)
                         .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline)).monospacedDigit()
-                        .foregroundStyle((picked ? Theme.pickedPillInk : Color.hqLabel).opacity(0.65))
+                        .foregroundStyle((picked ? Theme.pickedPillInk : Color.hqLabel).opacity(0.68))
                         .lineLimit(1)
                         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                         .padding(.leading, -1)
@@ -761,7 +761,7 @@ struct StatusChipMark: View {
             Circle().fill(picked ? Theme.pickedPillInk : Color.hqTint).frame(width: dp(8), height: dp(8))
         case .working:
             ZStack {
-                Circle().stroke(ink.opacity(0.25), lineWidth: dp(2))
+                Circle().stroke(ink.opacity(0.24), lineWidth: dp(2))
                 Circle().trim(from: 0, to: 0.25).stroke(ink, style: StrokeStyle(lineWidth: dp(2), lineCap: .round))
             }
             .frame(width: dp(12), height: dp(12))
@@ -831,7 +831,7 @@ struct ProjectPillMark: View {
         let ink = picked ? pickedInk : Color.hqLabel
         Group {
             if archived {
-                Image(systemName: "archivebox").font(Font.hqSystem(size: HQFont.scaled(13), weight: .medium)).foregroundStyle(ink.opacity(0.7))
+                Image(systemName: "archivebox").font(Font.hqSystem(size: HQFont.scaled(13), weight: .medium)).foregroundStyle(ink.opacity(0.68))
             } else if Self.showsOrbitRing(state: state, archived: archived) {
                 let diameter = Self.orbitDiameter
                 ZStack {
@@ -1081,24 +1081,6 @@ private struct ScrollEdgeFade: ViewModifier {
                             .frame(width: state.trailing ? width : 0)
                     }
                 }
-        } else if width > 0 && !Backdrop.app.shows {
-            // Preserve live Liquid Glass (no `.mask` over `GlassEffectContainer`) while softening clipped edges over solid pages.
-            content
-                .onScrollGeometryChange(for: ScrollEdgeFadeState.self) { geometry in
-                    ScrollEdgeFadeState(
-                        leading: geometry.contentOffset.x > geometry.contentInsets.leading + 0.5,
-                        trailing: geometry.contentOffset.x < geometry.contentSize.width - geometry.containerSize.width - geometry.contentInsets.trailing - 0.5)
-                } action: { _, next in state = next }
-                .overlay {
-                    HStack(spacing: 0) {
-                        LinearGradient(colors: [Color.hqPage, Color.hqPage.opacity(0)], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: state.leading ? width : 0)
-                        Spacer(minLength: 0)
-                        LinearGradient(colors: [Color.hqPage.opacity(0), Color.hqPage], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: state.trailing ? width : 0)
-                    }
-                    .allowsHitTesting(false)
-                }
         } else {
             content
         }
@@ -1276,6 +1258,11 @@ struct SessionsPillsSwitch: View {
     var macIcons = true
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.hqFlatPicks) private var flatPicks
+    /// The side drawn is the tint while nothing is picked, a soft grey while a pill is.
+    private var allPicked: Bool {
+        model.pills == .projects ? model.pickedProjects.isEmpty && model.status == nil && !model.botPicked
+            : model.picked == nil && model.status == nil
+    }
 
     /// Pure rule for whether the phone segmented switch draws a recessed Liquid Glass track and crisper raised thumb.
     nonisolated static func usesRecessedGlassTrack(desktop: Bool, flatPicks: Bool, flatPills: Bool) -> Bool {
@@ -1304,7 +1291,7 @@ struct SessionsPillsSwitch: View {
                     }
                     .font(SessionsMacControl.font)
                     .foregroundStyle(here ? Color.hqLabel : Color.hqLabel2)
-                    .padding(.horizontal, macIcons ? dp(8) : dp(7))
+                    .padding(.horizontal, macIcons ? dp(8) : dp(8))
                     .frame(maxHeight: .infinity)
                     .background {
                         if here { RoundedRectangle(cornerRadius: inner, style: .continuous).fill(Color.hqLabel.opacity(0.12)) }
@@ -1326,10 +1313,9 @@ struct SessionsPillsSwitch: View {
             let _ = Theme.touch()
             let glass = Self.usesRecessedGlassTrack(desktop: Theme.isDesktop, flatPicks: flatPicks, flatPills: Theme.flatPills)
             let dark = colorScheme == .dark
-            let trackTint: Color? = glass ? (dark ? Color.black.opacity(0.22) : Color.hqLabel.opacity(0.06)) : nil
-            // Sand/Grok Bot neutral segmented thumb: calm elevated surface with crisp hairline rim (matches Mac switch & native iOS segmented control).
-            let thumbFill: Color = glass ? (dark ? Color.hqLabel.opacity(0.18) : Color(uiColor: ChatPalette.elevated)) : Color.hqLabel.opacity(0.12)
-            let thumbEdge: Color = Color(uiColor: ChatPalette.strokeSecondary)
+            let trackTint: Color? = glass ? (dark ? Color.black.opacity(0.24) : Color.hqLabel.opacity(0.06)) : nil
+            let thumbFill: Color = allPicked ? Color.hqTint : glass ? Color.hqLabel.opacity(dark ? 0.20 : 0.14) : Color.hqLabel.opacity(0.12)
+            let thumbEdge: Color = Color.hqLabel.opacity(dark ? 0.16 : 0.08)
             let side: CGFloat = Theme.isDesktop ? HQFont.scaled(24) : HQFont.scaled(30)
             let half = side + dp(8)
             // Each side's touch reaches this far past the capsule (into the rail's margin, and the gap before the
@@ -1342,13 +1328,15 @@ struct SessionsPillsSwitch: View {
                 ForEach(views, id: \.self) { view in
                     let here = model.pills == view
                     switchSide(view, here: here, half: half, side: side)
-                        .foregroundStyle(here ? Color.hqLabel : Color.hqLabel2)
+                        // [switch-neutral] Owner 2026-11-18: "idk why the background to Projects is black?" With a
+                        // pill lit, the view's side is a raised pill thumb (a segmented control's), not solid black.
+                        .foregroundStyle(!here ? Color.hqLabel2 : allPicked ? Color.hqOnTint : Color.hqLabel)
                         // [switch-thumb] Owner 2026-11-19 (Desktop Look on the iPhone: "the pill showing which is
                         // selected doesn't look right"): the Desktop Look's track is a 4 pt-corner box, so the side shown
                         // is a box of its corner inset by the track's 2 pt, not a capsule rounding past the track's own corners.
                         .background {
                             if here {
-                                thumbBackground(fill: thumbFill, edge: thumbEdge, showEdge: glass)
+                                thumbBackground(fill: thumbFill, edge: thumbEdge, showEdge: !allPicked && glass)
                             }
                         }
                 }
@@ -1406,7 +1394,7 @@ struct SessionsPillsSwitch: View {
     /// One side of the switch: its glyph and its name. [switch-words] Owner 2026-11-17: "I want the bots/projects
     /// toggle to show the words of each with the icons" (both sides named, now that the switch scrolls with the row).
     private func switchSide(_ view: SessionPills, here: Bool, half: CGFloat, side: CGFloat) -> some View {
-        HStack(spacing: dp(5)) {
+        HStack(spacing: dp(6)) {
             Image(systemName: Self.symbol(view)).font(Font.hqSystem(size: HQFont.scaled(13), weight: .medium))
             Text(Self.word(view))
                 .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(.medium))
@@ -1414,7 +1402,7 @@ struct SessionsPillsSwitch: View {
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .fixedSize()
         }
-        .padding(.horizontal, dp(11))
+        .padding(.horizontal, dp(12))
         .frame(minWidth: half, minHeight: side, maxHeight: side)
     }
 

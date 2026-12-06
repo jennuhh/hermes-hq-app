@@ -262,7 +262,7 @@ final class TrayTileView: UIView {
         detail.adjustsFontForContentSizeCategory = true   // [a11y] follows a live text-size change, as the name does
         detail.textColor = ChatPalette.label2
         card.addSubview(detail)
-        scrim.backgroundColor = UIColor(white: 0, alpha: 0.3)
+        scrim.backgroundColor = UIColor(white: 0, alpha: 0.32)
         scrim.isUserInteractionEnabled = false
         card.addSubview(scrim)
         card.addSubview(ring)
@@ -487,7 +487,7 @@ final class TrayTileView: UIView {
         removeButton.frame = inside ? CGRect(x: bounds.width - dp(22) - dp(4) - dp(11), y: 4 - 11, width: dp(44), height: dp(44))
             : CGRect(x: bounds.width - dp(22) + dp(6) - dp(11), y: -6 - 11, width: dp(44), height: dp(44))
         removeDisc.frame = CGRect(x: dp(11), y: dp(11), width: dp(22), height: dp(22))
-        removeDisc.layer.cornerRadius = dp(11)
+        removeDisc.layer.cornerRadius = dp(12)
         removeButton.sendSubviewToBack(removeDisc)
         PointerEffects.outlineDidLayout(tapControl)
         PointerEffects.outlineDidLayout(removeButton)

@@ -216,7 +216,7 @@ struct NewTaskView: View {
                                         }
                                     }
                                     .frame(width: HQFont.scaled(44), height: HQFont.scaled(44))
-                                    .padding(dp(3))
+                                    .padding(dp(4))
                                     Text(name.isEmpty ? "No One Yet" : model.botName(name))
                                         .font(Font.hq(.caption).weight(selected ? .semibold : .regular))
                                         .foregroundStyle(selected ? Color.hqTintText : Color.hqLabel2)
@@ -227,8 +227,8 @@ struct NewTaskView: View {
                                 .padding(.vertical, dp(6))
                                 // The chosen one sits on a soft tinted card, head and name together: a ring drawn
                                 // around the head was a rounded square that fit square heads and not round ones.
-                                .background(tileShape.fill(selected ? Color.hqTint.opacity(0.14) : .clear))
-                                .overlay(tileShape.strokeBorder(selected ? Color.hqTint.opacity(0.42) : .clear, lineWidth: HQShape.hairline))
+                                .background(tileShape.fill(selected ? Color.hqTint.opacity(0.12) : .clear))
+                                .overlay(tileShape.strokeBorder(selected ? Color.hqTint.opacity(0.4) : .clear, lineWidth: HQShape.hairline))
                                 .hqPointerFill(tileShape, on: !selected)
                                 // Mac pass 2026-11-14: the whole tile takes the click. A head is a UIKit view that takes
                                 // no touches, so a click on the face (not its name) went past the button to the form's
@@ -264,7 +264,7 @@ struct NewTaskView: View {
                             Button("Other Number…") { model.askPriority() }
                         } label: {
                             LabeledContent("Priority") {
-                                HStack(spacing: dp(5)) {
+                                HStack(spacing: dp(6)) {
                                     if model.priority > 0 {
                                         Image(systemName: "flag.fill")
                                             .font(Font.hq(.caption))

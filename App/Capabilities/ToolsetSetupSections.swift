@@ -29,7 +29,7 @@ struct ToolsetSetupSections: View {
                     Text("Couldn’t load this tool’s setup.").foregroundStyle(Color.hqLabel2)
                     Button("Try Again") { Task { await page.load() } }.hqBorderedButtonStyle()
                 }
-                .padding(.vertical, dp(3))
+                .padding(.vertical, dp(4))
             }
         case .loaded(let config):
             runsOn(config)
@@ -122,12 +122,12 @@ struct ToolsetSetupSections: View {
                 if isWeb || provider.isActive { page.expand(provider) } else { page.select(provider) }
             } label: {
                 HStack(spacing: dp(12)) {
-                    VStack(alignment: .leading, spacing: dp(3)) {
+                    VStack(alignment: .leading, spacing: dp(4)) {
                         HStack(spacing: dp(6)) {
                             Text(provider.name).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
                             if !provider.badge.isEmpty {
                                 Text(provider.badge).font(Font.hq(.caption2).weight(.semibold)).foregroundStyle(Color.hqLabel2)
-                                    .padding(.horizontal, dp(7)).padding(.vertical, dp(2)).background(Color.hqFill3, in: Capsule())
+                                    .padding(.horizontal, dp(8)).padding(.vertical, dp(2)).background(Color.hqFill3, in: Capsule())
                             }
                         }
                         if !provider.tag.isEmpty {
@@ -160,7 +160,7 @@ struct ToolsetSetupSections: View {
                 }
             }
         }
-        .padding(.vertical, dp(3))
+        .padding(.vertical, dp(4))
     }
 
     @ViewBuilder private func capability(_ provider: ToolProvider, _ kind: String, inUse: Bool) -> some View {
@@ -234,7 +234,7 @@ struct ToolsetSetupSections: View {
                     .accessibilityIdentifier("toolset-post-setup")
                 }
             }
-            .padding(.vertical, dp(3))
+            .padding(.vertical, dp(4))
         } header: { HQSectionLabel { Text("One-Time Install") } }
     }
 
@@ -245,7 +245,7 @@ struct ToolsetSetupSections: View {
             ForEach(models.models) { model in
                 Button { page.setModel(model) } label: {
                     HStack(spacing: dp(12)) {
-                        VStack(alignment: .leading, spacing: dp(3)) {
+                        VStack(alignment: .leading, spacing: dp(4)) {
                             Text(model.id == models.fallback ? "\(model.display) · default" : model.display).foregroundStyle(Color.hqLabel)
                             if !model.caption.isEmpty { Text(model.caption).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2) }
                         }
@@ -279,7 +279,7 @@ struct ToolsetSetupSections: View {
                 ForEach(list) { backend in
                     Button { page.pick(backend) } label: {
                         HStack(spacing: dp(12)) {
-                            VStack(alignment: .leading, spacing: dp(3)) {
+                            VStack(alignment: .leading, spacing: dp(4)) {
                                 Text(backend.label).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
                                 if !backend.description.isEmpty {
                                     Text(backend.description).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)

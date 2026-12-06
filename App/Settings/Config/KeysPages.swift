@@ -327,7 +327,7 @@ struct EnvNumberRow: View {
         // [mac] Stress test 2026-10-28 round 8: the row is the form row itself (its one height; the field's own width and
         // height, leading text, as `MacNumberField`), with a problem under the field as the config numbers show theirs.
         MacFormRow(label: label) {
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 TextField(prompt, text: $text, prompt: MacField.prompt(prompt))
                     .multilineTextAlignment(.leading)
                     .monospacedDigit()

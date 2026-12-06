@@ -294,7 +294,7 @@ final class ChatQueueCard: UIView {
         }
         let wordsColumn = UIStackView(arrangedSubviews: column)
         wordsColumn.axis = .vertical
-        wordsColumn.spacing = dp(3)   // [ui-sizing] the words and their caption touched at 1
+        wordsColumn.spacing = dp(4)   // [ui-sizing] the words and their caption touched at 1
         let wordsRow = UIStackView(arrangedSubviews: leading + [wordsColumn])
         wordsRow.axis = .horizontal
         wordsRow.alignment = .center

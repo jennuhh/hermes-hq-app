@@ -214,7 +214,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
         edgeFade.endPoint = CGPoint(x: 1, y: 0.5)
         addSubview(expandButton)
         bar.backgroundColor = ChatPalette.label3
-        bar.layer.cornerRadius = 1
+        bar.layer.cornerRadius = 2
         addSubview(bar)
         alertIcon.contentMode = .scaleAspectFit
         addSubview(alertIcon)
@@ -494,8 +494,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
         // [attachments] a media block's photos and file rows take the touches (the media view under this one)
         if case .media = placed.block { isUserInteractionEnabled = false } else { isUserInteractionEnabled = true }
         layer.cornerCurve = .continuous
-        let isMermaid: Bool = if case .mermaid = placed.block { true } else { false }
-        clipsToBounds = placed.codeOpen != nil || placed.grid != nil || isMermaid
+        clipsToBounds = placed.codeOpen != nil || placed.grid != nil
         if let g = placed.grid {
             grid.isHidden = false
             grid.frame = CGRect(origin: .zero, size: g.size)
@@ -625,7 +624,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
         }
         var config = toggleButton.configuration ?? .plain()
         let height: CGFloat = DeviceWord.isMac || open ? 44 : max(44, ceil(caption.lineHeight) + MacIdiom.pt(12))
-        let topInset: CGFloat = DeviceWord.isMac ? dp(18) : max(0, height - max(26, ceil(caption.lineHeight) + MacIdiom.pt(2)))
+        let topInset: CGFloat = DeviceWord.isMac ? dp(20) : max(0, height - max(26, ceil(caption.lineHeight) + MacIdiom.pt(2)))
         config.contentInsets = NSDirectionalEdgeInsets(top: open ? 0 : topInset, leading: 0, bottom: 0, trailing: 0)
         config.image = UIImage(systemName: open ? "chevron.up" : "chevron.down",
                                withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(12), weight: .semibold))

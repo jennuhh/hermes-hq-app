@@ -33,7 +33,7 @@ enum GlassSheetKit {
     static let cardPadding: CGFloat = MacIdiom.pt(16)
     /// An action's least height (a touch target), and its words' inset.
     static let actionHeight: CGFloat = MacIdiom.pt(44)
-    static let actionInsets = NSDirectionalEdgeInsets(top: dp(11), leading: dp(20), bottom: dp(11), trailing: dp(20))
+    static let actionInsets = NSDirectionalEdgeInsets(top: dp(12), leading: dp(20), bottom: dp(12), trailing: dp(20))
     /// The empty state's measures (UIKit and SwiftUI alike).
     static let emptySymbolSize: CGFloat = 40
     static let emptySymbolGap: CGFloat = 12, emptyLineGap: CGFloat = 6, emptyButtonGap: CGFloat = 20, emptyButtonsGap: CGFloat = 10

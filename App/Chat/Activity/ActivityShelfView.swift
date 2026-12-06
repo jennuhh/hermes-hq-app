@@ -537,7 +537,7 @@ final class ShelfPieceView: UIView {
     /// The opened card's glass tint: the page colour at half strength in light, nothing in dark.
     static let cardTint = UIColor { @Sendable traits in
         traits.userInterfaceStyle == .dark ? UIColor(white: 0, alpha: 0)
-            : ChatPalette.page.resolvedColor(with: traits).withAlphaComponent(0.55)   // the theme's page, not fixed white (audit 10-17)
+            : ChatPalette.page.resolvedColor(with: traits).withAlphaComponent(0.56)   // the theme's page, not fixed white (audit 10-17)
     }
 
     func setOpen(_ open: Bool, animated: Bool) {

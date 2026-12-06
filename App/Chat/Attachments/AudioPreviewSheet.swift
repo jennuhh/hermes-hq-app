@@ -322,7 +322,7 @@ struct AudioPreviewView: View {
             // [glass-design] On the glass the player is a solid card at the grouped cards' edges; off it (the Desktop
             // Look, the iPad) the page as before.
             .padding(.horizontal, glass ? GlassSheetKit.cardPadding : dp(24))
-            .padding(.vertical, glass ? dp(18) : 0)
+            .padding(.vertical, glass ? dp(20) : 0)
             .background(RoundedRectangle(cornerRadius: GlassSheetKit.cardRadius, style: .continuous)
                 .fill(glass ? Color(uiColor: HQPalette.sheetCard) : Color.clear))
             .overlay {   // [glass-design] the cards' thin edge on the glass

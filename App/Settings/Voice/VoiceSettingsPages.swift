@@ -134,7 +134,7 @@ struct VoiceHintRow: View {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .center, spacing: dp(16)) {
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(title).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                     Text(hint).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
                 }
@@ -227,7 +227,7 @@ struct VoiceConversationPage: View {
                     } label: {
                         HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : 16) {   // [mac] Stress test 2026-10-28 #51 (round 6): the radio on the first line, not centred on the hint; round 7: the one radio gap
                             HQRadioMark(selected: shownEngine == choice)   // [mac] Stress test 2026-10-28 #51: a leading radio on the Mac
-                            VStack(alignment: .leading, spacing: dp(3)) {
+                            VStack(alignment: .leading, spacing: dp(4)) {
                                 Text(VoiceSettingsCatalog.engineTitle(choice)).foregroundStyle(Color.hqLabel)
                                 Text(VoiceSettingsCatalog.engineHint(choice)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -712,7 +712,7 @@ struct WordFixesPage: View {
             Section {
                 ForEach(fixes, id: \.heard) { fix in
                     HStack(alignment: .center, spacing: dp(12)) {
-                        VStack(alignment: .leading, spacing: dp(3)) {
+                        VStack(alignment: .leading, spacing: dp(4)) {
                             Text(fix.meant).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                             Text(VoiceSettingsCatalog.wordFixHeard(fix.heard)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                                 .fixedSize(horizontal: false, vertical: true)

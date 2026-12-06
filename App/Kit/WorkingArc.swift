@@ -134,7 +134,7 @@ final class WorkingArcView: UIView {
     private func paint() {
         let dark = traitCollection.userInterfaceStyle == .dark
         let c1 = (dark ? HQPalette.label : HQPalette.tint).resolvedColor(with: traitCollection)
-        let clear = c1.withAlphaComponent(0).cgColor, bright = c1.cgColor, tail = c1.withAlphaComponent(0.45).cgColor
+        let clear = c1.withAlphaComponent(0).cgColor, bright = c1.cgColor, tail = c1.withAlphaComponent(0.4).cgColor
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         travel.colors = [clear, clear, bright, tail, clear, clear, clear, bright, tail, clear, clear, clear, bright]
@@ -213,7 +213,7 @@ extension WorkingArc {
     static let rowLine: CGFloat = 1.25
     static var rowCorner: CGFloat { HQShape.radius(14, .inline) }
     static var rowInsets: EdgeInsets {
-        guard Theme.isDesktop else { return EdgeInsets(top: dp(5), leading: dp(8), bottom: dp(5), trailing: dp(8)) }
+        guard Theme.isDesktop else { return EdgeInsets(top: dp(6), leading: dp(8), bottom: dp(6), trailing: dp(8)) }
         let inset = DesktopRows.pressInset
         return EdgeInsets(top: inset.top, leading: inset.leading, bottom: inset.bottom, trailing: inset.trailing)
     }

@@ -949,11 +949,11 @@ struct BotInfoStatusLine: View {
                     Text("·").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel3).accessibilityHidden(true)
                     Button { model.screen() } label: {
                         // A 44 pt target (UX study #169) that doesn't make the line taller when Watch comes and goes.
-                        Text("Watch").padding(.vertical, dp(13)).contentShape(Rectangle())
+                        Text("Watch").padding(.vertical, dp(14)).contentShape(Rectangle())
                     }
                         .font(Font.hq(.footnote).weight(.semibold))
                         .buttonStyle(.borderless)
-                        .padding(.vertical, -dp(13))
+                        .padding(.vertical, -dp(14))
                         .accessibilityIdentifier("bot-info.watch")
                         .accessibilityHint("Shows what it is doing on its computer.")
                 }

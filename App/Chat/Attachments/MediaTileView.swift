@@ -86,7 +86,7 @@ final class MediaTileView: UIView {
         failure.isHidden = true
         failure.isUserInteractionEnabled = false
         addSubview(failure)
-        scrim.backgroundColor = UIColor(white: 0, alpha: 0.3)
+        scrim.backgroundColor = UIColor(white: 0, alpha: 0.32)
         scrim.isHidden = true
         scrim.isUserInteractionEnabled = false
         addSubview(scrim)
@@ -205,7 +205,7 @@ final class MediaTileView: UIView {
         }
         if moreScrim == nil {
             let dim = UIView()
-            dim.backgroundColor = UIColor(white: 0, alpha: 0.45)
+            dim.backgroundColor = UIColor(white: 0, alpha: 0.4)
             dim.isUserInteractionEnabled = false
             let label = UILabel()
             label.textColor = .white
@@ -463,7 +463,7 @@ final class ProgressRingView: UIView {
             l.lineCap = .round
             layer.addSublayer(l)
         }
-        track.strokeColor = UIColor(white: 1, alpha: 0.35).cgColor
+        track.strokeColor = UIColor(white: 1, alpha: 0.32).cgColor
         bar.strokeColor = UIColor.white.cgColor
         bar.strokeEnd = 0.02
     }
@@ -499,7 +499,7 @@ final class PhotoRetryTile: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = ChatPalette.label.withAlphaComponent(0.05)
+        backgroundColor = ChatPalette.label.withAlphaComponent(0.06)
         border.fillColor = nil
         border.lineWidth = HQShape.hairline
         border.lineDashPattern = [4, 3]

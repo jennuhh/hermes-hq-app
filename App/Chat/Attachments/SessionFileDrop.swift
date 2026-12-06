@@ -295,7 +295,7 @@ final class SpringLight: UIView {
     private func apply() {
         let color = tintColor.resolvedColor(with: traitCollection)
         layer.borderColor = color.cgColor
-        backgroundColor = color.withAlphaComponent(0.16)
+        backgroundColor = color.withAlphaComponent(0.18)
     }
 
     func appear() {

@@ -146,7 +146,7 @@ struct CommandCenterLogsView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Button("Try Again") { model.retry() }.hqBorderedButtonStyle()
                     }
-                    .padding(.vertical, dp(3))
+                    .padding(.vertical, dp(4))
                     .listRowBackground(Color.clear)
                 }
                 if model.lines.isEmpty {

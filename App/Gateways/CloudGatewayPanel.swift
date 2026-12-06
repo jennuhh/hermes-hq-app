@@ -149,7 +149,7 @@ struct CloudGatewayPanel: View {
         VStack(alignment: .leading, spacing: dp(10)) {
             HStack(alignment: .top, spacing: dp(12)) {
                 CloudTile(symbol: "cloud.fill")
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(CloudCopy.panelSignInTitle).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                     Text(CloudCopy.panelSignInDetail)
                         .font(Font.hq(.subheadline))
@@ -224,7 +224,7 @@ private struct CloudPanelAgent: View {
             AnyLayout(large ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(10))) : AnyLayout(HStackLayout(spacing: dp(14)))) {
                 HeadImage(head: Head.defaultHead(profile: agent.name), size: min(face, 84), working: busy != nil)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(agent.name).font(Font.hq(.title3).weight(.semibold)).foregroundStyle(Color.hqLabel)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(alignment: .firstTextBaseline, spacing: dp(6)) {

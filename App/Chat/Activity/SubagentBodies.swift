@@ -390,7 +390,7 @@ final class SubagentRowView: ShelfRowControl {
             chevronWidth,
             subtitle.leadingAnchor.constraint(equalTo: title.leadingAnchor),
             subtitle.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -dp(6)),
-            subtitle.topAnchor.constraint(equalTo: title.bottomAnchor, constant: panel ? dp(1) : dp(3)),
+            subtitle.topAnchor.constraint(equalTo: title.bottomAnchor, constant: panel ? dp(1) : dp(4)),
             subtitle.bottomAnchor.constraint(equalTo: bottomAnchor, constant: panel ? dp(-8) : dp(-12)),
         ])
         isAccessibilityElement = true
@@ -635,7 +635,7 @@ final class SubagentDetailView: UIView {
         // width left "Stop" one letter to a line in a tall thin box (Mac UI check 2026-11-13).
         stopLook.titleLineBreakMode = .byClipping
         stopLook.cornerStyle = .capsule
-        stopLook.contentInsets = NSDirectionalEdgeInsets(top: dp(5), leading: dp(10), bottom: dp(5), trailing: dp(11))
+        stopLook.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(10), bottom: dp(6), trailing: dp(12))
         stopLook.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
             var a = a; a.font = ShelfText.footnoteBold; return a
         }
@@ -816,11 +816,11 @@ final class SubagentStepRow: UIView {
             icon.centerYAnchor.constraint(equalTo: text.firstBaselineAnchor, constant: -ShelfText.footnote.capHeight / 2),
             rail.centerXAnchor.constraint(equalTo: icon.centerXAnchor),
             rail.widthAnchor.constraint(equalToConstant: HQShape.hairline),
-            rail.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: dp(3)),
+            rail.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: dp(4)),
             rail.bottomAnchor.constraint(equalTo: bottomAnchor),
             text.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: dp(8)),
-            text.topAnchor.constraint(equalTo: topAnchor, constant: dp(5)),
-            text.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(5)),
+            text.topAnchor.constraint(equalTo: topAnchor, constant: dp(6)),
+            text.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(6)),
             text.trailingAnchor.constraint(equalTo: time.leadingAnchor, constant: -dp(8)),
             time.trailingAnchor.constraint(equalTo: trailingAnchor),
             time.firstBaselineAnchor.constraint(equalTo: text.firstBaselineAnchor),

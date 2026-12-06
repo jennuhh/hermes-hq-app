@@ -60,16 +60,11 @@ extension ChatViewController {
     func orderCard(_ card: OrderCardRow, tapped answer: ShoppingCards.OrderAnswer) {
         guard card.state == .waiting else { return }
         let liveAnswers = ShoppingCards.answers(session.messages, queued: shoppingQueuedTexts)
+        guard liveAnswers.orders[card.order.id] == nil else { return }
         let prefix = "\(card.messageId)|order"
         if card.rowId.hasPrefix(prefix) {
             let callId = String(card.rowId.dropFirst(prefix.count))
-            if let liveState = liveAnswers.orderStates[callId] {
-                guard liveState == .waiting else { return }
-            } else {
-                guard liveAnswers.orders[card.order.id] == nil else { return }
-            }
-        } else {
-            guard liveAnswers.orders[card.order.id] == nil else { return }
+            if let liveState = liveAnswers.orderStates[callId], liveState != .waiting { return }
         }
         AppLog.trace("shopping", "order \(AppLog.tag(card.order.id)) \(answer.rawValue) \(logTag)")
         Haptics.play(answer == .pay ? .success : .selection)

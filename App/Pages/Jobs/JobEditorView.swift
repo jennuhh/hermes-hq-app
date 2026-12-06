@@ -141,7 +141,7 @@ struct JobEditorView: View {
                 VStack(spacing: dp(6)) {
                     HeadImage(raw: head(bot.id), profile: bot.id, size: dp(44))
                         .frame(width: dp(44), height: dp(44))
-                        .padding(dp(3))
+                        .padding(dp(4))
                     // The largest sizes: one line that shrinks, never a name broken mid-word.
                     Text(bot.name)
                         .font(Font.hq(.caption).weight(chosen && !DeviceWord.isMac ? .semibold : .regular))   // [type] Mac: the tile's ring shows the choice
@@ -155,7 +155,7 @@ struct JobEditorView: View {
                 .frame(width: min(HQFont.scaled(botCell), 150))   // [ui-sizing] UI Scale too, not only the text size
                 .padding(.vertical, Theme.isDesktop ? dp(4) : dp(8))
                 .padding(.horizontal, Theme.isDesktop ? 0 : dp(2))
-                .background(shape.fill(chosen && Theme.isDesktop ? Color.hqTint.opacity(0.14) : .clear))
+                .background(shape.fill(chosen && Theme.isDesktop ? Color.hqTint.opacity(0.12) : .clear))
                 .hqPickGlass(chosen, in: shape)
                 .contentShape(shape)
             }
@@ -282,7 +282,7 @@ struct JobEditorView: View {
         } else {
             // Its 30 pt overhang the header's line by 5 pt above and below without making the header taller, so the
             // cards sit as far under "Start From" as every other header's content.
-            button.buttonStyle(JobCapsuleButtonStyle()).padding(.vertical, -dp(5))
+            button.buttonStyle(JobCapsuleButtonStyle()).padding(.vertical, -dp(6))
         }
     }
 
@@ -443,7 +443,7 @@ struct JobEditorView: View {
         // The chips and the time card read as one Schedule: no gap between the two sections, so the header takes the
         // list's gap above it itself (the Desktop Look's is 18), and comes 8 pt closer to the chips, which the list's
         // row height centres lower than a card's top.
-        .padding(.horizontal, gutter).padding(.top, Theme.isDesktop ? dp(18) : dp(6)).padding(.bottom, -dp(8)) }
+        .padding(.horizontal, gutter).padding(.top, Theme.isDesktop ? dp(20) : dp(6)).padding(.bottom, -dp(8)) }
         .jobStrip()
         .listSectionSpacing(0)
     }
@@ -807,7 +807,7 @@ struct JobChip: View {
                 .hqPickGlass(selected, in: shape, prominent: true)
                 .contentShape(shape)
                 // Touched over 44 pt at least.
-                .padding(.vertical, desk ? dp(5) : dp(4))
+                .padding(.vertical, desk ? dp(6) : dp(4))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -843,7 +843,7 @@ struct JobTemplateCard: View {
                     .foregroundStyle(selected ? Color.hqOnTint : Color.hqTintText)
                     .frame(width: tile, height: tile)
                     .background(RoundedRectangle(cornerRadius: desk ? DesktopRows.radius : tile * 0.27, style: .continuous)
-                        .fill(selected ? Color.hqTint : Color.hqTint.opacity(0.14)))
+                        .fill(selected ? Color.hqTint : Color.hqTint.opacity(0.12)))
                 Text(title)
                     .font(Font.hq(.subheadline).weight(.medium))
                     .foregroundStyle(Color.hqLabel)
@@ -853,7 +853,7 @@ struct JobTemplateCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, desk ? dp(10) : dp(12))
-            .padding(.vertical, desk ? dp(9) : dp(12))
+            .padding(.vertical, desk ? dp(10) : dp(12))
             .frame(width: HQFont.scaled(stacked ? 280 : 176).rounded(), alignment: .leading)
             .frame(maxHeight: .infinity)
             .background(shape.fill(desk && selected ? Color.hqTint.opacity(0.12) : .clear))
@@ -962,7 +962,7 @@ struct JobSymbolTile: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
-            .fill(tint.opacity(0.16))
+            .fill(tint.opacity(0.18))
             .frame(width: size, height: size)
             .overlay {
                 Image(systemName: symbol).resizable().scaledToFit().fontWeight(.semibold)

@@ -664,10 +664,10 @@ struct KanbanTaskView: View {
                 Section {
                     ForEach(attachments) { attachment in
                         Button { model.openAttachment(attachment) } label: {
-                            let iconBox = RoundedRectangle(cornerRadius: HQShape.radius(panel ? dp(6) : dp(7), .inline), style: .continuous)
-                            HStack(spacing: panel ? dp(9) : dp(11)) {
+                            let iconBox = RoundedRectangle(cornerRadius: HQShape.radius(panel ? dp(6) : dp(8), .inline), style: .continuous)
+                            HStack(spacing: panel ? dp(10) : dp(12)) {
                                 ZStack {
-                                    iconBox.fill(Color.hqTint.opacity(0.11))
+                                    iconBox.fill(Color.hqTint.opacity(0.12))
                                     Image(systemName: Self.fileSymbol(attachment.filename))
                                         .font(panel ? Font.hq(.caption).weight(.medium) : Font.hq(.subheadline).weight(.medium))
                                         .foregroundStyle(Color.hqTint)
@@ -803,7 +803,7 @@ struct KanbanTaskView: View {
                 Text(made)
                     .font(panel ? Font.inspectorDetail : Font.hq(.subheadline))
                     .foregroundStyle(Color.hqLabel2)
-                    .padding(.top, dp(5))
+                    .padding(.top, dp(6))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -865,8 +865,8 @@ struct KanbanTaskView: View {
                             .padding(.horizontal, dp(12))
                             .padding(.vertical, dp(10))
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(cardShape.fill(Color.hqTint.opacity(0.07)))
-                            .overlay(cardShape.strokeBorder(Color.hqTint.opacity(0.20), lineWidth: HQShape.hairline))
+                            .background(cardShape.fill(Color.hqTint.opacity(0.08)))
+                            .overlay(cardShape.strokeBorder(Color.hqTint.opacity(0.18), lineWidth: HQShape.hairline))
                     } else {
                         actionBlock
                     }
@@ -924,7 +924,7 @@ struct KanbanTaskView: View {
         VStack(alignment: .leading, spacing: dp(12)) {
             HStack(spacing: dp(12)) {
                 if let who = task.assignee { HeadImage(raw: model.head(who), profile: who, size: panel ? 36 : 40) }
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(task.assignee.map { "\(model.botName($0)) is working on it" } ?? "A bot is working on it")
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
@@ -1230,10 +1230,10 @@ struct KanbanTaskView: View {
                 if Theme.isDesktop {
                     let shape = RoundedRectangle(cornerRadius: DesktopRows.radius, style: .continuous)
                     shape.fill(tone.opacity(0.10))
-                        .overlay(shape.strokeBorder(tone.opacity(0.55), lineWidth: HQShape.hairline))
+                        .overlay(shape.strokeBorder(tone.opacity(0.56), lineWidth: HQShape.hairline))
                 } else {
-                    Capsule().fill(tone.opacity(0.14))
-                        .overlay(Capsule().strokeBorder(tone.opacity(0.28), lineWidth: HQShape.hairline))
+                    Capsule().fill(tone.opacity(0.12))
+                        .overlay(Capsule().strokeBorder(tone.opacity(0.32), lineWidth: HQShape.hairline))
                 }
             }
             .hqPointerFill(HQPill(desktop: Theme.isDesktop))
@@ -1262,8 +1262,8 @@ struct KanbanTaskView: View {
                         Text(KanbanModel.label(linked.status))
                             .font(Font.hq(.caption).weight(.medium))
                             .foregroundStyle(tone)
-                            .padding(.horizontal, dp(7))
-                            .padding(.vertical, dp(2.5))
+                            .padding(.horizontal, dp(8))
+                            .padding(.vertical, dp(2))
                             .background {
                                 let badge = HQPill(desktop: Theme.isDesktop)
                                 badge.fill(tone.opacity(0.12))
@@ -1296,7 +1296,7 @@ struct KanbanTaskView: View {
                     }
                     .overlay {
                         if panel {
-                            editorShape.strokeBorder(focus == .body ? Color.hqTint.opacity(0.65) : MacField.stroke,
+                            editorShape.strokeBorder(focus == .body ? Color.hqTint.opacity(0.68) : MacField.stroke,
                                                      lineWidth: focus == .body ? HQShape.line(1.25) : HQShape.hairline)
                         }
                     }
@@ -1457,7 +1457,7 @@ struct KanbanTaskView: View {
     private func author(_ name: String, size: CGFloat) -> some View {
         if name == "desktop" {
             ZStack {
-                Circle().fill(Color.hqTint.opacity(0.14))
+                Circle().fill(Color.hqTint.opacity(0.12))
                 Image(systemName: "person.fill")
                     .hqSymbolFont(max(11, (size * 0.48).rounded()), weight: .semibold, cap: size * 0.62)
                     .foregroundStyle(Color.hqTintText)
@@ -1475,7 +1475,7 @@ struct KanbanTaskView: View {
             HStack(alignment: .top, spacing: dp(10)) {
                 author(comment.author, size: avatarSize)
                     .padding(.top, 1)
-                VStack(alignment: .leading, spacing: dp(3)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                         Text(comment.author == "desktop" ? "You" : model.botName(comment.author))
                             .font(Font.hq(.subheadline).weight(.semibold))
@@ -1539,7 +1539,7 @@ struct KanbanTaskView: View {
                     } label: {
                         Image(systemName: "arrow.up.circle.fill")
                             .hqSymbolFont(panel ? 24 : 28, cap: 40)
-                            .foregroundStyle(canSend ? Color.hqTint : Color.hqLabel3.opacity(0.6))
+                            .foregroundStyle(canSend ? Color.hqTint : Color.hqLabel3.opacity(0.56))
                             .frame(width: panel ? dp(28) : dp(34), height: panel ? dp(28) : dp(34))
                             .contentShape(Circle())
                     }
@@ -1556,10 +1556,10 @@ struct KanbanTaskView: View {
                     Label("Post and Start Over", systemImage: "arrow.counterclockwise")
                         .font(Font.hq(.footnote).weight(.semibold))
                         .foregroundStyle(Color.hqTintText)
-                        .padding(.horizontal, dp(11))
+                        .padding(.horizontal, dp(12))
                         .padding(.vertical, dp(6))
                         .background(requeueShape.fill(Color.hqTint.opacity(0.12)))
-                        .overlay(requeueShape.strokeBorder(Color.hqTint.opacity(0.26), lineWidth: HQShape.hairline))
+                        .overlay(requeueShape.strokeBorder(Color.hqTint.opacity(0.24), lineWidth: HQShape.hairline))
                         .contentShape(requeueShape)
                 }
                 .hqPointerFill(requeueShape)
@@ -1671,7 +1671,7 @@ private struct TaskPanelRows: ViewModifier {
         if panel {
             content
                 .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: dp(7), leading: InspectorLook.margin, bottom: dp(7), trailing: InspectorLook.margin))
+                .listRowInsets(EdgeInsets(top: dp(8), leading: InspectorLook.margin, bottom: dp(8), trailing: InspectorLook.margin))
                 .listRowSeparatorTint(Color(uiColor: InspectorLook.rule))
                 .listSectionSeparator(.hidden, edges: .top)
         } else {
@@ -1744,7 +1744,7 @@ private struct TaskPanelField: ViewModifier {
                 .padding(.horizontal, dp(10))
                 .padding(.vertical, dp(6))
                 .background(shape.fill(MacField.fill))
-                .overlay(shape.strokeBorder(focused ? Color.hqTint.opacity(0.65) : MacField.stroke,
+                .overlay(shape.strokeBorder(focused ? Color.hqTint.opacity(0.68) : MacField.stroke,
                                             lineWidth: focused ? HQShape.line(1.25) : HQShape.hairline))
         } else {
             let radius = Theme.isDesktop ? DesktopRows.radius : 14
@@ -1753,7 +1753,7 @@ private struct TaskPanelField: ViewModifier {
                 .padding(.horizontal, dp(12))
                 .padding(.vertical, dp(6))
                 .background(shape.fill(Color.hqFill3.opacity(Theme.isDesktop ? 0.55 : 0.65)))
-                .overlay(shape.strokeBorder(focused ? Color.hqTint.opacity(0.55) : Color(uiColor: Theme.isDesktop ? UIColor(Color.hqStroke) : HQPalette.cardEdge),
+                .overlay(shape.strokeBorder(focused ? Color.hqTint.opacity(0.56) : Color(uiColor: Theme.isDesktop ? UIColor(Color.hqStroke) : HQPalette.cardEdge),
                                             lineWidth: focused ? HQShape.line(1.25) : HQShape.hairline))
         }
     }
@@ -1766,7 +1766,7 @@ private struct TaskCard: ViewModifier {
         content.background {
             let shape = RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : panel ? dp(10) : dp(16), style: .continuous)
             if let tint {
-                shape.fill(tint.opacity(0.09))
+                shape.fill(tint.opacity(0.08))
                     .overlay { shape.strokeBorder(tint.opacity(Theme.isDesktop ? 0.35 : 0.24), lineWidth: HQShape.hairline) }
             } else if Theme.isDesktop {
                 shape.fill(Color.hqGroupedCard).overlay { shape.strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline) }

@@ -103,7 +103,7 @@ struct OtherAppsRowView: View {
         return ZStack {
             ForEach(Array(shown.enumerated()), id: \.offset) { index, platform in
                 PlatformMark(source: platform, size: shown.count == 1 ? face : 22 * scale)
-                    .background(RoundedRectangle(cornerRadius: 6 * scale, style: .continuous).fill(Color.hqPage).padding(-1.5))
+                    .background(RoundedRectangle(cornerRadius: 6 * scale, style: .continuous).fill(Color.hqPage).padding(-2))
                     .offset(Self.offset(index, of: shown.count, scale: scale))
             }
         }

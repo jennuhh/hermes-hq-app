@@ -224,7 +224,7 @@ private struct PhoneNewCallView: View {
                     .multilineTextAlignment(.center)
                 if !who.isEmpty { Text(phoneShown(destination)).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2) }
             }
-            .frame(maxWidth: .infinity).padding(dp(18)).phoneCard(radius: 22)
+            .frame(maxWidth: .infinity).padding(dp(20)).phoneCard(radius: 22)
             .accessibilityElement(children: .combine).accessibilityIdentifier("phone.review.who")
             VStack(alignment: .leading, spacing: dp(6)) {
                 Text("GOAL").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
@@ -376,7 +376,7 @@ struct PhoneRecentRow: View {
     var body: some View {
         HStack(spacing: dp(12)) {
             PhoneMarkView(mark: call.active ? .phone : .outcome(call.outcome), size: dp(36))
-            VStack(alignment: .leading, spacing: dp(3)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(call.name ?? phoneShown(call.to)).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                 let details = [call.name.map { _ in phoneShown(call.to) }, call.statusText,
                                call.placedAt.formatted(date: .abbreviated, time: .shortened)]
@@ -425,7 +425,7 @@ struct PhoneScreenHeader<Trailing: View>: View {
     }
 
     private var identity: some View {
-        VStack(spacing: dp(3)) {
+        VStack(spacing: dp(4)) {
             Text(title).font(Font.hq(.headline)).accessibilityAddTraits(.isHeader)
             if let subtitle { Text(subtitle).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2) }
         }
@@ -532,7 +532,7 @@ struct PhoneStoredResultView: View {
                     }
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(dp(18)).frame(maxWidth: .infinity)
+                    .padding(dp(20)).frame(maxWidth: .infinity)
                     .phoneCard(radius: 22)
 
                     if !result.goal.isEmpty {
