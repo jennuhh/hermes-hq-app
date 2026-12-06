@@ -16,7 +16,7 @@
 // an error) leaves Apple's engine, and past that the gateway (`LiveWords`). Never logs the words.
 
 import CoreML
-import FluidAudio
+import FluidAudioASR
 import Foundation
 import Network
 import Synchronization
