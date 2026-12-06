@@ -49,6 +49,8 @@ struct SessionRowView: View {
     /// Such a row's title starts exactly under its project's name: with Bot Faces off the row starts the folder's
     /// column further in; with them on its face stands in that column, under the folder.
     var nested = false
+    /// True for the final nested live chat under a collapsed project (closes the curved tree branch and rounds the bottom of the card).
+    var nestedLast = false
     static var nestedLead: CGFloat { ProjectCardHeader.quietColumn + ProjectCard.columnGap }
     /// [page-pinned-no-pin] A project page's Pinned pile: its heading says pinned, so the row draws no pin (owner
     /// 2026-11-21). VoiceOver still says it.
@@ -198,9 +200,14 @@ struct SessionRowView: View {
     private func freshBody(_ fresh: Fresh) -> some View {
         let line: CGFloat = desk ? HQFont.scaled(DesktopRows.roomy ? 24 : 22) : Density.ios(24, 20)
         let status = fresh == .recent ? cardStatus : nil
+        let grokNested = nested && !DeviceWord.isMac && !Theme.isDesktop && !large
+        let grokWorking = !DeviceWord.isMac && !Theme.isDesktop && !large && status != nil && session.status != .needsInput
+        let isWorkingNow = (session.isRunning || session.status == .working) && session.status != .needsInput
         let showLeadingDot = DeviceWord.isMac && !nested
         let hasDot = session.status == .needsInput || session.unread
-        return HStack(alignment: .top, spacing: desk ? DesktopRows.gap : ProjectCard.columnGap) {
+        let nestedTopPad: CGFloat = dp(6)
+        let nestedBottomPad: CGFloat = nestedLast ? dp(14) : dp(7)
+        return HStack(alignment: .top, spacing: grokNested ? dp(9) : desk ? DesktopRows.gap : ProjectCard.columnGap) {
             if showLeadingDot {
                 Circle()
                     .fill(hasDot ? (session.status == .needsInput ? Color.hqOrange : Color.hqTint) : .clear)
@@ -209,11 +216,31 @@ struct SessionRowView: View {
                     .accessibilityHidden(true)
             }
             if faces {
-                HeadImage(raw: ownerHead, profile: session.profile, size: desk ? HQFont.scaled(DesktopRows.roomy ? 22 : 18) : Density.ios(22, 18), working: session.isRunning,
+                let faceSize: CGFloat = desk ? HQFont.scaled(DesktopRows.roomy ? 22 : 18) : Density.ios(22, 18)
+                HeadImage(raw: ownerHead, profile: session.profile, size: faceSize, working: session.isRunning,
                           moods: session.isRunning)
+                    .overlay(alignment: .bottomTrailing) {
+                        if grokNested && isWorkingNow {
+                            Circle()
+                                .frame(width: dp(11), height: dp(11))
+                                .offset(x: dp(2.75), y: dp(2.75))
+                                .blendMode(.destinationOut)
+                        }
+                    }
+                    .compositingGroup()
+                    .overlay(alignment: .bottomTrailing) {
+                        if grokNested && isWorkingNow {
+                            Circle()
+                                .fill(Color.hqGreen)
+                                .frame(width: dp(7.5), height: dp(7.5))
+                                .frame(width: dp(11), height: dp(11))
+                                .offset(x: dp(2.75), y: dp(2.75))
+                                .accessibilityHidden(true)
+                        }
+                    }
                     // [projects-tidy] Under its project, the face in the folder's column: its title starts exactly
                     // where the project's name does (in a face's own column it started 6 to 9 pt off it, a near miss).
-                    .frame(width: nested ? ProjectCardHeader.quietColumn : desk ? DesktopRows.face : ProjectCard.column, height: line)
+                    .frame(width: grokNested ? faceSize : nested ? ProjectCardHeader.quietColumn : desk ? DesktopRows.face : ProjectCard.column, height: line)
             }
             VStack(alignment: .leading, spacing: 1) {
                 SessionTitleLine(spacing: ProjectCard.titleGap) {
@@ -226,7 +253,8 @@ struct SessionRowView: View {
                             // [projects-tidy] Under its project a chat's title is a size under the project's name (they were one
                             // size, told apart by weight alone), so the project reads as the parent at a glance. Never
                             // bold there: the row's dot says unread, and bold put it back at the project's weight.
-                            .font(nested && !large ? Font.hq(.subheadline)
+                            .font(grokNested ? Font.hq(.subheadline).weight(.medium)
+                                  : nested && !large ? Font.hq(.subheadline)
                                   : desk ? Font.hq(DesktopRows.titleStyle).weight(session.unread ? .semibold : .regular) : titleFont)
                             .foregroundStyle(Color.hqLabel)
                             .lineLimit(large ? 3 : 1)
@@ -260,6 +288,9 @@ struct SessionRowView: View {
                 .frame(minHeight: line)
                 if codingProject {
                     codingSubtitle
+                } else if grokWorking, let status {
+                    SandShimmerText(text: status.words, style: .footnote)
+                        .padding(.bottom, dp(1))
                 } else if let status {
                     HStack(spacing: dp(6)) {
                         if session.status != .needsInput {
@@ -276,11 +307,17 @@ struct SessionRowView: View {
                 }
             }
         }
-        .padding(.vertical, fresh == .pinned ? (desk ? dp(4) : Self.macTight(7, 4, mac: 5)) : (desk ? dp(6) : Self.macTight(10, 5, mac: 6)))
-        .padding(.leading, nested && !faces ? Self.nestedLead : 0)   // [projects-tidy]
-        .padding(.horizontal, ProjectCard.gutter)
-        .frame(maxWidth: .infinity, minHeight: fresh == .pinned ? (desk ? HQFont.scaled(DesktopRows.roomy ? 40 : 32) : Self.macTight(40, 30, mac: 36)) : (desk ? HQFont.scaled(DesktopRows.roomy ? 44 : 36) : Self.macTight(44, 32, mac: 36)),
-               alignment: .leading)
+        .padding(.top, grokNested ? nestedTopPad : fresh == .pinned ? (desk ? dp(4) : Self.macTight(7, 4, mac: 5)) : (desk ? dp(6) : Self.macTight(10, 5, mac: 6)))
+        .padding(.bottom, grokNested ? nestedBottomPad : fresh == .pinned ? (desk ? dp(4) : Self.macTight(7, 4, mac: 5)) : (desk ? dp(6) : Self.macTight(10, 5, mac: 6)))
+        .padding(.leading, grokNested ? (faces ? ProjectCard.grokNestedAvatarLead : ProjectCard.lead + dp(24)) : (nested && !faces ? Self.nestedLead : 0) + ProjectCard.gutter)
+        .padding(.trailing, grokNested ? ProjectCard.pageTrailing : ProjectCard.gutter)
+        .frame(maxWidth: .infinity, minHeight: grokNested ? dp(40) : fresh == .pinned ? (desk ? HQFont.scaled(DesktopRows.roomy ? 40 : 32) : Self.macTight(40, 30, mac: 36)) : (desk ? HQFont.scaled(DesktopRows.roomy ? 44 : 36) : Self.macTight(44, 32, mac: 36)),
+               alignment: grokNested ? .topLeading : .leading)
+        .background(alignment: .topLeading) {
+            if grokNested {
+                ProjectTreeBranch(x: ProjectCard.grokTreeX, targetY: nestedTopPad + line / 2, isLast: nestedLast)
+            }
+        }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
@@ -834,6 +871,10 @@ struct SessionProjectSummary {
     var home = false
     /// The project above is open: this one stands a card's gap below its card.
     var afterCard = false
+    /// Live chats are drawn nested directly beneath this collapsed project row (curved tree card on iOS).
+    var hasNested = false
+    /// The project immediately above has live nested chats inside a card: give this row subtle breathing room below it.
+    var afterNested = false
     /// [project-look] The project's own emoji and colour, in place of the folder.
     var look = ProjectLook()
 
@@ -884,6 +925,8 @@ struct SessionDateHeaderView: View {
     /// [sessions-layout] The first project's header: "Projects" over its summary row (with Edit, Reorder Projects…),
     /// so the folded projects read as their own section under Pinned.
     var caption: String? = nil
+    /// Total count of projects in the Projects section (rendered beside "Projects" as a quiet tabular-nums count).
+    var captionCount: Int? = nil
     var onEditCaption: (() -> Void)? = nil
     /// [sessions-collapse] A tap on "Projects" closes every project to one closed "Projects" header.
     var onFoldCaption: (() -> Void)? = nil
@@ -1057,6 +1100,10 @@ struct SessionDateHeaderView: View {
 
     private var topGap: CGFloat {
         guard let summary else { return Self.breakAbove(first: first) }
+        if !DeviceWord.isMac && !Theme.isDesktop && summary.collapsed {
+            if caption != nil { return summary.hasNested ? dp(4) : dp(2) }
+            if summary.afterNested || summary.hasNested { return dp(4) }
+        }
         return Self.topGap(collapsed: summary.collapsed, afterCard: summary.afterCard, caption: caption != nil)
     }
 
@@ -1148,16 +1195,25 @@ struct SessionDateHeaderView: View {
 
     /// "Projects", as the other groups' captions are drawn, and Edit on the right (Reorder Projects…).
     private func sectionCaption(_ caption: String) -> some View {
-        HStack(spacing: dp(8)) {
+        let grokCaption = !DeviceWord.isMac && !Theme.isDesktop && captionCount != nil
+        return HStack(spacing: dp(8)) {
             // [sessions-collapse] The name, its caret and the room after it close every project (as a group's caption
             // closes its group); See All and Edit keep their own taps.
-            HStack(spacing: dp(8)) {
+            HStack(spacing: dp(6)) {
                 Group {
-                    if Theme.isDesktop { Text(caption) } else { Text(caption).font(Font.hq(Self.captionStyle).weight(.semibold)) }
+                    if Theme.isDesktop { Text(caption) }
+                    else if grokCaption { Text(caption).font(Font.hq(Self.captionStyle).weight(.medium)) }
+                    else { Text(caption).font(Font.hq(Self.captionStyle).weight(.semibold)) }
                 }
                 .foregroundStyle(ink(overCaption && onFoldCaption != nil))
                 .hqDesktopLabel(color: ink(overCaption && onFoldCaption != nil))
-                if onFoldCaption != nil {
+                if grokCaption, let captionCount, captionCount > 0 {
+                    Text("\(captionCount)")
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel3)
+                        .monospacedDigit()
+                        .accessibilityHidden(true)
+                } else if onFoldCaption != nil {
                     Image(systemName: "chevron.down")
                         .font(Font.hq(.caption).weight(.semibold))
                         .foregroundStyle(Color.hqLabel3)

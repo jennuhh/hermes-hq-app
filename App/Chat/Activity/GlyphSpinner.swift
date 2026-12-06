@@ -1,3 +1,4 @@
+import SwiftUI
 import UIKit
 
 // One shared ticker drives every braille spinner on screen (docs/spec/1x-activity.md §7.4): frames of the vendor's
@@ -337,5 +338,90 @@ enum Shimmer {
         return UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { ctx in
             view.layer.render(in: ctx.cgContext)
         }.cgImage
+    }
+}
+
+/// SwiftUI bridge to `Shimmer`: renders quiet secondary text with a GPU-clocked luminous sweep (`--sand-shimmer`)
+/// while active, pausing automatically when off-screen, in Reduce Motion, or when the app is inactive.
+struct SandShimmerText: UIViewRepresentable {
+    var text: String
+    var style: UIFont.TextStyle = .footnote
+    var active = true
+
+    func makeUIView(context: Context) -> SandShimmerLabel { SandShimmerLabel() }
+
+    func updateUIView(_ label: SandShimmerLabel, context: Context) {
+        let _ = Theme.touch()
+        label.configure(text: text, style: style, active: active)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: SandShimmerLabel, context: Context) -> CGSize? {
+        let maxW = proposal.width ?? .greatestFiniteMagnitude
+        let fit = uiView.sizeThatFits(CGSize(width: maxW, height: .greatestFiniteMagnitude))
+        return CGSize(width: min(fit.width.rounded(.up), maxW), height: fit.height.rounded(.up))
+    }
+}
+
+final class SandShimmerLabel: UILabel {
+    private var shimmerActive = true
+    private var style: UIFont.TextStyle = .footnote
+    private var observers: [NSObjectProtocol] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        numberOfLines = 1
+        lineBreakMode = .byTruncatingTail
+        setContentHuggingPriority(.required, for: .vertical)
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .vertical)
+        let center = NotificationCenter.default
+        for name in [HQAccessibility.didChange, AppVisibility.didChange, UIApplication.willEnterForegroundNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncShimmer() }
+            })
+        }
+        registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance + [ThemeGenerationTrait.self, UITraitPreferredContentSizeCategory.self]) { (self: SandShimmerLabel, _) in
+            self.applyStyle()
+            self.syncShimmer()
+        }
+        applyStyle()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    isolated deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+
+    func configure(text: String, style: UIFont.TextStyle, active: Bool) {
+        let changed = self.text != text || self.style != style || self.shimmerActive != active
+        self.text = text
+        self.style = style
+        self.shimmerActive = active
+        if changed {
+            applyStyle()
+            invalidateIntrinsicContentSize()
+        }
+        syncShimmer()
+    }
+
+    private func applyStyle() {
+        let base = HQFont.preferred(style, compatibleWith: traitCollection)
+        let descriptor = base.fontDescriptor.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.medium]])
+        font = UIFont(descriptor: descriptor, size: base.pointSize)
+        textColor = HQPalette.label2.resolvedColor(with: traitCollection)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        syncShimmer()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        syncShimmer()
+    }
+
+    private func syncShimmer() {
+        let on = shimmerActive && window != nil && !isHidden && AppVisibility.shared.isVisible
+        Shimmer.set(on, on: self, font: font, contentToken: (text ?? "").hashValue)
     }
 }

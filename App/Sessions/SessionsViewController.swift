@@ -143,8 +143,12 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     /// the bot works or waits on you), and Group By Recent's Pinned (`freshPinnedKeys`: never a second line).
     private var freshKeys: Set<String> = []
     private var freshPinnedKeys: Set<String> = []
-    /// [projects-tidy] The Mac: a closed project's live chats under its row, set in to where its name starts.
+    /// [projects-tidy] A closed project's live chats under its row, nested beneath its folder/name.
     private var nestedKeys: Set<String> = []
+    /// Final nested live chat in each collapsed project section (closes the curved tree branch and rounds card bottom).
+    private var nestedLastKeys: Set<String> = []
+    /// Collapsed project section IDs that currently have nested live chat rows beneath them.
+    private var nestedProjectIDs: Set<String> = []
     /// [page-pinned-no-pin] A project page's Pinned pile: its rows draw no pin (the heading says it).
     private var pagePinnedKeys: Set<String> = []
     #if DEBUG
@@ -574,12 +578,14 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             if DeviceWord.isMac, let organizer = self.organizer {
                 onMore = { [weak organizer] in organizer?.openMenu(key: id) }
             }
+            let nested = self.nestedKeys.contains(id)
+            let nestedLast = self.nestedLastKeys.contains(id)
             let row = UIHostingConfiguration {
                 SessionRowView(session: session, ownerName: owner.name, ownerHead: owner.head,
                                time: time, busy: busy, detail: detail, muted: muted,
                                origin: origin, compact: compact, shortPreview: short, card: card, fresh: fresh, faces: faces,
                                recentLayout: self.freshLayout || self.projectLayout, codingProject: coding, branchLead: branchLead,
-                               nested: self.nestedKeys.contains(id), pinnedPile: pinnedPile, onPR: onPR, onMore: onMore)
+                               nested: nested, nestedLast: nestedLast, pinnedPile: pinnedPile, onPR: onPR, onMore: onMore)
             }.hqMargins()
             .margins(.all, 0)
             // [sessions-layout] A one-line row is as tall as it draws itself (44 pt), not the list's taller least row.
@@ -603,6 +609,10 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                         .middle, state, edged: false, line: .node(x: ProjectCard.cellLineX, y: ProjectCard.nodeY, clear: SessionRowView.cardLineClear(faces: faces)))
                     (bg.customView as? ProjectCardSliceView)?.hovered = wasHovered
                     cell.backgroundConfiguration = bg
+                    return
+                }
+                if nested && !DeviceWord.isMac && !Theme.isDesktop && !ProjectCard.soft {
+                    cell.backgroundConfiguration = ProjectCard.nestedBackground(last: nestedLast, state)
                     return
                 }
                 #if targetEnvironment(macCatalyst)
@@ -839,6 +849,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                                     working: group.working, whole: group.whole, home: key == SessionProjects.homeKey,
                                     afterCard: section > 0 && SessionListPipeline.isProject(groups[section - 1].id)
                                         && !groups[section - 1].collapsed,
+                                    hasNested: nestedProjectIDs.contains(id),
+                                    afterNested: section > 0 && nestedProjectIDs.contains(groups[section - 1].id),
                                     look: key.map { store?.projectLook($0) ?? ProjectLook() } ?? ProjectLook())   // [project-look]
             : nil
         // [sessions-layout] New for You says how many it holds.
@@ -867,6 +879,9 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         headerCardPads[ObjectIdentifier(header)] = summary.map { ProjectCardHeader.topPad(open: !$0.collapsed) }
         // [project-sections] A project page's section: its state's mark and its count.
         let pageSection = !searching && SessionListPipeline.isPageSection(id)
+        let projectsCount: Int? = firstProject
+            ? (group.projectsTotal ?? groups.filter { SessionListPipeline.isProject($0.id) }.count)
+            : nil
         let view = SessionDateHeaderView(title: title, onNewChat: onNewChat, onLook: onLook, onSettings: onSettings,
                                          onRename: onRename, onDelete: onDelete, fold: fold,
                                          order: order, dropTarget: dropTarget, summary: summary, badge: badge,
@@ -874,7 +889,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                                          // [project-by-status] By Status's sections do.
                                          mark: pageSection ? SessionListPipeline.pageSectionState(id) : nil,
                                          tally: pageSection ? group.total : nil,
-                                         caption: firstProject ? SessionListPipeline.projectsTitle : nil, onEditCaption: onEdit,
+                                         caption: firstProject ? SessionListPipeline.projectsTitle : nil,
+                                         captionCount: projectsCount, onEditCaption: onEdit,
                                          onFoldCaption: onFoldCaption, seeAll: seeAll,
                                          first: section == 0, motion: motion)
         header.contentConfiguration = UIHostingConfiguration {
@@ -1704,6 +1720,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         freshPinnedKeys = fresh ? pinnedKeys : []
         freshKeys = []
         nestedKeys = []
+        nestedLastKeys = []
+        nestedProjectIDs = []
         pagePinnedKeys = []
         yesterdayKeys = []
         shortKeys = searching ? [] : Set(groups.first { $0.id == SessionListPipeline.newId }?.sessions.map(Self.key) ?? [])
@@ -1735,8 +1753,12 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             if !searching, group.id == "yesterday" || group.id == SessionListPipeline.recentId + "-yesterday" {
                 yesterdayKeys.formUnion(items)
             }
-            // [projects-tidy] The Mac: a closed project's live chats stand under its name, not out at the folder's edge.
-            if !searching, DeviceWord.isMac, projectLayout, !card, SessionListPipeline.isProject(group.id) { nestedKeys.formUnion(items) }
+            // [projects-tidy] A closed project's live chats nest directly under its row (curved tree branch on iOS, indented on Mac).
+            if !searching, projectLayout, !card, SessionListPipeline.isProject(group.id), !items.isEmpty {
+                nestedKeys.formUnion(items)
+                if let last = items.last { nestedLastKeys.insert(last) }
+                nestedProjectIDs.insert(group.id)
+            }
             snapshot.appendItems(items, toSection: section)
             if group.id == SessionListPipeline.otherAppsId { snapshot.appendItems([Self.otherAppsKey], toSection: section) }
             if group.id == SessionListPipeline.pageId { snapshot.appendItems([Self.pageKey], toSection: section) }
@@ -1795,6 +1817,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             hasher.combine(freshKeys.contains(id))                          // [sessions-fresh] Fresh's rows
             hasher.combine(freshPinnedKeys.contains(id))
             hasher.combine(nestedKeys.contains(id))                         // [projects-tidy]
+            hasher.combine(nestedLastKeys.contains(id))
             hasher.combine(pagePinnedKeys.contains(id))                     // [page-pinned-no-pin]
             hasher.combine(yesterdayKeys.contains(id))                      // [mac-pane] the hour under Yesterday
             hasher.combine(store?.view.botFaces)                            // [sessions-fresh] Show › Bot Faces
