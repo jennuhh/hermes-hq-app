@@ -20,6 +20,7 @@ public static class FeatureRegistry
         Features.Workspace.WorkspaceFeature.Register();
         Features.Kanban.KanbanFeature.Register();
         Features.Tasks.TasksFeature.Register();
+        Features.Briefs.BriefsFeature.Register();
         Features.Artifacts.ArtifactsFeature.Register();
         HermesHQ.Features.BotPages.BotPagesFeature.Register();
         HermesHQ.Features.Insights.InsightsFeature.Register();
