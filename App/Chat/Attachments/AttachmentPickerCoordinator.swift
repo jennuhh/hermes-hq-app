@@ -59,6 +59,23 @@ import UniformTypeIdentifiers
 
     // MARK: Camera
 
+    static var cameraAvailable: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if UserDefaults.standard.bool(forKey: "HQDebugInlineCameraPreview") { return true }
+        #endif
+        return UIImagePickerController.isSourceTypeAvailable(.camera)
+    }
+
+    func pushCamera(in navigation: UINavigationController) {
+        let camera = InlineCameraSheet(
+            onCaptured: { [weak self] image in self?.onPicked?([.camera(image)]) },
+            onOpenFullCamera: { [weak self] in self?.presentFullScreenCamera() },
+            onError: { [weak self] message in self?.onError?(message) },
+            onBack: { [weak navigation] in navigation?.popViewController(animated: true) }
+        )
+        navigation.pushViewController(camera, animated: true)
+    }
+
     func presentCamera() {
         guard UIImagePickerController.isSourceTypeAvailable(.camera) else { return }
         switch AVCaptureDevice.authorizationStatus(for: .video) {

@@ -8,6 +8,88 @@ import UIKit
 @testable import HermesHQNative
 
 @MainActor @Suite(.serialized) struct PopupCloseRegressionTests {
+    @Test func cameraNavigatesInsideTheSameSheetAndCaptureDismissesIt() async throws {
+        UserDefaults.standard.set(true, forKey: "HQDebugInlineCameraPreview")
+        defer { UserDefaults.standard.removeObject(forKey: "HQDebugInlineCameraPreview") }
+        let presenter = UIViewController()
+        // Animated navigation needs a scene-backed window; the older header-only checks use a legacy window.
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = presenter
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let action = UIAction(title: "Camera") { _ in Issue.record("must not run the dismiss-first camera action") }
+        action.accessibilityIdentifier = "composer.plus.camera"
+        let context = ComposerContextSheet(tiles: [action], rows: [], canAttach: true) { _ in }
+        let navigation = ComposerContextNavigation(context: context)
+        let pickers = AttachmentPickerCoordinator()
+        var picked = 0
+        pickers.onPicked = { sources in
+            #expect(sources.count == 1)
+            if case .camera = sources[0] { picked += 1 }
+        }
+        var cameraRequests = 0
+        context.bridge.onCamera = {
+            cameraRequests += 1
+            pickers.pushCamera(in: navigation)
+        }
+        presenter.present(navigation, animated: false)
+        try await Task.sleep(for: .milliseconds(800))
+        let contextID = navigation.sheetPresentationController?.selectedDetentIdentifier
+        let menuHeight = navigation.view.bounds.height
+        context.bridge.perform(action)
+        #expect(cameraRequests == 1)
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(presenter.presentedViewController === navigation)
+        #expect(navigation.viewControllers.first === context)
+        #expect(navigation.viewControllers.count == 2, "Camera pushes rather than replacing or presenting")
+        let top = navigation.topViewController
+        let camera = try #require(top as? InlineCameraSheet, "stack: \(navigation.viewControllers.map { String(describing: type(of: $0)) })")
+        let tile = try #require(context.bridge.cameraTile)
+        #expect(tile.bounds.width > 40 && tile.bounds.height >= 80)
+        for operation in [UINavigationController.Operation.push, .pop] {
+            let animator = try #require(navigation.navigationController(navigation,
+                animationControllerFor: operation, from: operation == .push ? context : camera,
+                to: operation == .push ? camera : context) as? CameraTileAnimator)
+            #expect(animator.source === tile)
+            #expect(animator.pushing == (operation == .push))
+            #expect(animator.sourceRect(in: window) == tile.convert(tile.bounds, to: window))
+        }
+        #expect(navigation.sheetPresentationController?.selectedDetentIdentifier?.rawValue == "inline-camera-fit")
+        #expect(abs(navigation.view.bounds.height - menuHeight) > 10,
+                "camera and menu have different fitted heights: camera \(navigation.view.bounds.height), menu \(menuHeight)")
+        let back = try #require(buttons(in: camera.view).first { $0.accessibilityIdentifier == "inline-camera.back" })
+        #expect(back.accessibilityLabel == "Back")
+        #expect(!buttons(in: camera.view).contains { $0.accessibilityIdentifier == "inline-camera.close" })
+        back.sendActions(for: .touchUpInside)
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(presenter.presentedViewController === navigation)
+        #expect(navigation.topViewController === context)
+        #expect(navigation.sheetPresentationController?.selectedDetentIdentifier == contextID)
+        #expect(abs(navigation.view.bounds.height - menuHeight) < 2)
+        context.bridge.perform(action)
+        try await Task.sleep(for: .milliseconds(600))
+        let next = try #require(navigation.topViewController as? InlineCameraSheet)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { _ in UIColor.gray.setFill(); UIRectFill(CGRect(x: 0, y: 0, width: 2, height: 2)) }
+        next.finishCapture(image)
+        next.finishCapture(image)
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(presenter.presentedViewController == nil)
+        #expect(picked == 1)
+    }
+
+    @Test func cameraMorphBecomesOnlyACrossFadeWithReduceMotion() {
+        let tile = CGRect(x: 16, y: 240, width: 80, height: 86)
+        let frame = CGRect(x: 0, y: 0, width: 402, height: 418)
+        for pushing in [true, false] {
+            let normal = CameraTileAnimator(pushing: pushing, source: nil, reduced: false)
+            let reduced = CameraTileAnimator(pushing: pushing, source: nil, reduced: true)
+            #expect(normal.tileTransform(tile: tile, frame: frame) != .identity)
+            #expect(reduced.tileTransform(tile: tile, frame: frame) == .identity)
+            #expect(reduced.transitionDuration(using: nil) == 0.18)
+        }
+    }
+
     /// Where the system bar puts its ✕ in a sheet (16 pt in from the top and leading edges, 44 pt).
     private let barClose = CGRect(x: 16, y: 16, width: 44, height: 44)
 

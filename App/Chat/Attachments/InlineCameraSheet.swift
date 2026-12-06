@@ -83,6 +83,7 @@ nonisolated enum InlineCameraLogic {
     private let onCaptured: (UIImage) -> Void
     private let onOpenFullCamera: () -> Void
     private let onError: (String) -> Void
+    private let onBack: (() -> Void)?
 
     private let sessionQueue = DispatchQueue(label: "ai.hermes.hqnative.inline-camera", qos: .userInitiated)
     nonisolated(unsafe) private let captureSession = AVCaptureSession()
@@ -118,10 +119,12 @@ nonisolated enum InlineCameraLogic {
 
     init(onCaptured: @escaping (UIImage) -> Void,
          onOpenFullCamera: @escaping () -> Void,
-         onError: @escaping (String) -> Void) {
+         onError: @escaping (String) -> Void,
+         onBack: (() -> Void)? = nil) {
         self.onCaptured = onCaptured
         self.onOpenFullCamera = onOpenFullCamera
         self.onError = onError
+        self.onBack = onBack
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .pageSheet
         if let sheet = sheetPresentationController {
@@ -143,6 +146,10 @@ nonisolated enum InlineCameraLogic {
         buildUI()
         configureGestures()
         updateControls()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
         startCameraIfAvailable()
     }
 
@@ -214,9 +221,9 @@ nonisolated enum InlineCameraLogic {
         viewfinderBox.addSubview(statusLabel)
 
         // Top floating glass controls inside viewfinder
-        configureGlassPill(closeButton, symbol: "xmark", title: nil)
-        closeButton.accessibilityLabel = "Close camera"
-        closeButton.accessibilityIdentifier = "inline-camera.close"
+        configureGlassPill(closeButton, symbol: onBack == nil ? "xmark" : "chevron.left", title: nil)
+        closeButton.accessibilityLabel = onBack == nil ? "Close camera" : "Back"
+        closeButton.accessibilityIdentifier = onBack == nil ? "inline-camera.close" : "inline-camera.back"
         closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         viewfinderBox.addSubview(closeButton)
 
@@ -395,11 +402,31 @@ nonisolated enum InlineCameraLogic {
     // MARK: - Camera Lifecycle
 
     private func startCameraIfAvailable() {
-        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+        #if DEBUG && targetEnvironment(simulator)
+        let debugPreview = UserDefaults.standard.bool(forKey: "HQDebugInlineCameraPreview")
+        #else
+        let debugPreview = false
+        #endif
+        guard !debugPreview, UIImagePickerController.isSourceTypeAvailable(.camera) else {
             statusLabel.text = "Camera preview unavailable"
             statusLabel.isHidden = false
             shutterButton.isEnabled = false
             return
+        }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .notDetermined:
+            Task { @MainActor [weak self] in
+                _ = await AVCaptureDevice.requestAccess(for: .video)
+                guard let self, self.view.window != nil else { return }
+                self.startCameraIfAvailable()
+            }
+            return
+        case .denied, .restricted:
+            statusLabel.text = "Allow camera access in \(PrivacySettingsLink.place)."
+            statusLabel.isHidden = false
+            shutterButton.isEnabled = false
+            return
+        default: break
         }
         let targetPosition = position
         sessionQueue.async { [weak self] in
@@ -539,11 +566,57 @@ nonisolated enum InlineCameraLogic {
         }
     }
 
+    /// Shared by the capture delegate and the presentation regression test.
+    private var deliveredCapture = false
+
+    func finishCapture(_ image: UIImage) {
+        guard !deliveredCapture else { return }
+        deliveredCapture = true
+        let captured = onCaptured
+        stopSession()
+        let presentation = navigationController ?? self
+        guard navigationController is ComposerContextNavigation, let window = view.window else {
+            presentation.dismiss(animated: true) { captured(image) }
+            return
+        }
+        let photo = UIImageView(image: image)
+        photo.contentMode = .scaleAspectFill
+        photo.clipsToBounds = true
+        photo.layer.cornerRadius = dp(28)
+        photo.layer.cornerCurve = .continuous
+        photo.frame = viewfinderBox.convert(viewfinderBox.bounds, to: window)
+        window.addSubview(photo)
+        // The tray may not exist until import starts. Aim at its leading edge above the composer.
+        let target = CGRect(x: window.safeAreaInsets.left + dp(64),
+                            y: window.bounds.maxY - window.safeAreaInsets.bottom - dp(138),
+                            width: dp(64), height: dp(64))
+        let reduced = HQMotion.reduced
+        UIView.animate(withDuration: reduced ? 0.18 : 0.36, delay: 0,
+                       usingSpringWithDamping: 0.9, initialSpringVelocity: 0,
+                       options: [.curveEaseInOut]) {
+            presentation.view.alpha = 0
+            if reduced { photo.alpha = 0 }
+            else { photo.frame = target; photo.layer.cornerRadius = dp(12) }
+        } completion: { _ in
+            guard presentation.presentingViewController != nil else {
+                photo.removeFromSuperview()
+                presentation.view.alpha = 1
+                captured(image)
+                return
+            }
+            presentation.dismiss(animated: false) {
+                captured(image)
+                photo.removeFromSuperview()
+                presentation.view.alpha = 1
+            }
+        }
+    }
+
     // MARK: - Actions
 
     @objc private func closeTapped() {
         Haptics.play(.light)
-        dismiss(animated: true)
+        if let onBack { onBack() } else { dismiss(animated: true) }
     }
 
     @objc private func flashTapped() {
@@ -663,11 +736,7 @@ nonisolated enum InlineCameraLogic {
                 return
             }
             AppLog.trace("attach", "inline camera photo captured")
-            let captured = self.onCaptured
-            self.stopSession()
-            self.dismiss(animated: true) {
-                captured(image)
-            }
+            self.finishCapture(image)
         }
     }
 }

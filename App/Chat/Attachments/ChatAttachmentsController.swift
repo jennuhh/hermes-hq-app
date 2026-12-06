@@ -74,7 +74,16 @@ private extension AttachmentPrepareError {
             let movie = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
             self.importSources([.library(provider, movie: movie)])
         }
-        screen.present(sheet, animated: true)
+        if !UIDevice.current.userInterfaceIdiom.hqPadLike {
+            let navigation = ComposerContextNavigation(context: sheet)
+            sheet.bridge.onCamera = { [weak self, weak navigation] in
+                guard let self, self.canAttach, let navigation else { return }
+                self.pickers.pushCamera(in: navigation)
+            }
+            screen.present(navigation, animated: true)
+        } else {
+            screen.present(sheet, animated: true)
+        }
     }
 
     private func install() {

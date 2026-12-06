@@ -45,7 +45,7 @@ import UniformTypeIdentifiers
     /// webcam, which macOS lists as a camera) the system's picker takes the photo, as on a phone. "Take Photo" from a
     /// nearby iPhone (AppKit's Import from iPhone) is an NSResponder service with no UIKit form under Catalyst.
     static func pickers(count: Int, camera: @escaping () -> Void, photos: @escaping () -> Void, files: @escaping () -> Void,
-                        hasCamera: Bool = UIImagePickerController.isSourceTypeAvailable(.camera)) -> UIMenu {
+                        hasCamera: Bool = AttachmentPickerCoordinator.cameraAvailable) -> UIMenu {
         let full = count >= AttachmentStaging.maxPerMessage
         let cameraAction = UIAction(title: "Camera", image: UIImage(systemName: "camera")) { _ in camera() }
         cameraAction.accessibilityIdentifier = "composer.plus.camera"
@@ -90,8 +90,11 @@ import UniformTypeIdentifiers
 /// elements the old popup showed, so providers keep their order, disabled states and submenus (a submenu opens as a
 /// page inside the sheet). The Mac keeps the system menu.
 @MainActor final class ComposerContextSheet: UIHostingController<ComposerContextSheet.Content> {
+    let bridge: Bridge
+
     init(tiles: [UIMenuElement], rows: [UIMenuElement], canAttach: Bool, onPhoto: @escaping (NSItemProvider) -> Void) {
         let bridge = Bridge()
+        self.bridge = bridge
         super.init(rootView: Content(tiles: tiles, rows: rows, canAttach: canAttach, bridge: bridge, onPhoto: onPhoto))
         bridge.controller = self
         modalPresentationStyle = .pageSheet
@@ -133,9 +136,18 @@ import UniformTypeIdentifiers
 
     @MainActor final class Bridge {
         weak var controller: UIViewController?
+        var onCamera: (() -> Void)?
+        weak var cameraTile: UIView?
+        private(set) var fittedHeight: CGFloat = 500
         /// The sheet sizes to its content (up to the large detent), so nothing sits under its bottom edge.
         func fit(_ height: CGFloat) {
-            guard let sheet = controller?.sheetPresentationController, height > 0 else { return }
+            guard height > 0 else { return }
+            fittedHeight = height
+            if let navigation = controller?.navigationController as? ComposerContextNavigation {
+                navigation.fitContext()
+                return
+            }
+            guard let sheet = controller?.sheetPresentationController else { return }
             let fitted = UISheetPresentationController.Detent.custom(identifier: .init("fit")) { ctx in
                 min(height, ctx.maximumDetentValue)
             }
@@ -143,7 +155,11 @@ import UniformTypeIdentifiers
         }
         func perform(_ action: UIAction) {
             guard !action.attributes.contains(.disabled), let controller else { return }
-            // Dismissed first: the action may present its own picker or alert from the chat.
+            if action.accessibilityIdentifier == "composer.plus.camera", let onCamera {
+                onCamera()
+                return
+            }
+            // Other actions keep their existing dismiss-then-present behaviour.
             controller.dismiss(animated: true) {
                 let control = UIButton(type: .system).hqPad()
                 control.addAction(action, for: .touchUpInside)
@@ -252,6 +268,11 @@ import UniformTypeIdentifiers
                     .accessibilityLabel(action.title)
                     .accessibilityHint(action.subtitle ?? "")
                     .accessibilityIdentifier(action.accessibilityIdentifier ?? "")
+                    .background {
+                        if action.accessibilityIdentifier == "composer.plus.camera" {
+                            CameraTileAnchor(bridge: bridge).allowsHitTesting(false)
+                        }
+                    }
             } else if let group = element as? UIMenu {
                 Button { withAnimation(HQMotion.reduced ? nil : .snappy) { submenu = group } } label: { face }
                     .buttonStyle(HQPressStyle(rest: cardFill, pressedFill: .hqFill3, radius: dp(24), edge: Content.cardEdge, disabled: 0.40))
@@ -350,6 +371,137 @@ import UniformTypeIdentifiers
             .contentShape(Rectangle())
         }
 
+    }
+}
+
+/// One presentation owns both Add context and its iPhone camera. The navigation bar stays hidden:
+/// each page supplies its existing header, with Back replacing the camera's close control.
+@MainActor final class ComposerContextNavigation: UINavigationController, UINavigationControllerDelegate {
+    private let context: ComposerContextSheet
+    private var showingCamera = false
+    private static let contextID = UISheetPresentationController.Detent.Identifier("context-fit")
+    private static let cameraID = UISheetPresentationController.Detent.Identifier("inline-camera-fit")
+
+    init(context: ComposerContextSheet) {
+        self.context = context
+        super.init(rootViewController: context)
+        modalPresentationStyle = .pageSheet
+        setNavigationBarHidden(true, animated: false)
+        delegate = self
+        sheetPresentationController?.prefersGrabberVisible = false
+        fitContext()
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func fitContext() {
+        // Geometry from the outgoing SwiftUI page can arrive during the camera push.
+        guard !showingCamera else { return }
+        resize(camera: false)
+    }
+
+    func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
+        showingCamera = viewController is InlineCameraSheet
+        resize(camera: showingCamera)
+    }
+
+    func navigationController(_ navigationController: UINavigationController,
+                              animationControllerFor operation: UINavigationController.Operation,
+                              from fromVC: UIViewController, to toVC: UIViewController) -> (any UIViewControllerAnimatedTransitioning)? {
+        guard fromVC is InlineCameraSheet || toVC is InlineCameraSheet else { return nil }
+        return CameraTileAnimator(pushing: operation == .push, source: context.bridge.cameraTile,
+                                  reduced: HQMotion.reduced)
+    }
+
+    private func resize(camera: Bool) {
+        guard let sheet = sheetPresentationController else { return }
+        let height = context.bridge.fittedHeight
+        // The embedded camera is a portrait card; the standalone iPad/Mac presentation is unchanged.
+        let cameraHeight = max(InlineCameraSheet.sheetHeight, view.bounds.width * 4 / 3 + dp(96))
+        let changes = {
+            sheet.detents = camera
+                ? [.custom(identifier: Self.cameraID) { min(cameraHeight, $0.maximumDetentValue) }]
+                : [.custom(identifier: Self.contextID) { min(height, $0.maximumDetentValue) }]
+            sheet.selectedDetentIdentifier = camera ? Self.cameraID : Self.contextID
+        }
+        if HQMotion.reduced { UIView.performWithoutAnimation(changes) }
+        else { sheet.animateChanges(changes) }
+        sheet.hqGlassPage()
+    }
+}
+
+/// A UIKit anchor laid out by the actual SwiftUI Camera tile, not a guessed menu rectangle.
+private struct CameraTileAnchor: UIViewRepresentable {
+    let bridge: ComposerContextSheet.Bridge
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        bridge.cameraTile = view
+        return view
+    }
+    func updateUIView(_ uiView: UIView, context: Context) { bridge.cameraTile = uiView }
+}
+
+@MainActor final class CameraTileAnimator: NSObject, UIViewControllerAnimatedTransitioning {
+    let pushing: Bool
+    weak var source: UIView?
+    let reduced: Bool
+
+    init(pushing: Bool, source: UIView?, reduced: Bool) {
+        self.pushing = pushing
+        self.source = source
+        self.reduced = reduced
+    }
+
+    func sourceRect(in container: UIView) -> CGRect? {
+        guard let source, source.bounds.width > 0, source.bounds.height > 0 else { return nil }
+        return source.convert(source.bounds, to: container)
+    }
+
+    func transitionDuration(using transitionContext: (any UIViewControllerContextTransitioning)?) -> TimeInterval {
+        reduced ? 0.18 : 0.36
+    }
+
+    func tileTransform(tile: CGRect, frame: CGRect) -> CGAffineTransform {
+        guard !reduced else { return .identity }
+        return CGAffineTransform(translationX: tile.midX - frame.midX, y: tile.midY - frame.midY)
+            .scaledBy(x: tile.width / max(frame.width, 1), y: tile.height / max(frame.height, 1))
+    }
+
+    func animateTransition(using transitionContext: any UIViewControllerContextTransitioning) {
+        guard let from = transitionContext.viewController(forKey: .from),
+              let to = transitionContext.viewController(forKey: .to) else {
+            transitionContext.completeTransition(false)
+            return
+        }
+        let container = transitionContext.containerView
+        to.view.frame = transitionContext.finalFrame(for: to)
+        if pushing { container.addSubview(to.view) }
+        else { container.insertSubview(to.view, belowSubview: from.view) }
+        to.view.layoutIfNeeded()
+        let camera = pushing ? to.view! : from.view!
+        let menu = pushing ? from.view! : to.view!
+        let final = camera.frame
+        let tile = sourceRect(in: container) ?? final
+        let transform = tileTransform(tile: tile, frame: final)
+        camera.clipsToBounds = true
+        camera.layer.cornerCurve = .continuous
+        camera.layer.cornerRadius = 28
+        if pushing {
+            camera.transform = reduced ? .identity : transform
+            camera.alpha = 0
+        } else { menu.alpha = 0 }
+        UIView.animate(withDuration: transitionDuration(using: transitionContext), delay: 0,
+                       usingSpringWithDamping: reduced ? 1 : 0.88, initialSpringVelocity: 0,
+                       options: [.beginFromCurrentState, .curveEaseInOut]) {
+            camera.transform = self.pushing || self.reduced ? .identity : transform
+            camera.alpha = self.pushing ? 1 : 0
+            menu.alpha = self.pushing ? 0 : 1
+        } completion: { _ in
+            camera.transform = .identity
+            camera.alpha = 1
+            menu.alpha = 1
+            transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
+        }
     }
 }
 
