@@ -150,17 +150,11 @@ final class WorkspacePage: UITableViewController {
         case .loading:
             empty = .loading()
         case .noFolder:
-            var config = UIContentUnavailableConfiguration.empty().hqScaled()
-            config.image = UIImage(systemName: "folder")
-            config.text = "No Folder Yet"
-            config.secondaryText = kind == .files ? "This chat has no folder on \(HostWord.phrase) yet. Its files show here once it has one."
-                : "This chat has no folder on \(HostWord.phrase) yet. Its changes show here once it has one."
-            empty = config
+            empty = HQEmptyState.configuration(symbol: "folder", title: "No Folder Yet", text: kind == .files
+                ? "This chat has no folder on \(HostWord.phrase) yet. Its files show here once it has one."
+                : "This chat has no folder on \(HostWord.phrase) yet. Its changes show here once it has one.")
         case .failed(let reason):
-            var config = UIContentUnavailableConfiguration.empty().hqScaled()
-            config.image = UIImage(systemName: "exclamationmark.triangle")
-            config.text = kind == .files ? "Couldn’t Load Files" : "Couldn’t Load Changes"
-            config.secondaryText = reason
+            var config = HQEmptyState.configuration(symbol: "exclamationmark.triangle", title: kind == .files ? "Couldn’t Load Files" : "Couldn’t Load Changes", text: reason)
             var retry = UIButton.Configuration.hqPush()
             retry.title = "Try Again"
             config.button = retry
@@ -172,10 +166,7 @@ final class WorkspacePage: UITableViewController {
             config.text = "Empty Folder"
             empty = config
         case .changes(let changes) where changes.isEmpty:
-            var config = UIContentUnavailableConfiguration.empty().hqScaled()
-            config.image = UIImage(systemName: "checkmark.circle")
-            config.text = "No Changes"
-            config.secondaryText = "Nothing has changed in this chat’s folder since its last saved version."
+            var config = HQEmptyState.configuration(symbol: "checkmark.circle", title: "No Changes", text: "Nothing has changed in this chat’s folder since its last saved version.")
             empty = config
         default:
             break

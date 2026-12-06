@@ -450,18 +450,13 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
     }
 
     private func headerContent(_ key: String) -> UIListContentConfiguration {
-        var content = UIListContentConfiguration.header().hqScaled()
-        content.text = groups.first { $0.key == key }?.heading ?? ""
-        content.textProperties.transform = .none
-        content.textProperties.font = HQFont.preferred(.footnote)
-        content.textProperties.color = HQPalette.label2
+        var content = HQSectionHeaderStyle.content(groups.first { $0.key == key }?.heading ?? "")   // [design-study step 2] the one section header
         content.directionalLayoutMargins.leading = 16
         if Theme.isDesktop {   // [desktoplook2] the desktop's label
             // On the list gutter with the title, the chips and the task box (it sat 16 pt further in).
             content.directionalLayoutMargins.leading = 0
             // A zero margin alone still took the header cell's own 16 pt (the content keeps the larger of the two).
             content.axesPreservingSuperviewLayoutMargins = []
-            content.attributedText = NSAttributedString(string: content.text?.uppercased() ?? "", attributes: DesktopLayout.labelAttributes())
         }
         return content.hqMacSectionHeader()   // [mac] Stress test 2026-10-28 #52
     }

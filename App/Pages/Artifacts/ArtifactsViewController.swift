@@ -1116,7 +1116,8 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             case .pinned?: content.text = self.pinnedOnly ? self.dashboardHeader() : "Tiles"
             default: return
             }
-            content.textProperties.font = HQFont.preferred(.subheadline).pagesWeight(.semibold)
+            // [design-study step 2] The one section header's type and ink (`HQSectionHeaderStyle`); the look's capitals below.
+            content.textProperties.font = HQSectionHeaderStyle.uiFont
             content.textProperties.color = HQPalette.label2
             content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(8), leading: Self.gridInset, bottom: dp(6), trailing: Self.gridInset)
             // [soft-cards] Owner 2026-11-13 ("Recheck everything"): on a card the name stands as far under the card's

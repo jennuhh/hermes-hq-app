@@ -157,19 +157,10 @@ final class MenusSkeletonCell: UITableViewCell {
     }
 }
 
-/// Section headers in Footnote, label-2 (spec 1x §7.3), as typed (no capitals).
-final class MenusSectionHeader: UITableViewHeaderFooterView {
+/// [design-study step 2] The menus' section headers: the one section header (`HQSectionHeaderView`), as typed in the
+/// Native look (it was Footnote here alone), the desktop's capitals in the Desktop Look.
+final class MenusSectionHeader: HQSectionHeaderView {
     static let reuse = "menus.header"
-
-    func configure(_ title: String) {
-        var content = UIListContentConfiguration.header().hqScaled()
-        content.text = title
-        content.textProperties.font = HQFont.preferred(.footnote)
-        content.textProperties.color = ChatPalette.label2
-        content.textProperties.transform = .none
-        contentConfiguration = content.hqMacSectionHeader()   // [mac] Stress test 2026-10-28 #52
-        accessibilityTraits = .header
-    }
 }
 
 /// The HUD (S:ui-kit/hud.ts): a top-centre glass capsule confirming something you can't see ("Copied"), 1.5 s, not

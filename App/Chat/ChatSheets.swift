@@ -638,9 +638,7 @@ private final class ChatInfoList: UITableViewController {
     /// Desktop Look: the header is the look's label (capitals, tracked, small), as every other header in the look.
     override func tableView(_ tableView: UITableView, willDisplayHeaderView view: UIView, forSection section: Int) {
         guard section == commandSection, Theme.isDesktop, let header = view as? UITableViewHeaderFooterView else { return }
-        var content = UIListContentConfiguration.header().hqScaled()
-        content.attributedText = NSAttributedString(string: "Running Commands".uppercased(), attributes: DesktopLayout.labelAttributes())
-        header.contentConfiguration = content
+        header.contentConfiguration = HQSectionHeaderStyle.content("Running Commands")   // [design-study step 2] the one section header
         header.accessibilityLabel = "Running Commands"
     }
 

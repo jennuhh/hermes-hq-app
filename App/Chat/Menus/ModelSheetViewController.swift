@@ -607,7 +607,8 @@ final class ModelProviderHeader: UITableViewHeaderFooterView, UIContextMenuInter
         // MenusSectionHeader's type and grey, drawn as attributed words for the count and caret.
         var content = UIListContentConfiguration.header().hqScaled()
         content.textProperties.transform = .none
-        let font = DeviceWord.isMac && !Theme.isDesktop ? MacType.sectionHeader : HQFont.preferred(.footnote)
+        // [design-study step 2] the one section header's type (`HQSectionHeaderStyle`)
+        let font = DeviceWord.isMac && !Theme.isDesktop ? MacType.sectionHeader : HQSectionHeaderStyle.uiFont
         let words = NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.label2])
         if folded {
             words.append(NSAttributedString(string: "  \(count)", attributes: [.font: font, .foregroundColor: ChatPalette.label3]))

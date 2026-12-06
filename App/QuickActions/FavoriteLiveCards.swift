@@ -16,20 +16,9 @@ struct FavoriteSectionHeaderView: View {
 
     var body: some View {
         HStack(spacing: dp(8)) {
-            Text(title.isEmpty ? "Section" : title)
-                .font(Font.hq(.footnote).weight(.semibold))
-                .foregroundStyle(Color.hqLabel2)
-                .textCase(.uppercase)
-                .lineLimit(1)
-            if collapsed && itemCount > 0 {
-                Text("\(itemCount)")
-                    .font(Font.hq(.caption2).weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.hqLabel2)
-                    .padding(.horizontal, dp(6))
-                    .padding(.vertical, 1)
-                    .background(Capsule().fill(Color.hqFill3))
-            }
+            // [design-study step 2] The one section header's words (`HQSectionTitle`): mixed case in the Native look,
+            // capitals only in the Desktop Look (it forced capitals in every look); a folded section's count after it.
+            HQSectionTitle(title.isEmpty ? "Section" : title, count: collapsed && itemCount > 0 ? itemCount : nil)
             Spacer(minLength: 8)
             Image(systemName: collapsed ? "chevron.right" : "chevron.down")
                 .font(Font.hq(.caption).weight(.semibold))

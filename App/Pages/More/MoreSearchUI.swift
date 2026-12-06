@@ -115,9 +115,8 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
         }
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
             elementKind: UICollectionView.elementKindSectionHeader) { [weak self] header, _, path in
-            var content = UIListContentConfiguration.header().hqScaled()
-            content.text = self.flatMap { path.section < $0.groups.count ? $0.groups[path.section].kind.title : nil }
-            header.contentConfiguration = content.hqMacSectionHeader()   // [mac] Stress test 2026-10-28 #52
+            header.contentConfiguration = HQSectionHeaderStyle.content(   // [design-study step 2] the one section header
+                self.flatMap { path.section < $0.groups.count ? $0.groups[path.section].kind.title : nil })
             header.accessibilityIdentifier = self.flatMap { path.section < $0.groups.count ? "more.results.\($0.groups[path.section].kind.rawValue)" : nil }
         }
         dataSource = UICollectionViewDiffableDataSource<String, String>(collectionView: list) { cv, path, id in

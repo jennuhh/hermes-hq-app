@@ -344,13 +344,7 @@ import UIKit
     func tableView(_ tableView: UITableView, willDisplayHeaderView view: UIView, forSection section: Int) {
         guard let header = view as? UITableViewHeaderFooterView,
               let title = self.tableView(tableView, titleForHeaderInSection: section) else { return }
-        var content = UIListContentConfiguration.header().hqScaled()
-        if Theme.isDesktop {
-            content.attributedText = NSAttributedString(string: title.uppercased(), attributes: DesktopLayout.labelAttributes())
-        } else {
-            content.text = title
-        }
-        header.contentConfiguration = content.hqMacSectionHeader()
+        header.contentConfiguration = HQSectionHeaderStyle.content(title)   // [design-study step 2] the one section header
         header.accessibilityLabel = title
     }
 

@@ -1303,10 +1303,8 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
             }
             config = empty
         } else if activity != .all, noResults {
-            var empty = UIContentUnavailableConfiguration.empty().hqScaled()
-            empty.image = UIImage(systemName: "line.3.horizontal.decrease.circle")
-            empty.text = kind == .groups ? "No Group Chats" : "No Bots"                                                    // [groups]
-            empty.secondaryText = kind == .groups ? "No group chat matches \(activity.title)." : "No bot matches \(activity.title)."
+            var empty = HQEmptyState.configuration(symbol: "line.3.horizontal.decrease.circle", title: kind == .groups ? "No Group Chats" : "No Bots",   // [groups]
+                                                   text: kind == .groups ? "No group chat matches \(activity.title)." : "No bot matches \(activity.title).")
             var clear = UIButton.Configuration.hqPush()
             clear.title = "Clear Filters"
             empty.button = clear
@@ -1314,10 +1312,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
             config = empty
         } else if showsAllHidden(bots: bots) {
             // [morepages] 3x-morepages §6 (`S/ui-bots/roster-empty.tsx:18-19`).
-            var empty = UIContentUnavailableConfiguration.empty().hqScaled()
-            empty.image = UIImage(systemName: BotListEmpty.allHiddenSymbol)
-            empty.text = BotListEmpty.allHiddenTitle
-            empty.secondaryText = BotListEmpty.allHiddenText
+            var empty = HQEmptyState.configuration(symbol: BotListEmpty.allHiddenSymbol, title: BotListEmpty.allHiddenTitle, text: BotListEmpty.allHiddenText)
             var show = UIButton.Configuration.hqPush()   // [desktoplook3] outlined in the look
             show.title = BotListEmpty.allHiddenButton
             empty.button = show
@@ -1384,10 +1379,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
         guard let reason = offline, !services.bots.isEmpty, query.isEmpty,
               contentUnavailableConfiguration == nil else { return nil }
         let screen = OfflineCopy.screen(reason: reason, hasAddress: true)
-        var state = UIContentUnavailableConfiguration.empty().hqScaled()
-        state.image = UIImage(systemName: ReconnectNotice.symbol(for: ""))
-        state.text = screen.title
-        state.secondaryText = screen.recovery
+        var state = HQEmptyState.configuration(symbol: ReconnectNotice.symbol(for: ""), title: screen.title, text: screen.recovery)
         var retry = UIButton.Configuration.hqPush()
         retry.title = RosterStateCopy.tryAgain
         state.button = retry

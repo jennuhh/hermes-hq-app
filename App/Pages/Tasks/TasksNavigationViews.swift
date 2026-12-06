@@ -248,14 +248,9 @@ struct TasksOverviewSectionHeader: View {
     var action: (() -> Void)?
 
     var body: some View {
-        let _ = Theme.touch()
-        HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
-            Text(title)
-                .font(Font.hq(.footnote).weight(.semibold))
-                .foregroundStyle(Color.hqLabel2)
-                .textCase(.uppercase)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
+        // [design-study step 2] The one section header (`HQSectionHeader`): mixed case in the Native look (it forced
+        // capitals in every look), the desktop's tracked capitals in the Desktop Look.
+        HQSectionHeader(title, inset: ListGutter.side + dp(HQSpace.s2), top: dp(HQSpace.s14)) {
             if let actionTitle, let action {
                 Button {
                     PagesHaptics.selection()
@@ -276,9 +271,6 @@ struct TasksOverviewSectionHeader: View {
                 .accessibilityIdentifier(actionIdentifier ?? "tasks.overview.header-action")
             }
         }
-        .padding(.horizontal, ListGutter.side + dp(2))
-        .padding(.top, dp(14))
-        .padding(.bottom, dp(6))
     }
 }
 

@@ -862,10 +862,7 @@ final class MoreWorkspaceController: UITableViewController {
         case .loading:
             return stateCell(indexPath, configuration: .loading(), identifier: "workspace.loading")
         case .state(let words, let symbol, let retry, let choose):
-            var config = UIContentUnavailableConfiguration.empty().hqScaled()
-            config.image = UIImage(systemName: symbol)
-            config.text = words.title
-            config.secondaryText = words.body
+            var config = HQEmptyState.configuration(symbol: symbol, title: words.title, text: words.body)
             if retry {
                 var button = UIButton.Configuration.hqMacPush(or: .hqBorderedProminent(), capsule: true)   // [mac] Stress test 2026-10-28 #55 (round 6)
                 button.title = "Try Again"

@@ -383,10 +383,7 @@ final class MediaPageController: UIViewController, UIScrollViewDelegate {
         }
         let retry = UIAction { [weak self] _ in self?.load() }
         if imageView.image == nil {
-            var config = UIContentUnavailableConfiguration.empty().hqScaled()
-            config.image = UIImage(systemName: "photo")
-            config.text = "Couldn’t Load the Photo"
-            config.secondaryText = message
+            var config = HQEmptyState.configuration(symbol: "photo", title: "Couldn’t Load the Photo", text: message)
             if canRetry {
                 var button = UIButton.Configuration.hqGlass()
                 button.title = "Try Again"

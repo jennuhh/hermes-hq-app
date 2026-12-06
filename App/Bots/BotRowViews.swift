@@ -672,9 +672,7 @@ struct BotSectionHeaderView: View {
     /// (phone-ui-desktop.css:277-281).
     private var desktopBody: some View {
         HStack(spacing: dp(8)) {
-            Text(title)
-                .hqDesktopLabel()
-                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+            HQSectionTitle(title)   // [design-study step 2] the one section header's words
             Spacer(minLength: 0)
             trailing(font: Font.hqSystem(size: HQFont.legibleLiteral(DesktopRows.labelSize * HQFont.dynamicRatio(nil))))
         }
@@ -690,11 +688,7 @@ struct BotSectionHeaderView: View {
 
     private var iosBody: some View {
         HStack(spacing: dp(8)) {
-            Text(title)
-                .font(Font.hq(.subheadline).weight(.semibold))
-                .tracking(DeviceWord.isMac ? 0.06 : 0)
-                .foregroundStyle(DeviceWord.isMac ? Color.hqLabel3 : Color.hqLabel2)
-                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+            HQSectionTitle(title)   // [design-study step 2] the one section header's words
             Spacer(minLength: 0)
             trailing(font: Font.hq(.subheadline))
         }

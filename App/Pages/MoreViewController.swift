@@ -145,12 +145,7 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
 
     /// A group's name as More draws it.
     static func headerContent(_ text: String?) -> UIContentConfiguration {
-        var content = UIListContentConfiguration.header().hqScaled()
-        content.text = text
-        if Theme.isDesktop, let text = content.text {   // [desktoplook2] the desktop's label
-            content.attributedText = NSAttributedString(string: text.uppercased(), attributes: DesktopLayout.labelAttributes())
-        }
-        return content.hqMacSectionHeader()   // [mac] Stress test 2026-10-28 #52
+        HQSectionHeaderStyle.content(text)   // [design-study step 2] the one section header
     }
 
     /// A row's tile (or glyph), title and status as More draws them in the current skin.

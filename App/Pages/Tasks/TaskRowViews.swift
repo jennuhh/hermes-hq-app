@@ -447,28 +447,14 @@ struct TodoGroupHeaderView: View {
 
     private var words: some View { Words(title: title, detail: detail, count: count) }
 
-    /// "Today  5": the name in the label's ink, what follows in grey (the Desktop Look's small capitals there).
+    /// "Today  5": the one section header's words (`HQSectionTitle`): the name, what follows softer (the Desktop
+    /// Look's small capitals there). [design-study step 2]
     struct Words: View {
         var title: String
         var detail: String?
         var count: Int?
-        @Environment(\.colorSchemeContrast) private var contrast
 
-        var body: some View {
-            if Theme.isDesktop {
-                Text(([title] + [detail].compactMap { $0 } + [count.map { "\($0)" }].compactMap { $0 }).joined(separator: " · "))
-                    .monospacedDigit()
-                    .hqDesktopLabel(color: .hqLabel2)
-            } else {
-                let name = Text(title).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
-                let rest = [detail, count.map { "\($0)" }].compactMap { $0 }.joined(separator: "  ")
-                if rest.isEmpty {
-                    name
-                } else {
-                    Text("\(name)  \(Text(rest).font(Font.hq(.subheadline)).monospacedDigit().foregroundStyle(Color.hqHeadCount(contrast)))")
-                }
-            }
-        }
+        var body: some View { HQSectionTitle(title, count: count, detail: detail, lines: nil) }
     }
 }
 

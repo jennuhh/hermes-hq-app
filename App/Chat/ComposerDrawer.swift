@@ -735,12 +735,7 @@ final class ComposerDrawerHeader: UITableViewHeaderFooterView {
     static let reuse = "drawer.header"
 
     func configure(_ title: String) {
-        var content = UIListContentConfiguration.header().hqScaled()
-        content.text = title
-        content.textProperties.font = HQFont.preferred(.footnote)
-        content.textProperties.color = ChatPalette.label2
-        content.textProperties.transform = .none
-        content.textProperties.adjustsFontForContentSizeCategory = true
+        var content = HQSectionHeaderStyle.content(title)   // [design-study step 2] the one section header
         content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(8), leading: dp(16), bottom: dp(2), trailing: dp(16))
         #if targetEnvironment(macCatalyst)
         // [mac-popups] The Mac pop-overs' section names (MacPickHeader): the Desktop Look's tracked capitals.

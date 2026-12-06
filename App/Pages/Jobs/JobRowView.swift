@@ -427,34 +427,13 @@ enum ScopeMenu {
 /// label-2, as readable text (UX study #167). [desktoplook2] In the look,
 /// "SCHEDULED · 4" at the desktop's label size, as Bots' "WORK · 2" (UX study #196: a font set on the Text beat the
 /// label's own, so the look drew large tracked capitals).
+/// [design-study step 2] A Jobs header's words: the one section header's (`HQSectionTitle`).
 struct JobsHeaderWords: View {
     var title: String
     /// Nil: the name alone (folded Completed).
     var count: Int?
-    @Environment(\.colorSchemeContrast) private var contrast
 
-    var body: some View {
-        if let count {
-            words(count)
-        } else if Theme.isDesktop {
-            Text(title).hqDesktopLabel()
-        } else {
-            Text(title).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel2)
-        }
-    }
-
-    @ViewBuilder private func words(_ count: Int) -> some View {
-        if Theme.isDesktop {
-            Text("\(title) · \(count)")
-                .monospacedDigit()
-                .hqDesktopLabel()
-        } else {
-            let number = Text("\(count)").font(Font.hq(.subheadline)).monospacedDigit()
-                .foregroundStyle(Color.hqHeadCount(contrast))   // [Mac AAA 2026-11-16] one count ink (L17)
-            Text("\(Text(title).font(Font.hq(.subheadline).weight(.semibold))) \(number)")
-                .foregroundStyle(Color.hqLabel2)
-        }
-    }
+    var body: some View { HQSectionTitle(title, count: count, lines: nil) }
 }
 
 // MARK: - [jobs] Blueprints in the Jobs list (docs/spec/3x-jobs.md §6.6)
@@ -466,14 +445,7 @@ struct JobsPlainHeaderView: View {
     var onCard = false
 
     var body: some View {
-        HStack(spacing: dp(6)) {
-            JobsHeaderWords(title: title, count: count)
-            Spacer(minLength: 8)
-        }
-        .padding(.horizontal, onCard ? 0 : ListGutter.side)
-        .padding(.top, dp(20))
-        .padding(.bottom, dp(6))
-        .frame(maxWidth: .infinity, alignment: .leading)
+        HQSectionHeader(title, count: count, inset: onCard ? 0 : ListGutter.side)   // [design-study step 2]
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
