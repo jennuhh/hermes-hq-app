@@ -247,14 +247,14 @@ import UniformTypeIdentifiers
             .contentShape(Rectangle())
             if let action = element as? UIAction {
                 Button { bridge.perform(action) } label: { face }
-                    .buttonStyle(TileStyle(fill: cardFill))
+                    .buttonStyle(HQPressStyle(rest: cardFill, pressedFill: .hqFill3, radius: dp(24), edge: Content.cardEdge, disabled: 0.40))
                     .disabled(action.attributes.contains(.disabled))
                     .accessibilityLabel(action.title)
                     .accessibilityHint(action.subtitle ?? "")
                     .accessibilityIdentifier(action.accessibilityIdentifier ?? "")
             } else if let group = element as? UIMenu {
                 Button { withAnimation(HQMotion.reduced ? nil : .snappy) { submenu = group } } label: { face }
-                    .buttonStyle(TileStyle(fill: cardFill))
+                    .buttonStyle(HQPressStyle(rest: cardFill, pressedFill: .hqFill3, radius: dp(24), edge: Content.cardEdge, disabled: 0.40))
                     .accessibilityLabel(group.title)
             }
         }
@@ -314,7 +314,7 @@ import UniformTypeIdentifiers
                     row(title: action.title, subtitle: action.subtitle, image: action.image,
                         trailing: action.state == .on ? "checkmark" : nil)
                 }
-                .buttonStyle(RowStyle())
+                .buttonStyle(HQPressStyle(pressedFill: .hqFill3, disabled: 0.40))
                 .disabled(action.attributes.contains(.disabled))
                 .foregroundStyle(action.attributes.contains(.destructive) ? Color.hqRed : Color.hqLabel)
                 .accessibilityIdentifier(action.accessibilityIdentifier ?? "")
@@ -322,7 +322,7 @@ import UniformTypeIdentifiers
                 Button { withAnimation(HQMotion.reduced ? nil : .snappy) { submenu = group } } label: {
                     row(title: group.title, subtitle: group.subtitle, image: group.image, trailing: "chevron.right")
                 }
-                .buttonStyle(RowStyle())
+                .buttonStyle(HQPressStyle(pressedFill: .hqFill3, disabled: 0.40))
                 .foregroundStyle(Color.hqLabel)
             }
         }
@@ -350,27 +350,6 @@ import UniformTypeIdentifiers
             .contentShape(Rectangle())
         }
 
-        private struct TileStyle: ButtonStyle {
-            let fill: Color
-            @Environment(\.isEnabled) private var enabled
-            func makeBody(configuration: Configuration) -> some View {
-                configuration.label
-                    .opacity(enabled ? 1 : 0.4)
-                    .background(configuration.isPressed ? Color.hqFill3 : fill,
-                                in: RoundedRectangle(cornerRadius: dp(24), style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: dp(24), style: .continuous)
-                        .strokeBorder(Content.cardEdge, lineWidth: HQShape.hairline))
-            }
-        }
-
-        private struct RowStyle: ButtonStyle {
-            @Environment(\.isEnabled) private var enabled
-            func makeBody(configuration: Configuration) -> some View {
-                configuration.label
-                    .opacity(enabled ? 1 : 0.4)
-                    .background(configuration.isPressed ? Color.hqFill3 : .clear)
-            }
-        }
     }
 }
 

@@ -90,7 +90,7 @@ struct OtherAppsRowView: View {
 
     @ViewBuilder private var secondLine: some View {
         if waiting {
-            Text("\(Text("Needs your input").foregroundStyle(Color.hqOrange))\(Text(" · \(names) · \(count)").foregroundStyle(Color.hqLabel2))")
+            Text("\(Text("Needs Your Input").foregroundStyle(Color.hqOrange))\(Text(" · \(names) · \(count)").foregroundStyle(Color.hqLabel2))")
         } else {
             Text("\(names) · \(count)").foregroundStyle(Color.hqLabel2)
         }

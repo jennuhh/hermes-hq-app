@@ -155,7 +155,7 @@ final class BotChatsPanel: UIViewController, UITableViewDataSource, UITableViewD
                 let current = chat.id == currentId
                 let unread = chat.unread && !current
                 let said = RosterPreview.cleanPreviewText(chat.preview)
-                let detail = needsInput ? "Needs your input" : working ? (chat.step ?? "Working…") : unread ? said : ""
+                let detail = needsInput ? "Needs Your Input" : working ? (chat.step ?? "Working…") : unread ? said : ""
                 let title = SessionRowView.title(chat)
                 out.append(Row(kind: .chat, id: chat.id, title: title, detail: detail, time: working ? "" : ListTime.string(chat.lastActive),
                                tip: said.isEmpty ? title : title + "\n" + said, needsInput: needsInput, working: working, unread: unread, current: current))

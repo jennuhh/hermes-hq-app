@@ -103,7 +103,7 @@ struct GoalUpdateView: View {
                     .focused($focused)
                     .submitLabel(.done)
                     .onSubmit(commit)
-                    .accessibilityLabel("Where it stands now")
+                    .accessibilityLabel("Where It Stands Now")
                     .accessibilityIdentifier("goal.update.field")
                 if !model.measure.unit.isEmpty, model.measure.unit != "$" {
                     Text(model.measure.unit).font(Font.hq(.body)).foregroundStyle(Color.hqLabel2).lineLimit(1)

@@ -162,7 +162,7 @@ struct PluginRow: View {
                         ForEach(plugin.servers.compactMap(\.words), id: \.self) { words in
                             Text(words).font(Font.hq(.caption)).foregroundStyle(Color.hqOrange).fixedSize(horizontal: false, vertical: true)
                         }
-                        if plugin.updateAvailable { Text("Update available").font(Font.hq(.caption)).foregroundStyle(Color.hqTint) }
+                        if plugin.updateAvailable { Text("Update Available").font(Font.hq(.caption)).foregroundStyle(Color.hqTint) }
                         if plugin.key == nil {
                             Text("Update Hermes on \(HostWord.updateTarget) to turn this plugin on or off here.").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
                                 .fixedSize(horizontal: false, vertical: true)

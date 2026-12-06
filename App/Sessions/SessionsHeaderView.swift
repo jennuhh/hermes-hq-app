@@ -738,14 +738,7 @@ private struct PillPress: ViewModifier {
     var carried: Bool?
 
     func body(content: Content) -> some View {
-        if let carried { content.buttonStyle(Carried(carried: carried)) } else { content.buttonStyle(.plain) }
-    }
-
-    private struct Carried: ButtonStyle {
-        var carried: Bool
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label.opacity(configuration.isPressed && !carried ? 0.55 : 1)
-        }
+        if let carried { content.buttonStyle(HQPressStyle.dims(carried ? 1 : 0.56)) } else { content.buttonStyle(.plain) }
     }
 }
 

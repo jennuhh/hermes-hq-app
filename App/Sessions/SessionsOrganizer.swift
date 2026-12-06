@@ -1119,7 +1119,7 @@ struct NewChatSheetView: View {
                 Section {
                     ForEach(shownFolders, id: \.self) { entryRow($0, last: last) }
                     if listed.more { allRow }
-                } header: { HQSectionLabel { Text("In a folder") } }
+                } header: { HQSectionLabel { Text("In a Folder") } }
                 .hqSheetRows()
             }
             if hasProjects {
@@ -1170,7 +1170,7 @@ private struct NewChatProjectRow: View {
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 8)
                 if last {
-                    Text("Last used")
+                    Text("Last Used")
                         .font(Font.hq(.caption2).weight(.semibold))
                         .foregroundStyle(Color.hqTintText)
                         .padding(.horizontal, dp(8)).padding(.vertical, dp(4))

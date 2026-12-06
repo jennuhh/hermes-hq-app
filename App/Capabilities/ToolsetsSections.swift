@@ -80,7 +80,7 @@ struct ToolsetRow: View {
                             Text(toolset.description).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                                 .lineLimit(typeSize.isAccessibilitySize ? nil : Density.compact ? 1 : 2)   // [ui-sizing] Compact: one line
                         }
-                        Text("\(Text(meta).foregroundStyle(Color.hqLabel2))\(Text(toolset.configured ? "" : " · ").foregroundStyle(Color.hqLabel2))\(Text(toolset.configured ? "" : "Needs keys").foregroundStyle(Color.hqOrange))")
+                        Text("\(Text(meta).foregroundStyle(Color.hqLabel2))\(Text(toolset.configured ? "" : " · ").foregroundStyle(Color.hqLabel2))\(Text(toolset.configured ? "" : "Needs Keys").foregroundStyle(Color.hqOrange))")
                             .font(Font.hq(.caption))
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -365,7 +365,7 @@ struct ToolsetPageView: View {
                         Text(toolset.description.isEmpty ? "No description." : toolset.description)
                             .foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
                         if !toolset.configured {
-                            Text("Needs keys").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqOrange)
+                            Text("Needs Keys").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqOrange)
                                 .padding(.horizontal, dp(10)).padding(.vertical, dp(4))
                                 .background(Color.hqOrange.opacity(0.18), in: Capsule())
                                 .accessibilityIdentifier("toolset-needs-keys")

@@ -138,7 +138,7 @@ extension PagesTests {
         XCTAssertTrue(field.waitForExistence(timeout: 20), "New Goal")
 
         // The row, in the sheet: one chip per bot and Just Me. It starts on the root bot, leading.
-        XCTAssertTrue(app.staticTexts["Who's helping?"].firstMatch.waitForExistence(timeout: 5), "the row's heading")
+        XCTAssertTrue(app.staticTexts["Who's Helping?"].firstMatch.waitForExistence(timeout: 5), "the row's heading")
         let hermes = whoChip("default"), research = whoChip("research"), justMe = whoChip("just-me")
         XCTAssertTrue(hermes.exists && research.exists && justMe.exists, "a chip per bot, and Just Me")
         XCTAssertEqual(hermes.label, "Hermes, on this goal, leads", "the first time: the root bot leads")

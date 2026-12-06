@@ -142,7 +142,7 @@ private struct PhoneNewCallView: View {
         VStack(spacing: dp(10)) {
             // [phone-review] Owner 2026-11-22: "That little pop up to confirm is awful ux." Review is a step of this
             // screen: the call laid out as it will be placed, a green Place call, and Edit to go back.
-            PhoneScreenHeader(title: confirming ? "Review call" : "New call",
+            PhoneScreenHeader(title: confirming ? "Review Call" : "New Call",
                               back: confirming ? { confirming = false } : back, close: confirming ? nil : close)
             ScrollView {
                 VStack(alignment: .leading, spacing: dp(12)) {
@@ -168,8 +168,8 @@ private struct PhoneNewCallView: View {
                             Text("A call is already going. Hang it up before placing another.")
                                 .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                         }
-                        Button(busy ? "Placing call…" : "Review call") { editing = nil; confirming = true }
-                            .buttonStyle(PhoneActionStyle(fill: Color.hqTint, ink: Color(uiColor: PhoneCardColors.onAccent)))
+                        Button(busy ? "Placing Call…" : "Review Call") { editing = nil; confirming = true }
+                            .buttonStyle(HQButtonStyle(.primary, size: .large, fullWidth: true, ink: Color(uiColor: PhoneCardColors.onAccent)))
                             .disabled(!phoneIsE164(destination) || purpose.isEmpty || busy || controller.hasActiveCall)
                     } else {
                         VStack(alignment: .leading, spacing: dp(8)) {
@@ -240,33 +240,33 @@ private struct PhoneNewCallView: View {
             .frame(maxWidth: .infinity, alignment: .leading).padding(dp(14)).phoneCard(radius: 18)
             .accessibilityElement(children: .combine).accessibilityIdentifier("phone.review.greeting")
             VStack(spacing: dp(8)) {
-                reviewRow("Calling as", callerBotName)
+                reviewRow("Calling As", callerBotName)
                 if callingOwner {
-                    reviewRow("Calling", "You directly")
+                    reviewRow("Calling", "You Directly")
                 } else if let owner = controller.setup?.name, !owner.isEmpty {
-                    reviewRow("Calling for", owner)
+                    reviewRow("Calling For", owner)
                 }
                 if activeChatContext != nil {
-                    reviewRow("Chat context", "Included")
+                    reviewRow("Chat Context", "Included")
                 }
                 reviewRow("From", phoneShown(controller.setup?.fromNumber ?? ""))
-                reviewRow("If voicemail answers", voicemail.title)
+                reviewRow("If Voicemail Answers", voicemail.title)
                 reviewRow("Recording", controller.setup?.records == true ? "On" : "Off")
-                reviewRow("Billed to", "Your samplehost account")
+                reviewRow("Billed To", "Your samplehost account")
             }
             .padding(dp(14)).phoneCard(radius: 18)
             Text("An AI assistant talks for you. \(PhoneLimits.stayCopy) Only call people who expect it.")
                 .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
             if let error { Text(error).foregroundStyle(Color.hqRed).accessibilityIdentifier("phone.error") }
             Button { start() } label: {
-                Label(busy ? "Placing call…" : "Place call", systemImage: "phone.fill")
+                Label(busy ? "Placing Call…" : "Place Call", systemImage: "phone.fill")
             }
-            .buttonStyle(PhoneActionStyle(fill: Color.hqGreen, ink: Color(uiColor: PhoneCardColors.ink(on: PhoneMark.phone.uiColor, minimum: 3)),
-                                          radius: 16, minHeight: dp(54)))
+            .buttonStyle(HQButtonStyle(.primary, size: .large, fullWidth: true, fill: .hqGreen,
+                                       ink: Color(uiColor: PhoneCardColors.ink(on: PhoneMark.phone.uiColor, minimum: 3))))
             .disabled(busy || controller.hasActiveCall)
             .accessibilityIdentifier("phone.place")
             Button("Edit") { confirming = false }
-                .buttonStyle(PhoneActionStyle())
+                .buttonStyle(PhoneCallButtons.quiet)
                 .disabled(busy)
                 .accessibilityIdentifier("phone.review.edit")
         }
@@ -304,8 +304,8 @@ private struct PhoneNewCallView: View {
                     .accessibilityIdentifier("phone.suggested")
             }
             HQSegmentedPicker(
-                "Who is being called",
-                options: [("Someone else", false), ("Myself", true)],
+                "Who Is Being Called",
+                options: [("Someone Else", false), ("Myself", true)],
                 selection: whoBinding
             )
             .accessibilityIdentifier("phone.calling-who")
@@ -320,7 +320,7 @@ private struct PhoneNewCallView: View {
                 .focused($editing, equals: .goal).accessibilityIdentifier("phone.purpose")
                 .padding(dp(12)).frame(minHeight: dp(48)).background(Color.hqGroupedPage, in: .rect(cornerRadius: dp(12)))
             if chatContext != nil {
-                Toggle("Share recent chat context", isOn: contextBinding)
+                Toggle("Share Recent Chat Context", isOn: contextBinding)
                     .font(Font.hq(.subheadline))
                     .padding(.horizontal, dp(12)).frame(minHeight: dp(44))
                     .accessibilityIdentifier("phone.include-context")
@@ -328,10 +328,10 @@ private struct PhoneNewCallView: View {
             let voicemailLayout = typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: dp(8)))
             voicemailLayout {
-                Text("If voicemail answers").foregroundStyle(Color.hqLabel2)
+                Text("If Voicemail Answers").foregroundStyle(Color.hqLabel2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityHidden(true)
-                Picker("If voicemail answers", selection: $voicemail) {
+                Picker("If Voicemail Answers", selection: $voicemail) {
                     ForEach(PhoneVoicemailChoice.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
@@ -483,24 +483,10 @@ extension PhoneMark {
     }
 }
 
-struct PhoneActionStyle: ButtonStyle {
-    var fill: Color = .phoneCardFill
-    var ink: Color = .hqTintText
-    var radius: CGFloat = dp(14)
-    var minHeight: CGFloat = dp(44)
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(Font.hq(.subheadline).weight(.semibold))
-            .multilineTextAlignment(.center)
-            .foregroundStyle(ink)
-            .padding(.horizontal, dp(8)).padding(.vertical, dp(8))
-            .frame(maxWidth: .infinity, minHeight: minHeight)
-            .background(fill, in: .rect(cornerRadius: HQShape.radius(radius, .card)))
-            .opacity(configuration.isPressed || !enabled ? 0.6 : 1)
-            .contentShape(.rect)
-    }
+/// A call page's actions are the button family's large ones, across the page (`HQButtonStyle`).
+enum PhoneCallButtons {
+    /// The quiet one (Edit, Share, Call Back): the call card's own fill with the tint's words.
+    @MainActor static var quiet: HQButtonStyle { HQButtonStyle(.secondary, size: .large, fullWidth: true, fill: .phoneCardFill) }
 }
 
 extension View {
@@ -522,7 +508,7 @@ struct PhoneStoredResultView: View {
     var body: some View {
         let who = [result.name, phoneShown(result.number)].compactMap { $0 }.joined(separator: " · ")
         VStack(spacing: dp(10)) {
-            PhoneScreenHeader(title: "Call summary", subtitle: who, close: { dismiss() })
+            PhoneScreenHeader(title: "Call Summary", subtitle: who, close: { dismiss() })
             ScrollView {
                 VStack(spacing: dp(10)) {
                     VStack(spacing: dp(8)) {

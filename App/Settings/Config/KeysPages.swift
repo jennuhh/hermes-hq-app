@@ -414,7 +414,7 @@ struct EnvSwitchRow: View {
                 MacFormRow(label: label, help: text.isEmpty ? nil : text) {
                     unknownMenu(word: shown) { MacPopUpFace(text: shown) }
                         .menuStyle(.button)
-                        .buttonStyle(MacPopUpButtonStyle())   // [mac] Stress test 2026-10-28 round 8: no second fade
+                        .buttonStyle(HQPressStyle.popUp)   // [mac] Stress test 2026-10-28 round 8: no second fade
                 }
             } else {
             HStack(alignment: .center, spacing: dp(12)) {

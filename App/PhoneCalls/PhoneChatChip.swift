@@ -3,14 +3,14 @@ import UIKit
 /// What the chat shelf says for the active call.
 nonisolated func phoneChipWords(_ calls: [PhoneCallRecord], now: Date = Date()) -> (words: String, asking: Bool)? {
     guard let call = calls.last(where: \.active) else { return nil }
-    if call.question != nil { return ("Call needs you", true) }
+    if call.question != nil { return ("Call Needs You", true) }
     let who = call.name ?? phoneShown(call.to)
     switch call.state {
     case .calling: return ("Calling \(who)", false)
-    case .ending: return ("Ending the call", false)
+    case .ending: return ("Ending the Call", false)
     default:
         let timer = PhoneCallPresentation.timer(from: call.answeredAt ?? call.liveAt ?? call.placedAt, to: now)
-        return ((call.voicemail ? "Voicemail answered" : "On a call") + " · " + timer, false)
+        return ((call.voicemail ? "Voicemail Answered" : "On a Call") + " · " + timer, false)
     }
 }
 

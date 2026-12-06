@@ -57,7 +57,7 @@ enum DesktopBars {
     /// A window, or a page not in one (another tab: `ThemeChrome.restyle`).
     static func flatten(_ root: UIView, desktop: Bool) {
         if desktop { install() }
-        DesktopSegments.setAppearance(desktop)
+        HQSegmentStyle.setAppearance(desktop)
         visit(root, desktop: desktop)
         DesktopEdges.apply(in: root, desktop: desktop)     // [desktop-glass-sweep] no scroll edge blur
         if !desktop, !DeviceWord.isMac, !Theme.solidChrome, let window = root as? UIWindow { DesktopBack.releaseSwipes(in: window.rootViewController) }   // [desktoplook3] ([mac] #104: the Mac's Back stands in in both looks)
@@ -65,7 +65,7 @@ enum DesktopBars {
 
     private static func visit(_ view: UIView, desktop: Bool) {
         if let bar = view as? UINavigationBar { apply(bar, desktop: desktop) }
-        if let control = view as? UISegmentedControl { DesktopSegments.apply(control, desktop: desktop) }
+        if let control = view as? UISegmentedControl { HQSegmentStyle.apply(control, desktop: desktop) }
         for child in view.subviews { visit(child, desktop: desktop) }
     }
 
@@ -435,118 +435,5 @@ extension UIBarButtonItem {
     @objc dynamic func hqDesktopSetImage(_ image: UIImage?) {
         hqDesktopSetImage(image)           // the original (the implementations were exchanged)
         if Theme.isDesktop { DesktopBars.imageSet(on: self) }
-    }
-}
-
-/// Segmented controls in the look: the desktop's outlined strip (phone-ui-desktop.css, segmented): a 1 pt 4 pt-cornered
-/// outline, 1 pt dividers, the chosen segment on the active-row fill. Public `UISegmentedControl` image API; the
-/// appearance proxy covers controls made later, the window walk the ones on screen. Nothing in the app sets these
-/// images itself, so the look going off clears them.
-@MainActor enum DesktopSegments {
-    static func setAppearance(_ desktop: Bool) {
-        let proxy = UISegmentedControl.appearance()
-        images(desktop).forEach { proxy.setBackgroundImage($0.image, for: $0.state, barMetrics: .default) }
-        proxy.setDividerImage(desktop ? divider() : nil, forLeftSegmentState: .normal, rightSegmentState: .normal, barMetrics: .default)
-        macTitles(proxy)
-    }
-
-    static func apply(_ control: UISegmentedControl, desktop: Bool) {
-        images(desktop).forEach { control.setBackgroundImage($0.image, for: $0.state, barMetrics: .default) }
-        control.setDividerImage(desktop ? divider() : nil, forLeftSegmentState: .normal, rightSegmentState: .normal, barMetrics: .default)
-        macTitles(control)
-    }
-
-    /// [mac] The segments' own 13 pt titles carry no UI Scale, the Mac's text size: in either look they came out
-    /// smaller than the rows under them (stress test 2026-10-28: Capabilities, Import Sessions, Command Center while it had tabs).
-    static func macTitles(_ control: UISegmentedControl) {
-        #if targetEnvironment(macCatalyst)
-        for state in [UIControl.State.normal, .selected] {
-            var attributes = control.titleTextAttributes(for: state) ?? [:]
-            // [type] One weight: the thumb shows the choice (as AppKit's segments). [primary-look] 13 pt on the
-            // screen in both looks: the literal 13 is × 1.3 in the Desktop Look but × 1.15 in the primary look, where
-            // the segments (the inspector's Info | Steps | Files | Helpers, Preview | Source) came out at 11.5 pt,
-            // smaller than the same control in the look the owner uses least (2026-11-16).
-            let size = 13 * 1.3 * MacIdiom.design / max(ThemeState.macBase(desktopLook: Theme.isDesktop), 0.01)   // [mac-idiom] 13 pt on the screen in both idioms
-            attributes[.font] = HQFont.system(ofSize: size, weight: .regular)
-            if Theme.isDesktop {
-                let current = attributes[.foregroundColor] as? UIColor
-                if current == nil || current === HQPalette.label || current === HQPalette.label2 {
-                    attributes[.foregroundColor] = state == .selected ? HQPalette.label : HQPalette.label2
-                }
-            } else if attributes[.foregroundColor] as? UIColor === HQPalette.label || attributes[.foregroundColor] as? UIColor === HQPalette.label2 {
-                attributes[.foregroundColor] = nil
-            }
-            control.setTitleTextAttributes(attributes, for: state)
-        }
-        #else
-        // [ui-sizing 2026-11-09] The iPhone and iPad too, now that UI Scale reaches the iOS look: at 150 % the segments
-        // (Edit Bot's Head / Upload, Chat Bubbles' Style, Tasks' To Do / Ideas…) stayed 13 pt under 25 pt rows. At 100 %
-        // in the iOS look iOS's own titles stay. A control that set a font of its own (Artifacts' filter) keeps it.
-        let scaled = Theme.isDesktop || HQFont.scale != 1
-        for state in [UIControl.State.normal, .selected] {
-            var attributes = control.titleTextAttributes(for: state) ?? [:]
-            let own = (attributes[.font] as? UIFont).map { !ScaledTitles.marked($0) } ?? false
-            if !own {
-                attributes[.font] = scaled ? ScaledTitles.mark(HQFont.system(ofSize: 13, weight: state == .selected ? .semibold : .medium)) : nil
-            }
-            if Theme.isDesktop {
-                let current = attributes[.foregroundColor] as? UIColor
-                if current == nil || current === HQPalette.label || current === HQPalette.label2 {
-                    attributes[.foregroundColor] = state == .selected ? HQPalette.label : HQPalette.label2
-                }
-            } else if attributes[.foregroundColor] as? UIColor === HQPalette.label || attributes[.foregroundColor] as? UIColor === HQPalette.label2 {
-                attributes[.foregroundColor] = nil
-            }
-            control.setTitleTextAttributes(attributes, for: state)
-        }
-        #endif
-    }
-
-    /// [ui-sizing] The fonts `macTitles` set, told apart from a font a page gave its control.
-    private enum ScaledTitles {
-        nonisolated(unsafe) static var made: [UIFont] = []   // held, so an identity is never reused
-        static func mark(_ font: UIFont) -> UIFont {
-            if !made.contains(where: { $0 === font }) { made.append(font) }
-            return font
-        }
-        static func marked(_ font: UIFont) -> Bool { made.contains { $0 === font } }
-    }
-
-    private static func images(_ desktop: Bool) -> [(image: UIImage?, state: UIControl.State)] {
-        guard desktop else { return [(nil, .normal), (nil, .selected), (nil, .highlighted)] }
-        return [(box(fill: .clear), .normal), (box(fill: HQPalette.cellPressed), .selected), (box(fill: HQPalette.cellPressed), .highlighted)]
-    }
-
-    /// A resizable outlined box, light and dark variants in one asset. Size and cap insets grow with `DesktopRows.radius`
-    /// so corners above 4 pt never distort inside a 32 pt segmented control.
-    static func box(fill: UIColor, height: CGFloat = 11) -> UIImage {
-        let radius = min(DesktopRows.radius, 14)
-        let cap = max(5, ceil(radius) + 1)
-        let side = max(height, cap * 2 + 1)
-        return dynamic { traits in
-            let size = CGSize(width: side, height: side)
-            return UIGraphicsImageRenderer(size: size).image { _ in
-                let path = UIBezierPath(roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5), cornerRadius: radius)
-                fill.resolvedColor(with: traits).setFill(); path.fill()
-                ChatPalette.strokeSecondary.resolvedColor(with: traits).setStroke(); path.lineWidth = HQShape.hairline; path.stroke()
-            }.resizableImage(withCapInsets: UIEdgeInsets(top: cap, left: cap, bottom: cap, right: cap), resizingMode: .stretch)
-        }
-    }
-
-    private static func divider() -> UIImage {
-        dynamic { traits in
-            UIGraphicsImageRenderer(size: CGSize(width: 1, height: 11)).image { context in
-                ChatPalette.strokeSecondary.resolvedColor(with: traits).setFill()
-                context.fill(CGRect(x: 0, y: 0, width: 1, height: 11))
-            }
-        }
-    }
-
-    static func dynamic(_ draw: (UITraitCollection) -> UIImage) -> UIImage {
-        let light = UITraitCollection(userInterfaceStyle: .light), dark = UITraitCollection(userInterfaceStyle: .dark)
-        let asset = UIImageAsset()
-        asset.register(draw(light), with: light)
-        asset.register(draw(dark), with: dark)
-        return asset.image(with: UITraitCollection.current)
     }
 }

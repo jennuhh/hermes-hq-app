@@ -979,7 +979,7 @@ struct ProjectCardHeader: View {
                 SandShimmerText(text: words, style: .footnote)
                     .accessibilityHidden(true)
             } else if summary.total == 0 {
-                Text("No chats yet")
+                Text("No Chats Yet")
                     .font(Font.hq(.footnote))
                     .foregroundStyle(Color.hqLabel3)
                     .lineLimit(1)

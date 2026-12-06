@@ -22,12 +22,12 @@ final class TalkIntroSheet: UIViewController {
     /// The sheet's rows, in order.
     static func rows(_ form: Form, name: String, app: String, sendOnRelease: Bool, micMode: MicButtonMode = .memo) -> [Row] {
         var rows = [
-            Row(symbol: "waveform", title: "Just talk", body: "Pause when you’re done, and \(name) answers out loud."),
-            Row(symbol: "hand.raised.fill", title: "Interrupt anytime", body: "Start talking or \(DeviceWord.tap) Interrupt to cut in."),
+            Row(symbol: "waveform", title: "Just Talk", body: "Pause when you’re done, and \(name) answers out loud."),
+            Row(symbol: "hand.raised.fill", title: "Interrupt Anytime", body: "Start talking or \(DeviceWord.tap) Interrupt to cut in."),
             Row(symbol: "text.bubble", title: "It’s all in the chat", body: "What you say and what \(name) answers appear in the chat as messages."),
             // [talk-background] The conversation goes on with the app away (3x-talk-background.md); this row said "Keep
             // <app> open: the conversation stops if you lock your iPhone or switch apps". Mac stress #42: the Mac's symbol.
-            Row(symbol: deviceSymbol, title: "Keeps going in the background",
+            Row(symbol: deviceSymbol, title: "Keeps Going in the Background",
                 body: "Lock your \(DeviceWord.name) or switch apps and the conversation carries on. Quitting \(app) ends it."),
         ]
         guard form == .info else { return rows }
@@ -35,7 +35,7 @@ final class TalkIntroSheet: UIViewController {
         let hold = DeviceWord.isMac ? "Click and hold" : "Hold"
         switch micMode {
         case .memo:
-            rows.append(Row(symbol: "mic", title: "Voice memos", body: sendOnRelease
+            rows.append(Row(symbol: "mic", title: "Voice Memos", body: sendOnRelease
                 ? "\(hold) the mic and talk, then let go to send. A quick \(DeviceWord.tap) records hands-free and keeps going if you switch apps; \(DeviceWord.tap) Send when you’re done."
                 : "\(hold) the mic and talk; letting go stops it, so you can play it back before you send. A quick \(DeviceWord.tap) records hands-free and keeps going if you switch apps."))
         case .dictate:
@@ -44,7 +44,7 @@ final class TalkIntroSheet: UIViewController {
                 : "\(hold) the mic and speak; letting go puts your words in the message box to edit. A quick \(DeviceWord.tap) dictates hands-free and keeps going if you switch apps."))
         }
         // "The conversation", not "voice": beside Voice memos, "voice" read as either (memos never pause).
-        rows.append(Row(symbol: "pause.circle", title: "If a conversation pauses",
+        rows.append(Row(symbol: "pause.circle", title: "If a Conversation Pauses",
                         body: "A call, Siri or 2 minutes of silence pauses the conversation. \(DeviceWord.Tap) Resume in the message field; Copy Details shows what went wrong."))
         return rows
     }

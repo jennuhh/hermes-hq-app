@@ -743,7 +743,7 @@ final class HotelsCardView: UIView, UIScrollViewDelegate {
             priceLabel.text = "\(ShoppingCards.price(nightly, currency: hotel.currency))/nt"
                 + (asked.contains(.book) ? " · Requested" : (hotel.hasCoordinates ? " · Map" : ""))
         } else {
-            priceLabel.text = hotel.hasCoordinates ? "View map & details" : "View details"
+            priceLabel.text = hotel.hasCoordinates ? "View Map & Details" : "View Details"
         }
         priceLabel.font = type.bodyStrong
         priceLabel.textColor = ChatPalette.tintText

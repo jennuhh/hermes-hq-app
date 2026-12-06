@@ -189,7 +189,7 @@ struct GoalShelfCardView: View {
             .hqPointerFill(shape)
             .contentShape(shape)
         }
-        .buttonStyle(GoalShelfPress())
+        .buttonStyle(HQPressStyle.dims(0.56, offMac: true))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(GoalCardWords.label(card.spoken, stall: card.stall,
                                                   team: look.spoken(team: card.team, led: card.led, waits: card.waits)))
@@ -252,7 +252,7 @@ struct GoalShelfRowView: View {
             .contentShape(Rectangle())
             #endif
         }
-        .buttonStyle(GoalShelfPress())
+        .buttonStyle(HQPressStyle.dims(0.56, offMac: true))
         .help(card.next.helpWords)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(GoalCardWords.label(card.spoken, stall: card.stall,
@@ -279,9 +279,3 @@ private extension GoalShelfNext {
     }
 }
 
-/// A card dims while pressed (no motion, so nothing to turn off under Reduce Motion).
-private struct GoalShelfPress: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(PointerEffects.dim(configuration.isPressed, to: 0.6))
-    }
-}

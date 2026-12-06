@@ -37,7 +37,7 @@ struct AppReviewView: View {
                         .padding(.bottom, dp(20))
 
                     VStack(spacing: dp(10)) {
-                        Text("Help us grow")
+                        Text("Help Us Grow")
                             .font(Font.hq(.largeTitle).weight(.hqBold))
                             .foregroundStyle(Color.hqLabel)
                             .multilineTextAlignment(.center)

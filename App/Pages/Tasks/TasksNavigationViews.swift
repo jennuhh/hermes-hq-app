@@ -184,7 +184,7 @@ struct TasksSmartGridView: View {
                 } label: {
                     tileBody(tile)
                 }
-                .buttonStyle(TasksOverviewTileButtonStyle())
+                .buttonStyle(HQPressStyle.tile)
                 .accessibilityLabel(tile.spoken)
                 .accessibilityIdentifier(tile.identifier)
             }
@@ -228,15 +228,6 @@ struct TasksSmartGridView: View {
                 .overlay { if Theme.isDesktop { shape.strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline) } }
         }
         .contentShape(shape)
-    }
-}
-
-private struct TasksOverviewTileButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed && !HQMotion.reduced ? 0.975 : 1)
-            .opacity(configuration.isPressed ? 0.8 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
@@ -315,7 +306,7 @@ struct TasksOverviewListsCard: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(TasksOverviewRowButtonStyle())
+                    .buttonStyle(HQPressStyle.row)
                     .accessibilityIdentifier("tasks.view.new-list")
                 } else {
                     Text("No lists yet.")
@@ -333,7 +324,7 @@ struct TasksOverviewListsCard: View {
                     } label: {
                         listRowBody(list)
                     }
-                    .buttonStyle(TasksOverviewRowButtonStyle())
+                    .buttonStyle(HQPressStyle.row)
                     .contextMenu {
                         let key = TodoView.list(list.id).key
                         let onFav = FavoritesPinAction.contains { $0.known == .tasks && ($0.taskView ?? "today") == key }
@@ -445,7 +436,7 @@ struct TasksOverviewSuggestedHeader: View {
                 onSeeAll()
             } label: {
                 HStack(spacing: dp(4)) {
-                    Text("See all")
+                    Text("See All")
                         .font(Font.hq(.footnote).weight(.semibold))
                     Image(systemName: "chevron.right")
                         .font(Font.hq(.caption2).weight(.bold))
@@ -719,7 +710,7 @@ struct TasksOverviewAgentsCard: View {
                     .frame(minHeight: dp(48))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(TasksOverviewRowButtonStyle())
+                .buttonStyle(HQPressStyle.row)
                 .accessibilityLabel(suggested.spoken)
                 .accessibilityIdentifier(suggested.identifier)
             }
@@ -762,7 +753,7 @@ struct TasksOverviewAgentsCard: View {
                     .frame(minHeight: dp(48))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(TasksOverviewRowButtonStyle())
+                .buttonStyle(HQPressStyle.row)
                 .accessibilityLabel(agents.botsSpoken)
                 .accessibilityIdentifier(agents.botsIdentifier)
             }
@@ -775,13 +766,6 @@ struct TasksOverviewAgentsCard: View {
         .padding(.horizontal, ListGutter.side)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tasks.overview.agents")
-    }
-}
-
-private struct TasksOverviewRowButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(configuration.isPressed ? Color(uiColor: HQPalette.cellPressed) : Color.clear)
     }
 }
 

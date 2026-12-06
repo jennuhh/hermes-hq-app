@@ -673,10 +673,10 @@ final class ComposioModel {
     // MARK: Words
 
     var botsRow: (title: String, subtitle: String, choose: Bool) {
-        guard botStates != nil else { return ("Checking bots…", "", false) }
+        guard botStates != nil else { return ("Checking Bots…", "", false) }
         let total = bots.count, on = onBots
-        if allBots { return ("Used by all bots", "\(total == 1 ? "1 bot" : "\(total) bots"), including new ones", false) }
-        if on.isEmpty { return ("No bots use your apps yet", "Choose Bots", true) }
+        if allBots { return ("Used by All Bots", "\(total == 1 ? "1 bot" : "\(total) bots"), including new ones", false) }
+        if on.isEmpty { return ("No Bots Use Your Apps Yet", "Choose Bots", true) }
         return ("Used by \(ComposioCatalog.nameList(on.map(\.name)))", "\(on.count) of \(total == 1 ? "1 bot" : "\(total) bots")", false)
     }
 }
@@ -710,9 +710,9 @@ final class ComposioConnect {
     var label: String? {
         switch phase {
         case .idle: nil
-        case .preparing: "Getting ready…"
+        case .preparing: "Getting Ready…"
         case .link: "Opening…"
-        case .signIn: "Signing in…"
+        case .signIn: "Signing In…"
         case .checking: "Checking…"
         }
     }

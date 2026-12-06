@@ -51,31 +51,7 @@ extension UIButton.Configuration {
     /// decline stays a plain red word there, as it was).
     /// `onCard`: the action stands on a solid card (Screen Control's Check Setup), so it is never card-coloured.
     @MainActor static func hqSheetAction(destructive: Bool = false, onCard: Bool = false) -> UIButton.Configuration {
-        if DeviceWord.isMac { return MacPush.configuration(destructive ? .destructive : .plain) }
-        if Theme.isDesktop {
-            guard destructive else { return hqGlass() }
-            var config = UIButton.Configuration.plain()
-            config.baseForegroundColor = ChatPalette.red
-            config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
-                var a = a; a.font = HQFont.preferred(.body); return a
-            }
-            return config
-        }
-        var config = UIButton.Configuration.filled()
-        config.baseBackgroundColor = HQPalette.sheetActionFill(destructive: destructive, onCard: onCard)
-        // Rule 5: on the glass the capsule has the cards' thin edge (nothing on a card or an opaque page).
-        if !onCard { config.background.strokeColor = HQPalette.glassEdge; config.background.strokeWidth = 1 }
-        config.baseForegroundColor = destructive ? HQPalette.red : HQPalette.tintText
-        config.cornerStyle = .capsule
-        config.contentInsets = GlassSheetKit.actionInsets
-        config.imagePadding = 6
-        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)
-        config.titleLineBreakMode = .byWordWrapping
-        let font = GlassSheetKit.actionFont
-        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
-            var a = a; a.font = font; return a
-        }
-        return config
+        hq(destructive ? .destructive : .secondary, size: .large, onCard: onCard)
     }
 }
 
@@ -83,53 +59,13 @@ extension UIButton.Configuration {
     /// [glass-design] The one prominent verb among sheet actions (Screen Control's Enable Control with Hermes): the
     /// accent capsule with its own words, the same size as `hqSheetAction`. The Mac's prominent push button, and the
     /// Desktop Look's prominent glass, as before.
-    @MainActor static func hqSheetProminent() -> UIButton.Configuration {
-        if DeviceWord.isMac { return MacPush.configuration(.prominent) }
-        if Theme.isDesktop { return hqProminentGlass() }
-        var config = hqSheetAction()
-        config.baseBackgroundColor = HQPalette.tint
-        config.baseForegroundColor = HQPalette.onTint
-        config.background.strokeColor = nil
-        return config
-    }
-}
-
-/// [glass-design] `hqSheetAction` in SwiftUI: the same capsule, words and height.
-struct SheetActionButtonStyle: ButtonStyle {
-    var destructive = false
-    var onCard = false
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.hqGlassSheet) private var glass
-
-    /// `HQPalette.sheetActionFill`: the card on the glass, the tint at 12 % on anything opaque.
-    private var fill: Color {
-        if glass && !onCard { return Color(uiColor: HQPalette.sheetCard) }
-        return (destructive ? Color.hqRed : Color.hqTint).opacity(0.12)
-    }
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(Font.hq(.body).weight(.semibold))
-            .foregroundStyle(destructive ? Color.hqRed : Color.hqTintText)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, GlassSheetKit.actionInsets.leading)
-            .padding(.vertical, GlassSheetKit.actionInsets.top)
-            .frame(minHeight: GlassSheetKit.actionHeight)
-            .background(Capsule().fill(fill))
-            .overlay { if glass && !onCard { Capsule().strokeBorder(Color(uiColor: HQPalette.cardEdge), lineWidth: HQShape.hairline) } }
-            .opacity(configuration.isPressed ? 0.6 : enabled ? 1 : 0.45)
-            .contentShape(Capsule())
-    }
+    @MainActor static func hqSheetProminent() -> UIButton.Configuration { hq(.primary, size: .large) }
 }
 
 extension View {
-    /// [glass-design] An action on a sheet's page (New Prompt): `SheetActionButtonStyle`; the Mac's push button and the
+    /// [glass-design] An action on a sheet's page (New Prompt): the button family's large secondary; the Mac's push button and the
     /// Desktop Look's outlined button, as `hqBorderedButtonStyle` drew them.
-    @ViewBuilder func hqSheetActionButtonStyle() -> some View {
-        if DeviceWord.isMac { self.buttonStyle(MacPushButtonStyle()) }
-        else if Theme.isDesktop { self.buttonStyle(DesktopOutlinedButtonStyle()) }
-        else { self.buttonStyle(SheetActionButtonStyle()) }
-    }
+    func hqSheetActionButtonStyle() -> some View { buttonStyle(HQButtonStyle(.secondary, size: .large)) }
 }
 
 // MARK: - Empty states (rules 1 and 4)

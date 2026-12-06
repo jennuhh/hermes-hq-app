@@ -141,7 +141,7 @@ enum HQEmptyState {
 
     /// A first read that failed with nothing to show: the reason in words, Try Again and Copy Details.
     static func error(title: String, reason: String, retry: @escaping () -> Void) -> UIContentUnavailableConfiguration {
-        var tryAgain = UIButton.Configuration.hqMacPush(or: .hqFilled(), capsule: true)   // [mac] Stress test 2026-10-28 #55 (round 6)
+        var tryAgain = UIButton.Configuration.hqEmptyAction()   // [mac] Stress test 2026-10-28 #55 (round 6)
         tryAgain.title = "Try Again"
         return configuration(symbol: "exclamationmark.triangle", title: title, text: reason,
                              primary: HQEmptyAction("Try Again", run: retry),

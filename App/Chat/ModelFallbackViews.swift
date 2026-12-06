@@ -921,7 +921,7 @@ private struct ModelFallbackSheetView: View {
                 .background(codeSurface, in: RoundedRectangle(cornerRadius: dp(12), style: .continuous))
                 .padding(.top, dp(8))
         } label: {
-            Text("Technical details")
+            Text("Technical Details")
                 .font(Font.hq(.subheadline))
                 .foregroundStyle(Color.hqLabel2)
         }

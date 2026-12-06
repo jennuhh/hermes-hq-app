@@ -424,7 +424,7 @@ struct GoalPlainView: View {
                 Image(systemName: "text.alignleft").foregroundStyle(Color.hqLabel2)
             } text: {
                 if model.editingWhy {
-                    TextField("Why it matters", text: $model.whyDraft, axis: .vertical)
+                    TextField("Why It Matters", text: $model.whyDraft, axis: .vertical)
                         .lineLimit(1...6)
                         .focused($focus, equals: .why)
                         .submitLabel(.done)
@@ -542,7 +542,7 @@ struct GoalPlainView: View {
             TaskBand()
             VStack(alignment: .leading, spacing: dp(10)) {
                 if GoalViews.barLine(goal, tasks: model.tasks, now: Date()) != "No plan yet" {
-                    Text("No plan yet")
+                    Text("No Plan Yet")
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.hqLabel2)
                         .accessibilityAddTraits(.isHeader)
@@ -754,7 +754,7 @@ struct GoalPlainView: View {
                 TaskGridRow(last: last) {
                     Image(systemName: "circle").font(Font.hq(.title3).weight(.light)).foregroundStyle(Color.hqLabel3)
                 } text: {
-                    TextField("Add a task", text: $model.newTask)
+                    TextField("Add a Task", text: $model.newTask)
                         .focused($focus, equals: .task)
                         .submitLabel(.done)
                         .onSubmit { model.addTask(); focus = .task }
@@ -772,7 +772,7 @@ struct GoalPlainView: View {
                     TaskGridRow(last: last) {
                         Image(systemName: "plus").foregroundStyle(Color.hqTintText)
                     } text: {
-                        Text("Add a task").foregroundStyle(Color.hqTintText)
+                        Text("Add a Task").foregroundStyle(Color.hqTintText)
                     }
                 }
                 .buttonStyle(.plain)

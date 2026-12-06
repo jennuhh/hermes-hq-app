@@ -109,34 +109,9 @@ struct TaskMoreRow: View {
     }
 }
 
-/// A card's two kinds of button: the filled one, and the quiet ones beside it.
-struct TaskCardButtonStyle: ButtonStyle {
-    var main: Bool
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        let _ = Theme.touch()
-        let label = configuration.label
-            .font(Font.hq(.footnote).weight(.semibold))
-            .lineLimit(1)
-            .padding(.horizontal, dp(12))
-            .padding(.vertical, dp(8))
-            .opacity(configuration.isPressed ? 0.6 : 1)
-            .opacity(enabled ? 1 : 0.45)
-        if DeviceWord.isMac || Theme.isDesktop {
-            let shape = RoundedRectangle(cornerRadius: DeviceWord.isMac ? MacPush.radius : DesktopRows.radius, style: .continuous)
-            label
-                .foregroundStyle(main ? Color.hqOnTint : Color.hqLabel)
-                .background(shape.fill(main ? Color.hqTint : (DeviceWord.isMac ? MacPush.fillColor : Color.clear)))
-                .overlay { if !main { shape.strokeBorder(DeviceWord.isMac ? MacPush.strokeColor : Color.hqStroke, lineWidth: HQShape.hairline) } }
-                .contentShape(shape)
-        } else {
-            label
-                .foregroundStyle(main ? Color.hqOnTint : Color.hqTintText)
-                .background(Capsule().fill(main ? AnyShapeStyle(Color.hqTint) : AnyShapeStyle(Color.hqFill3)))
-                .contentShape(Capsule())
-        }
-    }
+/// A card's two kinds of button: the filled one, and the quiet ones beside it (the button family's small ones).
+enum TaskCardButtons {
+    static func style(main: Bool) -> HQButtonStyle { HQButtonStyle(main ? .primary : .secondary, size: .small) }
 }
 
 /// A card's fill and crisp border on the Tasks & Goal pages (offer cards): always stands out from the page.
@@ -233,7 +208,7 @@ struct TaskOfferCard: View {
                             Text(button.title)
                         }
                     }
-                    .buttonStyle(TaskCardButtonStyle(main: button.main))
+                    .buttonStyle(TaskCardButtons.style(main: button.main))
                     .accessibilityIdentifier("tasks.offer.\(button.title)")
                 }
             }
@@ -276,10 +251,10 @@ struct TaskCloseOfferCard: View {
             }
             HStack(spacing: dp(8)) {
                 Button(yes, action: done)
-                    .buttonStyle(TaskCardButtonStyle(main: true))
+                    .buttonStyle(TaskCardButtons.style(main: true))
                     .accessibilityIdentifier(identifier + ".done")
                 Button(no, action: keep)
-                    .buttonStyle(TaskCardButtonStyle(main: false))
+                    .buttonStyle(TaskCardButtons.style(main: false))
                     .accessibilityIdentifier(identifier + ".keep")
             }
             .disabled(!enabled)

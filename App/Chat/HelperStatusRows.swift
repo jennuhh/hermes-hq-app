@@ -161,7 +161,7 @@ nonisolated enum HelperStatusRows {
                         groups[g].helpers.append(helper)
                     }
                     var member = UpdateMemberRow(id: "\(message.id)|helper-\(call.id)|in", messageId: message.id,
-                                                 mark: .glyph(.subagent), title: "Helper batch", time: message.timestamp,
+                                                 mark: .glyph(.subagent), title: "Helper Batch", time: message.timestamp,
                                                  preview: goals.joined(separator: " · "), full: "")
                     member.steps = [call]
                     groups[g].members.append(member)

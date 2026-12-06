@@ -870,6 +870,7 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
     /// [desktop-segments] Owner 2026-11-05 (Marketplace): SwiftUI's segmented Picker draws iOS 26's glass pill over the
     /// Desktop Look's strip images, so a page's segmented choice goes through `HQSegmentedPicker` (or shows
     /// `DesktopSegmentStrip` itself in the look). A raw one that is never on screen in the look says so with "segments-ok".
+    /// [segments] 2026-12-05: a UIKit one is `HQSegmentedControl`, not a raw `UISegmentedControl`.
     @Test func segmentedPickersGoThroughTheLooksStrip() throws {
         let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("App")
@@ -880,7 +881,7 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
             guard file.pathExtension == "swift", !file.path.contains("/App/Theme/") else { continue }
             let text = try String(contentsOf: file, encoding: .utf8)
             for (number, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated()
-            where line.contains(".pickerStyle(.segmented)") && !line.contains("segments-ok") {
+            where (line.contains(".pickerStyle(.segmented)") || line.contains(" UISegmentedControl(items:")) && !line.contains("segments-ok") {
                 offenders.append("\(file.lastPathComponent):\(number + 1)")
             }
         }

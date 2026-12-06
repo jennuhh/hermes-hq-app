@@ -104,7 +104,7 @@ struct SessionRowView: View {
         }
         .accessibilityActions {
             if let onPR { Button("Show Pull Request", action: onPR) }   // [coding-pr-review]
-            if let onMore, !busy { Button("More actions", action: onMore) }
+            if let onMore, !busy { Button("More Actions", action: onMore) }
         }
     }
 
@@ -432,7 +432,7 @@ struct SessionRowView: View {
 
     /// [project-cards] The second line a chat in a card has only while it needs one: waiting on you, or its bot's step.
     private var cardStatus: (words: String, color: Color)? {
-        if session.status == .needsInput { return ("Needs your input", Color.hqOrange) }
+        if session.status == .needsInput { return ("Needs Your Input", Color.hqOrange) }
         if session.isRunning || session.status == .working {
             return (session.step.map(LiveSteps.line) ?? "Working…", workingInk)
         }
@@ -726,7 +726,7 @@ struct SessionRowView: View {
             }
         } else if session.status == .needsInput {
             // [sessions-m9] The web's order: a live status, the pending line, then the detail (3x-sessions §9.2, §9.4).
-            rest = Text("Needs your input").foregroundStyle(Color.hqOrange)
+            rest = Text("Needs Your Input").foregroundStyle(Color.hqOrange)
         } else if session.isRunning || session.status == .working {
             // [toolnow] The step it is on ("Reading package.json…"), else "Working…".
             rest = Text(session.step.map(LiveSteps.line) ?? "Working…").foregroundStyle(workingInk)
@@ -1519,7 +1519,7 @@ private struct SessionRowMoreButton: View {
         .buttonStyle(.plain)
         .onHover { over = $0 }
         .onDisappear { over = false }
-        .help("More actions")
+        .help("More Actions")
         .accessibilityIdentifier("session-row.hover.more")
     }
 }

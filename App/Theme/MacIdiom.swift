@@ -130,33 +130,10 @@ final class HQStackedEmptyStateView: UIContentUnavailableView {
     }
 }
 
-/// [mac-idiom] SwiftUI's `.borderedProminent` and `.bordered` as the iPad idiom drew them (a tinted capsule): under the
-/// Mac idiom they turned into AppKit push buttons, grey whenever the window wasn't in front. The button's `.tint` still
-/// colours it. In design points.
-struct HQPadBorderedStyle: ButtonStyle {
-    var prominent: Bool
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .padding(.horizontal, dp(14))
-            .padding(.vertical, dp(8))
-            .foregroundStyle(prominent ? AnyShapeStyle(Color.white) : AnyShapeStyle(.tint))
-            .background(prominent ? AnyShapeStyle(.tint) : AnyShapeStyle(.tint.opacity(0.18)), in: Capsule())
-            .opacity(configuration.isPressed ? 0.75 : (enabled ? 1 : 0.45))
-            .contentShape(Capsule())
-    }
-}
-
 extension View {
-    /// `.buttonStyle(.borderedProminent)` (or `.bordered`), kept in the iPad's look under the Mac idiom (`HQPadBorderedStyle`).
-    @ViewBuilder func hqBorderedButtonStyle(prominent: Bool) -> some View {
-        if MacIdiom.on {
-            buttonStyle(HQPadBorderedStyle(prominent: prominent))
-        } else if prominent {
-            buttonStyle(.borderedProminent)
-        } else {
-            buttonStyle(.bordered)
-        }
+    /// `.buttonStyle(.borderedProminent)` (or `.bordered`): the button family's primary or secondary (`hqButton`), so
+    /// the Mac idiom draws its push button, not an AppKit one that went grey whenever the window wasn't in front.
+    func hqBorderedButtonStyle(prominent: Bool) -> some View {
+        hqButton(prominent ? .primary : .secondary)
     }
 }

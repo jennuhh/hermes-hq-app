@@ -187,7 +187,7 @@ final class ArtifactTextViewController: UIViewController, UITextViewDelegate {
 
     private func showFailure(_ error: Error) {
         var config = HQEmptyState.configuration(symbol: "doc.questionmark", title: failureTitle ?? "Couldn’t Open This File", text: ArtifactFiles.failureText(error, image: false))
-        var retry = UIButton.Configuration.hqMacPush(or: .hqFilled(), capsule: true)   // [mac] Stress test 2026-10-28 #55 (round 6)
+        var retry = UIButton.Configuration.hqEmptyAction()   // [mac] Stress test 2026-10-28 #55 (round 6)
         retry.title = "Try Again"
         config.button = retry
         config.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.reload() }

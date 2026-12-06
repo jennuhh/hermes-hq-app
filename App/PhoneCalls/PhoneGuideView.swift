@@ -30,7 +30,7 @@ struct PhoneGuideView: View {
                     detail: "Tap Check my setup in Phone Calls (Beta) to confirm your key, number, Voice API connection, outbound profile, assistant, and balance all pass."
                 )
             } header: {
-                Text("Quick setup")
+                Text("Quick Setup")
             }
 
             Section {
@@ -41,7 +41,7 @@ struct PhoneGuideView: View {
                 )
                 guideRow(
                     symbol: "phone.fill",
-                    title: "Start a call manually",
+                    title: "Start a Call Manually",
                     detail: "Open any chat, tap ⋯ (More) › Phone Call, pick Someone else or Myself, enter the phone number and purpose, then tap Review call to check the exact opening line before dialing."
                 )
                 guideRow(
@@ -52,7 +52,7 @@ struct PhoneGuideView: View {
                 guideRow(
                     symbol: "text.Append",
                     symbolFallback: "doc.text",
-                    title: "Automatic chat summary",
+                    title: "Automatic Chat Summary",
                     detail: "When the call ends, Hermes HQ posts a summary card, any questions you answered, and the transcript back into the chat so your bot knows what happened."
                 )
             } header: {
@@ -110,7 +110,7 @@ struct PhoneGuideView: View {
                 }
                 .padding(.vertical, dp(2))
             } header: {
-                Text("Calling outside your own number")
+                Text("Calling Outside Your Own Number")
             }
         }
         .hqGroupedPage()

@@ -966,7 +966,7 @@ nonisolated enum SessionRowWords {
     /// The live status words, when the chat has a live turn: the step it is on ("Reading package.json…"), if known.
     static func statusWords(_ status: SessionStatus, step: String? = nil) -> String? {
         switch status {
-        case .needsInput: "Needs your input"
+        case .needsInput: "Needs Your Input"
         case .working: step.map(LiveSteps.line) ?? "Working…"
         default: nil
         }

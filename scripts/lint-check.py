@@ -91,7 +91,8 @@ RE_RAW_FONT_PATTERNS = [
 RE_RAW_GLASS = re.compile(
     r"Configuration\.(glass|prominentGlass|clearGlass|prominentClearGlass)\(\)|\.glassEffect\(|\.buttonStyle\(\.glass"
 )
-RE_SEGMENTED_PICKER = re.compile(r"\.pickerStyle\(\.segmented\)")
+# [segments] A raw UIKit one too: the app's twin is HQSegmentedControl (App/Kit/HQSegments.swift).
+RE_SEGMENTED_PICKER = re.compile(r"\.pickerStyle\(\.segmented\)|(?<!\w)UISegmentedControl\(items:")
 RE_GLASS_SHEET_MARKER = re.compile(r"ChatSheet\.wrap\(|MenusSheet\.wrap\(|hqGlassPage\(\)")
 RE_OPAQUE_SHEET_ON_GLASS = re.compile(
     r"hqOpaqueGroupedPage\(\)|(?:ackgroundColor|\.background\()\s*=?\s*(?:HQPalette\.groupedPage|Color\.hqGroupedPage)\b"

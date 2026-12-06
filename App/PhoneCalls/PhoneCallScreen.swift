@@ -66,13 +66,13 @@ struct PhoneCallScreen: View {
                 VStack(spacing: dp(8)) {
                     let activeTitle = call.name ?? phoneShown(call.to)
                     let activeSubtitle = call.name == nil ? nil : phoneShown(call.to)
-                    PhoneScreenHeader(title: call.active ? activeTitle : "Call summary",
+                    PhoneScreenHeader(title: call.active ? activeTitle : "Call Summary",
                                       subtitle: call.active ? activeSubtitle : dateLabel(call.placedAt), close: close) {
                         Menu {
-                            Button("Copy number", systemImage: "doc.on.doc") {
+                            Button("Copy Number", systemImage: "doc.on.doc") {
                                 UIPasteboard.general.string = call.to
                                 Haptics.play(.success)
-                                HQAnnounce.say("Number copied")
+                                HQAnnounce.say("Number Copied")
                             }
                             if !call.active {
                                 if call.outcome == .voicemail && call.voicemailChoice == .hangUp {
@@ -82,14 +82,14 @@ struct PhoneCallScreen: View {
                                     }
                                     .accessibilityIdentifier("phone.call.share")
                                 }
-                                Button("Delete this call", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                                Button("Delete This Call", systemImage: "trash", role: .destructive) { confirmDelete = true }
                             }
                         } label: {
                             Image(systemName: "ellipsis").font(Font(HQFont.scaled(17, weight: .semibold, like: .headline, cap: 17)))
                                 .frame(width: dp(44), height: dp(44))
                                 .background(Color.phoneCardFill, in: .circle)
                         }
-                        .accessibilityLabel("Call options")
+                        .accessibilityLabel("Call Options")
                         .accessibilityIdentifier("phone.call.options")
                     }
                     if !call.active {
@@ -104,8 +104,8 @@ struct PhoneCallScreen: View {
                 }
                 .animation(HQMotion.swiftUI(.easeInOut(duration: HQMotion.move)), value: call.active)
                 .onChange(of: questionKey(call)) { _, _ in answer = "" }
-                .confirmationDialog("Delete this call?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                    Button("Delete this call", role: .destructive) { controller.deleteCall(id); close() }
+                .confirmationDialog("Delete This Call?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                    Button("Delete This Call", role: .destructive) { controller.deleteCall(id); close() }
                     Button("Cancel", role: .cancel) { }
                 } message: {
                     Text("The call and its transcript will be removed from this device.")
@@ -114,7 +114,7 @@ struct PhoneCallScreen: View {
                 .onDisappear { controller.sheetDisappeared(call.sessionID) }
             } else {
                 VStack(spacing: dp(16)) {
-                    PhoneScreenHeader(title: "Call summary", close: close)
+                    PhoneScreenHeader(title: "Call Summary", close: close)
                     Text("This call is no longer in your history.").foregroundStyle(Color.hqLabel2)
                     Spacer()
                 }
@@ -155,8 +155,8 @@ struct PhoneCallScreen: View {
                 .scrollBounceBehavior(.basedOnSize)
             }
             issue(call)
-            Button("Cancel call", role: .destructive) { run(.hangUp) }
-                .buttonStyle(PhoneActionStyle(fill: .hqRed, ink: Color(uiColor: PhoneCardColors.onRed), radius: 16, minHeight: dp(50)))
+            Button("Cancel Call", role: .destructive) { run(.hangUp) }
+                .buttonStyle(HQButtonStyle(.destructive, size: .large, fullWidth: true, fill: .hqRed, ink: Color(uiColor: PhoneCardColors.onRed)))
                 .disabled(call.state == .ending)
                 .padding(.bottom, dp(6))
                 .padding(.horizontal, dp(16))
@@ -236,9 +236,9 @@ struct PhoneCallScreen: View {
         return HStack(spacing: dp(12)) {
             PhoneMarkView(mark: waiting ? .warning : .phone, size: dp(38))
             VStack(alignment: .leading, spacing: dp(4)) {
-                Text(waiting ? "Waiting on you" : call.statusText)
+                Text(waiting ? "Waiting on You" : call.statusText)
                     .font(Font.hq(.headline)).accessibilityIdentifier("phone.call.status")
-                Text(waiting ? "They are holding" : call.recorded ? "Recorded" : "Not recorded")
+                Text(waiting ? "They Are Holding" : call.recorded ? "Recorded" : "Not Recorded")
                     .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     .accessibilityIdentifier("phone.call.recorded")
             }
@@ -302,7 +302,7 @@ struct PhoneCallScreen: View {
                     .frame(minHeight: dp(44)).contentShape(.rect)
                     .accessibilityIdentifier("phone.answer")
                 if !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Button("Send answer", systemImage: "arrow.up.circle.fill") { run(.answer(question, answer)) }
+                    Button("Send Answer", systemImage: "arrow.up.circle.fill") { run(.answer(question, answer)) }
                         .labelStyle(.iconOnly).frame(minWidth: dp(44), minHeight: dp(44))
                 }
             }
@@ -325,7 +325,7 @@ struct PhoneCallScreen: View {
 
     private func choiceButton(_ choice: String, question: PhoneTranscript.Question) -> some View {
         Button(choice) { run(.answer(question, choice)) }
-            .buttonStyle(PhoneActionStyle(fill: .hqTint, ink: Color(uiColor: PhoneCardColors.onAccent)))
+            .buttonStyle(HQButtonStyle(.primary, size: .large, fullWidth: true, ink: Color(uiColor: PhoneCardColors.onAccent)))
     }
 
     private func dock(_ call: PhoneCallRecord) -> some View {
@@ -354,7 +354,7 @@ struct PhoneCallScreen: View {
                     .background(Color.phoneCardFill, in: .capsule)
                     .shadow(color: .black.opacity(0.08), radius: 4, y: 1)
                     .disabled(call.state == .ending || call.sendingMessage)
-                    Button("Hang up", systemImage: "phone.down.fill", role: .destructive) { armHangUp() }
+                    Button("Hang Up", systemImage: "phone.down.fill", role: .destructive) { armHangUp() }
                         .labelStyle(.iconOnly)
                         .font(Font(HQFont.scaled(22, weight: .semibold, like: .title3, cap: 22)))
                         .foregroundStyle(Color(uiColor: PhoneCardColors.onRed))
@@ -378,7 +378,7 @@ struct PhoneCallScreen: View {
     private func hangUpQuestion(_ call: PhoneCallRecord) -> some View {
         let big = typeSize.isAccessibilitySize
         let layout = big ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(8))) : AnyLayout(HStackLayout(spacing: dp(10)))
-        let end = Button("End call", role: .destructive) {
+        let end = Button("End Call", role: .destructive) {
             guard hangUpGuard.confirm() else { return }
             hangUpDisarmTask?.cancel()
             hangUpDisarmTask = nil
@@ -393,7 +393,7 @@ struct PhoneCallScreen: View {
         .buttonStyle(.plain)
         .disabled(call.state == .ending)
         .accessibilityIdentifier("phone.hangup.confirm")
-        let keep = Button("Keep call") {
+        let keep = Button("Keep Call") {
             guard hangUpGuard.keep() else { return }
             disarmHangUp()
             Haptics.play(.selection)
@@ -407,7 +407,7 @@ struct PhoneCallScreen: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("phone.hangup.cancel")
         return layout {
-            Text("End this call?")
+            Text("End This Call?")
                 .font(Font.hq(.subheadline).weight(.semibold))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(big ? 2 : 1).minimumScaleFactor(0.8)
@@ -575,7 +575,7 @@ struct PhoneConversation: View {
             }
             .overlay(alignment: .bottom) {
                 if !following && !readOnly {
-                    Button("Jump to newest", systemImage: "arrow.down") {
+                    Button("Jump to Newest", systemImage: "arrow.down") {
                         following = true
                         withAnimation(HQMotion.swiftUI(.easeInOut(duration: HQMotion.move))) { position.scrollTo(edge: .bottom) }
                     }
@@ -636,7 +636,7 @@ private struct PhoneCallSummary: View {
                             if finished && call.summary == nil && call.summaryFinished == false {
                                 HStack(spacing: dp(6)) {
                                     ProgressView().controlSize(.mini).accessibilityHidden(true)
-                                    Text("Generating summary…")
+                                    Text("Generating Summary…")
                                 }
                                 .font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
                             }
@@ -683,10 +683,10 @@ private struct PhoneCallSummary: View {
                             ShareLink(item: shareText) {
                                 Text(item.rawValue)
                             }
-                            .buttonStyle(PhoneActionStyle())
+                            .buttonStyle(PhoneCallButtons.quiet)
                             .accessibilityIdentifier("phone.call.share")
                         } else {
-                            Button(item.rawValue) { action(item) }.buttonStyle(PhoneActionStyle())
+                            Button(item.rawValue) { action(item) }.buttonStyle(PhoneCallButtons.quiet)
                         }
                     }
                 }
@@ -720,7 +720,7 @@ private struct PhoneCallSummary: View {
         VStack(spacing: dp(8)) {
             ZStack {
                 PhoneMarkView(mark: .outcome(call.outcome), size: dp(54)).opacity(call.settled ? 1 : 0)
-                if !call.settled { ProgressView().accessibilityLabel("Checking how the call ended") }
+                if !call.settled { ProgressView().accessibilityLabel("Checking How the Call Ended") }
             }
             Text(PhoneCallPresentation.title(call.outcome, duration: call.duration))
                 .font(Font.hq(.title2).weight(.bold)).accessibilityIdentifier("phone.call.status")

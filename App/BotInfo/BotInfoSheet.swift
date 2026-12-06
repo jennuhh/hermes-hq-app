@@ -627,7 +627,7 @@ struct BotInfoView: View {
     @State private var barBottom: CGFloat = 0
 
     private var tabsStrip: some View {
-        WholeLabelTabs(tabs: model.tabs, title: \.title, selection: Binding(get: { model.tab }, set: { model.select($0) }),
+        HQSegmentedTabs(tabs: model.tabs, title: \.title, selection: Binding(get: { model.tab }, set: { model.select($0) }),
                        identifier: "bot-info.tab")
     }
 

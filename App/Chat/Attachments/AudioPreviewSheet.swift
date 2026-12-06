@@ -454,7 +454,7 @@ private struct PlayButtonFace: ViewModifier {
     func body(content: Content) -> some View {
         if solid {
             content
-                .buttonStyle(SolidPlayStyle())
+                .buttonStyle(HQButtonStyle(.icon, look: .native, fill: .hqTint))   // the accent disc, every look
         } else {
             content
                 .hqGlassButtonStyle()
@@ -462,19 +462,6 @@ private struct PlayButtonFace: ViewModifier {
         }
     }
 }
-
-private struct SolidPlayStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(Color.hqOnTint)
-            .tint(Color.hqOnTint)                                // the loading spinner
-            .background(Circle().fill(Color.hqTint))
-            .opacity(configuration.isPressed ? 0.7 : enabled ? 1 : 0.5)
-            .contentShape(Circle())
-    }
-}
-
 
 /// [memo-slim] The sound's shape as thin bars across the scrubber's width, those before `played` in the tint.
 struct AudioShapeBars: View {

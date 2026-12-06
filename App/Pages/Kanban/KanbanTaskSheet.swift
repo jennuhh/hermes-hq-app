@@ -894,7 +894,7 @@ struct KanbanTaskView: View {
                     .background(RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : MacPush.radius, style: .continuous).fill(Color.hqTint))
                     .contentShape(Rectangle())
             }
-            .buttonStyle(MacPopUpButtonStyle())
+            .buttonStyle(HQPressStyle.popUp)
             .disabled(model.busy.contains("move"))
             .opacity(model.busy.contains("move") ? 0.6 : 1)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1841,7 +1841,7 @@ private struct TaskCallout: View {
                                     .background(RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : MacPush.radius, style: .continuous).fill(Color.hqTint))
                                     .contentShape(Rectangle())
                             }
-                            .buttonStyle(MacPopUpButtonStyle())
+                            .buttonStyle(HQPressStyle.popUp)
                             .disabled(model.busy.contains("move"))
                             .opacity(model.busy.contains("move") ? 0.6 : 1)
                             .accessibilityIdentifier("kanban.task.primary")

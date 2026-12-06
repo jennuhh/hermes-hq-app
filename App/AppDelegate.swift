@@ -209,7 +209,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
         ThemeDebugHooks.applyBeforeLaunch()            // [desktoplook] before anything reads the stored theme
         #endif
         #if !targetEnvironment(macCatalyst)
-        DesktopSegments.macTitles(UISegmentedControl.appearance())   // [ui-sizing] segments at the UI Scale from launch
+        HQSegmentStyle.macTitles(UISegmentedControl.appearance())   // [ui-sizing] segments at the UI Scale from launch
         #endif
         KeyboardTapOut.install(on: window)             // [tap-out] a tap off the keyboard ticks, then closes it
         AppearanceSetting.apply(to: window)            // settings stream: System / Light / Dark before the first frame

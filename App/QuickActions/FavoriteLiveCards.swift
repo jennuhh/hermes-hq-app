@@ -497,7 +497,7 @@ struct FavoriteNeedsYouCard: View {
             if items.isEmpty {
                 Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: dp(4)) {
-                    Text("All caught up")
+                    Text("All Caught Up")
                         .font(Font.hq(.headline))
                         .foregroundStyle(Color.hqLabel)
                     Text("Approvals, waiting tasks, failed jobs, and active bots appear here.")
@@ -715,7 +715,7 @@ struct FavoriteGroupChatCard: View {
                             .font(Font.hq(.caption))
                             .foregroundStyle(Color.hqLabel2)
                     } else {
-                        Text("Group chat")
+                        Text("Group Chat")
                             .font(Font.hq(.caption))
                             .foregroundStyle(Color.hqLabel2)
                     }
@@ -1322,7 +1322,7 @@ struct FavoriteApprovalsCard: View {
             } else {
                 Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: dp(4)) {
-                    Text("No approvals waiting")
+                    Text("No Approvals Waiting")
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
                     Text("Tool permissions and bot questions show here for one-tap answers.")
@@ -1377,7 +1377,7 @@ struct FavoriteActiveRunsCard: View {
             if runs.isEmpty {
                 Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: dp(4)) {
-                    Text("All quiet")
+                    Text("All Quiet")
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
                     Text("Running bots and background helpers stream live here.")
@@ -1716,7 +1716,7 @@ struct FavoriteProactivityCard: View {
             case .notInstalled:
                 Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: dp(4)) {
-                    Text("Not installed")
+                    Text("Not Installed")
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
                     Text("Install Proactivity in Settings for morning check-ins and open items.")
@@ -1829,7 +1829,7 @@ struct FavoriteProactivityCard: View {
     private func offBody(profile: String, botName: String, busy: Bool) -> some View {
         Spacer(minLength: 0)
         VStack(alignment: .leading, spacing: dp(4)) {
-            Text("Proactivity is off")
+            Text("Proactivity Is Off")
                 .font(Font.hq(.subheadline).weight(.semibold))
                 .foregroundStyle(Color.hqLabel)
             Text("Nothing is read, noted, or sent for \(botName).")
@@ -1886,7 +1886,7 @@ struct FavoriteProactivityCard: View {
                     .font(Font.hq(.subheadline))
                     .foregroundStyle(status.checkingInNow || busy ? Color.hqTint : Color.hqGreen)
                     .accessibilityHidden(true)
-                Text(status.checkingInNow || busy ? "Checking in…" : "All caught up")
+                Text(status.checkingInNow || busy ? "Checking in…" : "All Caught Up")
                     .font(Font.hq(.subheadline).weight(.semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
@@ -1936,7 +1936,7 @@ struct FavoriteProactivityCard: View {
                     .foregroundStyle(checking ? Color.hqTint : Color.hqGreen)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: dp(2)) {
-                    Text(checking ? "Checking in right now" : "All caught up")
+                    Text(checking ? "Checking in right now" : "All Caught Up")
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
                     Text(emptyDetail(status: status, checking: checking))

@@ -117,9 +117,9 @@ struct TaskPlainView: View {
                 Image(systemName: "sparkles").foregroundStyle(Color.hqLabel2)
             } text: {
                 VStack(alignment: .leading, spacing: dp(6)) {
-                    Text("Suggested title").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                    Text("Suggested Title").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     Text(suggestion).textSelection(.enabled)
-                    Button("Use suggested title") {
+                    Button("Use Suggested Title") {
                         let original = task.title
                         Task { if await !model.store.acceptSuggestedTitle(task.id, suggestion: suggestion, forTitle: original) { PagesHaptics.error() } }
                     }
@@ -739,7 +739,7 @@ struct TaskPlainView: View {
                     TaskGridRow(last: done.isEmpty) {
                         Image(systemName: "circle").font(Font.hq(.title3).weight(.light)).foregroundStyle(Color.hqLabel3)
                     } text: {
-                        TextField("Add step", text: $model.newStep)
+                        TextField("Add Step", text: $model.newStep)
                             .focused($focus, equals: .step)
                             .submitLabel(.done)
                             .onSubmit { model.addStep(); focus = .step }
@@ -759,7 +759,7 @@ struct TaskPlainView: View {
                         TaskGridRow(last: done.isEmpty) {
                             Image(systemName: "plus").foregroundStyle(Color.hqTintText)
                         } text: {
-                            Text("Add step").foregroundStyle(Color.hqTintText)
+                            Text("Add Step").foregroundStyle(Color.hqTintText)
                         }
                     }
                     .buttonStyle(.plain)

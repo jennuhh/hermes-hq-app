@@ -856,51 +856,6 @@ private struct DesktopGroup<Content: View>: View {
     }
 }
 
-/// UI Scale's five presets as the desktop's outlined segments: one bordered box, the chosen one filled with the
-/// accent (phone-ui-desktop.css segmented control). One element per preset, the chosen one marked selected.
-struct ScaleSegments: View {
-    var selected: Int
-    var pick: (Int) -> Void
-
-    var body: some View {
-        let radius = min(DesktopRows.radius, 18)
-        HStack(spacing: 0) {
-            ForEach(Array(ThemeState.scalePresets.enumerated()), id: \.element) { index, percent in
-                let on = percent == selected
-                let last = index == ThemeState.scalePresets.count - 1
-                Button { pick(percent) } label: {
-                    Text("\(percent)%")
-                        .font(Font.hq(.footnote).weight(on && !DeviceWord.isMac ? .semibold : .regular))   // [type] Mac: the fill shows the choice
-                        .foregroundStyle(on ? Color.hqOnTint : Color.hqLabel)
-                        // [mac] No shrinking to fit on the Mac (a candidate in the Mac 479 layout-loop crash: a label that may
-                        // scale measures differently pass to pass); the Mac's segments are wide enough at every UI Scale.
-                        .lineLimit(1).minimumScaleFactor(DeviceWord.isMac ? 1 : 0.7)
-                        .frame(maxWidth: .infinity, minHeight: dp(36))
-                        // The fill's own corners (the box isn't clipped: a clip would cut the taller hit area below).
-                        .background(on ? Color.hqTint : Color.clear,
-                                    in: UnevenRoundedRectangle(topLeadingRadius: index == 0 ? radius : 0, bottomLeadingRadius: index == 0 ? radius : 0,
-                                                               bottomTrailingRadius: last ? radius : 0, topTrailingRadius: last ? radius : 0))
-                        // UX #160: drawn 36 pt tall, touched over 44 pt.
-                        .padding(.vertical, dp(4))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.vertical, -dp(4))
-                .accessibilityLabel("\(percent)%")
-                .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
-                .accessibilityIdentifier("theme.uiScale.\(percent)")
-                if index < ThemeState.scalePresets.count - 1 {
-                    HQHairline(axis: .vertical, color: .hqStroke, length: 36)
-                }
-            }
-        }
-        .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("UI Scale")   // UX #160: VoiceOver names the group on entering it
-        .accessibilityIdentifier("theme.uiScale")
-    }
-}
-
 // MARK: - Skin grid
 
 struct SkinGrid: View {
@@ -1198,7 +1153,7 @@ struct DesktopThemeRows: View {
     /// [macpass-settings] The iOS look pulls a row in by the capsule's 44 pt touch target. The Mac draws its own push
     /// button there (`hqRowActionButtonStyle`), which has no such target, so pulling in left Copy Link touching the
     /// card's bottom edge.
-    static var buttonOverhang: CGFloat { DeviceWord.isMac ? 0 : RowActionButtonStyle.targetOverhang }
+    static var buttonOverhang: CGFloat { DeviceWord.isMac ? 0 : HQButtonMetrics.targetOverhang }
     /// At the accessibility text sizes a title and its button no longer fit side by side (stress round 2: the title
     /// broke inside words and "Added" wrapped): the button goes under the title, as the skin grid goes to one column.
     @Environment(\.dynamicTypeSize) private var typeSize

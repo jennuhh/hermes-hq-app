@@ -28,8 +28,8 @@ nonisolated enum PhoneMark: Equatable, Sendable {
 
 nonisolated enum PhoneCallPresentation {
     enum Action: String, Equatable, Sendable {
-        case again = "Call again"
-        case leave = "Leave a message"
+        case again = "Call Again"
+        case leave = "Leave a Message"
         case transcript = "Transcript"
         case share = "Share"
     }
@@ -53,10 +53,10 @@ nonisolated enum PhoneCallPresentation {
     static func title(_ outcome: PhoneOutcome?, duration: Int?) -> String {
         switch outcome {
         case .finished: duration.map { "Finished · " + Self.duration($0) } ?? "Finished"
-        case .voicemail: "Went to voicemail"
-        case .couldNotConnect, .noSuchNumber: "Couldn't connect"
+        case .voicemail: "Went to Voicemail"
+        case .couldNotConnect, .noSuchNumber: "Couldn't Connect"
         case let outcome?: phoneOutcomeTitle(outcome, duration: nil)
-        case nil: "Wrapping up…"
+        case nil: "Wrapping Up…"
         }
     }
 
@@ -92,14 +92,14 @@ nonisolated enum PhoneCallPresentation {
         var facts: [Fact] = []
         if call.outcome == .voicemail {
             if let seconds = call.duration { facts.append(Fact("Duration", duration(seconds))) }
-            facts.append(Fact("Message left", call.messageLeft ? "Yes" : "No"))
+            facts.append(Fact("Message Left", call.messageLeft ? "Yes" : "No"))
         }
         let initiated = call.events.first { $0.name == "call.initiated" }?.occurredAt
         let unansweredRing = call.outcome == .noAnswer ? initiated.flatMap { start in
             call.endedAt.map { $0.timeIntervalSince(start) }
         } : nil
         if let ring = call.ringSeconds ?? unansweredRing {
-            facts.append(Fact("Rang for", duration(Int(ring.rounded()))))
+            facts.append(Fact("Rang For", duration(Int(ring.rounded()))))
         }
         facts.append(Fact("Recording", call.recorded ? "On" : "Off"))
         let delivery: String
@@ -107,9 +107,9 @@ nonisolated enum PhoneCallPresentation {
         case .sent: delivery = "Yes"
         case .pending: delivery = "Waiting for the chat to open"
         case .off: delivery = "Off"
-        case .none: delivery = sendsResults ? "Waiting to send" : "Off"
+        case .none: delivery = sendsResults ? "Waiting to Send" : "Off"
         }
-        facts.append(Fact("Sent to chat", delivery))
+        facts.append(Fact("Sent to Chat", delivery))
         return facts
     }
 

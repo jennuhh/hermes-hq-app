@@ -543,23 +543,17 @@ struct UIScaleRow: View {
     var state: ThemeState
     var symbol: String?
 
-    @ViewBuilder private var picker: some View {
-        if !state.desktopLook {
-            // Native rounded segmented control in the Native look (compact right-aligned on Mac, matching Density).
-            HQSegmentedPicker("UI Scale", options: ThemeState.scalePresets.map { ("\($0)%", $0) },
-                              selection: Binding(get: { state.uiScalePercent }, set: { percent in
-                                  guard percent != state.uiScalePercent else { return }
-                                  Haptics.play(.selection)
-                                  Theme.shared.setUIScale(percent)
-                              }), ticks: false, wholeLabels: DeviceWord.isMac)
-                .labelsHidden()
-                .accessibilityIdentifier("theme.uiScale")
-        } else {
-            ScaleSegments(selected: state.uiScalePercent) { percent in
-                Haptics.play(.selection)
-                Theme.shared.setUIScale(percent)
-            }
-        }
+    /// [segments] The one segmented control in both looks (the desktop strip draws the Desktop Look's presets).
+    private var picker: some View {
+        HQSegmentedPicker("UI Scale", options: ThemeState.scalePresets.map { ("\($0)%", $0) },
+                          selection: Binding(get: { state.uiScalePercent }, set: { percent in
+                              guard percent != state.uiScalePercent else { return }
+                              Haptics.play(.selection)
+                              Theme.shared.setUIScale(percent)
+                          }), ticks: false, wholeLabels: DeviceWord.isMac,
+                          segmentIdentifier: { "theme.uiScale.\($0)" })
+            .labelsHidden()
+            .accessibilityIdentifier("theme.uiScale")
     }
 
     var body: some View {

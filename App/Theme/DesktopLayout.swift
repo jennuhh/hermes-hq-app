@@ -154,101 +154,19 @@ extension View {
     }
 }
 
-/// A press in the look: the flat rounded inset box over the whole control, no scale, no shadow.
-struct DesktopPressStyle: ButtonStyle {
-    var inset: EdgeInsets = EdgeInsets(top: dp(2), leading: -dp(6), bottom: dp(2), trailing: -dp(6))
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background {
-                if configuration.isPressed {
-                    RoundedRectangle(cornerRadius: DesktopRows.radius).fill(Color(uiColor: HQPalette.cellPressed)).padding(inset)
-                }
-            }
-    }
-}
-
-/// The desktop's outlined button (Bot Info's quick actions, a sheet's secondary button): no fill at rest, a 1 pt
-/// stroke, the active-row fill pressed (phone-ui-desktop.css:352-354).
-struct DesktopOutlinedButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(Color.hqLabel)
-            .padding(.horizontal, dp(12))
-            .padding(.vertical, dp(8))
-            .background(configuration.isPressed ? Color(uiColor: HQPalette.cellPressed) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: DesktopRows.radius))
-            .overlay(RoundedRectangle(cornerRadius: DesktopRows.radius).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
-            .opacity(enabled ? 1 : 0.45)
-            .contentShape(RoundedRectangle(cornerRadius: DesktopRows.radius))
-    }
-}
-
-/// A row's trailing action in the iOS look: a ~28 pt capsule (bordered: grey fill, tint text; prominent: tint fill) drawn
-/// inside a 44 pt tall touch target, so the row stays compact and the button stays easy to hit (stress round 1: 34 pt
-/// targets were too small).
-struct RowActionButtonStyle: ButtonStyle {
-    /// How far the 44 pt touch target reaches past a default-size capsule, above and below. A one-line row pulls in
-    /// by this much so the target overlaps the row's own padding rather than making the row taller.
-    static let targetOverhang: CGFloat = MacIdiom.pt(10)
-    var prominent = false
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.font) private var font
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(font ?? Font.hq(.subheadline).weight(.semibold))
-            .foregroundStyle(prominent ? Color.hqOnTint : Color.hqTintText)
-            .padding(.horizontal, dp(12))
-            .padding(.vertical, dp(6))
-            .background(prominent ? AnyShapeStyle(Color.hqTint) : AnyShapeStyle(Color.hqFill3), in: Capsule())
-            .opacity(configuration.isPressed ? 0.6 : enabled ? 1 : 0.45)
-            .frame(minHeight: dp(44))
-            .contentShape(Rectangle())
-    }
-}
-
-/// The desktop's primary button: the accent, square-cornered, no glass.
-struct DesktopProminentButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(Color.hqOnTint)
-            .padding(.horizontal, dp(14))
-            .padding(.vertical, dp(8))
-            .background(Color.hqTint.opacity(configuration.isPressed ? 0.8 : 1), in: RoundedRectangle(cornerRadius: DesktopRows.radius))
-            .opacity(enabled ? 1 : 0.45)
-            .contentShape(RoundedRectangle(cornerRadius: DesktopRows.radius))
-    }
-}
-
 extension View {
-    /// `.buttonStyle(.glass)` with the look off; the desktop's outlined button with it on.
-    @ViewBuilder func hqGlassButtonStyle() -> some View {
-        if Theme.isDesktop { self.buttonStyle(DesktopOutlinedButtonStyle()) }
-        else if Theme.solidChrome { self.buttonStyle(.bordered).tint(Color.hqLabel) }   // [paper-solid] a soft grey pill
-        else { self.buttonStyle(.glass) }
-    }
+    /// `.buttonStyle(.glass)` with the look off; the desktop's outlined button with it on (`hqButton`).
+    func hqGlassButtonStyle() -> some View { hqButton(.secondary, glass: true) }
 
-    /// `.buttonStyle(.bordered)` with the look off; the desktop's outlined button with it on.
-    @ViewBuilder func hqBorderedButtonStyle() -> some View {
-        // [mac] Stress test 2026-10-28 #55 (round 6): the Mac's one push button in both looks (#50 drew a rounded
-        // `.bordered` in the iOS look, which kept iOS's tinted fill and link-blue words).
-        if DeviceWord.isMac { self.buttonStyle(MacPushButtonStyle()) }
-        else if Theme.isDesktop { self.buttonStyle(DesktopOutlinedButtonStyle()) }
-        else { self.buttonStyle(.bordered) }
-    }
+    /// `.buttonStyle(.bordered)` with the look off; the desktop's outlined button with it on; the Mac's push button in
+    /// both looks ([mac] stress test 2026-10-28 #55, round 6) (`hqButton`).
+    func hqBorderedButtonStyle() -> some View { hqButton(.secondary) }
 
     /// A small action at a row's trailing edge (Get, Connect, Approve, Add): a small capsule like the App Store's, not a
-    /// full-height button (owner 2026-10-16: rows read too big). The look keeps its own outlined button.
-    @ViewBuilder func hqRowActionButtonStyle(prominent: Bool = false) -> some View {
-        // [mac] Stress test 2026-10-28 #55 (round 6): Get, Connect, Approve as the Mac's push button in both looks.
-        if DeviceWord.isMac {
-            self.buttonStyle(MacPushButtonStyle(kind: prominent ? .prominent : .plain))
-        } else if Theme.isDesktop {
-            if prominent { self.buttonStyle(DesktopProminentButtonStyle()) } else { self.buttonStyle(DesktopOutlinedButtonStyle()) }
-        } else {
-            self.buttonStyle(RowActionButtonStyle(prominent: prominent))
-        }
+    /// full-height button (owner 2026-10-16: rows read too big), inside a 44 pt touch target. The look keeps its own
+    /// outlined button; the Mac its push button (`HQButtonStyle`, regular).
+    func hqRowActionButtonStyle(prominent: Bool = false) -> some View {
+        buttonStyle(HQButtonStyle(prominent ? .primary : .secondary, touchTarget: true))
     }
 
     /// A row that draws nothing behind it (a note standing on the page): in the look its section gets no outline.
@@ -256,20 +174,14 @@ extension View {
         if Theme.isDesktop { self.background(DesktopBareRowMarker()) } else { self }
     }
 
-    /// `.buttonStyle(.borderedProminent)` with the look off; the desktop's accent button with it on.
-    @ViewBuilder func hqProminentButtonStyle() -> some View {
-        // [mac] Stress test 2026-10-28 #55 (round 6): the Mac's default push button (accent, rounded) in both looks.
-        if DeviceWord.isMac { self.buttonStyle(MacPushButtonStyle(kind: .prominent)) }
-        else if Theme.isDesktop { self.buttonStyle(DesktopProminentButtonStyle()) } else { self.buttonStyle(.borderedProminent).hqInkLabel() }
-    }
+    /// `.buttonStyle(.borderedProminent)` with the look off; the desktop's accent button with it on; the Mac's default
+    /// push button in both looks (`hqButton`).
+    func hqProminentButtonStyle() -> some View { hqButton(.primary) }
 
-    /// `.buttonStyle(.glassProminent)` with the look off; the desktop's accent button with it on.
+    /// `.buttonStyle(.glassProminent)` with the look off; the desktop's accent button with it on; the Mac's default push
+    /// button ([mac] stress test 2026-10-28 #55, round 6).
     @ViewBuilder func hqGlassProminentButtonStyle() -> some View {
-        // [mac] Stress test 2026-10-28 #55 (round 6): the Mac's default push button (accent, rounded) in both looks.
-        if DeviceWord.isMac { self.buttonStyle(MacPushButtonStyle(kind: .prominent)) }
-        else if Theme.isDesktop { self.buttonStyle(DesktopProminentButtonStyle()) }
-        else if Theme.solidChrome { self.buttonStyle(.borderedProminent).hqInkLabel() }   // [paper-solid]
-        else { self.buttonStyle(.glassProminent).hqInkLabel() }
+        if DeviceWord.isMac { hqButton(.primary) } else { hqButton(.primary, glass: true) }
     }
 
     /// [paper-ink] A prominent button's words in an ink skin (Paper): the accent's own ink, since iOS writes them white
@@ -282,8 +194,7 @@ extension View {
     /// All). Elsewhere the prominent button it was; on the Mac the plain push button, since it isn't the page's one
     /// default action (Kanban's io New Task… was a white-on-grey capsule that read as switched off).
     @ViewBuilder func hqEmptyActionButtonStyle(glass: Bool = false) -> some View {
-        if DeviceWord.isMac { self.buttonStyle(MacPushButtonStyle()) }
-        else if glass { self.hqGlassProminentButtonStyle() } else { self.hqProminentButtonStyle() }
+        if DeviceWord.isMac { hqButton(.secondary) } else { hqButton(.primary, glass: glass) }
     }
 }
 
@@ -295,11 +206,13 @@ struct DesktopSegmentStrip<Value: Hashable>: View {
     @Binding var selection: Value
     /// Each segment at least as wide as its whole label (for `ViewThatFits`, which then falls back to rows).
     var wholeLabels = false
-    /// A tick when a tap changes the segment, as iOS-look segments (`WholeLabelSegmentsControl`) give. False where the
+    /// A tick when a tap changes the segment, as iOS-look segments (`HQSegmentsControl`) give. False where the
     /// caller plays its own (Artifacts' filter), so one pick never taps twice.
     var ticks = true
     /// Optional explicit outer radius so strips nested inside rounded Mac cards keep concentric corners.
     var cornerRadius: CGFloat? = nil
+    /// An identifier for each segment.
+    var segmentIdentifier: ((Value) -> String)? = nil
 
     var body: some View {
         let stripRadius = min(cornerRadius ?? DesktopRows.radius, 16)
@@ -338,6 +251,7 @@ struct DesktopSegmentStrip<Value: Hashable>: View {
                 .buttonStyle(.plain)
                 .padding(.vertical, -dp(6))
                 .accessibilityAddTraits(selection == option.value ? [.isSelected] : [])
+                .accessibilityIdentifier(segmentIdentifier?(option.value) ?? "")
             }
         }
         .overlay(RoundedRectangle(cornerRadius: stripRadius, style: .continuous).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
@@ -370,80 +284,31 @@ struct HQSectionLabel<Content: View>: View {
 // MARK: - UIKit buttons
 
 extension UIButton.Configuration {
-    /// `.glass()` with the look off; the desktop's outlined button with it on (made when the button is).
-    @MainActor static func hqGlass() -> UIButton.Configuration {
-        if Theme.solidChrome {
-            // [paper-solid] Paper: a soft grey capsule in the theme's ink, not glass.
-            var config = UIButton.Configuration.gray()
-            config.baseForegroundColor = HQPalette.label
-            config.cornerStyle = .capsule
-            return config
-        }
-        guard Theme.isDesktop else { return .glass() }
-        var config = UIButton.Configuration.plain()
-        config.baseForegroundColor = HQPalette.label
-        config.cornerStyle = .fixed
-        config.background.cornerRadius = DesktopRows.radius
-        config.background.strokeColor = ChatPalette.strokeSecondary
-        config.background.strokeWidth = 1
-        config.background.backgroundColor = .clear
-        return config
-    }
+    /// `.glass()` with the look off; the desktop's outlined button with it on; Paper's grey capsule. Icon-only glass
+    /// circles (photo arrows, Talk) keep it on the Mac too (`hq(.icon, glass: true)`).
+    @MainActor static func hqGlass() -> UIButton.Configuration { hq(.icon, glass: true) }
 
-    /// [mac] Stress test 2026-10-28 #50: a worded button (Copy Chat Info, Try Again, Show All) as a Mac push button in the
-    /// iOS look: a grey rounded rectangle, not a glass capsule. The Desktop Look keeps its outlined button; the iPhone
-    /// its glass (`hqGlass`). Icon-only glass circles (photo arrows, Talk) stay `hqGlass`.
-    /// [mac] Stress test 2026-10-28 #55 (round 6): on the Mac, in both looks, the Mac's one push button (`MacPush`).
+    /// [mac] Stress test 2026-10-28 #50, #55 (round 6): a worded button (Copy Chat Info, Try Again, Show All): the Mac's
+    /// push button in both looks; elsewhere `hqGlass`.
     @MainActor static func hqPush() -> UIButton.Configuration {
-        guard DeviceWord.isMac else { return hqGlass() }
-        return MacPush.configuration()
+        DeviceWord.isMac ? hq(.secondary) : hqGlass()
     }
 
     /// [mac] Stress test 2026-10-28 #55 (round 6): the Mac's plain push button; elsewhere `other`, as a capsule when
-    /// `capsule` (a Try Again or Choose Folder… under an empty state).
+    /// `capsule`.
     @MainActor static func hqMacPush(or other: UIButton.Configuration, capsule: Bool = false) -> UIButton.Configuration {
-        if DeviceWord.isMac { return MacPush.configuration() }
+        if DeviceWord.isMac { return hq(.secondary) }
         var config = other
         if capsule { config.cornerStyle = .capsule }
         return config
     }
 
-    /// [paper-ink] iOS's filled button, its words in the accent's own ink in an ink skin (Paper: ivory in dark, where
-    /// iOS's white vanished, 2026-11-16 audit: Tiles' New Tile). Elsewhere exactly `.filled()`.
-    @MainActor static func hqBorderedProminent() -> UIButton.Configuration {
-        var config = UIButton.Configuration.borderedProminent()
-        if Theme.inkIcons != nil { config.baseForegroundColor = HQPalette.onTint }   // [paper-ink] as `hqFilled`
-        return config
-    }
+    /// The accent button (`hq(.primary)`); [paper-ink] its words in the accent's own ink in an ink skin.
+    @MainActor static func hqBorderedProminent() -> UIButton.Configuration { hq(.primary) }
+    @MainActor static func hqFilled() -> UIButton.Configuration { hq(.primary) }
 
-    @MainActor static func hqFilled() -> UIButton.Configuration {
-        var config = UIButton.Configuration.filled()
-        if Theme.inkIcons != nil { config.baseForegroundColor = HQPalette.onTint }
-        return config
-    }
-
-    /// `.prominentGlass()` with the look off; the desktop's accent button with it on.
-    @MainActor static func hqProminentGlass() -> UIButton.Configuration {
-        if Theme.solidChrome {
-            // [paper-solid] Paper: the solid accent capsule, its words in the accent's own ink.
-            var config = UIButton.Configuration.filled()
-            config.baseBackgroundColor = HQPalette.tint
-            config.baseForegroundColor = HQPalette.onTint
-            config.cornerStyle = .capsule
-            return config
-        }
-        guard Theme.isDesktop else {
-            var glass = UIButton.Configuration.prominentGlass()
-            if Theme.inkIcons != nil { glass.baseForegroundColor = HQPalette.onTint }   // [paper-ink]
-            return glass
-        }
-        var config = UIButton.Configuration.filled()
-        config.baseBackgroundColor = HQPalette.tint
-        config.baseForegroundColor = HQPalette.onTint
-        config.cornerStyle = .fixed
-        config.background.cornerRadius = DesktopRows.radius
-        return config
-    }
+    /// `.prominentGlass()` with the look off; the desktop's accent button with it on (`hq(.primary, glass: true)`).
+    @MainActor static func hqProminentGlass() -> UIButton.Configuration { hq(.primary, glass: true) }
 }
 
 extension View {
@@ -540,58 +405,6 @@ private struct PickGlassRow: ViewModifier {
     @Environment(\.hqFlatPicks) private var flat
     @ViewBuilder func body(content: Content) -> some View {
         if Theme.isDesktop || flat || Theme.flatPills { content } else { GlassEffectContainer(spacing: 0) { content } }
-    }
-}
-
-/// A segmented choice: iOS 26's segmented Picker with the look off; the desktop's outlined strip with it on (SwiftUI's
-/// segmented Picker draws its own glass pill whatever images UIKit is given).
-struct HQSegmentedPicker<Value: Hashable>: View {
-    var label: String
-    var options: [(title: String, value: Value)]
-    @Binding var selection: Value
-    /// A tick on a new pick, whichever of the three controls draws it. False where the binding plays its own.
-    var ticks: Bool
-    /// [Mac UI check 2026-11-13] The desktop strip's segments each as wide as their whole label with room beside it:
-    /// set where the picker is `fixedSize()` beside a row's name (it drew its labels touching, with no padding).
-    var wholeLabels: Bool
-
-    init(_ label: String, options: [(title: String, value: Value)], selection: Binding<Value>, ticks: Bool = true, wholeLabels: Bool = false) {
-        self.label = label
-        self.options = options
-        _selection = selection
-        self.ticks = ticks
-        self.wholeLabels = wholeLabels
-    }
-
-    /// The system segments' binding, with the tick the other two controls play themselves.
-    private var ticking: Binding<Value> {
-        Binding(get: { selection }, set: { next in
-            if ticks, next != selection { Haptics.play(.selection) }
-            selection = next
-        })
-    }
-
-    var body: some View {
-        let _ = Theme.touch()         // follows a live toggle of the look
-        if Theme.isDesktop {
-            DesktopSegmentStrip(options: options, selection: $selection, wholeLabels: wholeLabels, ticks: ticks)
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel(label)
-        } else if HQFont.scale != 1 {
-            // [ui-sizing 2026-11-09] At a UI Scale, UIKit's segments (`WholeLabelSegments`), whose titles follow it: iOS 26's
-            // SwiftUI segmented Picker keeps its 13 pt titles whatever font it is given (Chat Bubbles' Style, Marketplace).
-            WholeLabelSegments(titles: options.map(\.title),
-                               selected: Binding(get: { options.firstIndex { $0.value == selection } ?? 0 },
-                                                 set: { if options.indices.contains($0) { selection = options[$0].value } }),
-                               ticks: ticks)
-                .frame(height: HQFont.scaled(32))
-                .accessibilityLabel(label)
-        } else {
-            Picker(label, selection: ticking) {
-                ForEach(Array(options.enumerated()), id: \.offset) { _, option in Text(option.title).tag(option.value) }
-            }
-            .pickerStyle(.segmented)
-        }
     }
 }
 

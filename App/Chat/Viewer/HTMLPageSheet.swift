@@ -460,7 +460,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         view.addSubview(statusBar)
 
         var pillConfig = UIButton.Configuration.plain()
-        pillConfig.title = "New updates available"
+        pillConfig.title = "New Updates Available"
         pillConfig.image = UIImage(systemName: "arrow.clockwise")
         pillConfig.imagePadding = 6
         pillConfig.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
@@ -473,7 +473,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         }
         updateButton.configuration = pillConfig
         updateButton.translatesAutoresizingMaskIntoConstraints = false
-        updateButton.accessibilityLabel = "New updates available"
+        updateButton.accessibilityLabel = "New Updates Available"
         updateButton.accessibilityHint = "Reloads the page at your current scroll position"
         updateButton.accessibilityIdentifier = "page.updatePill"
         updateButton.addAction(UIAction { [weak self] _ in self?.applyPendingUpdate() }, for: .primaryActionTriggered)
@@ -570,7 +570,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         // Preview | Source in the bar, as a Mac window's choice is (`ArtifactTextViewController`); the Desktop Look
         // keeps it under ⋯ (the system's control draws neither half chosen there).
         if !Theme.isDesktop {
-            let modes = UISegmentedControl(items: ["Preview", "Source"])
+            let modes = HQSegmentedControl(items: ["Preview", "Source"])
             modes.selectedSegmentIndex = 0
             modes.addAction(UIAction { [weak self, weak modes] _ in
                 guard let self, let modes else { return }
@@ -750,7 +750,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
                 self.updatePill.transform = .identity
             }
         }
-        HQAnnounce.say("New updates available")
+        HQAnnounce.say("New Updates Available")
     }
 
     /// Whether the live-update pill is currently visible (tests).

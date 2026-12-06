@@ -20,7 +20,7 @@ nonisolated(unsafe) private var pageBarWatchKey: UInt8 = 0
         scene.titlebar?.toolbar = nil
         scene.sizeRestrictions?.minimumSize = minimumSize
         restoreFrame(scene)
-        DesktopSegments.macTitles(UISegmentedControl.appearance())   // the iOS look has no theme walk at launch
+        HQSegmentStyle.macTitles(UISegmentedControl.appearance())   // the iOS look has no theme walk at launch
         noWindowTabs()
         MacDockMenu.install()   // quick actions and Talk's controls on the Dock icon
         MacDockIcon.apply()     // [app-icons] the icon picked in Settings › App Icon

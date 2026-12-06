@@ -811,27 +811,13 @@ enum MacPushKind { case plain, prominent, destructive }
     }
 }
 
-/// [mac] #55 (round 6): the push button in SwiftUI. A `.destructive` role draws red words whatever the kind.
+/// [mac] #55 (round 6): the push button in SwiftUI, in both looks: the button family's Mac drawing (`HQButtonStyle`).
+/// A `.destructive` role draws red words whatever the kind.
 struct MacPushButtonStyle: ButtonStyle {
     var kind: MacPushKind = .plain
-    @Environment(\.isEnabled) private var enabled
-
     func makeBody(configuration: Configuration) -> some View {
-        let _ = Theme.touch()
-        let shape = RoundedRectangle(cornerRadius: MacPush.shapeRadius, style: .continuous)
-        let destructive = kind == .destructive || configuration.role == .destructive
-        let prominent = kind == .prominent && !destructive
-        configuration.label
-            .font(Font.hq(.body))
-            .foregroundStyle(prominent ? Color.hqOnTint : destructive ? Color.hqRed : Color.hqLabel)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, MacPush.insets.leading)
-            .padding(.vertical, MacPush.insets.top)
-            .background(shape.fill(prominent ? Color.hqTint : MacPush.fillColor))
-            .overlay { if !prominent { shape.strokeBorder(MacPush.strokeColor, lineWidth: HQShape.hairline) } }
-            .overlay { if configuration.isPressed { shape.fill(Color.hqLabel.opacity(0.1)) } }
-            .opacity(enabled ? 1 : 0.45)
-            .contentShape(shape)
+        HQButtonStyle(kind == .prominent ? .primary : kind == .destructive ? .destructive : .secondary, look: .mac)
+            .makeBody(configuration: configuration)
     }
 }
 
@@ -899,7 +885,7 @@ struct MacAddRemoveButtons: View {
                 .frame(width: side, height: side)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(MacAddRemoveCellStyle())
+        .buttonStyle(HQPressStyle(pressedFill: Color.hqLabel.opacity(0.10)))   // [mac] Round 7: darkened while pressed
     }
 }
 
@@ -923,14 +909,6 @@ struct MacAddRowLabel: View {
         } else {
             Label(title, systemImage: "plus")
         }
-    }
-}
-
-/// [mac] Round 7: a cell of `MacAddRemoveButtons`, darkened while pressed.
-private struct MacAddRemoveCellStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(configuration.isPressed ? Color.hqLabel.opacity(0.1) : Color.clear)
     }
 }
 
@@ -1029,11 +1007,10 @@ extension View {
 }
 
 /// [mac] Stress test 2026-10-28 round 8: a pop-up button's press. `.plain` faded a disabled pop-up as a whole on top of
-/// its face's own dimmed colours, to about 2.3:1 (Mixture of Agents' models); the face dims itself (`MacPopUpFace`).
-struct MacPopUpButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
-    }
+/// its face's own dimmed colours, to about 2.3:1 (Mixture of Agents' models); the face dims itself (`MacPopUpFace`), so
+/// the press only dims (`HQPressStyle`).
+extension HQPressStyle {
+    static let popUp = HQPressStyle.dims(HQAlpha.secondary)   // system-ink-ok: an opacity
 }
 
 /// [mac] #51, #7 (review): a pop-up button's face: the value and the up-down chevrons in a bordered box, so it reads as
@@ -1093,7 +1070,7 @@ struct MacPopUp<Value: Hashable>: View {
             MacPopUpFace(text: title(selection), isEnabled: enabled)
         }
         .menuStyle(.button)
-        .buttonStyle(MacPopUpButtonStyle())   // [mac] Stress test 2026-10-28 round 8
+        .buttonStyle(HQPressStyle.popUp)   // [mac] Stress test 2026-10-28 round 8
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityLabel(label)
         .accessibilityValue(title(selection))
@@ -1109,7 +1086,7 @@ struct MacChooserButton: View {
 
     var body: some View {
         Button(action: action) { MacPopUpFace(text: value, isEnabled: enabled) }
-            .buttonStyle(MacPopUpButtonStyle())   // [mac] Stress test 2026-10-28 round 8
+            .buttonStyle(HQPressStyle.popUp)   // [mac] Stress test 2026-10-28 round 8
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityLabel(label)
             .accessibilityValue(value)

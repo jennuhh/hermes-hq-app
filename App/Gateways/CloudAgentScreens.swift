@@ -157,14 +157,14 @@ private struct CloudAgentDetail: View {
                     Button { model.askRename(agent) } label: {
                         CloudValueLabel(title: CloudCopy.name, value: agent.name)
                     }
-                    .buttonStyle(CloudPressStyle())
+                    .buttonStyle(HQPressStyle.card)
                     .disabled(!model.can(.rename))
                     .accessibilityIdentifier("cloud-agent.rename")
                     SettingsHairline().padding(.leading, dp(16))
                     Button { model.onRoute?(.resize(agent.id)) } label: {
                         CloudValueLabel(title: CloudCopy.size, value: sizeValue, chevron: true)
                     }
-                    .buttonStyle(CloudPressStyle())
+                    .buttonStyle(HQPressStyle.card)
                     .disabled(!model.can(.resize) || agent.canResize == false)
                     .accessibilityIdentifier("cloud-agent.size")
                     if let screen = CloudScreen.included(memoryMB: agent.memoryMB) {
@@ -179,7 +179,7 @@ private struct CloudAgentDetail: View {
                         let count = model.envNames(agent).count
                         CloudValueLabel(title: CloudCopy.variables, value: count == 0 ? "" : "\(count)", chevron: true)
                     }
-                    .buttonStyle(CloudPressStyle())
+                    .buttonStyle(HQPressStyle.card)
                     .disabled(!model.can(.updateEnv))
                     .accessibilityIdentifier("cloud-agent.variables")
                     if model.can(.setFeature) {
@@ -210,7 +210,7 @@ private struct CloudAgentDetail: View {
                             .frame(maxWidth: .infinity, minHeight: dp(50))
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(CloudPressStyle())
+                    .buttonStyle(HQPressStyle.card)
                     .cloudCard()
                     .padding(.top, dp(28))
                     .disabled(busy != nil)
@@ -433,7 +433,7 @@ private struct CloudActionRow: View {
             .contentShape(Rectangle())
             .opacity(enabled ? 1 : 0.45)
         }
-        .buttonStyle(CloudPressStyle())
+        .buttonStyle(HQPressStyle.card)
         .accessibilityIdentifier(id)
     }
 }

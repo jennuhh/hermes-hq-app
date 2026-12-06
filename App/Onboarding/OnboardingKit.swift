@@ -517,16 +517,9 @@ struct GuideChoiceRow: View {
             .frame(maxWidth: .infinity, minHeight: dp(76), alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(GuideRowStyle())
+        .buttonStyle(HQPressStyle(rest: Color(uiColor: HQPalette.groupedCard), pressedFill: Color(uiColor: HQPalette.cellPressed), radius: HQShape.radius(14, .card)))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(id)
     }
 }
 
-private struct GuideRowStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous)
-                .fill(Color(uiColor: configuration.isPressed ? HQPalette.cellPressed : HQPalette.groupedCard)))
-    }
-}

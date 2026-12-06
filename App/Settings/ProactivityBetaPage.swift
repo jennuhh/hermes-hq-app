@@ -517,7 +517,7 @@ struct ProactivityBetaView: View {
     private var loadingSection: some View {
         Section {
             ForEach(0..<3, id: \.self) { _ in
-                SettingsRowLabel(title: "Proactivity setting", systemImage: "circle")
+                SettingsRowLabel(title: "Proactivity Setting", systemImage: "circle")
                     .redacted(reason: .placeholder)
             }
         }
@@ -558,11 +558,11 @@ struct ProactivityBetaView: View {
 
     private func pitchSection(header: String? = nil) -> some View {
         Section {
-            ProactivityPitchRow(symbol: "list.bullet.clipboard", tint: .hqTint, title: "Keeps track",
+            ProactivityPitchRow(symbol: "list.bullet.clipboard", tint: .hqTint, title: "Keeps Track",
                                 detail: "Notices what’s left open in your chats, like a reply you promised or a date to keep.")
-            ProactivityPitchRow(symbol: "sun.horizon", tint: .hqOrange, title: "Morning check-ins",
+            ProactivityPitchRow(symbol: "sun.horizon", tint: .hqOrange, title: "Morning Check-Ins",
                                 detail: "One calm message in \(model.botName)’s chat each morning with what needs you.")
-            ProactivityPitchRow(symbol: "checkmark.shield", tint: .hqGreen, title: "Read-only, always",
+            ProactivityPitchRow(symbol: "checkmark.shield", tint: .hqGreen, title: "Read-Only, Always",
                                 detail: "It only reads and tells you. Nothing is sent, booked, paid, posted or deleted without you.")
         } header: {
             if let header { HQSectionLabel { Text(header) } }

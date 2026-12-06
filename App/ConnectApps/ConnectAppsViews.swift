@@ -200,7 +200,7 @@ struct ConnectAppsSetupView: View {
                     HStack(spacing: dp(10)) {
                         ForEach(ComposioCatalog.hero, id: \.self) { AppLogo(slug: $0, name: $0, size: dp(48)) }
                     }
-                    Text("Let your bots use your apps").font(Font.hq(.title2).weight(.hqBold)).foregroundStyle(Color.hqLabel).multilineTextAlignment(.center)
+                    Text("Let Your Bots Use Your Apps").font(Font.hq(.title2).weight(.hqBold)).foregroundStyle(Color.hqLabel).multilineTextAlignment(.center)
                     // [connect-find] Owner 2026-11-11: say first that a Composio API key is all this takes.
                     Text(Self.blurb)
                         .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
@@ -254,7 +254,7 @@ struct ConnectAppsSetupView: View {
                     model.setUp(typed: key)
                 } label: {
                     HStack(spacing: dp(8)) {
-                        if model.settingUp { ProgressView().accessibilityLabel("Checking your key") }
+                        if model.settingUp { ProgressView().accessibilityLabel("Checking Your Key") }
                         Text("Continue").font(Font.hq(.body).weight(.semibold))
                     }
                     .frame(maxWidth: DeviceWord.isMac ? nil : .infinity, minHeight: DeviceWord.isMac ? nil : 30)
@@ -363,7 +363,7 @@ struct ConnectAppsHomeView: View {
         .hqGroupedPage()   // [desktoplook] the page follows the skin
         .listStyle(.insetGrouped)
         .hqMacForm(settings: true)   // [macpass-settings2] Settings' column and rows: it ran the pane's whole width
-        .searchable(text: $model.query, prompt: "Search apps")
+        .searchable(text: $model.query, prompt: "Search Apps")
         .refreshable { await model.loadHome(); await model.loadBots() }
         .accessibilityIdentifier("connect-apps.home")
     }
@@ -373,7 +373,7 @@ struct ConnectAppsHomeView: View {
             if let connected = model.connected {
                 if connected.isEmpty {
                     VStack(alignment: .leading, spacing: dp(4)) {
-                        Text("Connect your first app").font(Font.hq(.title3).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                        Text("Connect Your First App").font(Font.hq(.title3).weight(.semibold)).foregroundStyle(Color.hqLabel)
                         Text("\(DeviceWord.Tap) an app below to sign in to it. Then choose which bots can use it.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -599,7 +599,7 @@ struct ConnectAllAppsView: View {
                     }
                     ForEach(items) { ConnectAppRow(toolkit: $0, style: .list) { push(ConnectAppController(model: model, toolkit: $0, push: push)) } }
                     if loadingMore {
-                        HStack(spacing: dp(10)) { ProgressView(); Text("Loading more").foregroundStyle(Color.hqLabel2) }
+                        HStack(spacing: dp(10)) { ProgressView(); Text("Loading More").foregroundStyle(Color.hqLabel2) }
                     } else if !next.isEmpty {
                         Button("Show More") { Task { await load(reset: false) } }.accessibilityIdentifier("connect-apps.show-more")
                     }
@@ -611,7 +611,7 @@ struct ConnectAllAppsView: View {
         .hqGroupedPage()   // [desktoplook] the page follows the skin
         .listStyle(.insetGrouped)
         .hqMacForm(settings: true)   // [macpass-settings2] Settings' column and rows: it ran the pane's whole width
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search apps")
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Apps")
         .accessibilityIdentifier("connect-apps.all-list")
         .task { await load(reset: true) }
         .onChange(of: query) {
@@ -666,11 +666,11 @@ struct ConnectAppsBotsView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         if model.applyingAll {
-                            ProgressView().accessibilityLabel("Updating bots")
+                            ProgressView().accessibilityLabel("Updating Bots")
                         } else {
                             Toggle("", isOn: Binding(get: { model.allBots }, set: { model.setAllBots($0) }))
                                 .labelsHidden().disabled(model.botStates == nil)
-                                .accessibilityLabel("All bots can use your apps")
+                                .accessibilityLabel("All Bots Can Use Your Apps")
                                 .accessibilityIdentifier("connect-apps.all-bots")
                         }
                     }
@@ -910,7 +910,7 @@ struct ConnectAppView: View {
                 } label: {
                     HStack(spacing: dp(12)) {
                         Text("“\(prompt)”").foregroundStyle(Color.hqLabel).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-                        if asking == prompt { ProgressView().accessibilityLabel("Opening chat") }
+                        if asking == prompt { ProgressView().accessibilityLabel("Opening Chat") }
                         else { Text("Ask \(bot.name)").font(Font.hq(.subheadline)).foregroundStyle(Color.hqTint) }
                     }
                     .contentShape(Rectangle())
@@ -957,7 +957,7 @@ struct ConnectAppView: View {
             } else if model.onBots.isEmpty {
                 Button { push(UIHostingController(rootView: ConnectAppsBotsView(model: model)).titled("Bots")) } label: {
                     VStack(alignment: .leading, spacing: dp(4)) {
-                        Text("No bots use your apps yet").foregroundStyle(Color.hqLabel)
+                        Text("No Bots Use Your Apps Yet").foregroundStyle(Color.hqLabel)
                         Text("Choose Bots").font(Font.hq(.subheadline)).foregroundStyle(Color.hqTint)
                     }
                 }
@@ -1287,7 +1287,7 @@ struct ConnectAccountView: View {
         }
         Section {
             HStack(spacing: dp(12)) {
-                field("Name", account.alias.isEmpty ? "Not named" : ComposioAlias.shown(account.alias), dim: account.alias.isEmpty)
+                field("Name", account.alias.isEmpty ? "Not Named" : ComposioAlias.shown(account.alias), dim: account.alias.isEmpty)
                 if busy { ProgressView() } else {
                     Button(account.alias.isEmpty ? "Name This Account…" : "Rename…") {
                         notice = nil
@@ -1377,7 +1377,7 @@ struct ConnectActionsView: View {
         .hqGroupedPage()   // [desktoplook] the page follows the skin
         .listStyle(.insetGrouped)
         .hqMacForm(settings: true)   // [macpass-settings2] Settings' column and rows: it ran the pane's whole width
-        .searchable(text: $filter, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search actions")
+        .searchable(text: $filter, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Actions")
         .accessibilityIdentifier("connect-app.actions-list")
     }
 }

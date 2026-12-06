@@ -1511,7 +1511,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         if store.needsAddOn {
             var state = PageStates.empty(symbol: "puzzlepiece.extension", title: "Update the Add-on",
                                          text: "Tasks needs \(AddOnUpdate.pushName) 0.9.32 or later on \(HostWord.phrase).")   // Mac polish #139
-            var button = UIButton.Configuration.hqMacPush(or: .hqFilled(), capsule: true)
+            var button = UIButton.Configuration.hqEmptyAction()
             button.title = updateAsked ? "Updating…" : "Update Add-on"
             state.button = button
             state.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.updateAddOn() }
@@ -1520,7 +1520,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             // [goals-addon] Goals is there, and the add-on on the computer is from before it.
             var state = PageStates.empty(symbol: "flag", title: "Goals Need a Newer Add-on",
                                          text: "Update \(AddOnUpdate.pushName) on \(HostWord.phrase) to set goals, milestones and the tasks under them.")
-            var button = UIButton.Configuration.hqMacPush(or: .hqFilled(), capsule: true)
+            var button = UIButton.Configuration.hqEmptyAction()
             button.title = updateAsked ? "Updating…" : "Update Add-on"
             state.button = button
             state.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.updateAddOn() }

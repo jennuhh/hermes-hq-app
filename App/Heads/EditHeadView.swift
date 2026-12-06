@@ -617,9 +617,9 @@ struct EditHeadView: View {
     /// A labelled segmented choice: beside its label when it fits, under it when it doesn't.
     private func choice(_ title: String, _ options: [String], _ names: [String: String], id: String,
                         get: @escaping () -> String, set: @escaping (String) -> Void) -> some View {
-        let segments = WholeLabelSegments(titles: options.map { names[$0] ?? $0 },
-                                          selected: Binding(get: { options.firstIndex(of: get()) ?? 0 }, set: { set(options[$0]) }),
-                                          ticks: false)   // `model.set` ticks every change
+        let segments = HQSegmentedPicker(title, options: options.map { (names[$0] ?? $0, $0) },
+                                         selection: Binding(get: get, set: set),
+                                         ticks: false, keepsLabelsWhole: true)   // `model.set` ticks every change
             .fixedSize()
             .accessibilityIdentifier("edit-head.\(id)")
         return ViewThatFits(in: .horizontal) {

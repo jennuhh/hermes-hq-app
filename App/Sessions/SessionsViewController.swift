@@ -1902,7 +1902,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                 empty.image = UIImage(systemName: "checkmark.circle")
                 empty.text = "No chats are working"
                 var button = UIButton.Configuration.hqPush()
-                button.title = "Show all chats"
+                button.title = "Show All Chats"
                 empty.button = button
                 empty.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.pickStatus(nil) }
                 showEmptyState(empty)

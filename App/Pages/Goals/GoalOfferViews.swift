@@ -531,7 +531,7 @@ struct GoalOfferCard: View {
                 }
             }
             if !offer.tasks.isEmpty {
-                section(offer.kind == "tasks" ? nil : (offer.kind == "checkin" ? "This week" : "This week · \(TodoLists.count(offer.tasks.count))")) {
+                section(offer.kind == "tasks" ? nil : (offer.kind == "checkin" ? "This Week" : "This Week · \(TodoLists.count(offer.tasks.count))")) {
                     ForEach(Array(offer.tasks.prefix(GoalOffers.shown).enumerated()), id: \.offset) { _, task in
                         line(task.title, milestone: false, added: added, gone: gone) { trail(due: task.due, bot: task.botFor(offer), milestone: false) }
                     }
@@ -631,7 +631,7 @@ struct GoalOfferCard: View {
             }
             .frame(maxWidth: .infinity)
         }
-        .buttonStyle(GoalCardButtonStyle(main: item.main))
+        .buttonStyle(GoalCardButtons.style(main: item.main))
         .disabled(!enabled || model.busy)
         .accessibilityIdentifier("goal.offer-card.\(item.title)")
     }
@@ -720,36 +720,10 @@ struct GoalOfferCard: View {
     }
 }
 
-/// The card's buttons: the filled one, and the outlined ones beside it (board 4's Add These 3 / Change / Not Now).
-struct GoalCardButtonStyle: ButtonStyle {
-    var main: Bool
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        let _ = Theme.touch()
-        let label = configuration.label
-            .font(Font.hq(.footnote).weight(.semibold))
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .padding(.horizontal, dp(10))
-            .padding(.vertical, dp(8))
-            .opacity(configuration.isPressed ? 0.6 : 1)
-            .opacity(enabled ? 1 : 0.45)
-        if DeviceWord.isMac || Theme.isDesktop {
-            let shape = RoundedRectangle(cornerRadius: DeviceWord.isMac ? MacPush.radius : DesktopRows.radius, style: .continuous)
-            label
-                .foregroundStyle(main ? Color.hqOnTint : Color.hqLabel)
-                .background(shape.fill(main ? Color.hqTint : (DeviceWord.isMac ? MacPush.fillColor : Color.clear)))
-                .overlay { if !main { shape.strokeBorder(DeviceWord.isMac ? MacPush.strokeColor : Color.hqStroke, lineWidth: HQShape.hairline) } }
-                .contentShape(shape)
-        } else {
-            label
-                .foregroundStyle(main ? Color.hqOnTint : Color.hqTintText)
-                .background(Capsule().fill(main ? AnyShapeStyle(Color.hqTint) : AnyShapeStyle(Color.clear)))
-                .overlay { if !main { Capsule().strokeBorder(Color.hqStroke, lineWidth: 1) } }
-                .contentShape(Capsule())
-        }
-    }
+/// The card's buttons: the filled one, and the quiet ones beside it (board 4's Add These 3 / Change / Not Now), the
+/// button family's small ones.
+enum GoalCardButtons {
+    static func style(main: Bool) -> HQButtonStyle { HQButtonStyle(main ? .primary : .secondary, size: .small) }
 }
 
 // MARK: - The whole card ("N more ›")
@@ -865,11 +839,11 @@ struct GoalStallCard: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("goal.stall.question")
             let buttons = Group {
-                Button(action: smaller) { Text("Smaller Step").frame(maxWidth: .infinity) }.buttonStyle(GoalCardButtonStyle(main: true))
+                Button(action: smaller) { Text("Smaller Step").frame(maxWidth: .infinity) }.buttonStyle(GoalCardButtons.style(main: true))
                     .accessibilityHint("Adds one small first step").accessibilityIdentifier("goal.stall.smaller")
-                Button(action: pause) { Text("Pause").frame(maxWidth: .infinity) }.buttonStyle(GoalCardButtonStyle(main: false))
+                Button(action: pause) { Text("Pause").frame(maxWidth: .infinity) }.buttonStyle(GoalCardButtons.style(main: false))
                     .accessibilityHint("Pauses the goal").accessibilityIdentifier("goal.stall.pause")
-                Button(action: letGo) { Text("Let It Go").frame(maxWidth: .infinity) }.buttonStyle(GoalCardButtonStyle(main: false))
+                Button(action: letGo) { Text("Let It Go").frame(maxWidth: .infinity) }.buttonStyle(GoalCardButtons.style(main: false))
                     .accessibilityHint("Keeps the goal under Let Go").accessibilityIdentifier("goal.stall.let-go")
             }
             if typeSize.isAccessibilitySize {

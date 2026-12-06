@@ -129,7 +129,7 @@ private struct CloudHomeView: View {
                     .padding(.vertical, dp(14))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(CloudPressStyle())
+                .buttonStyle(HQPressStyle.card)
                 .cloudCard()
                 .padding(.top, dp(16))
                 .accessibilityIdentifier("cloud-gateway.new-agent")
@@ -214,7 +214,7 @@ private struct CloudAgentRow: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(CloudPressStyle())
+            .buttonStyle(HQPressStyle.card)
             .accessibilityElement(children: .combine)
             .accessibilityHint(CloudCopy.details)
             .accessibilityIdentifier("cloud-agent-row-\(agent.name)")
@@ -500,7 +500,7 @@ struct CloudSizeCard: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(CloudPressStyle())
+        .buttonStyle(HQPressStyle.card)
         .cloudCard(selected: selected)
         .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.fade)), value: selected)
         .accessibilityElement(children: .combine)
@@ -520,7 +520,7 @@ struct CloudScreenSizeCard: View {
 
     var body: some View {
         Button(action: choose) { content }
-            .buttonStyle(CloudPressStyle())
+            .buttonStyle(HQPressStyle.card)
             .cloudCard(selected: selected)
             .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.fade)), value: selected)
             .accessibilityElement(children: .combine)
@@ -1023,12 +1023,3 @@ extension View {
     }
 }
 
-/// A card that is a button: it dims a little while pressed.
-struct CloudPressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.65 : 1)
-            .scaleEffect(configuration.isPressed && !HQMotion.reduced ? 0.985 : 1)
-            .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.quick)), value: configuration.isPressed)
-    }
-}

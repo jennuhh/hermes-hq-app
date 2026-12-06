@@ -2353,7 +2353,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
                 // Owner 2026-11-01 on the first cut, one sentence: "Idk how to use this page". The way to the things
                 // to pin, as well as how.
                 // [dashboard] New Tile first (the easy button, owner 2026-11-03), then the way to things already made.
-                var button = UIButton.Configuration.hqMacPush(or: .hqFilled(), capsule: true)
+                var button = UIButton.Configuration.hqEmptyAction()
                 // [Mac AAA 2026-11-16] New Tile is the page's one primary action: the Mac's accent push button (as
                 // Terminal's Turn On), not a grey twin of Open Artifacts under it.
                 if DeviceWord.isMac, services != nil { button = MacPush.configuration(.prominent) }
@@ -3511,7 +3511,8 @@ final class ArtifactFilterBar: UIView {
         }
         let rows = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? [[0, 1], [2, 3]] : [[0, 1, 2, 3]]
         controls = rows.enumerated().map { number, indices in
-            let control = UISegmentedControl(items: indices.map { Self.titles[$0] })
+            let control = HQSegmentedControl(items: indices.map { Self.titles[$0] })
+            control.autoWidths = false
             // [mac] Stress test 2026-10-28 #68: segments sized by content drew the selected thumb narrower than its
             // segment on the Mac's control. The Mac never runs out of room for four short words: equal segments.
             control.apportionsSegmentWidthsByContent = !DeviceWord.isMac

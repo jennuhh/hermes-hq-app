@@ -237,7 +237,7 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
         backButton.accessibilityIdentifier = "question.back"
         backButton.addAction(UIAction { [weak self] _ in self?.go(by: -1) }, for: .primaryActionTriggered)
         explainButton.accessibilityIdentifier = "question.explain"
-        explainButton.accessibilityLabel = "Explain first"
+        explainButton.accessibilityLabel = "Explain First"
         explainButton.accessibilityHint = "Asks for the context in chat before choosing."
         explainButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         explainButton.addAction(UIAction { [weak self] _ in self.map { $0.delegate?.dockExplain($0) } }, for: .primaryActionTriggered)
@@ -381,7 +381,7 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
     /// the bot for the missing context in chat instead of getting stuck in Skip.
     private func configureExplain(desktop: Bool) {
         var explain = desktop ? UIButton.Configuration.plain() : UIButton.Configuration.filled()
-        explain.title = "Explain first"
+        explain.title = "Explain First"
         explain.baseForegroundColor = ChatPalette.tintText
         if desktop {
             explain.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: dp(12))

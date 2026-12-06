@@ -547,7 +547,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
         var empty = PageStates.empty(symbol: "star.circle", title: titleText,
                                      text: "Add actions, live widgets, Dashboard tiles, and pages.")
         if traitCollection.preferredContentSizeCategory.isAccessibilityCategory { empty.image = nil }
-        var button = UIButton.Configuration.hqMacPush(or: .hqFilled(), capsule: true)
+        var button = UIButton.Configuration.hqEmptyAction()
         button.title = "Add to Favorites"
         empty.button = button
         empty.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.showGallery() }

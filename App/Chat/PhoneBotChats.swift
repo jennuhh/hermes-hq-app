@@ -120,7 +120,7 @@ private final class PhoneBotChatsController: UIViewController, UITableViewDataSo
             content.text = chat.title
             let time = ListTime.string(chat.lastActive)
             if needsInput {
-                content.secondaryText = "Needs your input"
+                content.secondaryText = "Needs Your Input"
                 content.image = SessionStrip.dot(HQPalette.orange)
             } else if working {
                 content.secondaryText = chat.step ?? "Working…"
@@ -134,7 +134,7 @@ private final class PhoneBotChatsController: UIViewController, UITableViewDataSo
                 content.imageProperties.tintColor = HQPalette.label2
             }
             cell.accessibilityIdentifier = "phone-bot-chats.chat.\(chat.id)"
-            cell.accessibilityValue = needsInput ? "Needs your input" : working ? "Working" : chat.unread ? "Unread" : nil
+            cell.accessibilityValue = needsInput ? "Needs Your Input" : working ? "Working" : chat.unread ? "Unread" : nil
             cell.accessoryType = .disclosureIndicator
         }
         cell.contentConfiguration = content

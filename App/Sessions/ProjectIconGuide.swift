@@ -15,14 +15,14 @@ struct ProjectIconGuide: View {
                                 .foregroundStyle(Color(uiColor: SessionPRGlyph.color(state)))
                         }.accessibilityIdentifier("project.legend.\(state.rawValue)")
                     }
-                } header: { HQSectionLabel { Text("Code changes") } }
+                } header: { HQSectionLabel { Text("Code Changes") } }
                   footer: { HQSectionFooter { Text("Counts include only available PR statuses.") } }
             }
             Section {
                 entry("Needs You", "The chat is waiting for your input.") { ProjectStateMark(state: .needsYou) }
                 entry("New", "There’s an unread update in the chat.") { ProjectStateMark(state: .ready) }
                 entry("Working", "The bot is working in the chat.") { ProjectStateMark(state: .working) }
-            } header: { HQSectionLabel { Text("Chat activity") } }
+            } header: { HQSectionLabel { Text("Chat Activity") } }
         }.settingsList()
     }
 

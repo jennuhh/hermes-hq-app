@@ -17,36 +17,6 @@ struct TaskIdeaCardModel: Hashable {
 /// smaller than the larger one"; iOS's `.bordered` padded the second to ~44 pt beside Add's 30). Add is the tinted
 /// capsule in the iOS look and the accent in the others; the bot starting is grey in the iOS look and outlined in the
 /// others, each in its look's shape.
-private struct IdeaButtonStyle: ButtonStyle {
-    var prominent: Bool
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        let _ = Theme.touch()
-        let label = configuration.label
-            .font(Font.hq(.footnote).weight(.semibold))
-            .lineLimit(1)
-            .padding(.horizontal, dp(12))
-            .padding(.vertical, dp(6))
-            .opacity(configuration.isPressed ? 0.6 : 1)
-            .opacity(enabled ? 1 : 0.45)
-        if DeviceWord.isMac || Theme.isDesktop {
-            let shape = RoundedRectangle(cornerRadius: DeviceWord.isMac ? MacPush.radius : DesktopRows.radius, style: .continuous)
-            let rest = DeviceWord.isMac ? MacPush.fillColor : Color.clear
-            let edge = DeviceWord.isMac ? MacPush.strokeColor : Color.hqStroke
-            label
-                .foregroundStyle(prominent ? Color.hqOnTint : Color.hqLabel)
-                .background(shape.fill(prominent ? Color.hqTint : rest))
-                .overlay { if !prominent { shape.strokeBorder(edge, lineWidth: HQShape.hairline) } }
-                .contentShape(shape)
-        } else {
-            label
-                .foregroundStyle(Color.hqTintText)
-                .background(Capsule().fill(prominent ? AnyShapeStyle(Color.hqTint.opacity(0.18)) : AnyShapeStyle(Color.hqFill3)))
-                .contentShape(Capsule())
-        }
-    }
-}
 
 /// The card's fill, as the Add a task field had it: a faint wash in the iOS look, the look's outlined card otherwise.
 private struct IdeaCardBackground: ViewModifier {
@@ -216,14 +186,14 @@ struct TaskIdeaCard: View {
                 Text("Add")
             }
         }
-        .buttonStyle(IdeaButtonStyle(prominent: true))
+        .buttonStyle(HQButtonStyle(.primary, size: .small))
         .accessibilityLabel("Add to Tasks")
         .accessibilityIdentifier("tasks.idea.add.\(idea.title)")
         if idea.botHelps {
             Button { add(true) } label: {
                 Text("Add & Let \(card.botName) Start")
             }
-            .buttonStyle(IdeaButtonStyle(prominent: false))
+            .buttonStyle(HQButtonStyle(.secondary, size: .small))
             .accessibilityIdentifier("tasks.idea.start.\(idea.title)")
         }
     }

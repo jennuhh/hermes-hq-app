@@ -82,10 +82,10 @@ private func set(look: Bool, scale: Int = 100) -> ThemeSet {
 
     @Test func segmentsAreOutlinedOnlyInTheLook() {
         let control = UISegmentedControl(items: ["Head", "Upload"])
-        DesktopSegments.apply(control, desktop: true)
+        HQSegmentStyle.apply(control, desktop: true)
         #expect(control.backgroundImage(for: .normal, barMetrics: .default) != nil)
         #expect(control.backgroundImage(for: .selected, barMetrics: .default) != nil)
-        DesktopSegments.apply(control, desktop: false)
+        HQSegmentStyle.apply(control, desktop: false)
         #expect(control.backgroundImage(for: .normal, barMetrics: .default) == nil)
         #expect(control.dividerImage(forLeftSegmentState: .normal, rightSegmentState: .normal, barMetrics: .default) == nil)
     }

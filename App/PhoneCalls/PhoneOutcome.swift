@@ -113,7 +113,7 @@ nonisolated enum PhoneOutcome: Codable, Equatable, Sendable {
 /// How the call ended here, if it did.
 nonisolated enum PhoneLocalEnd: String, Codable, Sendable {
     case youHungUp, safetyStop
-    var note: String { self == .youHungUp ? "You hung up" : PhoneLimits.safetyStopNote }
+    var note: String { self == .youHungUp ? "You Hung Up" : PhoneLimits.safetyStopNote }
 }
 
 /// What the app knows about a call from everything it can read.
@@ -218,12 +218,12 @@ nonisolated func phoneDuration(_ seconds: Int) -> String {
 nonisolated func phoneOutcomeTitle(_ outcome: PhoneOutcome, duration: Int?) -> String {
     switch outcome {
     case .finished: return duration.map { "Finished · \(phoneDuration($0))" } ?? "Finished"
-    case .voicemail: return duration.map { "Went to voicemail · \(phoneDuration($0))" } ?? "Went to voicemail"
-    case .noAnswer: return "No answer"
+    case .voicemail: return duration.map { "Went to Voicemail · \(phoneDuration($0))" } ?? "Went to Voicemail"
+    case .noAnswer: return "No Answer"
     case .busy: return "Busy"
     case .declined: return "Declined"
-    case .noSuchNumber: return "Couldn't connect: that number doesn't exist"
-    case .couldNotConnect(let reason): return "Couldn't connect: \(reason)"
+    case .noSuchNumber: return "Couldn't Connect: that number doesn't exist"
+    case .couldNotConnect(let reason): return "Couldn't Connect: \(reason)"
     case .unknown: return "Ended"
     }
 }

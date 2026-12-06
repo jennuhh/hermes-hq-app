@@ -131,7 +131,7 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
     var statusText: String {
         switch state {
         case .calling: return "Ringing…"
-        case .live: return voicemail ? "Voicemail answered" : "On the call"
+        case .live: return voicemail ? "Voicemail Answered" : "On the Call"
         case .ending: return "Ending…"
         case .ended: return outcome.map { phoneOutcomeTitle($0, duration: duration) } ?? "Ended"
         }
@@ -460,7 +460,7 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
         let commandID = calls[i].hangupCommandID
         _ = await Result.of { try await api.hangup(callControlID: id, commandID: commandID) }
         guard let j = index(id) else { return }
-        if startFailed, calls[j].endNote == nil { calls[j].endNote = "Voice assistant couldn't start" }
+        if startFailed, calls[j].endNote == nil { calls[j].endNote = "Voice Assistant Couldn't Start" }
         markOver(id, local: nil)
         judge(id)
     }

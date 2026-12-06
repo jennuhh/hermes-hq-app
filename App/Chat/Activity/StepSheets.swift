@@ -245,12 +245,12 @@ final class StepDetailViewController: UIViewController {
         } else if let detail {
             if detail.stdout != nil || detail.stderr != nil {
                 addSection("Output", detail.stdout)
-                addSection("Error output", detail.stderr)
+                addSection("Error Output", detail.stderr)
             } else if !(isEdit && !diff.isEmpty) {
                 let text = detail.errorText ?? detail.detail ?? call.summary
                 addSection(call.state == .failed ? "Error" : "Output", gone ? ToolScreenshots.expiredOutput(text) : text)   // [screen]
             }
-            if Self.isTerminal(call), let code = detail.exitCode, code != 0 { addSection("Exit code", String(code), mono: false) }
+            if Self.isTerminal(call), let code = detail.exitCode, code != 0 { addSection("Exit Code", String(code), mono: false) }
         } else {
             addSection(call.state == .failed ? "Error" : "Output", call.summary)
         }

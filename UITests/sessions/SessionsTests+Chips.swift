@@ -246,7 +246,7 @@ extension SessionsTests {
         XCTAssertTrue(waitUntil(6) { self.order(app) == ["s-trip"] })
         fixture("/__fixture/mode", ["working": NSNull()])
         XCTAssertTrue(app.staticTexts["No chats are working"].waitForExistence(timeout: 20))
-        let showAll = app.buttons["Show all chats"].firstMatch
+        let showAll = app.buttons["Show All Chats"].firstMatch
         XCTAssertTrue(showAll.isHittable)
         shot(app, "working-completed")
         showAll.tap()

@@ -313,7 +313,7 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
 
     /// [plugin-pages-more] The bots that have this page; picking one shows its page in this one's place.
     private func botMenu() -> UIMenu {
-        UIMenu(title: "Show for", children: otherBots.map { bot in
+        UIMenu(title: "Show For", children: otherBots.map { bot in
             UIAction(title: bot.name, state: bot.profile == profile ? .on : .off) { [weak self] _ in
                 guard let self, bot.profile != self.profile, let navigation = self.navigationController,
                       let next = PluginPagesMore.open(self.page.name, profile: bot.profile) else { return }

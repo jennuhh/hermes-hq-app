@@ -72,7 +72,7 @@ import UIKit
         let draft = SessionPending(failed: false, text: "call the plumber")
         #expect(SessionRowWords.detailText(chat(status: .draft, pending: draft), detail: [.preview]) == "Draft: call the plumber")
         #expect(SessionRowWords.detailText(chat(status: .working, pending: draft), detail: [.preview]) == "Working…")
-        #expect(SessionRowWords.detailText(chat(status: .needsInput, pending: draft), detail: [.preview]) == "Needs your input")
+        #expect(SessionRowWords.detailText(chat(status: .needsInput, pending: draft), detail: [.preview]) == "Needs Your Input")
     }
 
     @Test func pendingLine() {

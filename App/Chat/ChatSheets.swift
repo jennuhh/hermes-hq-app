@@ -253,8 +253,8 @@ enum ChatStepSheet {
         if let detail {
             if call.state == .failed { add("Error", detail.errorText) }
             add("Output", detail.stdout ?? detail.detail)
-            add("Error output", detail.stderr)
-            if let code = detail.exitCode { add("Exit code", String(code)) }
+            add("Error Output", detail.stderr)
+            if let code = detail.exitCode { add("Exit Code", String(code)) }
             add("Changes", detail.inlineDiff)
             // Nothing but a summary (a cached copy with no output kept): still say what the step returned.
             if blocks.count <= 1, detail.errorText == nil { add(call.state == .failed ? "Error" : "Output", call.summary) }

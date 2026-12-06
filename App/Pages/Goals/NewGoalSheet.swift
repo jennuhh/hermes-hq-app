@@ -302,7 +302,7 @@ struct NewGoalView: View {
     /// will do. The owner: you should be asked which bot to add when you make the goal.
     private var whoRow: some View {
         VStack(alignment: .leading, spacing: dp(6)) {
-            Text("Who's helping?")
+            Text("Who's Helping?")
                 .font(Font.hq(.footnote).weight(.semibold))
                 .foregroundStyle(Color.hqLabel2)
                 .accessibilityAddTraits(.isHeader)

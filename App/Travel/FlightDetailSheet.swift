@@ -175,7 +175,7 @@ private struct FlightDetailView: View {
             if rulesExpanded {
                 VStack(alignment: .leading, spacing: dp(8)) {
                     if !flight.carryOn.isEmpty { ruleRow(icon: "bag", title: "Carry-on", value: flight.carryOn) }
-                    if !flight.checkedBag.isEmpty { ruleRow(icon: "suitcase", title: "Checked bag", value: flight.checkedBag) }
+                    if !flight.checkedBag.isEmpty { ruleRow(icon: "suitcase", title: "Checked Bag", value: flight.checkedBag) }
                     if !flight.changeRule.isEmpty { ruleRow(icon: "arrow.triangle.2.circlepath", title: "Changes", value: flight.changeRule) }
                     if !flight.refundRule.isEmpty { ruleRow(icon: "arrow.uturn.backward.circle", title: "Refunds", value: flight.refundRule) }
                 }
@@ -225,7 +225,7 @@ private struct FlightDetailView: View {
     private var actionsSection: some View {
         VStack(spacing: dp(10)) {
             if asks.contains(.book) {
-                Label("Booking requested", systemImage: "checkmark.circle.fill")
+                Label("Booking Requested", systemImage: "checkmark.circle.fill")
                     .font(Font.hq(.subheadline).weight(.semibold))
                     .foregroundStyle(Color.hqLabel2)
                     .frame(maxWidth: .infinity)
@@ -246,7 +246,7 @@ private struct FlightDetailView: View {
             }
             HStack(spacing: dp(10)) {
                 if asks.contains(.watchPrice) {
-                    Label("Watching fare", systemImage: "bell.fill")
+                    Label("Watching Fare", systemImage: "bell.fill")
                         .font(Font.hq(.footnote).weight(.semibold))
                         .foregroundStyle(Color.hqLabel2)
                         .frame(maxWidth: .infinity, minHeight: dp(40))

@@ -568,7 +568,7 @@ struct SignInView: View {
 
     private var addressField: some View {
         VStack(alignment: .leading, spacing: dp(6)) {
-            Text("Hermes address").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
+            Text("Hermes Address").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
             HStack(spacing: dp(8)) {
                 TextField("my-mac.tail1234.ts.net", text: $model.address)
                     .keyboardType(.URL)
@@ -578,7 +578,7 @@ struct SignInView: View {
                     .submitLabel(model.ways == .nous && model.waysAreCurrent ? .go : .next)
                     .focused($focus, equals: .address)
                     .onSubmit(addressSubmitted)
-                    .accessibilityLabel("Hermes address")
+                    .accessibilityLabel("Hermes Address")
                     .hqFieldValidity(invalid: model.addressInvalid, message: model.error)
                     .accessibilityFocused($spoken, equals: .address)
                     .accessibilityIdentifier("sign-in-address")

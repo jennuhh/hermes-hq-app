@@ -744,16 +744,16 @@ struct GroupNamePhotoView: View {
                 Text("Photo")
             } }
             Section {
-                TextField("Group name", text: $model.name)
+                TextField("Group Name", text: $model.name)
                     .textInputAutocapitalization(.words)
-                    .accessibilityLabel("Group name")
+                    .accessibilityLabel("Group Name")
                     .accessibilityIdentifier("group-settings.name")
                     .onChange(of: model.name) { _, next in
                         if next.count > GroupLimits.nameMax { model.name = String(next.prefix(GroupLimits.nameMax)) }
                         model.problem = nil
                     }
             } header: { HQSectionLabel {
-                Text("Group name")
+                Text("Group Name")
             } } footer: { HQSectionFooter {
                 if let problem = model.problem {
                     Text(problem).foregroundStyle(Color.hqRed).accessibilityIdentifier("group-settings.problem")

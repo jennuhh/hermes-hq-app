@@ -73,7 +73,7 @@ final class A11yEndToEndTests: XCTestCase {
         let app = a11yLaunch(["-HQDemoSignIn"], overrides: [.voiceOver])
         let address = app.textFields["sign-in-address"]
         XCTAssertTrue(address.waitForExistence(timeout: 30))
-        XCTAssertEqual(address.label, "Hermes address", "the field is named by its visible title, not its placeholder")
+        XCTAssertEqual(address.label, "Hermes Address", "the field is named by its visible title, not its placeholder")
         address.tap()
         address.typeText("fleet.example")
         let username = app.textFields["sign-in-username"]

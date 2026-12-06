@@ -42,7 +42,7 @@ extension SessionsTests {
         XCTAssertTrue(app.buttons["new-chat-start"].exists && app.buttons["new-chat-project-new"].exists, "Start Chat and New Project…")
         XCTAssertTrue(app.buttons["new-chat-start"].label.contains("Start Chat with Hermes"), "the button names the lit bot")
         XCTAssertFalse(app.buttons["new-chat-project-all"].exists, "a few projects: all on the sheet, no All Projects")
-        XCTAssertFalse(website.label.contains("Last used"), "nothing used yet")
+        XCTAssertFalse(website.label.contains("Last Used"), "nothing used yet")
         shot(app, "compose-project-choice")
         app.buttons["new-chat-bot-research"].tap()
         XCTAssertTrue(waitUntil(3) { app.buttons["new-chat-start"].label.contains("Start Chat with Research") }, "the button follows the pill")
@@ -58,7 +58,7 @@ extension SessionsTests {
         app.buttons["sessions.compose"].tap()
         XCTAssertTrue(app.buttons["new-chat-bot-research"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["new-chat-bot-research"].isSelected, "the bot used last is lit")
-        XCTAssertTrue(waitUntil(3) { app.buttons["new-chat-project-Website"].label.contains("Last used") }, "its project says Last used")
+        XCTAssertTrue(waitUntil(3) { app.buttons["new-chat-project-Website"].label.contains("Last Used") }, "its project says Last used")
         shot(app, "compose-last-used")
     }
 
@@ -94,7 +94,7 @@ extension SessionsTests {
 
     /// A tester, 2026-11-14: New Chat listed each bot's own working folder as a project. Hermes reports every folder
     /// chats ran in; the bot's own (where its Bot Chat runs) is left out, a checkout nobody saved is listed under
-    /// "In a folder", and a chat started there makes no project.
+    /// "In a Folder", and a chat started there makes no project.
     @MainActor func testC3g_ABotsOwnFolderIsNotAProject() throws {
         fixture("/__fixture/mode", ["projects": "found"])
         let app = launch()
@@ -105,7 +105,7 @@ extension SessionsTests {
         let checkout = app.buttons["new-chat-folder-checkout"]
         XCTAssertTrue(checkout.waitForExistence(timeout: 5), "a folder Hermes found, as a folder")
         XCTAssertTrue(app.buttons["new-chat-project-Website"].exists && app.buttons["new-chat-project-App"].exists, "saved projects stay projects")
-        XCTAssertTrue(app.staticTexts["In a folder"].exists || app.otherElements["In a folder"].exists
+        XCTAssertTrue(app.staticTexts["In a Folder"].exists || app.otherElements["In a Folder"].exists
                       || app.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] 'In a folder'")).count > 0, "its own heading")
         for own in ["default", "research", "deploys"] {
             XCTAssertFalse(app.buttons["new-chat-folder-\(own)"].exists || app.buttons["new-chat-project-\(own)"].exists,
@@ -193,7 +193,7 @@ extension SessionsTests {
         backToList(app)
         app.buttons["sessions.compose"].tap()
         XCTAssertTrue(first.waitForExistence(timeout: 5))
-        XCTAssertTrue(waitUntil(3) { first.label.contains("Last used") }, "Last used shows beside the long name")
+        XCTAssertTrue(waitUntil(3) { first.label.contains("Last Used") }, "Last used shows beside the long name")
         XCTAssertEqual(first.frame.height, short.frame.height, accuracy: 1, "still one row high with the tag")
         shot(app, "compose-long-names-last-used")
         short.tap()

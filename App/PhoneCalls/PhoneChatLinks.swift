@@ -137,14 +137,14 @@ nonisolated struct PhoneResultCard: Equatable, Sendable {
     }
 
     var title: String {
-        if outcome == "finished" { return "Call finished" }
+        if outcome == "finished" { return "Call Finished" }
         if outcome.hasPrefix("finished, ") {
             let interval = String(outcome.dropFirst("finished, ".count))
                 .replacingOccurrences(of: #"(?<=m )([0-9])(?=s$)"#, with: "0$1", options: .regularExpression)
-            return "Call finished · " + interval
+            return "Call Finished · " + interval
         }
-        if outcome.hasPrefix("went to voicemail") { return "Went to voicemail" }
-        if outcome.hasPrefix("couldn't connect") { return "Couldn't connect" }
+        if outcome.hasPrefix("went to voicemail") { return "Went to Voicemail" }
+        if outcome.hasPrefix("couldn't connect") { return "Couldn't Connect" }
         return outcome.prefix(1).uppercased() + outcome.dropFirst()
     }
 
@@ -530,12 +530,12 @@ nonisolated enum PhoneAlert: Equatable, Sendable {
         content.threadIdentifier = "hq.phone-call"
         switch alert {
         case let .question(account, session, profile, call, text):
-            content.title = "Phone call"
+            content.title = "Phone Call"
             content.body = "The assistant on your call asks: \(text)"
             content.userInfo = [alertKey: call, "account": account, "session": session, "profile": profile ?? ""]
             content.interruptionLevel = .timeSensitive
         case let .stillGoing(account, session, profile, call):
-            content.title = "Phone call"
+            content.title = "Phone Call"
             content.body = "Your call is still going. Open Hermes HQ to follow it and answer questions."
             content.userInfo = [alertKey: call, "account": account, "session": session, "profile": profile ?? ""]
         }

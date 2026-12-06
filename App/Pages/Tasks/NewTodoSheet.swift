@@ -505,7 +505,7 @@ struct NewTodoView: View {
                         .accessibilityIdentifier("tasks.new.mode")
                     }
                 } header: {
-                    HQSectionLabel { Text("Who's involved") }
+                    HQSectionLabel { Text("Who's Involved") }
                 } footer: {
                     if let helper = model.helper {
                         HQSectionFooter {

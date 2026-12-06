@@ -282,7 +282,7 @@ struct JobEditorView: View {
         } else {
             // Its 30 pt overhang the header's line by 5 pt above and below without making the header taller, so the
             // cards sit as far under "Start From" as every other header's content.
-            button.buttonStyle(JobCapsuleButtonStyle()).padding(.vertical, -dp(6))
+            button.buttonStyle(HQButtonStyle(.secondary, glass: true))   // a glass capsule in a header (See All).padding(.vertical, -dp(6))
         }
     }
 
@@ -865,22 +865,6 @@ struct JobTemplateCard: View {
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier(identifier)
-    }
-}
-
-/// A small glass capsule standing in a header (See All): full ink, 30 pt tall; the interactive glass answers a press.
-private struct JobCapsuleButtonStyle: ButtonStyle {
-    @ScaledMetric(relativeTo: .subheadline) private var height: CGFloat = 30
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(Font.hq(.subheadline).weight(.semibold))
-            .foregroundStyle(Color.hqLabel)
-            .lineLimit(1)
-            .padding(.horizontal, dp(12))
-            .frame(minHeight: min(height, 44))
-            .hqPickGlass(false, in: Capsule())
-            .contentShape(Capsule())
     }
 }
 
