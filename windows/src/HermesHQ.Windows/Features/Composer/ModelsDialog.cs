@@ -45,11 +45,26 @@ internal static class ModelsDialog
         var loading = false;
         Exception? failure = null;
         var closed = false;
+        var mutatingPrefs = false;
         (string Title, string Reason)? footFailure = null;
         // The Mac names the bot as the roster does (`actions.bot?.name`), not by its profile slug.
         var bot = HermesHQ.Features.Bots.ListsHub.Current?.Bots.Bot(c.Session.Profile)?.Name is { Length: > 0 } shown
             ? shown : ModelSettingsFoot.BotName(c.Session.Profile);
-        dialog.Closed += (_, _) => closed = true;
+
+        void OnPrefsExternalChange(string accountId)
+        {
+            if (closed || mutatingPrefs || accountId != c.Client.AccountId) return;
+            dispatcher.TryEnqueue(() => { if (!closed) Draw(redrawStrip: false); });
+        }
+
+        ModelPrefs.Changed += OnPrefsExternalChange;
+        ProviderPrefsStore.ActiveChanged += OnPrefsExternalChange;
+        dialog.Closed += (_, _) =>
+        {
+            closed = true;
+            ModelPrefs.Changed -= OnPrefsExternalChange;
+            ProviderPrefsStore.ActiveChanged -= OnPrefsExternalChange;
+        };
 
         void Pick(ModelChoice model)
         {
@@ -82,22 +97,23 @@ internal static class ModelsDialog
                 return;
             }
             var current = c.Current();
-            var favorites = c.Prefs.Favorites;
             var models = options.Choices;
-            if (models.Count == 0)
+            var starred = c.SheetFavorites();
+            if (models.Count == 0 && starred.Count == 0)
             {
                 list.Children.Add(Note(EmptyTitle + "\n" + EmptyText, "Check Again", () => Load(true)));
                 if (redrawStrip) DrawStrip();
                 return;
             }
             var q = search.Text.Trim();
-            if (q.Length == 0 && ModelSheetModel.FavoriteRows(models, favorites) is { Count: > 0 } starred)
+            if (q.Length == 0 && starred.Count > 0)
             {
                 list.Children.Add(Ui.Header(ModelSheetModel.FavoritesTitle));
                 foreach (var m in starred) list.Children.Add(Row(m, current, true));
             }
             var sections = ModelSheetModel.Sections(models, q, (current.Id, current.Provider));
-            if (sections.Count == 0) list.Children.Add(Note($"No Results for “{q}”", null, null));
+            if (sections.Count == 0 && (q.Length > 0 || starred.Count == 0))
+                list.Children.Add(Note(q.Length > 0 ? $"No Results for “{q}”" : EmptyTitle + "\n" + EmptyText, null, null));
             foreach (var section in sections)
             {
                 list.Children.Add(Ui.Header(section.Title));
@@ -108,7 +124,7 @@ internal static class ModelsDialog
                     basisText.Margin = new Thickness(4, 0, 4, 4);
                     list.Children.Add(basisText);
                 }
-                foreach (var m in section.Models) list.Children.Add(Row(m, current, favorites.Contains(m.Key)));
+                foreach (var m in section.Models) list.Children.Add(Row(m, current, c.Prefs.IsFavorite(m)));
             }
             if (redrawStrip) DrawStrip();
         }
@@ -153,7 +169,9 @@ internal static class ModelsDialog
             }
             var star = Ui.Quiet(Ui.Glyph(words.Starred ? "\uE735" : "\uE734", 13), words.StarName, (_, _) =>
             {
-                c.Prefs.ToggleFavorite(m.Provider, m.Id);
+                mutatingPrefs = true;
+                try { c.Prefs.ToggleFavorite(c.CanonicalProvider(m.Provider), m.Id); }
+                finally { mutatingPrefs = false; }
                 Draw();
             });
             Grid.SetColumn(star, 3);

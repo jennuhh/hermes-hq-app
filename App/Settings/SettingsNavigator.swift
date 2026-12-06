@@ -355,6 +355,50 @@ final class SettingsFileActions: NSObject, UIDocumentPickerDelegate {
     /// UX study 2026-10-21 #209: while the reset's two gateway calls run, the row says so and can't be tapped again.
     private(set) var resetting = false { didSet { onResetting?(resetting) } }
     var onResetting: ((Bool) -> Void)?
+    #if targetEnvironment(macCatalyst)
+    private var desktopFolderDelegate: DesktopFolderPickerDelegate?
+    #endif
+
+    #if targetEnvironment(macCatalyst)
+    /// Opens a folder picker so the sandboxed Mac app can sync model lists and favorites directly with Hermes
+    /// Desktop's `~/.hermes/ui-preferences.json`.
+    func pickDesktopHermesFolder() {
+        onStatus?(nil)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
+        picker.allowsMultipleSelection = false
+        if let realHome = Self.realUserHomeURL() {
+            let hermes = realHome.appending(path: ".hermes", directoryHint: .isDirectory)
+            picker.directoryURL = FileManager.default.fileExists(atPath: hermes.path) ? hermes : realHome
+        }
+        let delegate = DesktopFolderPickerDelegate { [weak self] url in
+            guard let self else { return }
+            self.desktopFolderDelegate = nil
+            guard let url else { return }
+            do {
+                let shown = try HermesDesktopFolderAccess.shared.connect(folderURL: url)
+                AppLog.note("settings", "hermes desktop sync connected")
+                self.onStatus?("Syncing model lists and favorites with \(shown).")
+            } catch {
+                AppLog.note("settings", "hermes desktop sync connect failed: \(type(of: error))")
+                FailureAlert.present(title: "Couldn’t Connect Folder", reason: error.localizedDescription, from: self.router.presenter)
+            }
+        }
+        desktopFolderDelegate = delegate
+        picker.delegate = delegate
+        router.presenter?.present(picker, animated: true)
+    }
+
+    func disconnectDesktopHermesFolder() {
+        HermesDesktopFolderAccess.shared.disconnect()
+        AppLog.note("settings", "hermes desktop sync disconnected")
+        onStatus?("Disconnected Hermes Desktop folder sync.")
+    }
+
+    private static func realUserHomeURL() -> URL? {
+        guard let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir else { return nil }
+        return URL(fileURLWithPath: String(cString: dir), isDirectory: true)
+    }
+    #endif
 
     private func reset() {
         guard let store, !resetting else { return }
@@ -376,6 +420,22 @@ final class SettingsFileActions: NSObject, UIDocumentPickerDelegate {
         }
     }
 }
+
+#if targetEnvironment(macCatalyst)
+private final class DesktopFolderPickerDelegate: NSObject, UIDocumentPickerDelegate {
+    private let onPick: @MainActor (URL?) -> Void
+    init(onPick: @escaping @MainActor (URL?) -> Void) { self.onPick = onPick }
+
+    nonisolated func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        let picked = urls.first
+        Task { @MainActor in onPick(picked) }
+    }
+
+    nonisolated func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        Task { @MainActor in onPick(nil) }
+    }
+}
+#endif
 
 // MARK: - Sounds › Sound
 

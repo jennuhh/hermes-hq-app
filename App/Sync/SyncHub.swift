@@ -6,6 +6,7 @@ import UIKit
 
 @MainActor final class SyncHub {
     private(set) var sync: GatewaySync?
+    private(set) var uiPrefs: UiPreferencesSync?
     private var settings: [SettingsSync] = []
     private weak var pins: ArtifactPins?
     private weak var hidden: ArtifactHidden?
@@ -13,6 +14,7 @@ import UIKit
     private weak var sessions: SessionStore?
     private weak var providers: ProviderPrefsStore?
     private var favorites: FavoritesSync?
+    private var observers: [NSObjectProtocol] = []
 
     static var deviceName: String {
         #if targetEnvironment(macCatalyst)
@@ -24,12 +26,13 @@ import UIKit
 
     func activated(account: GatewayAccount, client: any GatewayClient, bots: BotStore, sessions: SessionStore) {
         tearDown()
+        let readOnly: () -> Bool = { [weak bots] in bots?.readOnlyGateway ?? true }
         let sync = GatewaySync(client: client, accountId: account.id, deviceName: Self.deviceName,
                                defaultRow: { [weak bots] in
                                    guard let bots, bots.phase == .full else { return nil }   // a cached or slim row may lack ui_meta
                                    return bots.profiles.first { $0.name == "default" } ?? bots.profiles.first(where: \.isDefault)
                                },
-                               readOnly: { [weak bots] in bots?.readOnlyGateway ?? true })
+                               readOnly: readOnly)
         let pins = ArtifactPins.of(accountId: account.id)
         let hidden = ArtifactHidden.of(accountId: account.id)
         // [provider-manager] The owner's provider and model names and short lists (Settings › Providers).
@@ -51,7 +54,35 @@ import UIKit
             return document
         }
         for document in [pins, hidden, bots, sessions, providers, favorites] as [GatewaySynced] + settings { sync.register(document) }
+
+        // [ui-prefs-sync] Sync model favorites, visibility lists, folded providers, and presets with Hermes Desktop
+        // and Webapp via `/api/ui-preferences` (Cloud / Webapp gateways) and on Mac via the user-granted `~/.hermes`
+        // folder bookmark (`ui-preferences.json`).
+        let modelPrefs = ModelPrefs(accountId: account.id)
+        let httpChannel = GatewayUiPreferencesChannel(client: client)
+        let localChannel: (any UiPreferencesChannel)? = Self.makeLocalChannel()
+        let uiPrefs = UiPreferencesSync(accountId: account.id, modelPrefs: modelPrefs, providerPrefs: providers,
+                                        httpChannel: httpChannel, localChannel: localChannel, readOnly: readOnly)
+        uiPrefs.start()
+
+        // Flush ModelPrefs mutations into SettingsSync immediately (no 300 ms window lost on quick app backgrounding).
+        let accountId = account.id
+        observers = [
+            NotificationCenter.default.addObserver(forName: ModelPrefs.didChange, object: nil, queue: .main) { [weak self] note in
+                if let changed = note.userInfo?["accountId"] as? String, changed != accountId { return }
+                MainActor.assumeIsolated {
+                    self?.settings.first(where: { $0.syncName == "settings" })?.checkNow()
+                }
+            },
+            NotificationCenter.default.addObserver(forName: HermesDesktopFolderAccess.didChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.uiPrefs?.setLocalChannel(Self.makeLocalChannel())
+                }
+            },
+        ]
+
         self.sync = sync
+        self.uiPrefs = uiPrefs
         self.pins = pins
         self.hidden = hidden
         self.bots = bots
@@ -60,7 +91,19 @@ import UIKit
         self.favorites = favorites
     }
 
+    private static func makeLocalChannel() -> (any UiPreferencesChannel)? {
+        #if targetEnvironment(macCatalyst)
+        return HermesDesktopFolderAccess.shared.isConnected ? LocalUiPreferencesChannel(bookmark: .shared) : nil
+        #else
+        return nil
+        #endif
+    }
+
     func tearDown() {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        uiPrefs?.stop()
+        uiPrefs = nil
         sync?.shutdown()
         sync = nil
         pins?.syncChanged = nil
@@ -75,23 +118,39 @@ import UIKit
         settings = []
     }
 
-    /// [13-1] Sign Out and Remove Gateway delete the Sessions and Bots lists' device state (their orders, colours,
-    /// favourites): what this device remembers syncing of them goes too, so the next sign-in takes the gateway's copy
-    /// rather than writing its empty one over every device's. Pins, removed artifacts, providers and settings stay on the
-    /// device, so their bookkeeping stays with them.
+    /// [13-1] Sign Out and Remove Gateway delete the Sessions and Bots lists' device state and per-account model
+    /// preferences: what this device remembers syncing of them goes too, so the next sign-in takes the gateway's copy
+    /// rather than writing its empty one over every device's. Pins, removed artifacts, providers and global settings
+    /// stay on the device, so their bookkeeping stays with them.
     static func forgetLists(accountId: String) {
         GatewaySync.forget(accountId: accountId, documents: ["bots", "sessions"])
+        SettingsSync.forgetAccountKeys(accountId: accountId)
+        UiPreferencesSync.forget(accountId: accountId)
+    }
+
+    /// App returned to foreground: check for changes made in Hermes Desktop / Webapp while away.
+    func appDidBecomeActive() {
+        uiPrefs?.pullSoon(force: true)
     }
 
     /// A roster arrived (or a bot changed): what another device wrote comes in, what waits here goes out.
-    func rosterChanged() { sync?.pulled() }
+    func rosterChanged() {
+        for document in settings { document.checkNow() }
+        sync?.pulled()
+        uiPrefs?.pullSoon(force: false)
+    }
 
-    /// Leaving the app: what waits goes now, in the background time iOS gives.
+    /// Leaving the app: flush any pending settings checks synchronously, then push in the background time iOS gives.
     func wentBackground() {
-        guard let sync, sync.hasPending else { return }
+        for document in settings { document.checkNow() }
+        let hasSyncPending = sync?.hasPending == true
+        guard hasSyncPending || uiPrefs != nil else { return }
         let time = BackgroundTime.begin("Hermes HQ sync")
+        let syncRef = sync
+        let uiPrefsRef = uiPrefs
         Task { @MainActor in
-            await sync.flushNow()
+            if let syncRef, syncRef.hasPending { await syncRef.flushNow() }
+            if let uiPrefsRef { await uiPrefsRef.flushNow() }
             time.end()
         }
     }
@@ -112,6 +171,24 @@ import UIKit
                      TalkController.engineChanged, MicButtonMode.didChange, PhoneVoiceChoice.changed, WordFixes.changed, ArtifactPins.viewChanged,
                      WorkingRing.didChange, ComposerStyle.didChange] {
             center.post(name: name, object: nil)
+        }
+        // Notify model pickers and UiPreferencesSync when model preferences arrive from another HQ device.
+        let modelPrefixes = [
+            ModelPrefs.favoritesKey + "|",
+            ModelPrefs.presetsKey + "|",
+            ModelPrefs.foldedKey + "|",
+            ModelPrefs.recentsKey + "|",
+        ]
+        var accounts = Set<String>()
+        for key in keys {
+            if let prefix = modelPrefixes.first(where: { key.hasPrefix($0) }) {
+                accounts.insert(String(key.dropFirst(prefix.count)))
+            }
+        }
+        for accountId in accounts {
+            let prefs = ModelPrefs(accountId: accountId)
+            prefs.clearMissingStars()
+            center.post(name: ModelPrefs.didChange, object: prefs, userInfo: ["accountId": accountId])
         }
     }
 }

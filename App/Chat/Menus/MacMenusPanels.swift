@@ -140,6 +140,8 @@ import UIKit
     private var failure: (reason: String, words: String?)?
     private var loadTask: Task<Void, Never>?
     private var offlineWatch: Timer?
+    private var prefsObservers: [NSObjectProtocol] = []
+    private var mutatingPrefs = false
     private var refreshNotice: String?
     private var clearNotice: Task<Void, Never>?
     private var shownOffline = false
@@ -217,11 +219,30 @@ import UIKit
         timer.tolerance = 0.4
         RunLoop.main.add(timer, forMode: .common)
         offlineWatch = timer
+        let accountId = context.prefs.accountId
+        prefsObservers = [
+            NotificationCenter.default.addObserver(forName: ModelPrefs.didChange, object: nil, queue: .main) { [weak self] note in
+                if let changed = note.userInfo?["accountId"] as? String, changed != accountId { return }
+                MainActor.assumeIsolated {
+                    guard let self, !self.mutatingPrefs else { return }
+                    self.rebuild(markFirst: false)
+                }
+            },
+            NotificationCenter.default.addObserver(forName: ProviderPrefsStore.didChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.models = self.context.models()
+                    self.rebuild(markFirst: false)
+                }
+            },
+        ]
     }
 
     private func stop() {
         offlineWatch?.invalidate()
         offlineWatch = nil
+        prefsObservers.forEach(NotificationCenter.default.removeObserver)
+        prefsObservers = []
         clearNotice?.cancel()
         loadTask?.cancel()
     }
@@ -296,7 +317,7 @@ import UIKit
             panel.show(.message(symbol: "exclamationmark.triangle", title: ModelLoad.failureTitle, text: failure.words, actions: [retry, details]))
             return
         }
-        if models.isEmpty {
+        if models.isEmpty && context.sheetFavorites().isEmpty {
             panel.show(.message(symbol: "cpu", title: "No Models Available",
                                 text: "Hermes sent no models for this chat. Try Again asks it once more.",
                                 actions: [UIAction(title: "Try Again") { [weak self] _ in self?.load(refresh: true) }]))
@@ -305,8 +326,8 @@ import UIKit
         let query = panel.query
         let current = context.current()
         var out = ModelSheetModel.sections(models, query: query, current: (current.id, current.provider))
-        let favorites = query.isEmpty ? ModelSheetModel.favoriteRows(models, keys: context.prefs.favorites) : []
-        if !out.isEmpty, !favorites.isEmpty { out.insert(ModelSection(provider: "", title: "Favorites", models: favorites), at: 0) }
+        let favorites = query.isEmpty ? context.sheetFavorites() : []
+        if !favorites.isEmpty { out.insert(ModelSection(provider: "", title: "Favorites", models: favorites), at: 0) }
         // [Mac model selector] Recent after Favorites, as the card's menu lists it (five at most; not while searching).
         let recents = query.isEmpty && selector != nil ? (selector?.actions.state()?.recents ?? []).map(\.model) : []
         if !out.isEmpty, !recents.isEmpty {
@@ -413,7 +434,9 @@ import UIKit
     #endif
 
     private func setFolds(_ next: Set<String>) {
+        mutatingPrefs = true
         context.prefs.setFoldedProviders(next)
+        mutatingPrefs = false
         AppLog.note("chatui", "models: \(next.count) provider(s) folded")
         rebuild(markFirst: false)
     }
@@ -421,7 +444,9 @@ import UIKit
     private func toggleStar(_ row: MacPickPanel.Row) {
         guard let model = byKey[row.key] else { return }
         let section = ModelSheetModel.sections(models, query: "", current: nil).first { $0.provider == model.provider }?.title ?? ""
+        mutatingPrefs = true
         context.prefs.toggleFavorite(provider: model.provider, model: model.id)
+        mutatingPrefs = false
         rebuild(markFirst: false, holding: (section, row.key))
     }
 }

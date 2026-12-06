@@ -103,6 +103,9 @@ final class SettingsRootModel {
     var fileChanges = ToolCallSettings.fileChanges
     var newChatAsksProject = NewChatProjectChoice.isOn
     var waitForModels = ModelPrefs.waitForModels
+    /// [ui-prefs-sync] Mac local `~/.hermes` folder connected for direct Hermes Desktop sync (nil when not connected).
+    var desktopSyncFolder: String? = HermesDesktopFolderAccess.shared.displayPath
+    private var desktopFolderObserver: NSObjectProtocol?
     // [settings] On this iPhone: Haptics (docs/spec/3x-settings.md §1) and Intro Splash (§7).
     var haptics = Haptics.isOn
     /// [thinking-drive] How the model panel's thinking bar looks and feels as it climbs.
@@ -117,6 +120,7 @@ final class SettingsRootModel {
     static func searchRowShown(_ entry: SettingsSearchEntry) -> Bool {
         (entry.id != "app:thinking-drive" || thinkingBarShown)
             && (entry.id != "app:new-chat-project" || NewChatKeyBot.mode == .session)
+            && (entry.id != "app:desktop-model-sync" || DeviceWord.isMac)
     }
     var introSplash = IntroSplash.isOn
     /// [app-icons] The icon the app wears (Appearance › App Icon's value).
@@ -313,12 +317,19 @@ final class SettingsRootModel {
     }
 
     func start() {
+        if desktopFolderObserver == nil {
+            desktopFolderObserver = NotificationCenter.default.addObserver(forName: HermesDesktopFolderAccess.didChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.desktopSyncFolder = HermesDesktopFolderAccess.shared.displayPath }
+            }
+        }
         guard token == nil, let gateways = settings?.gateways else { return }
         token = gateways.observe { [weak self] in self?.refresh() }
         settings?.refreshGatewayVersion(force: true)
     }
 
     func stop() {
+        if let desktopFolderObserver { NotificationCenter.default.removeObserver(desktopFolderObserver) }
+        desktopFolderObserver = nil
         if let token { settings?.gateways.stopObserving(token) }
         token = nil
     }
@@ -358,6 +369,8 @@ final class SettingsRootModel {
         if kanbanTabShown != nextKanban { kanbanTabShown = nextKanban }
         let nextAutoUpdates = PluginUpdateReminder.isAutomatic(account: services.account?.id)
         if autoPluginUpdateChecks != nextAutoUpdates { autoPluginUpdateChecks = nextAutoUpdates }
+        let nextDesktopSync = HermesDesktopFolderAccess.shared.displayPath
+        if desktopSyncFolder != nextDesktopSync { desktopSyncFolder = nextDesktopSync }
         let nextShortcutBot = ShortcutDefaultBot.profile() ?? ShortcutDefaultBot.ask
         if shortcutDefaultBot != nextShortcutBot { shortcutDefaultBot = nextShortcutBot }
         let nextComposerStyle = ComposerStyle.chosen

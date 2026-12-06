@@ -79,6 +79,10 @@ public sealed class ModelPrefs
     public const int CommandFavoritesLimit = 50;
     public const int RecentsLimit = 3;
 
+    public static event Action<string>? Changed;
+
+    public static void NotifyChanged(string accountId) => Changed?.Invoke(accountId);
+
     private readonly IKeyValueStore _store;
     public string AccountId { get; }
 
@@ -89,18 +93,37 @@ public sealed class ModelPrefs
     }
 
     public static string Key(string provider, string model) => $"{provider}::{model}";
+
+    public static string LowercasedKey(string key)
+    {
+        var at = key.IndexOf("::", StringComparison.Ordinal);
+        return at < 0 ? key.ToLowerInvariant() : $"{key[..at].ToLowerInvariant()}::{key[(at + 2)..]}";
+    }
+
+    public static string NormalizeProfile(string profile)
+    {
+        var trimmed = profile.Trim();
+        return trimmed.Length == 0 || trimmed == "default" ? "" : trimmed;
+    }
+
     private string StorageKey(string web) => $"{web}|{AccountId}";
 
     private JsonNode? Read(string web) => _store.Get(StorageKey(web)) is { } text ? J.Parse(text) : null;
-    private void Write(string web, JsonNode? value) => _store.Set(StorageKey(web), value?.ToJsonString());
+    private void Write(string web, JsonNode? value, bool notify = true)
+    {
+        var encoded = value?.ToJsonString();
+        if (_store.Get(StorageKey(web)) == encoded) return;
+        _store.Set(StorageKey(web), encoded);
+        if (notify) Changed?.Invoke(AccountId);
+    }
 
     private List<string> Strings(string web) =>
         [.. (Read(web) as JsonArray ?? []).Select(J.AsString).OfType<string>().Where(s => s.Length > 0)];
 
-    private void SetStrings(string web, IEnumerable<string> values)
+    private void SetStrings(string web, IEnumerable<string> values, bool notify = true)
     {
-        var next = values.Distinct().ToList();
-        Write(web, next.Count == 0 ? null : new JsonArray([.. next.Select(v => (JsonNode)v)]));
+        var next = values.Where(s => s.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        Write(web, next.Count == 0 ? null : new JsonArray([.. next.Select(v => (JsonNode)v)]), notify);
     }
 
     // ------------------------------------------------------------------ favourites
@@ -108,21 +131,36 @@ public sealed class ModelPrefs
     /// Starred `provider::model` keys, in starred order.
     public IReadOnlyList<string> Favorites => Strings(FavoritesKey);
 
-    public void SetFavorites(IEnumerable<string> keys) => SetStrings(FavoritesKey, keys);
+    public void SetFavorites(IEnumerable<string> keys, bool notify = true) => SetStrings(FavoritesKey, keys, notify);
 
-    /// Star (it joins the end) or unstar a model.
+    /// Star (it joins the end) or unstar a model (matching provider case-insensitively on unstar).
     public void ToggleFavorite(string provider, string model)
     {
         var key = Key(provider, model);
         var current = Favorites;
-        SetFavorites(current.Contains(key) ? current.Where(k => k != key) : [.. current, key]);
+        if (current.Contains(key, StringComparer.Ordinal))
+        {
+            SetFavorites(current.Where(k => k != key));
+            return;
+        }
+        var lower = Key(provider.ToLowerInvariant(), model);
+        var existing = current.FirstOrDefault(k => LowercasedKey(k) == lower);
+        if (existing != null)
+            SetFavorites(current.Where(k => k != existing));
+        else
+            SetFavorites([.. current, key]);
     }
 
-    public bool IsFavorite(ModelChoice model) => Favorites.Contains(model.Key);
+    public bool IsFavorite(ModelChoice model)
+    {
+        var target = LowercasedKey(model.Key);
+        return Favorites.Any(k => k == model.Key || LowercasedKey(k) == target);
+    }
 
     /// The provider sections folded to their heading in the Models list.
-    public IReadOnlySet<string> FoldedProviders => Strings(FoldedKey).ToHashSet();
-    public void SetFoldedProviders(IEnumerable<string> providers) => SetStrings(FoldedKey, providers.Order());
+    public IReadOnlySet<string> FoldedProviders => Strings(FoldedKey).ToHashSet(StringComparer.Ordinal);
+    public void SetFoldedProviders(IEnumerable<string> providers, bool notify = true) =>
+        SetStrings(FoldedKey, providers.Order(StringComparer.Ordinal), notify);
 
     /// [favorite-commands] Starred commands ("/name", in starred order) leading the ☰ list and the slash drawer.
     public IReadOnlyList<string> FavoriteCommands => Strings(CommandFavoritesKey);
@@ -138,9 +176,21 @@ public sealed class ModelPrefs
 
     public void ClearFavoritesAndRecents()
     {
-        Write(FavoritesKey, null);
-        Write(RecentsKey, null);
+        Write(FavoritesKey, null, notify: false);
+        Write(RecentsKey, null, notify: false);
+        Changed?.Invoke(AccountId);
     }
+
+    public void Forget()
+    {
+        Write(FavoritesKey, null, notify: false);
+        Write(RecentsKey, null, notify: false);
+        Write(PresetsKey, null, notify: false);
+        Write(FoldedKey, null, notify: false);
+        Write(CommandFavoritesKey, null, notify: false);
+    }
+
+    public static void Forget(string accountId, IKeyValueStore store) => new ModelPrefs(accountId, store).Forget();
 
     // ------------------------------------------------------------------ recents
 
@@ -155,28 +205,48 @@ public sealed class ModelPrefs
         }).OfType<ModelChoice>().Take(RecentsLimit),
     ];
 
-    /// Newest first, the same id+provider once, three at most.
-    public void Remember(ModelChoice model)
+    public void SetRecents(IEnumerable<ModelChoice> models, bool notify = true)
     {
-        var next = new[] { model }.Concat(Recents.Where(m => m.Id != model.Id || m.Provider != model.Provider)).Take(RecentsLimit);
+        var list = models.Take(RecentsLimit).ToList();
+        if (list.Count == 0)
+        {
+            Write(RecentsKey, null, notify);
+            return;
+        }
         var rows = new JsonArray();
-        foreach (var m in next)
+        foreach (var m in list)
         {
             var o = new JsonObject { ["id"] = m.Id, ["name"] = m.Name, ["provider"] = m.Provider };
             if (m.ProviderName != null) o["providerName"] = m.ProviderName;
             rows.Add(o);
         }
-        Write(RecentsKey, rows);
+        Write(RecentsKey, rows, notify);
+    }
+
+    /// Newest first, the same id+provider once, three at most.
+    public void Remember(ModelChoice model)
+    {
+        var next = new[] { model }.Concat(Recents.Where(m => m.Id != model.Id || m.Provider != model.Provider)).Take(RecentsLimit);
+        SetRecents(next);
     }
 
     // ------------------------------------------------------------------ presets
 
-    private Dictionary<string, ModelPreset> AllPresets()
+    public Dictionary<string, ModelPreset> AllPresets()
     {
-        var out_ = new Dictionary<string, ModelPreset>();
+        var out_ = new Dictionary<string, ModelPreset>(StringComparer.Ordinal);
         foreach (var (key, value) in Read(PresetsKey) as JsonObject ?? [])
-            if (value is JsonObject o) out_[key] = new ModelPreset(o.Str("effort"), o.Bool("fast"));
+        {
+            if (value is not JsonObject o) continue;
+            var fast = o.Bool("fast") ?? (o.Str("serviceTier") is { Length: > 0 } tier ? tier != "normal" : (bool?)null);
+            out_[key] = new ModelPreset(o.Str("effort"), fast);
+        }
         return out_;
+    }
+
+    public void SetAllPresets(IReadOnlyDictionary<string, ModelPreset> all, bool notify = true)
+    {
+        WritePresets(all, notify);
     }
 
     public ModelPreset Preset(string provider, string model) => AllPresets().GetValueOrDefault(Key(provider, model)) ?? new();
@@ -199,16 +269,21 @@ public sealed class ModelPrefs
         WritePresets(all);
     }
 
-    private void WritePresets(Dictionary<string, ModelPreset> all)
+    private void WritePresets(IReadOnlyDictionary<string, ModelPreset> all, bool notify = true)
     {
+        if (all.Count == 0)
+        {
+            Write(PresetsKey, null, notify);
+            return;
+        }
         var o = new JsonObject();
-        foreach (var (key, preset) in all)
+        foreach (var (key, preset) in all.OrderBy(kv => kv.Key, StringComparer.Ordinal))
         {
             var p = new JsonObject();
             if (preset.Effort != null) p["effort"] = preset.Effort;
             if (preset.Fast != null) p["fast"] = preset.Fast;
-            o[key] = p;
+            if (p.Count > 0) o[key] = p;
         }
-        Write(PresetsKey, o);
+        Write(PresetsKey, o.Count == 0 ? null : o, notify);
     }
 }

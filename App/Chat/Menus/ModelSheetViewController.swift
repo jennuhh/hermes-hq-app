@@ -29,6 +29,8 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
     private var positioned = false
     /// The sheet follows the connection while it is up (the web's `context.watch`): offline rows disable, stars stay.
     private var offlineWatch: Timer?
+    private var prefsObservers: [NSObjectProtocol] = []
+    private var mutatingPrefs = false
     private var shownOffline = false
     /// The width the status header was last sized at.
     private var headerWidth: CGFloat = 0
@@ -117,6 +119,26 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
             rebuild()
         }
         load(refresh: false)
+        // Refresh in place when synced favorites or provider visibility lists arrive while the sheet is open.
+        let accountId = context.prefs.accountId
+        prefsObservers = [
+            NotificationCenter.default.addObserver(forName: ModelPrefs.didChange, object: nil, queue: .main) { [weak self] note in
+                if let changed = note.userInfo?["accountId"] as? String, changed != accountId { return }
+                MainActor.assumeIsolated {
+                    guard let self, !self.mutatingPrefs, self.state == .loaded else { return }
+                    self.folded = self.context.prefs.foldedProviders
+                    self.rebuild()
+                }
+            },
+            NotificationCenter.default.addObserver(forName: ProviderPrefsStore.didChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.state == .loaded else { return }
+                    self.models = self.context.models()
+                    self.facts = [:]
+                    self.rebuild()
+                }
+            },
+        ]
         // [model-facts] The list prices (models.dev, a day's copy on the phone) are read here too: until now only the
         // model panel and Model Prices asked for them, so a first open of this sheet had none to show.
         if listedPrices == nil {
@@ -152,6 +174,8 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
         if isBeingDismissed || navigationController?.isBeingDismissed == true {
             loadTask?.cancel()
             clearRefreshNotice?.cancel()
+            prefsObservers.forEach(NotificationCenter.default.removeObserver)
+            prefsObservers = []
         }
     }
 
@@ -301,13 +325,13 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
 
     private var favorites: [ModelChoice] {
         guard query.isEmpty else { return [] }
-        return ModelSheetModel.favoriteRows(models, keys: context.prefs.favorites)
+        return context.sheetFavorites()
     }
 
     private func rebuild() {
         let current = context.current()
         var out = ModelSheetModel.sections(models, query: query, current: (current.id, current.provider))
-        if !out.isEmpty, !favorites.isEmpty { out.insert(ModelSection(provider: "", title: "Favorites", models: favorites), at: 0) }
+        if !favorites.isEmpty { out.insert(ModelSection(provider: "", title: "Favorites", models: favorites), at: 0) }
         sections = out
         applyState()
     }
@@ -506,7 +530,9 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
     private func applyFolds(_ next: Set<String>) {
         let changed = sections.indices.filter { !sections[$0].provider.isEmpty && folded.contains(sections[$0].provider) != next.contains(sections[$0].provider) }
         folded = next
+        mutatingPrefs = true
         context.prefs.setFoldedProviders(next)
+        mutatingPrefs = false
         AppLog.note("chatui", "models: \(next.count) provider(s) folded")
         guard state == .loaded, query.isEmpty, !changed.isEmpty else { return }
         tableView.performBatchUpdates {
@@ -562,7 +588,9 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
     private func toggleStar(_ model: ModelChoice, from cell: UITableViewCell, section provider: String) {
         Haptics.play(.selection)
         let before = cell.convert(cell.bounds, to: nil).minY
+        mutatingPrefs = true
         context.prefs.toggleFavorite(provider: model.provider, model: model.id)
+        mutatingPrefs = false
         rebuild()
         tableView.layoutIfNeeded()
         guard let s = sections.firstIndex(where: { $0.provider == provider }),

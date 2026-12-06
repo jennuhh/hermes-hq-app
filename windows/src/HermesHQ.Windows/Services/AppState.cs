@@ -38,6 +38,7 @@ public static partial class AppState
         // AppModel.startPresence).
         SentTitles.Shared.NoteFixedPairs();
         Client = new HermesClient(session, Cache) { LostSends = LostSends, SentTitles = SentTitles.Shared };
+        Features.Composer.ComposerServices.Activated(Client);
         Gateways.CurrentKey = session.Account.Key;
         var title = Gateways.CurrentTitle;
         HostWord.GatewayName = title.Length > 0 && title != GatewayNaming.Unnamed ? title : null;
@@ -66,6 +67,7 @@ public static partial class AppState
     {
         Features.Browser.BrowserFeature.CloseForQuit();
         Features.PhoneCalls.PhoneCallsFeature.CloseForQuit();
+        await Features.Composer.ComposerServices.FlushForQuitAsync();
         if (Client is not { } c) return;
         c.BotsChanged -= ParkRoster;
         await c.DisposeAsync();
@@ -112,6 +114,7 @@ public static partial class AppState
         Client = null;
         c.BotsChanged -= ParkRoster;
         Features.Composer.MemoApp.Ended();   // [WIN-MEMO-APP-STORES] its memo files stay for the next sign-in
+        Features.Composer.ComposerServices.Ended();
         await c.DisposeAsync();
         Gateways.AccountsChanged();
         ClientChanged?.Invoke(Client);
@@ -125,6 +128,7 @@ public static partial class AppState
         Features.Attachments.AttachmentsFeature.SignedOut(key);
         Features.Jobs.JobsFeature.SignedOut(key);
         Features.Composer.MemoApp.Forget(key);   // [WIN-MEMO-APP-STORES] recordings, drafts, played memos
+        Features.Composer.ComposerServices.SignedOut(key);
         Features.Browser.BrowserFeature.SignedOut(key);
         LostSends.Purge(key);                    // [WIN-LOST-SEND-MARKER] the rows' "Not Delivered:" words
     }

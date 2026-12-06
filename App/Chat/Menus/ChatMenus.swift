@@ -449,7 +449,8 @@ final class ChatMenus: NSObject, ModelSwitchUI {
                 guard let context else { return }
                 let current = context.current()
                 guard !current.id.isEmpty else { return }
-                context.prefs.toggleFavorite(provider: current.provider, model: current.id)
+                let provider = context.canonicalProvider(current.provider)
+                context.prefs.toggleFavorite(provider: provider, model: current.id)
             },
             allModels: { [weak context] in
                 #if DEBUG

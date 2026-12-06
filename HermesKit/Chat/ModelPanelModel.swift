@@ -53,6 +53,10 @@ nonisolated struct ModelPanelState: Sendable, Equatable {
     var favorites: [Row]
     var recents: [Row]
     var offline: Bool
+    /// Explicit override when known from `ModelPrefs` (true even before the catalog loads); nil falls back to `favorites`.
+    var isCurrentFavorite: Bool? = nil
+
+    var currentIsFavorite: Bool { isCurrentFavorite ?? favorites.contains(where: \.current) }
 }
 
 /// One provider's models in the Switch Model menu.
@@ -174,7 +178,8 @@ nonisolated enum ModelPanelModel {
                                    : (efforts.contains(ModelNames.defaultReasoningEffort) ? ModelNames.defaultReasoningEffort : efforts.first ?? ""),
                                fastSupported: input.fastSupported, fastOn: input.fastOn,
                                approvalMode: input.approvalMode, yolo: input.yolo,
-                               favorites: favorites, recents: recents, offline: input.offline)
+                               favorites: favorites, recents: recents, offline: input.offline,
+                               isCurrentFavorite: input.isCurrentFavorite)
     }
 }
 

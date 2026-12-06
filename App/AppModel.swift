@@ -948,6 +948,7 @@ final class AppModel: AppServices {
         }
         focusedChat?.promptsCameOnScreen()   // [questions] answered elsewhere while away? (spec 1x §3.5)
         if returned { groupsHub.appActive(true) }     // [groups] late replies are collected
+        if returned { syncHub.appDidBecomeActive() }  // [ui-prefs-sync] pull Desktop / Webapp model prefs changes
         // [notifications] Back on screen the lists are the badge's truth again; saved answers go; a failed registration retries.
         NotificationHub.shared.becameActive()
         notificationsReadOnReturn()                   // [784] the chat on screen is read again: its alerts go

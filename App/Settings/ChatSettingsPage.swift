@@ -14,6 +14,7 @@ enum ChatSettingsRows {
     static let showFileChanges = "row:show-file-changes"
     static let newChatAsksProject = "row:new-chat-asks-project"
     static let waitForModels = "row:wait-for-models"
+    static let desktopModelSync = "row:desktop-model-sync"
     static let attachmentLimit = "row:attachment-limit"
     static let sendWhileBusy = "row:send-while-busy"
     static let openLinksIn = "row:open-links-in"
@@ -31,7 +32,7 @@ enum ChatSettingsRows {
 
     static func contains(_ row: String) -> Bool {
         switch row {
-        case showFileChanges, newChatAsksProject, waitForModels, attachmentLimit,
+        case showFileChanges, newChatAsksProject, waitForModels, desktopModelSync, attachmentLimit,
              sendWhileBusy, openLinksIn, newChatMode, newChatKey, newChatProject, shortcutDefaultBot,
              resumeLastChat, tips, introSplash, fileBrowser, sessionStrip, messageReactions, composerStyle:
             true
@@ -427,6 +428,30 @@ struct ChatSections: View {
             }
             .accessibilityIdentifier("settings.wait-for-models")
             .revealRow(ChatSettingsRows.waitForModels, revealed)
+            #if targetEnvironment(macCatalyst)
+            HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
+                SettingsRowLabel(
+                    title: "Sync with Hermes Desktop",
+                    systemImage: "arrow.triangle.2.circlepath",
+                    subtitle: model.desktopSyncFolder.map {
+                        "Syncing model lists and favorites with \($0) (and to your other HQ devices)."
+                    } ?? "Choose your ~/.hermes folder to sync model lists and favorites with Hermes Desktop on this Mac. Hermes Cloud and Webapp gateways sync automatically."
+                )
+                Spacer(minLength: 16)
+                if model.desktopSyncFolder != nil {
+                    Button("Disconnect") { actions.disconnectDesktopHermesFolder() }
+                        .hqMacPushButton()
+                        .fixedSize()
+                        .accessibilityIdentifier("settings.desktop-model-sync.disconnect")
+                }
+                Button(model.desktopSyncFolder == nil ? "Choose Folder…" : "Change…") { actions.pickDesktopHermesFolder() }
+                    .hqMacPushButton()
+                    .fixedSize()
+                    .accessibilityIdentifier("settings.desktop-model-sync.choose")
+            }
+            .hqMacFormRowHeight()
+            .revealRow(ChatSettingsRows.desktopModelSync, revealed)
+            #endif
             if model.services.account != nil {
                 if DeviceWord.isMac {
                     HStack(spacing: dp(12)) {

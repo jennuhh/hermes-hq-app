@@ -99,6 +99,7 @@ internal sealed class ComposerController : IModelSwitchUi
         _c.Hooks.Alert = (t, m) => Enqueue(() => _ = Ui.Alert(ctx.Page.XamlRoot, t, m));
         _c.Hooks.NewChat = StartNewChat;
         HermesHQ.Controls.MessageView.ChooseModelRequested += OnChooseModelRequested;
+        ProviderPrefsStore.ActiveChanged += OnProviderPrefsChanged;
         _c.StateChanged += Refresh;
         _c.Queue.Changed += Refresh;
         _c.Notice += text => Enqueue(() => SwitchNotice(text, TimeSpan.FromSeconds(5), false));
@@ -138,6 +139,7 @@ internal sealed class ComposerController : IModelSwitchUi
         _closed = true;
         if (For(_ctx.Page) == this) Live.Remove(_ctx.Page);
         HermesHQ.Controls.MessageView.ChooseModelRequested -= OnChooseModelRequested;
+        ProviderPrefsStore.ActiveChanged -= OnProviderPrefsChanged;
         _ctx.Session.Changed -= Refresh;
         _ctx.Composer.TextChanged -= OnTextChanged;
         _ctx.Composer.SelectionChanged -= OnTextChanged;
@@ -145,6 +147,11 @@ internal sealed class ComposerController : IModelSwitchUi
         _drawerTimer.Stop();
         _memo.Dispose();
         _c.Dispose();
+    }
+
+    private void OnProviderPrefsChanged(string accountId)
+    {
+        if (accountId == _c.Client.AccountId) Refresh();
     }
 
     private void Refresh() => Enqueue(RefreshNow);

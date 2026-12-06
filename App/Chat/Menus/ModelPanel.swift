@@ -557,7 +557,7 @@ final class ModelPanelView: UIView {
     /// [menu-stars] Favorites' last row: Add (or Remove) the chat's model. The next open lists it (or not).
     private func starAction(_ now: ModelPanelState) -> UIAction? {
         guard let toggle = actions.toggleFavorite, !now.name.isEmpty else { return nil }
-        let row = ModelPanelModel.starRow(name: now.name, favorite: now.favorites.contains { $0.current }, noFavorites: now.favorites.isEmpty)
+        let row = ModelPanelModel.starRow(name: now.name, favorite: now.currentIsFavorite, noFavorites: now.favorites.isEmpty)
         let action = UIAction(title: row.title, subtitle: row.subtitle, image: UIImage(systemName: row.image)) { _ in
             Haptics.play(.selection)
             toggle()

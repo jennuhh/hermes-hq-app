@@ -18,6 +18,8 @@ nonisolated struct ModelMenuInput: Sendable {
     /// [model-panel] The bot's approval mode ("" not reported) and this chat's YOLO.
     var approvalMode = ""
     var yolo = false
+    /// Direct favorite check for `current`, independent of whether the catalog has loaded yet.
+    var isCurrentFavorite: Bool? = nil
 }
 
 nonisolated struct ModelMenuItem: Hashable, Sendable {
@@ -178,6 +180,7 @@ final class ModelMenuContext {
     var profileDefaultEffort: String? { cache.profileEffort(profileKey) }
 
     var options: ModelOptions? { cache.cached(key) }
+    var favoriteOptions: ModelOptions? { cache.favoriteCatalog(key) }
     var hasCatalog: Bool { options != nil }
     var offline: Bool { chat.connection != .ready }
 
@@ -186,6 +189,19 @@ final class ModelMenuContext {
     }
 
     func models() -> [ModelChoice] { options?.choices ?? [] }
+
+    /// Canonical catalog slug for `provider` (resolving aliases like `codex` -> `openai-codex` when a catalog is known).
+    func canonicalProvider(_ provider: String) -> String {
+        (cache.raw(key) ?? cache.siblingFavoriteCatalog(key))?.row(matching: provider)?.slug ?? provider
+    }
+
+    /// Favorites resolved against the unfiltered catalog (ignoring hidden shortlists, matching Hermes Desktop).
+    func sheetFavorites() -> [ModelChoice] {
+        if let favOptions = favoriteOptions {
+            return ModelSheetModel.favoriteRows(options: favOptions, keys: prefs.favorites)
+        }
+        return ModelSheetModel.favoriteRows(models(), keys: prefs.favorites)
+    }
 
     func current() -> ModelChoice {
         let state = chat.modelState
@@ -214,32 +230,61 @@ final class ModelMenuContext {
     func input() -> ModelMenuInput {
         let model = current()
         let caps = capabilities(model)
-        let catalog = models()
-        // [custom-providers] The catalog's own row, not the one saved with the pick: a provider renamed since (Settings ›
-        // Providers, or the desktop app) shows its new name here too, as the favourites do.
-        let recents = prefs.recents.compactMap { row in catalog.first { $0.id == row.id && $0.provider == row.provider } }
-        // [ghost-stars] The bot's newest catalog, this chat's or another's: this chat's own may be the older one (read
-        // before a provider or a model went away).
-        // Favorites Wait for Models: only this chat's own catalog, never another chat's or the last read's guess.
         let wait = ModelPrefs.waitForModels
-        let favorites = Self.favorites(keys: prefs.favorites, catalog: wait ? options?.choices : cache.sibling(key)?.choices ?? options?.choices,
+        // [custom-providers] The catalog's own row, not the one saved with the pick: a provider renamed since (Settings ›
+        // Providers, or the desktop app) shows its new name here too, as the favourites do. Falls back to the bot's
+        // newest sibling catalog when this chat's own catalog hasn't loaded yet, and matches provider aliases/casing.
+        let recentOptions = wait ? options : (options ?? cache.sibling(key))
+        let recents: [ModelChoice] = {
+            guard let recentOptions else { return [] }
+            let catalogChoices = recentOptions.choices
+            return prefs.recents.compactMap { row in
+                if let exact = catalogChoices.first(where: { $0.id == row.id && $0.provider == row.provider }) { return exact }
+                let lower = row.provider.lowercased()
+                if let ci = catalogChoices.first(where: { $0.id == row.id && $0.provider.lowercased() == lower }) { return ci }
+                if let matched = recentOptions.row(matching: row.provider) {
+                    return catalogChoices.first(where: { $0.id == row.id && $0.provider == matched.slug })
+                }
+                return nil
+            }
+        }()
+        // [ghost-stars] Resolve favorites against the unfiltered catalog (raw + custom names + extras) so hiding a
+        // model in Settings › Providers never causes different bots to disagree on favorites based on each bot's
+        // current model (matches Hermes Desktop).
+        let favOptions = wait ? favoriteOptions : (favoriteOptions ?? cache.siblingFavoriteCatalog(key))
+        let favorites = Self.favorites(keys: prefs.favorites, options: favOptions,
                                        knownProviders: prefs.knownProviders(profile: key.profile),
                                        missing: prefs.missingStars(profile: key.profile), waitForCatalog: wait)
         let effort = chat.modelState.reasoningEffort
         let fast = fastControl()
+        let canonicalCurrent = ModelChoice(id: model.id, name: model.name, provider: canonicalProvider(model.provider),
+                                           providerName: model.providerName)
+        let currentFav = prefs.isFavorite(model) || prefs.isFavorite(canonicalCurrent)
         return ModelMenuInput(current: model, recents: recents, favorites: favorites,
                               reasoningLevels: caps?.reasoning == false || model.id.isEmpty ? [] : ModelNames.reasoningEfforts,
                               reasoningCurrent: effort.isEmpty ? (profileDefaultEffort ?? ModelNames.defaultReasoningEffort) : effort,
                               canTurnOff: caps?.canDisableReasoning != false,
                               fastSupported: fast.supported, fastOn: fast.on, offline: offline,
-                              approvalMode: chat.modelState.approvalMode, yolo: chat.modelState.yolo)
+                              approvalMode: chat.modelState.approvalMode, yolo: chat.modelState.yolo,
+                              isCurrentFavorite: currentFav)
+    }
+
+    /// Resolves favorites using full `ModelOptions` (supporting provider aliases) when cached, else falling back to
+    /// `favorites(keys:catalog:knownProviders:missing:waitForCatalog:)`.
+    nonisolated static func favorites(keys: [String], options: ModelOptions?, knownProviders: Set<String>?,
+                                      missing: Set<String> = [], waitForCatalog: Bool = false) -> [ModelChoice] {
+        guard let options else {
+            return favorites(keys: keys, catalog: nil, knownProviders: knownProviders, missing: missing, waitForCatalog: waitForCatalog)
+        }
+        let rows = ModelSheetModel.favoriteRows(options: options, keys: keys)
+        guard let knownProviders else { return rows }
+        return rows.filter { knownProviders.contains($0.provider) }
     }
 
     /// [stale-stars] The starred models the menus list: the rows of the bot's newest catalog for them; with none in
     /// memory, each star read from its key, but none the bot's last catalog didn't list (`missing`) and none from a
-    /// provider it didn't list (tester 2026-11-09: a removed provider's stars showed in every new chat until
-    /// its catalog loaded). [ghost-stars] The known providers hold over a catalog too: one removed in Settings since
-    /// that catalog was read is still in it (tester 2026-11-10: "the ghost favorites are still there").
+    /// provider it didn't list. [ghost-stars] The known providers hold over a catalog too: one removed in Settings since
+    /// that catalog was read is still in it.
     nonisolated static func favorites(keys: [String], catalog: [ModelChoice]?, knownProviders: Set<String>?,
                                       missing: Set<String> = [], waitForCatalog: Bool = false) -> [ModelChoice] {
         // [ghost-stars] No catalog and none read for this bot on this device (its first chat here, or after Sign Out):
@@ -253,11 +298,23 @@ final class ModelMenuContext {
     }
 
     /// [ghost-stars] What a catalog read leaves for the next chat's menu, drawn before its own read answers: the
-    /// providers it listed and the stars it didn't.
+    /// providers it listed and the stars it didn't. Uses the unfiltered catalog (with extras) so hiding a model in
+    /// `ProviderPrefs` never marks a starred model as missing for this bot.
     func noteCatalog(_ shown: ModelOptions?, raw: ModelOptions) {
         prefs.setKnownProviders(Set(raw.providers.filter { !$0.models.isEmpty }.map(\.slug)), profile: key.profile)
-        let listed = Set((shown ?? raw).choices.map(\.key))
-        prefs.setMissingStars(Set(prefs.favorites.filter { !listed.contains($0) }), profile: key.profile)
+        let unfiltered = raw.applyingFavoriteDisplay(ProviderPrefs.active)
+        let resolved = Set(ModelSheetModel.favoriteRows(options: unfiltered, keys: prefs.favorites).map(\.key))
+        let missing = prefs.favorites.filter { key in
+            if resolved.contains(key) { return false }
+            guard let at = key.range(of: "::"), at.lowerBound > key.startIndex else { return true }
+            let provider = String(key[..<at.lowerBound])
+            let modelId = String(key[at.upperBound...])
+            if let row = unfiltered.row(matching: provider) {
+                return !resolved.contains(ModelPrefs.key(provider: row.slug, model: modelId))
+            }
+            return true
+        }
+        prefs.setMissingStars(Set(missing), profile: key.profile)
     }
 
     // MARK: Loading (spec 1x §3.1)

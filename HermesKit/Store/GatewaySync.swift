@@ -140,6 +140,28 @@ extension GatewaySynced {
         }
     }
 
+    /// Resets `settings` sync bookkeeping for per-account keys deleted on Sign Out (`ModelPrefs`, `CommandFavorites`)
+    /// while preserving global device settings: removes `{account}` entries from `known["settings"]` and clears
+    /// `state("settings").base` so the next sign-in adopts the gateway's per-account favorites, recents, and presets.
+    static func forgetAccountSettings(accountId: String, defaults: UserDefaults = .standard,
+                                      knownDirectory: URL? = GatewaySync.defaultDirectory) {
+        defaults.removeObject(forKey: stateKey("settings", accountId: accountId))
+        guard let knownDirectory else { return }
+        knownDiskQueue.sync {}
+        let url = knownURL(accountId: accountId, directory: knownDirectory)
+        guard let data = try? Data(contentsOf: url),
+              var saved = try? JSONDecoder().decode([String: JSONValue].self, from: data) else { return }
+        if let obj = saved["settings"]?.object {
+            let kept = obj.filter { !$0.key.contains(SyncedSettingKeys.accountToken) }
+            saved["settings"] = kept.isEmpty ? nil : .object(kept)
+        }
+        if saved.isEmpty {
+            try? FileManager.default.removeItem(at: url)
+        } else if let data = try? JSONEncoder().encode(saved) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
     private func saveKnownSoon() {
         guard knownURL != nil else { return }
         knownDirty = true

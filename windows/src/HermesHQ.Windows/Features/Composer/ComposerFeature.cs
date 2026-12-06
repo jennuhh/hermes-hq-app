@@ -1,4 +1,9 @@
+using System.Security.Cryptography;
+using System.Text;
+using Hermes.Core;
 using Hermes.Core.Composer;
+using Hermes.Core.Net;
+using Hermes.Core.Settings;
 using HermesHQ.Services;
 using HermesHQ.Shell;
 using Microsoft.UI.Text;
@@ -22,13 +27,116 @@ public static class ComposerFeature
 }
 
 /// What every chat's composer shares on this PC: the settings file (favourites, recents, presets, starred commands),
-/// the Prompts library, and the models.dev price list.
+/// the Prompts library, provider display/visibility preferences, models.dev prices, and bidirectional sync with
+/// native Hermes Desktop/Webapp (`ui-preferences.json` / `/api/ui-preferences`) plus cross-device HQ `ui_meta` sync.
 public static class ComposerServices
 {
     public static IKeyValueStore Store { get; } = new JsonFileStore(Path.Combine(AppPaths.Root, "composer.json"));
     public static PromptLibrary Prompts { get; } = new(Store);
     public static ModelsDevCache ModelsDev { get; } = new(Path.Combine(AppPaths.Root, "models-dev-prices.json"));
+    public static ProviderPrefsStore ProviderPrefs { get; } = new(Path.Combine(AppPaths.Root, "provider-prefs"));
     public static ModelPrefs Prefs(string account) => new(account, Store);
+
+    private static readonly object SyncLock = new();
+    private static ModelPrefsGatewaySync? _gatewaySync;
+    private static UiPreferencesSync? _uiPrefsSync;
+    private static HermesClient? _syncClient;
+
+    private static string SyncStatePath(string accountId)
+    {
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(accountId))).ToLowerInvariant()[..16];
+        return Path.Combine(AppPaths.Root, "sync", $"model-prefs-{hash}.json");
+    }
+
+    internal static void Activated(HermesClient client)
+    {
+        Ended();
+        var accountId = client.AccountId;
+        ProviderPrefs.Load(accountId);
+        var modelPrefs = Prefs(accountId);
+        var gatewaySync = new ModelPrefsGatewaySync(
+            (m, p, t, ct) => client.Rpc.RequestAsync(m, p, t, ct),
+            accountId,
+            modelPrefs,
+            ProviderPrefs,
+            SyncStatePath(accountId));
+        var httpChannel = new GatewayUiPreferencesChannel(client.Session);
+        IUiPreferencesChannel? localChannel = Automation.AppOnly ? null : new LocalUiPreferencesChannel();
+        var uiPrefsSync = new UiPreferencesSync(
+            accountId,
+            modelPrefs,
+            ProviderPrefs,
+            ModelCatalogCache.Shared,
+            Store,
+            httpChannel,
+            localChannel);
+
+        uiPrefsSync.Adopted += () => gatewaySync.MarkLocalChanged();
+        gatewaySync.Adopted += () => uiPrefsSync.LocalChanged();
+
+        lock (SyncLock)
+        {
+            _syncClient = client;
+            _gatewaySync = gatewaySync;
+            _uiPrefsSync = uiPrefsSync;
+        }
+        client.BotsChanged += OnRosterChanged;
+        _ = Task.Run(async () =>
+        {
+            try { await gatewaySync.SyncAsync(); }
+            catch (Exception) { }
+        });
+        uiPrefsSync.Start();
+    }
+
+    private static void OnRosterChanged()
+    {
+        ModelPrefsGatewaySync? gw;
+        UiPreferencesSync? ui;
+        lock (SyncLock) { gw = _gatewaySync; ui = _uiPrefsSync; }
+        if (gw != null) _ = Task.Run(async () => { try { await gw.SyncAsync(); } catch (Exception) { } });
+        if (ui != null) _ = ui.PullNowAsync(force: false);
+    }
+
+    internal static async Task FlushForQuitAsync()
+    {
+        ModelPrefsGatewaySync? gw;
+        UiPreferencesSync? ui;
+        lock (SyncLock) { gw = _gatewaySync; ui = _uiPrefsSync; }
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        try { if (gw != null) await gw.FlushNowAsync(cts.Token); } catch (Exception) { }
+        try { if (ui != null) await ui.FlushNowAsync(cts.Token); } catch (Exception) { }
+        Ended();
+    }
+
+    internal static void Ended()
+    {
+        HermesClient? oldClient;
+        ModelPrefsGatewaySync? oldGw;
+        UiPreferencesSync? oldUi;
+        lock (SyncLock)
+        {
+            oldClient = _syncClient;
+            oldGw = _gatewaySync;
+            oldUi = _uiPrefsSync;
+            _syncClient = null;
+            _gatewaySync = null;
+            _uiPrefsSync = null;
+        }
+        if (oldClient != null) oldClient.BotsChanged -= OnRosterChanged;
+        oldUi?.Dispose();
+        oldGw?.Dispose();
+    }
+
+    internal static void SignedOut(string accountId)
+    {
+        if (_syncClient?.AccountId == accountId) Ended();
+        ModelPrefs.Forget(accountId, Store);
+        ProviderPrefs.Forget(accountId);
+        UiPreferencesSync.Forget(accountId, Store);
+        ModelPrefsGatewaySync.ForgetState(SyncStatePath(accountId));
+        ModelCatalogCache.Shared.Forget(accountId);
+    }
 }
 
 /// The transcript rows the composer adds: a slash command's output (spec 1x §8.4) and a /btw or /bg result.

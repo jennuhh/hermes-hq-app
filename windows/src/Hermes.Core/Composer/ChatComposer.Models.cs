@@ -23,10 +23,15 @@ public sealed partial class ChatComposer
 
     /// This chat's catalog as cached (null before its first read).
     public ModelOptions? Options => _models.Cached(ModelKey);
+    /// This chat's catalog for Favorites resolution (custom names & extras applied, hidden shortlist NOT stripped).
+    public ModelOptions? FavoriteOptions => _models.FavoriteCatalog(ModelKey);
     public bool ModelsLoadFailed => Options == null && _models.LoadFailed(ModelKey);
 
+    public string CanonicalProvider(string provider) =>
+        FavoriteOptions?.Row(provider)?.Slug ?? Options?.Row(provider)?.Slug ?? provider;
+
     public ModelChoice Describe(string id, string provider) =>
-        Options?.Describe(id, provider) ?? ModelOptions.DescribeWith(id, provider, null);
+        FavoriteOptions?.Describe(id, provider) ?? Options?.Describe(id, provider) ?? ModelOptions.DescribeWith(id, provider, null);
 
     public IReadOnlyList<ModelChoice> Models() => Options?.Choices ?? [];
 
@@ -57,10 +62,18 @@ public sealed partial class ChatComposer
     /// The profile's own reasoning default once read; null until then.
     public string? ProfileDefaultEffort => _models.ProfileEffort(Client.AccountId, Session.Profile);
 
-    /// The starred models: this chat's catalog rows (or the bot's newest catalog's); none before any is read.
+    /// The starred models: resolved from the unfiltered favorite catalog (or the bot's newest sibling catalog)
+    /// so every bot shows the exact same favorites regardless of hidden shortlist or active model.
     public IReadOnlyList<ModelChoice> FavoriteModels()
     {
-        var catalog = Options?.Choices ?? _models.Sibling(ModelKey)?.Choices;
+        var catalog = FavoriteOptions ?? _models.SiblingFavoriteCatalog(ModelKey);
+        return catalog == null ? [] : ModelSheetModel.FavoriteRows(catalog, Prefs.Favorites);
+    }
+
+    /// Favorites for the Models sheet: uses this chat's unfiltered favorite catalog (falling back to sibling).
+    public IReadOnlyList<ModelChoice> SheetFavorites()
+    {
+        var catalog = FavoriteOptions ?? _models.SiblingFavoriteCatalog(ModelKey);
         return catalog == null ? [] : ModelSheetModel.FavoriteRows(catalog, Prefs.Favorites);
     }
 
@@ -68,8 +81,13 @@ public sealed partial class ChatComposer
     {
         var model = Current();
         var caps = CapabilitiesOf(model);
-        var catalog = Models();
-        var recents = Prefs.Recents.Select(r => catalog.FirstOrDefault(c => c.Id == r.Id && c.Provider == r.Provider))
+        var recentOptions = Options ?? _models.Sibling(ModelKey);
+        var catalog = recentOptions?.Choices ?? [];
+        var recents = Prefs.Recents.Select(r =>
+            catalog.FirstOrDefault(c => c.Id == r.Id && (
+                c.Provider == r.Provider
+                || c.Provider.Equals(r.Provider, StringComparison.OrdinalIgnoreCase)
+                || recentOptions?.Row(r.Provider)?.Slug == c.Provider)))
             .OfType<ModelChoice>().ToList();
         var effort = ModelState.ReasoningEffort;
         var fast = FastControl();

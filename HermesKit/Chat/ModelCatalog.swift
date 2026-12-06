@@ -190,10 +190,47 @@ nonisolated enum ModelSheetModel {
     }
 
     /// The catalog's rows for the starred keys, in starred order; a star the catalog lacks shows nothing.
+    /// Matches exact `provider::model` first, then case-insensitive provider slug so starred keys never diverge.
     static func favoriteRows(_ models: [ModelChoice], keys: [String]) -> [ModelChoice] {
         var byKey: [String: ModelChoice] = [:]
-        for m in models where byKey[m.key] == nil { byKey[m.key] = m }
-        return keys.compactMap { byKey[$0] }
+        var byLower: [String: ModelChoice] = [:]
+        for m in models {
+            if byKey[m.key] == nil { byKey[m.key] = m }
+            let lower = ModelPrefs.lowercasedKey(m.key)
+            if byLower[lower] == nil { byLower[lower] = m }
+        }
+        var seen = Set<String>()
+        return keys.compactMap { key in
+            guard let found = byKey[key] ?? byLower[ModelPrefs.lowercasedKey(key)],
+                  seen.insert(found.key).inserted else { return nil }
+            return found
+        }
+    }
+
+    /// Resolves starred keys against a full `ModelOptions` catalog, also matching provider aliases (`row.aliases`).
+    static func favoriteRows(options: ModelOptions, keys: [String]) -> [ModelChoice] {
+        let choices = options.choices
+        var byKey: [String: ModelChoice] = [:]
+        var byLower: [String: ModelChoice] = [:]
+        for m in choices {
+            if byKey[m.key] == nil { byKey[m.key] = m }
+            let lower = ModelPrefs.lowercasedKey(m.key)
+            if byLower[lower] == nil { byLower[lower] = m }
+        }
+        var seen = Set<String>()
+        return keys.compactMap { key -> ModelChoice? in
+            if let direct = byKey[key] ?? byLower[ModelPrefs.lowercasedKey(key)] {
+                return seen.insert(direct.key).inserted ? direct : nil
+            }
+            guard let at = key.range(of: "::"), at.lowerBound > key.startIndex else { return nil }
+            let provider = String(key[..<at.lowerBound])
+            let modelId = String(key[at.upperBound...])
+            guard let row = options.row(matching: provider) else { return nil }
+            let canonical = ModelPrefs.key(provider: row.slug, model: modelId)
+            guard let matched = byKey[canonical] ?? byLower[ModelPrefs.lowercasedKey(canonical)],
+                  seen.insert(matched.key).inserted else { return nil }
+            return matched
+        }
     }
 
     /// Favourites before a catalog is cached: each `provider::model` key described from the key alone.
@@ -254,11 +291,51 @@ nonisolated enum ModelSheetModel {
     func cached(_ key: Key) -> ModelOptions? { entries[key].map { shown($0, key) } }
 
     /// [stale-stars] The newest catalog cached for another chat of the same account and profile (a new chat has none of
-    /// its own until its read answers): the same bot lists the same providers.
+    /// its own until its read answers): the same bot lists the same providers. Normalizes `""` and `"default"`.
     func sibling(_ key: Key) -> ModelOptions? {
-        entries.filter { $0.key.account == key.account && $0.key.profile == key.profile }
+        let profile = SidebarUsage.normalizeProfile(key.profile)
+        return entries.filter { $0.key.account == key.account && SidebarUsage.normalizeProfile($0.key.profile) == profile }
             .max { $0.value.at < $1.value.at }
             .map { shown($0.value, $0.key) }
+    }
+
+    /// The catalog for Favorites resolution: custom names and extra models applied, without stripping hidden models or
+    /// off providers so Favorites stay consistent across bots (matching Hermes Desktop).
+    func favoriteCatalog(_ key: Key) -> ModelOptions? {
+        entries[key].map { $0.options.applyingFavoriteDisplay(ProviderPrefs.active) }
+    }
+
+    /// The newest unfiltered-for-favorites catalog cached for any chat of the same account and normalized profile.
+    func siblingFavoriteCatalog(_ key: Key) -> ModelOptions? {
+        let profile = SidebarUsage.normalizeProfile(key.profile)
+        return entries.filter { $0.key.account == key.account && SidebarUsage.normalizeProfile($0.key.profile) == profile }
+            .max { $0.value.at < $1.value.at }
+            .map { $0.value.options.applyingFavoriteDisplay(ProviderPrefs.active) }
+    }
+
+    /// Merged raw provider rows across every cached catalog for `account` (newest catalog wins order, union of models),
+    /// used when translating model-visibility lists to/from Hermes Desktop's `ui-preferences.json`.
+    func rawProviders(account: String) -> [ModelProviderRow] {
+        let sorted = entries.filter { $0.key.account == account }.sorted { $0.value.at > $1.value.at }
+        var order: [String] = []
+        var bySlug: [String: ModelProviderRow] = [:]
+        var seenModels: [String: Set<String>] = [:]
+        for (_, entry) in sorted {
+            for row in entry.options.providers {
+                let key = ProviderPrefs.providerKey(row.slug)
+                if var existing = bySlug[key] {
+                    var seen = seenModels[key] ?? Set(existing.models)
+                    for m in row.models where seen.insert(m).inserted { existing.models.append(m) }
+                    bySlug[key] = existing
+                    seenModels[key] = seen
+                } else {
+                    order.append(key)
+                    bySlug[key] = row
+                    seenModels[key] = Set(row.models)
+                }
+            }
+        }
+        return order.compactMap { bySlug[$0] }
     }
 
     /// [sidebar-usage] Newest catalog cached for `account` matching `normalizedProfile` (treating `""` and `"default"`

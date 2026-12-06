@@ -36,10 +36,17 @@ public sealed record ModelProviderRow
     public string? UsageBasisName { get; init; }
     public IReadOnlyList<string> UsageFreeModels { get; init; } = [];
     public IReadOnlyDictionary<string, double> UsageMultipliers { get; init; } = new Dictionary<string, double>();
+    /// Custom provider name from `ProviderPrefs` (when renamed in HQ).
+    public string? CustomName { get; init; }
+    /// Custom per-model display names from `ProviderPrefs`.
+    public IReadOnlyDictionary<string, string> CustomModelNames { get; init; } = new Dictionary<string, string>();
 
-    /// A row matches a slug by slug, display name, or alias.
+    /// A row matches a slug by slug, display name, or alias (case-insensitive fallback on slug/aliases).
     public bool Matches(string provider) =>
-        provider.Length > 0 && (Slug == provider || Name == provider || Aliases.Contains(provider));
+        provider.Length > 0 && (
+            Slug == provider || Name == provider || Aliases.Contains(provider)
+            || Slug.Equals(provider, StringComparison.OrdinalIgnoreCase)
+            || Aliases.Any(a => a.Equals(provider, StringComparison.OrdinalIgnoreCase)));
 }
 
 /// `ModelOptionsResult` (only the fields the menus read).
@@ -96,11 +103,73 @@ public sealed record ModelOptions(IReadOnlyList<ModelProviderRow> Providers, str
     public static ModelChoice DescribeWith(string id, string provider, ModelProviderRow? row)
     {
         var slug = row?.Slug ?? provider;
-        var display = ModelNames.DisplayModelName(id);
+        string display;
+        if (row != null && row.CustomModelNames.TryGetValue(id, out var customModel) && customModel.Length > 0)
+            display = customModel;
+        else if (ProviderPrefs.Active.ModelName(slug, id) is { Length: > 0 } activeModel)
+            display = activeModel;
+        else
+            display = ModelNames.DisplayModelName(id);
+        var customProvider = row?.CustomName ?? ProviderPrefs.Active.ProviderName(slug);
         var rowName = row?.Name ?? "";
         var fallback = ModelNames.ProviderDisplayName(provider);
-        var source = rowName.Length > 0 ? rowName : fallback.Length > 0 ? fallback : provider;
+        var source = !string.IsNullOrEmpty(customProvider) ? customProvider
+            : rowName.Length > 0 ? rowName
+            : fallback.Length > 0 ? fallback : provider;
         return new ModelChoice(id, display.Length == 0 ? "Model" : display, slug, ModelNames.PlainProviderName(source));
+    }
+
+    /// Applies provider/model renames, extra hand-added models, and hidden/provider-off shortlist filters
+    /// (keeping the active chat's current model visible so the current selection never blanks out).
+    public ModelOptions Applying(ProviderPrefs prefs)
+    {
+        if (prefs.IsEmpty) return this;
+        var next = new List<ModelProviderRow>(Providers.Count);
+        foreach (var row in Providers)
+        {
+            var pKey = ProviderPrefs.ProviderKey(row.Slug);
+            var keep = row.Matches(Provider) ? Model : null;
+            if (prefs.IsOff(row.Slug) && string.IsNullOrEmpty(keep)) continue;
+            var visible = prefs.VisibleModels(row.Slug, row.Models, keep);
+            var names = new Dictionary<string, string>(StringComparer.Ordinal);
+            var prefix = pKey + "::";
+            foreach (var (mk, mv) in prefs.ModelNames)
+                if (mk.StartsWith(prefix, StringComparison.Ordinal)) names[mk[prefix.Length..]] = mv;
+            next.Add(row with
+            {
+                CustomName = prefs.ProviderNames.GetValueOrDefault(pKey),
+                Models = visible,
+                CustomModelNames = names,
+            });
+        }
+        return this with { Providers = next };
+    }
+
+    /// Applies custom provider/model names and extra models WITHOUT hiding hidden models or turned-off providers,
+    /// so starred Favorites resolve identically across every bot regardless of which model is currently active.
+    public ModelOptions ApplyingFavoriteDisplay(ProviderPrefs prefs)
+    {
+        if (prefs.IsEmpty) return this;
+        var next = new List<ModelProviderRow>(Providers.Count);
+        foreach (var row in Providers)
+        {
+            var pKey = ProviderPrefs.ProviderKey(row.Slug);
+            var combined = new List<string>(row.Models.Count);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var m in row.Models.Concat(prefs.ExtraModels(row.Slug)))
+                if (seen.Add(m)) combined.Add(m);
+            var names = new Dictionary<string, string>(StringComparer.Ordinal);
+            var prefix = pKey + "::";
+            foreach (var (mk, mv) in prefs.ModelNames)
+                if (mk.StartsWith(prefix, StringComparison.Ordinal)) names[mk[prefix.Length..]] = mv;
+            next.Add(row with
+            {
+                CustomName = prefs.ProviderNames.GetValueOrDefault(pKey),
+                Models = combined,
+                CustomModelNames = names,
+            });
+        }
+        return this with { Providers = next };
     }
 
     /// [v0.23.6] Mirror of upstream `keepWarmNousRow` (`apps/desktop/src/lib/query-client.ts`).
@@ -195,9 +264,52 @@ public static class ModelSheetModel
     /// The catalog's rows for the starred keys, in starred order; a star the catalog lacks shows nothing.
     public static IReadOnlyList<ModelChoice> FavoriteRows(IEnumerable<ModelChoice> models, IEnumerable<string> keys)
     {
-        var byKey = new Dictionary<string, ModelChoice>();
-        foreach (var m in models) byKey.TryAdd(m.Key, m);
-        return [.. keys.Select(k => byKey.GetValueOrDefault(k)).OfType<ModelChoice>()];
+        var byKey = new Dictionary<string, ModelChoice>(StringComparer.Ordinal);
+        var byLower = new Dictionary<string, ModelChoice>(StringComparer.Ordinal);
+        foreach (var m in models)
+        {
+            byKey.TryAdd(m.Key, m);
+            byLower.TryAdd(ModelPrefs.LowercasedKey(m.Key), m);
+        }
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<ModelChoice>();
+        foreach (var key in keys)
+        {
+            var match = byKey.GetValueOrDefault(key) ?? byLower.GetValueOrDefault(ModelPrefs.LowercasedKey(key));
+            if (match != null && seen.Add(match.Key)) result.Add(match);
+        }
+        return result;
+    }
+
+    /// Resolves starred keys against `options` supporting provider aliases and case-insensitive provider slugs.
+    public static IReadOnlyList<ModelChoice> FavoriteRows(ModelOptions options, IEnumerable<string> keys)
+    {
+        var byKey = new Dictionary<string, ModelChoice>(StringComparer.Ordinal);
+        var byLower = new Dictionary<string, ModelChoice>(StringComparer.Ordinal);
+        foreach (var m in options.Choices)
+        {
+            byKey.TryAdd(m.Key, m);
+            byLower.TryAdd(ModelPrefs.LowercasedKey(m.Key), m);
+        }
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<ModelChoice>();
+        foreach (var key in keys)
+        {
+            var match = byKey.GetValueOrDefault(key) ?? byLower.GetValueOrDefault(ModelPrefs.LowercasedKey(key));
+            if (match == null)
+            {
+                var at = key.IndexOf("::", StringComparison.Ordinal);
+                if (at > 0)
+                {
+                    var prov = key[..at];
+                    var modelId = key[(at + 2)..];
+                    if (options.Row(prov) is { } row && row.Models.Contains(modelId, StringComparer.Ordinal))
+                        match = ModelOptions.DescribeWith(modelId, row.Slug, row);
+                }
+            }
+            if (match != null && seen.Add(match.Key)) result.Add(match);
+        }
+        return result;
     }
 
     /// Favourites before a catalog is cached: each `provider::model` key described from the key alone.
@@ -226,15 +338,65 @@ public sealed class ModelCatalogCache
     private readonly ConcurrentDictionary<Key, bool> _failed = new();
     private readonly ConcurrentDictionary<(string, string), string> _profileEfforts = new();
 
-    public ModelOptions? Cached(Key key) => _entries.TryGetValue(key, out var e) ? e.Options : null;
+    /// Raised with the account id whenever a catalog snapshot is stored.
+    public event Action<string>? CatalogStored;
 
-    /// The newest catalog cached for another chat of the same account and profile.
-    public ModelOptions? Sibling(Key key) =>
-        _entries.Where(p => p.Key.Account == key.Account && p.Key.Profile == key.Profile)
+    public ModelOptions? RawCached(Key key) => _entries.TryGetValue(key, out var e) ? e.Options : null;
+
+    public ModelOptions? Cached(Key key) => _entries.TryGetValue(key, out var e) ? e.Options.Applying(ProviderPrefs.Active) : null;
+
+    /// Catalog with custom names & extras applied, WITHOUT hidden/provider-off filtering (for Favorites resolution).
+    public ModelOptions? FavoriteCatalog(Key key) =>
+        _entries.TryGetValue(key, out var e) ? e.Options.ApplyingFavoriteDisplay(ProviderPrefs.Active) : null;
+
+    /// The newest catalog cached for another chat of the same account and normalized profile ("" == "default").
+    public ModelOptions? Sibling(Key key)
+    {
+        var targetProfile = ModelPrefs.NormalizeProfile(key.Profile);
+        var raw = _entries.Where(p => p.Key.Account == key.Account && ModelPrefs.NormalizeProfile(p.Key.Profile) == targetProfile)
             .OrderByDescending(p => p.Value.At).Select(p => p.Value.Options).FirstOrDefault();
+        return raw?.Applying(ProviderPrefs.Active);
+    }
+
+    public ModelOptions? SiblingFavoriteCatalog(Key key)
+    {
+        var targetProfile = ModelPrefs.NormalizeProfile(key.Profile);
+        var raw = _entries.Where(p => p.Key.Account == key.Account && ModelPrefs.NormalizeProfile(p.Key.Profile) == targetProfile)
+            .OrderByDescending(p => p.Value.At).Select(p => p.Value.Options).FirstOrDefault();
+        return raw?.ApplyingFavoriteDisplay(ProviderPrefs.Active);
+    }
+
+    /// Deduplicated raw provider rows across all cached catalogs for `account` (used for Desktop visibility sync).
+    public IReadOnlyList<ModelProviderRow> RawProviders(string account)
+    {
+        var bySlug = new Dictionary<string, ModelProviderRow>(StringComparer.Ordinal);
+        var order = new List<string>();
+        foreach (var entry in _entries.Where(p => p.Key.Account == account).OrderByDescending(p => p.Value.At))
+        {
+            foreach (var row in entry.Value.Options.Providers)
+            {
+                if (!bySlug.TryGetValue(row.Slug, out var existing))
+                {
+                    bySlug[row.Slug] = row;
+                    order.Add(row.Slug);
+                }
+                else
+                {
+                    var merged = new List<string>(existing.Models);
+                    var seen = new HashSet<string>(existing.Models, StringComparer.Ordinal);
+                    foreach (var m in row.Models)
+                        if (seen.Add(m)) merged.Add(m);
+                    if (merged.Count != existing.Models.Count)
+                        bySlug[row.Slug] = existing with { Models = merged };
+                }
+            }
+        }
+        return [.. order.Select(s => bySlug[s])];
+    }
 
     public ModelOptions? Fresh(Key key, DateTimeOffset? now = null) =>
-        _entries.TryGetValue(key, out var e) && !e.Stale && (now ?? DateTimeOffset.UtcNow) - e.At < FreshFor ? e.Options : null;
+        _entries.TryGetValue(key, out var e) && !e.Stale && (now ?? DateTimeOffset.UtcNow) - e.At < FreshFor
+            ? e.Options.Applying(ProviderPrefs.Active) : null;
 
     public void Store(ModelOptions options, Key key)
     {
@@ -245,6 +407,7 @@ public sealed class ModelCatalogCache
         var (resolved, warm) = ModelOptions.KeepingWarmNous(priorWarm, options);
         if (warm != null) _warmNous[key] = warm;
         _entries[key] = new Entry(resolved, DateTimeOffset.UtcNow);
+        CatalogStored?.Invoke(key.Account);
     }
 
     /// A live switch's answer: the next load asks again.
