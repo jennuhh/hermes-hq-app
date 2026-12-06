@@ -245,6 +245,8 @@ final class LiveChatSession: ChatSessionModel {
     var onObservingChange: ((Bool) -> Void)?
     /// The open finished: `true` when fresh history from the gateway was applied (a cached paint alone is `false`).
     var onOpenSettled: ((Bool) -> Void)?
+    /// Fired whenever `open()` settles or finishes (even on failure or missing id), so launch readiness can wake immediately.
+    var onOpenStateChange: (() -> Void)?
     /// A turn started or ended (`isRunning` flipped), reported with the frame that shows it.
     var onRunningChange: ((Bool) -> Void)?
     /// The chat was bound to a runtime id it did not have (`old` nil on the first bind): a turn already reported running
@@ -893,6 +895,7 @@ final class LiveChatSession: ChatSessionModel {
         defer {
             openFinished = true
             openTask = nil
+            onOpenStateChange?()
             if retryQueuedOpenAfterFlight {
                 retryQueuedOpenAfterFlight = false
                 if !openSettled, !queuedMessages.isEmpty, !isQueueParked, canDrainQueue, !Task.isCancelled {
@@ -1008,6 +1011,7 @@ final class LiveChatSession: ChatSessionModel {
         changes.markState()          // the open finished: the screen's skeleton (or its error) follows `openPhase`
         scheduleFlush()
         onOpenSettled?(!restFailed)
+        onOpenStateChange?()
         checkExternalWork("open")                        // [external-turn]
     }
 

@@ -18,7 +18,7 @@ import UIKit
 }
 
 @MainActor final class LaunchCoordinator {
-    enum Stage: Equatable { case booting, waiting, offline, signIn, app }
+    enum Stage: Equatable { case booting, waiting, preparing, offline, signIn, app }
 
     private let model: AppModel
     private weak var host: (any LaunchHost)?
@@ -26,6 +26,9 @@ import UIKit
     private(set) var phase: StartupPhase = .booting
 
     private var gate: LaunchGate?
+    private var readinessGate: LaunchReadinessGate?
+    private var preparingChat: RememberedChat?
+    private var preparingListTab: HQTab?
     private weak var launchScreen: LaunchViewController?
     private weak var offlineScreen: OfflineViewController?
     private var screenModel: OfflineScreenModel?
@@ -55,6 +58,7 @@ import UIKit
         self.model = model
         self.host = host
         model.offlineHub.onLaunchStateChange = { [weak self] in self?.stateChanged() }
+        model.onLaunchReadinessChange = { [weak self] in self?.readinessChanged() }
         observers.append(NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification,
                                                                 object: nil, queue: .main) { [weak self] _ in
             // "Hermes HQ reconnects as soon as it is": the phone was unlocked.
@@ -67,6 +71,7 @@ import UIKit
         keychainTimer?.invalidate()
         retryWatch?.cancel()
         statusRefresh?.cancel()
+        readinessGate?.cancel()
     }
 
     // MARK: Launch screen
@@ -95,7 +100,13 @@ import UIKit
         screen?.render(view)
         // An older gate winding down says nothing about the screen on show.
         guard let screen, screen === launchScreen else { return }
-        if view.phase == .leaving, stage == .waiting, let account { handOver(account) }
+        if view.phase == .leaving, stage == .waiting, let account {
+            if let remembered = recallLaunchChat(for: account) {
+                beginPreparing(account, run: generation, remembered: remembered)
+            } else {
+                handOver(account)
+            }
+        }
     }
 
     private var launchScreenIsUp: Bool {
@@ -111,6 +122,7 @@ import UIKit
     /// The launch screen covers while the saved sign-in is read (launch, sign-out, Try Again).
     func cover() {
         generation += 1
+        stopPreparing(discardChat: true)
         stopOffline()
         stage = .booting
         phase = .booting
@@ -151,6 +163,7 @@ import UIKit
     func signedIn(_ account: GatewayAccount, typed: Bool = false, adopting: Bool = false, then shown: (() -> Void)? = nil) {
         generation += 1
         let run = generation
+        stopPreparing(discardChat: true)
         stopOffline()
         if typed { phase = .signingIn }
         onShown = shown
@@ -169,8 +182,14 @@ import UIKit
                 }
             }
             self.account = account
-            // §3.2 DECISION: content at the first frame skips the wait entirely.
-            if self.model.launchBlocker == nil { return self.handOver(account) }
+            // §3.2: with cached content on disk, catch up the opening chat or list behind the launch cover before
+            // revealing so fresh messages and layout land on frame 0 (never stalling offline).
+            if self.model.launchBlocker == nil {
+                if !typed && !adopting {
+                    return self.beginPreparing(account, run: run, remembered: self.recallLaunchChat(for: account))
+                }
+                return self.handOver(account)
+            }
             self.stage = .waiting
             AppLog.note("launch", "waiting for a first list (\(self.model.launchBlocker == .loading ? "loading" : "not connected"))")
             self.ensureLaunchScreen(fade: typed ? 0.3 : Self.fade)
@@ -195,6 +214,7 @@ import UIKit
             return
         }
         AppLog.note("launch", "startup stopped: \(type(of: error))")
+        stopPreparing(discardChat: true)
         stage = .booting
         ensureLaunchScreen(fade: 0.3)
         launchScreen?.offersDifferentGateway = knownGateway != nil
@@ -202,6 +222,7 @@ import UIKit
     }
 
     private func handOver(_ account: GatewayAccount) {
+        stopPreparing(discardChat: false)
         stage = .app
         phase = .mounted
         Signposts.end(.launch, "Launch", outcome: "tabs")
@@ -210,15 +231,130 @@ import UIKit
         gate?.hide()
         AppLog.note("launch", "app shown")
         host?.showApp(account)
+        // Drop any prepared chat that `MainTabController` did not claim (e.g. external launch or removed target).
+        model.discardPreparedLaunchChat()
         model.offlineHub.setAppShown(true)
         let shown = onShown
         onShown = nil
         shown?()
     }
 
+    // MARK: Cold-launch fresh readiness
+
+    private func recallLaunchChat(for account: GatewayAccount) -> RememberedChat? {
+        guard MainTabController.launchRestorePending else { return nil }
+        let memory = LaunchChatMemory.shared
+        guard memory.resume(account: account.id) else { return nil }
+        return memory.recall(account: account.id)
+    }
+
+    private func beginPreparing(_ account: GatewayAccount, run: Int, remembered: RememberedChat?) {
+        stopPreparing(discardChat: true)
+        if let remembered {
+            if isRememberedChatGone(remembered) {
+                return handOver(account)
+            }
+            stage = .preparing
+            preparingChat = remembered
+            preparingListTab = nil
+            _ = model.prepareLaunchChat(remembered)
+            AppLog.note("launch", "preparing restored chat (\(remembered.origin.rawValue)) behind launch cover")
+        } else {
+            let tag = PagesTabs.savedTabTag(for: account) ?? HQTab.bots.rawValue
+            let listTab: HQTab? = tag == HQTab.bots.rawValue ? .bots : tag == HQTab.sessions.rawValue ? .sessions : nil
+            guard let listTab else { return handOver(account) }
+            if listTab == .bots ? model.launchBotsDone : model.launchSessionsDone {
+                return handOver(account)
+            }
+            stage = .preparing
+            preparingChat = nil
+            preparingListTab = listTab
+            AppLog.note("launch", "preparing \(listTab == .bots ? "bots" : "sessions") list behind launch cover")
+        }
+        let gate = LaunchReadinessGate(input: { [weak self] in
+            self?.readinessInput() ?? LaunchReadinessInput(target: .list(listDone: true), offline: false, signedOut: false)
+        }, finish: { [weak self] outcome in
+            guard let self, run == self.generation, self.stage == .preparing else { return }
+            switch outcome {
+            case .ready:
+                self.handOver(account)
+            case .abort:
+                self.stopPreparing(discardChat: true)
+            }
+        })
+        readinessGate = gate
+        gate.start()
+    }
+
+    private func readinessChanged() {
+        guard stage == .preparing else { return }
+        if let chat = preparingChat {
+            if isRememberedChatGone(chat) {
+                model.discardPreparedLaunchChat()
+            } else {
+                _ = model.prepareLaunchChat(chat)
+            }
+        }
+        readinessGate?.check()
+    }
+
+    private func isRememberedChatGone(_ chat: RememberedChat) -> Bool {
+        if chat.botChat {
+            return model.launchBotsFresh && !model.bots.contains { $0.id == chat.profile }
+        }
+        guard model.launchSessionsFresh else { return false }
+        guard let id = chat.storedId, !id.isEmpty else { return true }
+        return model.launchListedSession(profile: chat.profile, id: id) == nil
+    }
+
+    private func readinessInput() -> LaunchReadinessInput {
+        let offline: Bool
+        let signedOut: Bool
+        switch model.connection {
+        case .offline(let reason):
+            offline = reason != GatewayFailure.paused.code
+            signedOut = false
+        case .signedOut:
+            offline = false
+            signedOut = true
+        case .connecting, .reconnecting, .ready:
+            offline = false
+            signedOut = false
+        }
+        if let chat = preparingChat {
+            let live = model.preparedLaunchChat?.session
+            let listDone = chat.botChat ? model.launchBotsDone : model.launchSessionsDone
+            let gone = isRememberedChatGone(chat) || (live?.chatGone == true && listDone)
+            let hasCached = !(live?.messages.isEmpty ?? true)
+            let chatSettled = (live?.openSettled == true) && (live?.firstPageOwed != true)
+            let chatFinished = live?.openFinished == true
+            return LaunchReadinessInput(
+                target: .chat(hasCachedMessages: hasCached, listDone: listDone,
+                              chatSettled: chatSettled, chatFinished: chatFinished, chatGone: gone),
+                offline: offline,
+                signedOut: signedOut)
+        }
+        let listDone: Bool
+        switch preparingListTab {
+        case .bots: listDone = model.launchBotsDone
+        case .sessions: listDone = model.launchSessionsDone
+        default: listDone = true
+        }
+        return LaunchReadinessInput(target: .list(listDone: listDone), offline: offline, signedOut: signedOut)
+    }
+
+    private func stopPreparing(discardChat: Bool) {
+        readinessGate?.cancel()
+        readinessGate = nil
+        preparingChat = nil
+        preparingListTab = nil
+        if discardChat { model.discardPreparedLaunchChat() }
+    }
+
     /// The sign-in form owns the window (no saved sign-in, or the gateway ended the session before the app showed).
     func signInShown() {
         generation += 1
+        stopPreparing(discardChat: true)
         stopOffline()
         stage = .signIn
         phase = .signingIn
@@ -251,6 +387,8 @@ import UIKit
             } else {
                 refreshOffline()
             }
+        case .preparing:
+            readinessChanged()
         case .booting, .signIn, .app:
             break
         }
@@ -270,6 +408,7 @@ import UIKit
     /// The saved sign-in cannot be opened (§3.5 case A).
     func unavailable(_ failure: GatewayFailure) {
         generation += 1
+        stopPreparing(discardChat: true)
         account = nil
         keychainFailure = failure
         if stage == .offline, offlineScreen != nil, let screenModel {
@@ -285,6 +424,7 @@ import UIKit
     }
 
     private func showOffline() {
+        stopPreparing(discardChat: true)
         stage = .offline
         phase = .offline
         Signposts.end(.launch, "Launch", outcome: "offline")

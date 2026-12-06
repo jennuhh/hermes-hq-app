@@ -652,6 +652,7 @@ final class MemoRecorderOverlay: UIView {
         lockGlyph.frame = CGRect(x: 0, y: 40 - 3 - 18, width: dp(36), height: dp(18))
         chevron.frame = CGRect(x: 0, y: 40 + 3, width: dp(36), height: dp(13))
         alpha = 0
+        isHidden = true
         accessibilityIdentifier = "memo.overlay"
     }
 
@@ -665,6 +666,7 @@ final class MemoRecorderOverlay: UIView {
     func show() {
         guard !shown else { return }
         shown = true
+        isHidden = false
         dx = 0; dy = 0
         haloScale = 1
         place()
@@ -692,6 +694,8 @@ final class MemoRecorderOverlay: UIView {
         ripples.sublayers?.forEach { $0.removeFromSuperlayer() }
         UIView.animate(withDuration: HQMotion.fade, delay: 0, options: [.beginFromCurrentState]) {   // motion-ok: opacity only
             self.alpha = 0
+        } completion: { _ in
+            if !self.shown { self.isHidden = true }
         }
     }
 

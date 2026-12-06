@@ -875,9 +875,15 @@ final class ChatStatusPill: UIView {
         setNeedsLayout()
         // [perf] The dots' repeating animations stop once the pill has faded out (or while the dots are hidden), so an
         // idle chat runs none; `animateDots` restarts them when the working words come back.
-        UIView.animate(withDuration: HQMotion.fade, animations: { self.alpha = text == nil ? 0 : 1 }, completion: { _ in   // motion-ok: opacity only
-            if self.text == nil { self.stopDots() }
-        })
+        let targetAlpha: CGFloat = text == nil ? 0 : 1
+        if window != nil && UIView.areAnimationsEnabled {
+            UIView.animate(withDuration: HQMotion.fade, animations: { self.alpha = targetAlpha }, completion: { _ in   // motion-ok: opacity only
+                if self.text == nil { self.stopDots() }
+            })
+        } else {
+            alpha = targetAlpha
+            if text == nil { stopDots() }
+        }
         if text != nil && !(quiet || attention) { animateDots() } else if text != nil { stopDots() }
         onChange?()
     }

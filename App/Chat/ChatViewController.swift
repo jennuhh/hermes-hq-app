@@ -10,6 +10,17 @@ import SwiftUI
 final class ChatViewController: UIViewController, UITableViewDataSource, UITableViewDelegate,
     UITableViewDataSourcePrefetching, ChatCellDelegate {
 
+    /// Root canvas view that reports window attachment synchronously so `keyboardLayoutGuide` constraints only engage
+    /// while the chat is inside a live window (off-window `keyboardLayoutGuide.layoutFrame` is `.zero`, which pins the
+    /// composer to the top of the screen during pre-appearance layout).
+    private final class CanvasView: UIView {
+        var onWindowChange: (() -> Void)?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            onWindowChange?()
+        }
+    }
+
     var sessionPR: SessionPRStatus? {
         didSet { if isViewLoaded, sessionPR != oldValue { updateSessionTitle() } }
     }
@@ -521,6 +532,38 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         _activity?.uninstall()   // [activity] drops its notification observer, clock subscription, and poll tasks
     }
 
+    #if !targetEnvironment(macCatalyst)
+    private static var keyboardGuideWarmed = false
+    #endif
+
+    /// Pays UIKit's first-use keyboard layout guide initialization cost (~100 ms) once per process in an invisible
+    /// probe view of `window`, so the first `ChatViewController` to enter the window immediately gets a settled guide.
+    static func warmKeyboardGuide(in window: UIWindow) {
+        #if !targetEnvironment(macCatalyst)
+        guard !keyboardGuideWarmed else { return }
+        keyboardGuideWarmed = true
+        let started = CACurrentMediaTime()
+        let probe = UIView(frame: window.bounds)
+        probe.isHidden = true
+        probe.isUserInteractionEnabled = false
+        window.addSubview(probe)
+        let pin = UIView()
+        pin.translatesAutoresizingMaskIntoConstraints = false
+        probe.addSubview(pin)
+        NSLayoutConstraint.activate([
+            pin.bottomAnchor.constraint(equalTo: probe.keyboardLayoutGuide.topAnchor),
+            pin.leadingAnchor.constraint(equalTo: probe.leadingAnchor),
+            pin.widthAnchor.constraint(equalToConstant: 1),
+            pin.heightAnchor.constraint(equalToConstant: 1),
+        ])
+        probe.layoutIfNeeded()
+        DispatchQueue.main.async { probe.removeFromSuperview() }
+        #if DEBUG
+        print(String(format: "[ChatPerf] warmKeyboardGuide %.1f ms", (CACurrentMediaTime() - started) * 1000))
+        #endif
+        #endif
+    }
+
     /// Pays the first-use costs (fonts, TextKit, the markdown parser, a text view, glass) ahead of the first chat
     /// open. Call once after launch, when the first screen is up. The text work runs in the background; the
     /// main-thread part (mostly the first keyboard layout guide, ~100 ms) waits until the app is idle: its timer runs
@@ -547,31 +590,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         }
         idle(after: 0.6) {
             #if !targetEnvironment(macCatalyst)
-            let started = CACurrentMediaTime()
-            defer {
-                #if DEBUG
-                print(String(format: "[ChatPerf] prewarm idle part (keyboard guide) %.1f ms", (CACurrentMediaTime() - started) * 1000))
-                #endif
-            }
-            // The first keyboard layout guide in a process costs ~100 ms (keyboard tracking starts up); pay it now, in
-            // an invisible view of the key window, instead of on the first chat push.
-            let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-            if let window {
-                let probe = UIView(frame: window.bounds)
-                probe.isHidden = true
-                probe.isUserInteractionEnabled = false
-                window.addSubview(probe)
-                let pin = UIView()
-                pin.translatesAutoresizingMaskIntoConstraints = false
-                probe.addSubview(pin)
-                NSLayoutConstraint.activate([
-                    pin.bottomAnchor.constraint(equalTo: probe.keyboardLayoutGuide.topAnchor),
-                    pin.leadingAnchor.constraint(equalTo: probe.leadingAnchor),
-                    pin.widthAnchor.constraint(equalToConstant: 1),
-                    pin.heightAnchor.constraint(equalToConstant: 1),
-                ])
-                probe.layoutIfNeeded()
-                DispatchQueue.main.async { probe.removeFromSuperview() }
+            if let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first {
+                Self.warmKeyboardGuide(in: window)
             }
             #endif
             idle(after: 0.05) {
@@ -753,8 +773,16 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     // MARK: View
 
+    override func loadView() {
+        let canvas = CanvasView()
+        canvas.onWindowChange = { [weak self] in self?.syncKeyboardGuideConstraints() }
+        view = canvas
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
+        isLoadingView = true
+        defer { isLoadingView = false }
         let span = MainTrail.begin("chat.load")           // [diagnostics] build 292
         defer { MainTrail.end(span) }
         ChatPerf.mark("chat.viewDidLoad")
@@ -1019,8 +1047,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         installEarlierPill()            // [transcript] under the toast
         view.addSubview(noticeToast)
 
-        let guide = view.keyboardLayoutGuide
-        guide.usesBottomSafeArea = false
         edgeHost.translatesAutoresizingMaskIntoConstraints = false
         composer.translatesAutoresizingMaskIntoConstraints = false
         jumpButton.translatesAutoresizingMaskIntoConstraints = false
@@ -1035,13 +1061,16 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         statusPill.translatesAutoresizingMaskIntoConstraints = false
         noticeToast.translatesAutoresizingMaskIntoConstraints = false
         topEdgeElement.translatesAutoresizingMaskIntoConstraints = false
-        // Glass bottom: 29 pt above the screen bottom with the keyboard down, 8 pt above the keys with it up. Both
-        // limits are required inequalities; a weaker equality pulls the row down to whichever is higher, so the row
-        // waits for the rising keyboard to reach it and then rides on top of it.
-        let followKeys = composer.bottomAnchor.constraint(equalTo: guide.topAnchor, constant: -ChatMetrics.composerBottomUp)
-        followKeys.priority = .defaultHigh
-        let aboveKeys = composer.bottomAnchor.constraint(lessThanOrEqualTo: guide.topAnchor, constant: -ChatMetrics.composerBottomUp)
-        keysGaps = [followKeys, aboveKeys]
+        // Glass bottom: 29 pt above the screen bottom with the keyboard down, 8 pt above the keys with it up.
+        // Off-window (and on Mac), pin the composer and edge host to the view's bottom so `keyboardLayoutGuide` is
+        // never touched while its `layoutFrame` is `.zero`. Once the view joins a window (`syncKeyboardGuideConstraints`),
+        // these swap cleanly to `keyboardLayoutGuide.topAnchor`.
+        let followResting = composer.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -ChatMetrics.composerBottomDown)
+        followResting.priority = .defaultHigh
+        restingBottomConstraints = [
+            edgeHost.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            followResting,
+        ]
         // VOICE: above the memo notice card (which sits on the queue card; collapsed it is the queue card's top).
         // [activity] The shelf moves it above the shelf when a card is open (ChatActivityController adjusts the constant).
         topEdgeBottom = topEdgeElement.bottomAnchor.constraint(equalTo: statusPill.bottomAnchor, constant: Self.topEdgeBelowStatus)
@@ -1075,12 +1104,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             edgeHost.topAnchor.constraint(equalTo: view.topAnchor),
             edgeHost.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             edgeHost.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            edgeHost.bottomAnchor.constraint(equalTo: DeviceWord.isMac ? view.bottomAnchor : guide.topAnchor),
             composer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             composer.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             composer.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor, constant: -ChatMetrics.composerBottomDown),
-            aboveKeys,
-            followKeys,
             jumpWidth,
             jumpHeight,
             // [Mac UI check 2026-11-13] V8, owner ("Put it on the right … remove the background behind it"): on the Mac
@@ -1110,7 +1136,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             edgeStandIn.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             edgeStandIn.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             standInToElement,
-        ])
+        ] + restingBottomConstraints)
 
         applyChatLook()
 
@@ -1122,7 +1148,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         titleView.onSizeChange = { [weak self] in self?.sizeTitle() }
         sizeTitle()
         updateMoreButton()
-        applyState()
 
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (vc: ChatViewController, _) in
             vc.style = ChatStyleCache.shared.style(for: vc.traitCollection.preferredContentSizeCategory)
@@ -1210,13 +1235,15 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             roomChrome = chrome
             chrome.install(jumpButton: jumpButton)
         }
+        voice.onNoticeChange = { [weak self] shown in self?.setMemoNotice(shown: shown) }   // VOICE
+        voice.install()
+        installDrawer()   // [composer-drawers]
+        applyState()
         tableView.reloadData()
         if lead != nil { installLead() }   // [tasks]
         attach()
         updatePlaceholder(animated: false)
-        voice.onNoticeChange = { [weak self] shown in self?.setMemoNotice(shown: shown) }   // VOICE
-        voice.install()
-        installDrawer()   // [composer-drawers]
+        syncKeyboardGuideConstraints()
         ChatPerf.mark("chat.viewDidLoad.end")
     }
 
@@ -1341,7 +1368,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         roomChrome?.setEmpty(rows.isEmpty)   // [groups] an empty room draws its own centre
         guard mode != placeholder.mode else { return }
         let wasSkeleton = placeholder.mode == .loading && !placeholder.isHidden
-        let fade = animated && view.window != nil && !HQMotion.reduced
+        let fade = animated && view.window != nil && !HQMotion.reduced && UIView.areAnimationsEnabled
         if let mode {
             placeholderHiding = false
             let wasShowing = !placeholder.isHidden && placeholder.mode != nil
@@ -1385,6 +1412,112 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private var dockSides: [NSLayoutConstraint] = []
     /// [desktop-composer] The composer's gap above the keys: the bar's own (a switch of Text Box changes it).
     private var keysGaps: [NSLayoutConstraint] = []
+    /// True while `viewDidLoad()` is building subviews and initial state (suppresses premature `view.layoutIfNeeded()`).
+    private var isLoadingView = false
+    /// Bottom constraints used while off-window (and on Mac) so `keyboardLayoutGuide` is never queried at `.zero`.
+    private var restingBottomConstraints: [NSLayoutConstraint] = []
+    /// Bottom constraints bound to `view.keyboardLayoutGuide`, activated only while `view.window != nil` on iOS/iPadOS.
+    private var keyboardBottomConstraints: [NSLayoutConstraint] = []
+    private var keyboardBottomActive = false
+    /// Window-aware bottom constraints for an active `promptDock`.
+    private var promptDockRestingBottom: [NSLayoutConstraint] = []
+    private var promptDockKeyboardBottom: [NSLayoutConstraint] = []
+    private var promptDockKeysGap: CGFloat = 4
+
+    /// Swaps between resting `view.bottomAnchor` constraints (off-window / Mac) and `view.keyboardLayoutGuide`
+    /// constraints (in-window on iOS/iPadOS) so pre-appearance layout never pins the composer or dock to `y = 0`.
+    private func syncKeyboardGuideConstraints() {
+        guard isViewLoaded else { return }
+        if !DeviceWord.isMac, let window = view.window {
+            Self.warmKeyboardGuide(in: window)
+            if keyboardBottomConstraints.isEmpty {
+                let guide = view.keyboardLayoutGuide
+                guide.usesBottomSafeArea = false
+                let gap = -ChatMetrics.composerBottomUp
+                let followKeys = composer.bottomAnchor.constraint(equalTo: guide.topAnchor, constant: gap)
+                followKeys.priority = .defaultHigh
+                let aboveKeys = composer.bottomAnchor.constraint(lessThanOrEqualTo: guide.topAnchor, constant: gap)
+                keysGaps = [followKeys, aboveKeys]
+                keyboardBottomConstraints = [
+                    edgeHost.bottomAnchor.constraint(equalTo: guide.topAnchor),
+                    aboveKeys,
+                    followKeys,
+                ]
+            }
+            if !keyboardBottomActive {
+                NSLayoutConstraint.deactivate(restingBottomConstraints)
+                NSLayoutConstraint.activate(keyboardBottomConstraints)
+                keyboardBottomActive = true
+            }
+        } else if keyboardBottomActive {
+            NSLayoutConstraint.deactivate(keyboardBottomConstraints)
+            NSLayoutConstraint.activate(restingBottomConstraints)
+            keyboardBottomActive = false
+        }
+        syncPromptDockKeyboardConstraints()
+    }
+
+    private func syncPromptDockKeyboardConstraints() {
+        guard let dock = promptDock, dock.superview === view else { return }
+        if !DeviceWord.isMac, view.window != nil {
+            if promptDockKeyboardBottom.isEmpty {
+                let guide = view.keyboardLayoutGuide
+                let follow = dock.bottomAnchor.constraint(equalTo: guide.topAnchor, constant: -promptDockKeysGap)
+                follow.priority = .defaultHigh
+                promptDockKeyboardBottom = [
+                    dock.bottomAnchor.constraint(lessThanOrEqualTo: guide.topAnchor, constant: -promptDockKeysGap),
+                    follow,
+                ]
+            }
+            NSLayoutConstraint.deactivate(promptDockRestingBottom)
+            NSLayoutConstraint.activate(promptDockKeyboardBottom)
+        } else {
+            NSLayoutConstraint.deactivate(promptDockKeyboardBottom)
+            NSLayoutConstraint.activate(promptDockRestingBottom)
+        }
+    }
+
+    /// Synchronously finishes initial rows, top strip, composer geometry, table insets, and bottom scroll position
+    /// while hidden behind the launch cover, so frame 0 renders already in its exact final state.
+    func settleForInitialDisplay() {
+        loadViewIfNeeded()
+        UIView.performWithoutAnimation {
+            syncKeyboardGuideConstraints()
+            if let make = makeTopStrip {
+                makeTopStrip = nil
+                if topAccessory == nil, let strip = make() { setTopAccessory(strip) }
+            }
+            (session as? LiveChatSession)?.flushChanges()
+            if flushScheduled {
+                syncApply = true
+                flush()
+                syncApply = false
+            } else {
+                let pendingDiff = ChatRowDiff.make(old: rows, new: model.shown)
+                if !pendingDiff.isEmpty {
+                    syncApply = true
+                    requestApply(urgent: true)
+                    syncApply = false
+                }
+            }
+            if tableView.numberOfRows(inSection: 0) != rows.count {
+                tableView.reloadData()
+            }
+            composer.setNeedsLayout()
+            composer.layoutIfNeeded()
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+            updateInsets()
+            tableView.layoutIfNeeded()
+            if following && !rows.isEmpty && !tableView.isTracking && !tableView.isDecelerating {
+                let minY = -tableView.contentInset.top
+                if abs(tableView.contentOffset.y - minY) > 0.5 {
+                    tableView.setContentOffset(CGPoint(x: 0, y: minY), animated: false)
+                    tableView.layoutIfNeeded()
+                }
+            }
+        }
+    }
 
     /// [composer-drawers] The drawer sits 8 pt above the composer, on the docked cards' side edges, over the transcript
     /// (the composer's frame never changes for it). Its top keeps the status line and 44 pt of transcript in view; both
@@ -1731,6 +1864,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        syncKeyboardGuideConstraints()
         if let make = makeTopStrip {   // [session-strip]
             makeTopStrip = nil
             if topAccessory == nil, let strip = make() { setTopAccessory(strip) }
@@ -1963,7 +2097,15 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             installedTitleSize = size
             return
         }
-        guard size != installedTitleSize, !titleReinstallQueued else { return }
+        guard size != installedTitleSize else { return }
+        if viewIfLoaded?.window == nil {
+            installedTitleSize = size
+            titleView.frame.size = size
+            takeTitleDown()
+            putTitleInBar()
+            return
+        }
+        guard !titleReinstallQueued else { return }
         titleReinstallQueued = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -2282,14 +2424,18 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let changed = queueCard.update(items, parked: queue.isQueueParked, running: session.isRunning, sending: sending,
                                        editing: queue.queueEditingId)
         guard changed || show == queueCard.isHidden else { return }
-        let animate = view.window != nil && !HQMotion.reduced
+        let animate = view.window != nil && !HQMotion.reduced && UIView.areAnimationsEnabled
         if show && queueCard.isHidden { queueCard.alpha = 0; queueCard.isHidden = false }
         queueCollapsed.isActive = !show
         queueGap.constant = (show ? dp(-8) : 0) - macBoxRise
         promptQueueGap?.constant = show ? dp(-8) : 0   // [questions] the queue card sits 8 pt above the dock too (Q13)
         let changes = {
             self.queueCard.alpha = show ? 1 : 0
-            self.view.layoutIfNeeded()
+            if self.isLoadingView {
+                self.view.setNeedsLayout()
+            } else {
+                self.view.layoutIfNeeded()
+            }
         }
         // Only while it is still meant to be away: a queued message shown during the fade-out (a chat opening as a
         // reply starts, then a send) was hidden again by this completion, its card gone with a message waiting.
@@ -2429,7 +2575,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let hide = (following && glideLink == nil) || !under || DeviceWord.isMac
         guard edgeHost.bottomEdgeEffect.isHidden != hide else { return }
         if Self.traceScroll { print("[Scroll] bottom edge \(hide ? "hidden" : "shown")") }
-        if view.window != nil && !HQMotion.reduced {
+        if view.window != nil && !HQMotion.reduced && UIView.areAnimationsEnabled {
             UIView.animate(withDuration: HQMotion.fade, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
                 self.edgeHost.bottomEdgeEffect.isHidden = hide
             }
@@ -2462,6 +2608,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     private func updateInsets() {
+        let bottomChromeReady = promptDock.map { $0.bounds.height > 0 } ?? (composer.bounds.height > 0)
+        guard view.bounds.height > 0, bottomChromeReady else { return }
         let dockTop = transcriptBottom   // [questions] composer or dock, queue card, prompt chip; VOICE memo notice; [activity] shelf
         let bottom = max(0, view.bounds.maxY - dockTop) + ChatMetrics.composerContentGap
         // [Mac AAA 2026-11-17] The Find bar standing in the empty status line's place (`findGap`) takes that much less.
@@ -2472,7 +2620,13 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // The scroll bar runs the whole height the rows can show in: down behind the composer to the screen's bottom
         // edge (above the home indicator), or to the keys when they're up. Owner 2026-11-01: ended at the composer's
         // top, it never reached the bottom with the chat at its newest end.
-        let keysTop = view.keyboardLayoutGuide.layoutFrame.minY
+        let keysTop: CGFloat
+        if !DeviceWord.isMac && view.window != nil && keyboardBottomActive {
+            let kf = view.keyboardLayoutGuide.layoutFrame
+            keysTop = kf.width > 0 ? kf.minY : view.bounds.maxY
+        } else {
+            keysTop = view.bounds.maxY
+        }
         let barBottom = max(view.safeAreaInsets.bottom, view.bounds.maxY - keysTop)
         let bar = UIEdgeInsets(top: barBottom, left: 0, bottom: top - dp(12), right: 0)
         if tableView.verticalScrollIndicatorInsets != bar { tableView.verticalScrollIndicatorInsets = bar }
@@ -4959,14 +5113,18 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private func layoutComposerNotices() {
         let shown = problemCard.shownContent != nil || sendFailureCard.shownContent != nil || ownerWaitCard.shownContent != nil
             || guestCard != nil
-        let animate = view.window != nil && !HQMotion.reduced
+        let animate = view.window != nil && !HQMotion.reduced && UIView.areAnimationsEnabled
         if shown && composerNotices.isHidden { composerNotices.alpha = 0; composerNotices.isHidden = false }
         composerNoticesCollapsed.isActive = !shown
         composerNoticesGap.constant = shown ? dp(-8) : 0
         let changes = {
             self.composerNotices.alpha = shown ? 1 : 0
-            self.view.layoutIfNeeded()
-            self.updateInsets()
+            if self.isLoadingView {
+                self.view.setNeedsLayout()
+            } else {
+                self.view.layoutIfNeeded()
+                self.updateInsets()
+            }
         }
         let done: (Bool) -> Void = { _ in
             if !shown, self.problemCard.shownContent == nil, self.sendFailureCard.shownContent == nil,
@@ -5409,7 +5567,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         guard isViewLoaded else { return }
         applyState()
         let changes = { self.view.layoutIfNeeded(); self.updateInsets() }
-        if animated, view.window != nil, !HQMotion.reduced {
+        if animated, view.window != nil, !HQMotion.reduced, UIView.areAnimationsEnabled {
             UIView.animate(withDuration: HQMotion.pane, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: changes)
         } else {
             changes()
@@ -5432,7 +5590,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         guard isViewLoaded else { return }
         let old = promptDock
         guard old !== dock else { return }
-        let fade = animated && view.window != nil && !HQMotion.reduced
+        let fade = animated && view.window != nil && !HQMotion.reduced && UIView.areAnimationsEnabled
         #if DEBUG
         activity.motionProbe?.note(String(format: "dock %@ fade=%d composer=%.1f hidden=%d", dock == nil ? "leaves" : "shows", fade ? 1 : 0,
                                           composer.frame.minY, composer.isHidden ? 1 : 0))
@@ -5460,7 +5618,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             }
             dock.translatesAutoresizingMaskIntoConstraints = false
             view.insertSubview(dock, aboveSubview: composer)
-            let guide = view.keyboardLayoutGuide
             // [talk] The voice bar and its notices sit exactly where the composer's row sits (26 pt sides, 29 pt above the
             // screen's bottom, 8 pt above the keys), so nothing reaches the screen's edges; the question dock keeps its
             // own 8 pt card place.
@@ -5472,8 +5629,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             if !row, let box = macDockPlace() {
                 side = box.side; bottom = box.bottom; keys = box.bottom
             }
-            let follow = dock.bottomAnchor.constraint(equalTo: guide.topAnchor, constant: -keys)
-            follow.priority = .defaultHigh
+            let followResting = dock.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -bottom)
+            followResting.priority = .defaultHigh
+            promptDockRestingBottom = [followResting]
+            promptDockKeyboardBottom = []
+            promptDockKeysGap = keys
             let gap = queueCard.bottomAnchor.constraint(equalTo: dock.topAnchor, constant: queueGap.constant + macBoxRise)
             queueGap.isActive = false
             promptQueueGap?.isActive = false
@@ -5488,8 +5648,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                 dock.leadingAnchor.constraint(equalTo: columnGuide.leadingAnchor, constant: side),
                 dock.trailingAnchor.constraint(equalTo: columnGuide.trailingAnchor, constant: -side),
                 dock.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor, constant: -bottom),
-                dock.bottomAnchor.constraint(lessThanOrEqualTo: guide.topAnchor, constant: -keys),
-                follow,
                 dock.topAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.topAnchor,
                                           constant: ChatMetrics.statusLineHeight + dp(30)),
                 gap,
@@ -5504,8 +5662,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                 dockConstraints.append(maxDockHeight)
             }
             NSLayoutConstraint.activate(dockConstraints)
+            syncPromptDockKeyboardConstraints()
             dock.alpha = 1
         } else {
+            promptDockRestingBottom = []
+            promptDockKeyboardBottom = []
             promptQueueGap?.isActive = false
             promptQueueGap = nil
             promptStackTop?.isActive = false
@@ -5521,7 +5682,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let changes = {
             self.composer.alpha = dock == nil ? 1 : 0
             if fade { old?.transform = CGAffineTransform(translationX: 0, y: drop) } else { old?.alpha = 0 }
-            self.view.layoutIfNeeded()
+            if self.isLoadingView {
+                self.view.setNeedsLayout()
+            } else {
+                self.view.layoutIfNeeded()
+            }
         }
         let done: (Bool) -> Void = { _ in
             #if DEBUG
@@ -5829,7 +5994,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             self.additionalSafeAreaInsets.top = inset
             self.view.layoutIfNeeded()
         }
-        if animated, view.window != nil, !HQMotion.reduced {
+        if animated, view.window != nil, !HQMotion.reduced, UIView.areAnimationsEnabled {
             UIView.animate(withDuration: HQMotion.pane, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { change() }   // motion-ok: off under Reduce Motion
         } else {
             change()

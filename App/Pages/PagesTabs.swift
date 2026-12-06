@@ -179,6 +179,13 @@ final class PagesTabs {
     nonisolated static func overrideKey(_ account: GatewayAccount) -> String { "pages.kanbanTab.override.\(account.id)" }
     nonisolated static func tabKey(_ account: GatewayAccount) -> String { "pages.tab.\(account.id)" }
 
+    /// The tab tag saved for `account`'s next cold launch (nil when no tab was saved yet: defaults to Bots).
+    static func savedTabTag(for account: GatewayAccount) -> Int? {
+        (UserDefaults.standard.object(forKey: tabKey(account)) as? Int).map { tag in
+            tag >= TabChoice.firstPageTag ? TabChoice(tag: tag)?.tag ?? tag : tag
+        }
+    }
+
     init(services: any AppServices, makeChat: @escaping (any ChatSessionModel) -> UIViewController, host: UITabBarController) {
         // Launch timing (`-HQLaunchTime`, P-NAV-6): what building the page tabs costs inside MainTabController.init.
         let started = ProcessInfo.processInfo.arguments.contains("-HQLaunchTime") ? Date() : nil

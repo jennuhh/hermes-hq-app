@@ -186,6 +186,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
     /// [whats-new] True when the scene connected from a link, notification, quick action, or intent (don't cover it).
     private var launchedFromExternalSource = false
     private var restoreGeneration = 0
+    private var transitionCover: UIView?
+    private var transitionGeneration = 0
     private var lastWindowSize: CGSize?   // [diagnostics] the window.resize trail mark
     #if DEBUG
     private var triedEnvironmentSignIn = false
@@ -304,6 +306,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
         self.launch = launch
         window.rootViewController = launch.makeLaunchScreen()
         window.makeKeyAndVisible()
+        #if !targetEnvironment(macCatalyst)
+        // Warm UIKit's keyboard layout guide in parallel with Keychain/network while the launch cover is up so the
+        // restored chat gets settled bottom geometry on its very first in-window layout pass.
+        DispatchQueue.main.async { ChatViewController.warmKeyboardGuide(in: window) }
+        #endif
         #if DEBUG && targetEnvironment(macCatalyst)
         MacShots.startIfAsked(window)                  // [mac] -HQDebugMacShots, once signed in
         MacSettingsWindow.openIfAsked()                // [provider-add] -HQDebugSettingsWindow, signed in too
@@ -595,11 +602,19 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
                 }
             }
         }
-        let root = MainTabController(services: model) { [weak model] chat in
-            model?.makeChatScreen(chat) ?? ChatViewController(session: chat)
+        var builtRoot: MainTabController!
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        UIView.performWithoutAnimation {
+            let tabs = MainTabController(services: model) { [weak model] chat in
+                model?.makeChatScreen(chat) ?? ChatViewController(session: chat)
+            }
+            builtRoot = tabs
+            // [m9/ipad] iPad: the two-pane root around the tabs (App/Root/RootSplitController.swift); iPhone: the tabs.
+            setRoot(AppRoot.make(tabs, window: window), animated: !(window?.rootViewController is LaunchViewController))
         }
-        // [m9/ipad] iPad: the two-pane root around the tabs (App/Root/RootSplitController.swift); iPhone: the tabs.
-        setRoot(AppRoot.make(root, window: window), animated: !(window?.rootViewController is LaunchViewController))
+        CATransaction.commit()
+        let root = builtRoot!
         #if targetEnvironment(macCatalyst)
         MacTasksWindow.accountChanged()               // [mac-tasks-window] refresh open Tasks window for the active gateway
         #endif
@@ -741,16 +756,93 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
 
     func setRoot(_ controller: UIViewController, fade: TimeInterval?) {
         guard let window else { return }
-        guard let fade, window.rootViewController != nil else { window.rootViewController = controller; return }
-        // [offline] §3.2: laid out before it is on screen, so the fade ends on drawn rows.
-        UIView.performWithoutAnimation {
-            controller.loadViewIfNeeded()
-            controller.view.frame = window.bounds
-            controller.view.layoutIfNeeded()
+        transitionGeneration += 1
+        let generation = transitionGeneration
+        guard let fade, window.rootViewController != nil else {
+            transitionCover?.removeFromSuperview()
+            transitionCover = nil
+            window.rootViewController = controller
+            return
         }
-        UIView.transition(with: window, duration: HQMotion.reduced ? min(fade, HQMotion.fade) : fade,   // [a11y] a short cross-fade under Reduce Motion
-                          options: [.transitionCrossDissolve, .allowAnimatedContent]) {
-            UIView.performWithoutAnimation { window.rootViewController = controller }
+        // Snapshot the outgoing screen while it is still live, wrapped in an opaque backing so nothing underneath can
+        // bleed through during the single-turn in-window settle.
+        let cover = UIView(frame: window.bounds)
+        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cover.backgroundColor = window.rootViewController?.viewIfLoaded?.backgroundColor ?? window.backgroundColor ?? HQPalette.page
+        cover.isAccessibilityElement = false
+        cover.accessibilityElementsHidden = true
+        if let snapshot = window.snapshotView(afterScreenUpdates: false) {
+            snapshot.frame = cover.bounds
+            snapshot.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            cover.addSubview(snapshot)
+        }
+        transitionCover?.removeFromSuperview()
+        transitionCover = cover
+
+        #if !targetEnvironment(macCatalyst)
+        if controller is MainTabController || controller is RootSplitController {
+            ChatViewController.warmKeyboardGuide(in: window)
+        }
+        #endif
+
+        // Install the new root directly inside the live window behind `cover` with every Core Animation / UIView
+        // transition disabled. Never lay out `controller.view` off-window (where `keyboardLayoutGuide` is `.zero`)
+        // and never wrap `window.rootViewController =` in `UIView.transition(..., .allowAnimatedContent)`, which
+        // animates Liquid Glass chrome and chat cells from unlaid frames.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        UIView.performWithoutAnimation {
+            window.rootViewController = controller
+            controller.view.frame = window.bounds
+            window.addSubview(cover)
+            window.layoutIfNeeded()
+            Self.settleInitialLayout(in: controller)
+            window.layoutIfNeeded()
+        }
+        CATransaction.commit()
+
+        let duration = HQMotion.reduced ? min(fade, HQMotion.fade) : fade
+        // Wait one main run-loop turn (still opaque behind `cover`) so `viewDidAppear`, bar layout, and keyboard guide
+        // attachment settle completely before fading only the cover away.
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, let window, generation == self.transitionGeneration, self.transitionCover === cover else {
+                cover.removeFromSuperview()
+                return
+            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            UIView.performWithoutAnimation {
+                Self.settleInitialLayout(in: controller)
+                window.layoutIfNeeded()
+                window.bringSubviewToFront(cover)
+            }
+            CATransaction.commit()
+            cover.isUserInteractionEnabled = false
+            UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {   // motion-ok: opacity only; shortened under Reduce Motion
+                cover.alpha = 0
+            } completion: { [weak self] _ in
+                if self?.transitionCover === cover { self?.transitionCover = nil }
+                cover.removeFromSuperview()
+            }
+        }
+    }
+
+    private static func settleInitialLayout(in controller: UIViewController) {
+        if let split = controller as? RootSplitController {
+            settleInitialLayout(in: split.detail)
+            settleInitialLayout(in: split.tabs)
+            return
+        }
+        if let tabs = controller as? UITabBarController, let selected = tabs.selectedViewController {
+            settleInitialLayout(in: selected)
+            return
+        }
+        if let nav = controller as? UINavigationController, let top = nav.topViewController {
+            settleInitialLayout(in: top)
+            return
+        }
+        if let chat = controller as? ChatViewController {
+            chat.settleForInitialDisplay()
         }
     }
 }

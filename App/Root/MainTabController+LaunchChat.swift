@@ -104,7 +104,9 @@ extension MainTabController {
         }
         guard let navigation, let root = navigation.viewControllers.first else { return nil }
         let session: ChatSessionModel
-        if chat.botChat, let bot = model.bots.first(where: { $0.id == chat.profile }) {
+        if let prepared = model.takePreparedLaunchChat(matching: chat) {
+            session = prepared
+        } else if chat.botChat, let bot = model.bots.first(where: { $0.id == chat.profile }) {
             session = model.chat(for: bot)
         } else if let id = chat.storedId, let summary = model.launchListedSession(profile: chat.profile, id: id) {
             session = model.chat(for: summary)
@@ -115,7 +117,14 @@ extension MainTabController {
         screen.hidesBottomBarWhenPushed = true
         screen.navigationItem.largeTitleDisplayMode = .never
         if let tab = viewControllers?.firstIndex(where: { $0 === navigation }), selectedIndex != tab { selectedIndex = tab }
-        navigation.setViewControllers([root, screen], animated: false)
+        // Disable animations while placing the restored chat onto the navigation stack so UIKit on iOS 26/27 never
+        // attaches an implicit fluid spring animation from `.zero` to `UIViewControllerWrapperView`.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        UIView.performWithoutAnimation {
+            navigation.setViewControllers([root, screen], animated: false)
+        }
+        CATransaction.commit()
         return screen
     }
 
@@ -173,8 +182,75 @@ extension AppModel {
     var launchSessionsCached: Bool { sessionStore?.lastUpdated != nil }
     /// The roster answered since launch (not only painted from cache).
     var launchBotsFresh: Bool { (botStore?.phase ?? .none) >= .slim }
+    /// The roster either answered fresh or finished with an error.
+    var launchBotsDone: Bool {
+        guard let botStore else { return false }
+        if case .failed = botStore.loadState { return true }
+        return launchBotsFresh
+    }
     /// The Sessions list answered since launch.
     var launchSessionsFresh: Bool { sessionStore?.loadState == .ready }
+    /// The Sessions list either answered fresh or finished with an error.
+    var launchSessionsDone: Bool {
+        guard let sessionStore else { return false }
+        switch sessionStore.loadState {
+        case .ready, .failed: return true
+        case .idle, .loading: return false
+        }
+    }
+
+    /// Pre-opens `chat` while the launch screen still covers the window so fresh history, inflight turns, and model
+    /// state settle before the first visible frame. Reuses an already-prepared session when its target still matches,
+    /// and replaces it if a bot's canonical session changed while the app was away.
+    @discardableResult
+    func prepareLaunchChat(_ chat: RememberedChat) -> LiveChatSession? {
+        if chat.botChat {
+            guard let bot = bots.first(where: { $0.id == chat.profile }) else { return nil }
+            if let existing = preparedLaunchChat, existing.chat == chat {
+                let freshId = bot.canonicalSessionId
+                let oldId = existing.session.storedSessionId
+                if freshId == nil || oldId == nil || freshId == oldId { return existing.session }
+                discardPreparedLaunchChat()
+            } else if preparedLaunchChat != nil {
+                discardPreparedLaunchChat()
+            }
+            guard let live = self.chat(for: bot) as? LiveChatSession else { return nil }
+            live.onOpenStateChange = { [weak self] in self?.onLaunchReadinessChange?() }
+            preparedLaunchChat = (chat, live)
+            live.start()
+            return live
+        } else {
+            guard let id = chat.storedId, let summary = launchListedSession(profile: chat.profile, id: id) else { return nil }
+            if let existing = preparedLaunchChat, existing.chat == chat { return existing.session }
+            discardPreparedLaunchChat()
+            guard let live = self.chat(for: summary) as? LiveChatSession else { return nil }
+            live.onOpenStateChange = { [weak self] in self?.onLaunchReadinessChange?() }
+            preparedLaunchChat = (chat, live)
+            live.start()
+            return live
+        }
+    }
+
+    /// Hands ownership of a matching pre-opened launch chat to `MainTabController` on restore.
+    func takePreparedLaunchChat(matching chat: RememberedChat) -> LiveChatSession? {
+        guard let existing = preparedLaunchChat, existing.chat == chat else { return nil }
+        if chat.botChat, let bot = bots.first(where: { $0.id == chat.profile }),
+           let freshId = bot.canonicalSessionId, let oldId = existing.session.storedSessionId, freshId != oldId {
+            discardPreparedLaunchChat()
+            return nil
+        }
+        preparedLaunchChat = nil
+        existing.session.onOpenStateChange = nil
+        return existing.session
+    }
+
+    /// Stops and drops any pre-opened launch chat that was not handed over to a chat screen.
+    func discardPreparedLaunchChat() {
+        guard let existing = preparedLaunchChat else { return }
+        preparedLaunchChat = nil
+        existing.session.onOpenStateChange = nil
+        existing.session.stopObserving()
+    }
 
     /// `display.resume_last_session` from the gateway's config, once per sign-in, a moment after the link is first
     /// ready (the gateway reads its whole config under one lock; the launch's own reads go first). Kept for the next

@@ -469,7 +469,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     func refreshModelChip() {
         let title = modelChipTitle?().flatMap { $0.name.isEmpty ? nil : $0 }
         guard title != modelChip.title else { return }
-        let resizes = modelChip.title != nil && !modelChip.isHidden && window != nil && !HQMotion.reduced
+        let resizes = modelChip.title != nil && !modelChip.isHidden && window != nil && appliedSide >= 0 && UIView.areAnimationsEnabled && !HQMotion.reduced
         modelChip.title = title
         setNeedsLayout()
         guard resizes else { return }
@@ -811,7 +811,13 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         // Verify round 2: the field's height is measured at the width its text gets now. The width changes with the
         // keyboard (the side inset 26 ↔ 8 pt) and when ☰ and + give way to the recorder, and a draft restored before the
         // first layout was measured at a guess: a draft's last line hid, or an empty line was left.
-        if abs(measureWidth(fieldW: fieldW, fieldX: lead) - measuredWidth) > 0.5 { recomputeHeight(notify: true, fromLayout: true) }
+        // On the very first layout (`measuredWidth < 0`), update intrinsic height quietly without scheduling an animated
+        // bounce on the next turn of the run loop.
+        let wasMeasured = measuredWidth >= 0
+        if abs(measureWidth(fieldW: fieldW, fieldX: lead) - measuredWidth) > 0.5 {
+            recomputeHeight(notify: wasMeasured && window != nil && UIView.areAnimationsEnabled, fromLayout: true)
+            if !wasMeasured { superview?.setNeedsLayout() }
+        }
         // [attachments] the tray above the row; ☰ and + at the row's leading end. VOICE: the draft chip between them.
         let chip = chipExtra
         let rowTop = max(0, bounds.height - fieldHeight - chip)
@@ -1397,7 +1403,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let saveCheck = editingQueued && memoSend == nil && (drawn == .send || drawn == .disabled)
         guard next != primary || primaryButton.kind != drawn || primaryButton.showsSaveCheck != saveCheck else { return }
         primary = next
-        primaryButton.set(drawn, animated: animated, saveCheck: saveCheck)
+        primaryButton.set(drawn, animated: animated && window != nil && UIView.areAnimationsEnabled, saveCheck: saveCheck)
         if dimTalk { primaryButton.isEnabled = false }
         syncMicPlacement()   // [composer-voice]
         onPrimaryChange?()   // [talk]

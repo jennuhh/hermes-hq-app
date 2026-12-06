@@ -153,6 +153,10 @@ final class AppModel: AppServices {
     var onSignOutPages: (() -> Void)?
     /// [restore] The launch's reopened chat waits on the roster or the Sessions list (MainTabController+LaunchChat.swift).
     var onLaunchListsChange: (() -> Void)?
+    /// [restore] Fired on roster, sessions, connection, or prepared-chat progress while the launch cover waits.
+    var onLaunchReadinessChange: (() -> Void)?
+    /// [restore] A remembered chat pre-opened behind the launch screen so its fresh messages are ready on frame 0.
+    var preparedLaunchChat: (chat: RememberedChat, session: LiveChatSession)?
     /// [restore] `display.resume_last_session` was asked for this sign-in.
     var resumePreferenceRead = false
     /// Settings stream (1x-settings): saved gateways, news check, capabilities, version (App/Settings/AppModel+Settings.swift).
@@ -762,6 +766,7 @@ final class AppModel: AppServices {
             NotificationCenter.default.post(name: SessionStrip.listChanged, object: nil)   // [session-strip]
             self?.threadStore.sessionsChanged()       // [threads] a thread started elsewhere, or one that moved
             self?.onLaunchListsChange?()              // [restore]
+            self?.onLaunchReadinessChange?()          // [restore]
             self?.refreshNotificationDirectory()      // [notifications]
             if let sessions = self?.sessionStore { ProjectMuteCenter.shared.update(sessions.projectMuteLevels) }   // [project-mute]
             self?.intentsListsChanged()               // [intents]
@@ -913,6 +918,7 @@ final class AppModel: AppServices {
         connection = .connecting
         notificationsReadySince = nil
         onLaunchListsChange = nil                     // [restore]
+        discardPreparedLaunchChat()                   // [restore]
         resumePreferenceRead = false
     }
 
@@ -1004,6 +1010,7 @@ final class AppModel: AppServices {
         NotificationCenter.default.post(name: SessionStrip.listChanged, object: nil)   // [session-strip]
         refreshNotificationDirectory()                // [notifications]
         onLaunchListsChange?()                        // [restore]
+        onLaunchReadinessChange?()                    // [restore]
         // [battery] Deduplicate expensive Share/Intents/Sweep side effects when only bot status/loadState changed.
         let exportKey = (account?.id ?? "") + "|" + currentBots.map {
             "\($0.id)\u{1f}\($0.name)\u{1f}\($0.head ?? "")\u{1f}\($0.hidden ? 1 : 0)\u{1f}\($0.canonicalSessionId ?? "")"
@@ -1111,6 +1118,7 @@ final class AppModel: AppServices {
         groupsHub.connectionChanged(state)            // [groups]
         offlineHub.connectionChanged(state, failure: client?.lastFailure)   // [offline] §5.1, before the headers read it
         onConnectionChange?()
+        onLaunchReadinessChange?()                    // [restore]
         settingsHub.notify()                          // settings stream: titles say "Offline · <gateway>"
         ServerIssueSweep.shared.connectionChanged()   // [battery] reactive sweep without 2 s polling timer
         ComposioReconciler.shared.connectionChanged() // [battery] reactive reconcile without 2 s polling timer
@@ -1590,6 +1598,7 @@ final class AppModel: AppServices {
             botStore?.markRead(bot)
         }
         syncChatPreview(chat)
+        if preparedLaunchChat?.session === chat { onLaunchReadinessChange?() }
     }
 
     private func chatLeft(_ chat: LiveChatSession) {
