@@ -745,7 +745,7 @@ final class MacSidebarHeading: UIControl {
         let next = recognizer.state == .began || recognizer.state == .changed
         guard next != hovered else { return }
         hovered = next
-        tint()
+        HQMotion.ease(HQMotion.micro, snap: false) { self.tint() }
     }
 
     override var isHighlighted: Bool { didSet { tint() } }
@@ -756,7 +756,9 @@ final class MacSidebarHeading: UIControl {
         addButton?.tintColor = hovered ? HQPalette.label : HQPalette.label2
         let dim: CGFloat = isHighlighted ? 0.55 : 1
         label.alpha = dim
-        chevron.alpha = dim
+        // Sand progressive disclosure (`--sand-section-chevron-opacity`): open section chevrons stay quiet at rest
+        // and fade in on hover; folded sections keep their chevron visible.
+        chevron.alpha = (hovered || isFolded) ? dim : 0
     }
 
     /// Optional inline trailing `+` action menu (e.g. New Bot on the first bots section heading, replacing the

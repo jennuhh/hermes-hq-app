@@ -703,7 +703,7 @@ final class ShelfHeader: UIControl {
         accessibilityValue = open ? "expanded" : "collapsed"
         let angle: CGFloat = switch chevronStyle { case .disclosure: open ? .pi / 2 : 0; case .expand: open ? .pi : 0; case .back, .hidden: 0 }
         let turn = { self.chevron.transform = CGAffineTransform(rotationAngle: angle) }
-        if animated && !HQMotion.reduced { UIView.animate(withDuration: HQMotion.pane, animations: turn) } else { turn() }
+        if animated && !HQMotion.reduced { HQMotion.ease(HQMotion.pane, changes: turn) } else { turn() }
         setNeedsLayout()
     }
 
@@ -770,6 +770,8 @@ final class ShelfHeader: UIControl {
         let wordsW = max(1, min(available, ceil(label.intrinsicContentSize.width)))
         let labelH = wrapsNow ? ceil(label.sizeThatFits(CGSize(width: wordsW, height: .greatestFiniteMagnitude)).height) : ceil(label.font.lineHeight)
         label.frame = CGRect(x: x, y: (h - labelH) / 2, width: wordsW, height: labelH)
+        // Sand luminous text-mask shimmer on live running steps (`--sand-shimmer`).
+        Shimmer.set(spinner != nil && window != nil && !isHidden, on: label, font: label.font)
         guard chevronStyle != .back, chevronStyle != .hidden else { return }
         if valueLabel.isHidden && !isRow {
             chevron.frame = CGRect(x: label.frame.maxX + dp(6), y: (h - 16) / 2, width: chevW - 4, height: dp(16))
@@ -783,6 +785,11 @@ final class ShelfHeader: UIControl {
             let valueH = ceil(valueLabel.font.lineHeight)
             valueLabel.frame = CGRect(x: valueRight - valueW, y: (h - valueH) / 2, width: valueW, height: valueH)
         }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        Shimmer.set(spinner != nil && window != nil && !isHidden, on: label, font: label.font)
     }
 
     override var isHighlighted: Bool { didSet { alpha = isHighlighted ? 0.6 : 1 } }

@@ -259,9 +259,6 @@ final class BubbleShapeView: UIView {
     /// on the chats' picture. It takes rounded corners only, so no tail, as glass.
     private var card: SoftCardSurface?
     private var drawsCard = false
-    /// Subtle Sand top-down specular micro-sheen masked to the bubble outline.
-    private var sheenLayer: CAGradientLayer?
-    private var sheenMask: CAShapeLayer?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -323,7 +320,6 @@ final class BubbleShapeView: UIView {
         lastPathKey = key
         lastPathGen = gen
         shapeLayer.path = BubbleShape.path(key)
-        sheenMask?.path = shapeLayer.path
         if drawsGlass { shapeGlass(key) }
         if drawsCard { placeCard() }
         if drawsTint {
@@ -337,13 +333,6 @@ final class BubbleShapeView: UIView {
         placeGlass()
         placeCard()
         edge?.frame = bounds
-        if let sheenLayer {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            sheenLayer.frame = bounds
-            sheenMask?.frame = bounds
-            CATransaction.commit()
-        }
         if drawsTint {
             tint?.frame = bounds
             alignTint()
@@ -535,7 +524,6 @@ final class BubbleShapeView: UIView {
             setTinted(false)
             if drawsCard { drawsCard = false }
             card?.isHidden = true
-            sheenLayer?.isHidden = true
             applyGlass()
             return
         }
@@ -549,7 +537,6 @@ final class BubbleShapeView: UIView {
         }
         if cardy {
             setTinted(false)
-            sheenLayer?.isHidden = true
             applyCard()
             return
         }
@@ -558,7 +545,6 @@ final class BubbleShapeView: UIView {
         if wantsTint {
             setTinted(true)
             if applyTint() {
-                sheenLayer?.isHidden = true
                 alignTint()
                 return
             }
@@ -568,7 +554,6 @@ final class BubbleShapeView: UIView {
             shapeLayer.fillColor = UIColor.clear.cgColor
             shapeLayer.lineWidth = 0
             shapeLayer.strokeColor = nil
-            sheenLayer?.isHidden = true
             return
         }
         // [desktoplook] Replies have no bubble (text straight on the page); your message is a bordered box
@@ -576,7 +561,6 @@ final class BubbleShapeView: UIView {
         // and an edge of the text at an eighth (owner, 2026-10-26: half, a third and a fifth were still too heavy,
         // and the full fill looked like the composer's field).
         if Theme.isDesktop {
-            sheenLayer?.isHidden = true
             let mine = fill == ChatPalette.meBubble
             let boxedReply = isReply && !mine && !HQShape.plainReplies
             let plainReply = fill == ChatPalette.botBubble && !boxedReply
@@ -598,12 +582,11 @@ final class BubbleShapeView: UIView {
         let isBot = fill == ChatPalette.botBubble
         let isUser = fill == ChatPalette.meBubble
         #if targetEnvironment(macCatalyst)
-        // [mac-inside-glass] On the Mac's canvas, replies take Sand's neutral fill + 0.5pt hairline + top-down specular sheen.
+        // [mac-inside-glass] On the Mac's canvas, replies take Sand's neutral fill + crisp 1px hairline rim.
         if isBot, traitCollection[MacGlassCanvasTrait.self], MacGlassShell.clearCanvas(traitCollection) {
             shapeLayer.fillColor = MacGlassShell.replyFrostColor.resolvedColor(with: traitCollection).cgColor
             shapeLayer.lineWidth = HQShape.pixel(traitCollection.displayScale)
             shapeLayer.strokeColor = MacGlassShell.replyFrostEdge.resolvedColor(with: traitCollection).cgColor
-            updateSpecularSheen(show: true, topAlpha: dark ? 0.035 : 0.30)
             return
         }
         #endif
@@ -613,11 +596,9 @@ final class BubbleShapeView: UIView {
             shapeLayer.lineWidth = HQShape.hairline
             shapeLayer.strokeColor = (isUser
                 ? UIColor(white: 0, alpha: 0.3) : ChatPalette.label3).resolvedColor(with: traitCollection).cgColor
-            updateSpecularSheen(show: false, topAlpha: 0)
         } else if let line = replyLine {
             shapeLayer.lineWidth = replyLineWidth
             shapeLayer.strokeColor = line.cgColor
-            updateSpecularSheen(show: isBot, topAlpha: dark ? 0.035 : 0.25)
         } else if isUser || isBot {
             shapeLayer.lineWidth = HQShape.pixel(traitCollection.displayScale)
             #if targetEnvironment(macCatalyst)
@@ -628,39 +609,10 @@ final class BubbleShapeView: UIView {
             shapeLayer.strokeColor = (isUser
                 ? UIColor(white: 1, alpha: dark ? 0.11 : 0.15)
                 : botEdge).cgColor
-            updateSpecularSheen(show: true, topAlpha: isUser ? (dark ? 0.08 : 0.10) : (dark ? 0.035 : 0.25))
         } else {
             shapeLayer.lineWidth = 0
             shapeLayer.strokeColor = nil
-            updateSpecularSheen(show: false, topAlpha: 0)
         }
-    }
-
-    private func updateSpecularSheen(show: Bool, topAlpha: CGFloat) {
-        guard show, topAlpha > 0 else {
-            sheenLayer?.isHidden = true
-            return
-        }
-        let grad = sheenLayer ?? {
-            let made = CAGradientLayer()
-            made.startPoint = CGPoint(x: 0.5, y: 0)
-            made.endPoint = CGPoint(x: 0.5, y: 1)
-            let mask = CAShapeLayer()
-            mask.fillColor = UIColor.white.cgColor
-            made.mask = mask
-            layer.insertSublayer(made, at: 0)
-            sheenLayer = made
-            sheenMask = mask
-            return made
-        }()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        grad.isHidden = false
-        grad.frame = bounds
-        sheenMask?.frame = bounds
-        sheenMask?.path = shapeLayer.path
-        grad.colors = [UIColor(white: 1, alpha: topAlpha).cgColor, UIColor(white: 1, alpha: 0).cgColor]
-        CATransaction.commit()
     }
 }
 
@@ -672,9 +624,15 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     #if targetEnvironment(macCatalyst)
     /// [mac] Feel list B: the pointer is over a link in this message, so it is the pointing hand.
     private var pointerOnLink = false
+    private var bubbleHovered = false
     #endif
     fileprivate var blockViewsOnShow: [BlockView] { blockViews.filter { !$0.isHidden } }
     private let timeLabel = UILabel()
+    /// Sand `--sand-ts-peek`: quiet right-rail / hover-reveal timestamp outside clean bubbles.
+    private let peekTimeLabel = UILabel()
+    private var messageTime: String?
+    private var baseBubbleFrame: CGRect = .zero
+    private var peekProgress: CGFloat = 0
     private let showMore = UIControl()
     private let showMoreLabel = UILabel()
     /// [Mac AAA 2026-11-16] "Show More"'s words as drawn, for the Mac's hover (its target spans the bubble's foot).
@@ -745,6 +703,12 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         mediaView.delegateProvider = { [weak self] in self?.delegate as? ChatMediaCellDelegate }
         timeLabel.adjustsFontForContentSizeCategory = false
         bubble.addSubview(timeLabel)
+        peekTimeLabel.adjustsFontForContentSizeCategory = false
+        peekTimeLabel.isUserInteractionEnabled = false
+        peekTimeLabel.isAccessibilityElement = false
+        peekTimeLabel.textAlignment = .right
+        peekTimeLabel.alpha = 0
+        contentView.addSubview(peekTimeLabel)
         showMore.addTarget(self, action: #selector(showMoreTapped), for: .touchUpInside)
         showMore.isHidden = true
         showMore.isAccessibilityElement = false   // the bubble offers it as a custom action
@@ -788,6 +752,7 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         spokenMarkdown = spec.markdown
         spokenSpeaker = spec.speaker
         bubble.frame = b.frame
+        baseBubbleFrame = b.frame
         bubble.alpha = b.dimmed ? 0.6 : 1
         shape.frame = bubble.bounds
         shape.isReply = !b.mine
@@ -831,6 +796,18 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
             }
         }
         let style = ChatStyleCache.shared.style(for: traitCollection.preferredContentSizeCategory)
+        messageTime = !spec.streaming ? spec.time.map(ChatRowBuilder.clock) : nil
+        if let clock = messageTime, b.timeText == nil {
+            peekTimeLabel.isHidden = false
+            peekTimeLabel.attributedText = NSAttributedString(string: clock, attributes: [
+                .font: HQFont.digits(style.time.pointSize, like: .caption2),
+                .foregroundColor: ChatPalette.label3,
+            ])
+            layoutPeekTime()
+        } else {
+            peekTimeLabel.isHidden = true
+            peekTimeLabel.alpha = 0
+        }
         if let time = b.timeText {
             timeLabel.isHidden = false          // [desktoplook] the layout leaves the time out where the look has none
             timeLabel.attributedText = NSAttributedString(string: time, attributes: [
@@ -1039,6 +1016,11 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     override func prepareForReuse() {
         super.prepareForReuse()
         settleReply(animated: false)
+        peekProgress = 0
+        peekTimeLabel.alpha = 0
+        #if targetEnvironment(macCatalyst)
+        bubbleHovered = false
+        #endif
         for v in blockViews { v.setStreaming(false, key: "") }
         mediaView.prepareForReuse()                                                                // [attachments]
         timeLabel.alpha = 1
@@ -1543,6 +1525,19 @@ extension ChatBubbleCell: UIPointerInteractionDelegate {
             MacWindow.cursor(inside && hasText(at: point, in: view) != nil ? "IBeamCursor" : "arrowCursor")
         }
         pointerOnLink = onLink
+        if inside != bubbleHovered {
+            bubbleHovered = inside
+            updateHoverTimestamp(show: inside)
+        }
+    }
+
+    private func updateHoverTimestamp(show: Bool) {
+        guard !peekTimeLabel.isHidden, messageTime != nil else { return }
+        layoutPeekTime()
+        let target: CGFloat = show ? 1 : 0
+        HQMotion.ease(HQMotion.micro, snap: false) {
+            self.peekTimeLabel.alpha = target
+        }
     }
 
     func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
@@ -1550,6 +1545,51 @@ extension ChatBubbleCell: UIPointerInteractionDelegate {
     }
 }
 #endif
+
+extension ChatBubbleCell {
+    /// Positions the quiet outside-bubble timestamp pill (Mac hover beside the bubble; iOS right-edge peek rail).
+    fileprivate func layoutPeekTime() {
+        guard !peekTimeLabel.isHidden else { return }
+        let size = peekTimeLabel.sizeThatFits(CGSize(width: 80, height: 24))
+        let h = ceil(size.height)
+        let w = ceil(size.width)
+        let y = (baseBubbleFrame.maxY - h - dp(4)).rounded()
+        #if targetEnvironment(macCatalyst)
+        let gap: CGFloat = 8
+        let x: CGFloat = mine
+            ? max(4, baseBubbleFrame.minX - gap - w)
+            : min(contentView.bounds.width - w - 4, baseBubbleFrame.maxX + gap)
+        peekTimeLabel.textAlignment = mine ? .right : .left
+        peekTimeLabel.frame = CGRect(x: x.rounded(), y: y, width: w, height: h)
+        #else
+        let railTrailing = max(12, ChatMetrics.sideInset - 2)
+        let hiddenX = contentView.bounds.width + 6
+        let shownX = contentView.bounds.width - railTrailing - w
+        let x = hiddenX + (shownX - hiddenX) * peekProgress
+        peekTimeLabel.textAlignment = .right
+        peekTimeLabel.frame = CGRect(x: x.rounded(), y: y, width: w, height: h)
+        #endif
+    }
+
+    /// iOS swipe-to-peek timestamp rail (`--sand-ts-peek`): `0` = hidden at rest, `1` = fully revealed on the right.
+    func setTimestampPeek(_ progress: CGFloat, animated: Bool = false) {
+        let clamped = max(0, min(1, progress))
+        guard abs(clamped - peekProgress) > 0.001 || animated else { return }
+        peekProgress = clamped
+        let apply = {
+            let maxShift = self.peekTimeLabel.isHidden ? 0 : (ceil(self.peekTimeLabel.sizeThatFits(CGSize(width: 80, height: 24)).width) + 12)
+            let shift = self.mine ? -maxShift * clamped : 0
+            self.bubble.frame = self.baseBubbleFrame.offsetBy(dx: shift, dy: 0)
+            self.layoutPeekTime()
+            self.peekTimeLabel.alpha = self.peekTimeLabel.isHidden ? 0 : clamped
+        }
+        if animated {
+            HQMotion.ease(HQMotion.pane, snap: true, changes: apply)
+        } else {
+            apply()
+        }
+    }
+}
 
 // MARK: - Tool run / thought row
 
@@ -2905,11 +2945,11 @@ final class ChatActionsCell: ChatBaseCell {
     @objc private func copyTapped() {
         UIPasteboard.general.string = copyText
         Haptics.play(.success)
-        setGlyph("checkmark")
+        copyButton.hqBlurMorph { [weak self] in self?.setGlyph("checkmark") }
         copyButton.accessibilityLabel = "Copied"
         restore?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            self?.setGlyph("doc.on.doc")
+            self?.copyButton.hqBlurMorph { [weak self] in self?.setGlyph("doc.on.doc") }
             self?.copyButton.accessibilityLabel = "Copy"
         }
         restore = work

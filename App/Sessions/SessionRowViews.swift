@@ -230,6 +230,7 @@ struct SessionRowView: View {
                                   : desk ? Font.hq(DesktopRows.titleStyle).weight(session.unread ? .semibold : .regular) : titleFont)
                             .foregroundStyle(Color.hqLabel)
                             .lineLimit(large ? 3 : 1)
+                            .hqTrailingFadeMask(enabled: DeviceWord.isMac && !large)
                         if DeviceWord.isMac, !nested, !ownerName.isEmpty {
                             Text("· \(ownerName)")
                                 .font(Font.hq(.footnote))
@@ -307,6 +308,7 @@ struct SessionRowView: View {
             .foregroundStyle(Color.hqLabel2)
             .lineLimit(large ? 3 : 1)
             .truncationMode(.tail)
+            .hqTrailingFadeMask(enabled: DeviceWord.isMac && !large)
             .padding(.bottom, dp(2))
     }
 
@@ -672,7 +674,7 @@ struct SessionRowView: View {
             // detail (at the subheadline it stood nearly as large as the title beside it).
             .font(Font.hq(DeviceWord.isMac ? .footnote : desk ? .caption2 : card != nil || fresh != nil ? .footnote : .subheadline))   // [type] Mac: Jobs', Tasks' and Artifacts' time
             .monospacedDigit()
-            .foregroundStyle(session.unread && fresh == nil ? Color.hqTintText : Color.hqLabel2)   // [sessions-fresh] the dot says it
+            .foregroundStyle(session.unread && fresh == nil ? Color.hqTintText : (DeviceWord.isMac ? Color.hqLabel3 : Color.hqLabel2))   // [sessions-fresh] the dot says it
             .lineLimit(large ? 3 : 1)                 // under the second line at the largest sizes: it wraps, never "$…"
             .truncationMode(.tail)
     }

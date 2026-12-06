@@ -420,6 +420,7 @@ struct BotRowView: View {
                     .font(Font.hq(Density.compact ? .callout : .body).weight(.semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(large ? nil : 1)
+                    .hqTrailingFadeMask(enabled: DeviceWord.isMac && !large)
                 if bot.hidden {
                     Image(systemName: "eye.slash")
                         .font(Font.hqSystem(size: min(glyph, 26)))
@@ -435,7 +436,7 @@ struct BotRowView: View {
         Text(time)
             .font(Font.hq(.caption))
             .monospacedDigit()
-            .foregroundStyle(BotList.showsUnread(bot) ? Color.hqTintText : Color.hqLabel2)
+            .foregroundStyle(BotList.showsUnread(bot) ? Color.hqTintText : (DeviceWord.isMac ? Color.hqLabel3 : Color.hqLabel2))
             .lineLimit(1)
             .fixedSize()
     }
@@ -464,6 +465,7 @@ struct BotRowView: View {
                 // [mac] Stress test 2026-10-28: one line in both looks. [toolnow] A step's line too: the row keeps its
                 // height as the steps change.
                 .lineLimit(large ? 3 : DeviceWord.isMac || Density.compact || (bot.step != nil && BotList.rowStatus(bot) == .working) ? 1 : 2)
+                .hqTrailingFadeMask(enabled: DeviceWord.isMac && !large)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if !large { marks(topPadded: true) }
         }
@@ -657,6 +659,7 @@ struct BotSectionHeaderView: View {
     /// [botsminimal] A user section's menu items (Rename…, Move Up, Move Down, Delete Section).
     var actions: [Action] = []
     @Environment(\.dynamicTypeSize) private var typeSize   // [groups]
+    @State private var headerHovered = false
 
     /// [botscaret] The count and caret: label-3, faded further so they fall behind the name and the rows.
     private static let softOpacity = 0.6
@@ -679,6 +682,7 @@ struct BotSectionHeaderView: View {
         .frame(minHeight: dp(36))
         .padding(.top, dp(10))
         .contentShape(Rectangle())
+        .onHover { headerHovered = $0 }
         .modifier(SectionHeaderAccessibility(label: spokenLabel, collapsed: collapsed, actions: actions))
     }
 
@@ -688,7 +692,8 @@ struct BotSectionHeaderView: View {
         HStack(spacing: dp(8)) {
             Text(title)
                 .font(Font.hq(.subheadline).weight(.semibold))
-                .foregroundStyle(Color.hqLabel2)
+                .tracking(DeviceWord.isMac ? 0.06 : 0)
+                .foregroundStyle(DeviceWord.isMac ? Color.hqLabel3 : Color.hqLabel2)
                 .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
             Spacer(minLength: 0)
             trailing(font: Font.hq(.subheadline))
@@ -700,12 +705,15 @@ struct BotSectionHeaderView: View {
         .frame(minHeight: BackdropCards.live ? Density.ios(34, 28) : Density.ios(44, 34))   // [density]
         .padding(.top, BackdropCards.live ? 0 : Density.compact ? dp(4) : dp(8))
         .contentShape(Rectangle())
+        .onHover { headerHovered = $0 }
         .modifier(SectionHeaderAccessibility(label: spokenLabel, collapsed: collapsed, actions: actions))
     }
 
     /// [botscaret] "4 ›" while folded, "⌄" while open: one chevron that turns, the count fading in beside it.
+    /// On Mac, open section chevrons stay quiet at rest (`opacity: 0`) and fade in on hover (Sand progressive disclosure).
     private func trailing(font: Font) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+        let restOpacity: Double = (DeviceWord.isMac && !collapsed && !headerHovered) ? 0 : Self.softOpacity
+        return HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
             if collapsed {
                 Text("\(count)")
                     .font(font)
@@ -719,9 +727,28 @@ struct BotSectionHeaderView: View {
                 .rotationEffect(.degrees(collapsed ? 0 : 90))
         }
         .foregroundStyle(Color.hqLabel3)
-        .opacity(Self.softOpacity)
-        .animation(HQMotion.swiftUI(.easeInOut(duration: HQMotion.fade)), value: collapsed)
+        .opacity(restOpacity)
+        .animation(HQMotion.sandEase(HQMotion.micro, fades: true), value: headerHovered)
+        .animation(HQMotion.sandEase(HQMotion.fade, fades: true), value: collapsed)
         .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// Sand soft horizontal dissolve mask: overflowing single-line titles/previews fade smoothly at the trailing edge
+    /// instead of abruptly cutting off with a hard ellipsis.
+    @ViewBuilder func hqTrailingFadeMask(width: CGFloat = 18, enabled: Bool) -> some View {
+        if enabled {
+            self.mask {
+                HStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: width)
+                }
+            }
+        } else {
+            self
+        }
     }
 }
 

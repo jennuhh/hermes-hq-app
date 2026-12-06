@@ -843,6 +843,13 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             transcriptClipView.backgroundColor = .clear
             edgeHost.addSubview(transcriptClipView)
             transcriptClipView.addSubview(tableView)
+            // Sand soft vertical scroll-edge fade overlays (single-pass alpha blend, zero offscreen mask cost).
+            topScrollFade.startPoint = CGPoint(x: 0.5, y: 0)
+            topScrollFade.endPoint = CGPoint(x: 0.5, y: 1)
+            bottomScrollFade.startPoint = CGPoint(x: 0.5, y: 0)
+            bottomScrollFade.endPoint = CGPoint(x: 0.5, y: 1)
+            transcriptClipView.layer.addSublayer(topScrollFade)
+            transcriptClipView.layer.addSublayer(bottomScrollFade)
         } else {
             edgeHost.addSubview(tableView)
         }
@@ -880,6 +887,15 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             self?.view.setNeedsLayout()
             self?.updateBarBacking()
         }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (vc: ChatViewController, _) in
+            vc.updateMacScrollFades()
+        }
+        #else
+        // Sand `--sand-ts-peek`: leftward horizontal drag peeks the quiet right-edge timestamp rail on visible bubbles.
+        timestampPeekPan.addTarget(self, action: #selector(handleTimestampPeek(_:)))
+        timestampPeekPan.delegate = timestampPeekGate
+        timestampPeekGate.host = self
+        tableView.addGestureRecognizer(timestampPeekPan)
         #endif
         // The top edge's own element: the bar region down to 10 pt under the status line. With it the soft edge is
         // drawn by the still host from the first frame (it doesn't wait for the bar to adopt the scroll view at the
@@ -1454,6 +1470,12 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     private let transcriptClipView = UIView()
+    private let topScrollFade = CAGradientLayer()
+    private let bottomScrollFade = CAGradientLayer()
+    #if !targetEnvironment(macCatalyst)
+    private let timestampPeekPan = UIPanGestureRecognizer()
+    private let timestampPeekGate = TimestampPeekGate()
+    #endif
 
     /// [Mac AAA 2026-11-17] How far the bar's title (the name, and "Working…" under it) reaches below the bar's foot:
     /// at a large UI Scale it outgrew the bar, and the status capsule, placed from the bar's foot, ran through its
@@ -1495,12 +1517,39 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         } else {
             frame = bounds
         }
-        guard transcriptClipView.frame != frame else { return }
-        if UIView.inheritedAnimationDuration > 0 {
-            transcriptClipView.frame = frame
-        } else {
-            UIView.performWithoutAnimation { transcriptClipView.frame = frame }
+        if transcriptClipView.frame != frame {
+            if UIView.inheritedAnimationDuration > 0 {
+                transcriptClipView.frame = frame
+            } else {
+                UIView.performWithoutAnimation { transcriptClipView.frame = frame }
+            }
         }
+        updateMacScrollFades()
+    }
+
+    private func updateMacScrollFades() {
+        guard DeviceWord.isMac else { return }
+        let show = !Theme.isDesktop && !Backdrop.chats.shows && transcriptClipView.bounds.height > 80
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        topScrollFade.isHidden = !show
+        bottomScrollFade.isHidden = !show
+        if show {
+            let page = ChatPalette.page.resolvedColor(with: traitCollection)
+            let solid = page.cgColor
+            let clear = page.withAlphaComponent(0).cgColor
+            let w = transcriptClipView.bounds.width
+            let h = transcriptClipView.bounds.height
+            let topH: CGFloat = 22
+            let botH: CGFloat = 30
+            topScrollFade.frame = CGRect(x: 0, y: 0, width: w, height: topH)
+            topScrollFade.colors = [solid, clear]
+            bottomScrollFade.frame = CGRect(x: 0, y: h - botH, width: w, height: botH)
+            bottomScrollFade.colors = [clear, solid]
+            topScrollFade.zPosition = 20
+            bottomScrollFade.zPosition = 20
+        }
+        CATransaction.commit()
     }
 
     /// The clear header includes any session tabs and the title's overhang. Desktop Look draws its own frosted bar.
@@ -2285,6 +2334,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // pane's own bar instead (the look's frost, no hairline, `ListBarAppearance`), and that edge stays off.
         edgeHost.topEdgeEffect.isHidden = true   // [Mac AAA 2026-11-17] in both looks (see `viewDidLoad`'s still view)
         view.setNeedsLayout()   // The transcript clip follows the header appearance.
+        updateMacScrollFades()
         updateBarBacking()
         if desktop {
             clear = ThemeChrome.solidBar(frosted: true)
@@ -6158,7 +6208,57 @@ extension ChatViewController: TalkPillAnchoring {
         guard isViewLoaded else { return 0 }
         return view.convert(CGPoint(x: 0, y: bottomStackTop), to: nil).y
     }
+
+    #if !targetEnvironment(macCatalyst)
+    fileprivate func timestampPeekShouldBegin(_ pan: UIPanGestureRecognizer) -> Bool {
+        let v = pan.velocity(in: view)
+        // Leftward horizontal drag only (rightward drag is reserved for swipe-to-reply on bot bubbles).
+        guard v.x < -40 && abs(v.x) > abs(v.y) * 1.6 else { return false }
+        // Never hijack horizontal scrolling inside wide code blocks or tables.
+        let pt = pan.location(in: tableView)
+        var hit = tableView.hitTest(pt, with: nil)
+        while let current = hit, current !== tableView {
+            if let sv = current as? UIScrollView, sv.isScrollEnabled, sv.contentSize.width > sv.bounds.width + 1 {
+                return false
+            }
+            hit = current.superview
+        }
+        return true
+    }
+
+    fileprivate var transcriptPanGesture: UIPanGestureRecognizer { tableView.panGestureRecognizer }
+
+    @objc private func handleTimestampPeek(_ pan: UIPanGestureRecognizer) {
+        let cells = tableView.visibleCells.compactMap { $0 as? ChatBubbleCell }
+        switch pan.state {
+        case .began, .changed:
+            let dx = max(0, -pan.translation(in: view).x)
+            let progress = min(1, dx / 64)
+            for cell in cells { cell.setTimestampPeek(progress, animated: false) }
+        case .ended, .cancelled, .failed:
+            for cell in cells { cell.setTimestampPeek(0, animated: true) }
+        default:
+            break
+        }
+    }
+    #endif
 }
+
+#if !targetEnvironment(macCatalyst)
+private final class TimestampPeekGate: NSObject, UIGestureRecognizerDelegate {
+    weak var host: ChatViewController?
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+        return host?.timestampPeekShouldBegin(pan) ?? false
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        otherGestureRecognizer === host?.transcriptPanGesture
+    }
+}
+#endif
 
 /// The chat's table. A drag that starts on a row's button (a tool, delivery or note line, a link chip) scrolls the
 /// chat; by default a scroll view leaves a touch that began on a control with the control (owner, 2026-10-18).

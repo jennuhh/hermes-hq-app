@@ -23,8 +23,37 @@ enum HQMotion {
     /// [mac-feel] The shared scale for new motion: `quick` for a thing that swaps in place or fades (a place, a panel
     /// over the window), `pane` for an edge that travels (the inspector, a list folding away).
     nonisolated static let quick: TimeInterval = 0.12
+    nonisolated static let micro: TimeInterval = 0.14
     nonisolated static let pane: TimeInterval = 0.22
     nonisolated static let move: TimeInterval = 0.3
+
+    /// Sand exponential ease-out (`cubic-bezier(0.2, 0, 0, 1)`): instant response, calm zero-bounce landing.
+    static var sandCurve: UICubicTimingParameters {
+        UICubicTimingParameters(controlPoint1: CGPoint(x: 0.2, y: 0), controlPoint2: CGPoint(x: 0, y: 1))
+    }
+
+    /// Sand crisp snap ease-out (`cubic-bezier(0.16, 1, 0.3, 1)`): for drawers, pills, and state morphs.
+    static var sandSnap: UICubicTimingParameters {
+        UICubicTimingParameters(controlPoint1: CGPoint(x: 0.16, y: 1), controlPoint2: CGPoint(x: 0.3, y: 1))
+    }
+
+    /// SwiftUI exponential ease-out matching Sand (`0.16, 1, 0.3, 1`), honoring Reduce Motion.
+    nonisolated static func sandEase(_ duration: TimeInterval = pane, fades: Bool = false) -> Animation? {
+        swiftUI(.timingCurve(0.16, 1, 0.3, 1, duration: duration), fades: fades)
+    }
+
+    /// Runs `changes` on Sand's exponential ease-out curve (`UIViewPropertyAnimator`); under Reduce Motion,
+    /// settles immediately (or cross-fades `fading`).
+    static func ease(_ duration: TimeInterval = pane, snap: Bool = true, fading: UIView? = nil,
+                     changes: @escaping () -> Void, reduced reducedChanges: (() -> Void)? = nil,
+                     completion: ((Bool) -> Void)? = nil) {
+        guard !reduced else { return settle(fading: fading, changes: reducedChanges ?? changes, completion: completion) }
+        let animator = UIViewPropertyAnimator(duration: duration, timingParameters: snap ? sandSnap : sandCurve)
+        animator.isUserInteractionEnabled = true
+        animator.addAnimations(changes)
+        if let completion { animator.addCompletion { completion($0 == .end) } }
+        animator.startAnimation()
+    }
 
     /// [settings] Decorative loops (skeleton shimmer and pulse, idle heads) stop under Reduce Motion and while the
     /// phone saves power: Low Power Mode or heat (docs/spec/3x-settings.md §3; the web's `power-saver.css`).
@@ -123,6 +152,33 @@ extension UIView {
         layer.add(fade, forKey: "hqFade")
         UIView.performWithoutAnimation { alpha = 0 }
         CATransaction.commit()
+    }
+
+    /// Sand optical blur-dissolve state morph: cross-dissolves a button/icon/label state change with a subtle
+    /// `0.86 → 1.0` optical settle on Sand's exponential ease-out curve. Under Reduce Motion, swaps immediately.
+    func hqBlurMorph(_ duration: TimeInterval = 0.20, changes: @escaping () -> Void) {
+        guard !HQMotion.reduced else {
+            UIView.performWithoutAnimation(changes)
+            return
+        }
+        let target: UIView = (self as? UIButton)?.imageView ?? self
+        UIView.transition(with: self, duration: duration * 0.65,
+                          options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState],
+                          animations: changes)
+        let scale = CABasicAnimation(keyPath: "transform.scale")
+        scale.fromValue = 0.84
+        scale.toValue = 1.0
+        scale.duration = duration
+        scale.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.45
+        fade.toValue = 1.0
+        fade.duration = duration * 0.8
+        fade.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0, 0, 1)
+        let group = CAAnimationGroup()
+        group.animations = [scale, fade]
+        group.duration = duration
+        target.layer.add(group, forKey: "hqBlurMorph")
     }
 }
 

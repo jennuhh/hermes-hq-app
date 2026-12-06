@@ -430,13 +430,17 @@ nonisolated private struct BlockBuilder {
             }
             appendParagraph(text, font: style.body, lineHeight: style.bodyLineHeight, before: gapBefore(style.paragraphGap))
         case let h as Heading:
-            let font = style.headings[min(max(h.level, 1), 3) - 1]
+            let level = min(max(h.level, 1), 3)
+            let font = style.headings[level - 1]
             var ctx = InlineContext()
             ctx.font = font
             ctx.bold = true
             let text = inlineText(h.children, ctx)
             if text.length == 0 { return }
-            let line = (font.pointSize * 1.3).rounded(.up)
+            // Sand optical tracking & 2 pt even line-height grid for Markdown headings.
+            let trackingFactor: CGFloat = level == 1 ? -0.015 : level == 2 ? -0.012 : -0.008
+            text.addAttribute(.kern, value: font.pointSize * trackingFactor, range: NSRange(location: 0, length: text.length))
+            let line = ceil((font.pointSize * 1.28) / 2) * 2
             appendParagraph(text, font: font, lineHeight: line, before: gapBefore((font.pointSize * 1.2).rounded()),
                             after: (font.pointSize * 0.4).rounded())
         case let list as UnorderedList:

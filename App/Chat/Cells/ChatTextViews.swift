@@ -237,7 +237,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
         #endif
         bottomMask.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: BlockView, _) in
-            if view.desktopOutlined {
+            if view.desktopOutlined || view.bubbleOutlined {
                 view.outlineForDesktop()
             } else if view.layer.borderWidth > 0 {
                 view.layer.borderColor = ChatPalette.separator.resolvedColor(with: view.traitCollection).cgColor
@@ -324,10 +324,12 @@ final class BlockView: UIView, UIScrollViewDelegate {
 
     private func outlineForDesktop() {
         if bubbleOutlined {
-            layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
-            layer.borderColor = ChatPalette.separator.resolvedColor(with: traitCollection).cgColor
+            HQElevation.apply(.inline, to: self, radius: layer.cornerRadius, rim: ChatPalette.strokeSecondary)
+        } else {
+            HQElevation.clear(self)
         }
         guard desktopOutlined else { return }
+        HQElevation.clear(self)
         layer.borderWidth = HQShape.hairline
         layer.borderColor = ChatPalette.strokeSecondary.resolvedColor(with: traitCollection).cgColor
     }
@@ -353,13 +355,13 @@ final class BlockView: UIView, UIScrollViewDelegate {
         case .quote(_, let alert):
             if let alert {
                 isCard = true
-                backgroundColor = ChatPalette.fill4
+                let tone = alertColor(alert.title, mine: mine)
+                backgroundColor = HQSemanticTint.fill(tone)
                 layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
-                layer.borderColor = ChatPalette.separator.resolvedColor(with: traitCollection).cgColor
-                layer.cornerRadius = HQShape.radius(8, .card)
+                layer.borderColor = HQSemanticTint.border(tone).resolvedColor(with: traitCollection).cgColor
+                layer.cornerRadius = HQShape.radius(10, .card)
                 showsLabel = true
                 showsAlert = true
-                let tone = alertColor(alert.title, mine: mine)
                 label.text = alert.title
                 label.font = HQFont.scaled(13, weight: .semibold, like: .footnote, cap: 22)
                 label.adjustsFontForContentSizeCategory = true   // [a11y] follows a live text-size change
@@ -374,7 +376,9 @@ final class BlockView: UIView, UIScrollViewDelegate {
         case .code(let lang, let code, _, _):
             isCard = true
             backgroundColor = ChatPalette.codeFill
-            layer.cornerRadius = ChatMetrics.codeRadius
+            layer.cornerRadius = (!Theme.isDesktop && !mine)
+                ? HQShape.concentric(outer: ChatMetrics.bubbleRadius, inset: ChatMetrics.bubblePadV, minimum: 10)
+                : ChatMetrics.codeRadius
             layer.borderWidth = 0
             desktopOutlined = Theme.isDesktop
             bubbleOutlined = !Theme.isDesktop && !mine
@@ -388,7 +392,9 @@ final class BlockView: UIView, UIScrollViewDelegate {
         case .table(let table):
             isCard = true
             backgroundColor = ChatPalette.tableFill
-            layer.cornerRadius = ChatMetrics.codeRadius
+            layer.cornerRadius = (!Theme.isDesktop && !mine)
+                ? HQShape.concentric(outer: ChatMetrics.bubbleRadius, inset: ChatMetrics.bubblePadV, minimum: 10)
+                : ChatMetrics.codeRadius
             layer.borderWidth = 0
             desktopOutlined = Theme.isDesktop
             bubbleOutlined = !Theme.isDesktop && !mine
@@ -410,7 +416,9 @@ final class BlockView: UIView, UIScrollViewDelegate {
         case .mermaid(let diagram):
             isCard = true
             backgroundColor = ChatPalette.codeFill
-            layer.cornerRadius = ChatMetrics.codeRadius
+            layer.cornerRadius = (!Theme.isDesktop && !mine)
+                ? HQShape.concentric(outer: ChatMetrics.bubbleRadius, inset: ChatMetrics.bubblePadV, minimum: 10)
+                : ChatMetrics.codeRadius
             layer.borderWidth = 0
             desktopOutlined = Theme.isDesktop
             bubbleOutlined = !Theme.isDesktop && !mine
@@ -795,11 +803,14 @@ final class BlockView: UIView, UIScrollViewDelegate {
         }
     }
 
-    private func setCopyGlyph(done: Bool) {
-        var config = copyButton.configuration
-        config?.image = UIImage(systemName: done ? "checkmark" : "doc.on.doc",
-                                withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(12), weight: .regular))
-        copyButton.configuration = config
+    private func setCopyGlyph(done: Bool, animated: Bool = false) {
+        let apply = {
+            var config = self.copyButton.configuration
+            config?.image = UIImage(systemName: done ? "checkmark" : "doc.on.doc",
+                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(12), weight: .regular))
+            self.copyButton.configuration = config
+        }
+        if animated { copyButton.hqBlurMorph(changes: apply) } else { apply() }
     }
 
     @objc private func expandTable() {
@@ -861,9 +872,9 @@ final class BlockView: UIView, UIScrollViewDelegate {
     /// The code card's Copy glyph turns into a check, as when its button is pressed.
     func showCopied() {
         guard case .code? = block else { return }
-        setCopyGlyph(done: true)
+        setCopyGlyph(done: true, animated: true)
         copyResetWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.setCopyGlyph(done: false) }
+        let work = DispatchWorkItem { [weak self] in self?.setCopyGlyph(done: false, animated: true) }
         copyResetWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
