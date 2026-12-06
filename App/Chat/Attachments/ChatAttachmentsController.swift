@@ -78,6 +78,12 @@ private extension AttachmentPrepareError {
             self.importSources([.library(provider, movie: movie)])
         }
         sheet.bridge.modelCardProvider = { [weak screen] in screen?.menus?.composerModelCard() }
+        sheet.bridge.onSelectFavorite = { [weak screen] model in
+            screen?.menus?.pickFavoriteModel(model)
+        }
+        if compact {
+            screen.menus?.warmUpModels { [weak sheet] in sheet?.bridge.refreshModelCard() }
+        }
         if !UIDevice.current.userInterfaceIdiom.hqPadLike {
             let navigation = ComposerContextNavigation(context: sheet)
             sheet.bridge.onCamera = { [weak self, weak navigation] in
@@ -131,15 +137,15 @@ private extension AttachmentPrepareError {
             item.accessibilityIdentifier = "composer.plus.commands"
             return [item]
         }
-        // [compact-composer] On Mac, Model sits in its own inline section at the foot of the + menu.
+        // [compact-composer] On Mac, favorited models sit directly at the top level of the + menu for 1-click
+        // switching, followed by All Models & Thinking… to open the full picker.
         plusMenu.register(.model) { [weak self] in
-            guard DeviceWord.isMac, let screen = self?.screen, let card = screen.menus?.composerModelCard() else { return [] }
-            let item = UIAction(title: card.name, subtitle: card.subtitleText.isEmpty ? nil : card.subtitleText,
-                                image: UIImage(systemName: "cpu")) { [weak screen] _ in
-                screen?.menus?.presentModelPanel()
-            }
-            item.accessibilityIdentifier = "composer.plus.model"
-            return [item]
+            guard DeviceWord.isMac, let menus = self?.screen?.menus, let card = menus.composerModelCard() else { return [] }
+            return ComposerPlusMenu.macModelMenuItems(
+                card: card,
+                pick: { [weak menus] model in menus?.pickFavoriteModel(model) },
+                openPanel: { [weak menus] in menus?.presentModelPanel() }
+            )
         }
         if DeviceWord.isMac {
             plusButton.menuProvider = { [weak self] in self?.plusMenu.makeMenu() ?? UIMenu(children: []) }

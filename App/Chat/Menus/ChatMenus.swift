@@ -282,6 +282,7 @@ final class ChatMenus: NSObject, ModelSwitchUI {
 
     /// [compact-composer] Summary shown on the Model card inside the Compact + sheet (and in the Mac + menu).
     func composerModelCard() -> ComposerModelCard? {
+        context?.warmUp()
         guard let screen, switcher != nil, let state = modelPanelState() else { return nil }
         let thinking: String? = (!state.efforts.isEmpty && !state.effort.isEmpty && state.effort != "none")
             ? ModelNames.effortLabel(state.effort) : nil
@@ -292,7 +293,29 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         return ComposerModelCard(name: state.name, provider: state.provider, thinkingLabel: thinking,
                                  fastOn: state.fastSupported && state.fastOn, yoloOn: state.yolo,
                                  contextSummary: contextSummary, weeklySummary: weeklySummary,
-                                 headRaw: screen.session.head, profile: screen.session.profile, offline: state.offline)
+                                 headRaw: screen.session.head, profile: screen.session.profile, offline: state.offline,
+                                 favorites: ComposerModelCard.makeFavorites(from: state.favorites))
+    }
+
+    /// [compact-composer] Ensures the chat's model catalog is fresh when + opens so favorited models hydrate live.
+    func warmUpModels(onReady: @escaping @MainActor () -> Void) {
+        guard let context else { return }
+        context.warmUp()
+        guard !context.offline, context.cache.fresh(context.key) == nil else { return }
+        Task { @MainActor in
+            _ = try? await context.load()
+            onReady()
+        }
+    }
+
+    /// [compact-composer] One-click model switch from the + sheet's favorite pills or Mac + menu.
+    func pickFavoriteModel(_ model: ModelChoice) {
+        guard let switcher, let screen else { return }
+        Task { @MainActor [weak screen] in
+            _ = await switcher.switchModel(model)
+            screen?.composer.refreshModelChip()
+            screen?.refreshModelChrome()
+        }
     }
 
     /// [compact-composer] Pushes the full Model controls sheet inside the + sheet's navigation container on iPhone.

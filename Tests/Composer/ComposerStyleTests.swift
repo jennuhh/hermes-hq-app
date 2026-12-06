@@ -231,4 +231,139 @@ import UIKit
         #expect(context.bridge.modelCard == updatedCard)
         #expect(closedCount == 1)
     }
+
+    @Test func favoriteLabelsDisambiguateDuplicateNamesAndFollowVisibilityRules() {
+        let opusStd = ModelChoice(id: "claude-opus-5-5", name: "Opus 5.5", provider: "anthropic", providerName: "Anthropic")
+        let opus1M = ModelChoice(id: "claude-opus-5-5[1m]", name: "Opus 5.5", provider: "anthropic", providerName: "Anthropic")
+        let sonnetDirect = ModelChoice(id: "claude-sonnet-5", name: "Sonnet 5", provider: "anthropic", providerName: "Anthropic")
+        let sonnetOR = ModelChoice(id: "anthropic/claude-sonnet-5", name: "Sonnet 5", provider: "openrouter", providerName: "OpenRouter")
+        let gpt = ModelChoice(id: "gpt-5.4", name: "GPT-5.4", provider: "openai", providerName: "OpenAI")
+
+        let rows = [
+            ModelPanelState.Row(model: opusStd, name: "Opus 5.5", tag: nil, provider: "Anthropic", current: true),
+            ModelPanelState.Row(model: opus1M, name: "Opus 5.5", tag: "1M", provider: "Anthropic", current: false),
+            ModelPanelState.Row(model: sonnetDirect, name: "Sonnet 5", tag: nil, provider: "Anthropic", current: false),
+            ModelPanelState.Row(model: sonnetOR, name: "Sonnet 5", tag: nil, provider: "OpenRouter", current: false),
+            ModelPanelState.Row(model: gpt, name: "GPT-5.4", tag: "400K", provider: "OpenAI", current: false),
+        ]
+        let favorites = ComposerModelCard.makeFavorites(from: rows)
+        #expect(favorites.map(\.label) == [
+            "Opus 5.5",
+            "Opus 5.5 1M",
+            "Sonnet 5 · Anthropic",
+            "Sonnet 5 · OpenRouter",
+            "GPT-5.4",
+        ])
+
+        var card = ComposerModelCard(name: "Opus 5.5", provider: "Anthropic", thinkingLabel: "High",
+                                     fastOn: false, yoloOn: true, contextSummary: "18% context",
+                                     weeklySummary: "62% left", headRaw: nil, profile: "default", offline: false,
+                                     favorites: [])
+        #expect(!card.showsFavoriteStrip, "Zero favorites hides the strip")
+
+        card.favorites = [favorites[0]]
+        #expect(!card.showsFavoriteStrip, "Single active favorite hides the strip")
+
+        card.favorites = [favorites[4]]
+        #expect(card.showsFavoriteStrip, "Single inactive favorite still offers a 1-tap switch back")
+
+        card.favorites = [favorites[0], favorites[4]]
+        #expect(card.showsFavoriteStrip, "Two or more favorites show the strip")
+        #expect(card.compactStatusSummary == "Opus 5.5 · High · YOLO")
+
+        card.offline = true
+        #expect(!card.showsFavoriteStrip, "Offline hides the favorite switch strip")
+    }
+
+    @Test func selectingFavoritePillTriggersSwitchAndAutoDismisses() async throws {
+        let prior = resetStyle()
+        defer { restoreStyle(prior) }
+
+        let presenter = UIViewController()
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = presenter
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let opus = ModelChoice(id: "claude-opus-5-5", name: "Opus 5.5", provider: "anthropic", providerName: "Anthropic")
+        let sonnet = ModelChoice(id: "claude-sonnet-5", name: "Sonnet 5", provider: "anthropic", providerName: "Anthropic")
+        let favOpus = ComposerModelCard.Favorite(model: opus, label: "Opus 5.5", provider: "Anthropic", current: true)
+        let favSonnet = ComposerModelCard.Favorite(model: sonnet, label: "Sonnet 5", provider: "Anthropic", current: false)
+
+        let card = ComposerModelCard(name: "Opus 5.5", provider: "Anthropic", thinkingLabel: "High",
+                                     fastOn: false, yoloOn: false, contextSummary: nil, weeklySummary: nil,
+                                     headRaw: nil, profile: "default", offline: false,
+                                     favorites: [favOpus, favSonnet])
+        let context = ComposerContextSheet(tiles: [], rows: [], canAttach: false, compact: true, modelCard: card) { _ in }
+        var picked: [ModelChoice] = []
+        context.bridge.onSelectFavorite = { picked.append($0) }
+        let navigation = ComposerContextNavigation(context: context)
+
+        func waitUntilDismissed(_ presenter: UIViewController) async throws {
+            for _ in 0..<40 {
+                if presenter.presentedViewController == nil { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+
+        presenter.present(navigation, animated: false)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(presenter.presentedViewController === navigation)
+
+        context.bridge.selectFavorite(favSonnet)
+        // A rapid second tap while confirming is ignored.
+        context.bridge.selectFavorite(favOpus)
+        #expect(context.bridge.selectingModelKey == favSonnet.id)
+        #expect(picked == [sonnet])
+
+        try await waitUntilDismissed(presenter)
+        #expect(presenter.presentedViewController == nil, "Selecting a favorite auto-dismisses the + sheet")
+
+        // Selecting the already-active favorite dismisses without firing a redundant switch RPC.
+        let context2 = ComposerContextSheet(tiles: [], rows: [], canAttach: false, compact: true, modelCard: card) { _ in }
+        var pickedAgain = 0
+        context2.bridge.onSelectFavorite = { _ in pickedAgain += 1 }
+        let nav2 = ComposerContextNavigation(context: context2)
+        presenter.present(nav2, animated: false)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(presenter.presentedViewController === nav2)
+        context2.bridge.selectFavorite(favOpus)
+        try await waitUntilDismissed(presenter)
+        #expect(pickedAgain == 0)
+        #expect(presenter.presentedViewController == nil)
+    }
+
+    @Test func macPlusMenuExposesTopLevelFavoritesWithOverflowSubmenu() throws {
+        func makeFav(_ i: Int, current: Bool = false) -> ComposerModelCard.Favorite {
+            let choice = ModelChoice(id: "model-\(i)", name: "Model \(i)", provider: "anthropic", providerName: "Anthropic")
+            return ComposerModelCard.Favorite(model: choice, label: "Model \(i)", provider: "Anthropic", current: current)
+        }
+
+        let noFavCard = ComposerModelCard(name: "Opus 5.5", provider: "Anthropic", thinkingLabel: "High",
+                                          fastOn: false, yoloOn: false, contextSummary: nil, weeklySummary: nil,
+                                          headRaw: nil, profile: "default", offline: false, favorites: [])
+        let emptyItems = ComposerPlusMenu.macModelMenuItems(card: noFavCard, pick: { _ in }, openPanel: {})
+        #expect(emptyItems.count == 1)
+        #expect((emptyItems.first as? UIAction)?.title == "Opus 5.5")
+
+        let eightFavs = (1...8).map { makeFav($0, current: $0 == 8) }
+        let manyCard = ComposerModelCard(name: "Model 8", provider: "Anthropic", thinkingLabel: "Medium",
+                                         fastOn: true, yoloOn: false, contextSummary: nil, weeklySummary: nil,
+                                         headRaw: nil, profile: "default", offline: false, favorites: eightFavs)
+        let items = ComposerPlusMenu.macModelMenuItems(card: manyCard, inlineLimit: 6, pick: { _ in }, openPanel: {})
+        #expect(items.count == 2)
+        let favGroup = try #require(items[0] as? UIMenu)
+        #expect(favGroup.title == "Favorite Models")
+        let topActions = favGroup.children.compactMap { $0 as? UIAction }
+        #expect(topActions.count == 6)
+        #expect(topActions.contains { $0.title == "Model 8" && $0.state == .on }, "Active favorite stays visible at top level")
+        let overflowMenu = try #require(favGroup.children.compactMap { $0 as? UIMenu }.first)
+        #expect(overflowMenu.title == "More Favorites")
+        #expect(overflowMenu.children.count == 2)
+
+        let allRow = try #require(items[1] as? UIAction)
+        #expect(allRow.title == "All Models & Thinking…")
+        #expect(allRow.subtitle == "Model 8 · Medium · Fast")
+    }
 }
