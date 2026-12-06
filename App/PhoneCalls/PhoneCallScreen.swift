@@ -352,7 +352,7 @@ struct PhoneCallScreen: View {
                     }
                     .padding(.horizontal, dp(16)).frame(minHeight: dp(44))
                     .background(Color.phoneCardFill, in: .capsule)
-                    .shadow(color: .black.opacity(0.08), radius: 4, y: 1)
+                    .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
                     .disabled(call.state == .ending || call.sendingMessage)
                     Button("Hang Up", systemImage: "phone.down.fill", role: .destructive) { armHangUp() }
                         .labelStyle(.iconOnly)
@@ -420,7 +420,7 @@ struct PhoneCallScreen: View {
         }
         .padding(.horizontal, dp(14)).padding(.vertical, big ? dp(12) : dp(6))
         .background(Color.phoneCardFill, in: .rect(cornerRadius: big ? dp(22) : dp(32)))
-        .shadow(color: .black.opacity(0.08), radius: 4, y: 1)
+        .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
         .transition(.opacity)
     }
 

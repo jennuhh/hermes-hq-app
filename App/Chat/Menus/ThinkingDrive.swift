@@ -336,7 +336,7 @@ final class AfterburnerFill: ThinkingFill {
         diamonds.fillColor = UIColor(red: 1, green: 0.97, blue: 0.86, alpha: 1).cgColor
         diamonds.shadowColor = UIColor(red: 1, green: 0.55, blue: 0.12, alpha: 1).cgColor
         diamonds.shadowOffset = .zero
-        diamonds.shadowRadius = 4
+        diamonds.shadowRadius = 3
         diamonds.shadowOpacity = 1
         diamonds.actions = ["path": NSNull(), "opacity": NSNull(), "shadowPath": NSNull()]
         plume.addSublayer(diamonds)

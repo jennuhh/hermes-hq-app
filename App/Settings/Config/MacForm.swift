@@ -330,7 +330,7 @@ struct MacSwitch: View {
                 }
             Circle()
                 .fill(enabled || isOn ? Color.white : Color.hqLabel3)
-                .shadow(color: .black.opacity(enabled ? 0.25 : 0), radius: 2, y: 0.5)
+                .shadow(color: .black.opacity(enabled ? 0.25 : 0), radius: 0.5, y: 0.5)
                 .padding(enabled || isOn ? dp(2) : dp(4))
         }
         .frame(width: (height * 1.72).rounded(), height: height)

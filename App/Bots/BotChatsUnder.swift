@@ -626,7 +626,7 @@ struct BotChatsStyleGlyph: View {
                     nib.move(to: CGPoint(x: lx - 0.9, y: 2))
                     nib.addCurve(to: CGPoint(x: lx + 7, y: mid + 1.2), control1: CGPoint(x: lx - 0.9, y: mid), control2: CGPoint(x: lx + 2.5, y: mid + 1.5))
                     nib.addQuadCurve(to: CGPoint(x: ex, y: mid + 0.4), control: CGPoint(x: ex - 5, y: mid + 0.9))
-                    nib.addArc(center: CGPoint(x: ex, y: mid), radius: 2, startAngle: .degrees(90), endAngle: .degrees(-90), clockwise: true)
+                    nib.addArc(center: CGPoint(x: ex, y: mid), radius: 0.4, startAngle: .degrees(90), endAngle: .degrees(-90), clockwise: true)
                     nib.addQuadCurve(to: CGPoint(x: lx + 7, y: mid - 1.0), control: CGPoint(x: ex - 5, y: mid - 0.9))
                     nib.addCurve(to: CGPoint(x: lx + 0.9, y: 2), control1: CGPoint(x: lx + 3.2, y: mid - 1.1), control2: CGPoint(x: lx + 0.9, y: mid - 2))
                     nib.closeSubpath()

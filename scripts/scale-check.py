@@ -47,6 +47,9 @@ RE_RAW_SIZE = re.compile(r"(?:ofSize|pointSize|size):\s*" + NUM + r"(?=\s*[,)])"
 RE_RAW_SPACING = re.compile(r"(?<![\w.])spacing:\s*" + NUM + r"(?=\s*[,)])")
 RE_RAW_PADDING = re.compile(r"\.padding\((?:\.[a-zA-Z]+,\s*|\[[^\]]*\],\s*)?" + NUM + r"\)")
 RE_RAW_RADIUS = re.compile(r"(?:cornerRadius|[rR]adius)\s*(?::|=)\s*" + NUM + r"(?=\s*[,)\n]|\s*$)")
+# A radius that is not a corner: a shadow's or a blur's softness, an arc's or a circle's geometry (a unit circle's
+# `radius: 1` became 2 in the first snap and bent every face drawn from SVG arcs). Not on the corner scale.
+RE_NOT_CORNER = re.compile(r"(?:shadow|[sS]hadowRadius|blur|[aA]rc\(|Arc\(|Circle\(|ellipse|[gG]low|[sS]pread)[^;]*$")
 RE_ALPHA = re.compile(r"(?:\.opacity\(|withAlphaComponent\(|(?<![\w.])alpha:\s*)" + NUM + r"(?=\s*\))")
 
 # The word that says what a `dp(N)` is: the last of these before it on the line, close enough to own it.
@@ -151,7 +154,10 @@ def findings(line: str) -> list[tuple[str, int, int, str]]:
             out.append((kind, m.start(group), m.end(group), m.group(group)))
 
     for m in RE_DP.finditer(code):
-        add(role_of_dp(code[: m.start()]), m)
+        role = role_of_dp(code[: m.start()])
+        if role == "radius" and RE_NOT_CORNER.search(code[: m.start()]):
+            continue
+        add(role, m)
     # Text only: a face's size (`HeadImage(size:)`) and a symbol's (`SymbolConfiguration(pointSize:)`) are not text.
     for m in RE_SCALED.finditer(code):
         prefix = code[: m.start()][-60:]
@@ -165,6 +171,8 @@ def findings(line: str) -> list[tuple[str, int, int, str]]:
     for m in RE_RAW_PADDING.finditer(code):
         add("spacing", m)
     for m in RE_RAW_RADIUS.finditer(code):
+        if RE_NOT_CORNER.search(code[: m.start(1)]):
+            continue
         add("radius", m)
     for m in RE_ALPHA.finditer(code):
         add("alpha", m)

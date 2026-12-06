@@ -386,7 +386,7 @@ final class MemoBubbleView: UIView {
         // The disc stands on the card: a soft shadow under it.
         disc.shadowColor = UIColor.black.cgColor
         disc.shadowOpacity = 0.22
-        disc.shadowRadius = 4
+        disc.shadowRadius = 3
         disc.shadowOffset = CGSize(width: 0, height: dp(1.5))
         playButton.layer.addSublayer(disc)
         playGlyph.contentMode = .center

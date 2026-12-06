@@ -583,7 +583,7 @@ nonisolated enum ProactiveDeckLayout {
         if showElevation, !iconBadge.bounds.isEmpty {
             iconBadge.layer.shadowColor = amber.cgColor
             iconBadge.layer.shadowOpacity = isDark ? 0.34 : 0.42
-            iconBadge.layer.shadowRadius = 8
+            iconBadge.layer.shadowRadius = 7
             iconBadge.layer.shadowOffset = CGSize(width: 0, height: dp(3))
             iconBadge.layer.shadowPath = UIBezierPath(roundedRect: iconBadge.bounds, cornerRadius: badgeRadius).cgPath
         } else {

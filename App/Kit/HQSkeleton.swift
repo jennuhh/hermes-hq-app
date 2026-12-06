@@ -23,7 +23,7 @@ enum HQSkeleton {
     /// The bars' fill: the theme's Fill 3 (it follows the skin).
     static var fill: UIColor { HQPalette.fill3 }
     /// The light that crosses the bars: strong on the light look's grey, faint on the dark one's.
-    static let shine = UIColor { traits in
+    static let shine = UIColor { @Sendable traits in
         UIColor(white: 1, alpha: traits.userInterfaceStyle == .dark ? 0.08 : 0.56)
     }
     /// One pass of the light, in seconds. Every placeholder is at the same point of it.

@@ -232,7 +232,7 @@ private final class PaperAttachmentThumb: UIView {
         layer.borderColor = UIColor(red: 28 / 255, green: 28 / 255, blue: 28 / 255, alpha: 0.18).cgColor
         layer.shadowColor = UIColor.black.cgColor
         layer.shadowOpacity = 0.18
-        layer.shadowRadius = 4
+        layer.shadowRadius = 2.5
         layer.shadowOffset = CGSize(width: 0, height: 1)
         for line in lines {
             line.backgroundColor = UIColor(red: 28 / 255, green: 28 / 255, blue: 28 / 255, alpha: 0.24)

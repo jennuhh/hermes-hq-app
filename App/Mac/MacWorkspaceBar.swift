@@ -1557,7 +1557,7 @@ private final class WorkspaceTabButton: UIControl {
                 : (dark ? UIColor(white: 1, alpha: 0.18) : UIColor(white: 0, alpha: 0.08))).cgColor
             bg.layer.shadowColor = UIColor.black.cgColor
             bg.layer.shadowOpacity = dark ? 0.26 : 0.12
-            bg.layer.shadowRadius = dp(6)
+            bg.layer.shadowRadius = dp(5)
             bg.layer.shadowOffset = CGSize(width: 0, height: dp(1.5))
             bg.layer.shadowPath = bg.bounds.isEmpty ? nil : UIBezierPath(roundedRect: bg.bounds, cornerRadius: dp(10)).cgPath
         } else if active {
