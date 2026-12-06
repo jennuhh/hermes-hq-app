@@ -333,25 +333,13 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
         askCard.clipsToBounds = true
         view.addSubview(askCard)
 
-        empty.axis = .vertical
         empty.alignment = .center
-        empty.spacing = dp(8)
         empty.translatesAutoresizingMaskIntoConstraints = false
-        // [mac] Stress test 2026-10-31: the Mac's one empty-state title and symbol (`MacType`); this page alone drew a
-        // Headline title and a 40 pt symbol.
-        emptyIcon.preferredSymbolConfiguration = DeviceWord.isMac ? MacType.emptySymbol
-            : UIImage.SymbolConfiguration(pointSize: MacIdiom.half(40), weight: .regular)
-        emptyIcon.tintColor = HQPalette.label2
-        emptyTitle.font = DeviceWord.isMac ? MacType.emptyTitle : HQFont.preferred(.headline)
-        emptyTitle.adjustsFontForContentSizeCategory = true
-        emptyTitle.textAlignment = .center
-        emptyTitle.numberOfLines = 0
+        // [design-study step 2] The one empty state's symbol, title, line and gaps (`HQEmptyState`).
+        HQEmptyState.styleSymbol(emptyIcon, symbol: "safari")
+        HQEmptyState.styleTitle(emptyTitle)
         emptyTitle.accessibilityIdentifier = "browser.empty.title"
-        emptyBody.font = DeviceWord.isMac ? MacType.emptyBody : HQFont.preferred(.subheadline)
-        emptyBody.adjustsFontForContentSizeCategory = true
-        emptyBody.textColor = HQPalette.label2
-        emptyBody.textAlignment = .center
-        emptyBody.numberOfLines = 0
+        HQEmptyState.styleText(emptyBody)
         emptyButton.addAction(UIAction { [weak self] _ in self?.emptyAction?() }, for: .primaryActionTriggered)
         emptyButton.accessibilityIdentifier = "browser.empty.action"
         emptyProblem.font = HQFont.preferred(.footnote)
@@ -362,7 +350,8 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
         emptyProblem.isHidden = true
         emptyProblem.accessibilityIdentifier = "browser.empty.problem"
         for item in [emptySpinner, emptyIcon, emptyTitle, emptyBody, emptyButton, emptyProblem] as [UIView] { empty.addArrangedSubview(item) }
-        empty.setCustomSpacing(dp(16), after: emptyBody)
+        HQEmptyState.styleStack(empty, symbol: emptyIcon)
+        empty.setCustomSpacing(HQEmptyState.Metrics.buttonGap, after: emptyBody)
         empty.setCustomSpacing(dp(12), after: emptyButton)
         view.addSubview(empty)
 

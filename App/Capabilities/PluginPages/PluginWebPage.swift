@@ -786,21 +786,9 @@ struct PluginWebPageStatus: View {
         .animation(HQMotion.swiftUI(.easeOut(duration: HQMotion.fade)), value: state.phase)
     }
 
-    private func message<Actions: View>(symbol: String, title: String, words: String, @ViewBuilder actions: () -> Actions) -> some View {
-        VStack(spacing: 0) {
-            Image(systemName: symbol).font(.system(size: HQFont.scaled(GlassSheetKit.emptySymbolSize))).foregroundStyle(Color.hqLabel2)   // a11y-font-ok: sized with HQFont.scaled
-                .padding(.bottom, GlassSheetKit.emptySymbolGap)
-            Text(title).font(Font.hq(.title3).weight(.semibold)).foregroundStyle(Color.hqLabel).multilineTextAlignment(.center)
-                .padding(.bottom, GlassSheetKit.emptyLineGap)
-            Text(words).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, GlassSheetKit.emptyButtonGap)
-            actions()
-        }
-        .padding(.horizontal, GlassSheetKit.emptySide)
-        .frame(maxWidth: dp(460))
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.hqGroupedPage)
+    /// [design-study step 2] The one empty state (`HQEmptyStateView`).
+    private func message<Actions: View>(symbol: String, title: String, words: String, @ViewBuilder actions: @escaping () -> Actions) -> some View {
+        HQEmptyStateView(symbol: symbol, title: title, text: words, background: Color.hqGroupedPage, actions: actions)
     }
 }
 

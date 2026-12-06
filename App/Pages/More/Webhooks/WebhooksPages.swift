@@ -379,7 +379,7 @@ struct WebhooksListView: View {
             if !model.routes.isEmpty {
                 if rows.isEmpty {
                     Section {
-                        ContentUnavailableView.search(text: model.query).frame(minHeight: dp(280)).listRowBackground(Color.clear)
+                        HQEmptyState.searchView(model.query, placement: .inline).frame(minHeight: dp(280)).listRowBackground(Color.clear)
                     }
                 } else {
                     Section {

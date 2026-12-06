@@ -424,11 +424,7 @@ struct SkillsSections: View {
                     if skills.isEmpty, model.query.isEmpty {
                         // UX study #55: what an empty list means and where skills come from, with a way to find them.
                         let words = SkillsEmptyWords.make(botName: model.botName, hasAvailable: !available.isEmpty)
-                        ContentUnavailableView {
-                            UnavailableTitle(words.title, systemImage: "sparkles")
-                        } description: {
-                            Text(words.text).hqMacFont(MacType.emptyBodyFont)   // [mac] Stress test 2026-10-28 #52
-                        } actions: {
+                        HQEmptyStateView(symbol: "sparkles", title: words.title, text: words.text, placement: .row) {
                             if let action = words.action, model.openSearch != nil {
                                 Button(action) { model.openSearch?() }
                                     .hqBorderedButtonStyle()

@@ -1013,19 +1013,10 @@ struct SessionsNoMatchView: View {
     var clear: () -> Void
 
     var body: some View {
-        ContentUnavailableView {
-            if let bot {
-                Label("\(bot) Has No Chats Yet", systemImage: "bubble.left.and.bubble.right")
-            } else {
-                Label("No Matching Chats", systemImage: "line.3.horizontal.decrease.circle")
-            }
-        } description: {
-            if let bot {
-                Text("New chats you start with \(bot) appear here.")
-            } else {
-                Text("No chats match these filters.")
-            }
-        } actions: {
+        // [design-study step 2] The one empty state (`HQEmptyStateView`).
+        HQEmptyStateView(symbol: bot == nil ? "line.3.horizontal.decrease.circle" : "bubble.left.and.bubble.right",
+                         title: bot.map { "\($0) Has No Chats Yet" } ?? "No Matching Chats",
+                         text: bot.map { "New chats you start with \($0) appear here." } ?? "No chats match these filters.") {
             if bot != nil, let compose {
                 Button("New Chat", action: compose)
                     .hqGlassButtonStyle()

@@ -343,24 +343,9 @@ final class PageNoticeHost {
 // MARK: - States
 
 enum PageStates {
-    /// Load failed with nothing cached: the reason in words, Try Again and Copy Details.
+    /// Load failed with nothing cached: the reason in words, Try Again and Copy Details (`HQEmptyState.error`).
     static func error(title: String, reason: String, retry: @escaping () -> Void) -> UIContentUnavailableConfiguration {
-        var config = UIContentUnavailableConfiguration.empty().hqScaled()
-        config.image = UIImage(systemName: "exclamationmark.triangle")
-        config.text = title
-        config.secondaryText = reason
-        var button = UIButton.Configuration.hqMacPush(or: .hqFilled(), capsule: true)   // [mac] Stress test 2026-10-28 #55 (round 6)
-        button.title = "Try Again"
-        config.button = button
-        config.buttonProperties.primaryAction = UIAction { _ in retry() }
-        var copy = UIButton.Configuration.hqMacPush(or: .plain())   // [mac] Stress test 2026-10-28 #55 (round 6): a push button, not a link
-        copy.title = "Copy Details"
-        config.secondaryButton = copy
-        config.secondaryButtonProperties.primaryAction = UIAction { _ in
-            UIPasteboard.general.string = "\(title)\n\(scrubbed(reason))"
-            PagesHaptics.success()
-        }
-        return config
+        HQEmptyState.error(title: title, reason: reason, retry: retry)
     }
 
     /// Details never carry a token or cookie.
@@ -370,22 +355,16 @@ enum PageStates {
         return RX.c(#"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"#).replace(pairs, with: "Bearer …")
     }
 
-    /// `titleFont`: nil keeps the preset's own title style; pass one to match a lighter empty state elsewhere
-    /// (item 10: the Commands sheet's title read larger and heavier than Capabilities' "No Skills Installed").
+    /// [design-study step 2] The one empty state (`HQEmptyState.configuration`). `titleFont`: a lighter title for a
+    /// sheet that asks for one (item 10: Commands beside Capabilities).
     static func empty(symbol: String, title: String, text: String, titleFont: UIFont? = nil) -> UIContentUnavailableConfiguration {
-        var config = UIContentUnavailableConfiguration.empty().hqScaled()
-        config.image = UIImage(systemName: symbol)
-        config.text = title
-        config.secondaryText = text
+        var config = HQEmptyState.configuration(symbol: symbol, title: title, text: text)
         if let titleFont { config.textProperties.font = titleFont }
         return config
     }
 
     static func searchMiss(_ words: String, text: String = "Check the spelling, or try another word.") -> UIContentUnavailableConfiguration {
-        var config = UIContentUnavailableConfiguration.search().hqScaled()
-        config.text = "No Results for “\(words)”"
-        config.secondaryText = text
-        return config
+        HQEmptyState.search(words, text: text)
     }
 }
 

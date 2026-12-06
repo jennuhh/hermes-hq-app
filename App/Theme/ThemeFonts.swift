@@ -493,36 +493,10 @@ extension UIListContentConfiguration {
 
 extension UIContentUnavailableConfiguration {
     /// [mac] An empty or error state's own fonts carry no UI Scale (see `UIListContentConfiguration.hqScaled`).
-    /// [mac] Stress test 2026-10-28 #9, #52: every empty, error and loading state on the Mac takes the same title,
-    /// line and symbol sizes (`MacType`) and sits `MacInset.emptyLift` above the middle of its space, in both looks.
+    /// [design-study step 2] Owner 2026-12-05: every state, on every device and in both looks, takes the one empty
+    /// state's look (`HQEmptyState.style`): its title, line and symbol sizes, gaps, and the Mac's lift.
     @MainActor func hqScaled() -> UIContentUnavailableConfiguration {
-        #if targetEnvironment(macCatalyst)
-        var copy = self
-        copy.textProperties.font = MacType.emptyTitle
-        copy.secondaryTextProperties.font = MacType.emptyBody
-        copy.imageProperties.preferredSymbolConfiguration = MacType.emptySymbol
-        // [mac] Stress test 2026-10-31: the look's own label greys, as the SwiftUI states draw theirs; these kept the
-        // system's, a different grey from the SwiftUI pages' under the Desktop Look.
-        copy.textProperties.color = HQPalette.label
-        copy.secondaryTextProperties.color = HQPalette.label2
-        copy.imageProperties.tintColor = HQPalette.label2
-        copy.imageProperties.maximumSize = CGSize(width: 0, height: MacType.emptySymbolHeight)   // [mac] Stress test 2026-10-28 round 9: one symbol height
-        copy.imageToTextPadding = dp(14)
-        copy.textToSecondaryTextPadding = dp(6)
-        // [mac-idiom] The system's own room in design points too: its margins and the gaps between the words and the
-        // buttons are points, drawn at 100 % under the Mac idiom where the iPad idiom drew them at 77 %.
-        if MacIdiom.on {
-            let m = copy.directionalLayoutMargins
-            copy.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(m.top), leading: dp(m.leading), bottom: dp(m.bottom),
-                                                                    trailing: dp(m.trailing))
-            copy.textToButtonPadding = dp(copy.textToButtonPadding)
-            copy.buttonToSecondaryButtonPadding = dp(copy.buttonToSecondaryButtonPadding)
-        }
-        copy.directionalLayoutMargins.bottom += 2 * MacInset.emptyLift
-        return copy
-        #else
-        return self
-        #endif
+        HQEmptyState.style(self)
     }
 }
 

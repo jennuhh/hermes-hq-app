@@ -200,42 +200,14 @@ struct PromptsView: View {
         "Keep the prompts you use often here. A \(DeviceWord.tap) puts one in the message box."
     }
 
-    /// [mac] Stress test 2026-10-28 round 8: on the Mac the state is laid out by hand. The system's state, a row in this
-    /// short sheet's List, judged its room short and left its symbol out (the only state without one); with the symbol
-    /// put back it left the button out instead. The Mac's has all three: symbol, title and words, and New Prompt…
-    /// (as New Job…: it opens a form).
+    /// [design-study step 2] The one empty state (`HQEmptyStateView`) in every look: symbol, title, line and New Prompt
+    /// (the Mac's "New Prompt…" opens a form, as New Job… does). On the glass the button is the sheets' solid action.
     @ViewBuilder private var emptyState: some View {
-        if DeviceWord.isMac {
-            VStack(spacing: 0) {
-                UnavailableTitle("No Prompts Yet", systemImage: "text.book.closed", stacked: true)
-                Text(emptyWords)
-                    .font(MacType.emptyBodyFont)
-                    .foregroundStyle(Color.hqLabel2)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    // [mac] Stress test 2026-10-28 round 10: a narrower measure (about 480 pt in the Desktop Look; it
-                    // follows the text in both looks), so the words wrap into even lines instead of two long ones and
-                    // "Prompt." alone on the last (a 568 pt measure).
-                    .frame(maxWidth: HQFont.scaled(370))
-                    .padding(.top, dp(6))
-                Button("New Prompt…") { model.edit(nil) }.hqBorderedButtonStyle()
-                    .padding(.top, dp(16))
-            }
-            .padding(.horizontal, dp(24))
-            .frame(maxWidth: .infinity)
-        } else if GlassSheetKit.designed {
-            // [glass-design] The sheets' one empty state (Commands' measures), its line readable on the glass, and New
-            // Prompt as the sheets' solid action, not a tinted button on the glass.
-            SheetEmptyState(symbol: "text.book.closed", title: "No Prompts Yet", text: emptyWords) {
+        HQEmptyStateView(symbol: "text.book.closed", title: "No Prompts Yet", text: emptyWords, placement: .row) {
+            if GlassSheetKit.designed {
                 Button("New Prompt") { model.edit(nil) }.hqSheetActionButtonStyle()
-            }
-        } else {
-            ContentUnavailableView {
-                UnavailableTitle("No Prompts Yet", systemImage: "text.book.closed")   // [mac] Stress test 2026-10-28 #52
-            } description: {
-                Text(emptyWords)
-            } actions: {
-                Button("New Prompt") { model.edit(nil) }.hqBorderedButtonStyle()
+            } else {
+                Button(DeviceWord.isMac ? "New Prompt…" : "New Prompt") { model.edit(nil) }.hqBorderedButtonStyle()
             }
         }
     }

@@ -655,15 +655,11 @@ struct TodoViewEmptyRow: View {
     var text: String
 
     var body: some View {
-        Text(text)
-            .font(Font.hq(.subheadline))
-            .foregroundStyle(Color.hqLabel2)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity)
+        // [design-study step 2] The one empty state's line (`HQEmptyStateView`), alone: a view with nothing in it.
+        HQEmptyStateView(symbol: nil, title: "", text: text, placement: .inline)
+            .textIdentifier("tasks.view-empty")
             .padding(.horizontal, dp(36))
             .padding(.top, dp(48))
             .padding(.bottom, dp(16))
-            .accessibilityIdentifier("tasks.view-empty")
     }
 }

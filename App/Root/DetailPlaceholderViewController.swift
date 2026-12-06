@@ -40,7 +40,8 @@ final class DetailPlaceholderViewController: UIViewController {
     /// [mac] Stress test 2026-10-28 #7, #67: the words name what the list beside it holds ("No Chat Open, Choose a bot
     /// to open its chat"), not "an item". [mac] Round 2: the pane shows them beside an empty list too: a blank pane
     /// (Jobs, Artifacts) read as broken. The iPad keeps its words (its UI tests read them).
-    /// [mac-audit G] Owner 2026-11-02 (Mac audit #18): beside an empty list the pane says nothing. "No Jobs" with its
+    /// [mac-audit G] Owner 2026-11-02 (Mac audit #18): beside an empty list the pane said nothing (until the design
+    /// study's "no blank panes", 2026-12-05: now its title alone). "No Jobs" with its
     /// New Job… button and "No Job Selected" beside it were two empty states at once (Jobs, Artifacts, Kanban); the
     /// list's own state, with its button, is the one that shows, as Notes leaves the note pane blank beside an empty
     /// folder. The pane keeps the list's background, so the window still reads as one.
@@ -64,9 +65,13 @@ final class DetailPlaceholderViewController: UIViewController {
         let words = Self.macWords(for: list)
         heading.text = words?.title
         detail.text = words?.detail
-        detail.isHidden = false
-        stack.isHidden = listIsEmpty || words == nil || contentUnavailableConfiguration != nil
-        stack.accessibilityLabel = words.map { $0.title + ". " + $0.detail }
+        // [design-study step 2] Owner 2026-12-05 (Grok Bot design study, "no blank panes"): beside an empty list the
+        // pane is no longer blank (Jobs with no jobs left two thirds of the window empty). It shows its quiet title
+        // alone, as the iPad does: the list's own state keeps the words and the button, and "Choose …" goes, as there
+        // is nothing to choose.
+        detail.isHidden = listIsEmpty
+        stack.isHidden = words == nil || contentUnavailableConfiguration != nil
+        stack.accessibilityLabel = words.map { listIsEmpty ? $0.title : $0.title + ". " + $0.detail }
     }
 
     /// [mac] The folded Bots list's state as the pane shows it. Show Hidden Bots is left out: it opens the list's Hidden
@@ -177,44 +182,22 @@ final class DetailPlaceholderViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(listLaidOut), name: MacSidebar.neighbourMayChange, object: nil)
         #endif
 
-        symbol.image = UIImage(systemName: "sidebar.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(44), weight: .regular))
-        symbol.tintColor = HQPalette.label3
-        symbol.contentMode = .scaleAspectFit
-
+        // [design-study step 2] The one empty state's symbol, title, line and gaps (`HQEmptyState`), on every device.
+        HQEmptyState.styleSymbol(symbol, symbol: "sidebar.right")
         if heading.text == nil { heading.text = "Nothing Selected" }   // [mac] `follow` may have named it already
-        heading.font = UIFontMetrics(forTextStyle: .title3).scaledFont(for: HQFont.system(ofSize: 20, weight: .semibold))
-        heading.adjustsFontForContentSizeCategory = true
-        heading.textColor = HQPalette.label2
-        heading.textAlignment = .center
-        heading.numberOfLines = 0
-
+        HQEmptyState.styleTitle(heading)
         if detail.text == nil { detail.text = "Choose an item from the list." }
-        detail.font = HQFont.preferred(.subheadline)
-        detail.adjustsFontForContentSizeCategory = true
-        detail.textColor = HQPalette.label2
-        detail.textAlignment = .center
-        detail.numberOfLines = 0
+        HQEmptyState.styleText(detail)
         detail.isHidden = listIsEmpty
 
         [symbol, heading, detail].forEach(stack.addArrangedSubview)
-        stack.axis = .vertical
+        HQEmptyState.styleStack(stack, symbol: symbol)
         stack.alignment = .center
-        stack.spacing = dp(6)
-        stack.setCustomSpacing(dp(14), after: symbol)
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.isAccessibilityElement = true
         stack.accessibilityLabel = listIsEmpty ? "Nothing Selected" : "Nothing Selected. Choose an item from the list."
         stack.accessibilityIdentifier = "pane.placeholder"
         view.addSubview(stack)
-        if DeviceWord.isMac {
-            // [mac] Stress test 2026-10-28 #9, #52: the same symbol, title and line sizes as every other empty state.
-            symbol.image = UIImage(systemName: "sidebar.right", withConfiguration: MacType.emptySymbol)
-            heading.font = MacType.emptyTitle
-            detail.font = MacType.emptyBody
-            // [mac] Stress test 2026-10-28 round 6: the title in the label colour, as every list's empty state draws
-            // its title ("No Artifacts in Recent Chats" was black beside a grey "No Artifact Selected").
-            heading.textColor = HQPalette.label
-        }
         // [mac] Stress test 2026-10-28 #67: the title holds the pane's middle, so a dropped or wrapped line under it
         // never moves it between tabs; the iPad centres the whole stack as before.
         // [mac] #9: lifted like the lists' own empty states (`MacInset.emptyLift`).
@@ -245,14 +228,9 @@ final class DetailPlaceholderViewController: UIViewController {
     private lazy var measure = stack.widthAnchor.constraint(lessThanOrEqualToConstant: MacInset.emptyMeasure)
 
     @objc private func refreshFonts() {
-        if DeviceWord.isMac {
-            symbol.image = UIImage(systemName: "sidebar.right", withConfiguration: MacType.emptySymbol)
-            heading.font = MacType.emptyTitle
-            detail.font = MacType.emptyBody
-        } else {
-            heading.font = UIFontMetrics(forTextStyle: .title3).scaledFont(for: HQFont.system(ofSize: 20, weight: .semibold))
-            detail.font = HQFont.preferred(.subheadline)
-        }
+        HQEmptyState.styleSymbol(symbol, symbol: "sidebar.right")
+        HQEmptyState.styleTitle(heading)
+        HQEmptyState.styleText(detail)
         view.setNeedsLayout()
     }
 

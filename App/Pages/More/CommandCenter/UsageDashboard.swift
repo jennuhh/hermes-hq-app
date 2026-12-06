@@ -38,11 +38,7 @@ struct UsageDashboard: View {
                     // page's: it now has the room down to as far from the foot as it starts from the top, so its middle
                     // is the page's, lifted as every state is (`hqMacEmptyPlacement`).
                     let above = MacInset.top(otherwise: 18) + headlineHeight + MacIdiom.pt(16)
-                    ContentUnavailableView {
-                        UnavailableTitle("No Usage Yet", systemImage: "chart.bar")
-                    } description: {
-                        Text("Usage shows up after your bots have worked.").hqMacFont(MacType.emptyBodyFont)
-                    }
+                    HQEmptyStateView(symbol: "chart.bar", title: "No Usage Yet", text: "Usage shows up after your bots have worked.", placement: .inline)
                     .hqMacEmptyPlacement()
                     .frame(maxWidth: .infinity)
                     .containerRelativeFrame(.vertical) { height, _ in max(220, height - 2 * above) }

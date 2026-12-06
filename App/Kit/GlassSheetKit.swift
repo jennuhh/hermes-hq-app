@@ -34,10 +34,7 @@ enum GlassSheetKit {
     /// An action's least height (a touch target), and its words' inset.
     static let actionHeight: CGFloat = MacIdiom.pt(44)
     static let actionInsets = NSDirectionalEdgeInsets(top: dp(12), leading: dp(20), bottom: dp(12), trailing: dp(20))
-    /// The empty state's measures (UIKit and SwiftUI alike).
-    static let emptySymbolSize: CGFloat = 40
-    static let emptySymbolGap: CGFloat = 12, emptyLineGap: CGFloat = 6, emptyButtonGap: CGFloat = 20, emptyButtonsGap: CGFloat = 10
-    static let emptySide: CGFloat = MacIdiom.pt(32)
+    // The empty state's measures moved to `HQEmptyState.Metrics` (one empty state, design study step 2).
 
     /// The pieces of rule 1–4 are drawn: the iOS look off the Mac (the Desktop Look and the Mac keep their own).
     @MainActor static var designed: Bool { !Theme.isDesktop && !DeviceWord.isMac }
@@ -141,38 +138,15 @@ extension PageStates {
     /// [glass-design] A sheet's empty or failed state: symbol, title, a line, and its actions (`hqSheetAction`), in the
     /// measures `SheetEmptyState` uses. On the glass the line is the primary label (`HQPalette.glassInk2`). The Desktop
     /// Look and the Mac get the state they had: `PageStates.empty` with the look's push or outlined buttons.
+    /// [design-study step 2] The one empty state (`HQEmptyState`), on the glass where the sheet is glass.
     @MainActor static func sheetState(symbol: String?, title: String, text: String?, desktopTitleFont: UIFont? = nil,
                                       actions: [UIAction] = []) -> UIContentUnavailableConfiguration {
-        var config: UIContentUnavailableConfiguration
-        if GlassSheetKit.designed {
-            config = UIContentUnavailableConfiguration.empty()
-            config.image = symbol.flatMap { UIImage(systemName: $0) }
-            let symbolFont = UIFontMetrics(forTextStyle: .title1).scaledFont(for: HQFont.system(ofSize: GlassSheetKit.emptySymbolSize))
-            config.imageProperties.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: symbolFont)
-            config.imageProperties.tintColor = HQPalette.label2
-            config.text = title
-            config.textProperties.font = HQFont.preferred(.title3).pagesWeight(.bold)
-            config.textProperties.color = HQPalette.label
-            config.secondaryText = text
-            config.secondaryTextProperties.font = HQFont.preferred(.subheadline)
-            config.secondaryTextProperties.color = HQPalette.glassInk2
-            config.imageToTextPadding = GlassSheetKit.emptySymbolGap
-            config.textToSecondaryTextPadding = GlassSheetKit.emptyLineGap
-            config.textToButtonPadding = GlassSheetKit.emptyButtonGap
-            config.buttonToSecondaryButtonPadding = GlassSheetKit.emptyButtonsGap
-            config.directionalLayoutMargins.leading = GlassSheetKit.emptySide
-            config.directionalLayoutMargins.trailing = GlassSheetKit.emptySide
-        } else {
-            config = UIContentUnavailableConfiguration.empty().hqScaled()
-            config.image = symbol.flatMap { UIImage(systemName: $0) }
-            config.text = title
-            config.secondaryText = text
-            if let desktopTitleFont, !DeviceWord.isMac { config.textProperties.font = desktopTitleFont }
-        }
+        let glass = GlassSheetKit.designed
+        var config = HQEmptyState.configuration(symbol: symbol, title: title, text: text, glass: glass)
+        if !glass, let desktopTitleFont, !DeviceWord.isMac { config.textProperties.font = desktopTitleFont }
         for (index, action) in actions.prefix(2).enumerated() {
-            var button = UIButton.Configuration.hqSheetAction()
             // Off the designed look the second action stays the plain word it was (Show Details).
-            if index == 1, !GlassSheetKit.designed { button = .plain() }
+            var button = index == 1 && !glass ? HQEmptyState.secondaryButton(action.title) : UIButton.Configuration.hqSheetAction()
             button.title = action.title
             if index == 0 {
                 config.button = button
@@ -193,31 +167,10 @@ struct SheetEmptyState<Actions: View>: View {
     var title: String
     var text: String
     @ViewBuilder var actions: () -> Actions
-    @Environment(\.hqGlassSheet) private var glass
-    @ScaledMetric(relativeTo: .title) private var symbolSize = GlassSheetKit.emptySymbolSize
 
     var body: some View {
-        VStack(spacing: 0) {
-            Image(systemName: symbol)
-                .font(Font.hqSystem(size: symbolSize))
-                .foregroundStyle(Color.hqLabel2)
-                .accessibilityHidden(true)
-            Text(title)
-                .font(Font.hq(.title3).bold())
-                .foregroundStyle(Color.hqLabel)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.top, GlassSheetKit.emptySymbolGap)
-            Text(text)
-                .font(Font.hq(.subheadline))
-                .foregroundStyle(glass ? Color.hqLabel : Color.hqLabel2)
-                .padding(.top, GlassSheetKit.emptyLineGap)
-            VStack(spacing: GlassSheetKit.emptyButtonsGap) { actions() }
-                .padding(.top, GlassSheetKit.emptyButtonGap)
-        }
-        .multilineTextAlignment(.center)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, GlassSheetKit.emptySide)
-        .frame(maxWidth: .infinity)
+        HQEmptyStateView(symbol: symbol, title: title, text: text, placement: .inline, actions: actions)
+            .padding(.horizontal, HQEmptyState.Metrics.side)
     }
 }
 

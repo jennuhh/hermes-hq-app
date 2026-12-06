@@ -173,11 +173,7 @@ struct BrowserCloudSettingsView: View {
                 Section { HStack { Spacer(); ProgressView(); Spacer() } }
             } else if model.cloud == nil, let reason = model.loadFailure {
                 Section {
-                    ContentUnavailableView {
-                        UnavailableTitle("Couldn’t Load Browser Use Cloud", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(reason).hqMacFont(MacType.emptyBodyFont)
-                    } actions: {
+                    HQEmptyStateView(symbol: "exclamationmark.triangle", title: "Couldn’t Load Browser Use Cloud", text: reason, placement: .row) {
                         Button("Try Again") { Task { await model.load() } }
                             .hqProminentButtonStyle()
                             .buttonBorderShape(.capsule)

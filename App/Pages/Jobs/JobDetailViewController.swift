@@ -313,12 +313,7 @@ struct JobDetailView: View {
             if let job = model.job {
                 content(job)
             } else {
-                ContentUnavailableView {
-                    UnavailableTitle("Job Removed", systemImage: "trash")   // [mac] Stress test 2026-10-28 #52
-                } description: {
-                    Text("This job is no longer on your gateway.").hqMacFont(MacType.emptyBodyFont)
-                }
-                .hqMacEmptyPlacement()
+                HQEmptyStateView(symbol: "trash", title: "Job Removed", text: "This job is no longer on your gateway.", placement: .page)
             }
         }
     }

@@ -416,7 +416,7 @@ struct JobBlueprintPickerView: View {
         .listStyle(.insetGrouped)
         .hqGroupedPage()   // [desktoplook] the page follows the skin
         .overlay {
-            if shown.isEmpty && !words.isEmpty { ContentUnavailableView.search(text: query.text.pgTrim) }
+            if shown.isEmpty && !words.isEmpty { HQEmptyState.searchView(query.text.pgTrim, placement: .page) }
         }
     }
 }

@@ -249,11 +249,7 @@ struct BrowserChoiceView: View {
                 Section { HStack { Spacer(); ProgressView(); Spacer() } }
             } else if model.choice == nil, let reason = model.loadFailure {
                 Section {
-                    ContentUnavailableView {
-                        UnavailableTitle("Couldn’t Load \(model.bot.name)’s Browser", systemImage: "exclamationmark.triangle")   // [mac] Stress test 2026-10-28 #52
-                    } description: {
-                        Text(reason).hqMacFont(MacType.emptyBodyFont)
-                    } actions: {
+                    HQEmptyStateView(symbol: "exclamationmark.triangle", title: "Couldn’t Load \(model.bot.name)’s Browser", text: reason, placement: .row) {
                         Button("Try Again") { Task { await model.load() } }
                             .hqProminentButtonStyle()
                             .buttonBorderShape(.capsule)

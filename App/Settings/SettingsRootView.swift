@@ -939,11 +939,7 @@ struct SettingsRootView: View {
                 // [Mac AAA 2026-11-16] The app's empty state, as Tools' and Voice's no-result pages draw it (and System
                 // Settings' search), not one grey line in a card at the top of a blank pane.
                 Section {
-                    ContentUnavailableView {
-                        UnavailableTitle("No Results for “\(model.query.trimmingCharacters(in: .whitespaces))”", systemImage: "magnifyingglass")
-                    } description: {
-                        Text("Check the spelling or try other words.").hqMacFont(MacType.emptyBodyFont)
-                    }
+                    HQEmptyStateView(symbol: "magnifyingglass", title: "No Results for “\(model.query.trimmingCharacters(in: .whitespaces))”", text: "Check the spelling or try other words.", placement: .row)
                     .listRowBackground(Color.clear)
                     .hqMacEmptyPlacement()
                     .hqMacListedEmptyState(above: 40)

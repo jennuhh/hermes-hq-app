@@ -514,18 +514,12 @@ struct JobsEmptyNoteView: View {
     var text: String
 
     var body: some View {
-        VStack(spacing: dp(8)) {
-            Image(systemName: "clock.arrow.circlepath")
-                .hqSymbolFont(40, cap: 56)
-                .foregroundStyle(Color.hqLabel3)
-                .accessibilityHidden(true)
-            Text("No Jobs").font(Font.hq(.title3).weight(.semibold)).foregroundStyle(Color.hqLabel)
-            Text(text).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).multilineTextAlignment(.center)
-        }
+        // [design-study step 2] The one empty state (`HQEmptyStateView`), as a row over the blueprints.
+        HQEmptyStateView(symbol: "clock.arrow.circlepath", title: "No Jobs", text: text, placement: .inline)
         .hqPictureBacking()   // [backdrop-cards]
         .frame(maxWidth: .infinity)
         .padding(.horizontal, dp(32))
-        .padding(.top, dp(36))
+        .padding(.top, dp(40))
         .padding(.bottom, dp(16))
         .accessibilityElement(children: .combine)
     }

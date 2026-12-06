@@ -158,11 +158,7 @@ struct UsageSections: View {
         if let usage = model.usage {
             if usage.isEmpty {
                 Section {
-                    ContentUnavailableView {
-                        UnavailableTitle("No Usage Yet", systemImage: "chart.bar")   // [mac] Stress test 2026-10-28 #52
-                    } description: {
-                        Text("Usage shows up after your bots have worked.").hqMacFont(MacType.emptyBodyFont)
-                    }
+                    HQEmptyStateView(symbol: "chart.bar", title: "No Usage Yet", text: "Usage shows up after your bots have worked.", placement: .inline)
                         .padding(.vertical, dp(24))
                         .listRowBackground(Color.clear)
                         .hqDesktopBareRow()   // Mac polish 2026-11-06 #104: on the page, not in an empty outlined box

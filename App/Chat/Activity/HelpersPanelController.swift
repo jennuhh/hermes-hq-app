@@ -108,22 +108,14 @@ final class InspectorEmptyView: UIView {
     init(symbol: String, title: String, hint: String) {
         super.init(frame: .zero)
         isUserInteractionEnabled = false
-        glyph.contentMode = .scaleAspectFit
-        glyph.tintColor = HQPalette.label3
         refreshFonts()
-        for label in [titleLabel, hintLabel] {
-            label.adjustsFontForContentSizeCategory = true
-            label.textAlignment = .center
-            label.numberOfLines = 0
-        }
         let stack = UIStackView(arrangedSubviews: [glyph, titleLabel, hintLabel])
         stack.axis = .vertical
         // The labels take the stack's width (their text is centred): centred at their own width, a label squeezed once
         // (the panel a few points wide for a moment as the window was dragged narrow) kept that as its wrapping width
         // and stayed one letter wide (hunt 2026-11-09).
         stack.alignment = .fill
-        stack.spacing = dp(4)
-        stack.setCustomSpacing(dp(10), after: glyph)
+        HQEmptyState.styleStack(stack, symbol: glyph)   // [design-study step 2] the one empty state's gaps
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         // A width of its own (280, less only in a narrower panel): centred with nothing but "no wider than", its
@@ -151,18 +143,11 @@ final class InspectorEmptyView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// [design-study step 2] The one empty state's symbol, title and line (`HQEmptyState`).
     func refreshFonts() {
-        titleLabel.font = HQFont.preferred(.headline)
-        titleLabel.textColor = HQPalette.label2
-        hintLabel.font = HQFont.preferred(.footnote)
-        hintLabel.textColor = HQPalette.label2
-        #if targetEnvironment(macCatalyst)
-        titleLabel.textColor = HQPalette.label
-        hintLabel.font = MacType.emptyBody
-        #endif
-        if !lastSymbol.isEmpty {
-            glyph.image = UIImage(systemName: lastSymbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: HQFont.scaled(30), weight: .light))
-        }
+        HQEmptyState.styleTitle(titleLabel)
+        HQEmptyState.styleText(hintLabel)
+        HQEmptyState.styleSymbol(glyph, symbol: lastSymbol.isEmpty ? nil : lastSymbol)
     }
 
     /// [Mac AAA 2026-11-16] Where a tab stands its empty state: the title's middle, as the right pane's placeholder
@@ -172,7 +157,7 @@ final class InspectorEmptyView: UIView {
 
     func set(symbol: String, title: String, hint: String) {
         lastSymbol = symbol
-        glyph.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: HQFont.scaled(30), weight: .light))
+        HQEmptyState.styleSymbol(glyph, symbol: symbol)
         titleLabel.text = title
         hintLabel.text = hint
         accessibilityLabel = "\(title). \(hint)"

@@ -150,11 +150,7 @@ struct CommandCenterLogsView: View {
                     .listRowBackground(Color.clear)
                 }
                 if model.lines.isEmpty {
-                    ContentUnavailableView {
-                        UnavailableTitle(model.shownLevel == .all ? "No Logs" : "No \(model.shownLevel.title)", systemImage: "doc.text")   // [mac] Stress test 2026-10-28 #52
-                    } description: {
-                        Text(model.emptyText).hqMacFont(MacType.emptyBodyFont)
-                    }
+                    HQEmptyStateView(symbol: "doc.text", title: model.shownLevel == .all ? "No Logs" : "No \(model.shownLevel.title)", text: model.emptyText, placement: .inline)
                         .padding(.vertical, dp(40))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)

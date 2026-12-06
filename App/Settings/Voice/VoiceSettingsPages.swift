@@ -545,11 +545,7 @@ struct VoiceGatewayFields: View {
             // the page has content, and the Voice footer already says where the voice comes from.
             if fields.isEmpty, alone {
                 Section {
-                    ContentUnavailableView {
-                        UnavailableTitle("Nothing to Change", systemImage: "waveform")
-                    } description: {
-                        Text("Hermes has no \(page.title) settings to change.").hqMacFont(MacType.emptyBodyFont)
-                    }
+                    HQEmptyStateView(symbol: "waveform", title: "Nothing to Change", text: "Hermes has no \(page.title) settings to change.", placement: .row)
                     .listRowBackground(Color.clear)
                     // [mac] Stress test 2026-10-28 round 6: the page's empty state as every other, in both looks:
                     // centred a little above the middle with no card (a bordered card near the top in the Desktop

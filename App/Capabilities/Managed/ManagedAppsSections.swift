@@ -52,7 +52,7 @@ struct ManagedAppsSection: View {
             case .signedOut, .unavailable:
                 nousBox(managed)
             case .tooOld:
-                ManagedEmptyRow(title: "Managed apps need a newer Hermes.", detail: ConnectorFailure.tooOldWords, id: "managed.too-old")
+                ManagedEmptyRow(title: "Managed Apps Need a Newer Hermes", detail: ConnectorFailure.tooOldWords, id: "managed.too-old")
             case .failed(let reason):
                 VStack(alignment: .leading, spacing: dp(8)) {
                     Text("Couldn’t reach the managed apps.").font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
@@ -113,11 +113,9 @@ struct ManagedEmptyRow: View {
     let id: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: dp(4)) {
-            Text(title).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
-            Text(detail).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.vertical, dp(6))
+        // [design-study step 2] The one empty state (`HQEmptyStateView`), as a row in the list.
+        HQEmptyStateView(symbol: "puzzlepiece.extension", title: title, text: detail, placement: .inline)
+        .padding(.vertical, dp(12))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(id)
     }

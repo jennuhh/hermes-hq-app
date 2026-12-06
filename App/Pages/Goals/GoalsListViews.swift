@@ -227,19 +227,14 @@ struct GoalsEmptyRow: View {
     var add: () -> Void
 
     var body: some View {
-        VStack(spacing: dp(14)) {
-            Text(GoalViews.emptyText)
-                .font(Font.hq(.subheadline))
-                .foregroundStyle(Color.hqLabel2)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("goals.empty")
+        // [design-study step 2] The one empty state (`HQEmptyStateView`): Grok's title and one line, with New Goal.
+        HQEmptyStateView(symbol: "flag", title: "No Goals Yet", text: GoalViews.emptyText, placement: .inline) {
             Button { add() } label: { Text("New Goal").padding(.horizontal, dp(6)) }
                 .buttonStyle(TaskCardButtonStyle(main: true))
                 .disabled(!enabled)
                 .accessibilityIdentifier("goals.empty.new")
         }
-        .frame(maxWidth: .infinity)
+        .textIdentifier("goals.empty")
         .padding(.horizontal, dp(36))
         .padding(.top, dp(48))
         .padding(.bottom, dp(16))

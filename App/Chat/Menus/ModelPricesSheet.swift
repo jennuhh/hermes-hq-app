@@ -203,7 +203,7 @@ struct ModelPricesView: View {
             if model.query.trimmingCharacters(in: .whitespaces).isEmpty {
                 Section { Text("No signed-in provider lists models.").foregroundStyle(Color.hqLabel2) }
             } else {
-                ContentUnavailableView.search(text: model.query)
+                HQEmptyState.searchView(model.query)
                     .listRowBackground(Color.clear)
             }
         }

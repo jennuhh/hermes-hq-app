@@ -921,29 +921,22 @@ final class RoomEmptyView: UIView {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         accessibilityIdentifier = "room.empty"
-        name.font = HQFont.preferred(.title3)
+        // [design-study step 2] The one empty state's title and line (`HQEmptyState`); the avatar stands for its symbol.
+        HQEmptyState.styleTitle(name)
+        HQEmptyState.styleText(members)
+        HQEmptyState.styleText(hint)
         name.textColor = ChatPalette.label
-        members.font = HQFont.preferred(.subheadline)
         members.textColor = ChatPalette.label2
-        hint.font = HQFont.preferred(.footnote)
         hint.textColor = ChatPalette.label2
         hint.text = "Everyone here sees what you send. Type @ to ask one bot."
-        for label in [name, members, hint] {
-            label.adjustsFontForContentSizeCategory = true
-            label.textAlignment = .center
-            label.numberOfLines = 0
-        }
         name.accessibilityIdentifier = "room.empty.name"
         members.accessibilityIdentifier = "room.empty.members"
         hint.accessibilityIdentifier = "room.empty.hint"
         avatar.translatesAutoresizingMaskIntoConstraints = false
         stack.addArrangedSubview(avatar)
         [name, members, hint].forEach(stack.addArrangedSubview)
-        stack.axis = .vertical
+        HQEmptyState.styleStack(stack, symbol: avatar)
         stack.alignment = .center
-        stack.spacing = dp(6)
-        stack.setCustomSpacing(dp(12), after: avatar)
-        stack.setCustomSpacing(dp(10), after: members)
         addSubview(stack)
         NSLayoutConstraint.activate([avatar.widthAnchor.constraint(equalToConstant: dp(56)), avatar.heightAnchor.constraint(equalToConstant: dp(56))])
     }

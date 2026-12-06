@@ -68,7 +68,7 @@ struct ProfilesListView: View {
         let rows = model.shown
         let searching = !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if rows.isEmpty && searching {
-            ContentUnavailableView.search(text: model.query)
+            HQEmptyState.searchView(model.query, placement: .page)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color.hqGroupedPage)
                 .accessibilityIdentifier("profiles.search-miss")

@@ -120,14 +120,8 @@ struct MoreErrorState: View {
     }
 
     private var failure: some View {
-        ContentUnavailableView {
-            UnavailableTitle(title, systemImage: "exclamationmark.triangle")
-        } description: {
-            Text(reason).hqMacFont(MacType.emptyBodyFont)   // [mac] Stress test 2026-10-28 #52
-                // [macpass r4 tools] The reason ran edge to edge of a wide page (12 pt from the sidebar at 900 wide):
-                // a readable measure, as the title above it.
-                .frame(maxWidth: dp(440))
-        } actions: {
+        // [design-study step 2] The one empty state (`HQEmptyStateView`).
+        HQEmptyStateView(symbol: "exclamationmark.triangle", title: title, text: reason, background: Color.hqGroupedPage) {
             Button("Try Again", action: retry)
                 .hqEmptyActionButtonStyle()   // [mac] Stress test 2026-10-28 #55 (round 6): the plain push button on the Mac
                 .buttonBorderShape(.capsule)
@@ -146,13 +140,11 @@ struct MoreErrorState: View {
             }
             .hqMacPushOnly()   // [mac] Stress test 2026-10-28 #55 (round 6): a push button beside Try Again, not a link
         }
-        .hqMacEmptyPlacement()   // [mac] Stress test 2026-10-28 #9
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.hqGroupedPage)
         .accessibilityIdentifier("more.page.error")
     }
 }
 
+/// [design-study step 2] A More page's empty state: the one empty state (`HQEmptyStateView`) on the grouped page.
 struct MoreEmptyState<Actions: View>: View {
     var symbol: String
     var title: String
@@ -160,17 +152,8 @@ struct MoreEmptyState<Actions: View>: View {
     @ViewBuilder var actions: () -> Actions
 
     var body: some View {
-        ContentUnavailableView {
-            UnavailableTitle(title, systemImage: symbol)
-        } description: {
-            Text(text).hqMacFont(MacType.emptyBodyFont)   // [mac] Stress test 2026-10-28 #52
-        } actions: {
-            actions()
-        }
-        .hqMacEmptyPlacement()   // [mac] Stress test 2026-10-28 #9
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.hqGroupedPage)
-        .accessibilityIdentifier("more.page.empty")
+        HQEmptyStateView(symbol: symbol, title: title, text: text, background: Color.hqGroupedPage, actions: actions)
+            .accessibilityIdentifier("more.page.empty")
     }
 }
 
@@ -194,47 +177,6 @@ struct MoreStateUnderPicker<State: View>: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.hqGroupedPage)
-    }
-}
-
-/// A ContentUnavailableView title that wraps: the plain `Label(title, systemImage:)` keeps one line and cuts the
-/// words off at accessibility sizes ("No Skills I…", UX study #99).
-struct UnavailableTitle: View {
-    let title: String
-    let systemImage: String
-    /// [mac] Stress test 2026-10-28 round 8: the symbol drawn over the title in the label itself. Prompts' state, a
-    /// row in a short sheet's List, showed no symbol (the system's state leaves its icon out when it judges the room
-    /// short), unlike every other state.
-    var stacked = false
-
-    init(_ title: String, systemImage: String, stacked: Bool = false) {
-        self.title = title
-        self.systemImage = systemImage
-        self.stacked = stacked
-    }
-
-    var body: some View {
-        if stacked {
-            VStack(spacing: dp(12)) {
-                Image(systemName: systemImage)
-                    .hqMacFont(MacType.emptySymbolFont)
-                    .foregroundStyle(Color.hqLabel2)
-                    .accessibilityHidden(true)
-                Text(title).lineLimit(nil).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                    .hqMacFont(MacType.emptyTitleFont)
-            }
-        } else {
-            label
-        }
-    }
-
-    private var label: some View {
-        Label {
-            Text(title).lineLimit(nil).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                .hqMacFont(MacType.emptyTitleFont)   // [mac] Stress test 2026-10-28 #52: one empty-state title and symbol
-        } icon: {
-            Image(systemName: systemImage).hqMacFont(MacType.emptySymbolFont)
-        }
     }
 }
 

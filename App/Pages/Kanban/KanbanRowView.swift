@@ -383,33 +383,15 @@ struct KanbanEmptyView: View {
     var top: CGFloat = dp(40)
 
     var body: some View {
-        // [mac] Stress test 2026-10-28 #52: the Mac's one empty-state symbol, title and line (MacType).
-        let symbol: CGFloat = HQFont.scaled(34)
-        VStack(spacing: dp(8)) {
-            Image(uiImage: PagesTabIcons.kanban)
-                .renderingMode(.template)
-                .resizable()
-                .frame(width: symbol, height: symbol)
-                .foregroundStyle(Color.hqLabel3)
-                .padding(.bottom, dp(4))
-            // [mac] Stress test 2026-10-31: the Mac's fonts in place of the phone's, not after them (a Text's own font
-            // wins over one set around it, so the iOS look's title stayed Headline, smaller than every other state's).
-            Text(title)
-                .font(DeviceWord.isMac ? MacType.emptyTitleFont : Font.hq(.headline))
-                .foregroundStyle(Color.hqLabel)
-                .multilineTextAlignment(.center)
-            Text(help)
-                .font(DeviceWord.isMac ? MacType.emptyBodyFont : Font.hq(.subheadline))
-                .foregroundStyle(Color.hqLabel2)
-                .lineSpacing(2)
-                .multilineTextAlignment(.center)
+        // [design-study step 2] The one empty state (`HQEmptyStateView`), with the board's own picture for its symbol.
+        HQEmptyStateView(symbol: nil, title: title, text: help, placement: .inline) {
             if let newTask, query.isEmpty {
                 Button("New Task…", action: newTask)
                     .hqEmptyActionButtonStyle(glass: true)   // [mac] Stress test 2026-10-28 #55 (round 6): the plain push button on the Mac
-                    .padding(.top, dp(10))
                     .accessibilityIdentifier("kanban.empty.new")
             }
         }
+        .picture(PagesTabIcons.kanban)
         .frame(maxWidth: DeviceWord.isMac ? MacInset.emptyMeasure : 320)
         .hqPictureBacking()   // [backdrop-cards]
         .frame(maxWidth: .infinity)

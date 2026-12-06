@@ -14,11 +14,7 @@ struct ToolsetsSections: View {
             if toolsets.isEmpty {
                 // Stress test 2026-10-28 #90 (both): the app's empty state (as Skills draws it), not a bare card.
                 Section {
-                    ContentUnavailableView {
-                        UnavailableTitle("No Tools", systemImage: "wrench.and.screwdriver")
-                    } description: {
-                        Text("This gateway has no tools to turn on or off.").hqMacFont(MacType.emptyBodyFont)
-                    }
+                    HQEmptyStateView(symbol: "wrench.and.screwdriver", title: "No Tools", text: "This gateway has no tools to turn on or off.", placement: .row)
                     .listRowBackground(Color.clear)
                     // [mac] Stress test 2026-10-28 round 7: no card in either look (the Desktop Look boxed it), centred
                     // under the Bot and tab rows as Speech to Text's empty state is.

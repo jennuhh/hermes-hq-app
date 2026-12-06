@@ -196,7 +196,7 @@ struct MessagingListView: View {
                     }
                 } else if rows.isEmpty, catalogRows.isEmpty {
                     Section {
-                        ContentUnavailableView.search(text: model.query)
+                        HQEmptyState.searchView(model.query, placement: .inline)
                             .hqListedEmptyState(minHeight: dp(280))   // [mac] Stress test 2026-10-28 #9
                             .listRowBackground(Color.clear)
                     }
