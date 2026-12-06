@@ -185,7 +185,7 @@ public static class BriefsHub
     public static string CachePath(string accountKey)
     {
         var safe = string.Concat(accountKey.Select(c => char.IsLetterOrDigit(c) ? c : '_'));
-        return Path.Combine(AppPaths.Root, "briefs", $"{safe}.json");
+        return System.IO.Path.Combine(AppPaths.Root, "briefs", $"{safe}.json");
     }
 
     public static BriefsStore? Current => For(AppState.Client);
