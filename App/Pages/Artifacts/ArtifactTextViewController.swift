@@ -227,7 +227,7 @@ final class ArtifactTextViewController: UIViewController, UITextViewDelegate {
             control = host.view
         } else {
             nextHost = nil
-            let segments = UISegmentedControl(items: ["Preview", "Source"])
+            let segments = HQSegmentedControl(items: ["Preview", "Source"])
             segments.selectedSegmentIndex = mode.index
             segments.addAction(UIAction { [weak self, weak segments] _ in
                 guard let self, let segments else { return }

@@ -145,12 +145,12 @@ private struct HotelDetailView: View {
             #if targetEnvironment(macCatalyst)
             if count > visibleSlots {
                 HStack {
-                    photoArrow(symbol: "chevron.left", label: "Previous photos", enabled: current > 0) {
+                    photoArrow(symbol: "chevron.left", label: "Previous Photos", enabled: current > 0) {
                         let target = max(0, current - visibleSlots)
                         HQMotion.withAnimation(.snappy) { photoAnchor = target }
                     }
                     Spacer()
-                    photoArrow(symbol: "chevron.right", label: "Next photos", enabled: current < maxAnchor) {
+                    photoArrow(symbol: "chevron.right", label: "Next Photos", enabled: current < maxAnchor) {
                         let target = min(maxAnchor, current + visibleSlots)
                         HQMotion.withAnimation(.snappy) { photoAnchor = target }
                     }
@@ -267,10 +267,10 @@ private struct HotelDetailView: View {
                     .accessibilityIdentifier("travel.hotel.map")
 
                     VStack(spacing: dp(6)) {
-                        mapControlButton(symbol: "plus", label: "Zoom in", id: "travel.hotel.map.zoomIn") {
+                        mapControlButton(symbol: "plus", label: "Zoom In", id: "travel.hotel.map.zoomIn") {
                             mapCommand = .zoomIn(UUID())
                         }
-                        mapControlButton(symbol: "minus", label: "Zoom out", id: "travel.hotel.map.zoomOut") {
+                        mapControlButton(symbol: "minus", label: "Zoom Out", id: "travel.hotel.map.zoomOut") {
                             mapCommand = .zoomOut(UUID())
                         }
                         mapControlButton(symbol: "location.fill", label: "Recenter", id: "travel.hotel.map.recenter") {
@@ -369,7 +369,7 @@ private struct HotelDetailView: View {
     private var actionsSection: some View {
         VStack(spacing: dp(10)) {
             if asks.contains(.book) {
-                Label("Booking requested", systemImage: "checkmark.circle.fill")
+                Label("Booking Requested", systemImage: "checkmark.circle.fill")
                     .font(Font.hq(.subheadline).weight(.semibold))
                     .foregroundStyle(Color.hqLabel2)
                     .frame(maxWidth: .infinity)
@@ -391,7 +391,7 @@ private struct HotelDetailView: View {
             }
             HStack(spacing: dp(10)) {
                 if asks.contains(.watchPrice) {
-                    Label("Watching rate", systemImage: "bell.fill")
+                    Label("Watching Rate", systemImage: "bell.fill")
                         .font(Font.hq(.footnote).weight(.semibold))
                         .foregroundStyle(Color.hqLabel2)
                         .frame(maxWidth: .infinity, minHeight: dp(40))

@@ -243,16 +243,6 @@ nonisolated enum ToolNowRows {
         return "messaging " + ToolNow.short(BotDMs.sender(target, roster: bots).name)
     }
 
-    /// [live-line] Owner 2026-12-05 (Grok Bot design study, step 4): a working line names the work. The step's verb
-    /// phrase whenever one is known ("Reading package.json…", "Searching the web…"); "Thinking…" while it thinks with
-    /// no step yet; "Working…" only when nothing at all is known.
-    static func liveLine(step: String?, thinking: Bool = false) -> String {
-        if let step = step?.trimmingCharacters(in: .whitespacesAndNewlines), !step.isEmpty {
-            return step.hasSuffix("…") ? step.prefix(1).uppercased() + step.dropFirst() : LiveSteps.line(step)
-        }
-        return thinking ? "Thinking…" : "Working…"
-    }
-
     /// The step the row names: the reply's newest step, running or just finished, until the reply writes. A finished
     /// one stays through the thinking after it (owner, 2026-10-27: the row never showed a step; on the phone 60% of
     /// steps ended in under a second and the thinking between them took ~4 s, so it said "is thinking…" nearly always).
@@ -1246,8 +1236,8 @@ nonisolated enum ChatRowBuilder {
             title = "Thinking"
             glyph = .thinking
         } else if working, let step = steps.last, ToolNowRows.speaksFor(m, input: input) {
-            // [live-line] It names the step too ("Reading package.json…"), not a bare "Working" (design study step 4).
-            title = ToolNowRows.liveLine(step: ToolNowRows.phrase(step, bots: input.bots))
+            // [toolnow] The thinking row under it names the step that runs; this line doesn't say it twice.
+            title = "Working"
             glyph = ChatRunSummary.glyph(forSummary: ChatRunSummary.summarize([step], live: true))
             if steps.count > 1 { meta = "\(steps.count) steps" }
         } else if working, let step = steps.last {

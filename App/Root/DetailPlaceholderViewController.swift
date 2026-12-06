@@ -40,8 +40,7 @@ final class DetailPlaceholderViewController: UIViewController {
     /// [mac] Stress test 2026-10-28 #7, #67: the words name what the list beside it holds ("No Chat Open, Choose a bot
     /// to open its chat"), not "an item". [mac] Round 2: the pane shows them beside an empty list too: a blank pane
     /// (Jobs, Artifacts) read as broken. The iPad keeps its words (its UI tests read them).
-    /// [mac-audit G] Owner 2026-11-02 (Mac audit #18): beside an empty list the pane said nothing (until the design
-    /// study's "no blank panes", 2026-12-05: now its title alone). "No Jobs" with its
+    /// [mac-audit G] Owner 2026-11-02 (Mac audit #18): beside an empty list the pane says nothing. "No Jobs" with its
     /// New Job… button and "No Job Selected" beside it were two empty states at once (Jobs, Artifacts, Kanban); the
     /// list's own state, with its button, is the one that shows, as Notes leaves the note pane blank beside an empty
     /// folder. The pane keeps the list's background, so the window still reads as one.
@@ -65,13 +64,9 @@ final class DetailPlaceholderViewController: UIViewController {
         let words = Self.macWords(for: list)
         heading.text = words?.title
         detail.text = words?.detail
-        // [design-study step 2] Owner 2026-12-05 (Grok Bot design study, "no blank panes"): beside an empty list the
-        // pane is no longer blank (Jobs with no jobs left two thirds of the window empty). It shows its quiet title
-        // alone, as the iPad does: the list's own state keeps the words and the button, and "Choose …" goes, as there
-        // is nothing to choose.
-        detail.isHidden = listIsEmpty
-        stack.isHidden = words == nil || contentUnavailableConfiguration != nil
-        stack.accessibilityLabel = words.map { listIsEmpty ? $0.title : $0.title + ". " + $0.detail }
+        detail.isHidden = false
+        stack.isHidden = listIsEmpty || words == nil || contentUnavailableConfiguration != nil
+        stack.accessibilityLabel = words.map { $0.title + ". " + $0.detail }
     }
 
     /// [mac] The folded Bots list's state as the pane shows it. Show Hidden Bots is left out: it opens the list's Hidden

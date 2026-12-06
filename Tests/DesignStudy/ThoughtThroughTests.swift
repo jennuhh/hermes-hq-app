@@ -4,7 +4,7 @@ import UIKit
 @testable import HermesHQNative
 
 /// Owner 2026-12-05 (Grok Bot design study, step 4): small behaviours that make the app feel thought-through.
-/// The approval receipts' words, the live line's words, and the one command table every tooltip reads.
+/// The approval receipts' words, and the one command table every tooltip reads.
 @MainActor struct ThoughtThroughTests {
     static let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
@@ -56,26 +56,6 @@ import UIKit
         #expect(places[1]?.map(\.id) == ["x", "y"])
         let rows = PromptRows.receiptRows(places[1] ?? [], under: messages[1], scope: "s")
         #expect(rows.map(\.id) == ["a1|receipt|x", "a1|receipt|y"])
-    }
-
-    // MARK: The live line
-
-    @Test func liveLineNamesTheStep() {
-        #expect(ToolNowRows.liveLine(step: "reading package.json") == "Reading package.json…")
-        #expect(ToolNowRows.liveLine(step: "searching the web") == "Searching the web…")
-        #expect(ToolNowRows.liveLine(step: "Running npm test…") == "Running npm test…")
-        #expect(ToolNowRows.liveLine(step: nil, thinking: true) == "Thinking…")
-        #expect(ToolNowRows.liveLine(step: "  ", thinking: false) == "Working…")
-        #expect(ToolNowRows.liveLine(step: nil) == "Working…")
-    }
-
-    @Test func liveLineFromARunningCall() {
-        let call = ToolCall(id: "t1", name: "read_file", title: "read_file", argsText: #"{"path":"package.json"}"#,
-                            summary: nil, state: .running, durationSeconds: nil)
-        let words = ToolNowRows.liveLine(step: ToolNowRows.phrase(call, bots: []))
-        #expect(words.hasSuffix("…"))
-        #expect(words != "Working…")
-        #expect(words.contains("package.json"))
     }
 
     // MARK: One command table

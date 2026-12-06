@@ -95,20 +95,20 @@ struct OneLineRowsTests {
         #expect(line(ChatRowBuilder.build(timed))?.1.title == "Worked for 1:15")
     }
 
-    /// [toolnow] While it works, the line names the step ("Running npm test…"; design study step 4, owner 2026-12-05),
-    /// and says "Working" only when no step is known.
+    /// [toolnow] While it works, the thinking row under the line names the step ("Ivy is running npm test…"), so the
+    /// line itself reads "Working" with the step's glyph.
     @Test func whileWorkingTheLineSaysWorking() {
         let running: [ChatPart] = [.reasoning("plan"), .tool(call("t1", "terminal", #"{"command":"npm test"}"#, state: .running))]
         let working = line(ChatRowBuilder.build(input(reply(running, streaming: true), running: true) { $0.style = .line }))
         #expect(working?.0.live == true)
-        #expect(working?.1.title == "Running npm test…")
+        #expect(working?.1.title == "Working")
         let thinking = line(ChatRowBuilder.build(input(reply([.reasoning("plan")], streaming: true), running: true) { $0.style = .line }))
         #expect(thinking?.1.title == "Thinking")
-        // Between steps (the last one finished, the next not started) it still names the last step.
+        // Between steps (the last one finished, the next not started) it still reads as working.
         let between = line(ChatRowBuilder.build(input(reply([.tool(call("t1", "terminal", #"{"command":"npm test"}"#))], streaming: true),
                                                      running: true) { $0.style = .line }))
         #expect(between?.0.live == true)
-        #expect(between?.1.title == "Running npm test…")
+        #expect(between?.1.title == "Working")
         // Writing its answer: the line has settled.
         let writing = line(ChatRowBuilder.build(input(reply(split, streaming: true), running: true) { $0.style = .line }))
         #expect(writing?.0.live == false)
@@ -208,9 +208,9 @@ struct OneLineRowsTests {
     @Test func aLongRunCountsItsStepsApartFromTheTitle() {
         let three = [call("t1", "terminal", #"{"command":"npm test"}"#), call("t2", "read_file", #"{"path":"/a/README.md"}"#),
                      call("t3", "terminal", #"{"command":"ls"}"#, state: .running)]
-        // Working: the running step names the line, the count at the trailing end.
+        // Working: "Working" (the thinking row names the step), the count at the trailing end.
         let working = line(ChatRowBuilder.build(input(reply(three.map { .tool($0) }, streaming: true), running: true) { $0.style = .line }))
-        #expect(working?.1.title == "Running ls…")
+        #expect(working?.1.title == "Working")
         #expect(working?.1.meta == "3 steps")
         // History with no time known: the summary stays the title (it may be cut short); the count still shows.
         let done = three.map { var c = $0; c.state = .done; return c }
