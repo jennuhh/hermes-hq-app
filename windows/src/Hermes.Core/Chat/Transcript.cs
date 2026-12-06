@@ -1,7 +1,11 @@
 using System.Text.Json.Nodes;
+using Hermes.Core.Asks;
 using Hermes.Core.Attachments;
+using Hermes.Core.Drafts;
 using Hermes.Core.Model;
 using Hermes.Core.Rpc;
+using Hermes.Core.Shopping;
+using Hermes.Core.Travel;
 
 namespace Hermes.Core.Chat;
 
@@ -626,12 +630,26 @@ public sealed class Transcript
         });
     }
 
+    private static JsonNode? ToolArgsNode(JsonNode? p) => p.Get("args") ?? p.Get("arguments") ?? p.Get("input");
+
+    private static string? WholeCardArgsJson(string name, JsonNode? rawArgs)
+    {
+        var obj = rawArgs as JsonObject;
+        return AskCards.WholeArgsText(name, obj)
+            ?? DraftCards.WholeArgsText(name, obj)
+            ?? ShoppingCards.WholeArgsText(name, obj)
+            ?? TravelCards.WholeArgsText(name, obj)
+            ?? HistoryFold.ArgsJson(rawArgs);
+    }
+
     private void ToolStart(JsonNode? p)
     {
         var id = p.Text("tool_id") ?? $"tool-{++_localSeq}";
-        var call = new ToolCall(id, p.Text("name") ?? "tool",
-            HistoryFold.ArgsText(p.Get("args")) ?? p.Text("args_text") ?? p.Text("preview") ?? p.Text("context"),
-            null, ToolState.Running, ArgsJson: HistoryFold.ArgsJson(p.Get("args")) ?? p.Text("args_text"));
+        var name = p.Text("name") ?? "tool";
+        var rawArgs = ToolArgsNode(p);
+        var call = new ToolCall(id, name,
+            HistoryFold.ArgsText(rawArgs) ?? p.Text("args_text") ?? p.Text("preview") ?? p.Text("context"),
+            null, ToolState.Running, ArgsJson: WholeCardArgsJson(name, rawArgs) ?? p.Text("args_text"));
         Status = null;
         Update(Live(), m =>
         {
@@ -656,14 +674,19 @@ public sealed class Transcript
             var result = p.Get("result");
             var summary = p.Text("summary") ?? p.Text("result_text")
                 ?? HistoryFold.Summary(result is JsonValue ? J.AsString(result) : result?.ToJsonString());
+            var rawArgs = ToolArgsNode(p);
+            var nextArgsJson = WholeCardArgsJson(call.Name, rawArgs) ?? p.Text("args_text");
+            var argsJson = call.ArgsJson == null || (nextArgsJson != null && nextArgsJson.Length > call.ArgsJson.Length)
+                ? (nextArgsJson ?? call.ArgsJson)
+                : call.ArgsJson;
             var parts = m.Parts.ToList();
             parts[at] = new ToolPart(call with
             {
                 State = failed ? ToolState.Failed : ToolState.Done,
                 Summary = failed ? HistoryFold.Coerce(p.Get("error")) : summary,
                 DurationSeconds = p.Num("duration_s"),
-                ArgsText = call.ArgsText ?? HistoryFold.ArgsText(p.Get("args")),
-                ArgsJson = call.ArgsJson ?? HistoryFold.ArgsJson(p.Get("args")),
+                ArgsText = call.ArgsText ?? HistoryFold.ArgsText(rawArgs) ?? p.Text("args_text"),
+                ArgsJson = argsJson,
                 ResultText = HistoryFold.Bounded(failed ? HistoryFold.Coerce(p.Get("error"))
                     : result is JsonValue ? J.AsString(result) : result?.ToJsonString() ?? p.Text("result_text")),
             });
