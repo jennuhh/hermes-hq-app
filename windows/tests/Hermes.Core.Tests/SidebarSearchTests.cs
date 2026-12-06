@@ -87,11 +87,11 @@ public class SidebarSearchTests
         if (!Directory.Exists(Path.Combine(root, "App"))) return;
         var header = File.ReadAllText(Path.Combine(root, "App", "Mac", "MacSidebarHeader.swift"));
         foreach (var s in new[] { "accessibilityIdentifier = \"mac-sidebar.tools\"",
-                     "label: \"Search\", tip: \"Search or jump to\u2026 (\u2318K)\", id: \"mac-sidebar.search\"",
-                     "label: \"New Chat\", tip: \"New Chat (\u2318N)\", id: \"mac-sidebar.compose\"",
+                     "label: \"Search\", tip: KeyCommands.tooltip(\"Search or jump to\u2026\", for: KeyCommands.openQuickly), id: \"mac-sidebar.search\"",
+                     "label: \"New Chat\", tip: KeyCommands.tooltip(\"New Chat\", for: KeyCommands.newChat), id: \"mac-sidebar.compose\"",
                      "KeyCommands.openQuickly", "KeyCommands.newChat",
-                     "UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.09)",
-                     "UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.055)" })
+                     "HQPalette.label.withAlphaComponent(dark ? 0.14 : 0.09)",
+                     "HQPalette.label.withAlphaComponent(dark ? 0.08 : 0.055)" })
             Assert.Contains(s, header);
         var workspaceBar = File.ReadAllText(Path.Combine(root, "App", "Mac", "MacWorkspaceBar.swift"));
         Assert.Contains("searchButton.accessibilityIdentifier = \"mac-sidebar.search\"", workspaceBar);
@@ -99,7 +99,7 @@ public class SidebarSearchTests
         Assert.Contains("search: 17, shortcut: 14.5,", type);
         Assert.Contains("static let shipping = current", type);
         var sidebar = File.ReadAllText(Path.Combine(root, "App", "Mac", "MacSidebar.swift"));
-        Assert.Contains("withAlphaComponent(0.5)", sidebar);
+        Assert.Contains("withAlphaComponent(0.56)", sidebar);
     }
 
     private static string RepoRoot()
