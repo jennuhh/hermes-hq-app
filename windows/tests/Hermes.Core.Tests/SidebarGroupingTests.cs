@@ -51,4 +51,13 @@ public class SidebarGroupingTests
         Assert.True(SidebarToolGroups.IsToolsHeaderKey("tools:setup"));
         Assert.False(SidebarToolGroups.IsToolsHeaderKey("pinned"));
     }
+
+    [Fact]
+    public void PartitionAssignsCodingRepositoryAndConnectAppsToExpectedGroups()
+    {
+        var groups = SidebarToolGroups.Partition(["coding-repository", "connect-apps"]);
+        Assert.Equal(["Workspace", "Integrations"], groups.Select(g => g.Title));
+        Assert.Equal(["coding-repository"], groups[0].PlaceIds);
+        Assert.Equal(["connect-apps"], groups[1].PlaceIds);
+    }
 }
