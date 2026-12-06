@@ -13,9 +13,11 @@ public class SidebarGroupingTests
             new("sessions", "Sessions", false),
             new("tasks", "Tasks", true),
             new("settings", "Settings", true),
+            new("plugin-page", "Plugin Page", true),
         };
         var layout = new SidebarLayout();
         Assert.Equal(["tasks"], layout.Tools(all));
+        Assert.DoesNotContain(layout.AddRows(all), p => p.Id == SidebarLayout.PluginPagePlaceId);
     }
 
     [Fact]
