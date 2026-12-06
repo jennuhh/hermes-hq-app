@@ -416,7 +416,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         // [composer-bar] In the bar the mic's disc sits 8 pt before the circle.
         // [live words] From the row's own bottom, never the field's last frame: the screen asks while the bar is growing
         // to two rows, before the field has moved, and the recorder's circle drew 22 pt above its row.
-        let y = bounds.height - ChatMetrics.control / 2 - toolbarPad
+        let y = bounds.height - ChatMetrics.control / 2 - controlPad
         if Self.oneBox {
             let step: CGFloat = Self.macPlainBox && ComposerStyle.isCompact ? dp(44) : dp(36)
             return CGPoint(x: primaryButton.frame.midX - step, y: y)
@@ -499,6 +499,18 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// [composer-expand] In two rows the buttons sit 4 pt further in from the card's edges (8 pt to the discs' edges),
     /// and the card's corner grows by as much, so the discs stay concentric with it and don't crowd its corners.
     private var toolbarPad: CGFloat { expanded ? barScaled(4) : 0 }
+    /// [compact-composer] Extra breathing room around the Compact single-row pill: 4 pt per side in the iOS glass bar
+    /// (52 pt pill, 8 pt clear around every 36 pt disc and concentric 26 pt corners) and 2 design points on Mac.
+    private var compactPad: CGFloat {
+        guard ComposerStyle.isCompact else { return 0 }
+        if barMode { return barScaled(4) }
+        if Self.macPlainBox { return dp(2) }
+        return 0
+    }
+    /// Vertical and horizontal inset of the control row from the pill's outer edges.
+    private var controlPad: CGFloat { expanded ? toolbarPad : compactPad }
+    /// Single-line floor height for the composer bar (52 pt on iPhone Compact, 44 pt in one-row Classic).
+    var minFieldHeight: CGFloat { ChatMetrics.control + 2 * compactPad }
     /// Where the mic sits: a glyph in the field beside the circle (the Desktop Look), or [composer-expand] on its own
     /// disc 8 pt before the circle (the iOS look's bar, in one row or two). Owner 2026-10-31: ☰ and the mic gaining
     /// their glass only when the field was tapped "feels wrong", so the bar's buttons wear it from the start.
@@ -799,7 +811,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             probe.text = "Message"
             oneLineFit = (key, ceil(probe.sizeThatFits(CGSize(width: dp(400), height: CGFloat.greatestFiniteMagnitude)).height))
         }
-        return max(0, min(dp(3), (oneLineFit?.height ?? 0) - ChatMetrics.control))
+        return max(0, min(dp(3), (oneLineFit?.height ?? 0) - minFieldHeight))
     }
     private var oneLineFit: (key: String, height: CGFloat)?
 
@@ -858,7 +870,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         }
         editBanner?.frame = CGRect(x: bannerSide, y: 0, width: max(0, bounds.width - 2 * bannerSide), height: reservedBannerHeight)
         // [composer-bar] The bar's trailing end: the circle is drawn 4 pt in from the bar's edge.
-        let pad = toolbarPad
+        let pad = controlPad
         primaryButton.frame = CGRect(x: bounds.width - side - c - primaryInset - pad, y: bounds.height - c - pad, width: c, height: c)
         // MENUS: ☰ then the accessories (+) at the leading edge, bottom-aligned with the primary button. Hidden for the
         // recorder, they keep their own places (verify round 2: both sat at the leading edge, on top of each other, and
@@ -934,11 +946,12 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             modelChip.frame = CGRect(x: (start + (room - w) / 2).rounded(), y: (p.midY - h / 2).rounded(), width: w, height: h)
         }
         // [composer-bar] The recorder keeps clear of the circle at the bar's end, as it did beside the old field.
-        let recorderLead: CGFloat = barMode && keepsPlusInRecorder ? leadingStep : 0
-        let recorderTrail = barMode ? c + barScaled(2) : 0
+        let recorderLead: CGFloat = barMode && keepsPlusInRecorder ? pad + leadingStep : 0
+        let recorderTrail = barMode ? c + pad + barScaled(2) : 0
         // [live words] Under the words the recorder has the bar's bottom row, where it sat before the bar grew.
         let recorderHeight = heardShown ? c : field.bounds.height
-        recorderContent?.frame = CGRect(x: recorderLead, y: field.bounds.height - recorderHeight,
+        let recorderY = heardShown ? field.bounds.height - recorderHeight - pad : 0
+        recorderContent?.frame = CGRect(x: recorderLead, y: recorderY,
                                         width: max(0, field.bounds.width - recorderLead - recorderTrail), height: recorderHeight)
         if heardShown { heardView.frame = heardFrame(fieldW: fieldW, fieldX: lead) }
         applySurfaces(side: side, rowTop: rowTop + chip)
@@ -1048,7 +1061,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             // [mac] The iOS look's box rounder, as a Mac text field in Messages is; Compact uses a full Grok pill.
             desktopBox.layer.cornerRadius = Theme.isDesktop
                 ? min(ChatMetrics.bubbleRadius, box.height / 2)
-                : (ComposerStyle.isCompact ? min(box.height / 2, dp(28)) : Self.macBoxRadius)
+                : (ComposerStyle.isCompact ? min(box.height / 2, dp(32)) : Self.macBoxRadius)
             desktopBox.layer.cornerCurve = .continuous
             desktopBox.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
             let dark = traitCollection.userInterfaceStyle == .dark
@@ -1080,9 +1093,9 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// alike (owner 2026-11-08: "have the radius that the user picks for the chat bubble affect it"): 4 pt above them,
     /// as the discs sit 8 pt in, up to the iOS look's own corner at the slider's end.
     private var barRadius: CGFloat {
-        let round = ChatMetrics.control / 2 + toolbarPad
+        let round = ChatMetrics.control / 2 + controlPad
         guard Theme.isDesktop else { return round }
-        return min(round, ChatMetrics.bubbleRadius + toolbarPad)
+        return min(round, ChatMetrics.bubbleRadius + controlPad)
     }
 
     @objc private func backdropChanged() { setNeedsLayout() }
@@ -1175,8 +1188,9 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         } else {
             leadCount = CGFloat(leadingViews.count)
         }
-        let lead = side + leadCount * leadingStep
-        return (lead, width - side - c - ChatMetrics.composerGap - lead - primaryInset)
+        let pad = controlPad
+        let lead = side + pad + leadCount * leadingStep
+        return (lead, width - side - c - ChatMetrics.composerGap - lead - primaryInset - pad)
     }
 
     /// From one leading button (+, ☰) to the next. [desktoplook] 32 pt apart, close like the
@@ -1199,11 +1213,12 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         // [composer-expand] Two rows: the text has the whole top row, in line with the + disc's edge.
         if expanded { return (barScaled(16), max(0, fieldW - 2 * barScaled(16))) }
         let c = ChatMetrics.control
+        let pad = controlPad
         let count = CGFloat(leadingViews.count)
         // [composer-plus] The text keeps 10 pt clear of the last disc's edge (+ or ☰), and of the mic / dictate disc.
-        let lead = count > 0 ? (count - 1) * leadingStep + c + 6 : padH + 2
+        let lead = count > 0 ? pad + (count - 1) * leadingStep + c + 6 : padH + 2
         let micRoom = barScaled(22) + micDiscRadius + 10
-        let trail = c + (micShown || dictateShown ? micRoom : barScaled(4))
+        let trail = pad + c + (micShown || dictateShown ? micRoom : barScaled(4))
         return (lead, max(0, fieldW - lead - trail))
     }
 
@@ -1217,7 +1232,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
     private var textInsets: UIEdgeInsets {
         let line = textView.font?.lineHeight ?? 20
-        let v = max(dp(8), ((ChatMetrics.control - line) / 2).rounded(.down))
+        let v = max(dp(8), ((minFieldHeight - line) / 2).rounded(.down))
         // [mac-message-box] The words' capitals stand above the middle of their line, so centred by the line they sat
         // 3 pt above the ☰, +, model name and mic (measured: capitals' middle 987.5, the glyphs' 990.5). One line only.
         let drop: CGFloat = Self.macPlainBox && !expanded ? min(MacMessageBox.textDrop, v - dp(8)) : 0
@@ -1265,7 +1280,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             // [live words] The words, then the recorder's one-row height under them.
             let words = heardFrame(fieldW: geometry.fieldW, fieldX: geometry.lead)
             measuredWidth = bounds.width > 0 ? words.width : -1
-            setFieldHeight(words.maxY + heardGap + ChatMetrics.control, notify: notify, fromLayout: fromLayout)
+            setFieldHeight(words.maxY + heardGap + ChatMetrics.control + controlPad, notify: notify, fromLayout: fromLayout)
             return
         }
         let width = rowWidth > 0 ? textWidth(fieldW: geometry.fieldW) : 280 - 2 * ChatMetrics.fieldPadH
@@ -1278,7 +1293,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let maxH = ceil(line * CGFloat(maxLines) + textInsets.top + textInsets.bottom)
         // [composer-expand] Two rows: the text's row is as tall as its lines (no 44 pt floor), so one short line doesn't
         // leave an empty band above the buttons.
-        let h = max(expanded ? 0 : ChatMetrics.control, min(ceil(fitting), maxH)) + toolbarHeight
+        let h = max(expanded ? 0 : minFieldHeight, min(ceil(fitting), maxH)) + toolbarHeight
         let scrolls = fitting > maxH + 0.5
         if textView.isScrollEnabled != scrolls { textView.isScrollEnabled = scrolls }
         setFieldHeight(h, notify: notify, fromLayout: fromLayout)

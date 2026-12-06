@@ -73,7 +73,13 @@ import UIKit
         composer.layoutIfNeeded()
 
         let compactHeight = composer.intrinsicContentSize.height
-        #expect(compactHeight <= ChatMetrics.control + 1, "Compact bar stays one row at rest (\(compactHeight))")
+        #expect(abs(compactHeight - composer.minFieldHeight) < 0.5, "Compact bar uses its single-row pill height at rest (\(compactHeight) vs \(composer.minFieldHeight))")
+        #expect(compactHeight > ChatMetrics.control, "Compact pill leaves vertical breathing room around its controls (\(compactHeight))")
+        composer.frame = CGRect(x: 0, y: 0, width: 390, height: compactHeight)
+        composer.layoutIfNeeded()
+        #expect(abs(plus.center.y - compactHeight / 2) < 0.5, "+ stays vertically centred inside the taller Compact pill")
+        #expect(abs(composer.primaryView.center.y - compactHeight / 2) < 0.5, "Primary button stays vertically centred inside the taller Compact pill")
+        #expect(abs(composer.micCenter.y - compactHeight / 2) < 0.5, "Mic stays vertically centred inside the taller Compact pill")
         #expect(composer.commandsButton.isHidden, "Compact bar moves ☰ Commands into +")
         #expect(composer.modelChip.isHidden, "Compact bar moves the model pill into +")
         #expect(!plus.isHidden)

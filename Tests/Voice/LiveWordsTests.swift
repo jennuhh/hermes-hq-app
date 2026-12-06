@@ -400,6 +400,9 @@ struct LiveWordsComposerTests {
     /// The owner, 2026-11-01: while recording the bar grows to the two rows it has for typing, the words where typed
     /// words go. The recorder's row keeps its height and its place at the bottom; the words row goes with the recorder.
     @Test func recordingWithWordsGrowsTheBarToTwoRows() throws {
+        let prior = ComposerStyle.debugOverride
+        ComposerStyle.debugOverride = .classic
+        defer { ComposerStyle.debugOverride = prior }
         guard let (window, composer) = hosted() else { Issue.record("no window scene"); return }
         settle(composer)
         let twoRows = composer.intrinsicContentSize.height   // the iOS look's bar at rest (owner 2026-11-01: always two rows)
@@ -437,6 +440,33 @@ struct LiveWordsComposerTests {
         settle(composer)
         #expect(abs(composer.intrinsicContentSize.height - twoRows) < 0.5, "the recorder gone, the two rows again")
         composer.heard = nil
+        _ = window
+    }
+
+    @Test func compactPillKeepsItsHeightUnderTheRecorderAndGrowsForLiveWords() throws {
+        let prior = ComposerStyle.debugOverride
+        ComposerStyle.debugOverride = .compact
+        defer { ComposerStyle.debugOverride = prior }
+        guard let (window, composer) = hosted() else { Issue.record("no window scene"); return }
+        settle(composer)
+        let atRest = composer.intrinsicContentSize.height
+        #expect(abs(atRest - composer.minFieldHeight) < 0.5, "Compact rests at its breathing-room pill height (\(atRest))")
+
+        let recorder = UIView()
+        composer.recorderContent = recorder
+        settle(composer)
+        #expect(abs(composer.intrinsicContentSize.height - atRest) < 0.5, "holding the mic never shifts the pill under the finger")
+
+        composer.heard = ComposerView.Heard(words: LiveWordsText(), listening: true)
+        settle(composer)
+        #expect(composer.intrinsicContentSize.height > atRest + 20, "\"Listening…\" opens the words row above the recorder")
+        #expect(abs(recorder.frame.height - ChatMetrics.control) < 0.5)
+        #expect(composer.heardView.frame.maxY <= recorder.frame.minY + 0.5)
+
+        composer.recorderContent = nil
+        composer.heard = nil
+        settle(composer)
+        #expect(abs(composer.intrinsicContentSize.height - atRest) < 0.5)
         _ = window
     }
 }
