@@ -134,13 +134,16 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
             selectedTitle[.foregroundColor] = selectedColor
             layout.selected.titleTextAttributes = selectedTitle
         }
-        for state in [appearance.stackedLayoutAppearance.normal, appearance.stackedLayoutAppearance.selected] {
-            state.badgeBackgroundColor = barBadgesShown ? nil : .clear
-            state.badgeTextAttributes = barBadgesShown ? [:] : [.foregroundColor: UIColor.clear]
-            state.badgePositionAdjustment = TabBadgeOverlay.shift
+        for layout in [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance] {
+            for state in [layout.normal, layout.selected] {
+                state.badgeBackgroundColor = barBadgesShown ? nil : .clear
+                state.badgeTextAttributes = barBadgesShown ? [:] : [.foregroundColor: UIColor.clear]
+                state.badgePositionAdjustment = TabBadgeOverlay.shift
+            }
         }
         tabBar.standardAppearance = appearance
-        if tabBar.scrollEdgeAppearance != nil { tabBar.scrollEdgeAppearance = appearance }
+        // nil uses UIKit's default at the scroll edge, which draws a second badge behind our overlay.
+        tabBar.scrollEdgeAppearance = appearance
     }
 
     override func viewDidLayoutSubviews() {

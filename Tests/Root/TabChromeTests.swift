@@ -3,7 +3,7 @@ import Testing
 import UIKit
 @testable import HermesHQNative
 
-@MainActor struct TabChromeTests {
+@MainActor @Suite(.serialized) struct TabChromeTests {
     private func tabs() -> MainTabController {
         MainTabController(services: FakeAppServices()) { ChatViewController(session: $0) }
     }
@@ -17,6 +17,81 @@ import UIKit
             tabs.selectedIndex = index
             #expect(tabs.bottomAccessory == nil)
         }
+    }
+
+    /// Every possible bar destination shares badge suppression, including Jobs and custom Tasks/Settings tabs.
+    @Test func everyTabKeepsOneBadgeRenderer() throws {
+        let savedOrder = UserDefaults.standard.object(forKey: TabOrder.key)
+        defer {
+            if let savedOrder { UserDefaults.standard.set(savedOrder, forKey: TabOrder.key) }
+            else { UserDefaults.standard.removeObject(forKey: TabOrder.key) }
+        }
+        let choices = HQTab.movable.map(TabChoice.main) + TabChoice.pageIDs.map(TabChoice.page)
+        for choice in choices {
+            // No notification: isolate this controller from other controllers observing the owner's tab order.
+            UserDefaults.standard.set(["bots", choice.key], forKey: TabOrder.key)
+            let tabs = tabs()
+            tabs.loadViewIfNeeded()
+            let overlay = try #require(tabs.badgeOverlay)
+            func page(tag: Int, title: String) -> UIViewController {
+                let page = UIViewController()
+                page.tabBarItem = UITabBarItem(title: title, image: UIImage(systemName: "circle"), tag: tag)
+                return page
+            }
+            let candidate = page(tag: choice.tag, title: choice.key)
+            let controllers = choice == .main(.bots)
+                ? [candidate, page(tag: HQTab.more.rawValue, title: "More")]
+                : [page(tag: HQTab.bots.rawValue, title: "Bots"), candidate, page(tag: HQTab.more.rawValue, title: "More")]
+            tabs.setViewControllers(controllers, animated: false)
+            #expect(tabs.tabBar.items?.contains { $0 === candidate.tabBarItem } == true, "\(choice.key) is on the tested bar")
+            for (index, controller) in controllers.enumerated() { controller.tabBarItem.badgeValue = String(index + 2) }
+            let counts = controllers.map { $0.tabBarItem.badgeValue }
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                tabs.traitOverrides.userInterfaceStyle = style
+                for index in controllers.indices {
+                    tabs.selectedIndex = index
+                    tabs.tabBar.scrollEdgeAppearance = nil
+                    overlay.onChange?(true)
+                    tabs.badgeChanged()
+                    for appearance in [tabs.tabBar.standardAppearance, try #require(tabs.tabBar.scrollEdgeAppearance)] {
+                        for layout in [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance] {
+                            for state in [layout.normal, layout.selected] {
+                                #expect(state.badgeBackgroundColor == UIColor.clear, "\(choice.key)")
+                                #expect(state.badgeTextAttributes[.foregroundColor] as? UIColor == UIColor.clear, "\(choice.key)")
+                            }
+                        }
+                    }
+                    #expect(controllers.map { $0.tabBarItem.badgeValue } == counts, "custom bars and VoiceOver retain every count")
+                    #expect(tabs.bottomAccessory == nil)
+                }
+            }
+            overlay.onChange?(false)
+            let fallback = UITabBarAppearance().stackedLayoutAppearance.normal.badgeBackgroundColor
+            #expect(tabs.tabBar.standardAppearance.stackedLayoutAppearance.normal.badgeBackgroundColor == fallback)
+            #expect(tabs.tabBar.scrollEdgeAppearance?.stackedLayoutAppearance.normal.badgeBackgroundColor == fallback)
+        }
+    }
+    @Test func overlaySuppressesSystemBadgesInEveryBarAppearance() throws {
+        let tabs = tabs()
+        tabs.loadViewIfNeeded()
+        let overlay = try #require(tabs.badgeOverlay)
+        tabs.controller(for: .sessions)?.tabBarItem.badgeValue = "2"
+        // A nil scroll-edge appearance asks UIKit for its default, not the customized standard appearance.
+        tabs.tabBar.scrollEdgeAppearance = nil
+        overlay.onChange?(true)
+        for appearance in [tabs.tabBar.standardAppearance, try #require(tabs.tabBar.scrollEdgeAppearance)] {
+            for layout in [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance] {
+                for state in [layout.normal, layout.selected] {
+                    #expect(state.badgeBackgroundColor == UIColor.clear)
+                    #expect(state.badgeTextAttributes[.foregroundColor] as? UIColor == UIColor.clear)
+                }
+            }
+        }
+        #expect(tabs.controller(for: .sessions)?.tabBarItem.badgeValue == "2", "VoiceOver and custom bars retain the count")
+        overlay.onChange?(false)
+        let defaultColor = UITabBarAppearance().stackedLayoutAppearance.normal.badgeBackgroundColor
+        #expect(tabs.tabBar.standardAppearance.stackedLayoutAppearance.normal.badgeBackgroundColor == defaultColor)
+        #expect(tabs.tabBar.scrollEdgeAppearance?.stackedLayoutAppearance.normal.badgeBackgroundColor == defaultColor)
     }
 
     @Test func escapeContextFromTheControllerTree() throws {
