@@ -7,6 +7,8 @@ import Foundation
 nonisolated enum MoreSearch {
     enum Kind: String, Sendable, CaseIterable {
         case goTo, bots, sessions, settings, actions
+        /// [one-table] Open Quickly's menu bar commands (the Mac's `KeyCommands.table`), each with its key.
+        case commands
         var title: String {
             switch self {
             case .goTo: "Go To"
@@ -14,6 +16,7 @@ nonisolated enum MoreSearch {
             case .sessions: "Sessions"
             case .settings: "Settings"
             case .actions: "Actions"
+            case .commands: "Commands"
             }
         }
     }
@@ -26,6 +29,8 @@ nonisolated enum MoreSearch {
         var detail: String = ""
         var keywords: [String] = []
         var symbol: String? = nil
+        /// [one-table] The key that runs it, as the menu bar draws it ("⇧⌘L"), shown as a keycap at the row's end.
+        var keys: String? = nil
     }
 
     struct Group: Sendable, Equatable {

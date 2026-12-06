@@ -236,6 +236,23 @@ nonisolated enum ToolNowRows {
         input.activity.style == .bottom && input.isRunning && m.role == .assistant && input.messages.last?.id == m.id
     }
 
+    /// A step in a few words ("reading package.json"); a message to another bot names it as the roster does
+    /// ("messaging Ivy", not its handle).
+    static func phrase(_ call: ToolCall, bots: [DeliveryMessages.Seat]) -> String {
+        guard call.name == BotDMs.tool, let target = ToolArgs.parse(call.argsText)["target"]?.string else { return ToolNow.phrase(call) }
+        return "messaging " + ToolNow.short(BotDMs.sender(target, roster: bots).name)
+    }
+
+    /// [live-line] Owner 2026-12-05 (Grok Bot design study, step 4): a working line names the work. The step's verb
+    /// phrase whenever one is known ("Reading package.json…", "Searching the web…"); "Thinking…" while it thinks with
+    /// no step yet; "Working…" only when nothing at all is known.
+    static func liveLine(step: String?, thinking: Bool = false) -> String {
+        if let step = step?.trimmingCharacters(in: .whitespacesAndNewlines), !step.isEmpty {
+            return step.hasSuffix("…") ? step.prefix(1).uppercased() + step.dropFirst() : LiveSteps.line(step)
+        }
+        return thinking ? "Thinking…" : "Working…"
+    }
+
     /// The step the row names: the reply's newest step, running or just finished, until the reply writes. A finished
     /// one stays through the thinking after it (owner, 2026-10-27: the row never showed a step; on the phone 60% of
     /// steps ended in under a second and the thinking between them took ~4 s, so it said "is thinking…" nearly always).
@@ -427,6 +444,8 @@ nonisolated enum ChatRowBuilder {
             scan -= 1
         }
         let today = LocalDay.number(input.now)
+        // [receipts] Answered approvals' lines, by the message each goes under.
+        let receiptsAt = PromptRows.receiptPlaces(input.prompts?.receipts ?? [], messages: messages)
         // [idle] A run that spans day lines draws none inside it; the one over it, when it leads its message, names the
         // run's first and last days.
         var insideRun = Set<Int>()
@@ -463,6 +482,7 @@ nonisolated enum ChatRowBuilder {
                 if group.head == here { rows += UpdateGroups.rows(group, input: input, rows: made) }
             }
             if !input.threads.isEmpty { rows += ThreadRows.rows(under: m, input: input) }   // [threads]
+            if let receipts = receiptsAt[index] { rows += PromptRows.receiptRows(receipts, under: m, scope: input.scope) }   // [receipts]
             owners.append(contentsOf: Array(repeating: index, count: rows.count - before))
         }
         // Waiting capsule: the turn runs and nothing of the reply is visible yet. [questions] Not while the turn waits on
@@ -542,11 +562,7 @@ nonisolated enum ChatRowBuilder {
         // [thinking] The bot by name, not the model (owner, 2026-10-27: "Waiting for <model>" said nothing useful).
         // [toolnow] The newest step, in a few words ("Ivy is reading package.json…"), else "is thinking…" (before the first).
         let call = ToolNowRows.latest(input.messages.last)
-        let step = call.map { call in
-            // A message to another bot names it as the roster does ("messaging Ivy", not its handle).
-            guard call.name == BotDMs.tool, let target = ToolArgs.parse(call.argsText)["target"]?.string else { return ToolNow.phrase(call) }
-            return "messaging " + ToolNow.short(BotDMs.sender(target, roster: input.bots).name)
-        }
+        let step = call.map { ToolNowRows.phrase($0, bots: input.bots) }
         let label = ActivityRows.waitingLabel("\(input.speakerName) is \(step ?? "thinking")…", input: input)   // [activity] §8.2
         // No face on it (owner, 2026-10-27): the typing dots and the words only.
         var row = WaitingRow(label: label, since: TurnClock.start(turn))
@@ -1230,8 +1246,8 @@ nonisolated enum ChatRowBuilder {
             title = "Thinking"
             glyph = .thinking
         } else if working, let step = steps.last, ToolNowRows.speaksFor(m, input: input) {
-            // [toolnow] The thinking row under it names the step that runs; this line doesn't say it twice.
-            title = "Working"
+            // [live-line] It names the step too ("Reading package.json…"), not a bare "Working" (design study step 4).
+            title = ToolNowRows.liveLine(step: ToolNowRows.phrase(step, bots: input.bots))
             glyph = ChatRunSummary.glyph(forSummary: ChatRunSummary.summarize([step], live: true))
             if steps.count > 1 { meta = "\(steps.count) steps" }
         } else if working, let step = steps.last {
@@ -1512,6 +1528,7 @@ nonisolated enum ChatRowBuilder {
             case .draft(let d): return d.isQuietFolded
             case .ask(let a): return a.isQuietFolded
             case .settled(let s): return s.isQuietFolded
+            case .receipt: return true   // [receipts]
             default: return false
             }
         case .activity(.tasksAdded(let t)):

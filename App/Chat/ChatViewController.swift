@@ -5287,9 +5287,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     /// The open requests changed: the newest rows (the card, the note) are rebuilt on the next apply. `closingGap`: an
     /// answered card's row goes now; at the newest end the rows above glide down into its place instead of jumping.
-    func promptsDidChange(closingGap: Bool = false) {
+    func promptsDidChange(closingGap: Bool = false, touching: [String] = []) {
         guard isViewLoaded else { return }
         if closingGap { promptGapPending = true }
+        pendingTouched += touching   // [receipts] an answered approval's line under its message
         if let last = session.messages.last?.id { pendingTouched.append(last) } else { pendingNewest = true }
         updateVerificationCodeBanner()
         scheduleFlush()

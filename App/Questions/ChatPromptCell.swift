@@ -209,6 +209,7 @@ final class ChatPromptCell: ChatBaseCell {
             textViews.append(v)
         }
         for (i, v) in textViews.enumerated() {
+            v.isAccessibilityElement = false
             if i < l.texts.count {
                 v.isHidden = false
                 v.frame = l.texts[i].frame
@@ -309,6 +310,14 @@ final class ChatPromptCell: ChatBaseCell {
                     draftToggle.isHidden = true
                     draftToggleOutline = nil
                     card.accessibilityIdentifier = "clarify.note"
+                    if case .receipt = spec.kind, let line = textViews.first {
+                        // [receipts] No card: the line itself is what VoiceOver reads.
+                        line.isAccessibilityElement = true
+                        line.accessibilityLabel = l.accessibility
+                        line.accessibilityIdentifier = "approval.receipt"
+                        contentView.accessibilityElements = [line]
+                        return
+                    }
                     contentView.accessibilityElements = shoppingAccessibility(card: card)   // [shopping]
                         ?? travelAccessibility()                                           // [travel]
                         ?? askAccessibility(card: card)                                    // [asks]

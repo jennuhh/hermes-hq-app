@@ -7,8 +7,8 @@ import UIKit
 final class MacSidebarHeader: UIView {
     static let totalHeight: CGFloat = MacGlassShell.topBarHeight
 
-    private let searchButton = HeaderIconButton(symbol: "magnifyingglass", label: "Search", tip: "Search or jump to… (⌘K)", id: "mac-sidebar.search")
-    private let composeButton = HeaderIconButton(symbol: "square.and.pencil", label: "New Chat", tip: "New Chat (⌘N)", id: "mac-sidebar.compose")
+    private let searchButton = HeaderIconButton(symbol: "magnifyingglass", label: "Search", tip: KeyCommands.tooltip("Search or jump to…", for: KeyCommands.openQuickly), id: "mac-sidebar.search")
+    private let composeButton = HeaderIconButton(symbol: "square.and.pencil", label: "New Chat", tip: KeyCommands.tooltip("New Chat", for: KeyCommands.newChat), id: "mac-sidebar.compose")
 
     override init(frame: CGRect) {
         super.init(frame: frame)

@@ -58,7 +58,7 @@ struct MoreSearchTests {
         #expect(groups[0].rows.first?.title == "Webhooks")
         #expect(groups[1].rows.map(\.title) == ["Webster"])
         #expect(MoreSearch.first(groups)?.item.id == "webhooks")
-        #expect(MoreSearch.Kind.allCases.map(\.title) == ["Go To", "Bots", "Sessions", "Settings", "Actions"])
+        #expect(MoreSearch.Kind.allCases.map(\.title) == ["Go To", "Bots", "Sessions", "Settings", "Actions", "Commands"])
     }
 
     /// [Mac AAA 2026-11-16] Open Quickly's mark starts on the row named exactly what was typed ("New Chat" is an action,

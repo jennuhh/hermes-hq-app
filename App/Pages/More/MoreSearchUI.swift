@@ -147,6 +147,7 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
         case .sessions: colour = .systemTeal; symbol = "bubble.left.and.bubble.right"
         case .settings: colour = .systemGray; symbol = "gearshape"
         case .actions: colour = .systemOrange; symbol = item.symbol ?? "bolt"
+        case .commands: colour = .systemGray; symbol = item.symbol ?? "command"   // [one-table]
         }
         return MoreRow(id: item.id, title: item.title, symbol: symbol, image: nil, tile: colour, make: { nil })
     }
@@ -165,7 +166,7 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
             let head = MorePages.context?.bots.first { $0.id == id }?.head
             return (BotFaces.shared.faceImage(profile: id, raw: head, side: side, scale: traits.displayScale,
                                               dark: traits.userInterfaceStyle == .dark, shape: .appIcon), false)
-        case .goTo, .settings, .actions:
+        case .goTo, .settings, .actions, .commands:
             guard Theme.isDesktop else { return (tile(kind, item), false) }
             return (MoreViewController.macGlyph(row(kind, item)), true)
         }
@@ -388,6 +389,8 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
             if case .root(let id) = entry.target, id.hasPrefix("row:") { root.reveal(id) }
         case .actions:
             run(item.id, context: context, navigation: navigation)
+        case .commands:
+            break   // [one-table] Open Quickly's own (`MacOpenQuickly.runCommand`); More's search lists none
         }
     }
 

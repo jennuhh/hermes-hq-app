@@ -535,7 +535,7 @@ final class MacSidebar: UIView {
         footOutline(settingsButton)
         settingsButton.accessibilityIdentifier = "mac-sidebar.settings"
         settingsButton.accessibilityLabel = "Settings"
-        settingsButton.toolTip = "Settings (⌘,)"
+        settingsButton.toolTip = KeyCommands.tooltip("Settings", for: KeyCommands.settings)
         settingsButton.addAction(UIAction { _ in MacSettingsWindow.toggle() }, for: .touchUpInside)
         addSubview(settingsButton)
         gatewayDot.translatesAutoresizingMaskIntoConstraints = false
@@ -699,6 +699,14 @@ final class MacSidebar: UIView {
         // [pinned-only] Pinned Bots Only flipped (Settings › Sidebar, the sidebar's own menu): the bots again.
         sceneTokens.append(NotificationCenter.default.addObserver(forName: Self.pinnedOnlyChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.botsChanged() }
+        })
+        // [cmd-hold] ⌘ held alone: each place ⌘1…⌘9 picks shows its number (in the window that has the keyboard).
+        sceneTokens.append(NotificationCenter.default.addObserver(forName: MacCommandHold.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let on = MacCommandHold.showing && self.window?.isKeyWindow == true
+                self.rows.forEach { $0.showNumber(on) }
+            }
         })
         // [sidebar-usage] The plans' numbers changed, or Settings › Tabs turned the block on or off.
         for name in [SidebarUsageStore.changed, SidebarUsageStore.shownChanged] {
@@ -1945,7 +1953,7 @@ final class MacSidebar: UIView {
         toggle.setImage(UIImage(systemName: "sidebar.left"), for: .normal)
         toggle.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: (folded ? 19 : 15) * Self.chrome, weight: .regular), forImageIn: .normal)
         toggle.accessibilityLabel = folded ? "Show Sidebar" : "Hide Sidebar"
-        toggle.toolTip = "\(folded ? "Show Sidebar" : "Hide Sidebar") (⌃⌘S)"
+        toggle.toolTip = KeyCommands.tooltip(folded ? "Show Sidebar" : "Hide Sidebar", for: KeyCommands.toggleSidebar)
         NSLayoutConstraint.deactivate(toggleSize + [toggleLeading, toggleCentre])
         toggleSize = [toggle.widthAnchor.constraint(equalToConstant: size), toggle.heightAnchor.constraint(equalToConstant: size)]
         NSLayoutConstraint.activate(toggleSize + [folded ? toggleCentre : toggleLeading])
@@ -1999,7 +2007,8 @@ final class MacSidebar: UIView {
         }
         settingsDot.isHidden = !shown
         settingsButton.accessibilityValue = shown ? spoken : nil
-        settingsButton.toolTip = shown ? (spoken.map { "Settings (⌘,): \($0)" } ?? "Settings (⌘,)") : "Settings (⌘,)"
+        let settingsTip = KeyCommands.tooltip("Settings", for: KeyCommands.settings)
+        settingsButton.toolTip = shown ? (spoken.map { "\(settingsTip): \($0)" } ?? settingsTip) : settingsTip
     }
     private let settingsDot = UIView()
     private var settingsDotConstraints: [NSLayoutConstraint] = []
@@ -2754,6 +2763,8 @@ private final class Row: UIControl {
     private var deferSingleClick: (() -> Bool)?
 
     private let shortcut: Int?
+    /// [cmd-hold] Its ⌘ number while ⌘ is held (`MacCommandHold`), made the first time.
+    private var numberBadge: MacCommandNumberBadge?
     var badge: String? { didSet { showBadge() } }
     /// [mac-sidebar] The place this row shows (one of `MainTabController.placedTabs`).
     weak var controller: UIViewController?
@@ -2916,12 +2927,39 @@ private final class Row: UIControl {
 
     func imageChanged() { icon.icon = Self.image(item, folded: folded); showBadge() }   // "N running" comes with it
 
+    /// [cmd-hold] Shows or hides the ⌘ number: at the row's end where the count is (the count steps aside), or on the
+    /// folded rail at the icon's corner where its dot is.
+    func showNumber(_ on: Bool) {
+        guard let shortcut, !isHidden || !on else { return }
+        let badge = numberBadge ?? {
+            let made = MacCommandNumberBadge(number: shortcut)
+            made.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(made)
+            if folded {
+                NSLayoutConstraint.activate([
+                    made.centerXAnchor.constraint(equalTo: icon.trailingAnchor, constant: -dp(2)),
+                    made.centerYAnchor.constraint(equalTo: icon.centerYAnchor, constant: -dp(8)),
+                ])
+            } else {
+                NSLayoutConstraint.activate([
+                    made.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -MacSidebar.edgeInset),
+                    made.centerYAnchor.constraint(equalTo: centerYAnchor),
+                ])
+            }
+            numberBadge = made
+            return made
+        }()
+        badge.show(on)
+        if folded { dot.alpha = on ? 0 : 1 } else { count.alpha = on ? 0 : 1 }
+    }
+
     /// [tabmotion] The icon's tap motion (`TabMotion`).
     func playMotion() { TabMotion.play(in: icon, source: icon.icon) }
 
     private func showBadge() {
         let name = [item.title, folded ? badge.flatMap { $0.isEmpty ? nil : $0 } : nil].compactMap { $0 }.joined(separator: " · ")
-        toolTip = shortcut.map { "\(name) (⌘\($0))" } ?? name
+        // [one-table] The key as View's ⌘1…⌘9 item has it (its propertyList is the number less one).
+        toolTip = shortcut.map { KeyCommands.tooltip(name, for: KeyCommands.selectTab, propertyList: $0 - 1) } ?? name
         count.text = badge
         count.isHidden = folded || (badge ?? "").isEmpty
         if !folded {

@@ -13,6 +13,8 @@ nonisolated struct PromptRowsInput: Sendable, Equatable {
     /// True while `QuestionDockView` is expanded on screen for the open clarify prompt: suppresses the duplicate
     /// `"A question for you"` transcript card above the dock while still marking the turn as waiting on the user.
     var clarifyDockExpanded: Bool = false
+    /// [receipts] Answered approvals, each folded to one line under the message its turn asked from.
+    var receipts: [ApprovalReceiptRow] = []
 
     var hidesAskedNote: Bool {
         if clarifyDockExpanded, case .asked? = clarifyNote { return true }
@@ -80,6 +82,93 @@ nonisolated struct ApprovalCardRow: Sendable, Equatable, Hashable {
     var risk: String? = nil
 }
 
+/// [receipts] Owner 2026-12-05 (Grok Bot design study, step 4): an answered approval card is not wiped away. It folds
+/// to one quiet line that stays in the transcript, as a settled clarify card folds (`SettledClarifyCard.folded`):
+/// "Allowed Once · rm -rf build/", "Denied · curl example.com", "Approval Expired · …". One answered on another device
+/// (or by its alert) leaves the same line; the gateway does not say which button was pressed there, so it reads
+/// "Answered Elsewhere" unless this app saw the choice.
+nonisolated struct ApprovalReceiptRow: Sendable, Equatable, Hashable {
+    enum Outcome: String, Sendable, Hashable { case once, session, always, denied, expired, elsewhere, closed }
+    /// The approval's entry id.
+    var id: String
+    var outcome: Outcome
+    var kind: ApprovalKind = .command
+    /// What was asked about, on one line: the command, the folder or the website.
+    var subject: String
+    /// The message the turn was on when the card came: the line is drawn under it.
+    var anchor: String?
+    /// When the card first showed (the line's place when `anchor` is gone, e.g. a live id re-keyed to its stored one).
+    var seen: Date
+
+    init(id: String, outcome: Outcome, kind: ApprovalKind = .command, subject: String, anchor: String? = nil, seen: Date = Date()) {
+        self.id = id
+        self.outcome = outcome
+        self.kind = kind
+        self.subject = Self.oneLine(subject)
+        self.anchor = anchor
+        self.seen = seen
+    }
+
+    /// The outcome for a choice this app saw sent.
+    static func outcome(_ choice: ApprovalChoice) -> Outcome {
+        switch choice {
+        case .once: .once
+        case .session: .session
+        case .always: .always
+        case .deny: .denied
+        }
+    }
+
+    /// The line's lead, in Title Case.
+    static func title(_ outcome: Outcome) -> String {
+        switch outcome {
+        case .once: "Allowed Once"
+        case .session: "Allowed for This Chat"
+        case .always: "Always Allowed"
+        case .denied: "Denied"
+        case .expired: "Approval Expired"
+        case .elsewhere: "Answered Elsewhere"
+        case .closed: "Approval Closed"
+        }
+    }
+
+    var title: String { Self.title(outcome) }
+
+    /// "Allowed Once · rm -rf build/"; the lead alone when nothing was named.
+    var text: String { subject.isEmpty ? title : title + " · " + subject }
+
+    /// The glyph in front of it: a tick for an allow, a cross for a denial, a clock for an expiry.
+    var glyph: String {
+        switch outcome {
+        case .once, .session, .always: "checkmark.circle.fill"
+        case .denied: "xmark.circle"
+        case .expired: "clock"
+        case .elsewhere: "checkmark.circle"
+        case .closed: "minus.circle"
+        }
+    }
+
+    var allowed: Bool { outcome == .once || outcome == .session || outcome == .always }
+
+    /// The first non-empty line, its runs of spaces made one.
+    static func oneLine(_ text: String) -> String {
+        let first = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
+        return first.split(whereSeparator: { $0 == " " || $0 == "\t" }).joined(separator: " ")
+    }
+}
+
+/// [receipts] What a card that went came to.
+nonisolated enum ApprovalReceipts {
+    /// The choice this app saw sent wins; else a card that had run out of time expired; else, with the turn still
+    /// running, it was answered on another device (the gateway does not say with which button); else its turn ended
+    /// (Stop, or the gateway cancelled it) and the card simply closed.
+    static func outcome(choice: ApprovalChoice?, expired: Bool, turnRunning: Bool) -> ApprovalReceiptRow.Outcome {
+        if let choice { return ApprovalReceiptRow.outcome(choice) }
+        if expired { return .expired }
+        return turnRunning ? .elsewhere : .closed
+    }
+}
+
 nonisolated struct PromptRow: Sendable {
     enum Kind: Sendable {
         case approval(ApprovalCardRow)
@@ -97,6 +186,8 @@ nonisolated struct PromptRow: Sendable {
         case ask(AskCardRow)
         /// [proactive-deck] Swipeable "Tasks I could help with:" stacked task deck (App/Proactivity).
         case proactiveDeck(ProactiveDeckRow)
+        /// [receipts] An answered approval's one line.
+        case receipt(ApprovalReceiptRow)
     }
     var kind: Kind
 }
@@ -185,6 +276,25 @@ nonisolated enum PromptRows {
         return nil
     }
 
+    /// [receipts] Which message each answered approval's line goes under: its anchor message, else the last message
+    /// that came before the card showed, else the newest. Built once per row build (message index → lines, oldest first).
+    static func receiptPlaces(_ receipts: [ApprovalReceiptRow], messages: [ChatMessage]) -> [Int: [ApprovalReceiptRow]] {
+        guard !receipts.isEmpty, !messages.isEmpty else { return [:] }
+        var out: [Int: [ApprovalReceiptRow]] = [:]
+        for receipt in receipts {
+            let index = receipt.anchor.flatMap { anchor in messages.lastIndex { $0.id == anchor } }
+                ?? messages.lastIndex { ($0.timestamp ?? .distantFuture) <= receipt.seen }
+                ?? messages.count - 1
+            out[index, default: []].append(receipt)
+        }
+        return out
+    }
+
+    /// [receipts] The answered approvals' lines under the message at `index`.
+    static func receiptRows(_ receipts: [ApprovalReceiptRow], under m: ChatMessage, scope: String) -> [ChatRow] {
+        receipts.map { row(id: "\(m.id)|receipt|\($0.id)", messageId: m.id, kind: .receipt($0), scope: scope) }
+    }
+
     static func row(id: String, messageId: String, kind: PromptRow.Kind, scope: String) -> ChatRow {
         var h = Hasher()
         switch kind {
@@ -198,6 +308,7 @@ nonisolated enum PromptRows {
         case .flights(let f): h.combine(7); h.combine(f)   // [travel]
         case .hotels(let ht): h.combine(8); h.combine(ht)   // [travel]
         case .proactiveDeck(let d): h.combine(9); h.combine(d)   // [proactive-deck]
+        case .receipt(let r): h.combine(10); h.combine(r)   // [receipts]
         }
         return ChatRow(id: id, messageId: messageId, scope: scope, fingerprint: h.finalize(), kind: .prompt(PromptRow(kind: kind)),
                        gapAbove: ChatMetrics.turnGap, variant: 0)
@@ -330,6 +441,7 @@ nonisolated enum PromptLayout {
         case .hotels(let h): return HotelsCardLayout.make(h, gap: row.gapAbove, width: width, category: style.category)
         case .ask(let a): return AskCardLayout.make(a, gap: row.gapAbove, width: width, category: style.category)   // [asks]
         case .proactiveDeck(let d): return ProactiveDeckLayout.make(d, gap: row.gapAbove, width: width, category: style.category)   // [proactive-deck]
+        case .receipt(let r): return receipt(r, gap: row.gapAbove, width: width, category: style.category)   // [receipts]
         }
     }
 
@@ -641,6 +753,35 @@ nonisolated enum PromptLayout {
             return qa(rows.map { ($0.question, $0.answer.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? "", $0.answer == nil) },
                       gap: gap, width: width, category: category)
         }
+    }
+
+    /// [receipts] An answered approval's line: its mark, then "Allowed Once" in the strong ink and " · rm -rf build/" in
+    /// the quiet one, on one line cut short at the card rail's width, as a folded settled clarify card draws its line.
+    static func receipt(_ r: ApprovalReceiptRow, gap: CGFloat, width: CGFloat, category: UIContentSizeCategory) -> RowLayout {
+        let side = cardSide
+        let cardW = cardWidth(for: width)
+        let font = PromptFonts.font(.footnote, category, cap: 22)
+        let strongFont = PromptFonts.font(.footnote, category, weight: .semibold, cap: 22)
+        let iconSide = ceil(min(22, max(15, font.pointSize * 1.1)))
+        let rowH = max(28, ceil(font.lineHeight) + MacIdiom.pt(8))
+        let top = max(0, gap)
+        let line = NSMutableAttributedString(attributedString: text(r.title, strongFont, ChatPalette.label2))
+        if !r.subject.isEmpty {
+            line.append(text(" · ", font, ChatPalette.label3))
+            let subjectFont = r.kind == .command ? HQFont.mono(ofSize: font.pointSize * 0.94, weight: .regular) : font
+            line.append(text(r.subject, subjectFont, ChatPalette.label2))
+        }
+        let textX = side + iconSide + dp(6)
+        let maxTextW = max(60, cardW - iconSide - dp(6))
+        let (lineLayout, _) = clamped(line, width: maxTextW, maxLines: category.isAccessibilityCategory ? 2 : 1)
+        let h = max(rowH, lineLayout.size.height + MacIdiom.pt(8))
+        let textFrame = CGRect(x: textX, y: top + ((h - lineLayout.size.height) / 2).rounded(),
+                               width: lineLayout.size.width, height: lineLayout.size.height)
+        let mark = PromptSymbol(frame: CGRect(x: side, y: top + ((h - iconSide) / 2).rounded(), width: iconSide, height: iconSide),
+                                name: r.glyph, style: r.allowed ? .success : .quiet)
+        let content = PromptRowLayout(cardFrame: nil, texts: [PromptPlacedText(text: lineLayout, frame: textFrame)], approval: nil,
+                                      symbols: [mark], accessibility: r.text)
+        return RowLayout(height: top + h, content: .prompt(content))
     }
 
     static func settled(_ card: SettledClarifyCard, gap: CGFloat, width: CGFloat, category: UIContentSizeCategory) -> RowLayout {

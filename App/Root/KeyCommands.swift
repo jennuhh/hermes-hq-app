@@ -86,6 +86,79 @@ extension MoreViewController: KeySearchable {}
         (0..<tabTitles.count).first { tabIndex(forShortcut: $0, among: tags) == index }.map { $0 + 1 }
     }
 
+    // MARK: The one table
+
+    /// [one-table] Owner 2026-12-05 (Grok Bot design study, step 4): the menu bar's commands, menu by menu, are the one
+    /// list every other place reads: the Keyboard Shortcuts sheet (`KeyShortcutsSheet`), Open Quickly's Commands
+    /// (`MacOpenQuickly`) and every tooltip that names a key (`tooltip`). A key changed here changes all of them.
+    static func table() -> [(menu: String, elements: [UIMenuElement])] {
+        #if targetEnvironment(macCatalyst)
+        [("Hermes HQ", [settingsItem()]), ("File", fileItems()), ("Edit", editItems()), ("View", viewItems()),
+         ("Chat", ChatMenuBar.menu().children), ("Window", windowItems()), ("Help", helpItems())]
+        #else
+        [("Hermes HQ", [settingsItem()]), ("File", fileItems()), ("Edit", editItems()), ("View", viewItems()),
+         ("Chat", ChatMenuBar.menu().children)]
+        #endif
+    }
+
+    /// The table's key commands, menu by menu, in menu order (submenus opened up).
+    static func tableCommands() -> [(menu: String, command: UIKeyCommand)] {
+        func collect(_ elements: [UIMenuElement]) -> [UIKeyCommand] {
+            elements.flatMap { element -> [UIKeyCommand] in
+                if let menu = element as? UIMenu { return collect(menu.children) }
+                return (element as? UIKeyCommand).map { [$0] } ?? []
+            }
+        }
+        return table().flatMap { entry in collect(entry.elements).map { (entry.menu, $0) } }
+    }
+
+    /// The key that runs `action` (and, for an action shared by several items, the one with this `propertyList`), as
+    /// the menu bar draws it ("⇧⌘L"); nil when the table has no key for it.
+    static func keys(for action: Selector, propertyList: Int? = nil) -> String? {
+        // The keys are fixed for a run; the sidebar asks on every badge change, so each answer is kept.
+        let cacheKey = NSStringFromSelector(action) + "|" + (propertyList.map(String.init) ?? "")
+        if let known = keyCache[cacheKey] { return known }
+        let found = findKeys(for: action, propertyList: propertyList)
+        keyCache[cacheKey] = .some(found)
+        return found
+    }
+    private static var keyCache: [String: String?] = [:]
+
+    private static func findKeys(for action: Selector, propertyList: Int?) -> String? {
+        guard let command = tableCommands().first(where: { entry in
+            entry.command.action == action && entry.command.input != nil
+                && (propertyList == nil || entry.command.propertyList as? Int == propertyList)
+        })?.command, let input = command.input else { return nil }
+        return keyName(input, command.modifierFlags)
+    }
+
+    /// A tooltip that names its key from the table: "Settings (⌘,)"; the title alone when the action has no key.
+    static func tooltip(_ title: String, for action: Selector, propertyList: Int? = nil) -> String {
+        keys(for: action, propertyList: propertyList).map { "\(title) (\($0))" } ?? title
+    }
+
+    /// A key as the menu bar draws it: ⌃⌥⇧⌘ then the key ("⇧⌘F", "⌘↩", "⎋").
+    static func keyName(_ input: String, _ flags: UIKeyModifierFlags) -> String {
+        var out = ""
+        if flags.contains(.control) { out += "⌃" }
+        if flags.contains(.alternate) { out += "⌥" }
+        if flags.contains(.shift) { out += "⇧" }
+        if flags.contains(.command) { out += "⌘" }
+        switch input {
+        case "\r": out += "↩"
+        case "\t": out += "⇥"
+        case " ": out += "Space"
+        case UIKeyCommand.inputEscape: out += "⎋"
+        case UIKeyCommand.inputDelete: out += "⌫"
+        case UIKeyCommand.inputUpArrow: out += "↑"
+        case UIKeyCommand.inputDownArrow: out += "↓"
+        case UIKeyCommand.inputLeftArrow: out += "←"
+        case UIKeyCommand.inputRightArrow: out += "→"
+        default: out += input.uppercased()
+        }
+        return out
+    }
+
     static func fileItems() -> [UIMenuElement] {
         #if targetEnvironment(macCatalyst)
         // [mac] Owner's call (polish sweep 2026-10-24): ⌘W closes the chat while one is open and the window when none
@@ -1857,6 +1930,7 @@ extension AppDelegate {
     @objc func hqSelectTab(_ sender: Any?) {
         guard let index = (sender as? UICommand)?.propertyList as? Int else { return }
         #if targetEnvironment(macCatalyst)
+        MacCommandHold.cancel()   // [cmd-hold] the number was used: the badges go even if ⌘ is still down
         mainWindowForward()   // [macpass-settings2]
         #endif
         whenUncovered { root in

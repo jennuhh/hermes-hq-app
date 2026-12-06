@@ -401,6 +401,7 @@ class MeteredWindow: UIWindow {
         FrameMeter.shared.touches(event)
         #if targetEnvironment(macCatalyst)
         MacTrail.event(event)
+        MacCommandHold.event(event, in: self)   // [cmd-hold] ⌘ held alone shows the sidebar's numbers
         FrameMeter.shared.wheel(event, in: self)
         #endif
         super.sendEvent(event)
