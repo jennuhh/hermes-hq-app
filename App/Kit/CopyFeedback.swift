@@ -1,23 +1,12 @@
-// A Copy button that says it worked: its title reads "Copied" for two seconds, then its own name again, and VoiceOver
-// hears "Copied" (the pattern Diagnostics, FailureAlert and the Talk notice use). A second tap starts the two seconds
-// over.
+// A Copy button that says it worked: the app's one "Copied" toast (`HQToast.copied`) over the screen the button is
+// on. Its title stays its own name (it used to read "Copied" for two seconds; owner 2026-12-05, Grok Bot design study:
+// one "Copied" everywhere).
 
 import UIKit
 
 @MainActor enum CopyFeedback {
-    private static var pending: [ObjectIdentifier: Task<Void, Never>] = [:]
-
-    /// Swaps `button`'s title to "Copied" and back to `title`.
+    /// The "Copied" toast over `button`'s screen. `title` is kept for callers (the button's name doesn't change).
     static func flash(_ button: UIButton, title: String = "Copy") {
-        let key = ObjectIdentifier(button)
-        pending[key]?.cancel()
-        button.setTitle("Copied", for: .normal)
-        HQAnnounce.say("Copied")
-        pending[key] = Task { [weak button] in
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled else { return }
-            pending[key] = nil
-            button?.setTitle(title, for: .normal)
-        }
+        HQToast.copied(over: button)
     }
 }

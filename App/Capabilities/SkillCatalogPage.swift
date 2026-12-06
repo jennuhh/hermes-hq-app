@@ -91,7 +91,6 @@ final class SkillCatalogEntryModel {
 struct SkillCatalogEntryView: View {
     @Bindable var page: SkillCatalogEntryModel
     let router: SettingsRouter
-    @State private var copied = false
 
     private var entry: MarketSkill { page.entry }
 
@@ -235,7 +234,6 @@ struct SkillCatalogEntryView: View {
 /// "Or from a terminal:" and the command, with Copy (the website's Install box).
 struct MarketplaceCommand: View {
     let command: String
-    @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: dp(6)) {
@@ -247,16 +245,14 @@ struct MarketplaceCommand: View {
                 Button {
                     UIPasteboard.general.string = command
                     Haptics.play(.success)
-                    copied = true
-                    HQAnnounce.say("Copied")
-                    Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+                    HQToast.copied()   // [toast] the one "Copied"
                 } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc").font(Font.hq(.subheadline).weight(.semibold))
+                    Image(systemName: "doc.on.doc").font(Font.hq(.subheadline).weight(.semibold))
                         .frame(width: dp(30), height: dp(30))
                         .contentShape(Rectangle().inset(by: -7))   // a 44 pt target (audit 10-18)
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel(copied ? "Copied" : "Copy Command")
+                .accessibilityLabel("Copy Command")
                 .accessibilityIdentifier("marketplace.copy-command")
             }
             .padding(.horizontal, dp(10)).padding(.vertical, dp(6))

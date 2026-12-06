@@ -61,7 +61,7 @@ final class WebhooksUITests: IntegrationsCase {
             app.swipeUp(velocity: .slow)
         }
         copySecret.tap()
-        XCTAssertTrue(app.buttons["Copied"].waitForExistence(timeout: 5), "Copy answers Copied")
+        XCTAssertTrue(app.descendants(matching: .any)["toast.copied"].waitForExistence(timeout: 5), "Copy answers with the Copied toast")
         XCTAssertEqual(pasteboard(), secret, "Copy puts the secret on the pasteboard")
         let copyURL = app.buttons["webhooks.created.copy-url"]
         app.swipeDown(velocity: .slow); app.swipeDown(velocity: .slow)   // back to the top of the sheet

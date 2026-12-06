@@ -614,14 +614,15 @@ struct LoadErrorSection: View {
     }
 }
 
+/// A skill row's placeholder: its name and a line of its description, in the one placeholder (`HQSkeleton`).
 struct SkeletonLine: View {
     var body: some View {
         VStack(alignment: .leading, spacing: dp(8)) {
-            RoundedRectangle(cornerRadius: dp(6)).fill(Color.hqFill3).frame(width: dp(120), height: dp(15))
-            RoundedRectangle(cornerRadius: dp(6)).fill(Color.hqFill3).frame(height: dp(12))
+            HQSkeletonBar(width: dp(120), height: dp(15))
+            HQSkeletonBar(height: dp(12))
         }
         .padding(.vertical, SkillRowMetrics.pad) // [compact] iOS look: the list row's own inset only
-        .accessibilityHidden(true)
+        .hqSkeletonShine()
     }
 }
 

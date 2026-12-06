@@ -578,14 +578,14 @@ import UserNotifications
         Haptics.play(.success)
         // [rest-hands 2026-11-17] On the Mac the sheet's foot is its button row: "Copied" sat on Show Update Output and
         // Done (real click on Copy Details); it stands inside the steps card above the row instead, clear of the card's edge.
-        if let sheet { PagesHUD.show("Copied", symbol: "doc.on.doc", from: sheet, lift: DeviceWord.isMac ? 76 : 0) }
+        if let sheet { HQToast.copied(in: sheet, lift: DeviceWord.isMac ? 76 : 0) }
     }
 
     func copyCommand() {
         guard case .cantUpdateHere(_, let command?)? = end else { return }
         UIPasteboard.general.string = command
         Haptics.play(.success)
-        if let sheet { PagesHUD.show("Copied", symbol: "doc.on.doc", from: sheet, lift: DeviceWord.isMac ? 76 : 0) }   // as `copyDetails`
+        if let sheet { HQToast.copied(in: sheet, lift: DeviceWord.isMac ? 76 : 0) }   // as `copyDetails`
     }
 
     // MARK: Words

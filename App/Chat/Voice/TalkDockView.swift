@@ -835,7 +835,7 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
         guard let text = problemDetail?() else { return }
         VoiceClipboard.copy(TalkDockState.copyText(text, events: VoiceEvents.all))
         Haptics.play(.success)   // a copy, as every Copy
-        HQAnnounce.say("Copied")
+        HQToast.copied(over: self)   // [toast] the one "Copied"
         // The icon says it too: a check for two seconds, then the copy icon again (a second tap starts over).
         copyButton.configuration = iconConfig("checkmark", color: ChatPalette.tint)
         copyButton.accessibilityLabel = "Copied"
@@ -1059,7 +1059,7 @@ final class TalkNoticeDock: TalkGlassCard, UITextViewDelegate, ComposerRowDock {
         VoiceClipboard.copy(TalkDockState.copyText(TalkDockState.noticeText(notice), events: VoiceEvents.all))
         Haptics.play(.success)   // a copy, as every Copy
         setTitles(copied: true)
-        HQAnnounce.say("Copied")
+        HQToast.copied(over: self)   // [toast] the one "Copied"
         copiedTimer?.invalidate()
         let timer = Timer(timeInterval: 2, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.setTitles(copied: false) } }
         RunLoop.main.add(timer, forMode: .common)

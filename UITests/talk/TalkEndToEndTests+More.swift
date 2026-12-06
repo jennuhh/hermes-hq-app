@@ -654,7 +654,7 @@ extension TalkEndToEndTests {
         let copy = app.buttons["voice.diag.copy"]
         for _ in 0..<4 where !(copy.exists && copy.isHittable) { app.swipeUp() }
         copy.tap()
-        XCTAssertTrue(waitUntil(timeout: 3) { copy.label == "Copied" }, copy.label)
+        XCTAssertTrue(app.descendants(matching: .any)["toast.copied"].waitForExistence(timeout: 3), "the Copied toast")
         let report = probe(app)["copied"] as? String ?? ""
         let lines = report.components(separatedBy: "\n")
         XCTAssertTrue(lines.first?.hasSuffix(" voice diagnostics") == true, "the first line names the app (\(lines.first ?? ""))")

@@ -604,7 +604,7 @@ final class ScreenViewerController: UIViewController {
         guard case .missing = session.phase, let command = session.status?.installCommand, !command.isEmpty else { return }
         UIPasteboard.general.string = command
         Haptics.play(.success)
-        showPill("Copied", id: "screen.pill.copied", seconds: 2)
+        HQToast.copied(in: self)   // [toast] the one "Copied"
     }
 
     private func press(_ keysym: UInt32, _ extra: Set<ScreenKeys.Modifier>) {

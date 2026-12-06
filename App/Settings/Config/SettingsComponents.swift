@@ -82,8 +82,6 @@ struct SaveFailureSection: View {
     /// The card's scroll id and accessibility identifier: a page showing two cards gives the second its own.
     var anchor = SaveFailureSection.anchor
     @State private var showDetail = false
-    @State private var copied = false
-    @State private var copiedTask: Task<Void, Never>?
 
     var body: some View {
         Section {
@@ -105,18 +103,11 @@ struct SaveFailureSection: View {
                     if detail != nil, !showDetail {
                         Button("Details") { showDetail = true }
                     }
-                    Button(copied ? "Copied" : "Copy") {
+                    Button("Copy") {
                         UIPasteboard.general.string = ["Couldn’t save your change", text, detail ?? ""].filter { !$0.isEmpty }
                             .joined(separator: "\n")
                         Haptics.play(.success)
-                        HQAnnounce.say("Copied")
-                        // "Copied" for two seconds, then "Copy" again.
-                        copied = true
-                        copiedTask?.cancel()
-                        copiedTask = Task {
-                            try? await Task.sleep(for: .seconds(2))
-                            if !Task.isCancelled { copied = false }
-                        }
+                        HQToast.copied()   // [toast] the one "Copied"
                     }
                     Spacer()
                     Button("Dismiss", action: dismiss).foregroundStyle(Color.hqLabel2)

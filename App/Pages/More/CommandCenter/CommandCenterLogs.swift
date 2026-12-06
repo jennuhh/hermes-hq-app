@@ -77,7 +77,7 @@ enum CommandCenterLogs {
         bar.install()
         model.onLevelChange = { [weak bar] in bar?.install() }
         model.onShareAvailabilityChange = { [weak bar] available in bar?.setShareAvailable(available) }
-        model.onCopied = { [weak page] in if let page { PagesHUD.show("Copied", symbol: "doc.on.doc", from: page) } }
+        model.onCopied = { [weak page] in if let page { HQToast.copied(in: page) } }
         var started = false
         page.onAppear = { [weak model] in
             guard !started else { return }

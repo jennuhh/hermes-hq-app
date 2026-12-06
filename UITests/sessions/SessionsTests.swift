@@ -101,26 +101,28 @@ final class SessionsTests: XCTestCase {
         XCTAssertLessThan(header.frame.minY, row(app, "s-garden").frame.minY, "Pinned comes first")
     }
 
-    /// Delete asks with an action sheet, then the row goes and DELETE carries the owner.
-    @MainActor func test04_DeleteAsksFirst() throws {
+    /// [undo-delete] Delete asks nothing: the row goes at once and "Chat Deleted · Undo" shows. Undo brings it back and
+    /// sends nothing; the toast ending without Undo sends DELETE with the owner.
+    @MainActor func test04_DeleteWithUndo() throws {
         let app = launch()
         let recipes = row(app, "s-recipes")
         XCTAssertTrue(recipes.waitForExistence(timeout: 15))
         swipe(recipes, left: true)
         XCTAssertTrue(app.buttons["Delete"].waitForExistence(timeout: 3))
         app.buttons["Delete"].tap()
-        let confirm = app.buttons["Delete Chat"].firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 3), "Delete asks")
-        XCTAssertTrue(app.staticTexts["This chat and its history will be deleted from the computer running Hermes."].exists)
-        shot(app, "delete-sheet")
-        XCTAssertTrue(writes("DELETE", "/api/sessions/s-recipes", any: true).isEmpty, "nothing deleted before the answer")
-        // A slow answer: the row dims with a spinner meanwhile.
-        // (Twelve seconds, so a busy Mac's slow queries read the row while it is still there.)
-        try account.control("/__fixture/fail", ["method": "DELETE", "path": "/api/sessions/s-recipes", "delay": 12])
-        confirm.tap()
-        XCTAssertTrue(waitUntil(6) { labelOf(recipes).contains("Deleting") }, "the row dims with a spinner")
-        shot(app, "delete-busy")
-        XCTAssertTrue(waitUntil(30) { !recipes.exists }, "the row closes up")
+        let toast = app.descendants(matching: .any)["undo-pill"]
+        XCTAssertTrue(toast.waitForExistence(timeout: 3), "\"Chat Deleted · Undo\" shows")
+        XCTAssertTrue(waitUntil(5) { !recipes.exists }, "the row goes at once")
+        shot(app, "delete-undo-toast")
+        app.buttons["undo-pill.undo"].tap()
+        XCTAssertTrue(recipes.waitForExistence(timeout: 5), "Undo brings the row back")
+        XCTAssertTrue(writes("DELETE", "/api/sessions/s-recipes", any: true).isEmpty, "nothing deleted after Undo")
+        swipe(recipes, left: true)
+        XCTAssertTrue(app.buttons["Delete"].waitForExistence(timeout: 3))
+        app.buttons["Delete"].tap()
+        XCTAssertTrue(waitUntil(5) { !recipes.exists }, "the row goes")
+        XCTAssertTrue(writes("DELETE", "/api/sessions/s-recipes", any: true).isEmpty, "nothing sent while the toast shows")
+        XCTAssertTrue(waitUntil(25) { !self.writes("DELETE", "/api/sessions/s-recipes", any: true).isEmpty }, "sent when it ends")
         let state = try account.control("/__fixture/state")
         let delete = (state["rest"] as? [[String: Any]] ?? []).first { $0["method"] as? String == "DELETE" }
         XCTAssertEqual((delete?["query"] as? [String: Any])?["profile"] as? String, "research")

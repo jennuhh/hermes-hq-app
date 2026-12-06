@@ -2945,6 +2945,7 @@ final class ChatActionsCell: ChatBaseCell {
     @objc private func copyTapped() {
         UIPasteboard.general.string = copyText
         Haptics.play(.success)
+        HQToast.copied(over: self)   // [toast] the one "Copied" (the button's check stays as its own answer)
         copyButton.hqBlurMorph { [weak self] in self?.setGlyph("checkmark") }
         copyButton.accessibilityLabel = "Copied"
         restore?.cancel()
@@ -2957,14 +2958,13 @@ final class ChatActionsCell: ChatBaseCell {
     }
 }
 
-/// One tap on code copies it: the pasteboard, a success tap, "Copied" in the HUD and, on a card, its check.
+/// One tap on code copies it: the pasteboard, a success tap, the "Copied" toast and, on a card, its check.
 enum ChatTapCopy {
     static func copy(_ text: String, from block: BlockView) {
         UIPasteboard.general.string = text
         Haptics.play(.success)
         block.showCopied()
-        MenusHUD.show("Copied", in: block.window)
-        _ = HQAnnounce.say("Copied")
+        HQToast.copied(over: block)
     }
 }
 

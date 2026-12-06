@@ -95,7 +95,7 @@ extension AppModel: SessionsServices {}
         // [safer-deletes] Delete Chat alone at the end, as the Bots, Jobs and Kanban menus keep Delete (owner 2026-11-03:
         // "destructive actions sit next to everyday ones").
         let delete: [BotMenuNode] = [
-            .action("Delete Chat", "trash", destructive: true) { [weak self] in self?.confirmDelete(session) },
+            .action("Delete Chat", "trash", destructive: true) { [weak self] in self?.deleteChat(session) },
         ]
         return [
             BotMenuNode(title: "", kind: .tiles(tiles)),
@@ -214,7 +214,7 @@ extension AppModel: SessionsServices {}
     func trailingActions(for session: SessionSummary, key: String) -> UISwipeActionsConfiguration {
         let delete = UIContextualAction(style: .normal, title: "Delete") { [weak self] _, _, done in
             done(true)
-            self?.confirmDelete(session)
+            self?.deleteChat(session)
         }
         delete.image = UIImage(systemName: "trash.fill")
         delete.backgroundColor = .systemRed
@@ -652,18 +652,31 @@ extension AppModel: SessionsServices {}
         }
     }
 
-    /// Delete always asks, as an action sheet from the row; then the row dims with a spinner and closes up when the
-    /// gateway has deleted it (a failure undims it and says why).
-    func confirmDelete(_ session: SessionSummary) {
-        guard let host else { return }
-        let key = SessionsViewController.key(session)
-        TextPrompt.confirm(title: "Delete “\(SessionRowView.title(session))”?", message: SessionActionText.deleteMessage, action: "Delete Chat",
-                           style: .actionSheet, from: host, sourceView: host.cell(forKey: key)) { [weak self] in
-            self?.delete(session)
-        }
+    /// [undo-delete] Delete asks nothing (owner 2026-12-05, Grok Bot design study; it used to ask in an action sheet):
+    /// the row goes at once and "Chat Deleted · Undo" shows for about 8 s. The delete is sent only when the toast ends
+    /// without Undo (`DeferredDelete`); a failure then puts the row back and says why. A read-only gateway refuses at
+    /// once with its reason (`deleteNow`), as before.
+    func deleteChat(_ session: SessionSummary) {
+        guard let store else { return }
+        guard !store.readOnlyGateway else { deleteNow(session); return }
+        Haptics.play(.selection)
+        DeferredDelete.run(in: surface, hide: {
+            store.hideForDelete(id: session.id, profile: session.profile)
+            MainTabController.current?.leaveDetailChat(profile: session.profile, sessionId: session.id)   // [m9/ipad]
+        }, restore: {
+            store.keepAfterDelete(id: session.id, profile: session.profile)
+        }, commit: {
+            try await store.delete(session)
+        }, failed: { [weak self] error in
+            guard let self else { return }
+            FailureAlert.present(title: "Couldn’t Delete Chat", reason: SessionActionText.reason(error, owner: session.owner),
+                                 detail: SessionActionText.detail(error), from: self.host) { [weak self] in self?.deleteChat(session) }
+        })
     }
 
-    private func delete(_ session: SessionSummary) {
+    /// The delete sent at once: the row dims with a spinner and closes up when the gateway has deleted it (a failure
+    /// undims it and says why).
+    private func deleteNow(_ session: SessionSummary) {
         guard let store else { return }
         let key = SessionsViewController.key(session)
         host?.setBusy(key, true)
@@ -674,7 +687,7 @@ extension AppModel: SessionsServices {}
                 MainTabController.current?.leaveDetailChat(profile: session.profile, sessionId: session.id)   // [m9/ipad]
             },
             failed: { [weak self] in self?.host?.setBusy(key, false) },
-            retry: { [weak self] in self?.delete(session) })
+            retry: { [weak self] in self?.deleteNow(session) })
     }
 
     /// Rename… : a prompt with the title, Save off until it changes.
@@ -731,7 +744,7 @@ extension AppModel: SessionsServices {}
         DebugHooks.recordText(session.id, as: "copy.txt")
         #endif
         Haptics.play(.success)
-        MenusHUD.show("Copied", in: surface?.view)
+        HQToast.copied(over: surface?.view)
     }
 
     func move(_ session: SessionSummary, to project: SessionProject) {

@@ -351,7 +351,7 @@ final class KanbanTaskModel {
     func copy(_ text: String, _ what: String) {
         UIPasteboard.general.string = text
         PagesHaptics.success()
-        show("Copied \(what)")
+        HQToast.copied("Copied \(what)", in: controller)   // [toast] the one "Copied"
     }
 
     func askPriority() {

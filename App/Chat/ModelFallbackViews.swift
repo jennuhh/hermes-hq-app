@@ -619,8 +619,6 @@ private struct ModelFallbackSheetView: View {
     let onChooseModel: () -> Void
     let onOpenProviders: (() -> Void)?
 
-    @State private var copiedCommand = false
-    @State private var copiedDetails = false
     @State private var showTechnical = false
 
     private var accentColor: Color { Color(uiColor: PhoneCardColors.attention) }
@@ -751,10 +749,9 @@ private struct ModelFallbackSheetView: View {
                     Button {
                         UIPasteboard.general.string = command
                         Haptics.play(.success)
-                        copiedCommand = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedCommand = false }
+                        HQToast.copied()   // [toast] the one "Copied"
                     } label: {
-                        Text(copiedCommand ? "Copied" : "Copy")
+                        Text("Copy")
                             .font(Font.hq(.caption).weight(.semibold))
                             .foregroundStyle(Color.hqLabel)
                             .padding(.horizontal, dp(12))
@@ -897,10 +894,9 @@ private struct ModelFallbackSheetView: View {
                 Button {
                     UIPasteboard.general.string = technicalDump
                     Haptics.play(.success)
-                    copiedDetails = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedDetails = false }
+                    HQToast.copied()   // [toast] the one "Copied"
                 } label: {
-                    Text(copiedDetails ? "Copied" : "Copy Details")
+                    Text("Copy Details")
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
                         .frame(maxWidth: .infinity)

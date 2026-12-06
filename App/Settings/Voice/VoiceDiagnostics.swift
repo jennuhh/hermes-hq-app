@@ -60,7 +60,6 @@ nonisolated struct VoiceRouteRead: Sendable, Equatable {
     private(set) var status = VoiceTestStatus.start
     private(set) var facts = VoiceAudioFacts()
     private(set) var events: [VoiceEvent] = VoiceEvents.newestFirst
-    private(set) var copied = false
     private(set) var take: Take?
     private(set) var connected = false
 
@@ -71,7 +70,6 @@ nonisolated struct VoiceRouteRead: Sendable, Equatable {
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var test = 0
     @ObservationIgnored private var ticker: Timer?
-    @ObservationIgnored private var copiedTimer: Task<Void, Never>?
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     @ObservationIgnored private var shown = false
 
@@ -166,7 +164,6 @@ nonisolated struct VoiceRouteRead: Sendable, Equatable {
         ticker = nil
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
-        copiedTimer?.cancel()
         endTest(note: "the page was left")
         discardTake()
     }
@@ -480,13 +477,7 @@ nonisolated struct VoiceRouteRead: Sendable, Equatable {
     func copy() {
         copyText(report)
         Haptics.play(.success)
-        copied = true
-        copiedTimer?.cancel()
-        copiedTimer = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled else { return }
-            self?.copied = false
-        }
+        HQToast.copied()   // [toast] the one "Copied"
     }
 
     /// [mac] Mac polish #11: the microphone's Privacy pane on the Mac.
@@ -558,7 +549,7 @@ struct VoiceDiagnosticsView: View {
             } }
             Section {
                 Button(action: model.copy) {
-                    Text(model.copied ? "Copied" : "Copy Report")
+                    Text("Copy Report")
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, dp(2))
                 }

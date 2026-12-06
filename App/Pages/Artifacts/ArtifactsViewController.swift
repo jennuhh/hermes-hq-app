@@ -137,8 +137,8 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     private var unavailableOpen = false
     private var opening: (id: String, task: Task<Void, Never>)?
     private var openingRow: String?
-    private var skeletonShown = false
-    private var skeletonWork: DispatchWorkItem?
+    /// The placeholder rows after `skeletonWait` (the one delayed show, `HQDelayedShow`).
+    private lazy var skeleton = HQDelayedShow(after: Self.skeletonWait, onShow: { [weak self] in self?.reload(animated: false) })
 
     init(store: ArtifactsStore, scope: PagesScope, services: PagesServices, pinnedOnly: Bool = false, fixedProfile: String? = nil,
          makeChat: @escaping (any ChatSessionModel) -> UIViewController) {
@@ -2250,8 +2250,8 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         if view != .list {
             snapshot.appendSections([.state])
             if view == .loading {
-                if skeletonShown { snapshot.appendItems((0..<8).map { .skeleton($0) }, toSection: .state) }
-                else { scheduleSkeleton() }
+                if skeleton.isShown { snapshot.appendItems((0..<8).map { .skeleton($0) }, toSection: .state) }
+                else { skeleton.arm() }
             } else {
                 snapshot.appendItems([.state], toSection: .state)
             }
@@ -2334,18 +2334,6 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     /// found nothing flashed eight grey rows, then "No Artifacts"; most reads answer well inside 1.5 s. The iPhone and
     /// iPad keep 0.4 s.
     private static var skeletonWait: TimeInterval { DeviceWord.isMac ? 1.5 : 0.4 }
-
-    private func scheduleSkeleton() {
-        guard skeletonWork == nil, !skeletonShown else { return }
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.skeletonWork = nil
-            self.skeletonShown = true
-            self.reload(animated: false)
-        }
-        skeletonWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.skeletonWait, execute: work)
-    }
 
     private func stateConfiguration() -> UIContentConfiguration {
         if pinnedOnly {
@@ -2813,7 +2801,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         UIAction(title: link ? "Copy Link" : "Copy Path", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
             UIPasteboard.general.string = value
             PagesHaptics.success()
-            if let self { PagesHUD.show("Copied", symbol: "doc.on.doc", from: self) }
+            if let self { HQToast.copied(in: self) }
         }
     }
 

@@ -54,7 +54,6 @@ private struct HotelDetailView: View {
     let onOpenPhotos: (Int) -> Void
     let onAsk: (TravelCards.Ask) -> Void
     let onOpenSite: () -> Void
-    @State private var copiedAddress = false
     @State private var mapCommand: HotelMapCommand?
     @State private var photoAnchor: Int? = 0
     @State private var submitted = false
@@ -316,14 +315,9 @@ private struct HotelDetailView: View {
             Button {
                 UIPasteboard.general.string = hotel.address
                 Haptics.play(.success)
-                HQAnnounce.say("Address copied")
-                copiedAddress = true
-                Task {
-                    try? await Task.sleep(for: .seconds(1.8))
-                    copiedAddress = false
-                }
+                HQToast.copied()   // [toast] the one "Copied"
             } label: {
-                Label(copiedAddress ? "Copied" : "Copy address", systemImage: copiedAddress ? "checkmark" : "doc.on.doc")
+                Label("Copy Address", systemImage: "doc.on.doc")
                     .font(Font.hq(.footnote).weight(.semibold))
             }
             .hqBorderedButtonStyle()

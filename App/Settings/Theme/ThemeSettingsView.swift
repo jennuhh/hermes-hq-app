@@ -1183,6 +1183,7 @@ final class DesktopThemeInstallerModel {
         copied = confirmed
         copyFailed = !confirmed
         Haptics.play(confirmed ? .success : .error)
+        if confirmed { HQToast.copied() }   // [toast] the one "Copied"; the note under it stays
         #if DEBUG
         DebugHooks.recordText(DesktopThemeInstall.link, as: "theme-link.txt")
         #endif
@@ -1259,10 +1260,10 @@ struct DesktopThemeRows: View {
                         .accessibilityIdentifier("theme.desktop.elsewhere")
                 }
                 Button { model.copyLink() } label: {
-                    Text(model.copied ? "Copied" : "Copy Link").frame(minHeight: Self.buttonLabelHeight)
+                    Text("Copy Link").frame(minHeight: Self.buttonLabelHeight)
                 }
                     .hqRowActionButtonStyle()
-                    .accessibilityLabel(model.copied ? "Copied" : "Copy Install from Git Link")
+                    .accessibilityLabel("Copy Install from Git Link")
                     .accessibilityIdentifier("theme.desktop.copyLink")
                     .padding(.vertical, Theme.isDesktop ? 0 : -Self.buttonOverhang)
             }

@@ -393,7 +393,6 @@ struct KanbanDictationNoticeView: View {
     var notice: MemoNotice
     var onAction: (MemoNotice.Action) -> Void
     var onDismiss: () -> Void
-    @State private var copied = false
 
     private var toneColor: Color {
         switch notice.tone {
@@ -465,11 +464,10 @@ struct KanbanDictationNoticeView: View {
                         .accessibilityIdentifier("kanban.task.dictation.notice.action")
                     }
                     if showsCopy {
-                        Button(copied ? "Copied" : "Copy Details") {
+                        Button("Copy Details") {
                             VoiceClipboard.copy(copyText)
                             Haptics.play(.success)
-                            copied = true
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                            HQToast.copied()   // [toast] the one "Copied"
                         }
                         .font(Font.hq(.subheadline))
                         .foregroundStyle(Color.hqTint)

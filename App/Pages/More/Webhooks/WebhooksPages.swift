@@ -188,7 +188,7 @@ final class WebhooksModel {
         guard !route.url.isEmpty else { return }
         UIPasteboard.general.string = route.url
         PagesHaptics.success()
-        if let host = front ?? host { PagesHUD.show("Copied", symbol: "doc.on.doc", from: host) }
+        if let host = front ?? host { HQToast.copied(in: host) }
     }
 
     /// Delete asks first; `then` runs once the webhook is gone.
@@ -702,7 +702,6 @@ struct WebhookFormView: View {
 struct WebhookCreatedView: View {
     let created: WebhookCreated
     var done: () -> Void
-    @State private var copied: String?
 
     var body: some View {
         List { Group {
@@ -744,8 +743,8 @@ struct WebhookCreatedView: View {
         let text = Text(value).font(Font.hq(.footnote).monospaced()).foregroundStyle(Color.hqLabel).textSelection(.enabled)
             .padding(.vertical, dp(6))
             .accessibilityIdentifier("webhooks.created.\(what)")
-        let button = Button(copied == what ? "Copied" : "Copy") { copy(value, what) }
-            .accessibilityLabel(copied == what ? "Copied" : (what == "url" ? "Copy URL" : "Copy Secret"))
+        let button = Button("Copy") { copy(value, what) }
+            .accessibilityLabel(what == "url" ? "Copy URL" : "Copy Secret")
             .accessibilityIdentifier("webhooks.created.copy-\(what)")
         if DeviceWord.isMac {
             HStack(spacing: dp(12)) {
@@ -761,7 +760,6 @@ struct WebhookCreatedView: View {
     private func copy(_ text: String, _ what: String) {
         UIPasteboard.general.string = text
         PagesHaptics.success()
-        copied = what
-        HQAnnounce.say("Copied")
+        HQToast.copied()   // [toast] the one "Copied"
     }
 }

@@ -100,7 +100,7 @@ extension SettingsEndToEndTests {
         scrollTo(copy, app, max: 3)
         XCTAssertEqual(copy.label, "Copy Diagnostics")
         copy.tap()
-        XCTAssertTrue(waitUntil(timeout: 1.5) { copy.label == "Copied" }, "the button says Copied")
+        XCTAssertTrue(app.descendants(matching: .any)["toast.copied"].waitForExistence(timeout: 1.5), "the Copied toast")
         shot(app, "diagnostics-copied")
         let started = Date()
         XCTAssertTrue(waitUntil(timeout: 6) { copy.label == "Copy Diagnostics" }, "and is itself again")

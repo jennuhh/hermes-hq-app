@@ -2219,13 +2219,14 @@ final class SessionStore {
         let nextSessions = ordered.map { summary($0, messaging: false, words: &nextWords) }
         // The scheduled runs' section (Other Apps, with Show › Background Runs): a section of a run's own, so its rows
         // are never unread, as the platforms' and the one-off runs' (spec 02 §9.3). An id-only cron row is named a cron row.
-        let nextCron = cron.filter { !SessionRules.isBotChat($0) }.sorted { $0.recency > $1.recency }
+        let nextCron = cron.filter { !SessionRules.isBotChat($0) && !leaving.contains(Self.writeKey(id: $0.id, profile: $0.profile)) }.sorted { $0.recency > $1.recency }
             .map { row -> SessionSummary in
                 var summary = summary(row, messaging: true, words: &nextWords)
                 if !ChatSource.hasFolder(summary.source) { summary.source = ChatSource.scheduled }
                 return summary
             }
-        let nextMessaging = messaging.filter { !SessionRules.isBotChat($0) && (showRuns || !SessionRules.isBackgroundRun($0)) }
+        let nextMessaging = messaging.filter { !SessionRules.isBotChat($0) && (showRuns || !SessionRules.isBackgroundRun($0))
+            && !leaving.contains(Self.writeKey(id: $0.id, profile: $0.profile)) }
             .sorted { $0.recency > $1.recency }.map { summary($0, messaging: true, words: &nextWords) }
         // Show › Archived adds these to the list, so they keep its rules: a run only with Background Runs (or pinned),
         // a chat from outside the recents (Telegram, a cron job, …) only with Outside Chats.

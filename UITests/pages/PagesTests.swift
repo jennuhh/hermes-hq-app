@@ -821,7 +821,7 @@ final class PagesTests: XCTestCase {
         // [artifact-rows] Owner 2026-11-10: the list's rows have no ⋯; touch and hold opens the same menu.
         row.press(forDuration: 1.0)
         app.buttons["Copy Path"].firstMatch.tap()
-        let hud = app.descendants(matching: .any)["pages.hud"]
+        let hud = app.descendants(matching: .any)["toast.copied"]
         XCTAssertTrue(waitUntil(3) { hud.exists && hud.label == "Copied" }, "Copied shows")
         shot("artifact-copied")
     }
@@ -1962,7 +1962,7 @@ final class PagesTests: XCTestCase {
         XCTAssertTrue(app.buttons["Share…"].exists)
         shot("artifact-image-menu")
         app.buttons["Copy Image"].tap()
-        let hud = app.otherElements["menus.hud"]
+        let hud = app.descendants(matching: .any)["toast.copied"]
         XCTAssertTrue(waitUntil(5) { hud.exists && hud.label == "Copied" }, "Copy Image says Copied")
         XCTAssertTrue(app.otherElements["artifact.image"].exists, "still in the viewer after Copy")
         Thread.sleep(forTimeInterval: 2)

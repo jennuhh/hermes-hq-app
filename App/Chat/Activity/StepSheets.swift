@@ -358,10 +358,7 @@ final class StepDetailViewController: UIViewController {
             if let extra { all.append(extra) }
             UIPasteboard.general.string = all.joined(separator: "\n\n")
             Haptics.play(.success)
-            var config = button?.configuration
-            config?.title = note ?? "Copied"
-            config?.image = UIImage(systemName: "checkmark")
-            button?.configuration = config
+            HQToast.copied(note ?? "Copied", over: button ?? view)   // [toast] the one "Copied" (with what it held back)
         }
         guard detail?.payloadRef != nil, let source else { finish(nil, note: nil); return }
         Task {
@@ -730,12 +727,7 @@ final class StepsListViewController: UITableViewController {
     private func copyAll() {
         UIPasteboard.general.string = steps.map { ToolLines.line($0.call).copyText }.joined(separator: "\n")
         Haptics.play(.success)
-        // "Copied" for a moment, as a step sheet's own Copy says it. Its own item: on the Mac the trailing item is the
-        // parked Done (`SheetStyle`), so Copy never changed (stress test 2026-10-31).
-        let item = copyItem
-        item?.title = "Copied"
-        HQAnnounce.say("Copied")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak item] in item?.title = "Copy" }
+        HQToast.copied(in: self)   // [toast] the one "Copied"
     }
 }
 

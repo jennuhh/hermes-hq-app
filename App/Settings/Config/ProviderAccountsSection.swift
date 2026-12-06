@@ -509,7 +509,6 @@ private struct AddProviderAccountView: View {
     @State private var apiKey = ""
     @State private var saving = false
     @State private var failure: String?
-    @State private var copied = false
 
     init(providerId: String, providerName: String, model: ProvidersModel,
          onOpenTerminal: ((String) -> Void)?, onDone: @escaping () -> Void) {
@@ -588,14 +587,10 @@ private struct AddProviderAccountView: View {
                     .foregroundStyle(Color.hqLabel)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button(copied ? "Copied" : "Copy") {
+                Button("Copy") {
                     UIPasteboard.general.string = oauthCommand
                     Haptics.play(.success)
-                    copied = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(1.6))
-                        copied = false
-                    }
+                    HQToast.copied()   // [toast] the one "Copied"
                 }
                 .hqBorderedButtonStyle(prominent: false)
                 .controlSize(.small)

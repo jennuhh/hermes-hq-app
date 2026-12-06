@@ -869,7 +869,7 @@ extension ChangedFilesCell: UIContextMenuInteractionDelegate {
         let copy = UIAction(title: "Copy Path", image: UIImage(systemName: "doc.on.doc")) { [weak v] _ in
             UIPasteboard.general.string = path
             Haptics.play(.success)
-            MenusHUD.show("Copied", in: v?.window)
+            HQToast.copied(over: v?.window)
         }
         let menu = UIMenu(children: [review, copy])
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }

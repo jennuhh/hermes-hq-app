@@ -874,7 +874,7 @@ final class TodoSheetHost: UIHostingController<HQScaledRoot<TodoSheetView>> {
         details.append(UIAction(title: "Copy Title", image: UIImage(systemName: "doc.on.doc")) { _ in
             UIPasteboard.general.string = task.title
             PagesHaptics.success()
-            model.show("Copied")
+            HQToast.copied()   // [toast] the one "Copied"
         })
         return [
             UIMenu(title: TodoWords.origin(task, now: Date(), botName: model.botName), options: .displayInline, children: top),
@@ -1062,7 +1062,6 @@ struct TodoNoteView: View {
     var share: (() -> Void)? = nil
     /// The task's chat bar takes the keys with "Changes to “…”: " (nil where the task has no chat on its page).
     var askChanges: (() -> Void)? = nil
-    @State private var copied = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -1102,10 +1101,8 @@ struct TodoNoteView: View {
         Button {
             UIPasteboard.general.string = text
             PagesHaptics.success()
-            HQAnnounce.say("Copied")
-            copied = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
-        } label: { noteLabel(copied ? "Copied" : "Copy", symbol: copied ? "checkmark" : "doc.on.doc") }
+            HQToast.copied()   // [toast] the one "Copied"
+        } label: { noteLabel("Copy", symbol: "doc.on.doc") }
             .hqBorderedButtonStyle().buttonBorderShape(.capsule)
             .accessibilityIdentifier("task.note.copy")
     }

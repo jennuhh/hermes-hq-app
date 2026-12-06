@@ -424,7 +424,7 @@ import UIKit
                 DebugHooks.recordText(text, as: "copy.txt")
                 #endif
                 Haptics.play(.success)
-                MenusHUD.show("Copied", in: chat?.view)
+                HQToast.copied(over: chat?.view)
             },
             item("Reply", "arrowshape.turn.up.left", id: "reply") { [weak self] in self?.reply(to: entry) },
         ]

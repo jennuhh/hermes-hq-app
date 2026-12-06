@@ -50,7 +50,6 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
     private var copyItem: UIBarButtonItem!
     private var shareItem: UIBarButtonItem!
     private var moreItem: UIBarButtonItem!
-    private var restore: DispatchWorkItem?
 
     /// Cells by row (0 = header, then the body in the reply's order) and column.
     private var cells: [[TableSheetCell]] = []
@@ -765,8 +764,7 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
     private func copied(_ text: String, saying words: String) {
         UIPasteboard.general.string = text
         Haptics.play(.success)
-        HQAnnounce.say(words)
-        flashCopied()
+        HQToast.copied(words, in: self)   // [toast] the one "Copied"
     }
 
     private func shareCSV() {
@@ -859,16 +857,7 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
         }
         UIPasteboard.general.string = text
         Haptics.play(.success)
-        HQAnnounce.say(Self.copiedTitle)
-        flashCopied()
-    }
-
-    private func flashCopied() {
-        copyItem.title = Self.copiedTitle
-        restore?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.copyItem.title = Self.copyTitle }
-        restore = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+        HQToast.copied(Self.copiedTitle, in: self)   // [toast] the one "Copied"
     }
 }
 

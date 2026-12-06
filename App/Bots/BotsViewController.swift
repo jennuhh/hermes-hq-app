@@ -159,8 +159,12 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
     /// [perf] A reload is waiting for the navigation transition in flight to end (one per transition).
     private var reloadAfterTransition = false
     // [offline] §4.1: when the skeleton came on show, and whether its 15 s have passed (the slow card).
-    private var slowTimer: Timer?
-    private var slowShown = false
+    private lazy var slowDelay = HQDelayedShow(after: RosterStateCopy.slowAfter, onShow: { [weak self] in
+        guard let self else { return }
+        HQAnnounce.say(RosterStateCopy.slowLoad)
+        if self.view.window == nil { self.needsReload = true } else { self.reload(animated: true) }
+    })
+    private var slowShown: Bool { slowDelay.isShown }
     /// [offline] §4.2: when Try Again was tapped; its read is out until a newer failure (or a good list) arrives.
     private var noticeRetryAt: Date?
     private var noticeRetrying: Bool {
@@ -337,7 +341,6 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
     }
 
     isolated deinit {
-        slowTimer?.invalidate()        // [offline]
         if let timeObserver { NotificationCenter.default.removeObserver(timeObserver) }
         if let lookObserver { NotificationCenter.default.removeObserver(lookObserver) }
         if let ringObserver { NotificationCenter.default.removeObserver(ringObserver) }
@@ -1174,23 +1177,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
     /// §4.1: the skeleton gets 15 s, then the list says the gateway is slow. The old 10 s recheck is gone: the
     /// connection now calls back (`onConnectionChange`), and a failed load ends on "Couldn’t Load Bots" by itself.
     private func armSlowTimer(skeleton: Bool) {
-        guard skeleton else {
-            slowTimer?.invalidate(); slowTimer = nil
-            slowShown = false
-            return
-        }
-        guard slowTimer == nil, !slowShown else { return }
-        let timer = Timer(timeInterval: RosterStateCopy.slowAfter, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.slowTimer = nil
-                self.slowShown = true
-                HQAnnounce.say(RosterStateCopy.slowLoad)
-                if self.view.window == nil { self.needsReload = true } else { self.reload(animated: true) }
-            }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        slowTimer = timer
+        slowDelay.update(waiting: skeleton)
     }
 
     private func noticeText(_ kind: String) -> String {
@@ -1203,7 +1190,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
     /// gateway worker busy).
     private func retryFromNotice(_ kind: String) {
         if kind == "slow" {
-            slowShown = false          // the card leaves and the 15 s start over
+            slowDelay.reset()          // the card leaves and the 15 s start over
         } else {
             noticeRetryAt = Date()
         }

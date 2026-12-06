@@ -1189,7 +1189,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
         }
         UIPasteboard.general.string = text
         Haptics.play(.success)
-        showNotice("Copied", warning: false)
+        HQToast.copied(in: self)   // [toast] the one "Copied"
     }
 
     // MARK: Keyboard

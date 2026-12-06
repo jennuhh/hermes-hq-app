@@ -174,7 +174,7 @@ final class ArtifactImageViewer: UIViewController, UIPageViewControllerDataSourc
         sheet.addAction(UIAlertAction(title: "Copy Path", style: .default) { [weak self] _ in
             UIPasteboard.general.string = record.value
             PagesHaptics.success()
-            if let self { PagesHUD.show("Copied", symbol: "doc.on.doc", from: self) }
+            if let self { HQToast.copied(in: self) }
         })
         sheet.addAction(UIAlertAction(title: "Done", style: .cancel))
         sheet.popoverPresentationController?.sourceItem = toolbarItems?.last

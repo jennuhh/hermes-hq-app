@@ -83,8 +83,6 @@ struct DiagnosticsView: View {
     let services: any AppServices
     let router: SettingsRouter
     @State private var snapshot = DiagnosticsSnapshot()
-    @State private var copied = false
-    @State private var copiedTask: Task<Void, Never>?
     /// Share Logs' frame in the window: its sheet's popover points at it on the iPad and the Mac.
     @State private var shareFrame: CGRect = .zero
     @Environment(\.scenePhase) private var scenePhase
@@ -103,11 +101,7 @@ struct DiagnosticsView: View {
                         // [mac] Stress test 2026-10-28 #51 (review): two push buttons side by side under the intro, not
                         // two rows drawn as links.
                         HStack(spacing: dp(8)) {
-                            Button(action: copyDiagnostics) {
-                                Text("Copy Diagnostics").hidden()
-                                    .overlay { Text(copied ? "Copied" : "Copy Diagnostics").fixedSize() }
-                            }
-                            .accessibilityLabel(copied ? "Copied" : "Copy Diagnostics")
+                            Button("Copy Diagnostics", action: copyDiagnostics)
                             .accessibilityIdentifier("diagnostics.copy")
                             Button("Share Logs…") { LogSharing.share(from: router.navigation, anchor: shareFrame) }
                                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { shareFrame = $0 }
@@ -128,7 +122,7 @@ struct DiagnosticsView: View {
                 // UX study 2026-10-21 #114: the buttons the intro asks for sit right under it, not after every section.
                 Section {
                     Button(action: copyDiagnostics) {
-                        Label(copied ? "Copied" : "Copy Diagnostics", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        Label("Copy Diagnostics", systemImage: "doc.on.doc")
                     }
                     .accessibilityIdentifier("diagnostics.copy")
                     Button {
@@ -201,14 +195,7 @@ struct DiagnosticsView: View {
     private func copyDiagnostics() {
         UIPasteboard.general.string = snapshot.withStored().text
         Haptics.play(.success)
-        HQAnnounce.say("Copied")
-        copied = true
-        // "Copied" for two seconds, then the button's own name again; a second tap starts the two seconds over.
-        copiedTask?.cancel()
-        copiedTask = Task {
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { copied = false }
-        }
+        HQToast.copied()   // [toast] the one "Copied"
     }
 
     /// The in-memory sections at once; the file-backed ones a moment later, read off the main thread.

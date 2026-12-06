@@ -147,6 +147,15 @@ enum ListsDemo {
                 }
             }
         }
+        // [toast] `-HQDemoToast Copied` (a plain toast) or `-HQDemoToast "Chat Deleted"` with `-HQDemoToastUndo YES`: the
+        // app's one toast over the lists, held until dismissed, for screenshots of its look in either Look.
+        if let text = UserDefaults.standard.string(forKey: "HQDemoToast") {
+            let undo = UserDefaults.standard.bool(forKey: "HQDemoToastUndo")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak root] in
+                HQToast.show(text, symbol: undo ? nil : "checkmark", action: undo ? ("Undo", {}) : nil,
+                             duration: .untilDismissed, in: root)
+            }
+        }
         #if targetEnvironment(macCatalyst)
         return AppRoot.make(root, window: nil)   // [mac] the demo in the Mac's real two-pane root
         #else

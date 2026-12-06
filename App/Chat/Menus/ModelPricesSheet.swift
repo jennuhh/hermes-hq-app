@@ -121,7 +121,7 @@ final class ModelPricesPageModel {
     func copy(_ text: String) {
         UIPasteboard.general.string = text
         Haptics.play(.success)
-        MenusHUD.show("Copied", in: host?.view)
+        HQToast.copied(over: host?.view)
     }
 
     func retry() {

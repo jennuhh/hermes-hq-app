@@ -274,7 +274,7 @@ struct MediaSource {
             }
         } else {
             Haptics.play(.success)
-            MenusHUD.show("Copied", in: vc.view)
+            HQToast.copied(over: vc.view)
         }
     }
 

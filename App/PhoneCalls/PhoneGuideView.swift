@@ -5,7 +5,6 @@ import SwiftUI
 import UIKit
 
 struct PhoneGuideView: View {
-    @State private var copiedWebhook = false
 
     var body: some View {
         Form {
@@ -76,18 +75,18 @@ struct PhoneGuideView: View {
                 Button {
                     UIPasteboard.general.string = PhoneLimits.voiceWebhookURL
                     Haptics.play(.success)
-                    copiedWebhook = true
+                    HQToast.copied()   // [toast] the one "Copied"
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: dp(2)) {
-                            Text(copiedWebhook ? "Copied webhook URL" : "Copy no-server webhook URL")
+                            Text("Copy no-server webhook URL")
                             Text(PhoneLimits.voiceWebhookURL)
                                 .font(Font.hq(.caption))
                                 .foregroundStyle(Color.hqLabel2)
                         }
                         Spacer()
-                        Image(systemName: copiedWebhook ? "checkmark.circle.fill" : "doc.on.doc")
-                            .foregroundStyle(copiedWebhook ? Color.hqGreen : Color.hqTintText)
+                        Image(systemName: "doc.on.doc")
+                            .foregroundStyle(Color.hqTintText)
                             .accessibilityHidden(true)
                     }
                 }

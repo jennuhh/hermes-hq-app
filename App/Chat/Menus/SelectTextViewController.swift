@@ -125,6 +125,6 @@ final class SelectTextViewController: UIViewController, UITextViewDelegate {
         }
         errorLabel.isHidden = true
         Haptics.play(.success)
-        MenusHUD.show("Copied", in: view)
+        HQToast.copied(over: view)
     }
 }

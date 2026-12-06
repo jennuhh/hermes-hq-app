@@ -1259,7 +1259,7 @@ final class MoreWorkspaceController: UITableViewController {
     private func copy(_ path: String) {
         UIPasteboard.general.string = path
         PagesHaptics.success()
-        PagesHUD.show("Copied", symbol: "doc.on.doc", from: self)
+        HQToast.copied(in: self)
     }
 
     /// The row showing `path` now, if it's on screen.

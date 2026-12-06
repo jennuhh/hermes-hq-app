@@ -936,10 +936,13 @@ final class ChatStatusPill: UIView {
     }
 }
 
-/// A one-line notice under the title ("Couldn't stop — Hermes finished the reply.", a refused send's reason): a small
-/// glass capsule that fades in, stays 3 s and fades out. VoiceOver reads it as an announcement. [questions] It can carry
-/// one action ("Reconnect" on the offline answers, spec 1x §4.7): it then takes touches and stays 5 s on the Undo
-/// pill's clock — at least 8 s at accessibility text sizes, held while a finger rests on it or VoiceOver focus is inside.
+/// A one-line notice under the title ("Couldn't stop — Hermes finished the reply.", a refused send's reason): the
+/// app's toast (`HQToast`) in the chat's own place under its status line (owner 2026-11-15: it takes the status line's
+/// place, and steps down under the words when they show). It wears the toast's look (`HQToastLook`) and keeps its
+/// clock (`HQToast.seconds`): 2-5 s by its words, at least 4 s with an action, 8 s at accessibility text sizes.
+/// VoiceOver reads it as an announcement. [questions] It can carry one action ("Reconnect" on the offline answers, spec
+/// 1x §4.7): it then takes touches, held while a finger rests on it or VoiceOver focus is inside. It also holds the
+/// chat's working notices ("Switching to …", with a spinner) until they are replaced.
 final class ChatNoticeToast: UIView {
     private let glass: UIVisualEffectView = {
         let view = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
@@ -976,7 +979,8 @@ final class ChatNoticeToast: UIView {
         #endif
         addSubview(glass)
         glass.translatesAutoresizingMaskIntoConstraints = false
-        label.font = DeviceWord.isMac ? HQFont.face(ofSize: min(HQFont.preferred(.subheadline).pointSize, 22)) : HQFont.preferred(.footnote)
+        // [Mac AAA 2026-11-17] The Mac keeps the status line's words (its sibling there); elsewhere the toast's.
+        label.font = DeviceWord.isMac ? HQFont.face(ofSize: min(HQFont.preferred(.subheadline).pointSize, 22)) : HQToastLook.font
         label.adjustsFontForContentSizeCategory = true
         label.textColor = ChatPalette.label
         label.numberOfLines = 2
@@ -985,7 +989,7 @@ final class ChatNoticeToast: UIView {
         config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(10), bottom: 0, trailing: 0)
         config.baseForegroundColor = ChatPalette.tintText
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
-            var a = a; a.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: HQFont.system(ofSize: 13, weight: .semibold)); return a
+            var a = a; a.font = HQToastLook.actionFont; return a
         }
         actionButton.configuration = config
         actionButton.isHidden = true
@@ -1006,10 +1010,10 @@ final class ChatNoticeToast: UIView {
             glass.bottomAnchor.constraint(equalTo: bottomAnchor),
             glass.leadingAnchor.constraint(equalTo: leadingAnchor),
             glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: dp(8)),
-            row.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -dp(8)),
-            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(14)),
-            row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(14)),
+            row.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: HQToastLook.vertical),
+            row.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -HQToastLook.vertical),
+            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: HQToastLook.side),
+            row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -HQToastLook.side),
             actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(32)),   // touches 44 pt tall (NoticeActionButton)
         ])
         accessibilityIdentifier = "chat.notice"
@@ -1037,10 +1041,10 @@ final class ChatNoticeToast: UIView {
     }
     #endif
 
-    /// [questions] With an action ("Reconnect"): 5 s and tappable (8 s at accessibility sizes, held while touched or
-    /// VoiceOver-focused); otherwise 3 s (8 s at accessibility sizes).
+    /// [questions] With an action ("Reconnect"): tappable, held while touched or VoiceOver-focused. How long: the
+    /// toast's one clock (`HQToast.seconds`; 8 s at accessibility sizes).
     func show(_ text: String, action: (title: String, handler: () -> Void)? = nil) {
-        show(text, duration: action == nil ? 3 : 5, spinner: false, action: action)
+        show(text, duration: HQToast.seconds(for: text, action: action != nil), spinner: false, action: action)
     }
 
     /// Settings stream: `seconds: nil` keeps the notice until it is tapped (New Bot without a model provider: the user
@@ -1063,7 +1067,7 @@ final class ChatNoticeToast: UIView {
         actionButton.isHidden = action == nil
         // A wrapping label beside an action has no width of its own: it wraps at the widest the capsule may be (the
         // screen less 48 pt, its 28 pt of padding and the action), never squeezed to a word ("Using the i…").
-        let room = (superview?.bounds.width ?? window?.bounds.width ?? bounds.width) - dp(48) - dp(28)   // the view's own room (an iPad pane)
+        let room = (superview?.bounds.width ?? window?.bounds.width ?? bounds.width) - dp(48) - 2 * HQToastLook.side   // the view's own room (an iPad pane)
         label.preferredMaxLayoutWidth = max(80, room - (action == nil ? 0 : 6 + max(64, actionButton.intrinsicContentSize.width)))
         label.invalidateIntrinsicContentSize()
         let sticky = dismissOnTap && action == nil

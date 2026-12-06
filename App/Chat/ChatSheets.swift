@@ -279,12 +279,7 @@ enum ChatErrorDetailsSheet {
         copy = UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { action in
             UIPasteboard.general.string = details
             Haptics.play(.success)
-            if let button = action.sender as? UIButton {
-                var config = button.configuration
-                config?.title = "Copied"
-                config?.image = UIImage(systemName: "checkmark")
-                button.configuration = config
-            }
+            HQToast.copied(over: action.sender as? UIView)   // [toast] the one "Copied"
         }
         let words = ErrorPlainWords.explain(details)
         var actions: [UIAction] = [copy]
@@ -808,7 +803,7 @@ private final class ChatInfoList: UITableViewController {
         DebugHooks.recordText(text, as: "info-copy.txt")
 #endif
         Haptics.play(.success)
-        MenusHUD.show("Copied", in: view.window)
+        HQToast.copied(over: view.window)
     }
 
     override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,
@@ -820,7 +815,7 @@ private final class ChatInfoList: UITableViewController {
                 let copy = UIAction(title: "Copy Command", image: UIImage(systemName: "doc.on.doc")) { _ in
                     UIPasteboard.general.string = command.command
                     Haptics.play(.success)
-                    MenusHUD.show("Copied", in: self?.view.window)
+                    HQToast.copied(over: self?.view.window)
                 }
                 let stop = UIAction(title: "Stop Command", image: UIImage(systemName: "stop.circle"), attributes: .destructive) { _ in
                     self?.stop(command)

@@ -669,7 +669,7 @@ struct PagesHUDHostTests {
         tabs.view.addSubview(docked)
         let over = PagesHUD.show("Job Saved", symbol: "checkmark", from: tabs)
         tabs.view.layoutIfNeeded()
-        #expect((over?.frame.maxY ?? 900) <= docked.frame.minY - 11, "over the docked bar: \(String(describing: over?.frame)) vs \(docked.frame)")
+        #expect((over?.frame.maxY ?? 900) <= docked.frame.minY - 8, "over the docked bar: \(String(describing: over?.frame)) vs \(docked.frame)")
         over?.dismiss(animated: false)
     }
 

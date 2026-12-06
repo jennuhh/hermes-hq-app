@@ -768,28 +768,17 @@ private struct SectionHeaderAccessibility: ViewModifier {
 }
 
 /// Cold-load placeholder at the rows' own metrics: a 50 pt circle (a drawn head's shape) and two lines at 40 % and 78 %
-/// width.
+/// width, in the one placeholder (`HQSkeleton`).
 struct BotSkeletonRowView: View {
-    @State private var dim = false
-
-    /// [settings] The decorative pulse: off under Reduce Motion and while the phone saves power.
-    private func pulse() {
-        if HQMotion.decorativeStill {
-            var still = Transaction(); still.disablesAnimations = true
-            withTransaction(still) { dim = false }
-        } else if !dim {
-            withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { dim = true }   // motion-ok: decorativeStill above
-        }
-    }
     var body: some View {
         // [ui-sizing 2026-11-09] The real row's gap and padding (12/10, Compact 10/6): at 14/14 the placeholders stood
         // 4-12 pt taller than the rows that replaced them, so the list jumped as it loaded.
         HStack(spacing: BotRowMetrics.gap) {
-            Circle().fill(Color.hqFill3).frame(width: BotRowMetrics.face, height: BotRowMetrics.face)
+            HQSkeletonCircle(size: BotRowMetrics.face)
             GeometryReader { geo in
                 VStack(alignment: .leading, spacing: dp(8)) {
-                    RoundedRectangle(cornerRadius: dp(6)).fill(Color.hqFill3).frame(width: geo.size.width * 0.4, height: dp(15))
-                    RoundedRectangle(cornerRadius: dp(6)).fill(Color.hqFill3).frame(width: geo.size.width * 0.78, height: dp(12))
+                    HQSkeletonBar(width: geo.size.width * 0.4, height: dp(15))
+                    HQSkeletonBar(width: geo.size.width * 0.78, height: dp(12))
                 }
                 .frame(maxHeight: .infinity)
             }
@@ -798,10 +787,6 @@ struct BotSkeletonRowView: View {
         .padding(.vertical, BotRowMetrics.padV)
         .padding(.horizontal, BotRowMetrics.leading)
         .frame(minHeight: BotRowMetrics.minHeight)
-        .opacity(dim ? 0.45 : 1)
-        .onAppear { pulse() }
-        // [settings] Saving power stops the pulse; it starts again when saving ends (3x-settings §3).
-        .onReceive(NotificationCenter.default.publisher(for: PowerState.changed)) { _ in pulse() }
-        .accessibilityHidden(true)
+        .hqSkeletonShine()   // [skeleton] the one light, in step with every other placeholder (was a pulse)
     }
 }

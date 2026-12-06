@@ -231,7 +231,9 @@ final class ActivityClock {
 /// one pass taking (200 + band + 200·tan 15°) / 200 s with a 100 ms rest after it, its edges on the package's 17-stop
 /// sine falloff. Light: the band fades the text to a fifth of its alpha (`alpha * 0.2`). Dark: it lights the text up
 /// (`l ≥ 0.8, alpha + 0.4`, drawn as the primary label over the text's own shape). Every shimmer runs on one clock, so
-/// a cell laid out again doesn't restart its pass. Off under Reduce Motion (the desktop has no gate; iOS asks for one).
+/// a cell laid out again doesn't restart its pass. [skeleton] It is the placeholders' clock (`HQSkeleton.period`): a
+/// working line and the skeletons under it shine in step. Off under Reduce Motion and while saving power
+/// (`HQMotion.decorativeStill`; the desktop has no gate).
 enum Shimmer {
     private static let name = "shimmer"
     private static let speed: CGFloat = 200, track: CGFloat = 200, rest: CFTimeInterval = 0.1
@@ -307,16 +309,17 @@ enum Shimmer {
         layer.transform = CATransform3DMakeAffineTransform(CGAffineTransform(a: 1, b: 0, c: -lean, d: 1, tx: 0, ty: 0))
         let from = -slack - spread - reach - slack, to = -slack
         layer.position = CGPoint(x: from, y: size.height / 2)
-        let pass = CFTimeInterval((track + spread + track * lean) / speed)
+        // The pass, inside the one clock's period (it rests for what is left of it).
+        let pass = min(CFTimeInterval((track + spread + track * lean) / speed), HQSkeleton.period - rest)
         let move = CABasicAnimation(keyPath: "position.x")   // motion-ok: off under Reduce Motion (`set`'s guard)
         move.fromValue = from
         move.toValue = to
         move.duration = pass
         let lap = CAAnimationGroup()
         lap.animations = [move]
-        lap.duration = pass + rest
+        lap.duration = HQSkeleton.period
         lap.repeatCount = .infinity
-        lap.timeOffset = fmod(CACurrentMediaTime(), pass + rest)
+        lap.timeOffset = fmod(CACurrentMediaTime(), HQSkeleton.period)
         lap.isRemovedOnCompletion = false
         lap.preferredFrameRateRange = HQMotion.pulseFrameRate
         layer.add(lap, forKey: name)

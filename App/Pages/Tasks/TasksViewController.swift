@@ -139,8 +139,9 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
     private var scopeObserver: UUID?
     private var minuteTimer: Timer?
     private var refreshStarted: Date?
-    private var skeletonShown = false
-    private var skeletonWork: DispatchWorkItem?
+    /// Nothing for 400 ms, then skeleton rows (§2.4): the one delayed show (`HQDelayedShow`).
+    private lazy var skeleton = HQDelayedShow(after: 0.4, while: { [weak self] in self.map { !$0.store.hasList && $0.store.loading } ?? false },
+                                              onShow: { [weak self] in self?.reload(animated: false) })
     private var updateAsked = false
     private var ideas: TaskIdeasStore { TasksHub.ideas(for: store) }
     private var ideaCards: [String: TaskIdeaCardModel] = [:]
@@ -1116,7 +1117,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         }
 
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
-        if !store.hasList && store.loading && skeletonShown {
+        if !store.hasList && store.loading && skeleton.isShown {
             snapshot.appendSections([.skeleton])
             snapshot.appendItems((0..<8).map { .skeleton($0) }, toSection: .skeleton)
         }
@@ -1286,7 +1287,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         moreItem.isEnabled = live
         searchCapsule?.searchItem?.isEnabled = live
         updateEmptyState(matches: showingOverview || !groups.isEmpty || goalsFound)
-        scheduleSkeleton()
+        skeleton.update(waiting: !store.hasList && store.loading)
         if let started = refreshStarted, !store.loading {
             let wait = max(0, 0.5 - Date().timeIntervalSince(started))
             DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
@@ -1572,22 +1573,6 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             collectionView.backgroundView = nil
             contentUnavailableConfiguration = shown.configuration
         }
-    }
-
-    private func scheduleSkeleton() {
-        guard !store.hasList, store.loading, !skeletonShown, skeletonWork == nil else {
-            if store.hasList || !store.loading { skeletonWork?.cancel(); skeletonWork = nil; skeletonShown = false }
-            return
-        }
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.skeletonWork = nil
-            guard !self.store.hasList, self.store.loading else { return }
-            self.skeletonShown = true
-            self.reload(animated: false)
-        }
-        skeletonWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
     private func toggleDoneSection() {

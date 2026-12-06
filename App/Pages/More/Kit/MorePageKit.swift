@@ -104,8 +104,6 @@ struct MoreErrorState: View {
     /// Map's star), so it doesn't read as an error; a real failure keeps the triangle. Nil: the triangle.
     var unavailableSymbol: String? = nil
     var retry: () -> Void
-    @State private var copied = false
-    @State private var copiedTask: Task<Void, Never>?
 
     var body: some View {
         if reason == MoreWire.olderHermes {
@@ -126,17 +124,10 @@ struct MoreErrorState: View {
                 .hqEmptyActionButtonStyle()   // [mac] Stress test 2026-10-28 #55 (round 6): the plain push button on the Mac
                 .buttonBorderShape(.capsule)
                 .accessibilityIdentifier("more.page.retry")
-            Button(copied ? "Copied" : "Copy Details") {
+            Button("Copy Details") {
                 UIPasteboard.general.string = "\(title)\n\(PageStates.scrubbed(reason))"
                 PagesHaptics.success()
-                HQAnnounce.say("Copied")
-                // "Copied" for two seconds, then the button's own name again.
-                copied = true
-                copiedTask?.cancel()
-                copiedTask = Task {
-                    try? await Task.sleep(for: .seconds(2))
-                    if !Task.isCancelled { copied = false }
-                }
+                HQToast.copied()   // [toast] the one "Copied"
             }
             .hqMacPushOnly()   // [mac] Stress test 2026-10-28 #55 (round 6): a push button beside Try Again, not a link
         }

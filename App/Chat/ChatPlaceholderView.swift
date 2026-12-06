@@ -1,6 +1,6 @@
 // What the transcript shows while it has no rows (spec 06 §4.2, spec 03 §4.7):
 // - loading: a skeleton at the bottom of the transcript — one trailing 56 %-wide, 48 pt bubble and three leading 16 pt
-//   lines in Fill 3 with a shimmer (never a spinner on white);
+//   lines in the one placeholder (`HQSkeleton`: its fill and its light; never a spinner on white);
 // - failed: the reason and Retry (the composer stays);
 // - empty: the bot's intro — an 80 pt head, the name in Title 2 and a line under it; [talk] its role and description
 //   when the bot has them, and two tinted capsules, Talk and Bot Info (docs/spec/3x-talk.md §5.6); under them, while the
@@ -52,10 +52,9 @@ final class ChatPlaceholderView: UIView {
     private let infoButton = UIButton(configuration: .tinted()).hqPad()
     private let nameButton = UIButton(configuration: .plain()).hqPad()
 
-    private let skeleton = UIView()
-    private let bubble = UIView()
+    private let skeleton = HQSkeletonView()
+    private lazy var bubble = skeleton.addBar()
     private var lines: [UIView] = []
-    private let shimmer = CAGradientLayer()
     private let stack = UIStackView()
     /// [backdrop] Under the intro on a chat background: a glass card, so the role and the grey words stay readable.
     private let card = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
@@ -69,19 +68,9 @@ final class ChatPlaceholderView: UIView {
         isUserInteractionEnabled = true
         backgroundColor = .clear
         addSubview(skeleton)
-        skeleton.isUserInteractionEnabled = false
-        for view in [bubble] + (0..<3).map({ _ in UIView() }) {
-            view.backgroundColor = ChatPalette.fill3
-            view.layer.cornerCurve = .continuous
-            skeleton.addSubview(view)
-            if view !== bubble { lines.append(view) }
-        }
-        lines.forEach { $0.layer.cornerRadius = 8 }
-        shimmer.startPoint = CGPoint(x: 0, y: 0.5)
-        shimmer.endPoint = CGPoint(x: 1, y: 0.5)
-        shimmer.colors = [UIColor.black.withAlphaComponent(0.56).cgColor, UIColor.black.cgColor, UIColor.black.withAlphaComponent(0.56).cgColor]
-        shimmer.locations = [0, 0.5, 1]
-        skeleton.layer.mask = shimmer
+        _ = bubble
+        lines = (0..<3).map { _ in skeleton.addBar(radius: dp(8)) }
+        skeleton.accessibilityElementsHidden = false
         skeleton.isAccessibilityElement = true
         skeleton.accessibilityLabel = "Loading messages"
         skeleton.accessibilityTraits = .updatesFrequently
@@ -180,19 +169,6 @@ final class ChatPlaceholderView: UIView {
         fitCapsuleCorners()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ChatPlaceholderView, _) in view.arrangeCapsules() }
         arrangeCapsules()
-        // [settings] Saving power stops the skeleton's shimmer; it starts again when saving ends (3x-settings §3).
-        // [battery] Also pause the shimmer when the Mac window is occluded/hidden/away.
-        for name in [PowerState.changed, AppVisibility.didChange] {
-            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.syncShimmer() }
-            })
-        }
-    }
-
-    private var observers: [NSObjectProtocol] = []
-
-    isolated deinit {
-        observers.forEach(NotificationCenter.default.removeObserver)
     }
 
     /// [Mac AAA 2026-11-16] Talk and Bot Info in the Desktop Look on the Mac: the look's 4 pt corners, not iOS's capsule
@@ -206,8 +182,8 @@ final class ChatPlaceholderView: UIView {
             button.configuration = config
         }
     }
-    /// [settings] Whether the skeleton's shimmer is running (tests).
-    var isShimmering: Bool { shimmer.animation(forKey: "shimmer") != nil }
+    /// [settings] Whether the skeleton's light is running (tests).
+    var isShimmering: Bool { skeleton.isShining }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
@@ -256,7 +232,6 @@ final class ChatPlaceholderView: UIView {
         default:
             break
         }
-        if loading { startShimmer() } else { shimmer.removeAllAnimations() }
         setNeedsLayout()
     }
 
@@ -285,9 +260,7 @@ final class ChatPlaceholderView: UIView {
         bubble.frame = CGRect(x: end - bubbleW, y: y, width: bubbleW, height: dp(48))
         bubble.layer.cornerRadius = ChatMetrics.bubbleRadius   // here, not once: it follows Theme › Bubble Corners
         skeleton.frame = bounds
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        shimmer.frame = CGRect(x: -bounds.width, y: 0, width: bounds.width * 3, height: bounds.height)
-        CATransaction.commit()
+        skeleton.setNeedsLayout()   // its light follows the bars just placed
         // Short of room (the keys up on a new chat, the Talk tip over the composer), the intro leaves out the face, then
         // the words about the bot, then its role, so its buttons stay above what's docked under it and take taps.
         // [motion] This pass runs inside the keyboard's animation. Measure without animating, then change only the rows
@@ -330,7 +303,6 @@ final class ChatPlaceholderView: UIView {
         squeezed = drop
         stack.frame = CGRect(x: side, y: max(topInset, ((bounds.height - fit.height) / 2 - 20).rounded()), width: column, height: fit.height.rounded(.up))
         placeCard()
-        if mode == .loading, window != nil { startShimmer() }
     }
 
     private func unsqueeze() {
@@ -348,31 +320,6 @@ final class ChatPlaceholderView: UIView {
         guard let first = shown.first else { return card.isHidden = true }
         let content = shown.dropFirst().reduce(first) { $0.union($1) }.offsetBy(dx: stack.frame.minX, dy: stack.frame.minY)
         card.frame = content.insetBy(dx: -dp(20), dy: -dp(20)).intersection(bounds.insetBy(dx: dp(8), dy: 0))
-    }
-
-    private func syncShimmer() {
-        if mode == .loading, window != nil, !HQMotion.decorativeStill, AppVisibility.shared.isVisible {
-            startShimmer()
-        } else {
-            shimmer.removeAllAnimations()
-        }
-    }
-
-    private func startShimmer() {
-        guard !HQMotion.decorativeStill, AppVisibility.shared.isVisible, shimmer.animation(forKey: "shimmer") == nil else { return }   // [settings] §3
-        let move = CABasicAnimation(keyPath: "transform.translation.x")
-        move.fromValue = -bounds.width * 0.66
-        move.toValue = bounds.width * 0.66
-        move.duration = 1.4
-        move.repeatCount = .infinity
-        move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        move.preferredFrameRateRange = HQMotion.pulseFrameRate
-        shimmer.add(move, forKey: "shimmer")
-    }
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        syncShimmer()
     }
 
     /// [talk] Side by side; one above the other at accessibility text sizes.

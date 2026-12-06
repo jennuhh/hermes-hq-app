@@ -1311,8 +1311,7 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
     private func copyAll() {
         UIPasteboard.general.string = allText
         Haptics.play(.success)
-        UndoPill.show(label: "Copied", duration: 2, in: self, showsUndo: false) {}
-        HQAnnounce.say("Copied")
+        HQToast.copied(in: self)   // [toast] the one "Copied"
     }
 
     private func showText() {
@@ -1530,8 +1529,7 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
         UIPasteboard.general.string = text
         AppLog.trace("terminal", "a program copied \(content.count) bytes")
         // Audit 09-20: never in silence, since the clipboard it replaced may go on to the Mac (Universal Clipboard).
-        UndoPill.show(label: "Copied by the Shell", duration: 2, in: self, showsUndo: false) {}
-        HQAnnounce.say("Copied by the shell")
+        HQToast.copied("Copied by the Shell", in: self)
     }
 }
 
@@ -1680,8 +1678,8 @@ final class TerminalTextController: UIViewController {
             guard let self else { return }
             UIPasteboard.general.string = text
             Haptics.play(.success)
-            HQAnnounce.say("Copied")
-            dismiss(animated: true)
+            let under = presentingViewController
+            dismiss(animated: true) { HQToast.copied(in: under) }   // [toast] the one "Copied", on the terminal
         })
         copy.accessibilityIdentifier = "terminal.text.copy"
         navigationItem.rightBarButtonItems = (navigationItem.rightBarButtonItems ?? []) + [copy]

@@ -42,7 +42,9 @@ final class MediaTileView: UIView {
     private let failure = PhotoRetryTile()
     private let scrim = UIView()
     private let ring = ProgressRingView()
-    private let shimmer = CAGradientLayer()
+    /// "Rendering image": the whole tile as one placeholder bar, with the one light (`HQSkeleton`).
+    private let shimmer = HQSkeletonView()
+    private lazy var shimmerBar = shimmer.addBar(radius: 0)
     private let glyph = UIImageView()
     private var loadTask: Task<Void, Never>?
     private var spinnerWork: DispatchWorkItem?
@@ -123,6 +125,7 @@ final class MediaTileView: UIView {
         moreLabel?.frame = bounds
         ring.frame = CGRect(x: bounds.midX - dp(12), y: bounds.midY - dp(12), width: dp(24), height: dp(24))
         shimmer.frame = bounds
+        shimmerBar.frame = shimmer.bounds
     }
 
     /// The pixel size to decode at: the tile's points × screen scale.
@@ -423,27 +426,15 @@ final class MediaTileView: UIView {
 
     private func startShimmer() {
         accessibilityLabel = "Rendering image"
-        guard !HQMotion.decorativeStill, AppVisibility.shared.isVisible else { return }
-        let base = ChatPalette.fill3.resolvedColor(with: traitCollection)
-        let light = ChatPalette.fill1.resolvedColor(with: traitCollection)
-        shimmer.colors = [base.cgColor, light.cgColor, base.cgColor]
-        shimmer.locations = [0, 0.5, 1]
-        shimmer.startPoint = CGPoint(x: 0, y: 0.5)
-        shimmer.endPoint = CGPoint(x: 1, y: 0.5)
         shimmer.frame = bounds
-        layer.insertSublayer(shimmer, at: 0)
-        let move = CABasicAnimation(keyPath: "locations")   // motion-ok: Reduce Motion returned in the guard above
-        move.fromValue = [-1, -0.5, 0]
-        move.toValue = [1, 1.5, 2]
-        move.duration = 1.6
-        move.repeatCount = .infinity
-        move.preferredFrameRateRange = HQMotion.pulseFrameRate
-        shimmer.add(move, forKey: "shimmer")
+        shimmerBar.frame = shimmer.bounds
+        if shimmer.superview == nil { insertSubview(shimmer, at: 0) }
+        shimmer.isHidden = false
     }
 
     private func stopShimmer() {
-        shimmer.removeAllAnimations()
-        shimmer.removeFromSuperlayer()
+        shimmer.isHidden = true
+        shimmer.removeFromSuperview()
     }
 }
 

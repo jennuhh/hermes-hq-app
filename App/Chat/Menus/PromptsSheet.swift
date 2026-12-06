@@ -88,7 +88,7 @@ final class PromptsPageModel {
     func copy(_ prompt: SavedPrompt) {
         UIPasteboard.general.string = prompt.text
         Haptics.play(.success)
-        MenusHUD.show("Copied", in: host?.view)
+        HQToast.copied(over: host?.view)
     }
 
     /// Edit is offered only while there are prompts.

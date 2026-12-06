@@ -1,7 +1,7 @@
 import UIKit
 
 // Shared pieces of the menus stream's sheets (spec 1x §6, §7.3): the picker sheet frame (page sheet, medium → large on
-// search, grabber, leading ✕ (the Mac: Cancel or Done), a glass page with solid rows), skeleton rows, footnote section headers, and the "Copied" HUD.
+// search, grabber, leading ✕ (the Mac: Cancel or Done), a glass page with solid rows), skeleton rows, footnote section headers, and the HUD (the app's toast).
 
 enum MenusSheet {
     /// A picker sheet: a pick closes it, so the close leads and there is no Done (S:ui-chat/model-sheet.tsx:125).
@@ -126,19 +126,19 @@ extension UITableView {
     }
 }
 
-/// A loading row: one Fill 3 bar of a given width, VoiceOver silent (the table announces "Loading …").
+/// A loading row: one bar of a given width in the one placeholder (`HQSkeleton`), VoiceOver silent (the table
+/// announces "Loading …").
 final class MenusSkeletonCell: UITableViewCell {
     static let reuse = "menus.skeleton"
-    private let bar = UIView()
+    private let skeleton = HQSkeletonView()
+    private lazy var bar = skeleton.addBar()
     private var fraction: CGFloat = 0.5
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         selectionStyle = .none
-        bar.backgroundColor = HQPalette.fill3
-        bar.layer.cornerRadius = dp(6)
-        bar.layer.cornerCurve = .continuous
-        contentView.addSubview(bar)
+        contentView.addSubview(skeleton)
+        _ = bar
         isAccessibilityElement = false
         accessibilityElementsHidden = true
     }
@@ -153,7 +153,9 @@ final class MenusSkeletonCell: UITableViewCell {
     override func layoutSubviews() {
         super.layoutSubviews()
         let inset = contentView.layoutMargins.left
+        skeleton.frame = contentView.bounds
         bar.frame = CGRect(x: inset, y: (contentView.bounds.height - dp(16)) / 2, width: (contentView.bounds.width - 2 * inset) * fraction, height: dp(16))
+        skeleton.setNeedsLayout()
     }
 }
 
@@ -163,70 +165,20 @@ final class MenusSectionHeader: HQSectionHeaderView {
     static let reuse = "menus.header"
 }
 
-/// The HUD (S:ui-kit/hud.ts): a top-centre glass capsule confirming something you can't see ("Copied"), 1.5 s, not
-/// interactive, announced. Shown over the given screen's view (the chat, or the sheet the copy came from). One at a time.
+/// The HUD (S:ui-kit/hud.ts), now the app's one toast (`HQToast`): confirming something you can't see ("Moved to
+/// Work"), over the screen `view` belongs to, announced. A thin forwarder kept for its many callers.
 enum MenusHUD {
-    private static weak var current: UIView?
-
-    /// `seconds` nil: it stays until `hide(_:)` (a "Preparing to Share…" HUD that the answer takes down).
+    /// `seconds` nil: it stays until `hide(_:)` (a "Preparing to Share…" toast that the answer takes down); the default
+    /// is the toast's own clock. `atFoot` is kept for callers: every toast is at the foot now.
     @discardableResult
-    /// `atFoot`: at the bottom of the view instead of its top, for a sheet whose top holds fixed controls (Bot Info's
-    /// tabs, which "Duplicated as …" covered).
     static func show(_ text: String, symbol: String? = "checkmark", in view: UIView? = nil, seconds: Double? = 1.5,
                      atFoot: Bool = false) -> UIView? {
-        guard let host = view else { return nil }
-        current?.removeFromSuperview()
-        let glass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
-        glass.cornerConfiguration = .capsule()
-        glass.isUserInteractionEnabled = false
-        glass.accessibilityIdentifier = "menus.hud"
-        glass.isAccessibilityElement = true
-        glass.accessibilityLabel = text
-        let label = UILabel()
-        label.text = text
-        label.font = .menusFont(.subheadline, weight: .semibold)
-        label.adjustsFontForContentSizeCategory = true
-        label.textColor = HQPalette.label      // the skin's ink, as PagesHUD
-        let row = UIStackView(arrangedSubviews: [])
-        row.axis = .horizontal
-        row.spacing = dp(6)
-        row.alignment = .center
-        if let symbol {
-            let image = UIImageView(image: UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(textStyle: .subheadline, scale: .medium)))
-            image.tintColor = HQPalette.label
-            row.addArrangedSubview(image)
-        }
-        row.addArrangedSubview(label)
-        row.translatesAutoresizingMaskIntoConstraints = false
-        glass.contentView.addSubview(row)
-        glass.translatesAutoresizingMaskIntoConstraints = false
-        host.addSubview(glass)
-        NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: dp(10)),
-            row.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -dp(10)),
-            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(16)),
-            row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(16)),
-            glass.centerXAnchor.constraint(equalTo: host.centerXAnchor),
-            atFoot ? glass.bottomAnchor.constraint(equalTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -dp(16))
-                : glass.topAnchor.constraint(equalTo: host.safeAreaLayoutGuide.topAnchor, constant: dp(8)),
-        ])
-        current = glass
-        glass.alpha = 0
-        UIView.animate(withDuration: HQMotion.fade) { glass.alpha = 1 }   // motion-ok: opacity only
-        HQAnnounce.say(text)
-        guard var seconds else { return glass }
-        #if DEBUG
-        // UI tests (`-HQDebugHUDSeconds 6`): a busy simulator can take longer than the HUD lasts to answer a query.
-        let debugSeconds = UserDefaults.standard.double(forKey: "HQDebugHUDSeconds")
-        if debugSeconds > 0 { seconds = debugSeconds }
-        #endif
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { hide(glass) }
-        return glass
+        let duration: HQToast.Duration = seconds.map { $0 == 1.5 ? .auto : .seconds($0) } ?? .untilDismissed
+        return HQToast.show(text, symbol: symbol, duration: duration, over: view, identifier: "menus.hud")
     }
 
     static func hide(_ hud: UIView?) {
-        guard let hud, hud.superview != nil else { return }
-        UIView.animate(withDuration: HQMotion.pane, animations: { hud.alpha = 0 }) { _ in hud.removeFromSuperview() }   // motion-ok: opacity only
+        (hud as? HQToast)?.dismiss(animated: true)
     }
 }
 
