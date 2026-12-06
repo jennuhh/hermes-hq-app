@@ -258,7 +258,6 @@ struct SessionRowView: View {
                                   : desk ? Font.hq(DesktopRows.titleStyle).weight(session.unread ? .semibold : .regular) : titleFont)
                             .foregroundStyle(Color.hqLabel)
                             .lineLimit(large ? 3 : 1)
-                            .hqTrailingFadeMask(enabled: DeviceWord.isMac && !large)
                         if DeviceWord.isMac, !nested, !ownerName.isEmpty {
                             Text("· \(ownerName)")
                                 .font(Font.hq(.footnote))
@@ -345,7 +344,6 @@ struct SessionRowView: View {
             .foregroundStyle(Color.hqLabel2)
             .lineLimit(large ? 3 : 1)
             .truncationMode(.tail)
-            .hqTrailingFadeMask(enabled: DeviceWord.isMac && !large)
             .padding(.bottom, dp(2))
     }
 

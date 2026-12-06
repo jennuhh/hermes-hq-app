@@ -175,6 +175,25 @@ struct ArtifactPinsTests {
         #expect(ArtifactsViewController.gridMetrics(width: 353, spacing: 12, scale: 0.9).columns == 2)   // never smaller than 100 %
     }
 
+    @Test func desktopGridUsesComfortableFourColumnSquareCells() {
+        let compact = ArtifactsViewController.gridMetrics(width: 640, spacing: 16, scale: 1, desktop: true)
+        #expect(compact.columns == 2)
+        #expect(compact.cell >= 300)
+
+        let standard = ArtifactsViewController.gridMetrics(width: 880, spacing: 16, scale: 1, desktop: true)
+        #expect(standard.columns == 3)
+        #expect(standard.cell >= 280)
+
+        let laptop = ArtifactsViewController.gridMetrics(width: 1232, spacing: 16, scale: 1, desktop: true)
+        #expect(laptop.columns == 4)
+        #expect(laptop.cell == 296)
+
+        // Ultra-wide displays stay capped at 4 columns within a 1400 pt grid instead of fragmenting into 7-9 narrow tiles.
+        let ultrawide = ArtifactsViewController.gridMetrics(width: 2100, spacing: 16, scale: 1, desktop: true)
+        #expect(ultrawide.columns == 4)
+        #expect(ultrawide.cell == 338)
+    }
+
     @Test func zoomedFrameHasItsOwnKey() {
         #expect(PageSnapshots.Shape.frame(width: 250, height: 250).key == "frame250x250")
         #expect(PageSnapshots.Shape.frame(width: 250, height: 250, zoom: 1.3).key == "frame250x250z130")

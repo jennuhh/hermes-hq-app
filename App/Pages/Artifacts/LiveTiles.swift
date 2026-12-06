@@ -465,7 +465,7 @@ struct LiveTileHost: UIViewRepresentable {
 final class LiveTileBox: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
-        let zoom = max(MacIdiom.design, HQFont.scale)
+        let zoom = ArtifactsViewController.tileScale
         for web in subviews {
             web.transform = .identity
             web.frame = CGRect(x: 0, y: 0, width: (bounds.width / zoom).rounded(), height: (bounds.height / zoom).rounded())

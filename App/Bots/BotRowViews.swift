@@ -420,7 +420,6 @@ struct BotRowView: View {
                     .font(Font.hq(Density.compact ? .callout : .body).weight(.semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(large ? nil : 1)
-                    .hqTrailingFadeMask(enabled: DeviceWord.isMac && !large)
                 if bot.hidden {
                     Image(systemName: "eye.slash")
                         .font(Font.hqSystem(size: min(glyph, 26)))
@@ -465,7 +464,6 @@ struct BotRowView: View {
                 // [mac] Stress test 2026-10-28: one line in both looks. [toolnow] A step's line too: the row keeps its
                 // height as the steps change.
                 .lineLimit(large ? 3 : DeviceWord.isMac || Density.compact || (bot.step != nil && BotList.rowStatus(bot) == .working) ? 1 : 2)
-                .hqTrailingFadeMask(enabled: DeviceWord.isMac && !large)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if !large { marks(topPadded: true) }
         }
@@ -725,24 +723,6 @@ struct BotSectionHeaderView: View {
         .animation(HQMotion.sandEase(HQMotion.micro, fades: true), value: headerHovered)
         .animation(HQMotion.sandEase(HQMotion.fade, fades: true), value: collapsed)
         .accessibilityHidden(true)
-    }
-}
-
-extension View {
-    /// Sand soft horizontal dissolve mask: overflowing single-line titles/previews fade smoothly at the trailing edge
-    /// instead of abruptly cutting off with a hard ellipsis.
-    @ViewBuilder func hqTrailingFadeMask(width: CGFloat = 18, enabled: Bool) -> some View {
-        if enabled {
-            self.mask {
-                HStack(spacing: 0) {
-                    Color.black
-                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                        .frame(width: width)
-                }
-            }
-        } else {
-            self
-        }
     }
 }
 

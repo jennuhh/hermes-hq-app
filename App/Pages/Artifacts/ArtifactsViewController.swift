@@ -514,12 +514,13 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             AppLog.trace("pages", "tile resize began")
         case .changed:
             guard let current = resizing else { return }
-            let width = collectionView.bounds.width - 2 * Self.gridInset
-            let metrics = Self.gridMetrics(width: width, spacing: Self.gridSpacing, scale: HQFont.scale)
+            let width = collectionView.bounds.width - ScrollBarLane.listTrailing - 2 * Self.gridInset
+            let spacing = Self.tileGridSpacing
+            let metrics = Self.gridMetrics(width: width, spacing: spacing, scale: Self.tileScale)
             let rowHeight = metrics.cell + (ArtifactPins.showsNames ? PinTileView.nameHeight : 0)
             let move = pan.translation(in: collectionView)
-            let across = Int(((current.start.width + move.x + Self.gridSpacing) / (metrics.cell + Self.gridSpacing)).rounded())
-            let down = Int(((current.start.height + move.y + Self.gridSpacing) / (rowHeight + Self.gridSpacing)).rounded())
+            let across = Int(((current.start.width + move.x + spacing) / (metrics.cell + spacing)).rounded())
+            let down = Int(((current.start.height + move.y + spacing) / (rowHeight + spacing)).rounded())
             let size = PinTileSize.fitting(columns: max(1, min(across, metrics.columns)), rows: max(1, down), gridColumns: metrics.columns)
             guard size != current.size else { return }
             resizing?.size = size
@@ -821,12 +822,14 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         return section
     }
 
-    /// [dashboard] Grid: square cells 150 pt or wider (two across a phone, more on a wider screen), each tile spanning its
-    /// size's cells (`PinGridPacking`), with room for a name under every row of tiles when names show.
+    /// [dashboard] Grid: square cells sized for the device (two across a phone, up to 4 comfortable 260+ pt cells across
+    /// desktop, centered cleanly on ultra-wide displays), each tile spanning its size's cells (`PinGridPacking`), with room
+    /// for a name under every row of tiles when names show.
     private func pinnedGridLayout(_ environment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection {
         let width = environment.container.effectiveContentSize.width - ScrollBarLane.listTrailing   // [mac] the scroller's lane
-        let inset = Self.gridInset, spacing = Self.gridSpacing
-        let layout = Self.gridMetrics(width: width - 2 * inset, spacing: spacing, scale: HQFont.scale)
+        let inset = Self.gridInset, spacing = Self.tileGridSpacing
+        let usableWidth = max(1, width - 2 * inset)
+        let layout = Self.gridMetrics(width: usableWidth, spacing: spacing, scale: Self.tileScale)
         let name = ArtifactPins.showsNames ? PinTileView.nameHeight : 0
         let rowHeight = layout.cell + name
         let spans = gridPinIds().map { (pinsShown[$0]?.tileSize ?? .small).span }
@@ -836,12 +839,17 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
                    width: CGFloat(cell.columns) * layout.cell + CGFloat(cell.columns - 1) * spacing,
                    height: CGFloat(cell.rows) * rowHeight + CGFloat(cell.rows - 1) * spacing)
         }
+        let gridWidth = CGFloat(layout.columns) * layout.cell + CGFloat(max(0, layout.columns - 1)) * spacing
+        let extraSide = max(0, floor((usableWidth - gridWidth) / 2))
         let height = max(1, CGFloat(packing.rows) * rowHeight + CGFloat(max(0, packing.rows - 1)) * spacing)
         let group = NSCollectionLayoutGroup.custom(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(height))) { _ in
             frames.map { NSCollectionLayoutGroupCustomItem(frame: $0) }
         }
         let section = NSCollectionLayoutSection(group: group)
-        section.contentInsets = NSDirectionalEdgeInsets(top: tilesInBar ? Self.tilesTop : 2, leading: inset, bottom: dp(16), trailing: inset)
+        section.contentInsets = NSDirectionalEdgeInsets(top: tilesInBar ? Self.tilesTop : 2,
+                                                        leading: inset + extraSide,
+                                                        bottom: dp(16),
+                                                        trailing: inset + extraSide)
         // Mac calls Q13: no header row on the Mac's Tiles page (its + and View As are in the bar).
         section.boundarySupplementaryItems = tilesInBar ? [] : [NSCollectionLayoutBoundarySupplementaryItem(
             layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(36)),
@@ -859,19 +867,33 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     /// stands under its bar).
     nonisolated static let tilesTop: CGFloat = MacIdiom.pt(8)
     nonisolated static let gridSpacing: CGFloat = MacIdiom.pt(12)
+    /// Comfortable tile gutter: 16 pt on desktop so wider dashboard widgets breathe cleanly, 12 pt on phone/iPad.
+    nonisolated static let tileGridSpacing: CGFloat = DeviceWord.isMac ? 16 : 12
+
+    /// Native web zoom & scale multiplier for Grid tiles: on Mac, tracks UI Scale directly (1.0 at 100%, never shrunk by
+    /// `MacIdiom.design` 0.77); on iOS/iPadOS, follows `HQFont.scale` with a 1.0 floor.
+    static var tileScale: CGFloat {
+        #if targetEnvironment(macCatalyst)
+        return max(1, CGFloat(ThemeTable.current.state.uiScalePercent) / 100)
+        #else
+        return max(1, HQFont.scale)
+        #endif
+    }
 
     /// [dashboard] The shape of a pin's picture where it shows (its page is drawn in that shape): its Grid tile, a card's
     /// picture, a list row's square.
     func pinPictureShape(_ pin: ArtifactPin) -> PageSnapshots.Shape {
-        let width = collectionView.bounds.width > 0 ? collectionView.bounds.width : view.bounds.width
+        let width = (collectionView.bounds.width > 0 ? collectionView.bounds.width : view.bounds.width) - ScrollBarLane.listTrailing
         switch ArtifactPins.view {
         case .grid:
-            let metrics = Self.gridMetrics(width: width - 2 * Self.gridInset, spacing: Self.gridSpacing, scale: HQFont.scale)
+            let spacing = Self.tileGridSpacing
+            let scale = Self.tileScale
+            let metrics = Self.gridMetrics(width: width - 2 * Self.gridInset, spacing: spacing, scale: scale)
             let span = pin.tileSize.span
             let across = CGFloat(min(span.columns, metrics.columns)), down = CGFloat(span.rows)
-            let rowGap = Self.gridSpacing + (ArtifactPins.showsNames ? PinTileView.nameHeight : 0)
-            return .frame(width: across * metrics.cell + (across - 1) * Self.gridSpacing,
-                          height: down * metrics.cell + (down - 1) * rowGap, zoom: max(MacIdiom.design, HQFont.scale))
+            let rowGap = spacing + (ArtifactPins.showsNames ? PinTileView.nameHeight : 0)
+            return .frame(width: across * metrics.cell + (across - 1) * spacing,
+                          height: down * metrics.cell + (down - 1) * rowGap, zoom: scale)
         case .cards:
             let wide = width >= dp(600)
             if pinnedOnly {
@@ -884,12 +906,19 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         }
     }
 
-    /// [dashboard] How many cells across `width`, and their side: 150 pt or more on a phone, 190 on a wider screen, both
-    /// times the app's scale. [mac] Owner 2026-11-10 on a big screen: "our proportions are different", only Large tiles
-    /// were easy to see. The Mac draws the app at 77 % and the rest of it grows by UI Scale × 115–130 % (`HQFont.scale`);
-    /// the cells and the pages in them (`pinPictureShape`, `LiveTileHost`) didn't.
-    nonisolated static func gridMetrics(width: CGFloat, spacing: CGFloat, scale: CGFloat = 1) -> (columns: Int, cell: CGFloat) {
-        let least: CGFloat = (width >= dp(560) ? 190 : 150) * max(MacIdiom.design, scale)
+    /// [dashboard] How many cells across `width`, and their square side.
+    /// On desktop (`desktop == true`): comfortable 260+ pt base square cells, capped at 4 columns (divides cleanly by
+    /// 1×1 Small, 2×1 Medium, and 2×2 Large with zero orphan gaps) and a 1400 pt max grid width (centered on ultra-wide
+    /// monitors). Off desktop: 150 pt min on phones, 190 pt on iPad.
+    nonisolated static func gridMetrics(width: CGFloat, spacing: CGFloat, scale: CGFloat = 1, desktop: Bool = DeviceWord.isMac) -> (columns: Int, cell: CGFloat) {
+        if desktop {
+            let uiScale = max(1, scale)
+            let least: CGFloat = 260 * uiScale
+            let effectiveWidth = min(width, 1400 * uiScale)
+            let columns = min(4, max(2, Int((effectiveWidth + spacing) / (least + spacing))))
+            return (columns, floor((effectiveWidth - CGFloat(columns - 1) * spacing) / CGFloat(columns)))
+        }
+        let least: CGFloat = (width >= dp(560) ? 190 : 150) * max(1, scale)
         let columns = max(2, Int((width + spacing) / (least + spacing)))
         return (columns, floor((width - CGFloat(columns - 1) * spacing) / CGFloat(columns)))
     }
