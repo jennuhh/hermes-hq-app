@@ -390,6 +390,23 @@ extension AppModel {
         viewingBeat.poke()   // [viewing] the add-on hears which chat is in front, so no other device alerts for it
     }
 
+    /// Issue 784: back in front on the chat that was on screen, nothing opens it again, yet it is read now: its alerts
+    /// that came while the app was away leave Notification Center too. Not while a page or another tab covers it.
+    func notificationsReadOnReturn() {
+        guard let chat = focusedChat, chat.observing, !chat.covered,
+              let stored = chat.storedSessionId ?? chat.resolvedStoredId else { return }
+        NotificationHub.shared.withdrawDelivered(thread: stored)
+    }
+
+    /// Issue 784: the chat on screen was covered or uncovered. Uncovered it is read again (its alerts go); either way the
+    /// add-on hears it, so other devices alert for it while covered and clear its alerts once it is read.
+    func notificationsCovered(_ chat: LiveChatSession, covered: Bool) {
+        if !covered, let stored = chat.storedSessionId ?? chat.resolvedStoredId {
+            NotificationHub.shared.withdrawDelivered(thread: stored)
+        }
+        viewingBeat.poke()
+    }
+
     // MARK: Permission, once, in context
 
     /// After a reply finishes in the chat on screen: ask iOS once, with a word first (notification-permission.ts).

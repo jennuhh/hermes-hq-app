@@ -410,6 +410,10 @@ final class LiveChatSession: ChatSessionModel {
 
     var started = false
     var observing = false
+    /// Issue 784: on screen but covered (a page pushed over the chat, another tab chosen): still attached, not being
+    /// read. Its alerts stay in Notification Center and other devices aren't told it is read.
+    var covered = false { didSet { if covered != oldValue { onCoveredChange?(covered) } } }
+    var onCoveredChange: ((Bool) -> Void)?
     /// Verify round 3: left with messages still queued behind a reply, the chat keeps listening off screen until they
     /// are out (LiveChatSession+Away.swift); the app model holds it meanwhile and opens it again instead of a new one.
     var drainingAway = false

@@ -1739,6 +1739,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         claimLandsNext()   // [notify] a kept screen, shown again for a tapped alert
         applyChatColour()   // [bot-colour] the face may have changed while this chat was covered
         viewOnScreen = true
+        (session as? LiveChatSession)?.covered = false   // [784] uncovered: read again
         if attached { activity.setAttached(true) }     // [activity] uncovered by a pop: this chat's polls run again
         if deferredApplyWhileHidden {
             deferredApplyWhileHidden = false
@@ -1884,6 +1885,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             // Covered by a pushed view or switched to another tab: stop live display links and pause activity polls
             // until `viewWillAppear` brings this chat back on screen.
             viewOnScreen = false
+            (session as? LiveChatSession)?.covered = true   // [784] not being read while covered
             endLift()
             stopGlide()
             stopStreamGlide()

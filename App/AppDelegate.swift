@@ -142,6 +142,16 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             }
             return
         }
+        // Issue 784: a chat was read on another device (the add-on's silent kind "read"): its alerts leave this one.
+        if let remote = opened["dispatch"] as? [String: Any], remote["kind"] as? String == "read",
+           let session = remote["session"] as? String {
+            let done = UnsafeTransfer(completionHandler)
+            Task { @MainActor in
+                await NotificationHub.shared.withdrawDeliveredNow(thread: session)
+                done.value(.newData)
+            }
+            return
+        }
         // [tile-widgets] Any other wake-up (the add-on's kind "widgets", none sent yet: docs/spec/1x-pages.md §5.8
         // rule 10): the Home Screen widgets brought up to date, at most once every 10 minutes.
         guard let remote = opened["dispatch"] as? [String: Any], remote["settled"] as? Bool == true,

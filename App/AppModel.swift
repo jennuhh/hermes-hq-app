@@ -78,7 +78,7 @@ final class AppModel: AppServices {
     lazy var viewingBeat: ViewingBeat = {
         let beat = ViewingBeat()
         beat.chat = { [weak self] in
-            guard let chat = self?.focusedChat, chat.observing, let id = chat.readSessionId else { return nil }
+            guard let chat = self?.focusedChat, chat.observing, !chat.covered, let id = chat.readSessionId else { return nil }
             return ViewingRules.Chat(session: id, profile: chat.profile)
         }
         return beat
@@ -944,6 +944,7 @@ final class AppModel: AppServices {
         if returned { groupsHub.appActive(true) }     // [groups] late replies are collected
         // [notifications] Back on screen the lists are the badge's truth again; saved answers go; a failed registration retries.
         NotificationHub.shared.becameActive()
+        notificationsReadOnReturn()                   // [784] the chat on screen is read again: its alerts go
         refreshBadge()
         Task { @MainActor in await PushRegistrar.shared.flush() }
         viewingBeat.poke()                            // [viewing] in front again
@@ -1430,6 +1431,10 @@ final class AppModel: AppServices {
         chat.onObservingChange = { [weak self, weak chat] observing in
             guard let self, let chat else { return }
             if observing { self.chatCameOnScreen(chat) } else { self.chatLeft(chat) }
+        }
+        chat.onCoveredChange = { [weak self, weak chat] covered in   // [784]
+            guard let self, let chat, self.focusedChat === chat else { return }
+            self.notificationsCovered(chat, covered: covered)
         }
         chat.onOpenSettled = { [weak self, weak chat] fresh in
             guard let self, let chat else { return }

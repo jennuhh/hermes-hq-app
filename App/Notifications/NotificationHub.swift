@@ -433,12 +433,18 @@ import UIKit
     /// UX study #257: a chat came on screen: its delivered alerts (by thread, the chat's stored id) go.
     func withdrawDelivered(thread: String) {
         guard NotificationRules.valid(thread) else { return }
-        Task {
-            let center = UNUserNotificationCenter.current()
-            let ids = await center.deliveredNotifications().filter { $0.request.content.threadIdentifier == thread }
-                .map { $0.request.identifier }
-            if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
-        }
+        Task { await withdrawDeliveredNow(thread: thread) }
+    }
+
+    /// Issue 784: the same, finished before it returns (the add-on's silent "read" push: the chat was read on another
+    /// device, and iOS may suspend the app right after).
+    func withdrawDeliveredNow(thread: String) async {
+        guard NotificationRules.valid(thread) else { return }
+        let center = UNUserNotificationCenter.current()
+        let ids = await center.deliveredNotifications().filter { $0.request.content.threadIdentifier == thread }
+            .map { $0.request.identifier }
+        if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+        AppLog.note("notify", "read: \(ids.count) withdrawn")
     }
 
     // MARK: Delegate
@@ -470,6 +476,12 @@ import UIKit
             // a simulator only delivers it with words): answered, never shown.
             if remote["kind"] as? String == "device" {
                 Task { await DeviceAccessCenter.shared.woke() }
+                return []
+            }
+            // Issue 784: a chat read on another device reached the app on screen as a presented push (silent from the
+            // add-on; a simulator only delivers it with words): its alerts go, and nothing shows.
+            if remote["kind"] as? String == "read" {
+                if let session = remote["session"] as? String { Task { await self.withdrawDeliveredNow(thread: session) } }
                 return []
             }
             // [tasks] The list changed on the computer: read it again (the alert still shows).
