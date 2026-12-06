@@ -22,7 +22,7 @@ members = (section(view, '    public const string UserBubbleName', '    // MARK:
            + section(view, '    /// Bubbles:', '    /// The error card (spec'))
 selectors = section(palette, '    private static readonly (string Key, Func<ThemeTokens', '    private static readonly Dictionary')
 projection = section(model, '    private List<MessageDisplay> Displays(', '\n}')
-output.write_text('#nullable enable\nusing Hermes.Core.Attachments;\nusing Hermes.Core.Chat;\nusing Hermes.Core.Model;\n'
+output.write_text('#nullable enable\nusing Hermes.Core.Attachments;\nusing Hermes.Core.Briefs;\nusing Hermes.Core.Chat;\nusing Hermes.Core.Model;\n'
                   'using Hermes.Core.Settings;\nusing Hermes.Core.Transcripts;\n'
                   'using HermesHQ.Features.Settings;\nusing HermesHQ.ViewModels;\nusing Microsoft.UI.Xaml;\n'
                   'using Microsoft.UI.Xaml.Controls;\nusing Microsoft.UI.Xaml.Media;\nusing Microsoft.UI.Text;\n'
