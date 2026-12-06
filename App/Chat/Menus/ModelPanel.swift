@@ -73,6 +73,15 @@ final class ModelPanelView: UIView {
     let style: Style
     /// The sheet that shows this page (`.sheet`): closing dismisses it.
     weak var sheetHost: UIViewController?
+    /// [compact-composer] When pushed inside `ComposerContextNavigation`, the leading disc becomes `‹ Back` and pops
+    /// instead of dismissing the whole sheet.
+    var onBack: (() -> Void)? {
+        didSet {
+            guard style == .sheet else { return }
+            closeButton.glyph = onBack != nil ? .back : .close
+            closeButton.accessibilityIdentifier = onBack != nil ? "model.panel.back" : "model.panel.close"
+        }
+    }
     /// The page's height once laid out, and each time it changes (a longer name, the offline line): the sheet fits it.
     var onHeight: ((CGFloat) -> Void)?
     private var toldHeight: CGFloat = 0
@@ -159,6 +168,18 @@ final class ModelPanelView: UIView {
         return panel
     }
 
+    /// [compact-composer] Builds a `ModelCardSheet` ready to push inside `ComposerContextNavigation`, with `‹ Back`
+    /// returning to the + sheet while hand-offs (Usage, Prices, All Models, Bot Info) dismiss the whole navigation sheet.
+    static func makeEmbeddedSheet(from chip: ModelChip?, face: (raw: JSONValue?, profile: String),
+                                  actions: ModelPanelActions, onBack: @escaping () -> Void) -> (panel: ModelPanelView, sheet: ModelCardSheet)? {
+        guard let state = actions.state() else { return nil }
+        let panel = ModelPanelView(actions: actions, chip: chip, state: state, floor: 0, face: face, style: .sheet)
+        let sheet = ModelCardSheet(panel: panel)
+        panel.sheetHost = sheet
+        panel.onBack = onBack
+        return (panel, sheet)
+    }
+
     /// The page's back swipes, held while the panel is open (owner 2026-10-31: a drag right on the thinking ring pulled
     /// the whole page off to go back; the bar drags sideways too). Each comes back as it was (a page that holds them itself keeps them held).
     private var heldSwipes: [(recognizer: UIGestureRecognizer, wasEnabled: Bool)] = []
@@ -188,7 +209,7 @@ final class ModelPanelView: UIView {
         if newSuperview == nil { holdSwipeBack(false) }
     }
 
-    fileprivate init(actions: ModelPanelActions, chip: ModelChip, state: ModelPanelState, floor: CGFloat,
+    fileprivate init(actions: ModelPanelActions, chip: ModelChip?, state: ModelPanelState, floor: CGFloat,
                      face: (raw: JSONValue?, profile: String), style: Style = .card) {
         self.style = style
         self.actions = actions
@@ -891,6 +912,10 @@ final class ModelPanelView: UIView {
 
     func close(then: (() -> Void)? = nil) {
         guard !closing else { return }
+        if style == .sheet, then == nil, let onBack {
+            onBack()
+            return
+        }
         closing = true
         if style == .sheet {
             endSheet()
@@ -899,8 +924,9 @@ final class ModelPanelView: UIView {
                 actions.closed(handingOff)
                 then?()
             }
-            guard let sheetHost, sheetHost.presentingViewController != nil else { return done() }
-            sheetHost.dismiss(animated: true, completion: done)
+            let host = sheetHost?.navigationController ?? sheetHost
+            guard let host, host.presentingViewController != nil else { return done() }
+            host.dismiss(animated: true, completion: done)
             return
         }
         chip?.isSelected = false

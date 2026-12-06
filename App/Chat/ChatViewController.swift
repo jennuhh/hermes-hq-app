@@ -407,6 +407,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// [goals step 3] This chat is that goal's own chat (Change It puts the cursor here).
     var goalChatID: String?
     private var introWatch: NSObjectProtocol?   // [settings] Intro Splash
+    private var composerStyleWatch: NSObjectProtocol?   // [compact-composer] Message Bar style
     private var glideStart: (clock: GlideClock, offset: CGFloat) = (GlideClock(), 0)
     private var lastMomentum: CFTimeInterval = 0
     private(set) var didAppear = false
@@ -519,6 +520,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         if let goalOffersWatch { NotificationCenter.default.removeObserver(goalOffersWatch) }   // [goals step 3]
         if let taskCloseWatch { NotificationCenter.default.removeObserver(taskCloseWatch) }   // [chat-mark-done]
         if let introWatch { NotificationCenter.default.removeObserver(introWatch) }   // [settings]
+        if let composerStyleWatch { NotificationCenter.default.removeObserver(composerStyleWatch) }   // [compact-composer]
         filesWatch.forEach { NotificationCenter.default.removeObserver($0) }   // [settings]
         if attached {
             session.onChange = nil
@@ -1189,6 +1191,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // [settings] Intro Splash switched while this chat is open: the empty chat follows at once.
         introWatch = NotificationCenter.default.addObserver(forName: IntroSplash.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.updatePlaceholder(animated: false) }
+        }
+        // [compact-composer] Message Bar switched between Compact and Classic while a chat is open.
+        composerStyleWatch = NotificationCenter.default.addObserver(forName: ComposerStyle.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshModelChrome() }
         }
         // [goals step 3] A goal's card is drawn from the offer the store has read; one named before then comes in now.
         goalOffersWatch = NotificationCenter.default.addObserver(forName: TodoOfferStates.changed, object: nil, queue: .main) { [weak self] _ in
@@ -3056,6 +3062,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                 chipModelState = live.modelState
                 chipLinkReady = ready
                 composer.refreshModelChip()
+                composer.yoloActive = live.modelState.yolo
             }
         }
         updateQueueCard()
@@ -3088,6 +3095,14 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             && (session as? LiveChatSession)?.menus.isThread != true
     }
 
+    /// [compact-composer] Keeps the header model subtitle and the + button's YOLO indicator in step with model/style changes.
+    func refreshModelChrome() {
+        if let live = session as? LiveChatSession {
+            composer.yoloActive = live.modelState.yolo
+        }
+        updateSessionTitle()
+    }
+
     private func updateSessionTitle() {
         // A session that isn't the bot's own chat names its bot under the title (spec 06 §4.1), except a project chat
         // shows its project there instead (the bot is already named in the composer and intro).
@@ -3107,6 +3122,18 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                 parts.append(ModelNames.displayModelName(state.model, provider: state.provider))   // [provider-manager]
             }
             subtitle = parts.isEmpty ? nil : parts.joined(separator: " · ")
+        }
+        #else
+        // [compact-composer] In Compact mode the model pill moves into +, so the header pill quietly shows the active
+        // model (and thinking effort when active) for glanceability without adding chrome to the message pill.
+        if ComposerStyle.isCompact, projectSubtitle == nil, !(session is ChatRoomSurface),
+           let state = (session as? ChatModelControlling)?.modelState, !state.model.isEmpty {
+            var parts = [subtitle].compactMap { $0 }
+            parts.append(ModelNames.displayModelName(state.model, provider: state.provider))
+            if !state.reasoningEffort.isEmpty && state.reasoningEffort != "none" {
+                parts.append(ModelNames.effortLabel(state.reasoningEffort))
+            }
+            subtitle = parts.joined(separator: " · ")
         }
         #endif
         if titleOverride != nil { subtitle = nil }   // [tasks-first] the page's own words stand alone (a task's list)

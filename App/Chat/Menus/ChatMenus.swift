@@ -266,11 +266,10 @@ final class ChatMenus: NSObject, ModelSwitchUI {
 
     // MARK: Model (spec 1x §4.6)
 
-    /// One row, the model and its thinking under "Model", that opens the panel the bubble opens. It used to be a
-    /// submenu with its own copy of the picker, thinking and Fast; owner 2026-11-01 ("Do the weak points"): one place
-    /// for them, and the ⋯ the way to it when the bar shows no bubble (the keys down, or the Desktop Look).
+    /// One row, the model and its thinking under "Model", that opens the panel the bubble opens.
+    /// [compact-composer] In Compact mode Model lives inside + instead, so ⋯ omits the duplicate row.
     private func modelRow() -> UIAction? {
-        guard let context, switcher != nil else { return nil }
+        guard !ComposerStyle.isCompact, let context, switcher != nil else { return nil }
         let node = ModelMenuModel.build(context.input())
         let row = UIAction(title: node.title, subtitle: node.subtitle, image: UIImage(systemName: "cpu")) { [weak self] _ in
             Haptics.play(.selection)
@@ -279,6 +278,42 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         }
         row.accessibilityIdentifier = "chat.more.model"
         return row
+    }
+
+    /// [compact-composer] Summary shown on the Model card inside the Compact + sheet (and in the Mac + menu).
+    func composerModelCard() -> ComposerModelCard? {
+        guard let screen, switcher != nil, let state = modelPanelState() else { return nil }
+        let thinking: String? = (!state.efforts.isEmpty && !state.effort.isEmpty && state.effort != "none")
+            ? ModelNames.effortLabel(state.effort) : nil
+        let usedFact = state.facts.first { $0.title == ModelPanelState.Fact.usedTitle }
+        let contextSummary: String? = usedFact.map { "\($0.value) context" }
+            ?? state.facts.first { $0.title == ModelPanelState.Fact.contextTitle }.map { "\($0.value) context" }
+        let weeklySummary = state.facts.first { $0.title == "Plan" }?.value
+        return ComposerModelCard(name: state.name, provider: state.provider, thinkingLabel: thinking,
+                                 fastOn: state.fastSupported && state.fastOn, yoloOn: state.yolo,
+                                 contextSummary: contextSummary, weeklySummary: weeklySummary,
+                                 headRaw: screen.session.head, profile: screen.session.profile, offline: state.offline)
+    }
+
+    /// [compact-composer] Pushes the full Model controls sheet inside the + sheet's navigation container on iPhone.
+    func pushModelSheet(in navigation: ComposerContextNavigation) {
+        guard modelPanel == nil, let screen, let switcher, context != nil else { return }
+        if let context, !context.offline, context.cache.fresh(context.key) == nil {
+            Task { _ = try? await context.load() }
+        }
+        let actions = modelPanelActions(screen: screen, switcher: switcher, closed: { [weak self] _ in
+            self?.modelPanel = nil
+        })
+        guard let built = ModelPanelView.makeEmbeddedSheet(from: screen.composer.modelChip,
+                                                           face: (screen.session.head, screen.session.profile),
+                                                           actions: actions,
+                                                           onBack: { [weak navigation] in
+                                                               navigation?.popViewController(animated: true)
+                                                           }) else { return }
+        modelPanel = built.panel
+        navigation.pushViewController(built.sheet, animated: true)
+        AppLog.trace("chatui", "model panel pushed inside + sheet \(AppLog.tag(logScope))")
+        Task { _ = await ModelsDevCache.shared.load() }
     }
 
     // MARK: Model panel (owner 2026-10-31)
@@ -378,6 +413,7 @@ final class ChatMenus: NSObject, ModelSwitchUI {
             pick: { [weak screen] model in
                 _ = await switcher.switchModel(model)
                 screen?.composer.refreshModelChip()
+                screen?.refreshModelChrome()
             },
             setEffort: { [weak screen] level in
                 #if DEBUG
@@ -385,10 +421,12 @@ final class ChatMenus: NSObject, ModelSwitchUI {
                 #endif
                 _ = await switcher.setReasoning(level)
                 screen?.composer.refreshModelChip()
+                screen?.refreshModelChrome()
             },
             setFast: { [weak screen] on in
                 _ = await switcher.setFast(on)
                 screen?.composer.refreshModelChip()
+                screen?.refreshModelChrome()
             },
             setApprovalMode: { [weak self] mode in
                 do { try await switcher.setApprovalMode(mode) } catch {
@@ -396,8 +434,11 @@ final class ChatMenus: NSObject, ModelSwitchUI {
                     self?.failure(title: "Couldn’t Change Approvals", reason: MenusError.text(error), retry: nil)
                 }
             },
-            setYolo: { [weak self] on in
-                do { try await switcher.setYolo(on) } catch {
+            setYolo: { [weak self, weak screen] on in
+                do {
+                    try await switcher.setYolo(on)
+                    screen?.refreshModelChrome()
+                } catch {
                     Haptics.play(.error)
                     self?.failure(title: on ? "Couldn’t Turn On YOLO" : "Couldn’t Turn Off YOLO", reason: MenusError.text(error), retry: nil)
                 }
@@ -469,7 +510,8 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "HQDebugModelAnchorOld") { atEnd = false }   // the 1081 placing, for a before picture
         #endif
-        let anchor = onChip ? chip : atEnd ? circle : Self.composerAnchor(screen)
+        let plus = ComposerStyle.isCompact ? screen.composer.plusAnchor : nil
+        let anchor = onChip ? chip : (plus ?? (atEnd ? circle : Self.composerAnchor(screen)))
         let bot = host?.botInfo(for: screen.session, over: screen)
         let actions = modelPanelActions(screen: screen, switcher: switcher, closed: { _ in })
         let picker = MacModelsPanel(anchor: anchor, clearOf: screen.composer, context: context, query: query, bot: bot?.name,
@@ -535,9 +577,12 @@ final class ChatMenus: NSObject, ModelSwitchUI {
             return action
         }
         let count = PromptLibrary.shared.prompts.count
+        let prompts = row("prompts", "Prompts", count == 0 ? nil : count == 1 ? "1 saved" : "\(count) saved", "text.book.closed",
+                          needsGateway: false) { $0.presentPrompts() }
+        // [compact-composer] In Compact mode, Usage & Limits and Model Prices live inside + › Model's stat tiles.
+        if ComposerStyle.isCompact { return [prompts] }
         return [
-            row("prompts", "Prompts", count == 0 ? nil : count == 1 ? "1 saved" : "\(count) saved", "text.book.closed",
-                needsGateway: false) { $0.presentPrompts() },
+            prompts,
             row("usage", "Usage & Limits", UsageLimitsModel.menuSubtitle(options, provider: current.provider),
                 "gauge.with.dots.needle.33percent", needsGateway: true) { $0.presentUsage() },
             row("prices", "Model Prices", ModelPricesModel.menuSubtitle(options, model: current.id, provider: current.provider,
@@ -795,7 +840,8 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         guard let context, let switcher, let screen else { return }
         screen.stowKeys()
         let bot = host?.botInfo(for: screen.session, over: screen)?.name   // [model-scope] for "Change <Bot>'s default…"
-        PanePopover.hangNext(on: screen.composer.modelChip, arrow: .down, from: screen)   // [ipad-polish] off the model's name in two panes
+        let anchor: UIView = ComposerStyle.isCompact ? (screen.composer.plusAnchor ?? screen.composer) : screen.composer.modelChip
+        PanePopover.hangNext(on: anchor, arrow: .down, from: screen)   // [ipad-polish] off + (Compact) or model pill (Classic)
         let sheet = ModelSheetViewController.make(context: context, query: query, bot: bot) { model in
             Task { await switcher.switchModel(model) }
         }
@@ -804,8 +850,9 @@ final class ChatMenus: NSObject, ModelSwitchUI {
     }
 
     #if targetEnvironment(macCatalyst)
-    /// What the Mac's composer pop-overs hang off: the ☰ when it shows, else the composer's own box.
+    /// What the Mac's composer pop-overs hang off: + in Compact mode, ☰ in Classic mode, else the composer box.
     static func composerAnchor(_ screen: ChatViewController) -> UIView {
+        if ComposerStyle.isCompact, let plus = screen.composer.plusAnchor, !plus.isHidden, plus.window != nil { return plus }
         let button = screen.composer.commandsButton
         return button.isHidden || button.window == nil ? screen.composer : button
     }
@@ -852,7 +899,8 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         if let host = MenusSheet.top(screen) { _ = MacPickPanel.present(panel.panel, from: host) }
         #else
         // This profile's list paints at once when one was read before (then the fresh answer replaces it).
-        PanePopover.hangNext(on: screen.composer.commandsButton, arrow: .down, from: screen)   // [ipad-polish] off ☰ in two panes
+        let anchor: UIView = ComposerStyle.isCompact ? (screen.composer.plusAnchor ?? screen.composer) : screen.composer.commandsButton
+        PanePopover.hangNext(on: anchor, arrow: .down, from: screen)   // [ipad-polish] off + (Compact) or ☰ (Classic)
         let sheet = CommandsSheetViewController.make(cached: live.latestCommandsCatalog, isBotChat: live.isBotChat,
                                                      favorites: CommandFavorites(accountId: live.account.id), loader: loader, onPick: onPick)
         MenusSheet.top(screen)?.present(sheet, animated: true)

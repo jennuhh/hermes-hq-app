@@ -27,12 +27,13 @@ enum ChatSettingsRows {
     static let fileBrowser = "row:file-browser"
     static let sessionStrip = "row:session-strip"
     static let messageReactions = "row:message-reactions"
+    static let composerStyle = "row:composer-style"
 
     static func contains(_ row: String) -> Bool {
         switch row {
         case showFileChanges, newChatAsksProject, waitForModels, attachmentLimit,
              sendWhileBusy, openLinksIn, newChatMode, newChatKey, newChatProject, shortcutDefaultBot,
-             resumeLastChat, tips, introSplash, fileBrowser, sessionStrip, messageReactions:
+             resumeLastChat, tips, introSplash, fileBrowser, sessionStrip, messageReactions, composerStyle:
             true
         default:
             false
@@ -167,6 +168,38 @@ struct ChatSections: View {
 
     private var toolbarAndNavigationSection: some View {
         Section {
+            let composerStyle = Binding(get: { model.composerStyle }, set: { (value: ComposerStyle) in
+                Haptics.play(.selection)
+                model.composerStyle = value
+                ComposerStyle.chosen = value
+            })
+            if DeviceWord.isMac {
+                HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
+                    SettingsRowLabel(title: SettingsSearch.composerStyleLabel, systemImage: "text.bubble",
+                                     subtitle: ChatRowNotes.composerStyle(mac: true))
+                    Spacer(minLength: 16)
+                    MacPopUp(label: SettingsSearch.composerStyleLabel, selection: composerStyle, options: ComposerStyle.allCases) { $0.title }
+                        .accessibilityIdentifier("settings.composer-style")
+                        .hqMacSettingsControl()
+                }
+                .revealRow(ChatSettingsRows.composerStyle, revealed)
+            } else {
+                SettingsMenuRowFace(label: SettingsRowLabel(title: SettingsSearch.composerStyleLabel, systemImage: "text.bubble"),
+                                    value: model.composerStyle.title)
+                .overlay {
+                    Menu {
+                        Picker(SettingsSearch.composerStyleLabel, selection: composerStyle) {
+                            ForEach(ComposerStyle.allCases) { Text($0.title).tag($0) }
+                        }
+                    } label: {
+                        Color.clear.contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(SettingsSearch.composerStyleLabel)
+                    .accessibilityValue(model.composerStyle.title)
+                    .accessibilityIdentifier("settings.composer-style")
+                }
+                .revealRow(ChatSettingsRows.composerStyle, revealed)
+            }
             Toggle(isOn: Binding(get: { model.fileBrowser }, set: { on in
                 model.fileBrowser = on
                 FileBrowserPref.isOn = on

@@ -69,9 +69,23 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     // and the text). Hidden until the chat screen shows it (1:1 chats on iPhone).
     var onCommands: (() -> Void)? { didSet { commandsButton.onTap = onCommands } }
     var showsCommands = false { didSet { setNeedsLayout() } }
-    private var commandsInRow: Bool { showsCommands }
+    private var commandsInRow: Bool { showsCommands && !ComposerStyle.isCompact }
     var commandsEnabled = true { didSet { commandsButton.isEnabled = commandsEnabled } }
     let commandsButton = ComposerGlassButton(symbol: "line.3.horizontal", label: "Commands", identifier: "composer.commands")
+    /// [compact-composer] The + button when installed, used as popover anchor in Compact mode and for the YOLO dot.
+    var plusAnchor: UIView? { leadingAccessories.first { $0 is ComposerPlusButton } ?? leadingAccessories.first }
+    /// [compact-composer] Lights a quiet amber dot on + in Compact mode while YOLO (skip approvals) is on in this chat.
+    var yoloActive = false {
+        didSet {
+            guard yoloActive != oldValue else { return }
+            syncPlusIndicators()
+        }
+    }
+    private func syncPlusIndicators() {
+        for view in leadingAccessories {
+            (view as? ComposerPlusButton)?.yoloActive = yoloActive
+        }
+    }
 
     // MARK: [attachments] docs/spec/1x-attachments.md §4.1, §6.2
 
@@ -81,6 +95,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         didSet {
             oldValue.forEach { $0.removeFromSuperview() }
             leadingAccessories.forEach { glassContainer.contentView.addSubview($0) }
+            syncPlusIndicators()
             setNeedsLayout()
         }
     }
@@ -402,7 +417,10 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         // [live words] From the row's own bottom, never the field's last frame: the screen asks while the bar is growing
         // to two rows, before the field has moved, and the recorder's circle drew 22 pt above its row.
         let y = bounds.height - ChatMetrics.control / 2 - toolbarPad
-        if Self.oneBox { return CGPoint(x: primaryButton.frame.midX - dp(36), y: y) }
+        if Self.oneBox {
+            let step: CGFloat = Self.macPlainBox && ComposerStyle.isCompact ? dp(44) : dp(36)
+            return CGPoint(x: primaryButton.frame.midX - step, y: y)
+        }
         let p = primaryButton.frame
         switch micPlacement {
         case .disc: return CGPoint(x: p.minX - barScaled(22), y: y)   // its disc 8 pt before the circle
@@ -415,11 +433,14 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     private var micDiscRadius: CGFloat { (ChatMetrics.control - 8) / 2
     }
 
-    /// [composer-expand] Two rows: the text across the whole bar, the buttons in a row of their own below it. Always in
-    /// the iOS look (owner 2026-11-01: "the text input section at the bottom should always be the 2x height version
-    /// instead of starting 1x height and growing when you click it"); not while the recorder or a draft chip has the bar.
+    /// [composer-expand] Two rows: the text across the whole bar, the buttons in a row of their own below it. Used in
+    /// Classic mode in the iOS look; Compact mode keeps the single-row Grok-style pill (growing vertically on wrap).
     private var expanded: Bool {
-        barMode && recorderContent == nil && memoChip == nil
+        !ComposerStyle.isCompact && barMode && recorderContent == nil && memoChip == nil
+    }
+    /// [compact-composer] Single-row pill (Compact) or two-row bar (Classic) in the iOS look, with no recorder/chip.
+    private var barAcceptsDictate: Bool {
+        expanded || (ComposerStyle.isCompact && barMode && recorderContent == nil && memoChip == nil)
     }
     /// [model-panel] Set while the model panel has the keyboard's place. The bar is two rows anyway now (and keeps the
     /// chip the panel grew out of); a change only refits it.
@@ -430,22 +451,17 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             if !holdsRows { setNeedsLayout() }
         }
     }
-    /// [composer-expand] While typing in two rows the mic stays, as Dictate (the words go in at the cursor), so each
-    /// end keeps two buttons: + and ☰, the mic and Send (owner: one button against two "doesn't look balanced").
+    /// [composer-expand] While typing in the iOS bar the mic stays, as Dictate (the words go in at the cursor).
     let dictateButton = ComposerGlassButton(symbol: "mic", label: "Dictate", identifier: "composer.dictate")
     var onDictate: (() -> Void)? { didSet { dictateButton.onTap = onDictate; setNeedsLayout() } }
     private var dictateShown: Bool {
-        expanded && onDictate != nil && !micShown && !dictating && !memoActive && isEnabled
+        barAcceptsDictate && onDictate != nil && !micShown && !dictating && !memoActive && isEnabled
     }
-    /// [composer-expand] The model's name ("Opus 5.5") on a 36 pt glass capsule like the + disc, as wide as the name and
-    /// centred in the room from 8 pt after ☰'s disc to 8 pt before the next disc, so the gaps match; the words always
-    /// fit (`ModelChip`). A tap opens the model panel. Owner 2026-10-31: "missing something", "in a bubble", "minimal
-    /// info", then "that must be always even … never … an ellipsis"; 2026-11-01: only the name, the bubble small.
-    /// Chats that can't switch models leave `modelChipTitle` nil and the row as it was. It stays while the chat is
-    /// offline or reconnecting (the panel then says "Offline · changes wait for the gateway"): the bar keeps its shape.
+    /// [composer-expand] The model's name ("Opus 5.5") on a 36 pt glass capsule like the + disc (Classic mode only;
+    /// in Compact mode the model selector lives inside the + sheet).
     let modelChip = ModelChip()
     var modelChipTitle: (() -> ModelChip.Title?)? { didSet { refreshModelChip() } }
-    private var modelChipShown: Bool { (expanded || macBoxChip) && modelChip.title != nil }
+    private var modelChipShown: Bool { !ComposerStyle.isCompact && (expanded || macBoxChip) && modelChip.title != nil }
     /// [mac] Owner 2026-11-08 ("work in the model selector and have the pop up function the same in Mac as it does iOS"):
     /// in the Mac's one box the model's name sits at the box's trailing end, before the mic (or the circle), and opens
     /// the same model panel as the iPhone's bubble. Not while the recorder or a draft memo has the box.
@@ -493,9 +509,9 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         return barMode ? .disc : .field
     }
     /// In Voice Memo mode, shown only on an empty composer with an empty tray (spec 1x-voice V5). In Dictate mode,
-    /// also stays in the two-row bar while typing or attaching so hold-to-dictate works everywhere.
+    /// also stays in the bar while typing or attaching so hold-to-dictate works everywhere.
     private var micShown: Bool {
-        let roomForMode = (textView.text.isEmpty && attachmentCount == 0) || (micMode == .dictate && expanded)
+        let roomForMode = (textView.text.isEmpty && attachmentCount == 0) || (micMode == .dictate && barAcceptsDictate)
         return micAvailable && !memoActive && !dictating && memoChip == nil && roomForMode
             && !editingQueued   // [composer] a memo or hold-to-dictate isn't a queued message's new words
     }
@@ -521,10 +537,16 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// [composer-voice] The mic takes its place and its look.
     private func syncMicPlacement() {
         let placement = micPlacement
-        guard mic.placement != placement else { return }
-        mic.placement = placement
-        mic.onDisc = placement == .disc
-        setNeedsLayout()
+        let macCompactDisc = Self.macPlainBox && ComposerStyle.isCompact
+        if mic.placement != placement {
+            mic.placement = placement
+            mic.onDisc = placement == .disc
+            setNeedsLayout()
+        }
+        if mic.compactBoxDisc != macCompactDisc {
+            mic.compactBoxDisc = macCompactDisc
+            setNeedsLayout()
+        }
     }
 
     /// [keyboard] The pull down on the message box that puts the keyboard away (see `init`).
@@ -661,6 +683,8 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         }
         // [bar-over-picture] A chat background picked or removed while the chat is open: the bar's glass follows.
         NotificationCenter.default.addObserver(self, selector: #selector(backdropChanged), name: Backdrop.didChange, object: nil)
+        // [compact-composer] Live switch between Compact (Grok pill) and Classic (two-row bar).
+        NotificationCenter.default.addObserver(self, selector: #selector(composerStyleChanged), name: ComposerStyle.didChange, object: nil)
         // At accessibility sizes the line cap follows the keyboard (`maxLines`): measure again once it has come or gone.
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardSettled), name: UIResponder.keyboardDidShowNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardSettled), name: UIResponder.keyboardDidHideNotification, object: nil)
@@ -1021,10 +1045,10 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             #else
             desktopBox.backgroundColor = fill
             #endif
-            // [mac] The iOS look's box rounder, as a Mac text field in Messages is. [desktop-corners] The Desktop Look's
-            // takes the look's Corners, as your messages' boxes (the desktop's 4 pt unless another was picked), up to a
-            // capsule at one line.
-            desktopBox.layer.cornerRadius = Theme.isDesktop ? min(ChatMetrics.bubbleRadius, box.height / 2) : Self.macBoxRadius
+            // [mac] The iOS look's box rounder, as a Mac text field in Messages is; Compact uses a full Grok pill.
+            desktopBox.layer.cornerRadius = Theme.isDesktop
+                ? min(ChatMetrics.bubbleRadius, box.height / 2)
+                : (ComposerStyle.isCompact ? min(box.height / 2, dp(28)) : Self.macBoxRadius)
             desktopBox.layer.cornerCurve = .continuous
             desktopBox.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
             let dark = traitCollection.userInterfaceStyle == .dark
@@ -1062,6 +1086,20 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     }
 
     @objc private func backdropChanged() { setNeedsLayout() }
+
+    @objc private func composerStyleChanged() {
+        refitForRows(animated: true)
+        updateMic()
+        updatePrimary(animated: false)
+        primaryButton.refreshStyle()
+        for view in leadingAccessories {
+            (view as? ComposerPlusButton)?.refreshComposerStyle()
+        }
+        syncPlusIndicators()
+        restrokeBox()
+        recomputeHeight(notify: true)
+        setNeedsLayout()
+    }
 
     /// `holdsGlass`: a container effect instead of none (it draws nothing itself, and lets a glass disc inside draw).
     private func flatten(_ part: UIVisualEffectView, holdsGlass: Bool = false) {
@@ -1117,8 +1155,11 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         recomputeHeight(notify: true)
     }
 
-    /// [desktoplook] VOICE: the text view's trailing inset grows by 20 pt while the mic shows.
-    private var micInset: CGFloat { micShown ? dp(20) : 0 }
+    /// [desktoplook] VOICE: the text view's trailing inset grows while the mic shows.
+    private var micInset: CGFloat {
+        guard micShown else { return 0 }
+        return Self.macPlainBox && ComposerStyle.isCompact ? dp(38) : dp(20)
+    }
 
     /// [desktoplook] The primary slot moves 4 pt in so its smaller circle sits as far from the box's edge as ☰ does.
     private var primaryInset: CGFloat { Self.oneBox ? dp(4) : 0 }
@@ -1140,9 +1181,12 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
     /// From one leading button (+, ☰) to the next. [desktoplook] 32 pt apart, close like the
     /// desktop's composer icons (24 px, 4 px apart; owner 2026-10-15), and the field starts one step after the last.
-    /// Their slots overlap by 8 pt; the later view (+ over ☰, + over the field's padding) takes it.
+    /// [compact-composer] On Mac Compact, + wears a 36 pt disc inside the pill, so the field begins clear of its rim.
     /// [composer-expand] On their discs (in one row or two) they stand 8 pt apart, a 44 pt step.
-    private var leadingStep: CGFloat { Self.oneBox ? dp(32) : barScaled(44) }
+    private var leadingStep: CGFloat {
+        guard Self.oneBox else { return barScaled(44) }
+        return Self.macPlainBox && ComposerStyle.isCompact ? dp(44) : dp(32)
+    }
 
     /// Where the text starts in a field `fieldW` wide and how wide it is. [composer-bar] It starts 10 pt past the last
     /// leading disc and ends 8 pt clear of the circle, or 10 pt clear of the mic's disc while the mic shows.
@@ -1156,10 +1200,10 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         if expanded { return (barScaled(16), max(0, fieldW - 2 * barScaled(16))) }
         let c = ChatMetrics.control
         let count = CGFloat(leadingViews.count)
-        // [composer-plus] The text keeps 10 pt clear of the last disc's edge (+ or ☰), and of the mic's disc.
+        // [composer-plus] The text keeps 10 pt clear of the last disc's edge (+ or ☰), and of the mic / dictate disc.
         let lead = count > 0 ? (count - 1) * leadingStep + c + 6 : padH + 2
         let micRoom = barScaled(22) + micDiscRadius + 10
-        let trail = c + (micShown ? micRoom : barScaled(4))
+        let trail = c + (micShown || dictateShown ? micRoom : barScaled(4))
         return (lead, max(0, fieldW - lead - trail))
     }
 
@@ -1758,7 +1802,7 @@ final class PrimaryButton: UIControl {
         super.layoutSubviews()
         CATransaction.begin(); CATransaction.setDisableActions(true)
         disc.frame = drawn
-        disc.isHidden = ComposerView.oneBox || paperSolidTalk
+        disc.isHidden = ComposerView.oneBox || paperSolidTalk || compactMonochrome
         circle.frame = bounds
         circle.path = primaryShapePath.cgPath
         glyph.frame = bounds
@@ -1810,6 +1854,15 @@ final class PrimaryButton: UIControl {
         PointerEffects.outlineDidLayout(self)
     }
 
+    /// [compact-composer] Compact uses Grok Bot's high-contrast monochrome primary circle (white in Dark, ink in Light)
+    /// across Talk, Send, and Stop, with no tinted glass wash.
+    private var compactMonochrome: Bool { ComposerStyle.isCompact && !Theme.boxComposer }
+
+    func refreshStyle() {
+        setNeedsLayout()
+        applyColors()
+    }
+
     /// Paper's Talk circle is opaque rather than the iOS glass tint; other states and skins keep their own treatment.
     private var paperSolidTalk: Bool {
         ThemeTable.current.state.skinID == "paper" && !Theme.boxComposer && kind == .talk
@@ -1818,7 +1871,19 @@ final class PrimaryButton: UIControl {
     private func applyColors() {
         let t = traitCollection
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        disc.isHidden = ComposerView.oneBox || paperSolidTalk
+        disc.isHidden = ComposerView.oneBox || paperSolidTalk || compactMonochrome
+        if compactMonochrome {
+            let ink = ChatPalette.label.resolvedColor(with: t)
+            let ground = ChatPalette.page.resolvedColor(with: t).cgColor
+            let disabledGlyph = ChatPalette.label3.resolvedColor(with: t).cgColor
+            circle.fillColor = (kind == .disabled ? ink.withAlphaComponent(0.18) : ink).cgColor
+            let active = kind != .disabled
+            glyph.fillColor = (kind == .stop || kind == .talk) ? ground : nil
+            glyph.strokeColor = (kind == .send || kind == .disabled || kind == .stopDictation) ? (active ? ground : disabledGlyph) : nil
+            symbol.backgroundColor = ground
+            CATransaction.commit()
+            return
+        }
         if paperSolidTalk && !ComposerView.oneBox {
             circle.fillColor = ChatPalette.tint.resolvedColor(with: t).cgColor
             glyph.fillColor = ChatPalette.onTint.resolvedColor(with: t).cgColor

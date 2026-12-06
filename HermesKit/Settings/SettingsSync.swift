@@ -23,7 +23,7 @@ nonisolated enum SyncedSettingKeys {
         // Chat
         "hqn.inAppTips", "hqn.introSplash", "hqn.fileBrowser", "hqn.attachmentLimitMb", "hqn.reactions", "hqn.reactions.touched",
         "hq.chat.toolCallStyle", "hq.chat.toolCallsAfterReply", "hq.chat.showFileChanges", "hq.chat.fileChanges", "hqn.thinkingDrive",
-        "hqn.newChatKeyBot", "hqn.newChatKeyMode", "hqn.newChatKeyProject", "hqn.shortcutDefaultBot", "hqn.newChatAsksProject", "hqn.sendWhileBusy", "hq.models.waitForCatalog",
+        "hqn.newChatKeyBot", "hqn.newChatKeyMode", "hqn.newChatKeyProject", "hqn.shortcutDefaultBot", "hqn.newChatAsksProject", "hqn.sendWhileBusy", "hqn.composerStyle", "hq.models.waitForCatalog",
         // Sounds
         "hqn.completionSoundOn", "hqn.completionSoundVariant",
         // Voice

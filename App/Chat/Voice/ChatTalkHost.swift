@@ -119,7 +119,8 @@ import UIKit
     }
 
     private func plusItems() -> (memo: [UIMenuElement], talk: [UIMenuElement]) {
-        guard let screen, let composer else { return ([], []) }
+        // [compact-composer] Mic and Talk sit right inside the Compact message pill, so + omits both duplicates.
+        guard !ComposerStyle.isCompact, let screen, let composer else { return ([], []) }
         return TalkMenus.plusItems(micAvailable: composer.micAvailable && composer.isEnabled && !composer.memoActive && !composer.dictating,
                                    talkAllowed: allowsTalk && !isLiveHere, name: name,
                                    memo: { [weak screen] in screen?.beginMemo(handsFree: true) },

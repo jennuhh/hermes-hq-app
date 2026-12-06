@@ -25,6 +25,9 @@ import UIKit
     private let panel: ModelPanelView
     private var watchesStyle = false
     private var shown = false
+    /// [compact-composer] Set when pushed inside `ComposerContextNavigation`: resizes the shared navigation sheet's
+    /// custom detent instead of this controller's own sheet presentation controller.
+    var embeddedFitHandler: ((CGFloat) -> Void)?
 
     init(panel: ModelPanelView) {
         self.panel = panel
@@ -35,6 +38,10 @@ import UIKit
             sheet.prefersGrabberVisible = false   // [popup-consistency] none, as Commands and every ChatSheet
             sheet.delegate = self
         }
+    }
+
+    func estimatedHeight(width: CGFloat) -> CGFloat {
+        panel.sheetHeight(width: width > 0 ? width : 390)
     }
 
     @objc required dynamic init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -51,7 +58,12 @@ import UIKit
 
     /// The sheet sizes to its page (up to the large detent, where the page scrolls).
     private func fit(_ height: CGFloat) {
-        guard let sheet = sheetPresentationController, height > 0 else { return }
+        guard height > 0 else { return }
+        if let embeddedFitHandler {
+            embeddedFitHandler(height)
+            return
+        }
+        guard let sheet = sheetPresentationController else { return }
         let fitted = UISheetPresentationController.Detent.custom(identifier: .init("fit")) { context in
             min(height, context.maximumDetentValue)
         }
@@ -60,14 +72,15 @@ import UIKit
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
-        guard let sheet = sheetPresentationController else { return }
+        let activeSheet = navigationController?.sheetPresentationController ?? sheetPresentationController
+        guard let sheet = activeSheet else { return }
         if !watchesStyle {
             watchesStyle = true
             registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, GlassSheetTrait.self]) { (page: ModelCardSheet, _) in
-                page.sheetPresentationController?.hqGlassPage()
+                (page.navigationController?.sheetPresentationController ?? page.sheetPresentationController)?.hqGlassPage()
             }
             // Its height before it rises, so it comes up at its own size.
-            let width = view.bounds.width > 0 ? view.bounds.width : (presentingViewController?.view.bounds.width ?? 390)
+            let width = view.bounds.width > 0 ? view.bounds.width : (navigationController?.view.bounds.width ?? presentingViewController?.view.bounds.width ?? 390)
             fit(panel.sheetHeight(width: width))
             placeSky()
             panel.sheetAppearing()
@@ -79,8 +92,9 @@ import UIKit
     /// The drive's sky goes in the sheet's own container: over the dimmed chat, right behind the sheet, as it sat right
     /// behind the card. (In the chat's view, under the system's dim, it was the arrangement build 1124 shipped with.)
     private func placeSky() {
-        guard let sky = panel.sheetBackdrop, let container = sheetPresentationController?.containerView else { return }
-        var top: UIView = view
+        let activeSheet = navigationController?.sheetPresentationController ?? sheetPresentationController
+        guard let sky = panel.sheetBackdrop, let container = activeSheet?.containerView else { return }
+        var top: UIView = navigationController?.view ?? view
         while let above = top.superview, above !== container { top = above }
         guard top.superview === container else {
             AppLog.trace("thinking", "sky: the sheet is not in its container yet, not placed")
@@ -99,7 +113,9 @@ import UIKit
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        if isBeingDismissed || presentingViewController == nil { panel.sheetDismissed() }
+        if isMovingFromParent || isBeingDismissed || (navigationController?.isBeingDismissed ?? false) || (navigationController == nil && presentingViewController == nil) {
+            panel.sheetDismissed()
+        }
     }
 
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { panel.sheetDismissed() }

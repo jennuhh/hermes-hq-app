@@ -72,6 +72,8 @@ enum ThemeDebugHooks {
         if defaults.object(forKey: "HQDebugDesktopRadius") != nil { store.setDesktopRadius(defaults.integer(forKey: "HQDebugDesktopRadius")) }
         if defaults.object(forKey: "HQDebugDesktopCorners") != nil { store.setBubbleCorners(defaults.integer(forKey: "HQDebugDesktopCorners"), desktop: true) }
         if let composer = defaults.string(forKey: "HQDebugDesktopComposer").flatMap(DesktopComposer.init(rawValue:)) { store.setDesktopComposer(composer) }
+        if hostsUnitTests { defaults.removeObject(forKey: ComposerStyle.key); ComposerStyle.debugOverride = nil }
+        if let style = defaults.string(forKey: "HQDebugComposerStyle").flatMap(ComposerStyle.init(rawValue:)) { ComposerStyle.debugOverride = style }
         if defaults.object(forKey: "HQDebugGlassBubbles") != nil { store.setGlassBubbles(defaults.bool(forKey: "HQDebugGlassBubbles")) }
         if let style = defaults.string(forKey: "HQDebugBubbleStyle").flatMap(BubbleStyle.init(rawValue:)) { store.setBubbleStyle(style) }
         if let colour = defaults.string(forKey: "HQDebugMessageColour") { store.setMessageColour(MessageColour(stored: colour)) }

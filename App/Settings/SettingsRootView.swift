@@ -129,6 +129,8 @@ final class SettingsRootModel {
     var messageReactions = MessageReactionsPref.isOn
     /// [send-while-busy] What Send does with typed words while a reply runs.
     var sendWhileBusy = SendWhileBusy.chosen
+    /// [compact-composer] Message bar layout: Compact (single-row pill, default) or Classic (two-row bar).
+    var composerStyle = ComposerStyle.chosen
     /// [links-browser] Open Links In: the browsers on this device, and the one web links open in.
     var linkBrowsers = LinkOpener.browsers()
     var linkChoice = LinkOpener.choice
@@ -358,6 +360,8 @@ final class SettingsRootModel {
         if autoPluginUpdateChecks != nextAutoUpdates { autoPluginUpdateChecks = nextAutoUpdates }
         let nextShortcutBot = ShortcutDefaultBot.profile() ?? ShortcutDefaultBot.ask
         if shortcutDefaultBot != nextShortcutBot { shortcutDefaultBot = nextShortcutBot }
+        let nextComposerStyle = ComposerStyle.chosen
+        if composerStyle != nextComposerStyle { composerStyle = nextComposerStyle }
     }
 
     func setAutoPluginUpdateChecks(_ on: Bool) {

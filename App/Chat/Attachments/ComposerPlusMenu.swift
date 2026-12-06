@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 @MainActor final class ComposerPlusMenu {
     enum Slot: Int, Comparable {
-        case pickers = 0, memo = 10, talk = 20, paste = 30, link = 40, folder = 50, snippets = 60, more = 70
+        case pickers = 0, memo = 10, talk = 20, paste = 30, link = 40, commands = 45, folder = 50, snippets = 60, more = 70, model = 80
         static func < (a: Slot, b: Slot) -> Bool { a.rawValue < b.rawValue }
     }
 
@@ -15,26 +15,39 @@ import UniformTypeIdentifiers
     typealias Provider = () -> [UIMenuElement]
     private var providers: [Slot: [Provider]] = [:]
 
-    /// Adds a slot's items (other streams: Voice Memo, Talk, Link…, Folder…, Prompt Snippets…).
+    /// Adds a slot's items (other streams: Voice Memo, Talk, Link…, Commands, Model, Folder…, Prompt Snippets…).
     func register(_ slot: Slot, _ provider: @escaping Provider) {
         providers[slot, default: []].append(provider)
     }
 
-    /// The whole menu, slots in order.
+    /// The whole menu, slots in order. In Compact mode on Mac, Commands and Model sit in cleanly separated inline groups
+    /// and duplicate Memo/Talk items are omitted by their providers.
     func makeMenu() -> UIMenu {
         var children: [UIMenuElement] = []
+        let compact = ComposerStyle.isCompact
         for slot in providers.keys.sorted() {
-            for provider in providers[slot] ?? [] { children += provider() }
+            if !compact && (slot == .commands || slot == .model) { continue }
+            let items = (providers[slot] ?? []).flatMap { $0() }
+            guard !items.isEmpty else { continue }
+            if compact && slot == .model {
+                children.append(UIMenu(title: "", options: .displayInline, children: items))
+            } else {
+                children += items
+            }
         }
         return UIMenu(children: children)
     }
 
-    /// [context-sheet] The sheet's two parts (owner 2026-11-18, the "quick tiles" design): the things reached for most
-    /// as a row of tiles (the pickers, Voice Memo, Talk), and the rest as one card of rows (Paste Image, Link…, and
-    /// whatever later fills folder, snippets and more). Nothing the bar or the ☰ already offers is repeated here.
-    func makeSheetParts() -> (tiles: [UIMenuElement], rows: [UIMenuElement]) {
+    /// [context-sheet] The sheet's two parts:
+    /// - Compact (default): 4 unique tiles (Camera, Files, Link, Commands — no duplicate Memo/Talk) + conditional rows
+    ///   (Paste Image, folder, snippets, more), paired with the hero Model card at the foot of the sheet.
+    /// - Classic: original quick tiles (Camera, Files, Memo, Talk) + rows (Paste Image, Link…, folder, snippets, more).
+    func makeSheetParts(compact: Bool = ComposerStyle.isCompact) -> (tiles: [UIMenuElement], rows: [UIMenuElement]) {
         func elements(_ slots: [Slot]) -> [UIMenuElement] {
             slots.flatMap { slot in (providers[slot] ?? []).flatMap { $0() } }
+        }
+        if compact {
+            return (elements([.pickers, .link, .commands]), elements([.paste, .folder, .snippets, .more]))
         }
         return (elements([.pickers, .memo, .talk]), elements([.paste, .link, .folder, .snippets, .more]))
     }
@@ -84,26 +97,53 @@ import UniformTypeIdentifiers
     }
 }
 
-/// [context-sheet] The phone's + opens a sheet (owner 2026-11-18, after Claude's "Add context"; the "quick tiles"
-/// design): a close disc, the title, Photos (the whole library) on the right; recent photos in one tall row; a row of
-/// tiles for Camera, Files, Voice Memo and Talk; then one card of rows for the rest. It is built from the same
-/// elements the old popup showed, so providers keep their order, disabled states and submenus (a submenu opens as a
-/// page inside the sheet). The Mac keeps the system menu.
+/// [compact-composer] The active model card shown at the foot of the Compact + sheet (prime thumb zone); tapping it
+/// pushes the full Model controls sheet in place on iPhone (or opens the model panel on iPad).
+struct ComposerModelCard: Equatable {
+    var name: String
+    var provider: String
+    var thinkingLabel: String?
+    var fastOn: Bool
+    var yoloOn: Bool
+    var contextSummary: String?
+    var weeklySummary: String?
+    var headRaw: JSONValue?
+    var profile: String
+    var offline: Bool
+
+    var subtitleText: String {
+        if offline { return "Offline" }
+        return [provider, contextSummary, weeklySummary].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
+    }
+
+    var spokenLabel: String {
+        var parts = ["Model", name]
+        if let thinkingLabel, !thinkingLabel.isEmpty { parts.append(thinkingLabel) }
+        if fastOn { parts.append("Fast") }
+        if yoloOn { parts.append("YOLO") }
+        if offline { parts.append("Offline") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// [context-sheet] The phone's + opens a sheet: a close disc, the title, Photos on the right; recent photos in one tall
+/// row; a row of 4 tiles (Compact: Camera, Files, Link, Commands; Classic: Camera, Files, Memo, Talk); conditional rows
+/// (e.g. Paste Image); and in Compact mode the hero Model card at the foot that pushes Model controls in place.
 @MainActor final class ComposerContextSheet: UIHostingController<ComposerContextSheet.Content> {
     let bridge: Bridge
 
-    init(tiles: [UIMenuElement], rows: [UIMenuElement], canAttach: Bool, onPhoto: @escaping (NSItemProvider) -> Void) {
+    init(tiles: [UIMenuElement], rows: [UIMenuElement], canAttach: Bool,
+         compact: Bool = ComposerStyle.isCompact, modelCard: ComposerModelCard? = nil,
+         onPhoto: @escaping (NSItemProvider) -> Void) {
         let bridge = Bridge()
+        bridge.modelCard = modelCard
         self.bridge = bridge
-        super.init(rootView: Content(tiles: tiles, rows: rows, canAttach: canAttach, bridge: bridge, onPhoto: onPhoto))
+        super.init(rootView: Content(tiles: tiles, rows: rows, canAttach: canAttach, compact: compact, bridge: bridge, onPhoto: onPhoto))
         bridge.controller = self
         modalPresentationStyle = .pageSheet
         if let sheet = sheetPresentationController {
             sheet.detents = [.large()]
             sheet.prefersGrabberVisible = false   // [popup-consistency] none, as Commands and every ChatSheet
-            // No corner radius of its own (owner 2026-11-18: "the bottom isn't curved properly to work with the edges of
-            // the iPhone"): a fixed 36 pt went on all four corners, tighter than the screen's, so the floating sheet's
-            // bottom corners cut across the phone's. The system's own shape follows the screen's corners.
         }
     }
 
@@ -134,11 +174,22 @@ import UniformTypeIdentifiers
     }
     private var watchesStyle = false
 
-    @MainActor final class Bridge {
-        weak var controller: UIViewController?
-        var onCamera: (() -> Void)?
-        weak var cameraTile: UIView?
-        private(set) var fittedHeight: CGFloat = 500
+    @MainActor @Observable final class Bridge {
+        @ObservationIgnored weak var controller: UIViewController?
+        @ObservationIgnored var onCamera: (() -> Void)?
+        @ObservationIgnored var onModel: (() -> Void)?
+        @ObservationIgnored var modelCardProvider: (() -> ComposerModelCard?)?
+        @ObservationIgnored weak var cameraTile: UIView?
+        @ObservationIgnored private(set) var fittedHeight: CGFloat = 500
+        var modelCard: ComposerModelCard?
+
+        func refreshModelCard() {
+            if let next = modelCardProvider?() { modelCard = next }
+        }
+        func openModel() {
+            Haptics.play(.selection)
+            onModel?()
+        }
         /// The sheet sizes to its content (up to the large detent), so nothing sits under its bottom edge.
         func fit(_ height: CGFloat) {
             guard height > 0 else { return }
@@ -176,6 +227,7 @@ import UniformTypeIdentifiers
         let tiles: [UIMenuElement]
         let rows: [UIMenuElement]
         let canAttach: Bool
+        let compact: Bool
         let bridge: Bridge
         let onPhoto: (NSItemProvider) -> Void
         @State private var submenu: UIMenu?
@@ -223,6 +275,9 @@ import UniformTypeIdentifiers
                     }
                     let rest = visible(rows)
                     if !rest.isEmpty { card(rest) }
+                    if compact, let model = bridge.modelCard {
+                        modelEntryCard(model)
+                    }
                 }
             }
             .padding(.horizontal, SheetCloseDisc.inset)
@@ -233,11 +288,69 @@ import UniformTypeIdentifiers
             .hqGlassSheetPage()   // [glass-audit] the fitted (half-height) sheet sits on the app's glass
         }
 
+        /// [compact-composer] Hero Model card at the foot of the + sheet: shows active model, thinking effort,
+        /// Fast/YOLO badges, context & weekly summary, and pushes Model controls in place on tap.
+        private func modelEntryCard(_ model: ComposerModelCard) -> some View {
+            Button { bridge.openModel() } label: {
+                HStack(spacing: dp(12)) {
+                    HeadImage(raw: model.headRaw, profile: model.profile, size: dp(36))
+                    VStack(alignment: .leading, spacing: dp(2)) {
+                        HStack(spacing: dp(6)) {
+                            Text(model.name)
+                                .font(Font(HQFont.style(.headline, cap: 22)))
+                                .foregroundStyle(Color.hqLabel)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            if let thinking = model.thinkingLabel, !thinking.isEmpty, !model.offline {
+                                modelBadge(thinking, ink: .hqTint)
+                            }
+                            if model.fastOn, !model.offline {
+                                modelBadge("Fast", ink: .hqTint)
+                            }
+                            if model.yoloOn, !model.offline {
+                                modelBadge("YOLO", ink: .hqOrange)
+                            }
+                        }
+                        if !model.subtitleText.isEmpty {
+                            Text(model.subtitleText)
+                                .font(Font(HQFont.style(.footnote, cap: 17)))
+                                .foregroundStyle(model.offline ? Color.hqOrange : Color.hqMuted)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: dp(6))
+                    Image(systemName: "chevron.right")
+                        .font(Font(HQFont.scaled(14, weight: .semibold, like: .body, cap: 18)))
+                        .foregroundStyle(Color.hqMuted)
+                }
+                .padding(.horizontal, dp(14))
+                .padding(.vertical, dp(12))
+                .frame(maxWidth: .infinity, minHeight: dp(64), alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(HQPressStyle(rest: cardFill, pressedFill: .hqFill3, radius: dp(24), edge: Content.cardEdge, disabled: 0.40))
+            .accessibilityLabel(model.spokenLabel)
+            .accessibilityHint("Opens model and thinking settings")
+            .accessibilityIdentifier("composer.plus.model")
+        }
+
+        private func modelBadge(_ text: String, ink: Color) -> some View {
+            Text(text)
+                .font(Font(HQFont.style(.caption2, weight: .semibold, cap: 14)))
+                .foregroundStyle(ink)
+                .padding(.horizontal, dp(8))
+                .padding(.vertical, dp(2))
+                .background(ink.opacity(0.18), in: Capsule())
+                .fixedSize()
+        }
+
         /// A tile's one word and its colour: the full title ("Talk with Hermes") is still what VoiceOver reads.
         private static func tileLook(_ id: String?, title: String) -> (word: String, ink: Color) {
             switch id {
             case "composer.plus.camera": return ("Camera", .hqTint)
             case "composer.plus.files": return ("Files", .hqGreen)
+            case "composer.plus.link": return ("Link", .cyan)
+            case "composer.plus.commands": return ("Commands", .hqOrange)
             case "composer.plus.memo": return ("Memo", .hqOrange)
             case "composer.plus.talk": return ("Talk", .purple)
             default: return (title, .hqLabel)
@@ -284,8 +397,9 @@ import UniformTypeIdentifiers
         /// leading edges; ‹ Back inside a submenu) and the bar's title: the glass button style drew a 56 pt disc with a
         /// smaller glyph, 6 pt lower and further in than every other sheet's, and an outlined box in the Desktop Look.
         private var header: some View {
-            ZStack {
-                Text(submenu.map { $0.title.isEmpty ? "Add context" : $0.title } ?? "Add context")
+            let rootTitle = compact ? "Add" : "Add context"
+            return ZStack {
+                Text(submenu.map { $0.title.isEmpty ? rootTitle : $0.title } ?? rootTitle)
                     .font(Font(SheetCloseDisc.titleFont))
                     .accessibilityAddTraits(.isHeader)
                 HStack {
@@ -374,13 +488,16 @@ import UniformTypeIdentifiers
     }
 }
 
-/// One presentation owns both Add context and its iPhone camera. The navigation bar stays hidden:
-/// each page supplies its existing header, with Back replacing the camera's close control.
+/// One presentation owns Add (+), its iPhone camera, and (in Compact mode) the pushed Model controls sheet.
+/// The navigation bar stays hidden: each page supplies its own header with Back replacing Close on pushed pages.
 @MainActor final class ComposerContextNavigation: UINavigationController, UINavigationControllerDelegate {
+    private enum Page { case context, camera, model }
     private let context: ComposerContextSheet
-    private var showingCamera = false
+    private var activePage: Page = .context
+    private var modelHeight: CGFloat = 520
     private static let contextID = UISheetPresentationController.Detent.Identifier("context-fit")
     private static let cameraID = UISheetPresentationController.Detent.Identifier("inline-camera-fit")
+    private static let modelID = UISheetPresentationController.Detent.Identifier("model-fit")
 
     init(context: ComposerContextSheet) {
         self.context = context
@@ -395,14 +512,32 @@ import UniformTypeIdentifiers
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     func fitContext() {
-        // Geometry from the outgoing SwiftUI page can arrive during the camera push.
-        guard !showingCamera else { return }
-        resize(camera: false)
+        // Geometry from the outgoing SwiftUI page can arrive during a camera or model push.
+        guard activePage == .context else { return }
+        resize(to: .context)
+    }
+
+    func fitModel(_ height: CGFloat) {
+        guard height > 0 else { return }
+        modelHeight = height
+        guard activePage == .model else { return }
+        resize(to: .model)
     }
 
     func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
-        showingCamera = viewController is InlineCameraSheet
-        resize(camera: showingCamera)
+        if viewController is InlineCameraSheet {
+            activePage = .camera
+            resize(to: .camera)
+        } else if let model = viewController as? ModelCardSheet {
+            activePage = .model
+            model.embeddedFitHandler = { [weak self] h in self?.fitModel(h) }
+            modelHeight = model.estimatedHeight(width: view.bounds.width)
+            resize(to: .model)
+        } else {
+            activePage = .context
+            context.bridge.refreshModelCard()
+            resize(to: .context)
+        }
     }
 
     func navigationController(_ navigationController: UINavigationController,
@@ -413,16 +548,25 @@ import UniformTypeIdentifiers
                                   reduced: HQMotion.reduced)
     }
 
-    private func resize(camera: Bool) {
+    private func resize(to page: Page) {
         guard let sheet = sheetPresentationController else { return }
-        let height = context.bridge.fittedHeight
-        // The embedded camera is a portrait card; the standalone iPad/Mac presentation is unchanged.
-        let cameraHeight = max(InlineCameraSheet.sheetHeight, view.bounds.width * 4 / 3 + dp(96))
+        let height: CGFloat
+        let id: UISheetPresentationController.Detent.Identifier
+        switch page {
+        case .context:
+            height = context.bridge.fittedHeight
+            id = Self.contextID
+        case .camera:
+            // The embedded camera is a portrait card; the standalone iPad/Mac presentation is unchanged.
+            height = max(InlineCameraSheet.sheetHeight, view.bounds.width * 4 / 3 + dp(96))
+            id = Self.cameraID
+        case .model:
+            height = modelHeight
+            id = Self.modelID
+        }
         let changes = {
-            sheet.detents = camera
-                ? [.custom(identifier: Self.cameraID) { min(cameraHeight, $0.maximumDetentValue) }]
-                : [.custom(identifier: Self.contextID) { min(height, $0.maximumDetentValue) }]
-            sheet.selectedDetentIdentifier = camera ? Self.cameraID : Self.contextID
+            sheet.detents = [.custom(identifier: id) { min(height, $0.maximumDetentValue) }]
+            sheet.selectedDetentIdentifier = id
         }
         if HQMotion.reduced { UIView.performWithoutAnimation(changes) }
         else { sheet.animateChanges(changes) }
@@ -536,16 +680,58 @@ final class ComposerPlusButton: UIView {
     /// [composer-plus] In the iOS look the + stands on a 36 pt disc (owner 2026-10-31: the thin + "looks cheap"), its
     /// glyph 17 pt semibold in label; the Desktop Look keeps the plain glyph. [composer-glass] The disc is Liquid Glass.
     private let disc = ComposerGlassDisc()
+    /// [compact-composer] On Mac Compact, + wears a quiet circular disc inside the Grok pill.
+    private let macBoxDisc: UIView = {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.isHidden = true
+        return view
+    }()
+    /// [compact-composer] Quiet amber indicator at the top-right rim of + while YOLO is active in Compact mode.
+    private let yoloDot: UIView = {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.isHidden = true
+        return view
+    }()
+    var yoloActive = false {
+        didSet {
+            guard yoloActive != oldValue else { return }
+            updateYoloDot()
+        }
+    }
     private var usesDisc: Bool { !ComposerView.oneBox }   // [mac] the box's plain glyph on the Mac
+    private var usesMacBoxDisc: Bool { ComposerView.macPlainBox && ComposerStyle.isCompact }
 
     private var glyphImage: UIImage? {
         UIImage(systemName: "plus", withConfiguration: usesDisc ? ComposerGlassButton.discConfiguration : ComposerGlassButton.glyphConfiguration)
     }
-    private var glyphColor: UIColor { usesDisc ? ChatPalette.label : ChatPalette.composerGlyph }
+    private var glyphColor: UIColor { (usesDisc || usesMacBoxDisc) ? ChatPalette.label : ChatPalette.composerGlyph }
+
+    func refreshComposerStyle() {
+        button.configuration?.image = glyphImage
+        button.configuration?.baseForegroundColor = glyphColor
+        updateMacBoxDisc()
+        updateYoloDot()
+        setNeedsLayout()
+    }
+
+    private func updateMacBoxDisc() {
+        macBoxDisc.isHidden = !usesMacBoxDisc
+        macBoxDisc.backgroundColor = ChatPalette.fill3
+    }
+
+    private func updateYoloDot() {
+        yoloDot.isHidden = !(yoloActive && ComposerStyle.isCompact)
+        yoloDot.backgroundColor = ChatPalette.orange
+        yoloDot.layer.borderColor = ChatPalette.page.resolvedColor(with: traitCollection).cgColor
+        yoloDot.layer.borderWidth = 1.5
+    }
 
     override init(frame: CGRect) {
         super.init(frame: CGRect(x: 0, y: 0, width: ChatMetrics.control, height: ChatMetrics.control))
         addSubview(glass)
+        glass.contentView.addSubview(macBoxDisc)
         glass.contentView.addSubview(pressedCircle)
         glass.contentView.addSubview(disc)
         var config = UIButton.Configuration.plain()
@@ -567,12 +753,19 @@ final class ComposerPlusButton: UIView {
         button.scalesLargeContentImage = true
         button.addInteraction(UILargeContentViewerInteraction())
         glass.contentView.addSubview(button)
+        glass.contentView.addSubview(yoloDot)
+        updateMacBoxDisc()
+        updateYoloDot()
         PointerEffects.outline(button) { [weak self] in
             guard let self else { return nil }
             let box = self.button.bounds
             guard box.width > 0, box.height > 0 else { return nil }
             if self.usesDisc {
                 let frame = self.button.convert(self.disc.frame, from: self.glass.contentView)
+                return PointerEffects.Outline(rect: frame, radius: frame.height / 2)
+            }
+            if self.usesMacBoxDisc {
+                let frame = self.button.convert(self.macBoxDisc.frame, from: self.glass.contentView)
                 return PointerEffects.Outline(rect: frame, radius: frame.height / 2)
             }
             let side = min(dp(30), min(box.width, box.height))
@@ -587,11 +780,9 @@ final class ComposerPlusButton: UIView {
                 ComposerGlassButton.showPress(self.pressedCircle, button.isHighlighted)
             }
         }
-        registerForTraitChanges([ThemeGenerationTrait.self]) { (view: ComposerPlusButton, _) in
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: ComposerPlusButton, _) in
             view.pressedCircle.backgroundColor = ChatPalette.fill3
-            view.button.configuration?.image = view.glyphImage
-            view.button.configuration?.baseForegroundColor = view.glyphColor
-            view.setNeedsLayout()
+            view.refreshComposerStyle()
         }
     }
 
@@ -607,6 +798,15 @@ final class ComposerPlusButton: UIView {
         let discSide: CGFloat = dp(36)
         disc.bounds = CGRect(x: 0, y: 0, width: discSide, height: discSide)   // (the press scales it: no frame)
         disc.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let macSide = MacMessageBox.circle
+        macBoxDisc.isHidden = !usesMacBoxDisc
+        macBoxDisc.frame = CGRect(x: (bounds.width - macSide) / 2, y: (bounds.height - macSide) / 2, width: macSide, height: macSide)
+        macBoxDisc.layer.cornerRadius = macSide / 2
+        let dotSide: CGFloat = dp(8)
+        let anchorRect = usesDisc ? CGRect(x: bounds.midX - discSide / 2, y: bounds.midY - discSide / 2, width: discSide, height: discSide)
+            : usesMacBoxDisc ? macBoxDisc.frame : pressedCircle.frame
+        yoloDot.frame = CGRect(x: anchorRect.maxX - dotSide + dp(1), y: anchorRect.minY - dp(1), width: dotSide, height: dotSide)
+        yoloDot.layer.cornerRadius = dotSide / 2
         PointerEffects.outlineDidLayout(button)
     }
 

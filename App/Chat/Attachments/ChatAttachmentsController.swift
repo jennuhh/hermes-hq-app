@@ -68,20 +68,32 @@ private extension AttachmentPrepareError {
 
     private func presentContextSheet() {
         guard let screen, screen.presentedViewController == nil else { return }
-        let parts = plusMenu.makeSheetParts()
-        let sheet = ComposerContextSheet(tiles: parts.tiles, rows: parts.rows, canAttach: canAttach) { [weak self] provider in
+        let compact = ComposerStyle.isCompact
+        let parts = plusMenu.makeSheetParts(compact: compact)
+        let modelCard = compact ? screen.menus?.composerModelCard() : nil
+        let sheet = ComposerContextSheet(tiles: parts.tiles, rows: parts.rows, canAttach: canAttach,
+                                         compact: compact, modelCard: modelCard) { [weak self] provider in
             guard let self, self.canAttach else { return }
             let movie = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
             self.importSources([.library(provider, movie: movie)])
         }
+        sheet.bridge.modelCardProvider = { [weak screen] in screen?.menus?.composerModelCard() }
         if !UIDevice.current.userInterfaceIdiom.hqPadLike {
             let navigation = ComposerContextNavigation(context: sheet)
             sheet.bridge.onCamera = { [weak self, weak navigation] in
                 guard let self, self.canAttach, let navigation else { return }
                 self.pickers.pushCamera(in: navigation)
             }
+            sheet.bridge.onModel = { [weak screen, weak navigation] in
+                guard let screen, let navigation else { return }
+                screen.menus?.pushModelSheet(in: navigation)
+            }
             screen.present(navigation, animated: true)
         } else {
+            sheet.bridge.onModel = { [weak screen, weak sheet] in
+                guard let screen, let sheet else { return }
+                sheet.dismiss(animated: true) { screen.menus?.presentModelPanel() }
+            }
             screen.present(sheet, animated: true)
         }
     }
@@ -106,6 +118,27 @@ private extension AttachmentPrepareError {
         plusMenu.register(.link) { [weak self] in
             let item = UIAction(title: "Link…", image: UIImage(systemName: "link")) { [weak self] _ in self?.presentLinkDialog() }
             item.accessibilityIdentifier = "composer.plus.link"
+            return [item]
+        }
+        // [compact-composer] Commands moves from ☰ in the composer bar into the + sheet / Mac + menu.
+        plusMenu.register(.commands) { [weak self] in
+            guard let screen = self?.screen, screen.composer.showsCommands else { return [] }
+            let attrs: UIMenuElement.Attributes = screen.composer.commandsEnabled ? [] : .disabled
+            let title = DeviceWord.isMac ? "Commands…" : "Commands"
+            let item = UIAction(title: title, image: UIImage(systemName: "slash.circle"), attributes: attrs) { [weak screen] _ in
+                screen?.presentCommandsSheet()
+            }
+            item.accessibilityIdentifier = "composer.plus.commands"
+            return [item]
+        }
+        // [compact-composer] On Mac, Model sits in its own inline section at the foot of the + menu.
+        plusMenu.register(.model) { [weak self] in
+            guard DeviceWord.isMac, let screen = self?.screen, let card = screen.menus?.composerModelCard() else { return [] }
+            let item = UIAction(title: card.name, subtitle: card.subtitleText.isEmpty ? nil : card.subtitleText,
+                                image: UIImage(systemName: "cpu")) { [weak screen] _ in
+                screen?.menus?.presentModelPanel()
+            }
+            item.accessibilityIdentifier = "composer.plus.model"
             return [item]
         }
         if DeviceWord.isMac {

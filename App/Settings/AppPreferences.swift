@@ -263,3 +263,35 @@ enum SendWhileBusy: String, CaseIterable, Identifiable {
         return command ? chosen == .steer : chosen == .queue
     }
 }
+
+/// [compact-composer] How the chat message bar and its + sheet are laid out:
+/// - `.compact` (default): single-row Grok-style pill (+, field, mic, monochrome Talk/Send), with Model, Commands, and
+///   Link consolidated inside + and duplicate Memo/Talk tiles removed.
+/// - `.classic`: the previous two-row bar on iPhone/iPad (+, ☰, Model pill, mic, Talk/Send) and the expanded bar on
+///   Mac, with the original + sheet and ⋯ rows.
+enum ComposerStyle: String, CaseIterable, Identifiable {
+    case compact, classic
+    var id: String { rawValue }
+    var title: String { self == .compact ? "Compact" : "Classic" }
+
+    static let key = "hqn.composerStyle"
+    static let didChange = Notification.Name("hqn.composerStyle.didChange")
+
+    /// `-HQDebugComposerStyle compact|classic` (this launch only, for tests and captures).
+    nonisolated(unsafe) static var debugOverride: ComposerStyle?
+
+    static var chosen: ComposerStyle {
+        get {
+            if let debugOverride { return debugOverride }
+            return UserDefaults.standard.string(forKey: key).flatMap(ComposerStyle.init(rawValue:)) ?? .compact
+        }
+        set {
+            guard newValue != chosen else { return }
+            UserDefaults.standard.set(newValue.rawValue, forKey: key)
+            AppLog.note("settings", "Message Bar set to \(newValue.rawValue)")
+            NotificationCenter.default.post(name: didChange, object: nil)
+        }
+    }
+
+    static var isCompact: Bool { chosen == .compact }
+}

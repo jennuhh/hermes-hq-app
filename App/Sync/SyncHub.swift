@@ -110,7 +110,7 @@ import UIKit
         for name in [IntroSplash.didChange, FileBrowserPref.didChange, MessageReactionsPref.didChange, ToolCallSettings.didChange,
                      KanbanTabOverride.didChange, AttachmentLimit.didChange, TalkController.readRepliesAloudChanged,
                      TalkController.engineChanged, MicButtonMode.didChange, PhoneVoiceChoice.changed, WordFixes.changed, ArtifactPins.viewChanged,
-                     WorkingRing.didChange] {
+                     WorkingRing.didChange, ComposerStyle.didChange] {
             center.post(name: name, object: nil)
         }
     }

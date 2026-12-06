@@ -272,4 +272,9 @@ nonisolated enum ChatRowNotes {
     }
     static let resumeLastChat = "Saved on \(HostWord.phrase)."
     static let messageReactions = "Adds Tapbacks to a message’s menu, and lets the bot react to yours."
+    static func composerStyle(mac: Bool = DeviceWord.isMac) -> String {
+        mac
+            ? "Compact uses a single-row message pill and moves Model and Commands into +. Classic shows Model and Commands in the bar."
+            : "Compact uses a single-row message pill and moves Model and Commands into +. Classic keeps the two-row bar."
+    }
 }
