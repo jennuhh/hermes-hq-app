@@ -46,7 +46,7 @@ import UIKit.UIGestureRecognizerSubclass
         "\u{2068}\(name)\u{2069}" + message(name: "", kind: kind)
     }
 
-    static let minHeight: CGFloat = 64
+    static let minHeight: CGFloat = MacIdiom.pt(64)
 
     private(set) var view: NoticeView?
     private var timer: Timer?
@@ -167,7 +167,7 @@ import UIKit.UIGestureRecognizerSubclass
     /// it landed, `rise` how far it ended above (negative) or below that point, `speed` its vertical speed at the lift
     /// (points per second, negative upwards).
     nonisolated enum TouchOutcome: Sendable, Equatable { case tap, dismiss, settle }
-    nonisolated static let tapSlop: CGFloat = 10
+    nonisolated static let tapSlop: CGFloat = MacIdiom.pt(10)
     nonisolated static func outcome(travel: CGFloat, rise: CGFloat, speed: CGFloat) -> TouchOutcome {
         if rise < -18 { return .dismiss }
         if travel <= tapSlop { return .tap }
@@ -207,10 +207,10 @@ import UIKit.UIGestureRecognizerSubclass
     var timerArmed: Bool { timer != nil }
 
     private func layout(_ notice: NoticeView, in window: UIWindow) {
-        let inset: CGFloat = 12
+        let inset: CGFloat = dp(12)
         let width = max(120, min(window.bounds.width - inset * 2 - window.safeAreaInsets.left - window.safeAreaInsets.right, 440))
         // Apple's banner spot: just under the status bar and the Dynamic Island.
-        let y = window.safeAreaInsets.top + 2
+        let y = window.safeAreaInsets.top + dp(2)
         notice.applyTextSize()
         notice.fitWords(forWidth: width)
         let height = max(Self.minHeight, ceil(notice.contentHeight(forWidth: width)) + 24)
@@ -321,8 +321,8 @@ import UIKit.UIGestureRecognizerSubclass
             glass.isInteractive = true
             return glass
         }()
-        private static let leading: CGFloat = 12
-        private static let trailing: CGFloat = 18
+        private static let leading: CGFloat = MacIdiom.pt(12)
+        private static let trailing: CGFloat = MacIdiom.pt(18)
 
         init() {
             super.init(effect: nil)
@@ -335,15 +335,15 @@ import UIKit.UIGestureRecognizerSubclass
 
             face.contentMode = .scaleAspectFill
             face.clipsToBounds = true
-            face.layer.cornerRadius = 20
+            face.layer.cornerRadius = dp(20)
             face.layer.cornerCurve = .continuous
-            initial.font = HQFont.system(ofSize: 16, weight: .semibold)
+            initial.font = HQFont.system(ofSize: 16, weight: .semibold)   // scale-ok: an initial sized to its circle, not text
             initial.textColor = .white
             initial.textAlignment = .center
-            initial.frame = CGRect(x: 0, y: 0, width: 40, height: 40)
+            initial.frame = CGRect(x: 0, y: 0, width: dp(40), height: dp(40))
             face.addSubview(initial)
             face.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([face.widthAnchor.constraint(equalToConstant: 40), face.heightAnchor.constraint(equalToConstant: 40)])
+            NSLayoutConstraint.activate([face.widthAnchor.constraint(equalToConstant: dp(40)), face.heightAnchor.constraint(equalToConstant: dp(40))])
 
             message.textColor = .label   // system-ink-ok: on the system's untinted glass
             message.numberOfLines = 2
@@ -361,7 +361,7 @@ import UIKit.UIGestureRecognizerSubclass
             contentStack.addArrangedSubview(watch)
             contentStack.axis = .horizontal
             contentStack.alignment = .center
-            contentStack.spacing = 10
+            contentStack.spacing = dp(10)
             contentStack.setCustomSpacing(Self.beforeWatch, after: message)
             contentStack.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(contentStack)
@@ -384,7 +384,7 @@ import UIKit.UIGestureRecognizerSubclass
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-        private static let beforeWatch: CGFloat = 12
+        private static let beforeWatch: CGFloat = MacIdiom.pt(12)
 
         func materialize(_ on: Bool) { effect = on ? glass : nil }
 
@@ -432,7 +432,7 @@ import UIKit.UIGestureRecognizerSubclass
                 face.layer.cornerRadius = shown.isPhoto ? 0 : 20
             } else {
                 face.image = nil
-                face.layer.cornerRadius = 20
+                face.layer.cornerRadius = dp(20)
                 face.backgroundColor = .systemGray
                 initial.text = alert.name.first.map { String($0).uppercased() }
                 initial.isHidden = false

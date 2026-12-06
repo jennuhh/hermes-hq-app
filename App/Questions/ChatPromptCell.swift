@@ -81,7 +81,7 @@ final class ChatPromptCell: ChatBaseCell {
     private var usesDecisionSurface = false                  // [asks] Ask & Draft cards share elevated decision surface
     private let threadToggle = UIControl()
     private var settled: SettledClarifyCard?                 // [questions] a settled question card
-    private let answerNow = UIButton(type: .system)
+    private let answerNow = UIButton(type: .system).hqPad()
     private var ticker: Timer?
     /// [shopping] The product cards' view and the order card's buttons, made on first use (ChatPromptCell+Shopping.swift).
     var shoppingViews = ShoppingCellViews()
@@ -103,13 +103,13 @@ final class ChatPromptCell: ChatBaseCell {
         draftBrandTile.isHidden = true
         contentView.addSubview(draftBrandTile)
         paper.isUserInteractionEnabled = false; paper.isHidden = true
-        paper.layer.cornerRadius = 12; paper.layer.cornerCurve = .continuous
+        paper.layer.cornerRadius = dp(12); paper.layer.cornerCurve = .continuous
         card.addSubview(paper)
         quote.isUserInteractionEnabled = false; quote.isHidden = true
-        quote.layer.cornerRadius = 1.5
+        quote.layer.cornerRadius = dp(2)
         card.addSubview(quote)
         bodyBar.isUserInteractionEnabled = false; bodyBar.isHidden = true
-        bodyBar.layer.cornerRadius = 1.25
+        bodyBar.layer.cornerRadius = 2
         card.addSubview(bodyBar)
         draftDivider.isUserInteractionEnabled = false; draftDivider.isHidden = true
         draftDivider.backgroundColor = ChatPalette.separator
@@ -209,6 +209,7 @@ final class ChatPromptCell: ChatBaseCell {
             textViews.append(v)
         }
         for (i, v) in textViews.enumerated() {
+            v.isAccessibilityElement = false
             if i < l.texts.count {
                 v.isHidden = false
                 v.frame = l.texts[i].frame
@@ -241,14 +242,14 @@ final class ChatPromptCell: ChatBaseCell {
             if let bar = l.draft?.bodyBar {
                 bodyBar.frame = bar.offsetBy(dx: -frame.minX, dy: -frame.minY)
                 bodyBar.backgroundColor = (l.draft?.bodyBarTint == true)
-                    ? ChatPalette.tint.withAlphaComponent(0.55)
+                    ? ChatPalette.tint.withAlphaComponent(0.56)
                     : ChatPalette.separator
             }
             draftDivider.isHidden = l.draft?.footerDivider == nil
             if let div = l.draft?.footerDivider {
                 let hair = HQShape.pixel(traitCollection.displayScale)
                 draftDivider.frame = CGRect(x: div.minX - frame.minX, y: div.minY - frame.minY, width: div.width, height: hair)
-                draftDivider.backgroundColor = ChatPalette.separator.withAlphaComponent(0.55)
+                draftDivider.backgroundColor = ChatPalette.separator.withAlphaComponent(0.56)
             }
         } else {
             card.isHidden = true
@@ -295,7 +296,7 @@ final class ChatPromptCell: ChatBaseCell {
                         let rect = contentView.convert(pill, to: draftToggle)
                         draftToggleOutline = PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule), strong: false)
                     } else {
-                        let h = min(ft.frame.height, max(28, ceil(HQFont.preferred(.footnote).lineHeight) + 10))
+                        let h = min(ft.frame.height, max(28, ceil(HQFont.preferred(.footnote).lineHeight) + MacIdiom.pt(10)))
                         let rect = CGRect(x: 0, y: ((ft.frame.height - h) / 2).rounded(), width: ft.frame.width, height: h)
                         draftToggleOutline = PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule), strong: false)
                     }
@@ -309,6 +310,14 @@ final class ChatPromptCell: ChatBaseCell {
                     draftToggle.isHidden = true
                     draftToggleOutline = nil
                     card.accessibilityIdentifier = "clarify.note"
+                    if case .receipt = spec.kind, let line = textViews.first {
+                        // [receipts] No card: the line itself is what VoiceOver reads.
+                        line.isAccessibilityElement = true
+                        line.accessibilityLabel = l.accessibility
+                        line.accessibilityIdentifier = "approval.receipt"
+                        contentView.accessibilityElements = [line]
+                        return
+                    }
                     contentView.accessibilityElements = shoppingAccessibility(card: card)   // [shopping]
                         ?? travelAccessibility()                                           // [travel]
                         ?? askAccessibility(card: card)                                    // [asks]
@@ -397,7 +406,7 @@ final class ChatPromptCell: ChatBaseCell {
                 card.layer.shadowColor = UIColor(hex: 0x1F2328).cgColor
                 card.layer.shadowOpacity = 0.075
                 card.layer.shadowRadius = 10
-                card.layer.shadowOffset = CGSize(width: 0, height: 3)
+                card.layer.shadowOffset = CGSize(width: 0, height: dp(3))
                 card.layer.shadowPath = UIBezierPath(roundedRect: card.bounds, cornerRadius: ChatMetrics.insetCardRadius).cgPath
             } else {
                 card.layer.shadowOpacity = 0
@@ -478,7 +487,7 @@ final class ChatPromptCell: ChatBaseCell {
     }
 
     private func makeButton(_ kind: ApprovalButton) -> UIButton {
-        let button = UIButton(type: .system)
+        let button = UIButton(type: .system).hqPad()
         button.accessibilityIdentifier = "approval.\(kind)"
         if kind == .more {
             button.showsMenuAsPrimaryAction = true
@@ -512,7 +521,7 @@ final class ChatPromptCell: ChatBaseCell {
             c.baseForegroundColor = ChatPalette.label2
         }
         c.cornerStyle = .capsule
-        c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14)
+        c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(14), bottom: 0, trailing: dp(14))
         c.title = PromptLayout.buttonTitle(kind, approvalKind: approvalKind)
         c.titleLineBreakMode = .byTruncatingTail
         c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
@@ -570,7 +579,7 @@ final class ChatPromptCell: ChatBaseCell {
         c.baseBackgroundColor = ChatPalette.tint
         c.baseForegroundColor = ChatPalette.onTint   // [paper-ink] read on Paper's ivory accent in dark
         c.cornerStyle = .capsule
-        c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14)
+        c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(14), bottom: 0, trailing: dp(14))
         c.title = PromptLayout.answerNowTitle
         c.titleLineBreakMode = .byTruncatingTail
         c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
@@ -628,7 +637,7 @@ final class ChatPromptCell: ChatBaseCell {
                 let rect = contentView.convert(pill, to: draftToggle)
                 draftToggleOutline = PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule), strong: false)
             } else {
-                let h = min(toggle.height, max(28, ceil(HQFont.preferred(.footnote).lineHeight) + 10))
+                let h = min(toggle.height, max(28, ceil(HQFont.preferred(.footnote).lineHeight) + MacIdiom.pt(10)))
                 let rect = CGRect(x: 0, y: ((toggle.height - h) / 2).rounded(), width: toggle.width, height: h)
                 draftToggleOutline = PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule), strong: false)
             }
@@ -663,7 +672,7 @@ final class ChatPromptCell: ChatBaseCell {
     }
 
     private func makeDraftButton(_ kind: DraftButton) -> UIButton {
-        let button = UIButton(type: .system)
+        let button = UIButton(type: .system).hqPad()
         button.accessibilityIdentifier = "draft.\(kind)"
         button.addAction(UIAction { [weak self] _ in
             guard let self, let draft = self.draft, draft.state == .waiting, !draft.editing else { return }
@@ -696,7 +705,7 @@ final class ChatPromptCell: ChatBaseCell {
             c.baseForegroundColor = ChatPalette.label2
         }
         c.cornerStyle = .capsule
-        c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14)
+        c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(14), bottom: 0, trailing: dp(14))
         c.title = PromptLayout.draftButtonTitle(kind)
         c.titleLineBreakMode = .byTruncatingTail
         c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in

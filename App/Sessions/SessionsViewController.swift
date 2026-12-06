@@ -143,8 +143,12 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     /// the bot works or waits on you), and Group By Recent's Pinned (`freshPinnedKeys`: never a second line).
     private var freshKeys: Set<String> = []
     private var freshPinnedKeys: Set<String> = []
-    /// [projects-tidy] The Mac: a closed project's live chats under its row, set in to where its name starts.
+    /// [projects-tidy] A closed project's live chats under its row, nested beneath its folder/name.
     private var nestedKeys: Set<String> = []
+    /// Final nested live chat in each collapsed project section (closes the curved tree branch and rounds card bottom).
+    private var nestedLastKeys: Set<String> = []
+    /// Collapsed project section IDs that currently have nested live chat rows beneath them.
+    private var nestedProjectIDs: Set<String> = []
     /// [page-pinned-no-pin] A project page's Pinned pile: its rows draw no pin (the heading says it).
     private var pagePinnedKeys: Set<String> = []
     #if DEBUG
@@ -164,6 +168,11 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         return drop
     }()
     private var barCapsule: PageBarCapsule?
+    /// Compact `All Bots ⌄` scope picker and 1-click `New`/`Working` status toggles folded into the Mac navigation bar
+    /// when no Projects switch is shown.
+    private var macScopeItem: UIBarButtonItem?
+    private var macScopeButton: UIButton?
+    private var macStatusItems: [UIBarButtonItem] = []
     /// [Mac full pass 2026-11-14] The Mac's "All Bots ⌄", in the bar where Jobs, Artifacts and Tasks have theirs (it
     /// stood in a row of its own under the bar, the one list that put it there).
     /// [ipad-polish] The bar's compose button while this list is the page on show: New Chat hangs off it in two panes.
@@ -392,7 +401,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                 ofKind: UICollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: index))?.frame.minY else { return }
             let inset = self.collectionView.adjustedContentInset
             let most = max(-inset.top, self.collectionView.contentSize.height + inset.bottom - self.collectionView.bounds.height)
-            self.collectionView.setContentOffset(CGPoint(x: 0, y: min(most, top - inset.top - 8)), animated: false)
+            self.collectionView.setContentOffset(CGPoint(x: 0, y: min(most, top - inset.top - dp(8))), animated: false)
         } }
     }
     /// [project-unfold] `-HQDebugSessionsToggle <project folder or group id>`: once the list is drawn, that group opens
@@ -447,7 +456,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                     separator.bottomSeparatorVisibility = .hidden
                 }
                 // The hairline starts at the text (the gutter, the 40 pt face, 12) and stops a gutter from the trailing edge, as on Bots.
-                separator.bottomSeparatorInsets = NSDirectionalEdgeInsets(top: 0, leading: ListGutter.side + 40 + 12, bottom: 0, trailing: ListGutter.side)
+                separator.bottomSeparatorInsets = NSDirectionalEdgeInsets(top: 0, leading: ListGutter.side + dp(40) + dp(12), bottom: 0, trailing: ListGutter.side)
                 return separator
             }
             let list = NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
@@ -468,6 +477,21 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             list.contentInsets.trailing += lane
             // A header (its Edit, See All; an open card's top) lays itself out across the list: it narrows with its rows.
             list.boundarySupplementaryItems.forEach { $0.contentInsets.trailing += lane }
+            // On wide Mac windows, constrain the list to a comfortable centered reading column so session titles and
+            // right-aligned timestamps don't float ~1000 px apart across blank space.
+            if DeviceWord.isMac, !BackdropCards.on(self) {
+                let width = environment.container.effectiveContentSize.width
+                let maxReading: CGFloat = dp(860)
+                if width > maxReading + dp(60) {
+                    let sidePad = min(dp(140), ((width - maxReading) / 2).rounded(.down))
+                    list.contentInsets.leading += sidePad
+                    list.contentInsets.trailing += sidePad
+                    list.boundarySupplementaryItems.forEach {
+                        $0.contentInsets.leading += sidePad
+                        $0.contentInsets.trailing += sidePad
+                    }
+                }
+            }
             if let self {
                 // [backdrop-cards] On Soft Cards a section is a soft card. The projects, which stand one under the other
                 // with "Projects" over the first, share one card, open or closed (an open one draws no card of its own
@@ -497,7 +521,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     /// Room under the list's last row when scrolled to its end, clear of the tab bar (owner 2026-11-21).
-    static let bottomRoom: CGFloat = 28
+    static let bottomRoom: CGFloat = MacIdiom.pt(28)
 
     /// [project-cards] An open project's card (its rows are set in to the card's edges).
     private func isOpenCard(_ section: Int) -> Bool {
@@ -554,13 +578,15 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             if DeviceWord.isMac, let organizer = self.organizer {
                 onMore = { [weak organizer] in organizer?.openMenu(key: id) }
             }
+            let nested = self.nestedKeys.contains(id)
+            let nestedLast = self.nestedLastKeys.contains(id)
             let row = UIHostingConfiguration {
                 SessionRowView(session: session, ownerName: owner.name, ownerHead: owner.head,
                                time: time, busy: busy, detail: detail, muted: muted,
                                origin: origin, compact: compact, shortPreview: short, card: card, fresh: fresh, faces: faces,
                                recentLayout: self.freshLayout || self.projectLayout, codingProject: coding, branchLead: branchLead,
-                               nested: self.nestedKeys.contains(id), pinnedPile: pinnedPile, onPR: onPR, onMore: onMore)
-            }
+                               nested: nested, nestedLast: nestedLast, pinnedPile: pinnedPile, onPR: onPR, onMore: onMore)
+            }.hqMargins()
             .margins(.all, 0)
             // [sessions-layout] A one-line row is as tall as it draws itself (44 pt), not the list's taller least row.
             cell.contentConfiguration = compact || card != nil || fresh != nil ? row.minSize(height: 0) : row
@@ -585,6 +611,10 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                     cell.backgroundConfiguration = bg
                     return
                 }
+                if nested && !DeviceWord.isMac && !Theme.isDesktop && !ProjectCard.soft {
+                    cell.backgroundConfiguration = ProjectCard.nestedBackground(last: nestedLast, state)
+                    return
+                }
                 #if targetEnvironment(macCatalyst)
                 if DeviceWord.isMac { cell.backgroundConfiguration = MacListFocus.background(cell, state); return }   // [mac] Stress test 2026-10-28 #54
                 #endif
@@ -599,7 +629,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             let platforms = group.platforms, total = group.total, time = ListTime.string(group.newest), waiting = group.waiting
             cell.contentConfiguration = UIHostingConfiguration {
                 OtherAppsRowView(platforms: platforms, total: total, time: time, waiting: waiting)
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             cell.accessibilityIdentifier = "sessions.otherApps"
             cell.configurationUpdateHandler = { cell, state in
                 #if targetEnvironment(macCatalyst)
@@ -688,7 +718,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                         break
                     }
                 })
-            cell.contentConfiguration = UIHostingConfiguration { header }.margins(.all, 0).minSize(height: 0)
+            cell.contentConfiguration = UIHostingConfiguration { header }.hqMargins().margins(.all, 0).minSize(height: 0)
             cell.accessibilityIdentifier = "sessions.projectPage"
             cell.backgroundConfiguration = .clear()
         }
@@ -697,9 +727,9 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             let more = group.more
             let inCard = !self.searching && SessionListPipeline.isProject(group.id)    // [project-cards] a node on the line
             if inCard {
-                cell.contentConfiguration = UIHostingConfiguration { ProjectShowMoreRow(more: more) }.margins(.all, 0).minSize(height: 0)
+                cell.contentConfiguration = UIHostingConfiguration { ProjectShowMoreRow(more: more) }.hqMargins().margins(.all, 0).minSize(height: 0)
             } else {
-                cell.contentConfiguration = UIHostingConfiguration { SessionShowMoreRow(more: more) }.margins(.all, 0)
+                cell.contentConfiguration = UIHostingConfiguration { SessionShowMoreRow(more: more) }.hqMargins().margins(.all, 0)
             }
             cell.accessibilityIdentifier = group.id == "pinned" ? "sessions.pinned.more" : "sessions.showMore"
             #if targetEnvironment(macCatalyst)
@@ -737,7 +767,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         let newRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, id in
             guard let self, let groupId = Self.groupId(newKey: id), let group = self.groups.first(where: { $0.id == groupId }) else { return }
             let row = self.newChatRow(group)
-            cell.contentConfiguration = UIHostingConfiguration { row }.margins(.all, 0).minSize(height: 0)
+            cell.contentConfiguration = UIHostingConfiguration { row }.hqMargins().margins(.all, 0).minSize(height: 0)
             cell.accessibilityIdentifier = "sessions.project.newChatRow"
             cell.backgroundConfiguration = .clear()
         }
@@ -819,6 +849,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                                     working: group.working, whole: group.whole, home: key == SessionProjects.homeKey,
                                     afterCard: section > 0 && SessionListPipeline.isProject(groups[section - 1].id)
                                         && !groups[section - 1].collapsed,
+                                    hasNested: nestedProjectIDs.contains(id),
+                                    afterNested: section > 0 && nestedProjectIDs.contains(groups[section - 1].id),
                                     look: key.map { store?.projectLook($0) ?? ProjectLook() } ?? ProjectLook())   // [project-look]
             : nil
         // [sessions-layout] New for You says how many it holds.
@@ -847,6 +879,9 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         headerCardPads[ObjectIdentifier(header)] = summary.map { ProjectCardHeader.topPad(open: !$0.collapsed) }
         // [project-sections] A project page's section: its state's mark and its count.
         let pageSection = !searching && SessionListPipeline.isPageSection(id)
+        let projectsCount: Int? = firstProject
+            ? (group.projectsTotal ?? groups.filter { SessionListPipeline.isProject($0.id) }.count)
+            : nil
         let view = SessionDateHeaderView(title: title, onNewChat: onNewChat, onLook: onLook, onSettings: onSettings,
                                          onRename: onRename, onDelete: onDelete, fold: fold,
                                          order: order, dropTarget: dropTarget, summary: summary, badge: badge,
@@ -854,16 +889,17 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                                          // [project-by-status] By Status's sections do.
                                          mark: pageSection ? SessionListPipeline.pageSectionState(id) : nil,
                                          tally: pageSection ? group.total : nil,
-                                         caption: firstProject ? SessionListPipeline.projectsTitle : nil, onEditCaption: onEdit,
+                                         caption: firstProject ? SessionListPipeline.projectsTitle : nil,
+                                         captionCount: projectsCount, onEditCaption: onEdit,
                                          onFoldCaption: onFoldCaption, seeAll: seeAll,
                                          first: section == 0, motion: motion)
         header.contentConfiguration = UIHostingConfiguration {
             view.with(part: firstProject ? .belowCaption : .whole)
                 // [project-unfold] From the top, as the list grows or shrinks it (see unfold).
                 .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
-        }.margins(.all, 0)
+        }.hqMargins().margins(.all, 0)
         // [project-unfold] "Projects" apart from the content, which the list moves as the row opens: it stays.
-        header.caption = firstProject ? UIHostingConfiguration { view.with(part: .caption) }.margins(.all, 0) : nil
+        header.caption = firstProject ? UIHostingConfiguration { view.with(part: .caption) }.hqMargins().margins(.all, 0) : nil
         header.backgroundConfiguration = .clear()
     }
 
@@ -1134,7 +1170,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                 let alpha: CGFloat = opening ? 1 : 0
                 UIView.performWithoutAnimation {
                     mask.backgroundColor = .black
-                    mask.frame = CGRect(x: -400, y: after - view.frame.minY, width: view.bounds.width + 800, height: 20_000)
+                    mask.frame = CGRect(x: -dp(400), y: after - view.frame.minY, width: view.bounds.width + dp(800), height: 20_000)
                     // Out of the block's animation: UIKit faded it too, on top of the spring below.
                     mask.alpha = alpha
                 }
@@ -1684,6 +1720,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         freshPinnedKeys = fresh ? pinnedKeys : []
         freshKeys = []
         nestedKeys = []
+        nestedLastKeys = []
+        nestedProjectIDs = []
         pagePinnedKeys = []
         yesterdayKeys = []
         shortKeys = searching ? [] : Set(groups.first { $0.id == SessionListPipeline.newId }?.sessions.map(Self.key) ?? [])
@@ -1715,8 +1753,12 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             if !searching, group.id == "yesterday" || group.id == SessionListPipeline.recentId + "-yesterday" {
                 yesterdayKeys.formUnion(items)
             }
-            // [projects-tidy] The Mac: a closed project's live chats stand under its name, not out at the folder's edge.
-            if !searching, DeviceWord.isMac, projectLayout, !card, SessionListPipeline.isProject(group.id) { nestedKeys.formUnion(items) }
+            // [projects-tidy] A closed project's live chats nest directly under its row (curved tree branch on iOS, indented on Mac).
+            if !searching, projectLayout, !card, SessionListPipeline.isProject(group.id), !items.isEmpty {
+                nestedKeys.formUnion(items)
+                if let last = items.last { nestedLastKeys.insert(last) }
+                nestedProjectIDs.insert(group.id)
+            }
             snapshot.appendItems(items, toSection: section)
             if group.id == SessionListPipeline.otherAppsId { snapshot.appendItems([Self.otherAppsKey], toSection: section) }
             if group.id == SessionListPipeline.pageId { snapshot.appendItems([Self.pageKey], toSection: section) }
@@ -1775,6 +1817,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             hasher.combine(freshKeys.contains(id))                          // [sessions-fresh] Fresh's rows
             hasher.combine(freshPinnedKeys.contains(id))
             hasher.combine(nestedKeys.contains(id))                         // [projects-tidy]
+            hasher.combine(nestedLastKeys.contains(id))
             hasher.combine(pagePinnedKeys.contains(id))                     // [page-pinned-no-pin]
             hasher.combine(yesterdayKeys.contains(id))                      // [mac-pane] the hour under Yesterday
             hasher.combine(store?.view.botFaces)                            // [sessions-fresh] Show › Bot Faces
@@ -1859,7 +1902,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                 empty.image = UIImage(systemName: "checkmark.circle")
                 empty.text = "No chats are working"
                 var button = UIButton.Configuration.hqPush()
-                button.title = "Show all chats"
+                button.title = "Show All Chats"
                 empty.button = button
                 empty.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.pickStatus(nil) }
                 showEmptyState(empty)
@@ -1873,7 +1916,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                 }
                 showEmptyState(UIHostingConfiguration {
                     SessionsNoMatchView(bot: botName, compose: compose) { [weak self] in self?.perform(.clear, nil) }
-                })
+                }.hqMargins())
             } else {
                 // UX study 2026-10-19 #30, #31: plain words, and the compose button's own action right here.
                 var empty = UIContentUnavailableConfiguration.empty().hqScaled()
@@ -2008,7 +2051,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
               let cell = collectionView.cellForItem(at: path) else { return nil }
         let key = Self.realKey(item)
         guard let session = sessionsByID[key], !busy.contains(key) else { return nil }
-        return SessionFileDrop.Target(key: item, view: cell, rect: cell.bounds.insetBy(dx: 6, dy: 2), cornerRadius: 14,
+        return SessionFileDrop.Target(key: item, view: cell, rect: cell.bounds.insetBy(dx: dp(6), dy: dp(2)), cornerRadius: dp(14),
                                       chat: .session(profile: session.profile, id: session.id),
                                       open: { [weak self] in self?.open(key) })
     }
@@ -2825,8 +2868,113 @@ extension SessionsViewController {
         // project's New Chat, which the sidebar's is not.
         if DeviceWord.isMac { barCapsule?.composeItem?.isHidden = !isProjectPage }
         if DeviceWord.isMac, headerModel.onPage != isProjectPage { headerModel.onPage = isProjectPage; headerChanged = true }   // [mac-top]
+        if DeviceWord.isMac {
+            let inlineScope = !showsSwitch && headerModel.hasPills && !isProjectPage
+            if headerModel.macBarHoldsScope != inlineScope {
+                headerModel.macBarHoldsScope = inlineScope
+                headerChanged = true
+            }
+            updateMacBarScope(shown: inlineScope)
+        }
         barCapsule?.composeItem?.accessibilityLabel = composeIn.map { "New Chat in \($0)" + (composeBot.map { " with \($0)" } ?? "") } ?? "New Chat"
         if headerChanged { view.setNeedsLayout() }
+    }
+
+    /// Mounts or updates the inline Mac `All Bots ⌄` scope button and 1-click `New`/`Working` status filter pills in
+    /// the navigation bar beside Filter and Search so Sessions doesn't waste a mostly-empty sub-row when there is no
+    /// Bots/Projects switch while preserving 1-click unread/working filtering.
+    private func updateMacBarScope(shown: Bool) {
+        guard DeviceWord.isMac else { return }
+        var items = navigationItem.rightBarButtonItems ?? []
+        let managed = Set(([macScopeItem].compactMap { $0 } + macStatusItems).map(ObjectIdentifier.init))
+        items.removeAll { managed.contains(ObjectIdentifier($0)) }
+        macStatusItems = []
+        guard shown else {
+            navigationItem.rightBarButtonItems = items
+            return
+        }
+        let button: UIButton
+        if let existing = macScopeButton {
+            button = existing
+        } else {
+            let made = UIButton(type: .system).hqPad()
+            made.showsMenuAsPrimaryAction = true
+            made.isPointerInteractionEnabled = true
+            made.accessibilityIdentifier = "sessions.mac.scope"
+            made.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+                guard let self else { done([]); return }
+                let dark = self.traitCollection.userInterfaceStyle == .dark
+                let scale = max(self.traitCollection.displayScale, 2)
+                done(self.headerModel.scopeMenuElements(dark: dark, scale: scale))
+            }])
+            PointerEffects.outline(made) { [weak made] in
+                guard let made, made.bounds.width > 0, made.bounds.height > 0 else { return nil }
+                return PointerEffects.Outline(rect: made.bounds, radius: SessionsMacControl.radius, strong: false)
+            }
+            macScopeButton = made
+            let item = UIBarButtonItem(customView: made)
+            macScopeItem = item
+            button = made
+        }
+        let title = SessionsHeaderModel.scopeTitle(
+            projects: headerModel.pills == .projects,
+            pickedProjects: headerModel.pickedProjects,
+            labels: headerModel.projects.map { ($0.key, $0.label) },
+            bot: headerModel.picked.flatMap { id in headerModel.bots.first { $0.id == id }?.name }
+        )
+        var config = UIButton.Configuration.plain()
+        config.attributedTitle = AttributedString(title, attributes: AttributeContainer([
+            .font: HQFont.face(ofSize: HQFont.preferred(.footnote).pointSize, weight: .medium),
+        ]))
+        config.image = UIImage(systemName: "chevron.down",
+                               withConfiguration: UIImage.SymbolConfiguration(pointSize: dp(9.5), weight: .semibold))
+        config.imagePlacement = .trailing
+        config.imagePadding = dp(5)
+        config.baseForegroundColor = HQPalette.label
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(10), bottom: dp(4), trailing: dp(8))
+        config.background.backgroundColor = HQPalette.fill3
+        config.background.cornerRadius = SessionsMacControl.radius
+        config.background.strokeColor = HQPalette.stroke
+        config.background.strokeWidth = HQShape.hairline
+        button.configuration = config
+        button.sizeToFit()
+        if let item = macScopeItem { items.append(item) }
+        for chip in headerModel.shownStatus {
+            let count = headerModel.statusChips[chip] ?? 0
+            let picked = headerModel.status == chip
+            let word = chip == .new ? "new" : "working"
+            let dotColor: UIColor = chip == .new ? HQPalette.tint : HQPalette.orange
+            let statusBtn = UIButton(type: .custom).hqPad()
+            statusBtn.isPointerInteractionEnabled = true
+            statusBtn.accessibilityIdentifier = "sessions.chip.status.\(chip.rawValue)"
+            statusBtn.accessibilityLabel = "\(chip == .new ? "New" : "Working"), \(count) \(count == 1 ? "chat" : "chats")"
+            statusBtn.toolTip = chip == .new ? "Chats with a reply you haven’t read" : "Chats a bot is working in"
+            var sc = UIButton.Configuration.plain()
+            sc.attributedTitle = AttributedString("\(count) \(word)", attributes: AttributeContainer([
+                .font: HQFont.face(ofSize: HQFont.preferred(.footnote).pointSize, weight: picked ? .semibold : .medium),
+            ]))
+            sc.image = UIImage(systemName: "circle.fill",
+                               withConfiguration: UIImage.SymbolConfiguration(pointSize: dp(6), weight: .regular))?
+                .withTintColor(dotColor.resolvedColor(with: traitCollection), renderingMode: .alwaysOriginal)
+            sc.imagePadding = dp(5)
+            sc.baseForegroundColor = chip == .new ? HQPalette.tintText : HQPalette.orange
+            sc.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(8), bottom: dp(4), trailing: dp(8))
+            sc.cornerStyle = .capsule
+            sc.background.backgroundColor = dotColor.withAlphaComponent(picked ? 0.22 : 0.12)
+            statusBtn.configuration = sc
+            statusBtn.addAction(UIAction { [weak self] _ in
+                self?.pickStatus(picked ? nil : chip)
+            }, for: .touchUpInside)
+            PointerEffects.outline(statusBtn) { [weak statusBtn] in
+                guard let statusBtn, statusBtn.bounds.width > 0, statusBtn.bounds.height > 0 else { return nil }
+                return PointerEffects.Outline(rect: statusBtn.bounds, radius: statusBtn.bounds.height / 2, strong: false)
+            }
+            statusBtn.sizeToFit()
+            let barItem = UIBarButtonItem(customView: statusBtn)
+            macStatusItems.append(barItem)
+            items.append(barItem)
+        }
+        navigationItem.rightBarButtonItems = items
     }
 
     /// Mark All as Read (§5.6): both unread sources of every listed chat, and (as the web does) every bot's own chat.

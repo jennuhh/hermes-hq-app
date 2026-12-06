@@ -365,12 +365,8 @@ final class IPadLayoutTests: IPadTestCase {
         // Delete from the row: the anchored action sheet, then the right pane empties.
         garden.swipeLeft()
         XCTAssertTrue(app.buttons["Delete"].waitForExistence(timeout: 4), "the swipe shows Delete")
-        app.buttons["Delete"].tap()
-        let confirm = app.buttons["Delete Chat"].firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 4), "Delete asks in an action sheet")
-        IPad.shot(app, "ipad-delete-action-sheet", in: self)
+        app.buttons["Delete"].tap()   // [undo-delete] no sheet: the row goes, "Chat Deleted · Undo" shows
         XCTAssertEqual(app.state, .runningForeground)
-        confirm.tap()
         XCTAssertTrue(IPad.waitUntil(timeout: 10) { !garden.exists }, "the row goes")
         XCTAssertTrue(IPad.placeholder(app).waitForExistence(timeout: 6), "the deleted chat leaves the right pane: the placeholder shows")
         XCTAssertFalse(IPad.table(app).exists)

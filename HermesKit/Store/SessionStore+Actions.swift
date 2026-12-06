@@ -340,6 +340,18 @@ extension SessionStore {
     // MARK: - Delete
 
     /// Delete Chat (already asked): `DELETE /api/sessions/{id}?profile=p`; the rows go when the gateway answers.
+    /// [undo-delete] Delete Chat with Undo (`DeferredDelete`): the row leaves every list now, the delete waits on the
+    /// "Chat Deleted" toast. `keepAfterDelete` brings it back (Undo, or the delete failing).
+    func hideForDelete(id: String, profile: String) {
+        leaving.insert(Self.writeKey(id: id, profile: profile))
+        rebuild(force: true)
+    }
+
+    func keepAfterDelete(id: String, profile: String) {
+        guard leaving.remove(Self.writeKey(id: id, profile: profile)) != nil else { return }
+        rebuild(force: true)
+    }
+
     func delete(_ session: SessionSummary) async throws {
         try refuseWhenReadOnly()
         let tag = AppLog.tag(session.id)
@@ -358,6 +370,7 @@ extension SessionStore {
         func drop(_ rows: inout [SidebarSessionRow]) { rows.removeAll { $0.id == session.id && $0.profile == session.profile } }
         drop(&recents); drop(&cron); drop(&messaging); drop(&archivedRows)
         startedRows[Self.writeKey(id: session.id, profile: session.profile)] = nil   // [#440]
+        leaving.remove(Self.writeKey(id: session.id, profile: session.profile))       // [undo-delete]
         onDeleted?(session.profile, session.id)         // [sessions-m9] its "Not Delivered:" words go with it
         lastFingerprint = nil
         writeCache()

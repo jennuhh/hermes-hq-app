@@ -98,16 +98,16 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
             content.secondaryTextProperties.numberOfLines = 2
             content.textToSecondaryTextVerticalPadding = 2
             content.image = self.tile(kind, item)
-            content.imageProperties.maximumSize = CGSize(width: 29, height: 29)
+            content.imageProperties.maximumSize = CGSize(width: dp(29), height: dp(29))
             if Theme.inkIcons == .plain, kind == .goTo || kind == .settings || kind == .actions {
                 // [paper-icons] As More's own rows in an ink skin: the glyph alone in the theme's text.
-                content.image = MoreViewController.glyph(self.row(kind, item), configuration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular))
-                content.imageProperties.reservedLayoutSize = CGSize(width: 29, height: 29)
+                content.image = MoreViewController.glyph(self.row(kind, item), configuration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(18), weight: .regular))
+                content.imageProperties.reservedLayoutSize = CGSize(width: dp(29), height: dp(29))
                 content.imageProperties.tintColor = HQPalette.label
             }
-            content.imageToTextPadding = 14
+            content.imageToTextPadding = dp(14)
             // A row whose text can wrap: 12 pt above and below.
-            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: content.directionalLayoutMargins.leading,
+            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(12), leading: content.directionalLayoutMargins.leading,
                                                                        bottom: 12, trailing: content.directionalLayoutMargins.trailing)
             cell.contentConfiguration = content
             cell.accessories = kind == .actions ? [] : [.hqDisclosure()]   // [mac] Stress test 2026-10-28 #51 (round 6): the quiet Mac chevron
@@ -115,9 +115,8 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
         }
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
             elementKind: UICollectionView.elementKindSectionHeader) { [weak self] header, _, path in
-            var content = UIListContentConfiguration.header().hqScaled()
-            content.text = self.flatMap { path.section < $0.groups.count ? $0.groups[path.section].kind.title : nil }
-            header.contentConfiguration = content.hqMacSectionHeader()   // [mac] Stress test 2026-10-28 #52
+            header.contentConfiguration = HQSectionHeaderStyle.content(   // [design-study step 2] the one section header
+                self.flatMap { path.section < $0.groups.count ? $0.groups[path.section].kind.title : nil })
             header.accessibilityIdentifier = self.flatMap { path.section < $0.groups.count ? "more.results.\($0.groups[path.section].kind.rawValue)" : nil }
         }
         dataSource = UICollectionViewDiffableDataSource<String, String>(collectionView: list) { cv, path, id in
@@ -148,6 +147,7 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
         case .sessions: colour = .systemTeal; symbol = "bubble.left.and.bubble.right"
         case .settings: colour = .systemGray; symbol = "gearshape"
         case .actions: colour = .systemOrange; symbol = item.symbol ?? "bolt"
+        case .commands: colour = .systemGray; symbol = item.symbol ?? "command"   // [one-table]
         }
         return MoreRow(id: item.id, title: item.title, symbol: symbol, image: nil, tile: colour, make: { nil })
     }
@@ -166,7 +166,7 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
             let head = MorePages.context?.bots.first { $0.id == id }?.head
             return (BotFaces.shared.faceImage(profile: id, raw: head, side: side, scale: traits.displayScale,
                                               dark: traits.userInterfaceStyle == .dark, shape: .appIcon), false)
-        case .goTo, .settings, .actions:
+        case .goTo, .settings, .actions, .commands:
             guard Theme.isDesktop else { return (tile(kind, item), false) }
             return (MoreViewController.macGlyph(row(kind, item)), true)
         }
@@ -389,6 +389,8 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
             if case .root(let id) = entry.target, id.hasPrefix("row:") { root.reveal(id) }
         case .actions:
             run(item.id, context: context, navigation: navigation)
+        case .commands:
+            break   // [one-table] Open Quickly's own (`MacOpenQuickly.runCommand`); More's search lists none
         }
     }
 

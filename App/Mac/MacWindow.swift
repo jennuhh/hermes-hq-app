@@ -20,7 +20,7 @@ nonisolated(unsafe) private var pageBarWatchKey: UInt8 = 0
         scene.titlebar?.toolbar = nil
         scene.sizeRestrictions?.minimumSize = minimumSize
         restoreFrame(scene)
-        DesktopSegments.macTitles(UISegmentedControl.appearance())   // the iOS look has no theme walk at launch
+        HQSegmentStyle.macTitles(UISegmentedControl.appearance())   // the iOS look has no theme walk at launch
         noWindowTabs()
         MacDockMenu.install()   // quick actions and Talk's controls on the Dock icon
         MacDockIcon.apply()     // [app-icons] the icon picked in Settings › App Icon
@@ -56,7 +56,7 @@ nonisolated(unsafe) private var pageBarWatchKey: UInt8 = 0
         asks = 0
         restoreGen += 1
         let gen = restoreGen
-        if let kept = WindowFit.decode(UserDefaults.standard.string(forKey: frameKey), minimum: CGSize(width: 320, height: 240)) {
+        if let kept = WindowFit.decode(UserDefaults.standard.string(forKey: frameKey), minimum: CGSize(width: dp(320), height: dp(240))) {
             let frame = WindowFit.inside(kept, visible: MacSettingsWindow.visibleScreen(around: kept))
             AppLog.note("mac", "main window: as left, \(Int(frame.width))×\(Int(frame.height)) at \(Int(frame.minX)),\(Int(frame.minY))")
             opening = frame
@@ -113,8 +113,8 @@ nonisolated(unsafe) private var pageBarWatchKey: UInt8 = 0
         unsafeBitCast(method_getImplementation(method), to: Setter.self)(window, selector, false)
     }
 
-    /// In the iPad points the Mac draws at 77 %: the sidebar, floating canvas inset, and a 375 pt list.
-    static var minimumSize: CGSize { CGSize(width: (MacSidebar.isCollapsed ? MacSidebar.width : MacSidebar.narrowestOpen) + 375 + MacGlassShell.canvasInset, height: 600) }   // [sidebar-width] a wider sidebar squeezes back before the window stops
+    /// In design points (tuned on the iPad idiom's 77 %): the sidebar, floating canvas inset, and a 375 pt list.
+    static var minimumSize: CGSize { CGSize(width: (MacSidebar.isCollapsed ? MacSidebar.width : MacSidebar.narrowestOpen) + dp(375) + MacGlassShell.canvasInset, height: dp(600)) }   // [sidebar-width] a wider sidebar squeezes back before the window stops
 
     // MARK: Text size (View › Make Text Bigger / Smaller / Actual Size, as in Mail and Safari)
 
@@ -389,8 +389,8 @@ final class MacPaneDivider: UIView {
     /// Whether the resizable pane sits on the leading side (dragging toward trailing grows it) or trailing side.
     enum Side { case leadingPane, trailingPane }
 
-    static let grabWidth: CGFloat = 10
-    static let collapseOvershoot: CGFloat = 60
+    static let grabWidth: CGFloat = MacIdiom.pt(10)
+    static let collapseOvershoot: CGFloat = MacIdiom.pt(60)
 
     let side: Side
     var showsLine = true { didSet { line.isHidden = !showsLine } }

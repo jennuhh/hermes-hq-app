@@ -308,7 +308,7 @@ final class MuteTipController: UIViewController, UIPopoverPresentationController
             host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         host.didMove(toParent: self)
-        let width: CGFloat = 300
+        let width: CGFloat = dp(300)
         let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
         preferredContentSize = CGSize(width: width, height: ceil(size.height))
         view.accessibilityIdentifier = "mute-tip"
@@ -321,19 +321,19 @@ final class MuteTipController: UIViewController, UIPopoverPresentationController
 
 struct MuteTipView: View {
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: dp(12)) {
             Image(systemName: "bell.slash.fill")
                 .font(Font.hq(.title3))
                 .foregroundStyle(Color.hqTint)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text("Muted on This \(DeviceWord.name)").font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                 Text(BotMutes.scope).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
-        .padding(16)
+        .padding(dp(16))
         .accessibilityElement(children: .combine)
     }
 }

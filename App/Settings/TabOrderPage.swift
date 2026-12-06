@@ -23,10 +23,10 @@ struct TabOrderPage: View {
     @State private var jobsBadge = JobsBadgePref.clear
     /// [kanban-tab-one] The row a search result marks, as the Settings root marks its own (UX study #108).
     @State private var revealed: String?
-    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 28
+    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = dp(28)
     /// The drawn Bots and Kanban glyphs at the height of the row's symbols (body size), as the system bar draws them
     /// beside its symbols (`TabIcons`: 23.5 there, where its symbols are a little larger than a row's).
-    @ScaledMetric(relativeTo: .body) private var glyphPoints: CGFloat = 22
+    @ScaledMetric(relativeTo: .body) private var glyphPoints: CGFloat = dp(22)
 
     init(account: GatewayAccount? = nil, revealKanban: Bool = false) {
         self.account = account
@@ -175,8 +175,8 @@ struct TabOrderPage: View {
                     KanbanTabOverride.set(value, for: account)
                     self.kanban = value
                 })
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Label {
                             Text(Self.kanbanName).foregroundStyle(Color.hqLabel)
                         } icon: {
@@ -186,7 +186,7 @@ struct TabOrderPage: View {
                             .font(Font.hq(.footnote))
                             .foregroundStyle(Color.hqLabel2)
                             .fixedSize(horizontal: false, vertical: true)
-                            .padding(.leading, iconWidth + 8)
+                            .padding(.leading, iconWidth + dp(8))
                             .accessibilityIdentifier("tab-order.kanban-footer")
                     }
                     Spacer(minLength: 16)
@@ -202,7 +202,7 @@ struct TabOrderPage: View {
                 JobsBadgePref.clear = value
                 jobsBadge = value
             })
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                 SettingsRowLabel(
                     title: "Jobs Badge",
                     systemImage: "calendar.badge.clock",
@@ -238,7 +238,7 @@ struct TabOrderPage: View {
             Section {
                 Group {
                     if DeviceWord.isMac {
-                        HStack(spacing: 12) {
+                        HStack(spacing: dp(12)) {
                             label
                             Spacer(minLength: 16)
                             MacPopUp(label: Self.kanbanName, selection: choice, options: KanbanTabOverride.allCases) { $0.title }
@@ -286,7 +286,7 @@ struct TabOrderPage: View {
         }
         Section {
             if DeviceWord.isMac {
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     label
                     Spacer(minLength: 16)
                     MacPopUp(label: "Jobs Badge", selection: choice, options: JobsBadgeClear.allCases) { $0.title }
@@ -358,7 +358,7 @@ struct TabOrderPage: View {
             save(on ? shown + [tab] : shown.filter { $0 != tab })
         })) {
             Label {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: dp(2)) {
                     Text(page?.title ?? Self.title(tab)).foregroundStyle(Color.hqLabel)
                     if case .page(let id) = tab, isOn, !pages.contains(where: { $0.id == id }) {
                         Text("Not on this gateway").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)

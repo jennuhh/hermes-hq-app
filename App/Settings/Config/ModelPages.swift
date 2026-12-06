@@ -181,7 +181,7 @@ struct ModelChooserView: View {
                     } label: {
                         HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : nil) {   // [mac] Stress test 2026-10-28 #51 (round 6): the radio on the first line; [mac] round 7: the one radio gap
                             HQRadioMark(selected: provider == currentProvider && model == currentModel)   // [mac] Stress test 2026-10-28 #51: a leading radio on the Mac
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: dp(2)) {
                                 Text(catalog.modelName(provider, model)).foregroundStyle(Color.hqLabel)
                                 if catalog.modelName(provider, model) != model {
                                     Text(model).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
@@ -267,7 +267,7 @@ struct MainModelView: View {
                     .accessibilityIdentifier("main-model.model")
                 }
                 if applying {
-                    HStack(spacing: 10) { ProgressView(); Text("Switching…").foregroundStyle(Color.hqLabel2) }
+                    HStack(spacing: dp(10)) { ProgressView(); Text("Switching…").foregroundStyle(Color.hqLabel2) }
                 }
             } header: { HQSectionLabel {
                 // Tester batch 3: whose model this is (it was "Default Model", which read as every bot's).
@@ -611,7 +611,7 @@ struct FallbackModelsView: View {
                         // [mac] Mac polish #93: the number on the model's line, not halfway down to the provider's.
                         HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center) {
                             Text("\(index + 1).").foregroundStyle(Color.hqLabel2).monospacedDigit()
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: dp(2)) {
                                 Text(catalog.modelName(entry.provider, entry.model)).foregroundStyle(Color.hqLabel)
                                 Text(catalog.providerName(entry.provider)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                             }
@@ -827,7 +827,7 @@ struct AuxiliaryTaskView: View {
                 }
             }.hqMacSettingsRowInsets() }
             .settingsList().hqMacSettingsRows()
-            .frame(maxHeight: 150)
+            .frame(maxHeight: dp(150))
             ModelChooserView(catalog: catalog, title: "Model", currentProvider: task.followsMain ? "" : task.provider,
                              currentModel: task.followsMain ? "" : task.model, note: note, pick: pick)
         }
@@ -1128,7 +1128,7 @@ struct MixtureOfAgentsView: View {
                 .opacity(dim)
             if DeviceWord.isMac {
                 // [mac] One row of push buttons under the pop-up, as a Mac form groups a list's actions.
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     Button("New Preset…") { newPreset(copying: name) }
                         .buttonStyle(MacPushButtonStyle(kind: .plain))
                         .accessibilityIdentifier("moa.preset-new")

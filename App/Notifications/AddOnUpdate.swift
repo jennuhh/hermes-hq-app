@@ -819,7 +819,7 @@ final class AddOnUpdateController: UIHostingController<HQScaledRoot<AddOnUpdateV
         var height: CGFloat = 132 * scale + (update.phase == .asking ? 40 * scale : 0)
         if update.showsSteps { height += 38 + CGFloat(update.steps.count) * 50 * scale + (update.phase == .working ? 30 * scale : 0) }
         if update.hasAction { height += 34 + 52 * scale + (update.offersRestartChoice ? 40 * scale : 0) }
-        return height + 56 + 34
+        return height + dp(56) + dp(34)
     }
 
     private weak var list: UIScrollView?
@@ -896,7 +896,7 @@ final class AddOnUpdateController: UIHostingController<HQScaledRoot<AddOnUpdateV
 
 struct AddOnUpdateView: View {
     @Bindable var update: AddOnUpdate
-    @ScaledMetric(relativeTo: .title) private var symbolSize: CGFloat = 36
+    @ScaledMetric(relativeTo: .title) private var symbolSize: CGFloat = dp(36)
 
     var body: some View {
         NavigationStack {
@@ -905,7 +905,7 @@ struct AddOnUpdateView: View {
                     header
                 }
                 .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
+                .listRowInsets(EdgeInsets(top: dp(4), leading: dp(20), bottom: dp(4), trailing: dp(20)))
                 .hqDesktopBareRow()
                 if update.showsChanges {
                     ForEach(Array(update.changes.enumerated()), id: \.element.id) { index, item in
@@ -951,7 +951,7 @@ struct AddOnUpdateView: View {
     }
 
     private var header: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: dp(8)) {
             Group {
                 if let symbol = update.symbol {
                     Image(systemName: symbol.name)
@@ -976,14 +976,14 @@ struct AddOnUpdateView: View {
                     .foregroundStyle(Color(uiColor: HQPalette.glassInk2))   // [glass-audit] strong ink on the glass
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: DeviceWord.isMac ? 440 : nil)   // [mac] a reading width, not the sheet's whole width
+                    .frame(maxWidth: DeviceWord.isMac ? dp(440) : nil)   // [mac] a reading width, not the sheet's whole width
                     .accessibilityIdentifier("addon-update.line")
             }
         }
         .frame(maxWidth: .infinity)
         // [mac] Owner 2026-11-07 ("crammed, like we completely forgot to figure out the padding"): room above and below.
-        .padding(.top, DeviceWord.isMac && !UpdateSheetFit.on ? 16 : 6)   // [Mac UI check 2026-11-13] less in a short window
-        .padding(.bottom, DeviceWord.isMac && !UpdateSheetFit.on ? 12 : 6)
+        .padding(.top, DeviceWord.isMac && !UpdateSheetFit.on ? dp(16) : 6)   // [Mac UI check 2026-11-13] less in a short window
+        .padding(.bottom, DeviceWord.isMac && !UpdateSheetFit.on ? dp(12) : 6)
         .contentTransition(.opacity)
     }
 
@@ -1032,15 +1032,15 @@ struct AddOnUpdateView: View {
         Button(action: perform) {
             // [Mac AAA 2026-11-16] Update Hermes's width on the Mac (200 pt): the two update sheets' one button was a
             // wide capsule on one and a word-wide pill on the other.
-            Text(title).frame(minWidth: DeviceWord.isMac ? 200 : nil).frame(maxWidth: GlassSheetKit.designed ? .infinity : nil)
+            Text(title).frame(minWidth: DeviceWord.isMac ? dp(200) : nil).frame(maxWidth: GlassSheetKit.designed ? .infinity : nil)
         }
         .hqProminentButtonStyle()
         .controlSize(.large)
         .keyboardShortcut(DeviceWord.isMac ? .defaultAction : nil)   // [Mac AAA 2026-11-16] Return presses it on the Mac
         .accessibilityIdentifier(id)
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, 20)
-        .padding(.top, 8)
+        .padding(.horizontal, dp(20))
+        .padding(.top, dp(8))
         .padding(.bottom, bottom)
     }
 
@@ -1056,9 +1056,9 @@ struct AddOnUpdateView: View {
         .accessibilityIdentifier("addon-update.restart-choice")
         // [Mac AAA 2026-11-16] On the Mac its words and switch take the cards' inner edges (the words stood 3 pt left
         // of the steps' titles, the switch 5 pt right of their times).
-        .padding(.horizontal, DeviceWord.isMac ? 32 : 28)
-        .padding(.top, 6)
-        .padding(.bottom, 8)
+        .padding(.horizontal, DeviceWord.isMac ? dp(32) : 28)
+        .padding(.top, dp(6))
+        .padding(.bottom, dp(8))
     }
 }
 
@@ -1146,7 +1146,7 @@ extension UpdateSheetFit {
         #if targetEnvironment(macCatalyst)
         guard controller.modalPresentationStyle == .formSheet, !controller.isBeingDismissed,
               let window = controller.presentingViewController?.viewIfLoaded?.window else { return }
-        let room = max(320, min(window.bounds.height - 80, 1100))
+        let room = max(320, min(window.bounds.height - dp(80), 1100))
         guard let wanted = fills ? room : measured else { return }
         let height = min(room, max(320, wanted.rounded(.up)))
         guard abs(controller.preferredContentSize.height - height) > 1 else { return }
@@ -1199,7 +1199,7 @@ private struct AddOnChangesSection: View {
         Section {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text(item.title)
                             .font(Font.hq(.body).weight(.semibold))
                             .foregroundStyle(Color.hqLabel)
@@ -1225,7 +1225,7 @@ private struct AddOnChangesSection: View {
                         ProgressView().controlSize(.small)
                     }
                 }
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(item.title)
                         .font(Font.hq(.body).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
@@ -1251,7 +1251,7 @@ private struct AddOnChangesSection: View {
             }
             .accessibilityElement(children: .combine)
             if item.loading && item.lines.isEmpty {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     ProgressView().controlSize(.small)
                     Text("Checking what’s new…")
                         .font(Font.hq(.subheadline))
@@ -1266,7 +1266,7 @@ private struct AddOnChangesSection: View {
                     .accessibilityIdentifier("addon-update.fallback")
             } else {
                 ForEach(shownLines, id: \.version) { change in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                         Text(change.version)
                             .font(Font.hq(.caption).weight(.semibold))
                             .monospacedDigit()
@@ -1275,7 +1275,7 @@ private struct AddOnChangesSection: View {
                             .fixedSize(horizontal: true, vertical: false)
                             // [Mac AAA 2026-11-16] Room for "0.9.40": at 44 pt a five-character version ("3.8.0") started its
                             // line 3 pt left of the card above's (one column across the cards).
-                            .frame(minWidth: 52, alignment: .leading)
+                            .frame(minWidth: dp(52), alignment: .leading)
                         Text(change.line)
                             .font(Font.hq(.subheadline))
                             .foregroundStyle(Color.hqLabel)
@@ -1319,7 +1319,7 @@ private struct AddOnStepRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(14)) {
             ZStack {
                 switch step.state {
                 case .done:
@@ -1339,7 +1339,7 @@ private struct AddOnStepRow: View {
             // step's title at 150 % or a larger text size.
             .frame(width: max(24, HQFont.preferred(.title3).lineHeight), height: max(24, HQFont.preferred(.title3).lineHeight))
             .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: dp(2)) {
                 Text(step.title)
                     .font(Font.hq(.body))
                     .foregroundStyle(step.state == .waiting || step.state == .skipped ? Color.hqLabel2 : Color.hqLabel)
@@ -1360,7 +1360,7 @@ private struct AddOnStepRow: View {
                     .foregroundStyle(Color.hqLabel2)
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, dp(4))
         .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.move)), value: step.state)
         .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.move), fades: true), value: step.detail)
         .accessibilityElement(children: .combine)

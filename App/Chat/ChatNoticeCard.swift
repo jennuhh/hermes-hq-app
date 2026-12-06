@@ -55,12 +55,12 @@ final class ChatEarlierPill: UIView {
 
     private let glass: UIVisualEffectView = {
         let view = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
-        view.cornerConfiguration = .corners(radius: .fixed(18))
+        view.cornerConfiguration = .corners(radius: .fixed(dp(18)))
         return view
     }()
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let label = UILabel()
-    private let button = UIButton(type: .system)
+    private let button = UIButton(type: .system).hqPad()
     /// The spinner and the words. Hidden with "Show earlier messages" alone: left in, its 44 pt floor stood empty
     /// above the button and doubled the pill's height (owner screenshot, 2026-10-28).
     private let row = UIStackView()
@@ -105,7 +105,7 @@ final class ChatEarlierPill: UIView {
                 return PointerEffects.Outline(rect: frame, radius: radius, plate: self.glass.contentView)
             }
             guard let title = self.button.titleLabel else { return nil }
-            let frame = title.convert(title.bounds, to: self.button).insetBy(dx: -8, dy: -5)
+            let frame = title.convert(title.bounds, to: self.button).insetBy(dx: -dp(8), dy: -dp(5))
             guard frame.width > 0, frame.height > 0 else { return nil }
             let radius = min(HQShape.radius(8, .control), frame.height / 2)
             return PointerEffects.Outline(rect: frame, radius: radius)
@@ -114,7 +114,7 @@ final class ChatEarlierPill: UIView {
         row.addArrangedSubview(spinner)
         row.addArrangedSubview(label)
         row.axis = .horizontal
-        row.spacing = 8
+        row.spacing = dp(8)
         row.alignment = .center
         let column = UIStackView(arrangedSubviews: [row, button])
         column.axis = .vertical
@@ -225,7 +225,7 @@ final class ChatEarlierPill: UIView {
     /// The pill's shape in a state: the Desktop Look's box, else a capsule for one line and the card's corners wrapped.
     static func corners(_ state: State) -> UICornerConfiguration {
         if Theme.isDesktop { return .corners(radius: .fixed(HQShape.desktopRadius(.capsule))) }
-        return state == .failed ? .corners(radius: .fixed(18)) : .capsule()
+        return state == .failed ? .corners(radius: .fixed(dp(18))) : .capsule()
     }
 }
 
@@ -250,15 +250,15 @@ final class ChatNoticeCard: UIView {
 
     private let glass: UIVisualEffectView = {
         let view = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
-        view.cornerConfiguration = .corners(radius: .fixed(20))
+        view.cornerConfiguration = .corners(radius: .fixed(dp(20)))
         return view
     }()
     private let glyph = UIImageView()
     private let titleLabel = UILabel()
     private let bodyLabel = UILabel()
-    private let primaryButton = UIButton(type: .system)
-    private let copyButton = UIButton(type: .system)
-    private let closeButton = UIButton(type: .system)
+    private let primaryButton = UIButton(type: .system).hqPad()
+    private let copyButton = UIButton(type: .system).hqPad()
+    private let closeButton = UIButton(type: .system).hqPad()
     /// The action and Copy side by side; one under the other at accessibility sizes ("Continue in New Chat" beside
     /// Copy was cut off at the largest).
     private let buttons = UIStackView()
@@ -299,21 +299,21 @@ final class ChatNoticeCard: UIView {
         let header = UIStackView(arrangedSubviews: [glyph, titleLabel])
         header.axis = .horizontal
         header.alignment = .firstBaseline
-        header.spacing = 8
+        header.spacing = dp(8)
         buttons.addArrangedSubview(primaryButton)
         buttons.addArrangedSubview(copyButton)
         buttons.addArrangedSubview(UIView())
         buttons.axis = .horizontal
-        buttons.spacing = 16
+        buttons.spacing = dp(16)
         buttons.alignment = .center
         let column = UIStackView(arrangedSubviews: [header, bodyLabel, buttons])
         column.axis = .vertical
-        column.spacing = 4
+        column.spacing = dp(4)
         column.translatesAutoresizingMaskIntoConstraints = false
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(column)
         glass.contentView.addSubview(closeButton)
-        let bottom = column.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -6)
+        let bottom = column.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -dp(6))
         bottom.priority = .init(999)
         NSLayoutConstraint.activate([
             glass.topAnchor.constraint(equalTo: topAnchor),
@@ -322,16 +322,16 @@ final class ChatNoticeCard: UIView {
             glass.bottomAnchor.constraint(equalTo: bottomAnchor),
             // 12 pt above the words and 14 pt beside them (wrapping rows get 12–14 pt); the buttons' own 44 pt height
             // is the room under them.
-            column.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: 12),
-            column.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 14),
-            column.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: 2),
+            column.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: dp(12)),
+            column.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(14)),
+            column.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: dp(2)),
             bottom,
             closeButton.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
             closeButton.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: 44),
-            closeButton.heightAnchor.constraint(equalToConstant: 44),
-            primaryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            copyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            closeButton.widthAnchor.constraint(equalToConstant: dp(44)),
+            closeButton.heightAnchor.constraint(equalToConstant: dp(44)),
+            primaryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
+            copyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
         ])
         clipsToBounds = false
         applyFonts()

@@ -103,6 +103,13 @@ enum TasksHub {
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { current?.appDidEnterBackground() }
         }
+        #if targetEnvironment(macCatalyst)
+        center.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if AppVisibility.shared.isVisible { foreground() } else { current?.appDidEnterBackground() }
+            }
+        }
+        #endif
         center.addObserver(forName: NotificationHub.taskPushed, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { _ = Task { await current?.refresh(force: true) } }
         }

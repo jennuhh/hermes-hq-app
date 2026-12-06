@@ -173,9 +173,9 @@ enum BotChatsMetrics {
         Theme.isDesktop ? DesktopRows.gutter + DesktopRows.face / 2 : BotRowMetrics.leading + BotRowMetrics.face / 2
     }
     static var textX: CGFloat { lineX + 19 }
-    static var rowHeight: CGFloat { Theme.isDesktop ? 34 : Density.ios(34, 28) }
+    static var rowHeight: CGFloat { Theme.isDesktop ? dp(34) : Density.ios(34, 28) }
     /// Under the last row, before the next bot.
-    static let tail: CGFloat = 6
+    static let tail: CGFloat = MacIdiom.pt(6)
 
     /// The hover, press and selection box for a chat row (or "N more"): starts beside the title column so the
     /// connector line stays whole outside it (as `MacSidebarChat` does), and stops above the last row's `tail` so the
@@ -265,8 +265,8 @@ struct BotChatsLine: View {
     /// Hovered or selected row brightens its own connector.
     var emphasized = false
 
-    static let width: CGFloat = 1.5
-    static let branch: CGFloat = 11.5
+    static let width: CGFloat = MacIdiom.half(1.5)
+    static let branch: CGFloat = MacIdiom.half(11.5)
 
     static func status(of session: SessionSummary) -> NodeStatus {
         if session.status == .needsInput { return .waiting }
@@ -377,7 +377,7 @@ struct BotChatsLine: View {
                 if isHot {
                     let halo = rDot + 2.2
                     context.fill(Path(ellipseIn: CGRect(x: tipX - halo, y: middle - halo, width: halo * 2, height: halo * 2)),
-                                 with: .color(dotColor.opacity(0.22)))
+                                 with: .color(dotColor.opacity(0.24)))
                 }
                 context.fill(Path(ellipseIn: CGRect(x: tipX - rDot, y: middle - rDot, width: rDot * 2, height: rDot * 2)),
                              with: .color(dotColor.opacity(isHot ? 0.98 : 0.78)))
@@ -431,7 +431,7 @@ struct BotChatsLine: View {
                     var stub = Path()
                     stub.move(to: CGPoint(x: lineX, y: 0))
                     stub.addLine(to: CGPoint(x: lineX, y: stubEnd))
-                    context.stroke(stub, with: .color(tint.opacity(0.42)), style: StrokeStyle(lineWidth: 1.5, lineCap: .butt))
+                    context.stroke(stub, with: .color(tint.opacity(0.4)), style: StrokeStyle(lineWidth: 1.5, lineCap: .butt))
                 }
                 let offsets: [(CGFloat, Double)] = [(-3, 0.55), (0.5, 0.38), (4, 0.22)]
                 for (dy, op) in offsets {
@@ -448,7 +448,7 @@ struct BotChatsLine: View {
                     upper.move(to: CGPoint(x: lineX, y: 0))
                     upper.addLine(to: CGPoint(x: lineX, y: upperEnd))
                     context.stroke(upper, with: topFadeShading(height: h, fadeTop: fadeTop, opacity: 0.44),
-                                   style: StrokeStyle(lineWidth: 1.5, lineCap: .butt))
+                                   style: StrokeStyle(lineWidth: dp(1.5), lineCap: .butt))
                 }
                 if !last {
                     let lowerStart = min(h, middle + gapR)
@@ -456,8 +456,8 @@ struct BotChatsLine: View {
                         var lower = Path()
                         lower.move(to: CGPoint(x: lineX, y: lowerStart))
                         lower.addLine(to: CGPoint(x: lineX, y: h))
-                        context.stroke(lower, with: .color(tint.opacity(0.44)),
-                                       style: StrokeStyle(lineWidth: 1.5, lineCap: .butt))
+                        context.stroke(lower, with: .color(tint.opacity(0.4)),
+                                       style: StrokeStyle(lineWidth: dp(1.5), lineCap: .butt))
                     }
                 }
                 let nodeColor: Color = status == .waiting ? .hqOrange : tint
@@ -468,7 +468,7 @@ struct BotChatsLine: View {
                 } else {
                     let r: CGFloat = 3.2
                     context.stroke(Path(ellipseIn: CGRect(x: lineX - r, y: middle - r, width: r * 2, height: r * 2)),
-                                   with: .color(tint.opacity(0.82)), lineWidth: 1.6)
+                                   with: .color(tint.opacity(0.8)), lineWidth: dp(1.6))
                 }
                 let cx = lineX + reach * 0.72
                 var tick = Path()
@@ -483,24 +483,24 @@ struct BotChatsLine: View {
             let barTop: CGFloat = first ? 3 : 0
             let barBot: CGFloat = last ? min(content, middle + 5) : h
             if barBot > barTop {
-                let rect = CGRect(x: lineX - 1, y: barTop, width: 2, height: barBot - barTop)
+                let rect = CGRect(x: lineX - 1, y: barTop, width: dp(2), height: barBot - barTop)
                 let radii = RectangleCornerRadii(topLeading: first ? 1 : 0, bottomLeading: last ? 1 : 0,
                                                  bottomTrailing: last ? 1 : 0, topTrailing: first ? 1 : 0)
                 let barShade: GraphicsContext.Shading = last
-                    ? .linearGradient(Gradient(colors: [tint.opacity(0.46), tint.opacity(0.18)]),
+                    ? .linearGradient(Gradient(colors: [tint.opacity(0.4), tint.opacity(0.18)]),
                                       startPoint: CGPoint(x: lineX, y: barTop), endPoint: CGPoint(x: lineX, y: barBot))
-                    : .color(tint.opacity(0.46))
+                    : .color(tint.opacity(0.4))
                 context.fill(Path(roundedRect: rect, cornerRadii: radii), with: barShade)
             }
             if emphasized {
-                let pill = CGRect(x: lineX - 1.15, y: max(barTop, middle - 7), width: 2.3, height: min(14, content))
-                context.fill(Path(roundedRect: pill, cornerRadius: 1.15), with: .color(tint.opacity(0.95)))
+                let pill = CGRect(x: lineX - 1.15, y: max(barTop, middle - 7), width: dp(2.3), height: min(14, content))
+                context.fill(Path(roundedRect: pill, cornerRadius: 2), with: .color(tint.opacity(0.92)))
             }
             let gx = lineX + max(4.2, min(5.5, reach - 7))
             if more {
                 let r: CGFloat = 1.3
                 context.fill(Path(ellipseIn: CGRect(x: gx + 2.8 - r, y: middle - r, width: r * 2, height: r * 2)),
-                             with: .color(tint.opacity(0.52)))
+                             with: .color(tint.opacity(0.56)))
             } else {
                 let op: Double = emphasized ? 0.98 : (status == .unread || status == .waiting) ? 0.82 : 0.54
                 drawUnified(in: &context, opacity: op) { layer in
@@ -561,7 +561,7 @@ struct BotChatsStyleGlyph: View {
     var body: some View {
         Canvas(opaque: false, rendersAsynchronously: false) { context, size in
             let w = size.width, h = size.height
-            let lx: CGFloat = 8
+            let lx: CGFloat = dp(8)
             let mid = h / 2
             let ex = w - 4
 
@@ -570,7 +570,7 @@ struct BotChatsStyleGlyph: View {
                 var dash = Path()
                 dash.move(to: CGPoint(x: lx + 2, y: mid))
                 dash.addLine(to: CGPoint(x: ex - 4, y: mid))
-                context.stroke(dash, with: .color(tint.opacity(0.45)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                context.stroke(dash, with: .color(tint.opacity(0.4)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
 
             case .branch:
                 context.drawLayer { layer in
@@ -581,7 +581,7 @@ struct BotChatsStyleGlyph: View {
                     p.move(to: CGPoint(x: lx, y: mid - 6))
                     p.addQuadCurve(to: CGPoint(x: lx + 6, y: mid), control: CGPoint(x: lx, y: mid))
                     p.addLine(to: CGPoint(x: ex, y: mid))
-                    layer.stroke(p, with: .color(tint), style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round))
+                    layer.stroke(p, with: .color(tint), style: StrokeStyle(lineWidth: dp(1.7), lineCap: .round, lineJoin: .round))
                 }
 
             case .arrows:
@@ -593,7 +593,7 @@ struct BotChatsStyleGlyph: View {
                     p.move(to: CGPoint(x: lx, y: mid - 6))
                     p.addQuadCurve(to: CGPoint(x: lx + 6, y: mid), control: CGPoint(x: lx, y: mid))
                     p.addLine(to: CGPoint(x: ex - 1, y: mid))
-                    layer.stroke(p, with: .color(tint), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                    layer.stroke(p, with: .color(tint), style: StrokeStyle(lineWidth: dp(1.6), lineCap: .round, lineJoin: .round))
                 }
                 var arrow = Path()
                 arrow.move(to: CGPoint(x: ex - 4.8, y: mid - 3.5))
@@ -640,17 +640,17 @@ struct BotChatsStyleGlyph: View {
                 var lower = Path()
                 lower.move(to: CGPoint(x: lx + 2, y: mid + 4.5))
                 lower.addLine(to: CGPoint(x: lx + 2, y: h - 1))
-                context.stroke(upper, with: .color(tint.opacity(0.45)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                context.stroke(lower, with: .color(tint.opacity(0.45)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                context.stroke(upper, with: .color(tint.opacity(0.4)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                context.stroke(lower, with: .color(tint.opacity(0.4)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                 context.stroke(Path(ellipseIn: CGRect(x: lx - 1.5, y: mid - 3.5, width: 7, height: 7)), with: .color(tint), lineWidth: 1.7)
                 var tick = Path()
                 tick.move(to: CGPoint(x: ex - 6, y: mid - 3))
                 tick.addLine(to: CGPoint(x: ex - 2.5, y: mid))
                 tick.addLine(to: CGPoint(x: ex - 6, y: mid + 3))
-                context.stroke(tick, with: .color(tint.opacity(0.75)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                context.stroke(tick, with: .color(tint.opacity(0.8)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
 
             case .rail:
-                context.fill(Path(roundedRect: CGRect(x: lx - 1, y: 2, width: 2.4, height: h - 4), cornerRadius: 1.2), with: .color(tint.opacity(0.62)))
+                context.fill(Path(roundedRect: CGRect(x: lx - 1, y: 2, width: 2.4, height: h - 4), cornerRadius: 2), with: .color(tint.opacity(0.56)))
                 var stem = Path()
                 stem.move(to: CGPoint(x: lx + 6, y: mid - 4.5))
                 stem.addLine(to: CGPoint(x: lx + 6, y: mid - 1.2))
@@ -660,7 +660,7 @@ struct BotChatsStyleGlyph: View {
                 head.move(to: CGPoint(x: ex - 4.2, y: mid - 1.8))
                 head.addLine(to: CGPoint(x: ex - 0.8, y: mid + 1.2))
                 head.addLine(to: CGPoint(x: ex - 4.2, y: mid + 4.2))
-                let stroke = StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
+                let stroke = StrokeStyle(lineWidth: dp(1.5), lineCap: .round, lineJoin: .round)
                 context.stroke(stem, with: .color(tint), style: stroke)
                 context.stroke(head, with: .color(tint), style: stroke)
 
@@ -668,20 +668,20 @@ struct BotChatsStyleGlyph: View {
                 var p = Path()
                 p.move(to: CGPoint(x: lx + 4, y: 2))
                 p.addLine(to: CGPoint(x: lx + 4, y: h - 2))
-                context.stroke(p, with: .color(tint.opacity(0.78)), style: StrokeStyle(lineWidth: 1.7, lineCap: .round))
+                context.stroke(p, with: .color(tint.opacity(0.8)), style: StrokeStyle(lineWidth: 1.7, lineCap: .round))
 
             case .dividers:
                 var v = Path()
                 v.move(to: CGPoint(x: lx, y: 2))
                 v.addLine(to: CGPoint(x: lx, y: h - 2))
-                context.stroke(v, with: .color(tint.opacity(0.72)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                context.stroke(v, with: .color(tint.opacity(0.68)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
                 var sep = Path()
                 sep.move(to: CGPoint(x: lx + 5, y: mid))
                 sep.addLine(to: CGPoint(x: ex, y: mid))
                 context.stroke(sep, with: .color(Color.hqStroke), style: StrokeStyle(lineWidth: 1, lineCap: .round))
             }
         }
-        .frame(width: 28, height: 20)
+        .frame(width: dp(28), height: dp(20))
         .accessibilityHidden(true)
     }
 }
@@ -699,7 +699,7 @@ struct BotChatRowView: View {
 
     var body: some View {
         let time = ListTime.string(session.lastActive)
-        HStack(spacing: 8) {
+        HStack(spacing: dp(8)) {
             if showsPin {
                 Image(systemName: "pin.fill").font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel3).accessibilityHidden(true)
             }
@@ -716,7 +716,7 @@ struct BotChatRowView: View {
             } else if session.unread || session.status == .needsInput {
                 // Orange when it waits for an answer, as the Sessions page marks it.
                 Circle().fill(session.status == .needsInput ? Color.hqOrange : Color.hqTint)
-                    .frame(width: 8, height: 8).accessibilityHidden(true)
+                    .frame(width: dp(8), height: dp(8)).accessibilityHidden(true)
             }
             Text(time)
                 .font(Font.hq(.footnote))
@@ -763,11 +763,11 @@ struct BotChatsMoreView: View {
     var tint: Color = .hqStroke
     var style: BotChatsStyle = .saved
     // [ui-sizing] The chat rows' height (Compact's too) as its own: a fixed 32 stood taller than Compact's 28 pt rows.
-    @ScaledMetric(relativeTo: .subheadline) private var textHeight: CGFloat = 32
-    private var height: CGFloat { textHeight / 32 * BotChatsMetrics.rowHeight }
+    @ScaledMetric(relativeTo: .subheadline) private var textHeight: CGFloat = dp(32)
+    private var height: CGFloat { textHeight / dp(32) * BotChatsMetrics.rowHeight }
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: dp(4)) {
             Text("\(count) more").font(Font.hq(.subheadline).weight(.medium))
             Image(systemName: "chevron.right").font(Font.hq(.caption).weight(.semibold))
         }
@@ -892,7 +892,7 @@ struct BotChatsStyleSettingsView: View {
                                    last: false, tint: .hqTint, style: style)
                     BotChatsMoreView(count: 3, botName: "your bot", tint: .hqTint, style: style)
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, dp(6))
                 .listRowInsets(EdgeInsets())
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -906,7 +906,7 @@ struct BotChatsStyleSettingsView: View {
                         raw = option.rawValue
                         AppLog.trace("settings", "chats under bots style \(option.rawValue)")
                     } label: {
-                        HStack(spacing: 12) {
+                        HStack(spacing: dp(12)) {
                             BotChatsStyleGlyph(style: option, tint: .hqTintText)
                             Text(option.title).foregroundStyle(Color.hqLabel)
                             Spacer(minLength: 8)
@@ -933,7 +933,7 @@ struct BotChatsStyleRow: View {
         if DeviceWord.isMac {
             // [mac] Owner 2026-11-09 (Settings "too iOS-like"): one choice is a pop-up in its row, not a page of its
             // own; the sidebar beside it shows the line as it changes.
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 SettingsRowLabel(title: BotChatsStyleSettings.title, systemImage: "arrow.turn.down.right")
                 Spacer(minLength: 16)
                 MacPopUp(label: BotChatsStyleSettings.title, selection: Binding(get: { BotChatsStyle(rawValue: raw) ?? .branch }, set: { option in

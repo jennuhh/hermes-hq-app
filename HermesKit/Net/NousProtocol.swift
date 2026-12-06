@@ -128,11 +128,19 @@ nonisolated enum NousGatewayProtocol {
         switch status {
         case 200:
             guard let object, let access = object["access_token"] as? String, !access.isEmpty,
-                  // [own-login] A self-hosted login may hand out no refresh token (no offline_access scope): the
-                  // session then lasts as long as its access token. Nous always sends one.
-                  let refresh = object["refresh_token"] as? String, !refresh.isEmpty || provider != nous,
                   let user = (object["user_id"] as? String) ?? (object["user_id"] as? NSNumber)?.stringValue, !user.isEmpty,
                   object["provider"] as? String == provider else { return .unavailable(502) }
+            // [own-login] A self-hosted login may hand out no refresh token (no offline_access scope: empty, null, or
+            // omitted): the session then lasts as long as its access token. Nous always sends a non-empty refresh token.
+            let refresh: String
+            if let raw = object["refresh_token"] as? String {
+                guard !raw.isEmpty || provider != nous else { return .unavailable(502) }
+                refresh = raw
+            } else if provider != nous, object["refresh_token"] == nil || object["refresh_token"] is NSNull {
+                refresh = ""
+            } else {
+                return .unavailable(502)
+            }
             let rawExpires = (object["expires_at"] as? NSNumber)?.doubleValue ?? 0
             let expires = rawExpires.isFinite && rawExpires >= 0 && rawExpires <= 1e12 ? rawExpires : 0
             return .tokens(NousTokens(accessToken: access, refreshToken: refresh, expiresAt: expires, userId: user, obtainedAt: now,
@@ -154,8 +162,11 @@ actor NousRenewals {
 
     /// `unavailable`: the gateway's status, the `Retry-After` it sent, and whether Hermes said `refresh_pending`
     /// (Portal is still rotating; the same pair must be collected after `retryAfter` so the rotated token isn't stranded).
+    /// `unchanged`: the gateway echoed the exact same access token without extending its expiry (e.g. Hermes's refresh
+    /// replay cache for a non-rotating OIDC refresh token): keep the existing pair's `obtainedAt` and retry later.
     enum Outcome: Sendable {
         case tokens(NousTokens)
+        case unchanged(NousTokens)
         case refused
         case unavailable(Int, retryAfter: TimeInterval?, pending: Bool = false)
         case failed(GatewayFailure)
@@ -167,9 +178,27 @@ actor NousRenewals {
         let refreshToken: String
     }
 
+    private struct PairKey: Hashable, Sendable {
+        let userId: String
+        let accessToken: String
+        let refreshToken: String
+
+        init(_ tokens: NousTokens) {
+            userId = tokens.userId
+            accessToken = tokens.accessToken
+            refreshToken = tokens.refreshToken
+        }
+    }
+
     private var flights: [FlightKey: (id: UUID, task: Task<Outcome, Never>)] = [:]
-    /// Each spent refresh token's successor, for this run of the app.
-    private var successors: [String: NousTokens] = [:]
+    /// Refresh tokens rotated away to a *different* refresh token (`renewed.refreshToken != sent.refreshToken`),
+    /// mapped to their successor. Non-rotating OIDC refresh tokens (`renewed.refreshToken == sent.refreshToken`) are
+    /// never placed here: they remain reusable across every subsequent renewal.
+    private var spentRefreshTokens: [String: NousTokens] = [:]
+    /// Pairs replaced by a newer pair in this run (both rotating and non-rotating refresh tokens), keyed by
+    /// `(userId, accessToken, refreshToken)` so stale launch-time snapshots advance to the live pair without walking
+    /// backwards over a newer pair saved by another process.
+    private var superseded: [PairKey: NousTokens] = [:]
     /// Rotations Keychain couldn't take yet (locked): written again by `retryUnsaved`, with the `keep` that failed.
     private var unsaved: [String: (sent: NousTokens, renewed: NousTokens, keep: Keep)] = [:]
     typealias Keep = @Sendable (_ sent: NousTokens, _ renewed: NousTokens) -> Bool
@@ -191,25 +220,37 @@ actor NousRenewals {
     /// Acquires a background-time hold using this coordinator's hook (so tests stay off `UIApplication.shared`).
     func beginHold(_ name: String) async -> @Sendable () async -> Void { await hold(name) }
 
-    /// The newest pair this run has seen for `tokens`, walking the entire rotation chain with a cycle guard.
-    /// Never cap by a small hop count: a long-lived app session easily exceeds 16 rotations in a few hours, and stopping
-    /// early returns an already-spent refresh token whose replay triggers Portal reuse detection and signs the account out.
+    /// True when the gateway returned the exact same pair without extending `expiresAt` (Hermes's refresh replay cache
+    /// answering a non-rotating refresh token while the cached entry is still warm).
+    nonisolated static func isUnchanged(sent: NousTokens, renewed: NousTokens) -> Bool {
+        renewed.samePair(sent) && renewed.expiresAt <= sent.expiresAt
+    }
+
+    /// The newest pair this run has seen for `tokens`, walking the entire rotation/renewal chain with a cycle guard.
+    /// Never cap by a small hop count: a long-lived app session easily exceeds 16 renewals in a few hours, and stopping
+    /// early returns an already-spent rotating refresh token whose replay triggers reuse detection and signs the account
+    /// out. For non-rotating OIDC refresh tokens, walks by `(userId, accessToken, refreshToken)` so stale snapshots
+    /// advance without ever walking backwards over a newer pair saved by another process.
     func latest(_ tokens: NousTokens) -> NousTokens {
         var current = tokens
-        var seen: Set<String> = [current.refreshToken]
-        while let next = successors[current.refreshToken] {
+        var seen: Set<PairKey> = [PairKey(current)]
+        while let next = superseded[PairKey(current)]
+                  ?? (!current.refreshToken.isEmpty ? spentRefreshTokens[current.refreshToken] : nil) {
+            guard seen.insert(PairKey(next)).inserted else { break }
             current = next
-            guard seen.insert(current.refreshToken).inserted else { break }
         }
         return current
     }
 
-    /// Whether this refresh token was already spent by a rotation in this run.
-    func isSpent(_ tokens: NousTokens) -> Bool { successors[tokens.refreshToken] != nil }
+    /// Whether this refresh token was already rotated away to a different refresh token in this run.
+    /// Always false for a non-rotating refresh token that stayed unchanged on refresh.
+    func isSpent(_ tokens: NousTokens) -> Bool {
+        !tokens.refreshToken.isEmpty && spentRefreshTokens[tokens.refreshToken] != nil
+    }
 
     /// Renews `tokens` for `key`. Concurrent callers sharing the same `(key, userId, refreshToken)` share one flight;
-    /// a caller holding a spent pair gets the live one without a request; a fresh sign-in with a different refresh
-    /// token never joins an older session's in-flight renewal. `keep` persists the rotated pair (Keychain
+    /// a caller holding a superseded pair gets the live one without a request; a fresh sign-in with a different refresh
+    /// token never joins an older session's in-flight renewal. `keep` persists the renewed pair (Keychain
     /// compare-and-swap) the moment it lands; false means Keychain refused and the write is retried later.
     func renew(_ key: String, _ tokens: NousTokens,
                post: @escaping @Sendable (NousTokens) async -> Outcome,
@@ -226,20 +267,26 @@ actor NousRenewals {
         }
         let flightKey = FlightKey(accountKey: key, userId: tokens.userId, refreshToken: tokens.refreshToken)
         if let flight = flights[flightKey] { return await flight.task.value }
-        // Hard guard: never post a refresh token this process already spent (even if a successor cycle existed).
+        // Hard guard: never post a rotating refresh token this process already rotated away (even if a cycle existed).
+        // Non-rotating OIDC refresh tokens are never in `spentRefreshTokens`, so they always pass through.
         guard !isSpent(tokens) else { return .tokens(live) }
         let hold = self.hold
         let priorUnsaved = unsaved[key].flatMap { $0.renewed.samePair(tokens) ? $0.sent : nil }
         let flightID = UUID()
         let task = Task<Outcome, Never> {
             let release = await hold("Hermes HQ sign-in renewal")
-            let outcome = await post(tokens)
+            var outcome = await post(tokens)
             if case .tokens(let renewed) = outcome, renewed.userId == tokens.userId {
-                // If an earlier rotation could not reach Keychain, Keychain still holds `priorUnsaved`, not `tokens`.
-                // Compare-and-swap against `priorUnsaved` so unlocking writes the newest pair straight over it.
-                let expectedInVault = priorUnsaved ?? tokens
-                self.landed(key, sent: tokens, expectedInVault: expectedInVault, renewed: renewed, keep: keep,
-                            saved: keep(expectedInVault, renewed))
+                if Self.isUnchanged(sent: tokens, renewed: renewed) {
+                    // Cached identical answer: preserve `tokens`'s original `obtainedAt` and skip Keychain/map writes.
+                    outcome = .unchanged(tokens)
+                } else {
+                    // If an earlier renewal could not reach Keychain, Keychain still holds `priorUnsaved`, not `tokens`.
+                    // Compare-and-swap against `priorUnsaved` so unlocking writes the newest pair straight over it.
+                    let expectedInVault = priorUnsaved ?? tokens
+                    self.landed(key, sent: tokens, expectedInVault: expectedInVault, renewed: renewed, keep: keep,
+                                saved: keep(expectedInVault, renewed))
+                }
             }
             self.flightDone(flightKey, id: flightID)
             await release()
@@ -251,7 +298,16 @@ actor NousRenewals {
 
     private func landed(_ key: String, sent: NousTokens, expectedInVault: NousTokens, renewed: NousTokens,
                         keep: @escaping Keep, saved: Bool) {
-        successors[sent.refreshToken] = renewed
+        if !renewed.samePair(sent) {
+            superseded.removeValue(forKey: PairKey(renewed))
+            superseded[PairKey(sent)] = renewed
+        }
+        if !sent.refreshToken.isEmpty, renewed.refreshToken != sent.refreshToken {
+            spentRefreshTokens[sent.refreshToken] = renewed
+            if !renewed.refreshToken.isEmpty {
+                spentRefreshTokens.removeValue(forKey: renewed.refreshToken)
+            }
+        }
         if saved { unsaved[key] = nil; return }
         // A rotation while the device is locked (a Mac renewing in a dark wake) can't reach Keychain. The gateway
         // honours the spent token for only 5 minutes, so a relaunch after that (an update) read the spent pair back and
@@ -261,8 +317,17 @@ actor NousRenewals {
         watchUnlock()
     }
 
-    /// Drops a pending unsaved rotation for `key` (after explicit sign-out or fresh sign-in replaces the saved pair).
+    /// Drops a pending unsaved rotation for `key` (after explicit sign-out or account removal).
     func forgetUnsaved(_ key: String) { unsaved[key] = nil }
+
+    /// Drops pending unsaved rotations and any stale spent/superseded entries for a freshly signed-in pair (e.g. an
+    /// OIDC provider that re-issues the same static refresh token across sign-ins in the same app run).
+    func forgetSignedIn(_ key: String, tokens: NousTokens?) {
+        unsaved[key] = nil
+        guard let tokens else { return }
+        if !tokens.refreshToken.isEmpty { spentRefreshTokens.removeValue(forKey: tokens.refreshToken) }
+        superseded.removeValue(forKey: PairKey(tokens))
+    }
 
     private func flightDone(_ flightKey: FlightKey, id: UUID) {
         if flights[flightKey]?.id == id { flights[flightKey] = nil }
@@ -294,6 +359,6 @@ actor NousRenewals {
 
     #if DEBUG
     /// Tests: forget everything this run learned.
-    func reset() { flights.removeAll(); successors.removeAll(); unsaved.removeAll() }
+    func reset() { flights.removeAll(); spentRefreshTokens.removeAll(); superseded.removeAll(); unsaved.removeAll() }
     #endif
 }

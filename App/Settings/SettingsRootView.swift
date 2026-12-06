@@ -587,8 +587,8 @@ final class SettingsRootController: UIHostingController<HQScaledRoot<SettingsRoo
         var beside = false
         // [mac-ui-issues] In the Settings window, or in the main window's right pane with room for the category column
         // and a form beside it.
-        let columns = !isSheetRoot && (model.ownWindow ? view.bounds.width >= 640
-            : view.bounds.width >= 820 && navigationController === MainTabController.current?.split?.detail)
+        let columns = !isSheetRoot && (model.ownWindow ? view.bounds.width >= dp(640)
+            : view.bounds.width >= dp(820) && navigationController === MainTabController.current?.split?.detail)
         if model.twoColumn != columns {
             model.twoColumn = columns
             if columns, model.category == nil { model.category = .general }
@@ -725,8 +725,13 @@ final class SettingsRootController: UIHostingController<HQScaledRoot<SettingsRoo
         if let store = model.configStore { Task { await store.load() } }
         // The connection and roster have single owners (the lists); a settled second is plenty for this page.
         timer?.invalidate()
-        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.model.refresh() } }
-        timer.tolerance = 0.5
+        let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, AppVisibility.shared.isVisible else { return }
+                self.model.refresh()
+            }
+        }
+        timer.tolerance = 0.75
         RunLoop.main.add(timer, forMode: .default)
         self.timer = timer
     }
@@ -927,18 +932,14 @@ struct SettingsRootView: View {
         #if targetEnvironment(macCatalyst)
         let selectionColor = Color(uiColor: MacSelection.accent)
         #else
-        let selectionColor = Color.hqTint.opacity(0.13)
+        let selectionColor = Color.hqTint.opacity(0.12)
         #endif
         if results.isEmpty {
             if DeviceWord.isMac {
                 // [Mac AAA 2026-11-16] The app's empty state, as Tools' and Voice's no-result pages draw it (and System
                 // Settings' search), not one grey line in a card at the top of a blank pane.
                 Section {
-                    ContentUnavailableView {
-                        UnavailableTitle("No Results for “\(model.query.trimmingCharacters(in: .whitespaces))”", systemImage: "magnifyingglass")
-                    } description: {
-                        Text("Check the spelling or try other words.").hqMacFont(MacType.emptyBodyFont)
-                    }
+                    HQEmptyStateView(symbol: "magnifyingglass", title: "No Results for “\(model.query.trimmingCharacters(in: .whitespaces))”", text: "Check the spelling or try other words.", placement: .row)
                     .listRowBackground(Color.clear)
                     .hqMacEmptyPlacement()
                     .hqMacListedEmptyState(above: 40)
@@ -956,7 +957,7 @@ struct SettingsRootView: View {
                 ForEach(results) { result in
                     Button { open(result.target) } label: {
                         HStack {
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: dp(2)) {
                                 Text(result.label).foregroundStyle(Color.hqLabel)
                                 if !result.context.isEmpty {
                                     Text(result.context).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
@@ -991,10 +992,10 @@ struct SettingsRootView: View {
                     // [mac] Its sheet goes over this page's own window, not the main window behind Settings (Mac polish #36).
                     Task { @MainActor in _ = await PushSetupOffer.shared.check(model: app, fromSettings: true, from: router.presenter) }
                 } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: dp(12)) {
                         SettingsRowLabel(title: title, systemImage: "puzzlepiece.extension")
                         Spacer(minLength: 16)
-                        HStack(spacing: 8) {
+                        HStack(spacing: dp(8)) {
                             if busy { ProgressView().controlSize(.small) } else if reminder.badged { CountBadgeView(count: 1) }
                             SettingsChevron()
                         }
@@ -1023,10 +1024,10 @@ struct SettingsRootView: View {
                 Button {
                     PluginUpdateFlow.shared.run(model: app, preferCached: true, from: router.presenter)
                 } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: dp(12)) {
                         SettingsRowLabel(title: title, systemImage: "puzzlepiece.extension")
                         Spacer(minLength: 16)
-                        HStack(spacing: 8) {
+                        HStack(spacing: dp(8)) {
                             if busy { ProgressView().controlSize(.small) } else { CountBadgeView(count: reminder.count) }
                             SettingsChevron()
                         }
@@ -1082,7 +1083,7 @@ struct SettingsRootView: View {
                         if model.completionSound {
                             // [mac] Owner 2026-11-09 (Settings "too iOS-like"): one choice is a pop-up in its row, not a
                             // page of its own. Choosing a sound plays it; the play button hears the chosen one again.
-                            HStack(spacing: 12) {
+                            HStack(spacing: dp(12)) {
                                 SettingsRowLabel(title: "Sound", systemImage: "music.note")
                                 Spacer(minLength: 16)
                                 Button { CompletionCue.preview(CompletionCue.variant) } label: {
@@ -1140,7 +1141,7 @@ struct SettingsRootView: View {
                     #if targetEnvironment(macCatalyst)
                     // [mac] Stress test 2026-10-28 #40: macOS keeps a new app's Share extension off until it is switched on, and
                     // nothing said so. The row opens the System Settings page that does it.
-                    HStack(spacing: 12) {
+                    HStack(spacing: dp(12)) {
                         SettingsRowLabel(title: "Share Menu", systemImage: "square.and.arrow.up")
                         Spacer(minLength: 16)
                         Button("Open System Settings") {
@@ -1227,28 +1228,28 @@ struct SettingsRootView: View {
                 if model.twoColumn {
                     Section {
                         // [mac] Stress test 2026-10-28 #51: push buttons at the row's trailing edge, not rows in link blue.
-                        let fileButtons = HStack(spacing: 10) {
+                        let fileButtons = HStack(spacing: dp(10)) {
                             Button("Export Settings…") { actions.export() }
                                 .accessibilityIdentifier("settings.export")
                                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { actions.exportAnchor = $0 }   // [Mac UI check 2026-11-13]
                             Button("Import Settings…") { actions.pickImport() }
                                 .accessibilityIdentifier("settings.import")
                         }
-                        let resetButtons = HStack(spacing: 10) {
+                        let resetButtons = HStack(spacing: dp(10)) {
                             Button("Reset to Defaults…", role: .destructive) { actions.confirmReset() }
                                 .disabled(model.resetting)
                                 .accessibilityIdentifier("settings.reset")
                         }
                         ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 10) { fileButtons; resetButtons }.fixedSize()
-                            VStack(alignment: .leading, spacing: 8) { fileButtons; resetButtons }.fixedSize()
+                            HStack(spacing: dp(10)) { fileButtons; resetButtons }.fixedSize()
+                            VStack(alignment: .leading, spacing: dp(8)) { fileButtons; resetButtons }.fixedSize()
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .hqMacBordered()   // [mac] Stress test 2026-10-28 #55 (round 6): the Mac push button; Reset keeps red words (its role)
                     } header: { HQSectionLabel {
                         Text("Backup & Reset")
                     } } footer: { HQSectionFooter {
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: dp(6)) {
                             if let status = model.fileStatus {
                                 Text(status).foregroundStyle(Color.hqLabel).accessibilityIdentifier("settings.file-status")
                             }
@@ -1326,7 +1327,7 @@ struct SettingsRootView: View {
                     Button {
                         PluginUpdateFlow.shared.run(model: app, from: router.presenter)
                     } label: {
-                        HStack(spacing: 12) {
+                        HStack(spacing: dp(12)) {
                             SettingsRowLabel(title: busy ? update.rowLabel : SettingsSearch.checkPluginUpdatesLabel,
                                              systemImage: "arrow.down.circle")
                             Spacer(minLength: 16)
@@ -1416,7 +1417,7 @@ struct SettingsCategoryColumn: View {
         #if targetEnvironment(macCatalyst)
         Color(uiColor: appearsActive ? MacSelection.accent : MacSelection.grey)
         #else
-        Color.hqTint.opacity(0.3)
+        Color.hqTint.opacity(0.32)
         #endif
     }
     private static var markRadius: CGFloat {
@@ -1431,31 +1432,31 @@ struct SettingsCategoryColumn: View {
     var body: some View {
         let _ = Theme.touch()
         #if targetEnvironment(macCatalyst)
-        VStack(spacing: 2) {
+        VStack(spacing: dp(2)) {
             searchField
-            ScrollView { VStack(alignment: .leading, spacing: 2) { destinations } }
+            ScrollView { VStack(alignment: .leading, spacing: dp(2)) { destinations } }
         }
-        .padding(.leading, 12)
+        .padding(.leading, dp(12))
         .padding(.trailing, 12 + ScrollBarLane.listTrailing)
-        .padding(.top, 14)
-        .padding(.bottom, 14)
+        .padding(.top, dp(14))
+        .padding(.bottom, dp(14))
         .frame(width: Self.width)
         #else
         ScrollView {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: dp(2)) {
                 searchField
                 destinations
             }
-            .padding(.leading, 12)
+            .padding(.leading, dp(12))
             .padding(.trailing, 12 + ScrollBarLane.listTrailing)
-            .padding(.vertical, 14)
+            .padding(.vertical, dp(14))
         }
         .frame(width: Self.width)
         #endif
     }
 
     private var searchField: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: dp(6)) {
             Image(systemName: "magnifyingglass").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
             // [macpass-settings] Only a real change: the field writes its words back when it loses focus (a sheet opening
             // over the window), and each write popped the pane to its root, so Add Gateway… closed the Gateway page.
@@ -1504,10 +1505,10 @@ struct SettingsCategoryColumn: View {
             .disabled(model.query.isEmpty)
             .accessibilityHidden(model.query.isEmpty)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(Color.hqFill3, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .padding(.bottom, 10)
+        .padding(.horizontal, dp(8))
+        .padding(.vertical, dp(6))
+        .background(Color.hqFill3, in: RoundedRectangle(cornerRadius: dp(8), style: .continuous))
+        .padding(.bottom, dp(10))
     }
 
     @ViewBuilder private var destinations: some View {
@@ -1520,13 +1521,13 @@ struct SettingsCategoryColumn: View {
                 router.push(GatewayPageController(services: model.services, router: router))
             }
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: dp(10)) {
                 // [macpass-settings2] The column's pictures follow UI Scale as its words do (they stayed 20 and
                 // 16 pt beside text that grew and shrank).
                 Image(systemName: "desktopcomputer")
                     .font(.system(size: HQFont.scaled(20)))   // a11y-font-ok: the Mac Settings window's column picture; the Mac has no Dynamic Type
                     .foregroundStyle(Color.hqTintText)
-                    .frame(width: 30)
+                    .frame(width: dp(30))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(model.gatewayName.isEmpty ? "Gateway" : model.gatewayName)
                         .font(Font.hq(.headline))
@@ -1540,33 +1541,33 @@ struct SettingsCategoryColumn: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.horizontal, dp(10))
+            .padding(.vertical, dp(8))
             .background(model.gatewayMarked ? mark : Color.clear, in: RoundedRectangle(cornerRadius: Self.markRadius, style: .continuous))
             .hqPointerFill(Self.markRadius, on: !model.gatewayMarked)   // [mac] Feel list B: the column's rows light under the pointer
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("settings.gateway-card")
-        .padding(.bottom, 10)
+        .padding(.bottom, dp(10))
         ForEach(SettingsCategory.allCases) { category in
             let on = model.category == category && model.query.isEmpty && !model.gatewayMarked
             Button { model.query = ""; model.category = category; model.columnChanged?() } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: dp(10)) {
                     // [type-body] On the Mac the glyph at its words' size (MacIcon.rowSize, the body), as Mail's and
                     // Finder's sidebars draw theirs: 16 × UI Scale stood a size bigger than 13 pt words.
                     Image(systemName: category.symbol)
                         .font(.system(size: DeviceWord.isMac ? MacIcon.rowSize : HQFont.scaled(16)))   // a11y-font-ok: as above
                         .foregroundStyle(Color.hqTintText)
-                        .frame(width: 30)
+                        .frame(width: dp(30))
                     Text(category.title)
                         .font(Font.hq(.body).weight(on && !DeviceWord.isMac ? .semibold : .regular))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                .padding(.horizontal, dp(10))
+                .padding(.vertical, dp(8))
                 .background(on ? mark : Color.clear, in: RoundedRectangle(cornerRadius: Self.markRadius, style: .continuous))
                 .hqPointerFill(Self.markRadius, on: !on)
                 .contentShape(Rectangle())
@@ -1583,13 +1584,13 @@ struct SettingsCategoryColumn: View {
 /// cell); in a List row, which already pads its rows, 2 pt (owner 2026-10-17: the card was too tall).
 struct GatewayCardView: View {
     let model: SettingsRootModel
-    var padV: CGFloat = 10
+    var padV: CGFloat = dp(10)
     @Environment(\.dynamicTypeSize) private var typeSize
     /// [a11y] The status line's capital height (10.5 pt at the default size): the dot stays level with the middle
     /// of the first line as the text grows, instead of sitting at its foot.
-    @ScaledMetric(relativeTo: .subheadline) private var statusCap: CGFloat = 10.5
+    @ScaledMetric(relativeTo: .subheadline) private var statusCap: CGFloat = dp(10.5)
     /// The status dot grows with the text (8 pt at the default size, at most 14), so it isn't a speck at AX sizes.
-    @ScaledMetric(relativeTo: .subheadline) private var dotSize: CGFloat = 8
+    @ScaledMetric(relativeTo: .subheadline) private var dotSize: CGFloat = dp(8)
 
     // [mac] Stress test 2026-10-28 round 6: the dot no longer hangs in the gap before the text column (#68 did); it
     // leads the status line inside the column, its left edge under the name's, on every device.
@@ -1605,10 +1606,10 @@ struct GatewayCardView: View {
     }
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: dp(14)) {
             // At accessibility sizes the icon goes above the text (as in iOS Settings), so the name keeps the width.
             if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: dp(10)) {
                     icon
                     details
                 }
@@ -1627,8 +1628,8 @@ struct GatewayCardView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, Theme.isDesktop ? 12 : padV)
-        .frame(minHeight: Theme.isDesktop ? 76 : 64)
+        .padding(.vertical, Theme.isDesktop ? dp(12) : padV)
+        .frame(minHeight: Theme.isDesktop ? dp(76) : dp(64))
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         // UX study #64: an unnamed gateway's name is its address, so the address is said once; where it goes is a hint.
@@ -1638,7 +1639,7 @@ struct GatewayCardView: View {
     }
 
     private var icon: some View {
-        WornAppIcon(side: 48)
+        WornAppIcon(side: dp(48))
     }
 
     /// How far the dot's middle sits above the status line's baseline.
@@ -1651,7 +1652,7 @@ struct GatewayCardView: View {
     }
 
     private var details: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             if oneLineAddress {
                 // [mac] Stress test 2026-10-28 (leftover): in a 320 pt list "127.0.0.1:9871" broke after its colon;
                 // an address (one word) keeps one line and gives up its middle.
@@ -1676,7 +1677,7 @@ struct GatewayCardView: View {
             // The dot's middle sits at the middle of the capitals (3 pt above the baseline at the default size).
             let dot = min(dotSize, 14)
             let lift = dotLift
-            let state = HStack(alignment: .firstTextBaseline, spacing: 6) {
+            let state = HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                 Circle().fill(model.dotColor).frame(width: dot, height: dot)
                     .alignmentGuide(.firstTextBaseline) { $0.height / 2 + lift }
                 // Owner 2026-11-04: "Connected · 1 Bot · Hermes 0.22.6" broke wherever the width ran out, its tail
@@ -1707,8 +1708,8 @@ struct GatewayCardView: View {
                             .lineLimit(1)
                             .fixedSize()
                     }
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Circle().fill(model.dotColor).frame(width: 7, height: 7)
+                    HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+                        Circle().fill(model.dotColor).frame(width: dp(7), height: dp(7))
                             .alignmentGuide(.firstTextBaseline) { $0.height / 2 + lift - 0.5 }
                         Text("\(Text(model.stateWords).fontWeight(.medium).foregroundStyle(Color.hqLabel2))\(Text(facts).foregroundStyle(Color(uiColor: HQPalette.cardNote)))")
                             .font(Font.hq(.caption))
@@ -1722,7 +1723,7 @@ struct GatewayCardView: View {
     }
 
     private func twoLineStatus<StateView: View>(_ state: StateView) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             state
             // Mac polish #68: label 2 in the iOS look (label 3 read about 2.1:1 on the card); the Desktop Look's 3.
             DotSeparatedText(pieces: model.factPieces)
@@ -1749,7 +1750,7 @@ struct NavRow: View {
     var body: some View {
         Button(action: action) {
             let stacked = typeSize >= .xxxLarge && value != nil
-            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(4))) : AnyLayout(HStackLayout(spacing: dp(12)))
             layout {
                 if let systemImage {
                     SettingsRowLabel(title: title, systemImage: systemImage)
@@ -1757,7 +1758,7 @@ struct NavRow: View {
                     Text(title).foregroundStyle(Color.hqLabel)
                 }
                 if !stacked { Spacer(minLength: 16) }
-                HStack(spacing: 4) {
+                HStack(spacing: dp(4)) {
                     if let value { Text(value).foregroundStyle(valueIsIssue ? Color.hqRed : Color.hqLabel2).multilineTextAlignment(.trailing) }
                     // [mac] Stress test 2026-10-28 #51: no chevron on the Mac, on the root's source list and every page alike.
                     SettingsChevron()
@@ -1782,11 +1783,11 @@ struct SettingsMenuRowFace<RowLabel: View>: View {
 
     var body: some View {
         let stacked = typeSize.isAccessibilitySize
-        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(4))) : AnyLayout(HStackLayout(spacing: dp(12)))
         layout {
             label
             if !stacked { Spacer(minLength: 16) }
-            HStack(spacing: 4) {
+            HStack(spacing: dp(4)) {
                 Text(value)
                 Image(systemName: "chevron.up.chevron.down").font(Font.hq(.footnote).weight(.semibold))
             }
@@ -1822,8 +1823,13 @@ struct SettingsRowLabel: View {
 
 
     @ViewBuilder private var titleText: some View {
+        // [mac-idiom] Under the Mac idiom SwiftUI's Label sets its title 5 pt closer to the icon than the iPad idiom did.
+        titleWords.padding(.leading, MacIdiom.on ? 5 : 0)
+    }
+
+    @ViewBuilder private var titleWords: some View {
         if let subtitle {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: dp(2)) {
                 Text(title).foregroundStyle(Color.hqLabel)
                 Text(subtitle).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1839,7 +1845,7 @@ struct SettingsRowLabel: View {
         let systemImage = symbol.map { Self.outline($0, dark: scheme == .dark) }
         // At accessibility sizes the rows stack and the empty column only pushes the title's first line in.
         if systemImage == nil && (!keepsColumn || typeSize.isAccessibilitySize) {
-            titleText
+            titleWords
         } else {
             Label {
                 titleText
@@ -1873,7 +1879,7 @@ struct SettingsRowLabel: View {
                             Image(systemName: systemImage).font(Self.tileFont(systemImage, tile: width * 1.2).weight(.regular))
                                 .foregroundStyle(Color.hqLabel).frame(width: width, height: width)
                         } else {
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            RoundedRectangle(cornerRadius: dp(8), style: .continuous)
                                 .fill(Color(uiColor: HQPalette.iconTile))
                                 .frame(width: width, height: width)
                                 .overlay {
@@ -1882,7 +1888,7 @@ struct SettingsRowLabel: View {
                         }
                     } else {
                         let tile = Self.tile(for: symbol ?? systemImage)
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: dp(8), style: .continuous)
                             .fill(Color(UIColor(hex: tile.colour)))
                             .frame(width: width, height: width)
                             .overlay {
@@ -1893,6 +1899,8 @@ struct SettingsRowLabel: View {
                     Color.clear.frame(width: width, height: 1).accessibilityHidden(true)
                 }
             }
+            // [mac-idiom] Its own gap (`titleText`), not the app-wide one (`HQMacLabelGap`).
+            .labelStyle(.titleAndIcon)
         }
     }
 }
@@ -2021,11 +2029,16 @@ extension SettingsRowLabel {
         "creditcard": ("creditcard.fill", Tile.green),
         "cloud": ("cloud.fill", Tile.sky),
         "sparkles": ("sparkles", Tile.purple),
-        // [proactivity-settings] Proactivity's sunrise, its page row, and its quiet-hours rows
+        // [proactivity-settings] Proactivity's sunrise, schedule, quiet-hours, sources, and behavior rows
         "sun.horizon": ("sun.horizon.fill", Tile.amber),
+        "sun.max": ("sun.max.fill", Tile.orange),
         "rectangle.stack": ("rectangle.stack.fill", Tile.blue),
         "moon": ("moon.fill", Tile.indigo),
         "sunrise": ("sunrise.fill", Tile.orange),
+        "doc.text.magnifyingglass": ("doc.text.magnifyingglass", Tile.teal),
+        "slider.horizontal.3": ("slider.horizontal.3", Tile.purple),
+        "checkmark.circle": ("checkmark.circle.fill", Tile.green),
+        "pause.circle": ("pause.circle.fill", Tile.amber),
         "point.3.connected.trianglepath.dotted": ("point.3.filled.connected.trianglepath.dotted", Tile.teal),
         "powerplug": ("powerplug.fill", Tile.teal),   // Capabilities › Connectors (Mac polish #90)
         "rectangle.split.3x1": ("rectangle.split.3x1.fill", Tile.amber),   // More's Kanban tile
@@ -2089,10 +2102,10 @@ struct RevealMark: ViewModifier {
 
     func body(content: Content) -> some View {
         content.background {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: dp(10), style: .continuous)
                 .fill(Color.hqTint.opacity(on ? 0.18 : 0))
-                .padding(.horizontal, -10)
-                .padding(.vertical, -6)
+                .padding(.horizontal, -dp(10))
+                .padding(.vertical, -dp(6))
                 .animation(HQMotion.swiftUI(.easeInOut(duration: HQMotion.move)), value: on)
                 .accessibilityHidden(true)
         }

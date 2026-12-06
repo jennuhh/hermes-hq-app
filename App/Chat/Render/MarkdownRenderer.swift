@@ -430,13 +430,17 @@ nonisolated private struct BlockBuilder {
             }
             appendParagraph(text, font: style.body, lineHeight: style.bodyLineHeight, before: gapBefore(style.paragraphGap))
         case let h as Heading:
-            let font = style.headings[min(max(h.level, 1), 3) - 1]
+            let level = min(max(h.level, 1), 3)
+            let font = style.headings[level - 1]
             var ctx = InlineContext()
             ctx.font = font
             ctx.bold = true
             let text = inlineText(h.children, ctx)
             if text.length == 0 { return }
-            let line = (font.pointSize * 1.3).rounded(.up)
+            // Sand optical tracking & 2 pt even line-height grid for Markdown headings.
+            let trackingFactor: CGFloat = level == 1 ? -0.015 : level == 2 ? -0.012 : -0.008
+            text.addAttribute(.kern, value: font.pointSize * trackingFactor, range: NSRange(location: 0, length: text.length))
+            let line = ceil((font.pointSize * 1.28) / 2) * 2
             appendParagraph(text, font: font, lineHeight: line, before: gapBefore((font.pointSize * 1.2).rounded()),
                             after: (font.pointSize * 0.4).rounded())
         case let list as UnorderedList:
@@ -605,7 +609,7 @@ nonisolated private struct BlockBuilder {
                     block(child)
                     for index in at..<out.count {
                         switch out[index] {
-                        case .code, .quote: indents[index] = head
+                        case .code, .quote, .mermaid: indents[index] = head
                         default: break
                         }
                     }
@@ -757,7 +761,9 @@ nonisolated private struct BlockBuilder {
         var attrs = attributes(ctx)
         let base = attrs[.font] as? UIFont ?? style.body
         let color = attrs[.foregroundColor] as? UIColor ?? theme.text
-        if MathTypeset.needsTypesetting(formula.source) || MathText.readable(formula.source, block: false) == nil,
+        let needsTypeset = MathTypeset.needsTypesetting(formula.source)
+        let cachedReadable = needsTypeset ? nil : MathText.readable(formula.source, block: false)
+        if needsTypeset || cachedReadable == nil,
            let set = MathTypeset.attachment(formula.source, block: false, base: base,
                                             maxHeight: (base.lineHeight * MathTypeset.inlineHeightRatio).rounded(),
                                             maxWidth: MathTypeset.blockWidth) {
@@ -768,7 +774,7 @@ nonisolated private struct BlockBuilder {
             if let link = ctx.link { out.addAttribute(.chatLink, value: link, range: full) }
             return out
         }
-        guard let readable = MathText.readable(formula.source, block: false) else {
+        guard let readable = cachedReadable ?? MathText.readable(formula.source, block: false) else {
             attrs[.font] = style.inlineCode.withSize(base.pointSize * style.inlineCode.pointSize / max(1, style.body.pointSize))
             attrs[.mathFormula] = true
             if ctx.link == nil { attrs[.chatCopy] = formula.source }
@@ -831,7 +837,17 @@ nonisolated private struct BlockBuilder {
                                                                           .foregroundColor: ctx.color ?? theme.text])
                 : NSMutableAttributedString(attributedString: text.attributedSubstring(from: range))
             let full = NSRange(location: 0, length: out.length)
-            out.addAttribute(.paragraphStyle, value: para, range: full)
+            var hasMathAttachment = false
+            out.enumerateAttribute(.attachment, in: full) { val, _, stop in
+                if val is MathAttachment { hasMathAttachment = true; stop.pointee = true }
+            }
+            if hasMathAttachment {
+                let openPara = (para.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+                openPara.maximumLineHeight = 0
+                out.addAttribute(.paragraphStyle, value: openPara, range: full)
+            } else {
+                out.addAttribute(.paragraphStyle, value: para, range: full)
+            }
             out.addAttribute(.baselineOffset, value: offset, range: full)
             return out
         }
@@ -1117,9 +1133,9 @@ nonisolated enum MarkdownPreprocess {
                 if line.hasPrefix(f) && line.trimmingCharacters(in: CharacterSet(charactersIn: String(f.first!))).isEmpty { fence = nil }
                 continue
             }
-            if line.hasPrefix("```") || line.hasPrefix("~~~") {
+            if let opened = MathText.opensCodeFence(line) {
                 if raw.first?.isWhitespace == false { release() }
-                fence = String(line.prefix(while: { $0 == line.first }))
+                fence = opened
                 out.append(raw)
                 continue
             }
@@ -1175,8 +1191,8 @@ nonisolated enum MarkdownPreprocess {
                 if line.hasPrefix(f) && line.trimmingCharacters(in: CharacterSet(charactersIn: String(f.first!))).isEmpty { fence = nil }
                 return raw
             }
-            if line.hasPrefix("```") || line.hasPrefix("~~~") {
-                fence = String(line.prefix(while: { $0 == line.first }))
+            if let opened = MathText.opensCodeFence(line) {
+                fence = opened
                 return raw
             }
             guard raw.contains("http"), raw.contains("_") || raw.contains("~"), !raw.hasPrefix("    "), !raw.hasPrefix("\t") else { return raw }
@@ -1276,8 +1292,8 @@ nonisolated enum UserMarkdown {
                 if trimmed.hasPrefix(f) && trimmed.trimmingCharacters(in: CharacterSet(charactersIn: String(f.first!))).isEmpty { fence = nil }
                 continue
             }
-            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                fence = String(trimmed.prefix(while: { $0 == trimmed.first }))
+            if let opened = MathText.opensCodeFence(trimmed) {
+                fence = opened
                 out.append(trimmed)
                 continue
             }

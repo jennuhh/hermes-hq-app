@@ -17,6 +17,7 @@ final class FileRowView: UIControl {
 
     private let circle = UIView()
     private let glyph = UIImageView()
+    private let paperSheet = PaperAttachmentThumb()
     private let name = UILabel()
     private let detail = UILabel()
     private var progressToken: TransferProgressCenter.Token?
@@ -34,6 +35,8 @@ final class FileRowView: UIControl {
         glyph.contentMode = .center
         glyph.isUserInteractionEnabled = false
         addSubview(glyph)
+        paperSheet.isHidden = true
+        addSubview(paperSheet)
         name.numberOfLines = 2
         name.lineBreakMode = .byTruncatingMiddle
         name.isUserInteractionEnabled = false
@@ -66,8 +69,25 @@ final class FileRowView: UIControl {
         circle.layer.cornerRadius = row.circle.height / 2
         glyph.frame = row.circle
         let linkRow = row.item.attachment.kind == .link
-        let kind: MediaKinds.Kind = row.item.attachment.kind == .folder ? .folder : MediaKinds.kind(ofName: row.item.attachment.name)
-        glyph.image = UIImage(systemName: linkRow ? "link" : MediaKinds.glyph(kind), withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium))
+        let folderRow = row.item.attachment.kind == .folder
+        let kind: MediaKinds.Kind = folderRow ? .folder : MediaKinds.kind(ofName: row.item.attachment.name)
+        let usesPaper = !linkRow && !folderRow && !Theme.isDesktop
+        circle.isHidden = usesPaper
+        glyph.isHidden = usesPaper
+        paperSheet.isHidden = !usesPaper
+        if usesPaper {
+            let sheetH = min(row.circle.height - 2, dp(36))
+            let sheetW = (sheetH * 0.80).rounded()
+            paperSheet.frame = CGRect(
+                x: row.circle.midX - sheetW / 2,
+                y: row.circle.midY - sheetH / 2,
+                width: sheetW,
+                height: sheetH
+            ).integral
+            paperSheet.configure(fileName: row.item.attachment.name, kind: kind)
+        } else {
+            glyph.image = UIImage(systemName: linkRow ? "link" : MediaKinds.glyph(kind), withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(17), weight: .medium))
+        }
         name.font = MediaLayout.nameFont(style)
         name.text = row.item.attachment.name
         name.numberOfLines = row.nameLines
@@ -95,12 +115,12 @@ final class FileRowView: UIControl {
         guard let layout else { return }
         if layout.mine {
             // [paper-ink] Your words' own ink: white on a tint bubble, dark on a light one (Paper's paper box).
-            circle.backgroundColor = ChatPalette.meText.resolvedColor(with: traitCollection).withAlphaComponent(0.22)
+            circle.backgroundColor = ChatPalette.meText.resolvedColor(with: traitCollection).withAlphaComponent(0.24)
             glyph.tintColor = ChatPalette.meText
             name.textColor = ChatPalette.meText
             detail.textColor = ChatPalette.meTime
         } else {
-            circle.backgroundColor = ChatPalette.tint.withAlphaComponent(0.15)
+            circle.backgroundColor = ChatPalette.tint.withAlphaComponent(0.18)
             glyph.tintColor = ChatPalette.tintText
             name.textColor = ChatPalette.label
             detail.textColor = ChatPalette.label2
@@ -193,5 +213,82 @@ final class FileRowView: UIControl {
     override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
         guard let menu = host?.fileRowMenu(self) else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
+    }
+}
+
+/// Sand miniature paper-sheet thumbnail for file/document attachments (`--sand-fill-attachment-paper`):
+/// crisp white page with subtle hairline border, contact shadow, faint ink lines, and a compact file-type tag.
+private final class PaperAttachmentThumb: UIView {
+    private let lines: [UIView] = (0..<3).map { _ in UIView() }
+    private let badge = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = UIColor.white
+        layer.cornerRadius = 6
+        layer.cornerCurve = .continuous
+        layer.borderWidth = 0.5
+        layer.borderColor = UIColor(red: 28 / 255, green: 28 / 255, blue: 28 / 255, alpha: 0.18).cgColor
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.18
+        layer.shadowRadius = 2.5
+        layer.shadowOffset = CGSize(width: 0, height: 1)
+        for line in lines {
+            line.backgroundColor = UIColor(red: 28 / 255, green: 28 / 255, blue: 28 / 255, alpha: 0.24)
+            line.layer.cornerRadius = 2
+            line.isUserInteractionEnabled = false
+            addSubview(line)
+        }
+        badge.font = HQFont.face(ofSize: 7, weight: .bold)
+        badge.textAlignment = .left
+        badge.lineBreakMode = .byClipping
+        badge.isUserInteractionEnabled = false
+        addSubview(badge)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func configure(fileName: String, kind: MediaKinds.Kind) {
+        let ext = (fileName as NSString).pathExtension.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let tag: String
+        if !ext.isEmpty && ext.count <= 4 {
+            tag = ext
+        } else {
+            switch kind {
+            case .pdf: tag = "PDF"
+            case .text: tag = "TXT"
+            case .table: tag = "CSV"
+            case .audio: tag = "AUD"
+            case .video: tag = "VID"
+            case .archive: tag = "ZIP"
+            case .image: tag = "IMG"
+            default: tag = "DOC"
+            }
+        }
+        badge.text = tag
+        badge.textColor = switch kind {
+        case .pdf: UIColor(red: 0.85, green: 0.17, blue: 0.22, alpha: 1)
+        case .archive: UIColor(red: 0.78, green: 0.43, blue: 0.05, alpha: 1)
+        case .audio, .video: UIColor(red: 0.49, green: 0.30, blue: 0.87, alpha: 1)
+        default: UIColor(red: 0.07, green: 0.44, blue: 0.83, alpha: 1)
+        }
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let w = bounds.width
+        let h = bounds.height
+        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: layer.cornerRadius).cgPath
+        let padX: CGFloat = 4
+        let innerW = max(0, w - 2 * padX)
+        let widths: [CGFloat] = [0.88, 0.68, 0.78]
+        var y: CGFloat = 5
+        for (i, line) in lines.enumerated() {
+            line.frame = CGRect(x: padX, y: y, width: (innerW * widths[i]).rounded(), height: 2)
+            y += 4.5
+        }
+        badge.frame = CGRect(x: padX, y: max(y, h - 12), width: innerW, height: 9)
     }
 }

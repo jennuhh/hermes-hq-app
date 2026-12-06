@@ -5,7 +5,6 @@ import SwiftUI
 import UIKit
 
 struct PhoneGuideView: View {
-    @State private var copiedWebhook = false
 
     var body: some View {
         Form {
@@ -31,7 +30,7 @@ struct PhoneGuideView: View {
                     detail: "Tap Check my setup in Phone Calls (Beta) to confirm your key, number, Voice API connection, outbound profile, assistant, and balance all pass."
                 )
             } header: {
-                Text("Quick setup")
+                Text("Quick Setup")
             }
 
             Section {
@@ -42,7 +41,7 @@ struct PhoneGuideView: View {
                 )
                 guideRow(
                     symbol: "phone.fill",
-                    title: "Start a call manually",
+                    title: "Start a Call Manually",
                     detail: "Open any chat, tap ⋯ (More) › Phone Call, pick Someone else or Myself, enter the phone number and purpose, then tap Review call to check the exact opening line before dialing."
                 )
                 guideRow(
@@ -53,7 +52,7 @@ struct PhoneGuideView: View {
                 guideRow(
                     symbol: "text.Append",
                     symbolFallback: "doc.text",
-                    title: "Automatic chat summary",
+                    title: "Automatic Chat Summary",
                     detail: "When the call ends, Hermes HQ posts a summary card, any questions you answered, and the transcript back into the chat so your bot knows what happened."
                 )
             } header: {
@@ -61,7 +60,7 @@ struct PhoneGuideView: View {
             }
 
             Section {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(6)) {
                     Text("Use Voice API (Call Control), not TeXML")
                         .font(Font.hq(.subheadline).weight(.semibold))
                     Text("When an AI Assistant turns on telephony in samplehost, samplehost automatically creates a TeXML Application for it. Outbound calls from Hermes HQ use samplehost's Voice API (POST /v2/calls), which rejects TeXML and SIP connections with “connection_id (Call Control App ID) is either invalid or does not exist.”")
@@ -71,23 +70,23 @@ struct PhoneGuideView: View {
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel2)
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, dp(2))
 
                 Button {
                     UIPasteboard.general.string = PhoneLimits.voiceWebhookURL
                     Haptics.play(.success)
-                    copiedWebhook = true
+                    HQToast.copied()   // [toast] the one "Copied"
                 } label: {
                     HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(copiedWebhook ? "Copied webhook URL" : "Copy no-server webhook URL")
+                        VStack(alignment: .leading, spacing: dp(2)) {
+                            Text("Copy no-server webhook URL")
                             Text(PhoneLimits.voiceWebhookURL)
                                 .font(Font.hq(.caption))
                                 .foregroundStyle(Color.hqLabel2)
                         }
                         Spacer()
-                        Image(systemName: copiedWebhook ? "checkmark.circle.fill" : "doc.on.doc")
-                            .foregroundStyle(copiedWebhook ? Color.hqGreen : Color.hqTintText)
+                        Image(systemName: "doc.on.doc")
+                            .foregroundStyle(Color.hqTintText)
                             .accessibilityHidden(true)
                     }
                 }
@@ -99,7 +98,7 @@ struct PhoneGuideView: View {
             }
 
             Section {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(6)) {
                     Text("Why a new samplehost account may only call your Verified Number")
                         .font(Font.hq(.subheadline).weight(.semibold))
                     Text("Brand-new samplehost accounts start at Level 1 verification. At Level 1, samplehost often restricts outbound calls to numbers you have verified under Verified Numbers in the samplehost portal, caps hourly call volume, or plays a brief automated-call notice.")
@@ -109,9 +108,9 @@ struct PhoneGuideView: View {
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel2)
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, dp(2))
             } header: {
-                Text("Calling outside your own number")
+                Text("Calling Outside Your Own Number")
             }
         }
         .hqGroupedPage()
@@ -119,13 +118,13 @@ struct PhoneGuideView: View {
     }
 
     private func guideStep(number: String, title: String, detail: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
             Text(number)
                 .font(Font.hq(.subheadline).weight(.bold))
                 .foregroundStyle(Color.hqTintText)
-                .frame(minWidth: 18, alignment: .leading)
+                .frame(minWidth: dp(18), alignment: .leading)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(title)
                     .font(Font.hq(.subheadline).weight(.semibold))
                 Text(detail)
@@ -133,19 +132,19 @@ struct PhoneGuideView: View {
                     .foregroundStyle(Color.hqLabel2)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, dp(2))
         .accessibilityElement(children: .combine)
     }
 
     private func guideRow(symbol: String, symbolFallback: String? = nil, title: String, detail: String) -> some View {
         let resolvedSymbol = UIImage(systemName: symbol) != nil ? symbol : (symbolFallback ?? "phone")
-        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+        return HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
             Image(systemName: resolvedSymbol)
                 .font(Font.hq(.subheadline).weight(.semibold))
                 .foregroundStyle(Color.hqTintText)
-                .frame(minWidth: 20)
+                .frame(minWidth: dp(20))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(title)
                     .font(Font.hq(.subheadline).weight(.semibold))
                 Text(detail)
@@ -153,7 +152,7 @@ struct PhoneGuideView: View {
                     .foregroundStyle(Color.hqLabel2)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, dp(2))
         .accessibilityElement(children: .combine)
     }
 }

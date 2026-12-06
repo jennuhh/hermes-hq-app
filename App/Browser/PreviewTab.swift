@@ -38,6 +38,7 @@ import WebKit
     private var screens: [WeakScreen] = []
     /// The browser controller belonging to each chat screen.
     private var tabs: [ObjectIdentifier: PreviewTabController] = [:]
+    private var lifecycleObservers: [NSObjectProtocol] = []
 
     private struct WeakScreen { weak var screen: ChatViewController? }
 
@@ -52,14 +53,43 @@ import WebKit
                 self.receive(event)
             }
         }
+        let center = NotificationCenter.default
+        // [battery] Reclaim hidden in-app browser WebViews on memory warning and iOS backgrounding so dismissed
+        // browser sheets don't keep up to 8 WebContent helper processes alive indefinitely.
+        lifecycleObservers.append(center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.trimHiddenTabs(aggressive: true) }
+        })
+        lifecycleObservers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.trimHiddenTabs(aggressive: !DeviceWord.isMac) }
+        })
+    }
+
+    isolated deinit {
+        lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
     func shutdown() {
         eventsTask?.cancel()
         eventsTask = nil
-        for tab in tabs.values { tab.close() }
+        lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
+        lifecycleObservers = []
+        for tab in tabs.values { tab.teardownAllTabs() }
         tabs = [:]
         screens = []
+    }
+
+    /// Drops dismissed/off-screen `PreviewTabController` WebViews (and trims inactive tabs on visible controllers
+    /// under memory pressure) so iOS doesn't accumulate WebKit helper processes across chats.
+    private func trimHiddenTabs(aggressive: Bool) {
+        pruneDeadTabs()
+        for (key, controller) in Array(tabs) {
+            if !controller.isVisibleAnywhere {
+                controller.teardownAllTabs()
+                tabs.removeValue(forKey: key)
+            } else if aggressive {
+                controller.trimInactiveTabs()
+            }
+        }
     }
 
     /// Each chat screen as it opens (`installBrowser(on:)`).
@@ -445,7 +475,13 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
     /// One store for every bot's tab (Desktop's `persist:hermes-preview`): sign-ins on these pages are kept.
     private static let storeID = UUID(uuidString: "6E1F3A52-8C2D-4B7E-9A41-2D5C0B7F4E19")!
-    private static let maxTabs = 8
+    private static var maxTabs: Int {
+        #if targetEnvironment(macCatalyst)
+        8
+        #else
+        UIDevice.current.userInterfaceIdiom == .phone ? 4 : 6
+        #endif
+    }
     private static var chromeLine: UIColor {
         #if targetEnvironment(macCatalyst)
         HQPalette.paneLine
@@ -508,20 +544,20 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
     private let navBar = UIView()
     private let navStack = UIStackView()
-    private let backButton = UIButton(type: .system)
-    private let forwardButton = UIButton(type: .system)
-    private let reloadButton = UIButton(type: .system)
+    private let backButton = UIButton(type: .system).hqPad()
+    private let forwardButton = UIButton(type: .system).hqPad()
+    private let reloadButton = UIButton(type: .system).hqPad()
     private let addressField = BrowserAddressField()
-    private let vaultButton = UIButton(type: .system)
-    private let askBotButton = UIButton(type: .system)
-    private let watchChromeButton = UIButton(type: .system)
-    private let moreButton = UIButton(type: .system)
+    private let vaultButton = UIButton(type: .system).hqPad()
+    private let askBotButton = UIButton(type: .system).hqPad()
+    private let watchChromeButton = UIButton(type: .system).hqPad()
+    private let moreButton = UIButton(type: .system).hqPad()
     private let navDivider = UIView()
 
     private let agentBanner = UIView()
     private let agentDot = UIView()
     private let agentLabel = UILabel()
-    private let agentClearButton = UIButton(type: .system)
+    private let agentClearButton = UIButton(type: .system).hqPad()
     private var agentBannerHeight: NSLayoutConstraint!
     private var agentBannerTimer: Timer?
     private var hasPinnedMarks = false
@@ -548,6 +584,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
     isolated deinit {
         agentBannerTimer?.invalidate()
         if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
+        visibilityTokens.forEach(NotificationCenter.default.removeObserver)
     }
 
     // MARK: Presentation
@@ -567,6 +604,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
     func close() {
         agentBannerTimer?.invalidate()
+        suspendAllMedia()
         if let onDismissRequested {
             onDismissRequested()
             onVisibilityChange?()
@@ -579,6 +617,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
     func windowClosed() {
         agentBannerTimer?.invalidate()
+        suspendAllMedia()
         onDismissRequested = nil
         onPopOutRequested = nil
         onHeaderTitleChange = nil
@@ -586,9 +625,58 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         onVisibilityChange?()
     }
 
+    private var visibilityTokens: [NSObjectProtocol] = []
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        visibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        visibilityTokens = AppVisibility.observeWindow(view.window) { [weak self] in
+            self?.syncMediaSuspension()
+        }
+        syncMediaSuspension()
+    }
+
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        visibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        visibilityTokens = []
+        suspendAllMedia()
         onVisibilityChange?()
+    }
+
+    private func suspendAllMedia() {
+        for tab in tabs {
+            tab.webView.pauseAllMediaPlayback()
+            tab.webView.setAllMediaPlaybackSuspended(true)
+        }
+    }
+
+    /// [battery] Releases non-active background tabs while keeping the currently viewed tab intact.
+    func trimInactiveTabs() {
+        for i in tabs.indices.reversed() where i != selectedIndex {
+            removeTabView(at: i)
+        }
+        rebuildTabStrip()
+        syncChrome()
+    }
+
+    /// [battery] Releases all WKWebView instances when the browser controller is reclaimed off-screen or shut down.
+    func teardownAllTabs() {
+        agentBannerTimer?.invalidate()
+        agentBannerTimer = nil
+        for i in tabs.indices.reversed() {
+            removeTabView(at: i)
+        }
+        close()
+    }
+
+    private func syncMediaSuspension() {
+        let visible = viewIfLoaded?.window != nil && AppVisibility.isWindowVisible(view.window)
+        for (i, tab) in tabs.enumerated() {
+            let active = visible && i == selectedIndex && !tab.webView.isHidden
+            tab.webView.setAllMediaPlaybackSuspended(!active)
+            if !active { tab.webView.pauseAllMediaPlayback() }
+        }
     }
 
     // MARK: Browser Keyboard Shortcuts
@@ -753,7 +841,10 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         progress.alpha = web.isLoading ? 1 : 0
         viewIfLoaded?.setNeedsLayout()
         for (i, tab) in tabs.enumerated() {
-            tab.webView.isHidden = (i != index) || (tab.currentURL == nil)
+            let hidden = (i != index) || (tab.currentURL == nil)
+            tab.webView.isHidden = hidden
+            tab.webView.setAllMediaPlaybackSuspended(hidden)
+            if hidden { tab.webView.pauseAllMediaPlayback() }
         }
         rebuildTabStrip()
         syncChrome()
@@ -764,6 +855,8 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         let removed = tabs.remove(at: index)
         removed.observers.removeAll()
         removed.webView.stopLoading()
+        removed.webView.pauseAllMediaPlayback()
+        removed.webView.loadHTMLString("", baseURL: nil)
         removed.webView.removeFromSuperview()
         if index < selectedIndex {
             selectedIndex -= 1
@@ -793,7 +886,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         let pill = tabStripStack.arrangedSubviews[selectedIndex]
         guard pill.bounds.width > 0 else { return }
         revealSelectedTab = false
-        let frame = pill.convert(pill.bounds, to: tabStripScroll).insetBy(dx: -4, dy: 0)
+        let frame = pill.convert(pill.bounds, to: tabStripScroll).insetBy(dx: -dp(4), dy: 0)
         tabStripScroll.scrollRectToVisible(frame, animated: false)
     }
 
@@ -823,7 +916,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             navBar.topAnchor.constraint(equalTo: tabStripDivider.bottomAnchor),
             navBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             navBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            navBar.heightAnchor.constraint(equalToConstant: 44),
+            navBar.heightAnchor.constraint(equalToConstant: dp(44)),
             navDivider.topAnchor.constraint(equalTo: navBar.bottomAnchor),
             navDivider.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             navDivider.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -871,15 +964,15 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
         tabStripStack.axis = .horizontal
         tabStripStack.alignment = .center
-        tabStripStack.spacing = 6
+        tabStripStack.spacing = dp(6)
         tabStripStack.translatesAutoresizingMaskIntoConstraints = false
         tabStripScroll.addSubview(tabStripStack)
         NSLayoutConstraint.activate([
-            tabStripStack.topAnchor.constraint(equalTo: tabStripScroll.contentLayoutGuide.topAnchor, constant: 4),
-            tabStripStack.bottomAnchor.constraint(equalTo: tabStripScroll.contentLayoutGuide.bottomAnchor, constant: -4),
-            tabStripStack.leadingAnchor.constraint(equalTo: tabStripScroll.contentLayoutGuide.leadingAnchor, constant: 8),
-            tabStripStack.trailingAnchor.constraint(equalTo: tabStripScroll.contentLayoutGuide.trailingAnchor, constant: -8),
-            tabStripStack.heightAnchor.constraint(equalTo: tabStripScroll.frameLayoutGuide.heightAnchor, constant: -8),
+            tabStripStack.topAnchor.constraint(equalTo: tabStripScroll.contentLayoutGuide.topAnchor, constant: dp(4)),
+            tabStripStack.bottomAnchor.constraint(equalTo: tabStripScroll.contentLayoutGuide.bottomAnchor, constant: -dp(4)),
+            tabStripStack.leadingAnchor.constraint(equalTo: tabStripScroll.contentLayoutGuide.leadingAnchor, constant: dp(8)),
+            tabStripStack.trailingAnchor.constraint(equalTo: tabStripScroll.contentLayoutGuide.trailingAnchor, constant: -dp(8)),
+            tabStripStack.heightAnchor.constraint(equalTo: tabStripScroll.frameLayoutGuide.heightAnchor, constant: -dp(8)),
         ])
         tabStripHeight = tabStripScroll.heightAnchor.constraint(equalToConstant: DeviceWord.isMac ? MacCanvas.accessoryTargetSize + 8 : 34)
         tabStripDivider.translatesAutoresizingMaskIntoConstraints = false
@@ -908,7 +1001,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         addressField.translatesAutoresizingMaskIntoConstraints = false
         addressField.delegate = self
         addressField.backgroundColor = HQPalette.fill3
-        addressField.layer.cornerRadius = 8
+        addressField.layer.cornerRadius = dp(8)
         addressField.layer.cornerCurve = .continuous
         addressField.font = HQFont.preferred(.footnote)
         addressField.adjustsFontForContentSizeCategory = true
@@ -929,7 +1022,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         var vaultConfig = UIButton.Configuration.plain()
         vaultConfig.image = UIImage(systemName: "key.fill", withConfiguration: Self.toolGlyph(.medium))
         vaultConfig.baseForegroundColor = HQPalette.label2
-        vaultConfig.contentInsets = DeviceWord.isMac ? .zero : NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
+        vaultConfig.contentInsets = DeviceWord.isMac ? .zero : NSDirectionalEdgeInsets(top: dp(6), leading: dp(6), bottom: dp(6), trailing: dp(6))
         vaultButton.configuration = vaultConfig
         Self.macTarget(vaultButton)
         vaultButton.showsMenuAsPrimaryAction = true
@@ -951,7 +1044,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         var moreConfig = UIButton.Configuration.plain()
         moreConfig.image = UIImage(systemName: "ellipsis", withConfiguration: Self.toolGlyph(.semibold))
         moreConfig.baseForegroundColor = HQPalette.label2
-        moreConfig.contentInsets = DeviceWord.isMac ? .zero : NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
+        moreConfig.contentInsets = DeviceWord.isMac ? .zero : NSDirectionalEdgeInsets(top: dp(6), leading: dp(6), bottom: dp(6), trailing: dp(6))
         moreButton.configuration = moreConfig
         Self.macTarget(moreButton)
         moreButton.showsMenuAsPrimaryAction = true
@@ -961,17 +1054,17 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
         navStack.axis = .horizontal
         navStack.alignment = .center
-        navStack.spacing = DeviceWord.isMac ? 1 : 4   // the Mac's buttons bring their room in their 32 pt boxes
+        navStack.spacing = DeviceWord.isMac ? dp(1) : 4   // the Mac's buttons bring their room in their 32 pt boxes
         navStack.translatesAutoresizingMaskIntoConstraints = false
         for item in [backButton, forwardButton, reloadButton, addressField, vaultButton, askBotButton, watchChromeButton, moreButton] as [UIView] {
             navStack.addArrangedSubview(item)
         }
         navBar.addSubview(navStack)
         NSLayoutConstraint.activate([
-            navStack.leadingAnchor.constraint(equalTo: navBar.leadingAnchor, constant: 8),
-            navStack.trailingAnchor.constraint(equalTo: navBar.trailingAnchor, constant: -8),
+            navStack.leadingAnchor.constraint(equalTo: navBar.leadingAnchor, constant: dp(8)),
+            navStack.trailingAnchor.constraint(equalTo: navBar.trailingAnchor, constant: -dp(8)),
             navStack.centerYAnchor.constraint(equalTo: navBar.centerYAnchor),
-            addressField.heightAnchor.constraint(equalToConstant: 30),
+            addressField.heightAnchor.constraint(equalToConstant: dp(30)),
         ])
         view.addSubview(navBar)
         view.addSubview(navDivider)
@@ -979,7 +1072,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
     /// The browser bar's glyphs: the Mac's accessory size (13 pt drew 10 on its screen), 13 pt elsewhere.
     private static func toolGlyph(_ weight: UIImage.SymbolWeight) -> UIImage.SymbolConfiguration {
-        DeviceWord.isMac ? MacGlyph.accessory(weight: weight) : UIImage.SymbolConfiguration(pointSize: 13, weight: weight)
+        DeviceWord.isMac ? MacGlyph.accessory(weight: weight) : UIImage.SymbolConfiguration(pointSize: MacIdiom.half(13), weight: weight)
     }
 
     /// On the Mac a small button is a whole `MacCanvas.accessoryTargetSize` box to click; nothing elsewhere.
@@ -996,7 +1089,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         var config = UIButton.Configuration.plain()
         config.image = UIImage(systemName: symbol, withConfiguration: Self.toolGlyph(.medium))
         config.baseForegroundColor = HQPalette.label2
-        config.contentInsets = DeviceWord.isMac ? .zero : NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
+        config.contentInsets = DeviceWord.isMac ? .zero : NSDirectionalEdgeInsets(top: dp(6), leading: dp(6), bottom: dp(6), trailing: dp(6))
         button.configuration = config
         Self.macTarget(button)
         button.accessibilityLabel = label
@@ -1015,7 +1108,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
         agentDot.translatesAutoresizingMaskIntoConstraints = false
         agentDot.backgroundColor = UIColor(red: 0.925, green: 0.0, blue: 0.549, alpha: 1.0)
-        agentDot.layer.cornerRadius = 4
+        agentDot.layer.cornerRadius = dp(4)
 
         agentLabel.translatesAutoresizingMaskIntoConstraints = false
         agentLabel.font = HQFont.preferred(.caption1).pagesWeight(.semibold)
@@ -1026,7 +1119,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         var clearConfig = UIButton.Configuration.plain()
         clearConfig.title = "Clear Marks"
         clearConfig.baseForegroundColor = UIColor(red: 0.925, green: 0.0, blue: 0.549, alpha: 1.0)
-        clearConfig.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6)
+        clearConfig.contentInsets = NSDirectionalEdgeInsets(top: dp(2), leading: dp(6), bottom: dp(2), trailing: dp(6))
         clearConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
             var out = attrs
             out.font = HQFont.preferred(.caption1).pagesWeight(.semibold)
@@ -1043,14 +1136,14 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         agentBanner.addSubview(agentLabel)
         agentBanner.addSubview(agentClearButton)
         NSLayoutConstraint.activate([
-            agentDot.leadingAnchor.constraint(equalTo: agentBanner.leadingAnchor, constant: 12),
+            agentDot.leadingAnchor.constraint(equalTo: agentBanner.leadingAnchor, constant: dp(12)),
             agentDot.centerYAnchor.constraint(equalTo: agentBanner.centerYAnchor),
-            agentDot.widthAnchor.constraint(equalToConstant: 8),
-            agentDot.heightAnchor.constraint(equalToConstant: 8),
-            agentLabel.leadingAnchor.constraint(equalTo: agentDot.trailingAnchor, constant: 8),
+            agentDot.widthAnchor.constraint(equalToConstant: dp(8)),
+            agentDot.heightAnchor.constraint(equalToConstant: dp(8)),
+            agentLabel.leadingAnchor.constraint(equalTo: agentDot.trailingAnchor, constant: dp(8)),
             agentLabel.centerYAnchor.constraint(equalTo: agentBanner.centerYAnchor),
-            agentLabel.trailingAnchor.constraint(lessThanOrEqualTo: agentClearButton.leadingAnchor, constant: -8),
-            agentClearButton.trailingAnchor.constraint(equalTo: agentBanner.trailingAnchor, constant: -8),
+            agentLabel.trailingAnchor.constraint(lessThanOrEqualTo: agentClearButton.leadingAnchor, constant: -dp(8)),
+            agentClearButton.trailingAnchor.constraint(equalTo: agentBanner.trailingAnchor, constant: -dp(8)),
             agentClearButton.centerYAnchor.constraint(equalTo: agentBanner.centerYAnchor),
         ])
         view.addSubview(agentBanner)
@@ -1072,7 +1165,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         startPage.backgroundColor = HQPalette.page
         webContainer.addSubview(startPage)
 
-        let icon = UIImageView(image: UIImage(systemName: "globe", withConfiguration: UIImage.SymbolConfiguration(pointSize: 34, weight: .light)))
+        let icon = UIImageView(image: UIImage(systemName: "globe", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(34), weight: .light)))
         icon.tintColor = HQPalette.label2
 
         let heading = UILabel()
@@ -1090,7 +1183,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
 
         let pills = UIStackView()
         pills.axis = .horizontal
-        pills.spacing = 8
+        pills.spacing = dp(8)
         pills.alignment = .center
         pills.distribution = .fillProportionally
 
@@ -1102,7 +1195,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             var cfg = UIButton.Configuration.tinted()
             cfg.title = title
             cfg.cornerStyle = .capsule
-            cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(12), bottom: dp(6), trailing: dp(12))
             cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
                 var out = attrs
                 out.font = HQFont.preferred(.footnote).pagesWeight(.medium)
@@ -1111,23 +1204,23 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             let btn = UIButton(configuration: cfg, primaryAction: UIAction { [weak self] _ in
                 guard let url = URL(string: urlStr) else { return }
                 self?.navigateActiveTab(to: url)
-            })
+            }).hqPad()
             pills.addArrangedSubview(btn)
         }
 
         let stack = UIStackView(arrangedSubviews: [icon, heading, subtitle, pills])
         stack.axis = .vertical
         stack.alignment = .center
-        stack.spacing = 10
-        stack.setCustomSpacing(16, after: subtitle)
+        stack.spacing = dp(10)
+        stack.setCustomSpacing(dp(16), after: subtitle)
         stack.translatesAutoresizingMaskIntoConstraints = false
         startPage.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: startPage.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: startPage.centerYAnchor, constant: -24),
-            stack.leadingAnchor.constraint(greaterThanOrEqualTo: startPage.leadingAnchor, constant: 28),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: startPage.trailingAnchor, constant: -28),
-            subtitle.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
+            stack.centerYAnchor.constraint(equalTo: startPage.centerYAnchor, constant: -dp(24)),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: startPage.leadingAnchor, constant: dp(28)),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: startPage.trailingAnchor, constant: -dp(28)),
+            subtitle.widthAnchor.constraint(lessThanOrEqualToConstant: dp(360)),
         ])
     }
 
@@ -1138,7 +1231,7 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         webContainer.addSubview(errorPage)
 
         let icon = UIImageView(image: UIImage(systemName: "wifi.exclamationmark",
-                                              withConfiguration: UIImage.SymbolConfiguration(pointSize: 32, weight: .light)))
+                                              withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(32), weight: .light)))
         icon.tintColor = HQPalette.label2
 
         errorTitle.font = HQFont.preferred(.headline)
@@ -1159,21 +1252,21 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             tab.loadError = nil
             if let url = tab.currentURL { tab.webView.load(URLRequest(url: url)) } else { tab.webView.reload() }
             self.syncChrome()
-        })
+        }).hqPad()
 
         let stack = UIStackView(arrangedSubviews: [icon, errorTitle, errorBody, retryBtn])
         stack.axis = .vertical
         stack.alignment = .center
-        stack.spacing = 10
-        stack.setCustomSpacing(16, after: errorBody)
+        stack.spacing = dp(10)
+        stack.setCustomSpacing(dp(16), after: errorBody)
         stack.translatesAutoresizingMaskIntoConstraints = false
         errorPage.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: errorPage.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: errorPage.centerYAnchor, constant: -24),
-            stack.leadingAnchor.constraint(greaterThanOrEqualTo: errorPage.leadingAnchor, constant: 28),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: errorPage.trailingAnchor, constant: -28),
-            errorBody.widthAnchor.constraint(lessThanOrEqualToConstant: 340),
+            stack.centerYAnchor.constraint(equalTo: errorPage.centerYAnchor, constant: -dp(24)),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: errorPage.leadingAnchor, constant: dp(28)),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: errorPage.trailingAnchor, constant: -dp(28)),
+            errorBody.widthAnchor.constraint(lessThanOrEqualToConstant: dp(340)),
         ])
     }
 
@@ -1283,17 +1376,17 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             let active = idx == selectedIndex
             let pill = UIView()
             pill.translatesAutoresizingMaskIntoConstraints = false
-            pill.layer.cornerRadius = 7
+            pill.layer.cornerRadius = dp(8)
             pill.layer.cornerCurve = .continuous
             pill.backgroundColor = active ? HQPalette.card : .clear
             pill.layer.borderWidth = active ? HQShape.hairline : 0
             pill.layer.borderColor = Self.chromeLine.cgColor
 
-            let titleBtn = UIButton(type: .system)
+            let titleBtn = UIButton(type: .system).hqPad()
             var cfg = UIButton.Configuration.plain()
             cfg.title = tab.displayTitle
             cfg.baseForegroundColor = active ? HQPalette.label : HQPalette.label2
-            cfg.contentInsets = NSDirectionalEdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 2)
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(8), bottom: dp(4), trailing: dp(2))
             cfg.titleLineBreakMode = .byTruncatingTail
             cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
                 var out = attrs
@@ -1304,11 +1397,11 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             titleBtn.translatesAutoresizingMaskIntoConstraints = false
             titleBtn.addAction(UIAction { [weak self] _ in self?.selectTab(at: idx) }, for: .primaryActionTriggered)
 
-            let closeBtn = UIButton(type: .system)
+            let closeBtn = UIButton(type: .system).hqPad()
             var xCfg = UIButton.Configuration.plain()
-            xCfg.image = UIImage(systemName: "xmark", withConfiguration: DeviceWord.isMac ? MacGlyph.close() : UIImage.SymbolConfiguration(pointSize: 9, weight: .bold))
+            xCfg.image = UIImage(systemName: "xmark", withConfiguration: DeviceWord.isMac ? MacGlyph.close() : UIImage.SymbolConfiguration(pointSize: MacIdiom.half(9), weight: .bold))
             xCfg.baseForegroundColor = HQPalette.label2
-            xCfg.contentInsets = DeviceWord.isMac ? .zero : NSDirectionalEdgeInsets(top: 4, leading: 3, bottom: 4, trailing: 6)
+            xCfg.contentInsets = DeviceWord.isMac ? .zero : NSDirectionalEdgeInsets(top: dp(4), leading: dp(4), bottom: dp(4), trailing: dp(6))
             closeBtn.configuration = xCfg
             closeBtn.translatesAutoresizingMaskIntoConstraints = false
             closeBtn.accessibilityLabel = "Close \(tab.displayTitle)"
@@ -1317,8 +1410,8 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             pill.addSubview(titleBtn)
             pill.addSubview(closeBtn)
             NSLayoutConstraint.activate([
-                pill.widthAnchor.constraint(lessThanOrEqualToConstant: DeviceWord.isMac ? 190 : 170),
-                pill.widthAnchor.constraint(greaterThanOrEqualToConstant: DeviceWord.isMac ? 92 : 76),
+                pill.widthAnchor.constraint(lessThanOrEqualToConstant: DeviceWord.isMac ? dp(190) : 170),
+                pill.widthAnchor.constraint(greaterThanOrEqualToConstant: DeviceWord.isMac ? dp(92) : 76),
                 titleBtn.leadingAnchor.constraint(equalTo: pill.leadingAnchor),
                 titleBtn.topAnchor.constraint(equalTo: pill.topAnchor),
                 titleBtn.bottomAnchor.constraint(equalTo: pill.bottomAnchor),
@@ -1337,11 +1430,11 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             tabStripStack.addArrangedSubview(pill)
         }
 
-        let plusBtn = UIButton(type: .system)
+        let plusBtn = UIButton(type: .system).hqPad()
         var pCfg = UIButton.Configuration.plain()
-        pCfg.image = UIImage(systemName: "plus", withConfiguration: DeviceWord.isMac ? MacGlyph.accessory() : UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+        pCfg.image = UIImage(systemName: "plus", withConfiguration: DeviceWord.isMac ? MacGlyph.accessory() : UIImage.SymbolConfiguration(pointSize: MacIdiom.half(11), weight: .semibold))
         pCfg.baseForegroundColor = HQPalette.label2
-        pCfg.contentInsets = DeviceWord.isMac ? .zero : NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
+        pCfg.contentInsets = DeviceWord.isMac ? .zero : NSDirectionalEdgeInsets(top: dp(4), leading: dp(6), bottom: dp(4), trailing: dp(6))
         plusBtn.configuration = pCfg
         Self.macTarget(plusBtn)
         plusBtn.accessibilityLabel = "New Tab"
@@ -1439,8 +1532,8 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
         config.background.strokeColor = Self.chromeLine
         config.background.strokeWidth = HQShape.hairline
         config.cornerStyle = .medium
-        config.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 9, bottom: 5, trailing: 9)
-        let notice = UIButton(configuration: config)
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(10), bottom: dp(6), trailing: dp(10))
+        let notice = UIButton(configuration: config).hqPad()
         notice.accessibilityTraits = .staticText
         notice.isUserInteractionEnabled = false
         notice.translatesAutoresizingMaskIntoConstraints = false
@@ -1449,9 +1542,9 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
                                                 : notice.trailingAnchor.constraint(equalTo: anchor.trailingAnchor)
         alignment.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            alignment, notice.topAnchor.constraint(equalTo: anchor.bottomAnchor, constant: 4),
-            notice.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 4),
-            notice.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -4),
+            alignment, notice.topAnchor.constraint(equalTo: anchor.bottomAnchor, constant: dp(4)),
+            notice.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: dp(4)),
+            notice.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -dp(4)),
         ])
         chromeNotice = notice
         HQAnnounce.say(message)

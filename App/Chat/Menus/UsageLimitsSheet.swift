@@ -206,7 +206,7 @@ final class UsageLimitsPageModel {
     func followConnection() async {
         var offline = context.offline
         while !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(500))
+            await PowerPolls.wait(.seconds(2), floor: .zero)
             guard !Task.isCancelled, context.offline != offline else { continue }
             offline = context.offline
             if offline { applyBalances() } else if balances.contains(where: { $0.balance == .offline }) { await readBalances() }
@@ -225,7 +225,7 @@ final class UsageLimitsPageModel {
                 let nextChange = PromptCacheClock.nextChangeDate(warmUntil: warmUntil, now: currentNow)
                 wait = min(wait, max(0.25, nextChange.timeIntervalSince(currentNow) + 0.05))
             }
-            try? await Task.sleep(for: .seconds(wait))
+            await PowerPolls.wait(.seconds(wait), floor: .zero)
             guard !Task.isCancelled else { return }
             let elapsed = Date().timeIntervalSince(lastReread)
             if elapsed >= Double(Self.rereadMinutes * 60), !context.offline, load != .loading {
@@ -416,9 +416,9 @@ struct UsageLimitsView: View {
             if !model.chatRows.isEmpty {
                 Section {
                     ForEach(model.chatRows) { row in
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: dp(6)) {
                             LabeledContent {
-                                VStack(alignment: .trailing, spacing: 2) {
+                                VStack(alignment: .trailing, spacing: dp(2)) {
                                     Text(row.value).foregroundStyle(Color.hqLabel).monospacedDigit()
                                     if let note = row.note {
                                         Text(note).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
@@ -478,21 +478,21 @@ struct UsageLimitsView: View {
             switch model.load {
             case .loading:
                 Section {
-                    HStack(spacing: 10) {
+                    HStack(spacing: dp(10)) {
                         ProgressView().controlSize(.small)
                         Text("Checking your plans…").foregroundStyle(Color.hqLabel2)
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, dp(4))
                     .accessibilityIdentifier("usage.loading")
                 }
             case .failed(let reason):
                 Section {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: dp(8)) {
                         Text("Couldn’t read your plans.").foregroundStyle(Color.hqLabel)
                         Text(reason).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                         Button("Try Again") { model.retry() }.hqBorderedButtonStyle()
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, dp(4))
                     .accessibilityIdentifier("usage.failed")
                 }
             case .ready:
@@ -545,7 +545,7 @@ struct UsageLimitsView: View {
                 }
             } header: {
                 HQSectionLabel {
-                    HStack(spacing: 8) {
+                    HStack(spacing: dp(8)) {
                         Text([block.title, block.account].compactMap { $0 }.joined(separator: " · "))
                         if block.current { UsageThisChatBadge() }
                     }
@@ -583,7 +583,7 @@ struct UsageLimitsView: View {
     /// [mac-audit] Owner 2026-11-02 (#23): "No Balance Reported 1 ›" read as a count of balances. The fold's row says it
     /// plainly and names whose ("Balance not reported" over "OpenRouter"); the fold still opens to each one's note.
     private var quietLabel: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: dp(2)) {
             Text("Balance not reported").foregroundStyle(Color.hqLabel)
             if !quietOpen {   // open, the rows under it name them
                 Text(quietBalances.map(\.title).formatted(.list(type: .and)))
@@ -609,7 +609,7 @@ struct UsageLimitsView: View {
                         Button {
                             withAnimation(HQMotion.swiftUI(.smooth(duration: HQMotion.pane))) { quietOpen.toggle() }
                         } label: {
-                            HStack(spacing: 8) {
+                            HStack(spacing: dp(8)) {
                                 quietLabel.frame(maxWidth: .infinity, alignment: .leading)
                                 MacChevron().rotationEffect(.degrees(quietOpen ? 90 : 0))
                             }
@@ -649,10 +649,10 @@ struct UsageBalanceRowView: View {
     var body: some View {
         // Beside the name the value sits on its first line. A spinner has no text baseline (it pushed "Checking…" below
         // the name), so that row is centred instead: it has no note, so its name is one line.
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(alignment: row.balance == .checking ? .center : .firstTextBaseline, spacing: 8))
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(4)))
+            : AnyLayout(HStackLayout(alignment: row.balance == .checking ? .center : .firstTextBaseline, spacing: dp(8)))
         layout {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: dp(2)) {
                 Text(row.label).foregroundStyle(Color.hqLabel)
                 if let note = row.note {
                     Text(note).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
@@ -661,7 +661,7 @@ struct UsageBalanceRowView: View {
             if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
             // The value keeps its line and the name and note wrap first ("Balance not available" beside a note broke
             // in two).
-            HStack(spacing: 6) {
+            HStack(spacing: dp(6)) {
                 if row.balance == .checking { ProgressView().controlSize(.small) }
                 Text(row.value(money: { BillingText.money($0) }))
                     .foregroundStyle(amount ? Color.hqLabel : Color.hqLabel2)
@@ -670,7 +670,7 @@ struct UsageBalanceRowView: View {
             }
             .layoutPriority(1)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, dp(2))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("usage.balance.\(row.provider)")
     }
@@ -688,13 +688,13 @@ struct UsageQuietBalanceRow: View {
     var row: UsageBalanceRow
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: dp(2)) {
             Text(row.label).foregroundStyle(Color.hqLabel2)
             if let note = row.note {
                 Text(note).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, dp(2))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("usage.balance.\(row.provider)")
     }
@@ -738,7 +738,7 @@ private struct UsagePaceLabel: View {
 private struct UsageIconLabelStyle: LabelStyle {
     var icon: Color
     func makeBody(configuration: Configuration) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
             configuration.icon.foregroundStyle(icon).imageScale(.small)
             configuration.title
         }
@@ -762,16 +762,16 @@ struct UsageBar: View {
                     .frame(width: left > 0 ? max(height, width * left) : 0)
                 if let elapsed, elapsed > 0.02, elapsed < 0.98 {
                     // An even pace leaves 1 − elapsed: a bar short of the tick is ahead of it.
-                    RoundedRectangle(cornerRadius: 1)
+                    RoundedRectangle(cornerRadius: 2)
                         .fill(Color.hqLabel2)
-                        .frame(width: 2, height: height + 6)
+                        .frame(width: dp(2), height: height + dp(6))
                         .offset(x: width * (1 - elapsed) - 1)
                 }
             }
             .frame(height: height)
             .frame(maxHeight: .infinity)
         }
-        .frame(height: height + 6)
+        .frame(height: height + dp(6))
         .accessibilityHidden(true)
     }
 }
@@ -784,9 +784,9 @@ struct UsageThisChatBadge: View {
             .textCase(nil)
             .tracking(0)   // Desktop Look's headers are letter-spaced capitals; the badge stays a word
             .foregroundStyle(Color.hqTint)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(Capsule().fill(Color.hqTint.opacity(0.14)))
+            .padding(.horizontal, dp(8))
+            .padding(.vertical, dp(2))
+            .background(Capsule().fill(Color.hqTint.opacity(0.12)))
     }
 }
 
@@ -796,13 +796,13 @@ struct UsageNoteRow: View {
 
     var body: some View {
         let warns = note.hasPrefix("Used up") || note.localizedCaseInsensitiveContains("rate limited")
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
             Image(systemName: warns ? "exclamationmark.circle.fill" : "info.circle")
                 .foregroundStyle(warns ? Color.hqOrange : Color.hqLabel2)
                 .imageScale(.small)
             Text(note).font(Font.hq(.subheadline)).foregroundStyle(warns ? Color.hqLabel : Color.hqLabel2)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
         .accessibilityElement(children: .combine)
     }
 }
@@ -815,11 +815,11 @@ struct UsageHeadlineCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 16))
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(12)))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: dp(16)))
         layout {
             ring
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text([block.title, block.account].compactMap { $0 }.joined(separator: " · "))
                     .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                 Text(gauge.title).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
@@ -827,12 +827,12 @@ struct UsageHeadlineCard: View {
                     Text(reset).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).monospacedDigit()
                 }
                 if let pace = gauge.pace {
-                    UsagePaceLabel(pace: pace).font(Font.hq(.footnote)).padding(.top, 2)
+                    UsagePaceLabel(pace: pace).font(Font.hq(.footnote)).padding(.top, dp(2))
                 }
             }
             if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
         }
-        .padding(.vertical, 10)
+        .padding(.vertical, dp(10))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(block.title), \(gauge.title)")
         .accessibilityValue([gauge.detail, gauge.pace?.text].compactMap { $0 }.joined(separator: ". "))
@@ -841,10 +841,10 @@ struct UsageHeadlineCard: View {
 
     private var ring: some View {
         ZStack {
-            Circle().stroke(Color.hqFill3, lineWidth: 8)
+            Circle().stroke(Color.hqFill3, lineWidth: dp(8))
             Circle()
                 .trim(from: 0, to: max(0.001, gauge.left))
-                .stroke(usageColor(gauge.left), style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                .stroke(usageColor(gauge.left), style: StrokeStyle(lineWidth: dp(8), lineCap: .round))
                 .rotationEffect(.degrees(-90))
             VStack(spacing: -1) {
                 Text(UsageLimitsModel.percent(gauge.left))
@@ -854,9 +854,9 @@ struct UsageHeadlineCard: View {
                     .lineLimit(1)
                 Text("left").font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel2)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, dp(10))
         }
-        .frame(width: 76, height: 76)
+        .frame(width: dp(76), height: dp(76))
         .animation(HQMotion.reduced ? nil : .smooth(duration: 0.35), value: gauge.left)
     }
 }
@@ -878,7 +878,7 @@ struct UsageGaugeRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             HStack(alignment: .firstTextBaseline) {
                 Text(gauge.title).foregroundStyle(Color.hqLabel)
                 Spacer(minLength: 8)
@@ -889,8 +889,8 @@ struct UsageGaugeRow: View {
             }
             UsageBar(left: gauge.left, elapsed: gauge.elapsed)
                 .animation(HQMotion.reduced ? nil : .smooth(duration: 0.35), value: gauge.left)
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .center, spacing: dp(8)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     if let reset = resetLine(gauge, now: now) {
                         Text(reset).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).monospacedDigit()
                     }
@@ -904,18 +904,18 @@ struct UsageGaugeRow: View {
                         Image(systemName: reminder ? "bell.fill" : "bell")
                             .font(Font.hq(.body))
                             .foregroundStyle(reminder ? Color.hqTint : Color.hqLabel2)
-                            .frame(width: 44, height: 44)
+                            .frame(width: dp(44), height: dp(44))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
-                    .padding(.vertical, -12)   // a 44 pt target that doesn't grow the row
+                    .padding(.vertical, -dp(12))   // a 44 pt target that doesn't grow the row
                     .accessibilityLabel(reminder ? "Cancel Reset Reminder" : "Remind Me When It Resets")
                     .help(reminder ? "Cancel Reset Reminder" : "Remind Me When It Resets")   // [mac] the pointer's tip
                     .accessibilityIdentifier("usage.remind.\(gauge.id)")
                 }
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, dp(6))
         .contextMenu {
             if let at = gauge.resetsAt, at > now, let toggleReminder {
                 Button(action: toggleReminder) {

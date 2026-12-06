@@ -312,6 +312,10 @@ merged here; their reports and the merge log are in `docs/m2-stream-reports.md`.
   `UITests/push/` against `scripts/fixtures/push-gateway.py` (port 9810–9819; deliveries via `xcrun simctl push`).
 - The notification center delegate uses the completion-handler forms and finishes them on the main thread: with the
   async forms Swift called UIKit's completion off main and UIKit raised "Call must be made on main thread" on a tap.
+- Read alerts leave Notification Center (issue 784): a chat coming on screen, the app coming back to the chat on screen,
+  or the chat uncovered (`LiveChatSession.covered`: a page pushed over it) withdraws its alerts by thread; while covered
+  it isn't reported as viewing. The add-on's silent `read` push (sent when another device opens a chat whose reply
+  alerted) withdraws them too (`AppDelegate` → `NotificationHub.withdrawDeliveredNow`).
 
 ## Share extension (m9/share, docs/spec/3x-share.md)
 

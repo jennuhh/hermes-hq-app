@@ -264,8 +264,10 @@ enum PreviewActEngine {
           host.showPopover();
         }
       } catch (_) {}
-      const state = { host, layer, pins: [], raf: 0 };
+      const state = { host, layer, pins: [], raf: 0, listening: false, mo: null, ro: null };
       const syncPins = () => {
+        state.raf = 0;
+        if (doc.hidden) return;
         state.pins = state.pins.filter((p) => {
           if (!doc.contains(p.el)) {
             p.box.remove();
@@ -277,14 +279,39 @@ enum PreviewActEngine {
           p.box.style.setProperty('height', Math.max(8, Math.round(r.height + 6)) + 'px');
           return true;
         });
-        if (state.pins.length > 0) {
-          state.raf = win.requestAnimationFrame(syncPins);
-        } else {
-          state.raf = 0;
-        }
+        if (state.pins.length === 0) state.stopListening();
+      };
+      const scheduleSync = () => {
+        if (doc.hidden || state.pins.length === 0 || state.raf) return;
+        state.raf = win.requestAnimationFrame(syncPins);
+      };
+      state.stopListening = () => {
+        if (!state.listening) return;
+        state.listening = false;
+        win.removeEventListener('scroll', scheduleSync, true);
+        win.removeEventListener('resize', scheduleSync);
+        doc.removeEventListener('visibilitychange', scheduleSync);
+        if (state.mo) { state.mo.disconnect(); state.mo = null; }
+        if (state.ro) { state.ro.disconnect(); state.ro = null; }
+        if (state.raf) { win.cancelAnimationFrame(state.raf); state.raf = 0; }
       };
       state.ensureLoop = () => {
-        if (!state.raf && state.pins.length > 0) state.raf = win.requestAnimationFrame(syncPins);
+        if (state.pins.length === 0) { state.stopListening(); return; }
+        if (!state.listening) {
+          state.listening = true;
+          win.addEventListener('scroll', scheduleSync, { capture: true, passive: true });
+          win.addEventListener('resize', scheduleSync, { passive: true });
+          doc.addEventListener('visibilitychange', scheduleSync);
+          if (typeof MutationObserver !== 'undefined' && doc.body) {
+            state.mo = new MutationObserver(scheduleSync);
+            state.mo.observe(doc.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'class', 'hidden'] });
+          }
+          if (typeof ResizeObserver !== 'undefined' && doc.documentElement) {
+            state.ro = new ResizeObserver(scheduleSync);
+            state.ro.observe(doc.documentElement);
+          }
+        }
+        scheduleSync();
       };
       w.__hermesOverlay = state;
       return state;

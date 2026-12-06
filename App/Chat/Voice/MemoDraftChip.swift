@@ -13,7 +13,7 @@ final class MemoDraftChip: UIView {
         view.cornerConfiguration = .capsule()
         return view
     }()
-    private let playButton = UIButton(type: .system)
+    private let playButton = UIButton(type: .system).hqPad()
     private let title = UILabel()
     private let status = UILabel()
     private let removeButton = UIControl()
@@ -47,9 +47,9 @@ final class MemoDraftChip: UIView {
         glass.contentView.addSubview(status)
         removeCircle.backgroundColor = ChatPalette.fill2
         removeCircle.isUserInteractionEnabled = false
-        removeCircle.layer.cornerRadius = 16
+        removeCircle.layer.cornerRadius = dp(16)
         removeButton.addSubview(removeCircle)
-        removeGlyph.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+        removeGlyph.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(12), weight: .semibold))
         removeGlyph.tintColor = ChatPalette.label2
         removeGlyph.contentMode = .center
         removeGlyph.isUserInteractionEnabled = false
@@ -91,7 +91,7 @@ final class MemoDraftChip: UIView {
         let playing = player.state(of: memo.path) == .playing
         let failed = player.failed.contains(memo.path)
         playButton.setImage(UIImage(systemName: playing ? "pause.fill" : "play.fill",
-                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)), for: .normal)
+                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(16), weight: .semibold)), for: .normal)
         playButton.accessibilityLabel = failed ? "Try voice memo again" : playing ? "Pause Voice Memo" : "Play Voice Memo"
         title.text = "Voice Memo \(MemoPolicy.total(memo.seconds))"
         status.text = statusText
@@ -100,26 +100,26 @@ final class MemoDraftChip: UIView {
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        let titleW = ceil(title.sizeThatFits(CGSize(width: 1000, height: 44)).width)
-        let statusW = status.isHidden ? 0 : ceil(status.sizeThatFits(CGSize(width: 1000, height: 44)).width)
+        let titleW = ceil(title.sizeThatFits(CGSize(width: dp(1000), height: dp(44))).width)
+        let statusW = status.isHidden ? 0 : ceil(status.sizeThatFits(CGSize(width: dp(1000), height: dp(44))).width)
         return CGSize(width: min(size.width, 44 + max(titleW, statusW) + 4 + 44), height: ComposerView.memoChipHeight)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         glass.frame = bounds
-        playButton.frame = CGRect(x: 0, y: 0, width: 44, height: bounds.height)
-        removeButton.frame = CGRect(x: bounds.width - 44, y: 0, width: 44, height: bounds.height)
-        removeCircle.frame = CGRect(x: 6, y: (bounds.height - 32) / 2, width: 32, height: 32)
+        playButton.frame = CGRect(x: 0, y: 0, width: dp(44), height: bounds.height)
+        removeButton.frame = CGRect(x: bounds.width - dp(44), y: 0, width: dp(44), height: bounds.height)
+        removeCircle.frame = CGRect(x: dp(6), y: (bounds.height - dp(32)) / 2, width: dp(32), height: dp(32))
         removeGlyph.frame = removeButton.bounds
-        let textX: CGFloat = 44
-        let textW = max(0, bounds.width - 44 - 44 - 4)
+        let textX: CGFloat = dp(44)
+        let textW = max(0, bounds.width - dp(44) - dp(44) - dp(4))
         let titleH = ceil(title.font.lineHeight)
         if status.isHidden {
             title.frame = CGRect(x: textX, y: (bounds.height - titleH) / 2, width: textW, height: titleH)
         } else {
             let statusH = ceil(status.font.lineHeight)
-            let gap: CGFloat = 2   // [ui-sizing] the two lines touched
+            let gap: CGFloat = dp(2)   // [ui-sizing] the two lines touched
             let top = (bounds.height - titleH - gap - statusH) / 2
             title.frame = CGRect(x: textX, y: top, width: textW, height: titleH)
             status.frame = CGRect(x: textX, y: top + titleH + gap, width: textW, height: statusH)

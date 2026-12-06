@@ -143,23 +143,41 @@ import UIKit
 
     func entry(_ session: String) -> Entry? { directory[session] }
 
+    private static let savedFacesKey = "hqn.pushFaces.signatures"
+    private var persistsFaceSignatures = false
+
+    /// [battery] Load persisted face signatures on the shared singleton so unchanged bot faces aren't re-rendered and
+    /// written to Keychain on every launch (fresh test instances stay isolated in memory).
+    private func ensurePersistedFacesLoaded() {
+        guard self === Self.shared, !persistsFaceSignatures else { return }
+        persistsFaceSignatures = true
+        if let saved = UserDefaults.standard.dictionary(forKey: Self.savedFacesKey) as? [String: Int] {
+            for (k, v) in saved where savedFaces[k] == nil { savedFaces[k] = v }
+        }
+    }
+
     /// The bot's round face for pushed alerts, saved where the extension reads it (by account and profile).
     /// `signature` names what the face is drawn from (its head record): an unchanged bot is never drawn or written again.
     func saveFace(profile: String, signature: Int, account: String?, image: () -> UIImage?) {
         guard let account, !profile.isEmpty else { return }
+        ensurePersistedFacesLoaded()
         let key = account + "\n" + profile
         guard savedFaces[key] != signature, let png = Self.roundPNG(image()) else { return }
-        if PushFaces.save(png, account: account, profile: profile) { savedFaces[key] = signature }
+        if PushFaces.save(png, account: account, profile: profile) {
+            savedFaces[key] = signature
+            if persistsFaceSignatures { UserDefaults.standard.set(savedFaces, forKey: Self.savedFacesKey) }
+        }
     }
 
-    /// [photoheads] Whether `saveFace` would draw and write this face (false: this run already saved it as it is).
+    /// [photoheads] Whether `saveFace` would draw and write this face (false: already saved as it is).
     func needsFace(profile: String, signature: Int, account: String) -> Bool {
-        !profile.isEmpty && savedFaces[account + "\n" + profile] != signature
+        ensurePersistedFacesLoaded()
+        return !profile.isEmpty && savedFaces[account + "\n" + profile] != signature
     }
 
     static func roundPNG(_ image: UIImage?) -> Data? {
         guard let image else { return nil }
-        let size = CGSize(width: 120, height: 120), rect = CGRect(origin: .zero, size: size)
+        let size = CGSize(width: dp(120), height: dp(120)), rect = CGRect(origin: .zero, size: size)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         return UIGraphicsImageRenderer(size: size, format: format).pngData { _ in
@@ -415,12 +433,18 @@ import UIKit
     /// UX study #257: a chat came on screen: its delivered alerts (by thread, the chat's stored id) go.
     func withdrawDelivered(thread: String) {
         guard NotificationRules.valid(thread) else { return }
-        Task {
-            let center = UNUserNotificationCenter.current()
-            let ids = await center.deliveredNotifications().filter { $0.request.content.threadIdentifier == thread }
-                .map { $0.request.identifier }
-            if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
-        }
+        Task { await withdrawDeliveredNow(thread: thread) }
+    }
+
+    /// Issue 784: the same, finished before it returns (the add-on's silent "read" push: the chat was read on another
+    /// device, and iOS may suspend the app right after).
+    func withdrawDeliveredNow(thread: String) async {
+        guard NotificationRules.valid(thread) else { return }
+        let center = UNUserNotificationCenter.current()
+        let ids = await center.deliveredNotifications().filter { $0.request.content.threadIdentifier == thread }
+            .map { $0.request.identifier }
+        if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+        AppLog.note("notify", "read: \(ids.count) withdrawn")
     }
 
     // MARK: Delegate
@@ -452,6 +476,12 @@ import UIKit
             // a simulator only delivers it with words): answered, never shown.
             if remote["kind"] as? String == "device" {
                 Task { await DeviceAccessCenter.shared.woke() }
+                return []
+            }
+            // Issue 784: a chat read on another device reached the app on screen as a presented push (silent from the
+            // add-on; a simulator only delivers it with words): its alerts go, and nothing shows.
+            if remote["kind"] as? String == "read" {
+                if let session = remote["session"] as? String { Task { await self.withdrawDeliveredNow(thread: session) } }
                 return []
             }
             // [tasks] The list changed on the computer: read it again (the alert still shows).

@@ -32,7 +32,7 @@ final class ModelChip: UIControl {
     private let plainFill = UIView()
     private static let size: CGFloat = 15
     /// Room either side of the words in a bubble fitted to them (its label sits 12 pt in, so the words get 10 more).
-    private static let fittedPad: CGFloat = 22
+    private static let fittedPad: CGFloat = MacIdiom.pt(22)
 
     /// The bubble's width in `room` at `height`: the name plus 22 pt either side, never narrower than a capsule twice as
     /// long as it is high (a short name like "o3" still reads as the bubble, not a disc), never wider than the room.
@@ -53,7 +53,7 @@ final class ModelChip: UIControl {
         if let bare = title.bareName, !bare.isEmpty { names.append(bare) }
         names.append(ModelNames.compactModelName(title.bareName.flatMap { $0.isEmpty ? nil : $0 } ?? title.name))
         let narrowest = names.map { ceil(TextFit.oneLineWidth(attributed($0, font))) }.min() ?? 0
-        return narrowest + 24 + 2
+        return narrowest + dp(24) + 2
     }
 
     override init(frame: CGRect) {
@@ -114,7 +114,7 @@ final class ModelChip: UIControl {
             plainFill.layer.cornerCurve = .continuous
             plainFill.backgroundColor = ChatPalette.fill3
         }
-        let inset: CGFloat = 12
+        let inset = dp(12)
         label.frame = bounds.insetBy(dx: inset, dy: 0)
         relabel()
     }
@@ -124,7 +124,7 @@ final class ModelChip: UIControl {
     private func relabel() {
         guard let title else { label.attributedText = nil; accessibilityValue = nil; return }
         let font = HQFont.system(ofSize: Self.size)
-        let room = max(0, bounds.width - 24)
+        let room = max(0, bounds.width - dp(24))
         var tries: [NSAttributedString] = [attributed(title.name, font)]
         if let bare = title.bareName, !bare.isEmpty, bare != title.name { tries.append(attributed(bare, font)) }
         let plain = title.bareName.flatMap { $0.isEmpty ? nil : $0 } ?? title.name

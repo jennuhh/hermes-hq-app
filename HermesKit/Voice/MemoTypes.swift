@@ -83,3 +83,30 @@ nonisolated enum MemoTip: String, Sendable, Equatable {
 nonisolated enum MemoHaptic: Sendable, Equatable {
     case recording, lock, cancelArmed
 }
+
+/// What the chat composer's microphone button starts (Settings › Voice › Mic Button).
+nonisolated enum MicButtonMode: String, CaseIterable, Sendable, Equatable {
+    case memo
+    case dictate
+
+    static let settingKey = "hq.voice.micButtonMode"
+    static let didChange = Notification.Name("hq.voice.micButtonMode.changed")
+
+    #if DEBUG
+    /// `-HQDebugMicButtonMode dictate|memo` (this launch only).
+    nonisolated(unsafe) static var debugOverride: MicButtonMode?
+    #endif
+
+    static var chosen: MicButtonMode {
+        get {
+            #if DEBUG
+            if let debugOverride { return debugOverride }
+            #endif
+            return UserDefaults.standard.string(forKey: settingKey).flatMap(MicButtonMode.init(rawValue:)) ?? .memo
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: settingKey)
+            NotificationCenter.default.post(name: didChange, object: nil)
+        }
+    }
+}

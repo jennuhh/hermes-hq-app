@@ -42,11 +42,8 @@ extension SessionsTests {
         swipe(row(app, "s-recipes"), left: true)
         XCTAssertTrue(app.buttons["Delete"].waitForExistence(timeout: 3))
         app.buttons["Delete"].tap()
-        let confirm = app.buttons["Delete Chat"].firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
-        confirm.tap()
         let delete = app.alerts["Couldn’t Delete Chat"]
-        XCTAssertTrue(delete.waitForExistence(timeout: 10))
+        XCTAssertTrue(delete.waitForExistence(timeout: 25))   // [undo-delete] sent when the "Chat Deleted" toast ends
         XCTAssertTrue(delete.staticTexts.allElementsBoundByIndex.map(\.label).contains { $0.hasPrefix("Only the old password sign-in can change this chat") })
         shot(app, "B8-delete-refused-\(look)")
         delete.buttons["OK"].tap()

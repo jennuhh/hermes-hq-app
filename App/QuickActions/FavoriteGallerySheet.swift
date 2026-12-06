@@ -38,11 +38,13 @@ enum FavoriteGallerySheet {
 }
 
 private final class FavoriteGalleryHost: UIHostingController<HQScaledRoot<FavoriteGalleryView>> {
+    private let liveModel: FavoritesLiveModel
     private let pictures: FavoriteTilePictures?
     private let onAddTile: (QuickTile) -> Void
     private let onApplyPreset: ([QuickTile], Bool) -> Void
     private let onCreateCustomTile: () -> Void
     private let pageId: String
+    private var finished = false
 
     init(
         liveModel: FavoritesLiveModel,
@@ -54,6 +56,7 @@ private final class FavoriteGalleryHost: UIHostingController<HQScaledRoot<Favori
         onApplyPreset: @escaping ([QuickTile], Bool) -> Void,
         onCreateCustomTile: @escaping () -> Void
     ) {
+        self.liveModel = liveModel
         self.pictures = pictures
         self.onAddTile = onAddTile
         self.onApplyPreset = onApplyPreset
@@ -66,7 +69,6 @@ private final class FavoriteGalleryHost: UIHostingController<HQScaledRoot<Favori
             dashboardTiles: tiles,
             pictures: pictures,
             onQuickAdd: { tile in
-                PagesHaptics.success()
                 weakSelf?.finishAdding(tile)
             },
             onConfigure: { choice in
@@ -76,7 +78,11 @@ private final class FavoriteGalleryHost: UIHostingController<HQScaledRoot<Favori
                 weakSelf?.applyPreset(preset)
             },
             onCreateCustomTile: {
-                weakSelf?.dismiss(animated: true) {
+                guard let self = weakSelf, !self.finished else { return }
+                self.finished = true
+                self.view.isUserInteractionEnabled = false
+                self.navigationController?.view.isUserInteractionEnabled = false
+                self.dismiss(animated: true) {
                     onCreateCustomTile()
                 }
             }
@@ -93,29 +99,39 @@ private final class FavoriteGalleryHost: UIHostingController<HQScaledRoot<Favori
     @MainActor required dynamic init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     private func finishAdding(_ tile: QuickTile) {
+        guard !finished else { return }
+        finished = true
+        PagesHaptics.success()
+        view.isUserInteractionEnabled = false
+        navigationController?.view.isUserInteractionEnabled = false
         var stamped = tile
         if pageId != FavoritePage.mainId { stamped.pageId = pageId }
         dismiss(animated: true) { [onAddTile] in onAddTile(stamped) }
     }
 
     private func openSetup(for choice: QuickActionChoice) {
+        guard !finished else { return }
         PagesHaptics.selection()
         let setup = QuickActionSetup.page(
             tile: choice.newTile(),
             isNew: true,
-            pictures: choice.kind == .dashboardTile ? pictures : nil
+            pictures: choice.kind == .dashboardTile ? pictures : nil,
+            liveModel: liveModel
         ) { [weak self] saved in
-            PagesHaptics.success()
             self?.finishAdding(saved)
         }
         navigationController?.pushViewController(setup, animated: true)
     }
 
     private func applyPreset(_ preset: FavoritePreset) {
+        guard !finished else { return }
+        finished = true
+        PagesHaptics.success()
+        view.isUserInteractionEnabled = false
+        navigationController?.view.isUserInteractionEnabled = false
         let bot = MainTabController.current?.services.bots.first.map { (profile: $0.id, name: $0.name) }
         let goal = TasksHub.current?.goals.first { $0.state == .active }.map { (id: $0.id, title: $0.title) }
         let tiles = preset.tiles(bot: bot, goal: goal, pageId: pageId)
-        PagesHaptics.success()
         dismiss(animated: true) { [onApplyPreset] in onApplyPreset(tiles, false) }
     }
 }
@@ -160,6 +176,8 @@ private struct FavoriteGalleryView: View {
                   choice: Self.makeChoice(.needsYou, "Needs You", "Waiting bots, tasks & jobs")),
             .init(id: "tasks", kind: .tasks, title: "Today’s Tasks", subtitle: "Live checklist with check-off", defaultSize: .wide,
                   choice: Self.makeChoice(.tasks, "Tasks List", "Today, Upcoming, or any list")),
+            .init(id: "proactivity", kind: .proactivity, title: "Proactivity", subtitle: "Check-ins, offered tasks & open items", defaultSize: .wide,
+                  choice: Self.makeChoice(.proactivity, "Proactivity", "Check-ins, offered tasks & open items")),
             .init(id: "approvals", kind: .approvals, title: "Approvals", subtitle: "One-tap Allow / Deny & questions", defaultSize: .wide,
                   choice: Self.makeChoice(.approvals, "Approvals & Questions", "Approve tools & answer bots inline")),
             .init(id: "inline-ask", kind: .inlineAsk, title: "Inline Ask", subtitle: "Ask a bot right on Favorites", defaultSize: .wide,
@@ -213,65 +231,65 @@ private struct FavoriteGalleryView: View {
     var body: some View {
         let _ = Theme.touch()
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: dp(24)) {
                 if trimmed.isEmpty {
                     customTileHero
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, dp(16))
                 }
 
                 if !widgetSpecs.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: dp(10)) {
                         galleryHeader("Live Cards", detail: "Tap a preview to customize, or + to add right away")
-                            .padding(.horizontal, 16)
+                            .padding(.horizontal, dp(16))
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(alignment: .top, spacing: 12) {
+                            HStack(alignment: .top, spacing: dp(12)) {
                                 ForEach(widgetSpecs) { spec in
                                     widgetGalleryItem(spec)
                                 }
                             }
-                            .padding(.horizontal, 16)
+                            .padding(.horizontal, dp(16))
                         }
                     }
                 }
 
                 if trimmed.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: dp(10)) {
                         galleryHeader("Starter Layouts", detail: "Complete setups you can drop onto this page")
-                            .padding(.horizontal, 16)
+                            .padding(.horizontal, dp(16))
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(alignment: .top, spacing: 12) {
+                            HStack(alignment: .top, spacing: dp(12)) {
                                 ForEach(FavoritePreset.allCases) { preset in
                                     presetGalleryCard(preset)
                                 }
                             }
-                            .padding(.horizontal, 16)
+                            .padding(.horizontal, dp(16))
                         }
                     }
                 }
 
                 if !matchingDashboardTiles.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: dp(10)) {
                         galleryHeader("Your Dashboard Tiles", detail: "Live HTML & bot-made tiles")
-                            .padding(.horizontal, 16)
+                            .padding(.horizontal, dp(16))
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(alignment: .top, spacing: 12) {
+                            HStack(alignment: .top, spacing: dp(12)) {
                                 ForEach(matchingDashboardTiles) { choice in
                                     dashboardTileGalleryCard(choice)
                                 }
                             }
-                            .padding(.horizontal, 16)
+                            .padding(.horizontal, dp(16))
                         }
                     }
                 }
 
                 ForEach(actionGroups, id: \.title) { group in
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: dp(8)) {
                         galleryHeader(group.title, detail: nil)
-                            .padding(.horizontal, 16)
+                            .padding(.horizontal, dp(16))
                         VStack(spacing: 0) {
                             ForEach(Array(group.items.enumerated()), id: \.element.id) { idx, item in
                                 Button { onConfigure(item) } label: {
-                                    HStack(spacing: 12) {
+                                    HStack(spacing: dp(12)) {
                                         QuickTileIcon(symbol: item.symbol, color: item.color, side: HQFont.scaled(30))
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(item.title)
@@ -288,19 +306,19 @@ private struct FavoriteGalleryView: View {
                                             .font(Font.hq(.caption).weight(.semibold))
                                             .foregroundStyle(Color.hqLabel3)
                                     }
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 10)
+                                    .padding(.horizontal, dp(14))
+                                    .padding(.vertical, dp(10))
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("favorites.gallery.\(item.id)")
                                 if idx < group.items.count - 1 {
-                                    Divider().overlay(Color.hqStroke).padding(.leading, 56)
+                                    Divider().overlay(Color.hqStroke).padding(.leading, dp(56))
                                 }
                             }
                         }
-                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(uiColor: HQPalette.sheetCard)))
-                        .padding(.horizontal, 16)
+                        .background(RoundedRectangle(cornerRadius: dp(16), style: .continuous).fill(Color(uiColor: HQPalette.sheetCard)))
+                        .padding(.horizontal, dp(16))
                     }
                 }
 
@@ -308,18 +326,19 @@ private struct FavoriteGalleryView: View {
                     Text("No widgets, actions, or pages match “\(trimmed)”.")
                         .font(Font.hq(.body))
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 12)
+                        .padding(.horizontal, dp(16))
+                        .padding(.top, dp(12))
                 }
             }
-            .padding(.vertical, 12)
+            .padding(.vertical, dp(12))
         }
         .background(Color(uiColor: HQPalette.sheetPage))
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search widgets, tiles, actions & pages")
+        .task { liveModel.ensureProactivityLoaded(for: nil) }
     }
 
     private func galleryHeader(_ title: String, detail: String?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: dp(2)) {
             Text(title)
                 .font(Font.hq(.headline))
                 .foregroundStyle(Color.hqLabel)
@@ -333,16 +352,16 @@ private struct FavoriteGalleryView: View {
 
     private var customTileHero: some View {
         Button { onCreateCustomTile() } label: {
-            HStack(spacing: 14) {
+            HStack(spacing: dp(14)) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: dp(14), style: .continuous)
                         .fill(Color.hqTint.gradient)
                         .frame(width: HQFont.scaled(46), height: HQFont.scaled(46))
                     Image(systemName: "sparkles")
                         .font(Font.hq(.title3).weight(.semibold))
                         .foregroundStyle(Color.hqOnTint)
                 }
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text("Build a Custom Tile")
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
@@ -355,15 +374,15 @@ private struct FavoriteGalleryView: View {
                 Text("Create")
                     .font(Font.hq(.caption).weight(.semibold))
                     .foregroundStyle(Color.hqOnTint)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, dp(12))
+                    .padding(.vertical, dp(6))
                     .background(Capsule().fill(Color.hqTint))
             }
-            .padding(14)
+            .padding(dp(14))
             .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: dp(18), style: .continuous)
                     .fill(Color(uiColor: HQPalette.sheetCard))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.hqTint.opacity(0.28), lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: dp(18), style: .continuous).stroke(Color.hqTint.opacity(0.32), lineWidth: 1))
             )
             .contentShape(Rectangle())
         }
@@ -376,24 +395,24 @@ private struct FavoriteGalleryView: View {
         let canQuickAdd = (!spec.kind.needsBot && spec.kind != .goal && spec.kind != .groupChat && spec.kind != .chatSession)
             || (spec.kind.needsBot && liveModel.bots.first != nil)
         let cardWidth: CGFloat = spec.defaultSize == .small ? 176 : 258
-        let cardHeight: CGFloat = 184
+        let cardHeight: CGFloat = dp(184)
 
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: dp(8)) {
             Button { onConfigure(spec.choice) } label: {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    RoundedRectangle(cornerRadius: dp(18), style: .continuous)
                         .fill(Color(uiColor: HQPalette.sheetCard))
-                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.hqStroke, lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: dp(18), style: .continuous).stroke(Color.hqStroke, lineWidth: 1))
                     livePreview(for: previewTile, size: spec.defaultSize)
                         .allowsHitTesting(false)
                 }
                 .frame(width: cardWidth, height: cardHeight)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: dp(18), style: .continuous))
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("favorites.gallery.widget.\(spec.id)")
 
-            HStack(spacing: 6) {
+            HStack(spacing: dp(6)) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(spec.title)
                         .font(Font.hq(.footnote).weight(.semibold))
@@ -466,6 +485,19 @@ private struct FavoriteGalleryView: View {
             FavoriteInlineAskCard(tile: tile, model: liveModel, size: size, dimmed: false, onOpenChat: { _ in })
         case .livePeek:
             FavoriteLivePeekCard(tile: tile, model: liveModel, size: size, onOpenBrowser: { _ in }, onOpenScreen: { _ in })
+        case .proactivity:
+            FavoriteProactivityCard(
+                tile: tile,
+                model: liveModel,
+                size: size,
+                dimmed: false,
+                maxRowsOverride: 2,
+                onOpenProactivity: { _ in },
+                onOpenSettings: { _ in },
+                onStartTask: { _, _ in },
+                onCheckIn: { _ in },
+                onTurnOn: { _ in }
+            )
         default:
             EmptyView()
         }
@@ -473,10 +505,10 @@ private struct FavoriteGalleryView: View {
 
     private func presetGalleryCard(_ preset: FavoritePreset) -> some View {
         Button { onApplyPreset(preset) } label: {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: dp(8)) {
                 FavoritePresetThumbnail(preset: preset)
-                    .frame(width: 132, height: 102)
-                VStack(alignment: .leading, spacing: 2) {
+                    .frame(width: dp(132), height: dp(102))
+                VStack(alignment: .leading, spacing: dp(2)) {
                     Text(preset.title)
                         .font(Font.hq(.footnote).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
@@ -486,13 +518,13 @@ private struct FavoriteGalleryView: View {
                         .foregroundStyle(Color.hqLabel2)
                         .lineLimit(2)
                 }
-                .frame(width: 132, alignment: .leading)
+                .frame(width: dp(132), alignment: .leading)
             }
-            .padding(10)
+            .padding(dp(10))
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: dp(16), style: .continuous)
                     .fill(Color(uiColor: HQPalette.sheetCard))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.hqStroke, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: dp(16), style: .continuous).stroke(Color.hqStroke, lineWidth: 1))
             )
             .contentShape(Rectangle())
         }
@@ -502,20 +534,20 @@ private struct FavoriteGalleryView: View {
 
     private func dashboardTileGalleryCard(_ choice: QuickActionChoice) -> some View {
         Button { onConfigure(choice) } label: {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: dp(6)) {
                 if let pin = choice.pin {
-                    DashboardTileThumb(pin: pin, pictures: pictures, side: 120)
+                    DashboardTileThumb(pin: pin, pictures: pictures, side: dp(120))
                 } else {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: dp(14), style: .continuous)
                         .fill(Color.hqFill3)
-                        .frame(width: 120, height: 120)
+                        .frame(width: dp(120), height: dp(120))
                         .overlay(Image(systemName: "chart.xyaxis.line").foregroundStyle(Color.hqTint))
                 }
                 Text(choice.title)
                     .font(Font.hq(.caption).weight(.semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
-                    .frame(width: 120, alignment: .leading)
+                    .frame(width: dp(120), alignment: .leading)
             }
             .contentShape(Rectangle())
         }

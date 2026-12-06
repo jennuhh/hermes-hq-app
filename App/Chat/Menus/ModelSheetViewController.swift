@@ -134,7 +134,13 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
         if let initialQuery, !initialQuery.isEmpty { MenusSheet.expand(self) }
         shownOffline = context.offline
         offlineWatch?.invalidate()
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.connectionChanged() } }
+        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, AppVisibility.shared.isVisible else { return }
+                self.connectionChanged()
+            }
+        }
+        timer.tolerance = 0.4
         RunLoop.main.add(timer, forMode: .common)
         offlineWatch = timer
     }
@@ -209,7 +215,7 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
         let words = context.offline ? Self.offlineWords : state == .loading ? ModelLoad.loadingWords : nil
         let lines = UIStackView()
         lines.axis = .vertical
-        lines.spacing = 2
+        lines.spacing = dp(2)
         if showsRefreshNotice {
             lines.addArrangedSubview(Self.headerLabel(ModelLoad.savedModelsNotice, id: "models.refresh-notice"))
         }
@@ -222,13 +228,13 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
             return
         }
         lines.translatesAutoresizingMaskIntoConstraints = false
-        let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 28))
+        let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: dp(28)))
         header.addSubview(lines)
         NSLayoutConstraint.activate([
-            lines.topAnchor.constraint(equalTo: header.topAnchor, constant: 4),
-            lines.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -6),
-            lines.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 20),
-            lines.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -20),
+            lines.topAnchor.constraint(equalTo: header.topAnchor, constant: dp(4)),
+            lines.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -dp(6)),
+            lines.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: dp(20)),
+            lines.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -dp(20)),
         ])
         tableView.tableHeaderView = header
         sizeHeader()
@@ -362,13 +368,13 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
         config.title = "Add Provider…"
         config.image = UIImage(systemName: "plus")
         config.imagePadding = 8
-        config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20)
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(10), leading: dp(20), bottom: dp(10), trailing: dp(20))
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var attributes = attributes
             attributes.font = HQFont.preferred(.body)
             return attributes
         }
-        let button = UIButton(configuration: config, primaryAction: addProviderAction)
+        let button = UIButton(configuration: config, primaryAction: addProviderAction).hqPad()
         button.contentHorizontalAlignment = .leading
         button.accessibilityIdentifier = "models.add-provider"
         // [model-facts] Under Add Provider…, the scope line (and what the prices are, once a row shows one).
@@ -378,7 +384,7 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
         footNote.textColor = HQPalette.label2
         footNote.numberOfLines = 0
         footNote.text = scope
-        let footer = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 96))
+        let footer = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: dp(96)))
         for v in [button, footNote] as [UIView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             footer.addSubview(v)
@@ -387,11 +393,11 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
             button.topAnchor.constraint(equalTo: footer.topAnchor),
             button.leadingAnchor.constraint(equalTo: footer.leadingAnchor),
             button.trailingAnchor.constraint(equalTo: footer.trailingAnchor),
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
-            footNote.topAnchor.constraint(equalTo: button.bottomAnchor, constant: 2),
-            footNote.leadingAnchor.constraint(equalTo: footer.leadingAnchor, constant: 20),
-            footNote.trailingAnchor.constraint(equalTo: footer.trailingAnchor, constant: -20),
-            footNote.bottomAnchor.constraint(equalTo: footer.bottomAnchor, constant: -16),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(48)),
+            footNote.topAnchor.constraint(equalTo: button.bottomAnchor, constant: dp(2)),
+            footNote.leadingAnchor.constraint(equalTo: footer.leadingAnchor, constant: dp(20)),
+            footNote.trailingAnchor.constraint(equalTo: footer.trailingAnchor, constant: -dp(20)),
+            footNote.bottomAnchor.constraint(equalTo: footer.bottomAnchor, constant: -dp(16)),
         ])
         return footer
     }()
@@ -601,7 +607,8 @@ final class ModelProviderHeader: UITableViewHeaderFooterView, UIContextMenuInter
         // MenusSectionHeader's type and grey, drawn as attributed words for the count and caret.
         var content = UIListContentConfiguration.header().hqScaled()
         content.textProperties.transform = .none
-        let font = DeviceWord.isMac && !Theme.isDesktop ? MacType.sectionHeader : HQFont.preferred(.footnote)
+        // [design-study step 2] the one section header's type (`HQSectionHeaderStyle`)
+        let font = DeviceWord.isMac && !Theme.isDesktop ? MacType.sectionHeader : HQSectionHeaderStyle.uiFont
         let words = NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.label2])
         if folded {
             words.append(NSAttributedString(string: "  \(count)", attributes: [.font: font, .foregroundColor: ChatPalette.label3]))
@@ -666,7 +673,7 @@ final class ModelRowCell: UITableViewCell {
     private let subtitle = UILabel()
     private let fact = UILabel()
     private let check = UIImageView(image: UIImage(systemName: "checkmark", withConfiguration: UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)))
-    private let star = UIButton(type: .system)
+    private let star = UIButton(type: .system).hqPad()
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -679,7 +686,7 @@ final class ModelRowCell: UITableViewCell {
         subtitle.numberOfLines = 0
         let labels = UIStackView(arrangedSubviews: [title, subtitle])
         labels.axis = .vertical
-        labels.spacing = 2
+        labels.spacing = dp(2)
         check.tintColor = ChatPalette.tint
         check.setContentHuggingPriority(.required, for: .horizontal)
         check.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -697,21 +704,21 @@ final class ModelRowCell: UITableViewCell {
         }
         // 9 pt top and bottom: a one-line row is 40 pt, and titles still wrap at the larger text sizes.
         NSLayoutConstraint.activate([
-            labels.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 9),
-            labels.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -9),
-            check.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor, constant: -4),
+            labels.topAnchor.constraint(equalTo: contentView.topAnchor, constant: dp(10)),
+            labels.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -dp(10)),
+            check.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor, constant: -dp(4)),
             check.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             check.widthAnchor.constraint(equalToConstant: Self.checkColumn),
-            labels.leadingAnchor.constraint(equalTo: check.trailingAnchor, constant: 6),
-            labels.trailingAnchor.constraint(lessThanOrEqualTo: fact.leadingAnchor, constant: -10),
+            labels.leadingAnchor.constraint(equalTo: check.trailingAnchor, constant: dp(6)),
+            labels.trailingAnchor.constraint(lessThanOrEqualTo: fact.leadingAnchor, constant: -dp(10)),
             fact.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            fact.trailingAnchor.constraint(equalTo: star.leadingAnchor, constant: -2),
-            star.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -6),
+            fact.trailingAnchor.constraint(equalTo: star.leadingAnchor, constant: -dp(2)),
+            star.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -dp(6)),
             star.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            star.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            star.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
             // The star keeps its 44 pt reach in a 40 pt row: it may stand 2 pt past the row above and below.
-            star.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 40),
+            star.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
+            contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(40)),
         ])
         check.contentMode = .center
     }
@@ -719,10 +726,10 @@ final class ModelRowCell: UITableViewCell {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     /// The checkmark's column: every name starts at the same place, checked or not.
-    static let checkColumn: CGFloat = 20
+    static let checkColumn: CGFloat = MacIdiom.pt(20)
 
     /// What a row's fixed parts take of its width: the margins, the checkmark's column, the gaps and the star.
-    static let rowChrome: CGFloat = 108
+    static let rowChrome: CGFloat = MacIdiom.pt(108)
 
     func configure(_ model: ModelChoice, subtitle provider: String?, fact found: (text: String, spoken: String)? = nil,
                    usageChip: UsageMultiplierChip? = nil, rowWidth: CGFloat = 0, selected: Bool, favorite: Bool, offline: Bool) {

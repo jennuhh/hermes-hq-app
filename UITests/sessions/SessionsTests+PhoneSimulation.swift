@@ -65,7 +65,7 @@ extension SessionsTests {
     /// Types the synthetic key and connects. The fake account has one number (preselected) and no AI Assistant, so the
     /// page offers Create Assistant; one tap makes it, selects it and saves (the owner's 2026-11-20 "I can't select an agent").
     @MainActor func connectsamplehost(_ app: XCUIApplication) {
-        XCTAssertTrue(app.staticTexts["Not connected"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Not Connected"].waitForExistence(timeout: 10))
         let key = app.secureTextFields["samplehost API key"]
         XCTAssertTrue(key.waitForExistence(timeout: 15)); key.tap(); key.typeText("KEYTEST")
         XCTAssertFalse((key.value as? String ?? "").contains("KEYTEST"), "the key stays masked")
@@ -114,7 +114,7 @@ extension SessionsTests {
         }
         purpose.tap(); purpose.typeText(goal)
         if shotForm { shot(app, "phone-call-form") }
-        app.buttons["Review call"].tap()
+        app.buttons["Review Call"].tap()
         let confirm = app.buttons["phone.place"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 10))
         XCTAssertEqual((try samplehost.control("/__fixture/state")["calls"] as? [[String: Any]])?.count, previousCalls, "review alone must not dial")
@@ -157,10 +157,10 @@ extension SessionsTests {
         XCTAssertTrue(app.staticTexts["Which simulated time works?"].waitForExistence(timeout: 20))
         XCTAssertTrue(app.staticTexts["Hello from the simulated agent."].exists, "no emotion tag")
         XCTAssertTrue(app.staticTexts["The simulated recipient has a question."].exists)
-        XCTAssertTrue(app.staticTexts["Waiting on you"].exists)
+        XCTAssertTrue(app.staticTexts["Waiting on You"].exists)
         XCTAssertFalse(app.staticTexts["Request failed"].exists, "the tool's receipt is hidden")
         XCTAssertFalse(app.staticTexts["[long silence]"].exists)
-        XCTAssertTrue(app.staticTexts["They are holding"].exists)
+        XCTAssertTrue(app.staticTexts["They Are Holding"].exists)
         shot(app, "phone-question")
         let morning = app.buttons["Morning"]
         for _ in 0..<3 where !morning.isHittable { app.swipeUp() }
@@ -175,8 +175,8 @@ extension SessionsTests {
         shot(app, "phone-answered")
 
         hangUp(app)
-        XCTAssertTrue(app.staticTexts["You hung up"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["Hang up"].exists)
+        XCTAssertTrue(app.staticTexts["You Hung Up"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Hang Up"].exists)
         XCTAssertTrue(statusText(app, prefix: "Finished · ").waitForExistence(timeout: 30), "settled from the event log")
         XCTAssertEqual(try samplehost.control("/__fixture/state")["hangups"] as? Int, 1)
         shot(app, "phone-ended")
@@ -233,7 +233,7 @@ extension SessionsTests {
         shot(app, "phone-switch-b-chat")
         app.navigationBars.buttons["BackButton"].firstMatch.tap()
         openPhoneSettings(app)
-        XCTAssertTrue(app.staticTexts["Not connected"].waitForExistence(timeout: 10), "B never sees A's key")
+        XCTAssertTrue(app.staticTexts["Not Connected"].waitForExistence(timeout: 10), "B never sees A's key")
         XCTAssertFalse(app.staticTexts["Ready"].exists)
         XCTAssertFalse(app.buttons["Disconnect"].exists)
         XCTAssertEqual((app.secureTextFields["samplehost API key"].value as? String ?? "").contains("•"), false, "the field starts empty")
@@ -258,7 +258,7 @@ extension SessionsTests {
         XCTAssertTrue(morning.waitForExistence(timeout: 10)); morning.tap()
         XCTAssertTrue(app.staticTexts["Simulated answer received: Morning"].waitForExistence(timeout: 15))
         hangUp(app)
-        XCTAssertTrue(app.staticTexts["You hung up"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["You Hung Up"].waitForExistence(timeout: 10))
         shot(app, "phone-switch-a-ended")
         XCTAssertEqual(try samplehost.control("/__fixture/state")["problems"] as? [String], [])
         try assertKeyOnlyInHeader(samplehost)
@@ -266,7 +266,7 @@ extension SessionsTests {
 
     /// The red button, then End call: hanging up takes both taps.
     @MainActor func hangUp(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        let hangup = app.buttons["Hang up"]
+        let hangup = app.buttons["Hang Up"]
         let confirm = app.buttons["phone.hangup.confirm"]
         // The question answers no tap for its first half second, and goes away by itself after four: ask again then.
         for _ in 0..<3 {
@@ -285,7 +285,7 @@ extension SessionsTests {
         let app = try phoneChat(samplehost, scenario: "live")
         try placeSimulatedCall(app, samplehost)
         XCTAssertTrue(app.textFields["phone.tell"].waitForExistence(timeout: 25), "the call is up")
-        let hangup = app.buttons["Hang up"]
+        let hangup = app.buttons["Hang Up"]
         let prompt = app.staticTexts["phone.hangup.prompt"]
         let tell = app.textFields["phone.tell"]
         for _ in 0..<3 where !hangup.isHittable { app.swipeUp() }
@@ -311,7 +311,7 @@ extension SessionsTests {
         let spot = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: red.midX, dy: red.midY))
         for _ in 0..<6 { spot.tap() }
         XCTAssertEqual(try hangUps(), 0, "six taps in the red button's spot never end the call")
-        XCTAssertTrue(statusText(app, prefix: "Finished").exists == false && !app.staticTexts["You hung up"].exists)
+        XCTAssertTrue(statusText(app, prefix: "Finished").exists == false && !app.staticTexts["You Hung Up"].exists)
         if prompt.exists { app.buttons["phone.hangup.cancel"].tap() }
         XCTAssertTrue(hangup.waitForExistence(timeout: 5))
 
@@ -324,7 +324,7 @@ extension SessionsTests {
 
         // 5. The red button, then End call: one hang-up.
         hangUp(app)
-        XCTAssertTrue(app.staticTexts["You hung up"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["You Hung Up"].waitForExistence(timeout: 10))
         XCTAssertFalse(hangup.exists || prompt.exists)
         XCTAssertEqual(try hangUps(), 1)
         XCTAssertEqual(try samplehost.control("/__fixture/state")["problems"] as? [String], [])
@@ -351,24 +351,24 @@ extension SessionsTests {
         return app
     }
 
-    /// Voicemail picks up 1 second after the dial: "Went to voicemail" and the straight-to-voicemail note (item 12).
+    /// Voicemail picks up 1 second after the dial: "Went to Voicemail" and the straight-to-voicemail note (item 12).
     @MainActor func testPhoneCallsVoicemailInOneSecond() throws {
         let samplehost = try samplehostFixture()
         let app = try phoneChat(samplehost, scenario: "voicemail")
         try placeSimulatedCall(app, samplehost, to: "212 555 0142")
-        XCTAssertTrue(statusText(app, prefix: "Went to voicemail").waitForExistence(timeout: 40), "settled from the event log")
+        XCTAssertTrue(statusText(app, prefix: "Went to Voicemail").waitForExistence(timeout: 40), "settled from the event log")
         let note = app.staticTexts["phone.call.voicemail-note"]
         XCTAssertTrue(revealed(app, note, timeout: 5))
         XCTAssertEqual(note.label, "Voicemail picked up in 1 second, so the phone probably never rang. That is the other phone or its carrier (Do Not Disturb or a Focus, Silence Unknown Callers, a spam filter), not your samplehost setup.")
         XCTAssertTrue(app.staticTexts["+1 212 555 0142 · picked up in 1 second"].exists)
-        XCTAssertTrue(app.buttons["Leave a message"].exists)
-        XCTAssertFalse(app.buttons["Hang up"].exists)
+        XCTAssertTrue(app.buttons["Leave a Message"].exists)
+        XCTAssertFalse(app.buttons["Hang Up"].exists)
         shot(app, "phone-voicemail-note")
         app.buttons["phone.call.options"].tap()
         app.buttons["Transcript"].tap()
         XCTAssertTrue(revealed(app, app.staticTexts["The person you are calling is not available. Please record your message at the tone."]))
         app.buttons["sheet.back"].tap()
-        app.buttons["Leave a message"].tap()
+        app.buttons["Leave a Message"].tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Leave a short message'")).firstMatch.exists)
         let state = try samplehost.control("/__fixture/state")
         XCTAssertEqual((state["dials"] as? [[String: Any]])?.first?["to"] as? String, "+12125550142", "typed without +1")
@@ -403,7 +403,7 @@ extension SessionsTests {
         XCTAssertEqual(answers.first?["roles"] as? [String], ["tool", "tool", "system"])
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == 'You answered: Morning'")).count >= 1, true, "the You line")
         hangUp(app)
-        XCTAssertTrue(app.staticTexts["You hung up"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["You Hung Up"].waitForExistence(timeout: 10))
         XCTAssertEqual(try samplehost.control("/__fixture/state")["problems"] as? [String], [])
         try assertKeyOnlyInHeader(samplehost)
     }
@@ -432,15 +432,15 @@ extension SessionsTests {
         let notice = app.buttons["chat.shelf.summary"]
         XCTAssertTrue(notice.waitForExistence(timeout: 10), "the chat shows the call while it is on")
         shot(app, "phone-chat-notice")
-        XCTAssertTrue(notice.label.contains("On a call · "), notice.label)
+        XCTAssertTrue(notice.label.contains("On a Call · "), notice.label)
         let first = notice.label
         XCTAssertTrue(waitUntil(4) { notice.label != first }, "the notice timer advances")
-        XCTAssertTrue(waitUntil(35) { notice.label.contains("Call needs you") }, "the notice switches to the question")
+        XCTAssertTrue(waitUntil(35) { notice.label.contains("Call Needs You") }, "the notice switches to the question")
         notice.tap()
         XCTAssertTrue(app.textFields["phone.tell"].waitForExistence(timeout: 10) || revealed(app, app.textFields["phone.tell"]),
                       "one tap on the notice opens the call sheet")
         hangUp(app)
-        XCTAssertTrue(app.staticTexts["You hung up"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["You Hung Up"].waitForExistence(timeout: 10))
         app.buttons["phone.close"].tap()
         XCTAssertTrue(notice.waitForNonExistence(timeout: 10), "the notice goes when the call ends")
         XCTAssertEqual(try samplehost.control("/__fixture/state")["problems"] as? [String], [])
@@ -526,7 +526,7 @@ extension SessionsTests {
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Leave a short message'")).firstMatch.exists)
         shot(app, "phone-proposal-sheet")
         XCTAssertTrue(try samplehostRequests(samplehost).allSatisfy { ($0["path"] as? String) != "/v2/calls" }, "a tap never dials")
-        app.buttons["Review call"].tap()
+        app.buttons["Review Call"].tap()
         let confirm = app.buttons["phone.place"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 10)); confirm.tap()
         XCTAssertTrue(statusText(app, prefix: "Busy").waitForExistence(timeout: 40))
@@ -568,12 +568,12 @@ extension SessionsTests {
         let samplehost = try samplehostFixture()
         let app = try phoneChat(samplehost, scenario: "ringing")
         try placeSimulatedCall(app, samplehost)
-        let cancel = app.buttons["Cancel call"]
+        let cancel = app.buttons["Cancel Call"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 10))
         XCTAssertTrue(statusText(app, prefix: "Ringing").exists)
         XCTAssertGreaterThanOrEqual(cancel.frame.height, 44)
         cancel.tap()
-        XCTAssertTrue(statusText(app, prefix: "No answer").waitForExistence(timeout: 20))
+        XCTAssertTrue(statusText(app, prefix: "No Answer").waitForExistence(timeout: 20))
         XCTAssertFalse(cancel.exists)
         XCTAssertEqual(try samplehost.control("/__fixture/state")["hangups"] as? Int, 1)
         try assertKeyOnlyInHeader(samplehost)
@@ -592,11 +592,11 @@ extension SessionsTests {
         ]]])
         let app = try phoneChat(samplehost, scenario: "ringing", extra: ["-HQDebugAppearance", mode])
         try placeSimulatedCall(app, samplehost, goal: "Book a table for two at 7 tonight", name: "Corner Bistro")
-        XCTAssertTrue(app.buttons["Cancel call"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Cancel Call"].waitForExistence(timeout: 10))
         shot(app, "phone-1-ringing-\(mode)")
-        app.buttons["Cancel call"].tap()
-        XCTAssertTrue(statusText(app, prefix: "No answer").waitForExistence(timeout: 20))
-        app.buttons["Call again"].tap()
+        app.buttons["Cancel Call"].tap()
+        XCTAssertTrue(statusText(app, prefix: "No Answer").waitForExistence(timeout: 20))
+        app.buttons["Call Again"].tap()
         XCTAssertEqual(app.textFields["phone.to"].value as? String, "+12125550142")
         XCTAssertEqual(app.textFields["phone.name"].value as? String, "Corner Bistro")
         let purpose = app.textViews["phone.purpose"].exists ? app.textViews["phone.purpose"] : app.textFields["phone.purpose"]
@@ -604,18 +604,18 @@ extension SessionsTests {
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Hang up'")).firstMatch.exists, "same voicemail choice")
         shot(app, "phone-new-call-\(mode)")
         try samplehost.control("/__fixture/scenario", ["name": "design", "summary_delay": 5])
-        app.buttons["Review call"].tap()
+        app.buttons["Review Call"].tap()
         let confirm = app.buttons["phone.place"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 10))
         XCTAssertEqual((try samplehost.control("/__fixture/state")["dials"] as? [[String: Any]])?.count, 1)
         confirm.tap()
-        XCTAssertTrue(statusText(app, prefix: "On the call").waitForExistence(timeout: 12))
+        XCTAssertTrue(statusText(app, prefix: "On the Call").waitForExistence(timeout: 12))
         let newest = app.staticTexts["Let me check with Alex, one moment."]
         XCTAssertTrue(newest.waitForExistence(timeout: 12))
         let tell = app.textFields["phone.tell"]
         tell.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(tell.isHittable && app.buttons["Hang up"].isHittable)
+        XCTAssertTrue(tell.isHittable && app.buttons["Hang Up"].isHittable)
         XCTAssertTrue(newest.isHittable, "the newest line stays above the keyboard")
         shot(app, "phone-keyboard-\(mode)")
         tell.typeText("Ask for a quiet table.\n")
@@ -659,22 +659,22 @@ extension SessionsTests {
         app.buttons["phone.close"].tap()
         try samplehost.control("/__fixture/scenario", ["name": "live"])
         try placeSimulatedCall(app, samplehost, goal: "Book a table for two at 7 tonight", previousCalls: 2)
-        XCTAssertTrue(statusText(app, prefix: "On the call").waitForExistence(timeout: 12))
+        XCTAssertTrue(statusText(app, prefix: "On the Call").waitForExistence(timeout: 12))
         app.buttons["phone.close"].tap()
         let timer = app.buttons["chat.shelf.summary"]
         XCTAssertTrue(timer.waitForExistence(timeout: 10))
-        XCTAssertTrue(timer.label.contains("On a call · "), timer.label)
+        XCTAssertTrue(timer.label.contains("On a Call · "), timer.label)
         XCTAssertGreaterThan(timer.frame.width, app.frame.width * 0.8, "the notice spans the chat")
         XCTAssertGreaterThanOrEqual(timer.frame.height, 44)
         shot(app, "phone-6-chat-\(mode)")
         timer.tap()
-        XCTAssertTrue(app.buttons["Hang up"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Hang Up"].waitForExistence(timeout: 10))
         hangUp(app)
-        XCTAssertTrue(app.staticTexts["You hung up"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["You Hung Up"].waitForExistence(timeout: 10))
         app.buttons["phone.close"].tap()
         try samplehost.control("/__fixture/scenario", ["name": "voicemail"])
         try placeSimulatedCall(app, samplehost, goal: "Book a table for two at 7 tonight", previousCalls: 3)
-        XCTAssertTrue(statusText(app, prefix: "Went to voicemail").waitForExistence(timeout: 25))
+        XCTAssertTrue(statusText(app, prefix: "Went to Voicemail").waitForExistence(timeout: 25))
         XCTAssertTrue(app.staticTexts["WHY"].exists)
         shot(app, "phone-5-voicemail-\(mode)")
         try assertKeyOnlyInHeader(samplehost)
@@ -705,7 +705,7 @@ extension SessionsTests {
         XCTAssertTrue(large.textFields["phone.tell"].waitForExistence(timeout: 12))
         XCTAssertTrue(waitUntil(7) { large.staticTexts["phone.question"].isHittable },
                       "the question starts in view at the largest text size")
-        XCTAssertTrue(large.buttons["Hang up"].isHittable, "the dock remains reachable at the largest text size")
+        XCTAssertTrue(large.buttons["Hang Up"].isHittable, "the dock remains reachable at the largest text size")
         shot(large, "phone-accessibility-text")
         hangUp(large)
         XCTAssertTrue(statusText(large, prefix: "Finished").waitForExistence(timeout: 30))
@@ -726,13 +726,13 @@ extension SessionsTests {
         XCTAssertTrue(row(app, "s-garden").waitForExistence(timeout: 20))
         openPhoneSettings(app)
 
-        XCTAssertTrue(app.staticTexts["Not connected"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Not Connected"].waitForExistence(timeout: 10))
         let guideLink = app.buttons["phone.settings.guide"]
         XCTAssertTrue(guideLink.waitForExistence(timeout: 10), "guide is reachable before connecting")
         shot(app, "phone-setup-1-disconnected")
 
         guideLink.tap()
-        XCTAssertTrue(app.staticTexts["Quick setup"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Quick Setup"].waitForExistence(timeout: 10))
         shot(app, "phone-setup-2-guide-top")
         app.swipeUp()
         let copyWebhook = app.buttons["phone.guide.copy-webhook"]

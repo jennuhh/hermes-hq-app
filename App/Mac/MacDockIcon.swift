@@ -40,7 +40,7 @@ import UIKit
             image = stackImage
         } else if let picture = AppIcons.picture(choice, dark: dark, pixels: Int(body)),
                   let cg = dockArt(picture).cgImage {
-            image = nsImage(cgImage: cg, size: CGSize(width: 512, height: 512))
+            image = nsImage(cgImage: cg, size: CGSize(width: dp(512), height: dp(512)))
         }
         app.setValue(image, forKey: "applicationIconImage")   // nil: the bundle's icon again
         AppLog.note("mac", "dock icon \(choice.id) \(dark ? "dark" : "light")\(image == nil ? " (no picture)" : "")")
@@ -133,7 +133,7 @@ import UIKit
               let descAlloc = (descCls as AnyObject).perform(allocSel)?.takeUnretainedValue()
         else { return nil }
         let initDescFn = unsafeBitCast(method_getImplementation(initDescMethod), to: InitDescFn.self)
-        let size = CGSize(width: 512, height: 512)
+        let size = CGSize(width: dp(512), height: dp(512))
         let scale: CGFloat = 2
         guard let desc = initDescFn(descAlloc, initDescSel, size, scale)?.takeRetainedValue() as? NSObject else { return nil }
 
@@ -206,7 +206,7 @@ import UIKit
             let shape = UIBezierPath(roundedRect: rect, cornerRadius: body * 0.2237)
             let cg = context.cgContext
             cg.saveGState()
-            cg.setShadow(offset: CGSize(width: 0, height: 10), blur: 28, color: UIColor.black.withAlphaComponent(0.3).cgColor)
+            cg.setShadow(offset: CGSize(width: 0, height: 10), blur: 28, color: UIColor.black.withAlphaComponent(0.32).cgColor)
             UIColor.black.setFill()
             shape.fill()
             cg.restoreGState()

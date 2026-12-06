@@ -147,7 +147,7 @@ struct MessagingListView: View {
                     picker
                     Section {
                         MoreErrorState(title: "Couldn’t Load Messaging", reason: reason) { model.reload() }
-                            .hqListedEmptyState(minHeight: 380)   // [mac] Stress test 2026-10-28 #9
+                            .hqListedEmptyState(minHeight: dp(380))   // [mac] Stress test 2026-10-28 #9
                             .listRowBackground(Color.clear)
                     }
                 }.hqMacSettingsRowInsets() }
@@ -191,13 +191,13 @@ struct MessagingListView: View {
                     Section {
                         MoreEmptyState(symbol: "bubble.left.and.bubble.right", title: "No Messaging Apps",
                                        text: "This gateway has no messaging apps to set up.")
-                            .hqListedEmptyState(minHeight: 320)   // [mac] Stress test 2026-10-28 #9
+                            .hqListedEmptyState(minHeight: dp(320))   // [mac] Stress test 2026-10-28 #9
                             .listRowBackground(Color.clear)
                     }
                 } else if rows.isEmpty, catalogRows.isEmpty {
                     Section {
-                        ContentUnavailableView.search(text: model.query)
-                            .hqListedEmptyState(minHeight: 280)   // [mac] Stress test 2026-10-28 #9
+                        HQEmptyState.searchView(model.query, placement: .inline)
+                            .hqListedEmptyState(minHeight: dp(280))   // [mac] Stress test 2026-10-28 #9
                             .listRowBackground(Color.clear)
                     }
                 } else {
@@ -248,14 +248,14 @@ struct MessagingCatalogRow: View {
     var install: () -> Void
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: dp(12)) {
             Image(systemName: "arrow.down.circle")
                 .font(Font.hq(.body))
                 .foregroundStyle(Color.hqLabel2)
-                .frame(width: 30, height: 30)
+                .frame(width: dp(30), height: dp(30))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: dp(4)) {
+                HStack(spacing: dp(6)) {
                     Text(item.title)
                         .font(Font.hq(.body))
                         .foregroundStyle(Color.hqLabel)
@@ -263,8 +263,8 @@ struct MessagingCatalogRow: View {
                     Text(item.badgeWord)
                         .font(Font.hq(.caption2).weight(.semibold))
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, dp(6))
+                        .padding(.vertical, dp(2))
                         .background(Color.hqFill3, in: Capsule())
                 }
                 if !item.summary.isEmpty {
@@ -285,7 +285,7 @@ struct MessagingCatalogRow: View {
             if installing {
                 ProgressView()
                     .controlSize(.small)
-                    .frame(minWidth: 52)
+                    .frame(minWidth: dp(52))
                     .accessibilityLabel("Installing \(item.title)")
             } else {
                 Button(item.isBlocked ? "Details" : "Install", action: install)
@@ -295,7 +295,7 @@ struct MessagingCatalogRow: View {
                     .accessibilityIdentifier("messaging.catalog.\(item.name)")
             }
         }
-        .padding(.vertical, DeviceWord.isMac ? 0 : 6)
+        .padding(.vertical, DeviceWord.isMac ? 0 : dp(6))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("messaging.catalog.row.\(item.name)")
     }
@@ -318,8 +318,8 @@ struct MessagingStatusLine: View {
     var lines = 2
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Circle().fill(status.tone.color).frame(width: 8, height: 8).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+        HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+            Circle().fill(status.tone.color).frame(width: dp(8), height: dp(8)).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
                 .accessibilityHidden(true)
             Text(status.text)
                 .font(Font.hq(.subheadline))
@@ -334,14 +334,14 @@ struct MessagingRow: View {
     var platform: MessagingPlatform
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: dp(12)) {
             // The label-colour outline glyph Settings' rows use, not the tint, which read as a link (UX study #173).
             Image(systemName: platform.symbol)
                 .font(Font.hq(.body))
                 .foregroundStyle(Color.hqLabel)
-                .frame(width: 30, height: 30)
+                .frame(width: dp(30), height: dp(30))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(platform.name).font(Font.hq(.body)).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                 MessagingStatusLine(status: platform.status)
             }
@@ -351,7 +351,7 @@ struct MessagingRow: View {
         }
         // [Mac AAA 2026-11-16] The list's own row margins are room enough on the Mac: with 6 more each two-line row
         // stood 70 pt tall, a third taller than Jobs' two-line rows beside it.
-        .padding(.vertical, DeviceWord.isMac ? 0 : 6)
+        .padding(.vertical, DeviceWord.isMac ? 0 : dp(6))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(platform.name), \(platform.status.text)")
@@ -379,7 +379,7 @@ struct MessagingPlatformView: View {
     private func page(_ platform: MessagingPlatform) -> some View {
         List { Group {
             Section {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: dp(8)) {
                     if !platform.description.isEmpty {
                         Text(platform.description).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                             .fixedSize(horizontal: false, vertical: true)
@@ -387,7 +387,7 @@ struct MessagingPlatformView: View {
                     MessagingStatusLine(status: platform.status, lines: 6)
                         .accessibilityIdentifier("messaging.platform.status")
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, dp(6))
             }
             if platform.id == "telegram", !platform.configured, !model.readOnly {
                 Section {
@@ -422,7 +422,7 @@ struct MessagingPlatformView: View {
             }
             if model.showsRestartNotice {
                 if case .finished(ok: true, _) = model.restart.phase, !model.restartNeeded {
-                    Section { GatewayRestartProgress(run: model.restart).padding(.vertical, 6) }
+                    Section { GatewayRestartProgress(run: model.restart).padding(.vertical, dp(6)) }
                 } else {
                     GatewayRestartNotice(text: model.restartNoticeText(for: platform.id), run: model.restart, canWrite: model.canWrite) { model.askRestart() }
                 }
@@ -442,9 +442,9 @@ struct MessagingPlatformView: View {
                 if platform.envVars.isEmpty {
                     Text(model.readOnly ? "This messaging app has no keys." : "Nothing to paste for this messaging app. Turn it on with the switch above.")
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, dp(6))
                 } else if platform.keys.isEmpty {
-                    Text("Every key of this messaging app is under Advanced.").foregroundStyle(Color.hqLabel2).padding(.vertical, 6)
+                    Text("Every key of this messaging app is under Advanced.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(6))
                 }
                 ForEach(platform.keys) { key in keyRow(key, platform) }
             } header: { HQSectionLabel { Text("Keys") } }
@@ -463,7 +463,7 @@ struct MessagingPlatformView: View {
                     if DeviceWord.isMac {
                         // [macpass-settings2] On the Mac a push button under the form, not a blue link row in a card,
                         // with its answer under it on the page.
-                        HStack(spacing: 8) {
+                        HStack(spacing: dp(8)) {
                             Button(model.tests[platform.id] == .running ? "Testing…" : "Test Connection") { model.test(platform.id) }
                                 .buttonStyle(MacPushButtonStyle(kind: .plain))
                                 .disabled(!model.online || model.tests[platform.id] == .running)
@@ -497,7 +497,7 @@ struct MessagingPlatformView: View {
                                 .foregroundStyle(result.ok ? Color.green : Color.hqRed)
                         }
                         .font(Font.hq(.subheadline))
-                        .padding(.vertical, 6)
+                        .padding(.vertical, dp(6))
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("messaging.test.result")
                         .macBareRow()
@@ -521,8 +521,8 @@ struct MessagingPlatformView: View {
     @ViewBuilder
     private func keyRow(_ key: MessagingEnvVar, _ platform: MessagingPlatform) -> some View {
         let value = Text(Self.value(key)).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-        let content = HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
+        let content = HStack(spacing: dp(12)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(key.label).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                 if !key.description.isEmpty {
                     Text(key.description).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
@@ -538,7 +538,7 @@ struct MessagingPlatformView: View {
                     .accessibilityHidden(true)
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, dp(6))
         .contentShape(Rectangle())
         if model.readOnly {
             content.accessibilityElement(children: .combine).accessibilityIdentifier("messaging.key.\(key.key)")
@@ -563,11 +563,11 @@ struct MessagingPlatformView: View {
         let approved = model.pairing.approved(for: platform.id)
         Section {
             if waiting.isEmpty, approved.isEmpty {
-                Text("No one has asked to message this bot here.").foregroundStyle(Color.hqLabel2).padding(.vertical, 6)
+                Text("No one has asked to message this bot here.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(6))
             }
             ForEach(waiting) { person in
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: dp(12)) {
+                    VStack(alignment: .leading, spacing: dp(4)) {
                         Text(person.name).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                         Text(["Waiting", person.age].compactMap { $0 }.joined(separator: " · "))
                             .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
@@ -580,20 +580,20 @@ struct MessagingPlatformView: View {
                             .accessibilityIdentifier("messaging.approve.\(person.userId)")
                     }
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, dp(6))
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("messaging.waiting.\(person.userId)")
             }
             ForEach(approved) { person in
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: dp(12)) {
+                    VStack(alignment: .leading, spacing: dp(4)) {
                         Text(person.name).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                         Text("Approved").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     }
                     Spacer(minLength: 8)
                     if model.isBusy("person:\(person.id)") { ProgressView().controlSize(.small) }
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, dp(6))
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("messaging.approved.\(person.userId)")
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {

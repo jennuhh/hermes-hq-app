@@ -138,6 +138,10 @@ extension LiveVoiceTransport {
             throw LiveVoiceError.failed(TalkEngineCapture.describe(error))
         }
         guard AVAudioSession.sharedInstance().isInputAvailable else {
+            if let grant = sessionGrant {
+                sessionGrant = nil
+                coordinator.releaseAbandoned(.conversation, grant: grant)
+            }
             AppLog.note("voice", "gpt-live start refused: no microphone")
             throw LiveVoiceError.noMicrophone
         }
@@ -147,6 +151,12 @@ extension LiveVoiceTransport {
             try await connect(exchange: exchange)
             AppLog.trace("voice", "gpt-live transport connected")
         } catch {
+            rtc.isAudioEnabled = false
+            rtc.audioSessionDidDeactivate(AVAudioSession.sharedInstance())
+            if let grant = sessionGrant {
+                sessionGrant = nil
+                coordinator.releaseAbandoned(.conversation, grant: grant)
+            }
             AppLog.note("voice", "gpt-live connect failed: \(AppLog.scrub(String(describing: error)))")
             throw error
         }

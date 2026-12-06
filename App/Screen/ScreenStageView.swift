@@ -59,7 +59,7 @@ final class ScreenStageView: UIView {
         dimLayer.actions = ["hidden": NSNull(), "bounds": NSNull(), "position": NSNull()]
         layer.addSublayer(dimLayer)
         ring.fillColor = UIColor.white.cgColor
-        ring.strokeColor = UIColor.black.withAlphaComponent(0.6).cgColor
+        ring.strokeColor = UIColor.black.withAlphaComponent(0.56).cgColor
         ring.lineWidth = HQShape.hairline
         ring.path = UIBezierPath(ovalIn: CGRect(x: -7, y: -7, width: 14, height: 14)).cgPath
         ring.opacity = 0
@@ -86,7 +86,7 @@ final class ScreenStageView: UIView {
     }
     private var wheelLast: CGFloat = 0
     private var wheelScrolled: CGFloat = 0
-    private static let wheelLine: CGFloat = 10
+    private static let wheelLine: CGFloat = MacIdiom.pt(10)
 
     @objc private func wheeled(_ pan: UIPanGestureRecognizer) {
         let y = pan.translation(in: self).y

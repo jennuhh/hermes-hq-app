@@ -102,10 +102,21 @@ nonisolated struct AccountVault: Sendable {
     /// Runs `work` on the vault's write queue, after every write queued before it.
     func later(_ work: @escaping @Sendable () -> Void) { Self.laterQueue.async(execute: work) }
 
+    /// Waits for every queued `later` write (such as a cookie renewal) to reach Keychain.
+    func flush() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            Self.laterQueue.async { continuation.resume() }
+        }
+    }
+
+    /// Blocks until every queued `later` write finishes (used on app termination).
+    func flushSync() { Self.laterQueue.sync {} }
+
     /// Compare-and-swap for a renewed cookie session (spec 01 §5.3): written only while the account still holds
     /// `expected` (by name and value). A session refused, signed out or replaced by a new sign-in in the meantime is
     /// never written back. False when nothing was written (no match, or Keychain refused the write).
     func swapCookies(_ key: String, expected: [SavedCookie], new: [SavedCookie]) -> Bool {
+        if lockedForTests?() == true { return false }
         do {
             return try serialized { () throws(GatewayFailure) -> Bool in
                 var list = try editable()

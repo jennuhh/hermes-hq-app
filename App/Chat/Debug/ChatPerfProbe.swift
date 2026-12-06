@@ -25,13 +25,17 @@ enum ChatPerf {
     }
 
     /// The first layout pass with cells: report the next display refresh as the first frame with content.
+    /// [battery] DEBUG only — avoids spinning up a CADisplayLink and logging on every chat open in Release builds.
     static func firstContentLaidOut() {
+        #if DEBUG
         let laidOut = CACurrentMediaTime()
         mark("chat.firstLayoutWithCells")
         let probe = FirstFrameProbe(laidOut: laidOut)
         probe.start()
+        #endif
     }
 
+    #if DEBUG
     private final class FirstFrameProbe: NSObject {
         let laidOut: CFTimeInterval
         var link: CADisplayLink?
@@ -57,6 +61,7 @@ enum ChatPerf {
             keepAlive = nil
         }
     }
+    #endif
 }
 
 #if DEBUG

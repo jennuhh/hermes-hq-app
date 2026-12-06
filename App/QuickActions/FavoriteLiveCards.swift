@@ -15,28 +15,17 @@ struct FavoriteSectionHeaderView: View {
     var editing: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(title.isEmpty ? "Section" : title)
-                .font(Font.hq(.footnote).weight(.semibold))
-                .foregroundStyle(Color.hqLabel2)
-                .textCase(.uppercase)
-                .lineLimit(1)
-            if collapsed && itemCount > 0 {
-                Text("\(itemCount)")
-                    .font(Font.hq(.caption2).weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.hqLabel2)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(Capsule().fill(Color.hqFill3))
-            }
+        HStack(spacing: dp(8)) {
+            // [design-study step 2] The one section header's words (`HQSectionTitle`): mixed case in the Native look,
+            // capitals only in the Desktop Look (it forced capitals in every look); a folded section's count after it.
+            HQSectionTitle(title.isEmpty ? "Section" : title, count: collapsed && itemCount > 0 ? itemCount : nil)
             Spacer(minLength: 8)
             Image(systemName: collapsed ? "chevron.right" : "chevron.down")
                 .font(Font.hq(.caption).weight(.semibold))
                 .foregroundStyle(Color.hqLabel3)
                 .accessibilityHidden(true)
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, dp(4))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }
@@ -56,7 +45,7 @@ struct QuickTileMiniFace: View {
 
     var body: some View {
         let iconSide = HQFont.scaled(32)
-        VStack(spacing: 6) {
+        VStack(spacing: dp(6)) {
             ZStack(alignment: .topTrailing) {
                 if let botAvatar {
                     HeadImage(raw: botAvatar.head, profile: botAvatar.profile, size: iconSide)
@@ -66,18 +55,18 @@ struct QuickTileMiniFace: View {
                 }
                 if running {
                     ProgressView().controlSize(.mini)
-                        .padding(3)
+                        .padding(dp(4))
                         .background(Circle().fill(Color(uiColor: HQPalette.card)))
-                        .offset(x: 6, y: -4)
+                        .offset(x: dp(6), y: -4)
                 } else if let feedback {
                     Image(systemName: feedback.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                         .font(Font.hq(.caption2).weight(.bold))
                         .foregroundStyle(feedback.ok ? Color.hqGreen : Color.hqRed)
                         .background(Circle().fill(Color(uiColor: HQPalette.card)))
-                        .offset(x: 5, y: -4)
+                        .offset(x: dp(5), y: -4)
                 } else if let badge {
                     TileBadgePill(badge: badge)
-                        .offset(x: 6, y: -4)
+                        .offset(x: dp(6), y: -4)
                 }
             }
             Text(name.isEmpty ? " " : name)
@@ -86,8 +75,8 @@ struct QuickTileMiniFace: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 8)
+        .padding(.horizontal, dp(6))
+        .padding(.vertical, dp(8))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .opacity(dimmed ? 0.4 : 1)
     }
@@ -110,19 +99,19 @@ struct TileBadgePill: View {
     var body: some View {
         if badge.tone == .spinner {
             ProgressView().controlSize(.mini)
-                .padding(4)
+                .padding(dp(4))
                 .background(Circle().fill(Color.hqFill3))
         } else if let text = badge.text, !text.isEmpty {
             Text(text)
                 .font(Font.hq(.caption2).weight(.bold))
                 .monospacedDigit()
                 .foregroundStyle(.white)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
+                .padding(.horizontal, dp(6))
+                .padding(.vertical, dp(2))
                 .background(Capsule().fill(fill))
                 .accessibilityHidden(true)
         } else {
-            Circle().fill(fill).frame(width: 8, height: 8)
+            Circle().fill(fill).frame(width: dp(8), height: dp(8))
                 .accessibilityHidden(true)
         }
     }
@@ -136,7 +125,7 @@ private struct LiveCardHeader<Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: dp(8)) {
             Image(systemName: symbol)
                 .font(Font.hq(.footnote).weight(.semibold))
                 .foregroundStyle(tint)
@@ -218,16 +207,16 @@ struct FavoriteTasksCard: View {
             })
         }()
 
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             LiveCardHeader(symbol: symbol, tint: tint, title: title) {
                 if let frame = snapshot?.frame {
-                    HStack(spacing: 6) {
+                    HStack(spacing: dp(6)) {
                         if !model.isGatewayOnline {
                             Text("Cached")
                                 .font(Font.hq(.caption2).weight(.medium))
                                 .foregroundStyle(Color.hqLabel2)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
+                                .padding(.horizontal, dp(6))
+                                .padding(.vertical, dp(2))
                                 .background(Capsule().fill(Color.hqFill3))
                         }
                         if frame.total > 0 {
@@ -235,9 +224,9 @@ struct FavoriteTasksCard: View {
                                 .font(Font.hq(.caption).weight(.semibold))
                                 .monospacedDigit()
                                 .foregroundStyle(frame.waiting > 0 ? Color.hqOrange : Color.hqLabel2)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(frame.waiting > 0 ? Color.hqOrange.opacity(0.14) : Color.hqFill3))
+                                .padding(.horizontal, dp(8))
+                                .padding(.vertical, dp(2))
+                                .background(Capsule().fill(frame.waiting > 0 ? Color.hqOrange.opacity(0.12) : Color.hqFill3))
                         }
                         if size != .small {
                             Button { onAddTask() } label: {
@@ -259,7 +248,7 @@ struct FavoriteTasksCard: View {
                 let rows = preferred.isEmpty ? allRows : preferred
                 if rows.isEmpty {
                     Spacer(minLength: 0)
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: dp(4)) {
                         Image(systemName: "checkmark.circle.fill")
                             .font(Font.hq(.title3))
                             .foregroundStyle(Color.hqGreen)
@@ -272,7 +261,7 @@ struct FavoriteTasksCard: View {
                     Spacer(minLength: 0)
                 } else if size == .small {
                     let headline = TasksWidgetLayout.headline(frame, view: title)
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                         Text("\(headline.number)")
                             .font(Font.hq(.title2).weight(.bold))
                             .monospacedDigit()
@@ -286,7 +275,7 @@ struct FavoriteTasksCard: View {
                         total: frame.total,
                         size: size
                     )
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: dp(6)) {
                         ForEach(Array(rows.prefix(limit))) { row in
                             taskRow(row, compact: true)
                         }
@@ -298,7 +287,7 @@ struct FavoriteTasksCard: View {
                         total: frame.total,
                         size: size
                     )
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: dp(6)) {
                         ForEach(Array(rows.prefix(limit))) { row in
                             taskRow(row, compact: false)
                         }
@@ -308,7 +297,7 @@ struct FavoriteTasksCard: View {
                         Text("+\(overflow) more")
                             .font(Font.hq(.caption))
                             .foregroundStyle(Color.hqLabel2)
-                            .padding(.top, 2)
+                            .padding(.top, dp(2))
                     }
                     Spacer(minLength: 0)
                 }
@@ -321,14 +310,14 @@ struct FavoriteTasksCard: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .opacity(dimmed ? 0.4 : 1)
     }
 
     @ViewBuilder
     private func taskRow(_ row: TasksWidgetRow, compact: Bool) -> some View {
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .center, spacing: dp(8)) {
             Button { model.toggleTaskDone(row.id) } label: {
                 Image(systemName: row.done ? "checkmark.circle.fill" : "circle")
                     .font(Font.hq(compact ? .footnote : .callout))
@@ -340,7 +329,7 @@ struct FavoriteTasksCard: View {
             .accessibilityLabel("Mark \(row.title) Done")
 
             Button { onOpenTask(row.id) } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: dp(6)) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(row.title)
                             .font(Font.hq(compact ? .caption : .footnote).weight(.semibold))
@@ -380,16 +369,16 @@ struct FavoriteGoalCard: View {
     var body: some View {
         let _ = Theme.touch()
         let goal = model.goalModel(tile.goalId)
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: dp(10)) {
             if let goal {
-                HStack(alignment: .center, spacing: 10) {
+                HStack(alignment: .center, spacing: dp(10)) {
                     GoalRing(fraction: goal.fraction, color: goal.color, size: HQFont.scaled(size == .small ? 32 : 38), quiet: goal.greyRing)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text(tile.name.isEmpty ? goal.title : tile.name)
                             .font(Font.hq(.subheadline).weight(.semibold))
                             .foregroundStyle(goal.quiet ? Color.hqLabel2 : Color.hqLabel)
                             .lineLimit(size == .small ? 2 : 1)
-                        HStack(spacing: 4) {
+                        HStack(spacing: dp(4)) {
                             Text(goal.line)
                                 .font(Font.hq(.caption))
                                 .foregroundStyle(Color.hqLabel2)
@@ -418,7 +407,7 @@ struct FavoriteGoalCard: View {
 
                 if let next = goal.next {
                     Divider().overlay(Color.hqStroke)
-                    HStack(spacing: 8) {
+                    HStack(spacing: dp(8)) {
                         Button { model.toggleTaskDone(next.id) } label: {
                             Image(systemName: goal.ticking ? "checkmark.circle.fill" : "circle")
                                 .font(Font.hq(.callout))
@@ -451,7 +440,7 @@ struct FavoriteGoalCard: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .opacity(dimmed ? 0.4 : 1)
     }
@@ -484,7 +473,7 @@ struct FavoriteNeedsYouCard: View {
         let urgentCount = items.count(where: \.urgent)
         let title = tile.name.isEmpty ? "Needs You" : tile.name
 
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             LiveCardHeader(
                 symbol: urgentCount > 0 ? "bell.badge.fill" : "checkmark.seal.fill",
                 tint: urgentCount > 0 ? Color.hqOrange : Color.hqGreen,
@@ -495,9 +484,9 @@ struct FavoriteNeedsYouCard: View {
                         .font(Font.hq(.caption).weight(.semibold))
                         .monospacedDigit()
                         .foregroundStyle(urgentCount > 0 ? Color.hqOrange : Color.hqLabel2)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(urgentCount > 0 ? Color.hqOrange.opacity(0.14) : Color.hqFill3))
+                        .padding(.horizontal, dp(8))
+                        .padding(.vertical, dp(2))
+                        .background(Capsule().fill(urgentCount > 0 ? Color.hqOrange.opacity(0.12) : Color.hqFill3))
                 } else if let subs = model.activeSubagents, subs > 0 {
                     Text("\(subs) active")
                         .font(Font.hq(.caption2).weight(.semibold))
@@ -507,8 +496,8 @@ struct FavoriteNeedsYouCard: View {
 
             if items.isEmpty {
                 Spacer(minLength: 0)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("All caught up")
+                VStack(alignment: .leading, spacing: dp(4)) {
+                    Text("All Caught Up")
                         .font(Font.hq(.headline))
                         .foregroundStyle(Color.hqLabel)
                     Text("Approvals, waiting tasks, failed jobs, and active bots appear here.")
@@ -518,9 +507,9 @@ struct FavoriteNeedsYouCard: View {
                 }
                 Spacer(minLength: 0)
             } else {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(6)) {
                     ForEach(Array(items.prefix(shownLimit))) { item in
-                        HStack(spacing: 8) {
+                        HStack(spacing: dp(8)) {
                             if case .taskWaiting(let taskId) = item.kind {
                                 Button { model.toggleTaskDone(taskId) } label: {
                                     Image(systemName: model.tickingTasks.contains(taskId) ? "checkmark.circle.fill" : "circle")
@@ -541,7 +530,7 @@ struct FavoriteNeedsYouCard: View {
                                     .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
                             }
                             Button { onSelect(item) } label: {
-                                HStack(spacing: 4) {
+                                HStack(spacing: dp(4)) {
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(item.title)
                                             .font(Font.hq(.footnote).weight(.semibold))
@@ -563,8 +552,8 @@ struct FavoriteNeedsYouCard: View {
                                     Text("Retry")
                                         .font(Font.hq(.caption2).weight(.semibold))
                                         .foregroundStyle(Color.hqTintText)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
+                                        .padding(.horizontal, dp(8))
+                                        .padding(.vertical, dp(4))
                                         .background(Capsule().fill(Color.hqFill3))
                                 }
                                 .buttonStyle(.plain)
@@ -581,12 +570,12 @@ struct FavoriteNeedsYouCard: View {
                     Text("+\(items.count - shownLimit) more")
                         .font(Font.hq(.caption))
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.top, 2)
+                        .padding(.top, dp(2))
                 }
                 Spacer(minLength: 0)
             }
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -624,21 +613,21 @@ struct FavoriteBotCard: View {
         }
         let faceSize = HQFont.scaled(size == .small ? 42 : 46)
 
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
+        VStack(alignment: .leading, spacing: dp(10)) {
+            HStack(alignment: .top, spacing: dp(10)) {
                 ZStack(alignment: .topTrailing) {
                     HeadImage(raw: bot?.head, profile: bot?.id ?? tile.bot ?? "default", size: faceSize)
                         .frame(width: faceSize, height: faceSize)
                     if bot?.needsInput != nil || bot?.attention != nil {
-                        Circle().fill(Color.hqOrange).frame(width: 11, height: 11)
-                            .overlay(Circle().stroke(Color(uiColor: HQPalette.card), lineWidth: 2))
+                        Circle().fill(Color.hqOrange).frame(width: dp(11), height: dp(11))
+                            .overlay(Circle().stroke(Color(uiColor: HQPalette.card), lineWidth: dp(2)))
                     } else if bot?.unread == true {
-                        Circle().fill(Color.hqTint).frame(width: 10, height: 10)
-                            .overlay(Circle().stroke(Color(uiColor: HQPalette.card), lineWidth: 2))
+                        Circle().fill(Color.hqTint).frame(width: dp(10), height: dp(10))
+                            .overlay(Circle().stroke(Color(uiColor: HQPalette.card), lineWidth: dp(2)))
                     }
                 }
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(4)) {
+                    HStack(spacing: dp(6)) {
                         Text(name)
                             .font(Font.hq(.headline))
                             .foregroundStyle(Color.hqLabel)
@@ -658,21 +647,21 @@ struct FavoriteBotCard: View {
             Spacer(minLength: 0)
 
             if size != .small && !dimmed {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     quickPill("Memo", symbol: "mic.fill", tint: Color.hqRed, action: onMemo)
                     quickPill("Talk", symbol: "waveform", tint: Color.hqGreen, action: onTalk)
                     quickPill("New", symbol: "square.and.pencil", tint: Color.hqTint, action: onNewChat)
                 }
             }
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .opacity(dimmed ? 0.4 : 1)
     }
 
     private func quickPill(_ title: String, symbol: String, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 4) {
+            HStack(spacing: dp(4)) {
                 Image(systemName: symbol)
                     .font(Font.hq(.caption2).weight(.semibold))
                     .foregroundStyle(tint)
@@ -681,10 +670,10 @@ struct FavoriteBotCard: View {
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, dp(10))
+            .padding(.vertical, dp(6))
             .frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.hqFill3))
+            .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous).fill(Color.hqFill3))
         }
         .buttonStyle(.plain)
     }
@@ -704,17 +693,17 @@ struct FavoriteGroupChatCard: View {
         let title = tile.name.isEmpty ? (room?.name ?? tile.roomName ?? "Group Chat") : tile.name
         let faceSize = HQFont.scaled(size == .small ? 40 : 44)
 
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            HStack(alignment: .top, spacing: dp(10)) {
                 ZStack(alignment: .topTrailing) {
                     GroupAvatar(image: room?.image, faces: room?.faces ?? [], size: faceSize)
                     if room?.unread == true {
-                        Circle().fill(Color.hqTint).frame(width: 10, height: 10)
-                            .overlay(Circle().stroke(Color(uiColor: HQPalette.card), lineWidth: 2))
+                        Circle().fill(Color.hqTint).frame(width: dp(10), height: dp(10))
+                            .overlay(Circle().stroke(Color(uiColor: HQPalette.card), lineWidth: dp(2)))
                     }
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(2)) {
+                    HStack(spacing: dp(6)) {
                         Text(title)
                             .font(Font.hq(.headline))
                             .foregroundStyle(Color.hqLabel)
@@ -726,7 +715,7 @@ struct FavoriteGroupChatCard: View {
                             .font(Font.hq(.caption))
                             .foregroundStyle(Color.hqLabel2)
                     } else {
-                        Text("Group chat")
+                        Text("Group Chat")
                             .font(Font.hq(.caption))
                             .foregroundStyle(Color.hqLabel2)
                     }
@@ -746,7 +735,7 @@ struct FavoriteGroupChatCard: View {
                     .lineLimit(1)
             }
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .opacity(dimmed ? 0.4 : 1)
     }
@@ -774,8 +763,8 @@ struct FavoriteChatSessionCard: View {
             return "Chat with \(botLabel)"
         }()
 
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            HStack(spacing: dp(8)) {
                 HeadImage(raw: bot?.head, profile: bot?.id ?? tile.bot ?? "default", size: HQFont.scaled(28))
                     .frame(width: HQFont.scaled(28), height: HQFont.scaled(28))
                 VStack(alignment: .leading, spacing: 1) {
@@ -794,7 +783,7 @@ struct FavoriteChatSessionCard: View {
                 if session?.isRunning == true {
                     ProgressView().controlSize(.mini)
                 } else if session?.unread == true {
-                    Circle().fill(Color.hqTint).frame(width: 9, height: 9)
+                    Circle().fill(Color.hqTint).frame(width: dp(9), height: dp(9))
                 }
             }
             Text(title)
@@ -807,7 +796,7 @@ struct FavoriteChatSessionCard: View {
                 .foregroundStyle(session?.inputDetail != nil ? Color.hqOrange : Color.hqLabel2)
                 .lineLimit(size == .small ? 2 : 3)
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .opacity(dimmed ? 0.4 : 1)
     }
@@ -847,12 +836,12 @@ struct FavoriteJobCard: View {
         }()
         let scheduleLine = info.map { JobWords.rowSubtitle($0.job, running: running) } ?? "Open Jobs to sync"
 
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: dp(8)) {
             LiveCardHeader(symbol: "bolt.fill", tint: Color.hqOrange, title: title) {
                 if running {
                     ProgressView().controlSize(.mini)
                 } else {
-                    Circle().fill(dotColor).frame(width: 9, height: 9)
+                    Circle().fill(dotColor).frame(width: dp(9), height: dp(9))
                 }
             }
             let compactLines = (size.isWideSpan && size.rowSpan == 1) ? 1 : 2
@@ -870,16 +859,16 @@ struct FavoriteJobCard: View {
                     Label(running ? "Running…" : "Run Now", systemImage: "play.fill")
                         .font(Font.hq(.caption).weight(.semibold))
                         .foregroundStyle(Color.hqTintText)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, dp(10))
+                        .padding(.vertical, dp(6))
                         .frame(maxWidth: .infinity)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.hqFill3))
+                        .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous).fill(Color.hqFill3))
                 }
                 .buttonStyle(.plain)
                 .disabled(running)
             }
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .opacity(dimmed ? 0.4 : 1)
     }
@@ -889,7 +878,7 @@ struct FavoriteJobCard: View {
         let items = model.upcomingJobs(limit: limit)
         let title = tile.name.isEmpty ? "Upcoming Jobs" : tile.name
 
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: dp(8)) {
             LiveCardHeader(symbol: "calendar.badge.clock", tint: Color.hqOrange, title: title) {
                 let running = items.count(where: \.running)
                 if running > 0 {
@@ -903,7 +892,7 @@ struct FavoriteJobCard: View {
                     .foregroundStyle(Color.hqLabel2)
                 Spacer(minLength: 0)
             } else {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(6)) {
                     ForEach(items, id: \.job.key) { entry in
                         let dot: Color = entry.running ? Color.hqTint : entry.failed ? Color.hqRed : entry.overdue ? Color.hqOrange : Color.hqGreen
                         let schedule = JobWords.rowSubtitle(entry.job, running: false)
@@ -912,10 +901,10 @@ struct FavoriteJobCard: View {
                             if let reason = entry.reason { return "\(reason) · \(schedule)" }
                             return schedule
                         }()
-                        HStack(spacing: 8) {
+                        HStack(spacing: dp(8)) {
                             Circle()
                                 .fill(dot)
-                                .frame(width: 7, height: 7)
+                                .frame(width: dp(7), height: dp(7))
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(entry.title)
                                     .font(Font.hq(.footnote).weight(.semibold))
@@ -932,8 +921,8 @@ struct FavoriteJobCard: View {
                                     Text("Retry")
                                         .font(Font.hq(.caption2).weight(.semibold))
                                         .foregroundStyle(Color.hqTintText)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
+                                        .padding(.horizontal, dp(8))
+                                        .padding(.vertical, dp(4))
                                         .background(Capsule().fill(Color.hqFill3))
                                 }
                                 .buttonStyle(.plain)
@@ -944,7 +933,7 @@ struct FavoriteJobCard: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .opacity(dimmed ? 0.4 : 1)
     }
@@ -964,7 +953,7 @@ struct FavoriteKanbanCard: View {
         let title = tile.name.isEmpty ? (snap?.title ?? tile.boardName ?? "Kanban") : tile.name
         let maxCards = size == .small ? 2 : (size.rowSpan > 1 ? 6 : 3)
 
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             LiveCardHeader(
                 symbol: "rectangle.split.3x1.fill",
                 tint: Color.hqOrange,
@@ -974,7 +963,7 @@ struct FavoriteKanbanCard: View {
 
             if let snap {
                 if size != .small, tile.columnStatus == nil {
-                    HStack(spacing: 6) {
+                    HStack(spacing: dp(6)) {
                         ForEach(["blocked", "running", "review", "ready"], id: \.self) { col in
                             let count = snap.counts[col] ?? 0
                             if count > 0 {
@@ -982,8 +971,8 @@ struct FavoriteKanbanCard: View {
                                     .font(Font.hq(.caption2).weight(.semibold))
                                     .monospacedDigit()
                                     .foregroundStyle(col == "blocked" ? Color.hqOrange : Color.hqLabel2)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
+                                    .padding(.horizontal, dp(8))
+                                    .padding(.vertical, dp(2))
                                     .background(Capsule().fill(Color.hqFill3))
                             }
                         }
@@ -996,12 +985,12 @@ struct FavoriteKanbanCard: View {
                         .foregroundStyle(Color.hqLabel2)
                     Spacer(minLength: 0)
                 } else {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: dp(6)) {
                         ForEach(Array(snap.tasks.prefix(maxCards))) { task in
-                            HStack(spacing: 6) {
+                            HStack(spacing: dp(6)) {
                                 Circle()
                                     .fill(task.status == "blocked" ? Color.hqOrange : task.status == "running" ? Color.hqTint : Color.hqLabel3)
-                                    .frame(width: 6, height: 6)
+                                    .frame(width: dp(6), height: dp(6))
                                 Text(task.title)
                                     .font(Font.hq(.footnote))
                                     .foregroundStyle(Color.hqLabel)
@@ -1026,7 +1015,7 @@ struct FavoriteKanbanCard: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .opacity(dimmed ? 0.4 : 1)
     }
@@ -1049,9 +1038,9 @@ struct FavoriteGatewayStatusCard: View {
         let statusDot: Color = !up ? Color.hqRed : degraded ? Color.hqOrange : Color.hqGreen
         let title = tile.name.isEmpty ? "Gateway" : tile.name
 
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             LiveCardHeader(symbol: "gauge.with.dots.needle.67percent", tint: statusDot, title: title) {
-                HStack(spacing: 5) {
+                HStack(spacing: dp(6)) {
                     if degraded && size != .small {
                         Text("\(downCount) down")
                             .font(Font.hq(.caption2).weight(.semibold))
@@ -1061,12 +1050,12 @@ struct FavoriteGatewayStatusCard: View {
                             .font(Font.hq(.caption2).weight(.semibold))
                             .foregroundStyle(Color.hqRed)
                     }
-                    Circle().fill(statusDot).frame(width: 9, height: 9)
+                    Circle().fill(statusDot).frame(width: dp(9), height: dp(9))
                 }
             }
 
             if let status {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                     Text(degraded ? "Degraded" : status.gatewayWords)
                         .font(Font.hq(.title3).weight(.semibold))
                         .foregroundStyle(degraded ? Color.hqOrange : Color.hqLabel)
@@ -1079,7 +1068,7 @@ struct FavoriteGatewayStatusCard: View {
                     }
                 }
 
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     statChip(label: "Active", value: status.sessionsWords)
                     if let subs = model.activeSubagents {
                         statChip(label: "Helpers", value: "\(subs)")
@@ -1089,19 +1078,19 @@ struct FavoriteGatewayStatusCard: View {
                 Spacer(minLength: 0)
 
                 if !status.platforms.isEmpty {
-                    HStack(spacing: 6) {
+                    HStack(spacing: dp(6)) {
                         ForEach(Array(status.platforms.prefix(size == .small ? 2 : 4))) { platform in
-                            HStack(spacing: 4) {
+                            HStack(spacing: dp(4)) {
                                 Circle()
                                     .fill(platform.isUp ? Color.hqGreen : platform.isDown ? Color.hqRed : Color.hqLabel3)
-                                    .frame(width: 6, height: 6)
+                                    .frame(width: dp(6), height: dp(6))
                                 Text(platform.name)
                                     .font(Font.hq(.caption2))
                                     .foregroundStyle(Color.hqLabel2)
                                     .lineLimit(1)
                             }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
+                            .padding(.horizontal, dp(6))
+                            .padding(.vertical, dp(4))
                             .background(Capsule().fill(Color.hqFill3))
                         }
                     }
@@ -1110,8 +1099,8 @@ struct FavoriteGatewayStatusCard: View {
                         .font(Font.hq(.caption2))
                         .foregroundStyle(Color.hqLabel2)
                         .lineLimit(1)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
+                        .padding(.horizontal, dp(8))
+                        .padding(.vertical, dp(4))
                         .background(Capsule().fill(Color.hqFill3))
                 }
             } else {
@@ -1126,7 +1115,7 @@ struct FavoriteGatewayStatusCard: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -1157,19 +1146,19 @@ struct FavoriteUsageCard: View {
         let report = model.usageByDays[days]
         let title = tile.name.isEmpty ? "Usage" : tile.name
 
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             LiveCardHeader(symbol: "chart.bar.fill", tint: Color.hqTint, title: title) {
                 Text("\(days)d")
                     .font(Font.hq(.caption2).weight(.semibold))
                     .foregroundStyle(Color.hqLabel2)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
+                    .padding(.horizontal, dp(6))
+                    .padding(.vertical, dp(2))
                     .background(Capsule().fill(Color.hqFill3))
             }
 
             if let report {
                 let hasCost = (report.cost ?? 0) > 0.004
-                HStack(alignment: .firstTextBaseline, spacing: size == .small ? 10 : 14) {
+                HStack(alignment: .firstTextBaseline, spacing: size == .small ? dp(10) : dp(14)) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(UsageFormat.compact(report.tokens))
                             .font(Font.hq(.title3).weight(.bold))
@@ -1216,11 +1205,11 @@ struct FavoriteUsageCard: View {
                     Chart(bars) { day in
                         BarMark(x: .value("Day", day.id), y: .value("Tokens", day.tokens))
                             .foregroundStyle(Color.hqTint.gradient)
-                            .cornerRadius(3)
+                            .cornerRadius(dp(4))
                     }
                     .chartXAxis(.hidden)
                     .chartYAxis(.hidden)
-                    .frame(height: size.rowSpan > 1 ? 90 : 42)
+                    .frame(height: size.rowSpan > 1 ? dp(90) : dp(42))
                     .accessibilityHidden(true)
                 }
             } else {
@@ -1235,7 +1224,7 @@ struct FavoriteUsageCard: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
@@ -1253,7 +1242,7 @@ struct FavoriteApprovalsCard: View {
         let items = model.openApprovals()
         let title = tile.name.isEmpty ? "Approvals" : tile.name
 
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             LiveCardHeader(
                 symbol: items.isEmpty ? "checkmark.shield.fill" : "exclamationmark.shield.fill",
                 tint: items.isEmpty ? Color.hqGreen : Color.hqOrange,
@@ -1264,15 +1253,15 @@ struct FavoriteApprovalsCard: View {
                         .font(Font.hq(.caption).weight(.bold))
                         .monospacedDigit()
                         .foregroundStyle(Color.hqOrange)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.hqOrange.opacity(0.14)))
+                        .padding(.horizontal, dp(8))
+                        .padding(.vertical, dp(2))
+                        .background(Capsule().fill(Color.hqOrange.opacity(0.12)))
                 }
             }
 
             if let first = items.first {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: dp(6)) {
+                    HStack(spacing: dp(8)) {
                         if let profile = first.profile {
                             HeadImage(raw: first.head, profile: profile, size: HQFont.scaled(22))
                                 .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
@@ -1292,15 +1281,15 @@ struct FavoriteApprovalsCard: View {
                     Spacer(minLength: 0)
 
                     if first.isApproval {
-                        HStack(spacing: 8) {
+                        HStack(spacing: dp(8)) {
                             Button { model.answerApproval(first.id, choice: .once) } label: {
                                 Label("Allow", systemImage: "checkmark")
                                     .font(Font.hq(.caption).weight(.semibold))
                                     .foregroundStyle(Color.hqOnTint)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
+                                    .padding(.horizontal, dp(10))
+                                    .padding(.vertical, dp(6))
                                     .frame(maxWidth: .infinity)
-                                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.hqTint))
+                                    .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous).fill(Color.hqTint))
                             }
                             .buttonStyle(.plain)
                             .disabled(first.answering)
@@ -1309,10 +1298,10 @@ struct FavoriteApprovalsCard: View {
                                 Text("Deny")
                                     .font(Font.hq(.caption).weight(.semibold))
                                     .foregroundStyle(Color.hqRed)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
+                                    .padding(.horizontal, dp(10))
+                                    .padding(.vertical, dp(6))
                                     .frame(maxWidth: .infinity)
-                                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.hqFill3))
+                                    .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous).fill(Color.hqFill3))
                             }
                             .buttonStyle(.plain)
                             .disabled(first.answering)
@@ -1322,18 +1311,18 @@ struct FavoriteApprovalsCard: View {
                             Label("Answer Question", systemImage: "bubble.left.fill")
                                 .font(Font.hq(.caption).weight(.semibold))
                                 .foregroundStyle(Color.hqTintText)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
+                                .padding(.horizontal, dp(10))
+                                .padding(.vertical, dp(6))
                                 .frame(maxWidth: .infinity)
-                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.hqFill3))
+                                .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous).fill(Color.hqFill3))
                         }
                         .buttonStyle(.plain)
                     }
                 }
             } else {
                 Spacer(minLength: 0)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("No approvals waiting")
+                VStack(alignment: .leading, spacing: dp(4)) {
+                    Text("No Approvals Waiting")
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
                     Text("Tool permissions and bot questions show here for one-tap answers.")
@@ -1344,7 +1333,7 @@ struct FavoriteApprovalsCard: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
@@ -1372,10 +1361,10 @@ struct FavoriteActiveRunsCard: View {
         let runs = model.activeRunItems()
         let title = tile.name.isEmpty ? "Active Now" : tile.name
 
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             LiveCardHeader(symbol: "bolt.horizontal.circle.fill", tint: runs.isEmpty ? Color.hqLabel2 : Color.hqTint, title: title) {
                 if !runs.isEmpty {
-                    HStack(spacing: 5) {
+                    HStack(spacing: dp(6)) {
                         ProgressView().controlSize(.mini)
                         Text("\(runs.count)")
                             .font(Font.hq(.caption).weight(.semibold))
@@ -1387,8 +1376,8 @@ struct FavoriteActiveRunsCard: View {
 
             if runs.isEmpty {
                 Spacer(minLength: 0)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("All quiet")
+                VStack(alignment: .leading, spacing: dp(4)) {
+                    Text("All Quiet")
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
                     Text("Running bots and background helpers stream live here.")
@@ -1398,10 +1387,10 @@ struct FavoriteActiveRunsCard: View {
                 }
                 Spacer(minLength: 0)
             } else {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(6)) {
                     ForEach(Array(runs.prefix(maxItems))) { run in
                         Button { onOpenBot(run.profile) } label: {
-                            HStack(spacing: 8) {
+                            HStack(spacing: dp(8)) {
                                 HeadImage(raw: run.head, profile: run.profile, size: HQFont.scaled(22))
                                     .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
                                 VStack(alignment: .leading, spacing: 1) {
@@ -1419,8 +1408,8 @@ struct FavoriteActiveRunsCard: View {
                                     Text("Helper")
                                         .font(Font.hq(.caption2).weight(.medium))
                                         .foregroundStyle(Color.hqLabel2)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
+                                        .padding(.horizontal, dp(6))
+                                        .padding(.vertical, dp(2))
                                         .background(Capsule().fill(Color.hqFill3))
                                 }
                             }
@@ -1432,7 +1421,7 @@ struct FavoriteActiveRunsCard: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
@@ -1455,8 +1444,8 @@ struct FavoriteInlineAskCard: View {
         let title = tile.name.isEmpty ? "Ask \(botName)" : tile.name
         let state = model.inlineAskByTile[tile.id]
 
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            HStack(spacing: dp(8)) {
                 HeadImage(raw: bot?.head, profile: profile, size: HQFont.scaled(24))
                     .frame(width: HQFont.scaled(24), height: HQFont.scaled(24))
                 Text(title)
@@ -1504,13 +1493,13 @@ struct FavoriteInlineAskCard: View {
                         .lineLimit(size.rowSpan > 1 ? 6 : 2)
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     Button { onOpenChat(profile) } label: {
                         Label("Open Chat", systemImage: "arrow.up.forward")
                             .font(Font.hq(.caption).weight(.semibold))
                             .foregroundStyle(Color.hqTintText)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, dp(10))
+                            .padding(.vertical, dp(6))
                             .background(Capsule().fill(Color.hqFill3))
                     }
                     .buttonStyle(.plain)
@@ -1518,15 +1507,15 @@ struct FavoriteInlineAskCard: View {
                 }
             } else {
                 Spacer(minLength: 0)
-                HStack(spacing: 6) {
+                HStack(spacing: dp(6)) {
                     TextField("Ask \(botName) anything…", text: $draft)
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel)
                         .submitLabel(.send)
                         .onSubmit { submit(profile: profile, botName: botName) }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.hqFill3))
+                        .padding(.horizontal, dp(10))
+                        .padding(.vertical, dp(8))
+                        .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous).fill(Color.hqFill3))
                         .disabled(dimmed)
                     Button { submit(profile: profile, botName: botName) } label: {
                         Image(systemName: "arrow.up.circle.fill")
@@ -1539,7 +1528,7 @@ struct FavoriteInlineAskCard: View {
                 }
             }
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .opacity(dimmed ? 0.4 : 1)
     }
@@ -1568,15 +1557,15 @@ struct FavoriteLivePeekCard: View {
         let title = tile.name.isEmpty ? "Browser & Screen" : tile.name
 
         let tealTint = Color(uiColor: QuickTileLook.color(.teal))
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             LiveCardHeader(symbol: "display", tint: active.isEmpty ? Color.hqLabel2 : tealTint, title: title) {
                 if !active.isEmpty {
                     Text("Live")
                         .font(Font.hq(.caption2).weight(.bold))
                         .foregroundStyle(tealTint)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(tealTint.opacity(0.14)))
+                        .padding(.horizontal, dp(8))
+                        .padding(.vertical, dp(2))
+                        .background(Capsule().fill(tealTint.opacity(0.12)))
                 } else if let lead, size != .small {
                     Text(lead.name)
                         .font(Font.hq(.caption))
@@ -1586,7 +1575,7 @@ struct FavoriteLivePeekCard: View {
             }
 
             if let first = active.first {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     HeadImage(raw: first.head, profile: first.profile, size: HQFont.scaled(24))
                         .frame(width: HQFont.scaled(24), height: HQFont.scaled(24))
                     VStack(alignment: .leading, spacing: 1) {
@@ -1606,8 +1595,8 @@ struct FavoriteLivePeekCard: View {
                         Text("Watch")
                             .font(Font.hq(.caption).weight(.semibold))
                             .foregroundStyle(Color.hqOnTint)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, dp(10))
+                            .padding(.vertical, dp(6))
                             .background(Capsule().fill(Color.hqTint))
                     }
                     .buttonStyle(.plain)
@@ -1616,25 +1605,25 @@ struct FavoriteLivePeekCard: View {
             } else {
                 Spacer(minLength: 0)
                 if let lead, size != .small {
-                    HStack(spacing: 8) {
+                    HStack(spacing: dp(8)) {
                         Button { onOpenBrowser(lead.id) } label: {
                             Label("Watch Browser", systemImage: "safari.fill")
                                 .font(Font.hq(.caption).weight(.semibold))
                                 .foregroundStyle(Color.hqLabel)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
+                                .padding(.horizontal, dp(10))
+                                .padding(.vertical, dp(6))
                                 .frame(maxWidth: .infinity)
-                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.hqFill3))
+                                .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous).fill(Color.hqFill3))
                         }
                         .buttonStyle(.plain)
                         Button { onOpenScreen(lead.id) } label: {
                             Label("Bot Screen", systemImage: "display")
                                 .font(Font.hq(.caption).weight(.semibold))
                                 .foregroundStyle(Color.hqLabel)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
+                                .padding(.horizontal, dp(10))
+                                .padding(.vertical, dp(6))
                                 .frame(maxWidth: .infinity)
-                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.hqFill3))
+                                .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous).fill(Color.hqFill3))
                         }
                         .buttonStyle(.plain)
                     }
@@ -1646,7 +1635,571 @@ struct FavoriteLivePeekCard: View {
                 }
             }
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+// MARK: - 15. Live Proactivity Card
+
+struct FavoriteProactivityCard: View {
+    var tile: QuickTile
+    var model: FavoritesLiveModel
+    var size: QuickTileSize
+    var dimmed: Bool
+    var editing: Bool = false
+    var maxRowsOverride: Int? = nil
+    var onOpenProactivity: (String) -> Void
+    var onOpenSettings: (String) -> Void
+    var onStartTask: (String, ProactiveDeckCards.Task) -> Void
+    var onCheckIn: (String) -> Void
+    var onTurnOn: (String) -> Void
+
+    enum Entry: Identifiable {
+        case task(ProactiveDeckCards.Task)
+        case find(ProactivityBeta.Find)
+        case loop(ProactivityBeta.OpenLoop)
+
+        var id: String {
+            switch self {
+            case .task(let t): "task:\(t.id)"
+            case .find(let f): "find:\(f.id)"
+            case .loop(let l): "loop:\(l.id)"
+            }
+        }
+    }
+
+    static func visibleLimit(for total: Int, size: QuickTileSize) -> Int {
+        guard total > 0 else { return 0 }
+        switch size {
+        case .mini, .small: return 1
+        case .wide, .banner: return min(total, 3)
+        case .tallCard, .large, .extraLarge: return min(total, 5)
+        }
+    }
+
+    static func entries(from overview: ProactivityBeta.Overview) -> [Entry] {
+        var out: [Entry] = []
+        out.append(contentsOf: overview.pendingTasks.map(Entry.task))
+        out.append(contentsOf: overview.waitingFinds.map(Entry.find))
+        out.append(contentsOf: overview.openLoops.map(Entry.loop))
+        return out
+    }
+
+    private var isNarrow: Bool { size == .small || size == .tallCard }
+
+    var body: some View {
+        let _ = Theme.touch()
+        let profile = model.resolvedProactivityProfile(for: tile.bot)
+        let botName = model.botName(profile)
+        let phase = model.proactivityPhase(for: profile)
+        let busy = model.proactivityBusyProfiles.contains(profile)
+        let title = tile.name.isEmpty ? "Proactivity" : tile.name
+        let showBotDetail = !isNarrow && ((tile.bot?.isEmpty == false) || model.bots.filter { !$0.hidden }.count > 1)
+        let detail = showBotDetail ? botName : nil
+
+        VStack(alignment: .leading, spacing: dp(6)) {
+            header(title: title, detail: detail, phase: phase, busy: busy)
+
+            switch phase {
+            case .loading:
+                Spacer(minLength: 0)
+                HStack(spacing: dp(8)) {
+                    ProgressView().controlSize(.small)
+                    Text("Checking Proactivity…")
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+
+            case .notInstalled:
+                Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: dp(4)) {
+                    Text("Not Installed")
+                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel)
+                    Text("Install Proactivity in Settings for morning check-ins and open items.")
+                        .font(Font.hq(.caption))
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                if size != .small && !dimmed {
+                    Button { onOpenSettings(profile) } label: {
+                        Label("Set Up Proactivity", systemImage: ProactivityBeta.symbol)
+                            .font(Font.hq(.caption).weight(.semibold))
+                            .foregroundStyle(Color.hqTintText)
+                            .padding(.horizontal, dp(10))
+                            .padding(.vertical, dp(6))
+                            .frame(maxWidth: .infinity)
+                            .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous).fill(Color.hqFill3))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+            case .failed(let message):
+                Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: dp(4)) {
+                    Text(model.isGatewayOnline ? "Couldn’t load" : "Offline")
+                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel)
+                    Text(model.isGatewayOnline ? message : "Connect to check Proactivity status.")
+                        .font(Font.hq(.caption))
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
+
+            case .ready(let overview):
+                if !overview.status.enabled {
+                    offBody(profile: profile, botName: botName, busy: busy)
+                } else if size == .small {
+                    smallReadyBody(overview: overview, busy: busy)
+                } else {
+                    expandedReadyBody(overview: overview, profile: profile, busy: busy)
+                }
+            }
+        }
+        .padding(dp(14))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .opacity(dimmed ? 0.4 : 1)
+        .allowsHitTesting(!editing)
+    }
+
+    @ViewBuilder
+    private func header(title: String, detail: String?, phase: FavoritesLiveModel.ProactivityPhase, busy: Bool) -> some View {
+        let tint: Color = {
+            guard case .ready(let overview) = phase, overview.status.enabled else { return Color.hqLabel2 }
+            if overview.status.checkingInNow || busy { return Color.hqTint }
+            if overview.status.quietHoursActive { return Color.hqLabel2 }
+            return Color.hqOrange
+        }()
+
+        LiveCardHeader(symbol: ProactivityBeta.symbol, tint: tint, title: title, detail: detail) {
+            if case .ready(let overview) = phase {
+                let status = overview.status
+                let waiting = max(status.waiting, overview.pendingTasks.count + overview.waitingFinds.count)
+                HStack(spacing: dp(6)) {
+                    if !model.isGatewayOnline {
+                        Text("Cached")
+                            .font(Font.hq(.caption2).weight(.medium))
+                            .foregroundStyle(Color.hqLabel2)
+                            .padding(.horizontal, dp(6))
+                            .padding(.vertical, dp(2))
+                            .background(Capsule().fill(Color.hqFill3))
+                    }
+                    if status.checkingInNow || busy {
+                        ProgressView().controlSize(.mini)
+                    } else if !status.enabled {
+                        Text("Off")
+                            .font(Font.hq(.caption2).weight(.semibold))
+                            .foregroundStyle(Color.hqLabel2)
+                            .padding(.horizontal, dp(8))
+                            .padding(.vertical, dp(2))
+                            .background(Capsule().fill(Color.hqFill3))
+                    } else if waiting > 0 && size != .small {
+                        Text("\(waiting)")
+                            .font(Font.hq(.caption).weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.hqOrange)
+                            .padding(.horizontal, dp(8))
+                            .padding(.vertical, dp(2))
+                            .background(Capsule().fill(Color.hqOrange.opacity(0.12)))
+                    } else if status.openLoops > 0 && size != .small {
+                        Text(isNarrow ? "\(status.openLoops)" : "\(status.openLoops) open")
+                            .font(Font.hq(.caption2).weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.hqLabel2)
+                            .padding(.horizontal, dp(8))
+                            .padding(.vertical, dp(2))
+                            .background(Capsule().fill(Color.hqFill3))
+                    } else if status.quietHoursActive {
+                        Image(systemName: "moon.fill")
+                            .font(Font.hq(.caption2))
+                            .foregroundStyle(Color.hqLabel2)
+                            .accessibilityLabel("Quiet hours")
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func offBody(profile: String, botName: String, busy: Bool) -> some View {
+        Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: dp(4)) {
+            Text("Proactivity Is Off")
+                .font(Font.hq(.subheadline).weight(.semibold))
+                .foregroundStyle(Color.hqLabel)
+            Text("Nothing is read, noted, or sent for \(botName).")
+                .font(Font.hq(.caption))
+                .foregroundStyle(Color.hqLabel2)
+                .lineLimit(2)
+        }
+        Spacer(minLength: 0)
+        if size != .small && !dimmed {
+            Button { onTurnOn(profile) } label: {
+                Label(busy ? "Turning On…" : "Turn On", systemImage: ProactivityBeta.symbol)
+                    .font(Font.hq(.caption).weight(.semibold))
+                    .foregroundStyle(Color.hqOnTint)
+                    .padding(.horizontal, dp(10))
+                    .padding(.vertical, dp(6))
+                    .frame(maxWidth: .infinity)
+                    .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous).fill(Color.hqTint))
+            }
+            .buttonStyle(.plain)
+            .disabled(busy)
+        }
+    }
+
+    @ViewBuilder
+    private func smallReadyBody(overview: ProactivityBeta.Overview, busy: Bool) -> some View {
+        let status = overview.status
+        let waiting = max(status.waiting, overview.pendingTasks.count + overview.waitingFinds.count)
+        let items = Self.entries(from: overview)
+        let line = statusLine(status, busy: busy)
+
+        if waiting > 0 {
+            HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+                Text("\(waiting)")
+                    .font(Font.hq(.title2).weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.hqOrange)
+                Text("waiting")
+                    .font(Font.hq(.caption))
+                    .foregroundStyle(Color.hqOrange)
+            }
+        } else if status.openLoops > 0 {
+            HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+                Text("\(status.openLoops)")
+                    .font(Font.hq(.title2).weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.hqLabel)
+                Text("open")
+                    .font(Font.hq(.caption))
+                    .foregroundStyle(Color.hqLabel2)
+            }
+        } else {
+            HStack(spacing: dp(6)) {
+                Image(systemName: status.checkingInNow || busy ? ProactivityBeta.symbol : "checkmark.circle.fill")
+                    .font(Font.hq(.subheadline))
+                    .foregroundStyle(status.checkingInNow || busy ? Color.hqTint : Color.hqGreen)
+                    .accessibilityHidden(true)
+                Text(status.checkingInNow || busy ? "Checking in…" : "All Caught Up")
+                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                    .lineLimit(1)
+            }
+        }
+
+        if let first = items.first {
+            Text(entryTitle(first))
+                .font(Font.hq(.caption).weight(.medium))
+                .foregroundStyle(Color.hqLabel)
+                .lineLimit(2)
+        }
+
+        Spacer(minLength: 0)
+
+        Text(line.text)
+            .font(Font.hq(.caption2))
+            .foregroundStyle(line.color)
+            .lineLimit(2)
+    }
+
+    @ViewBuilder
+    private func expandedReadyBody(overview: ProactivityBeta.Overview, profile: String, busy: Bool) -> some View {
+        let status = overview.status
+        let items = Self.entries(from: overview)
+        let baseLimit = Self.visibleLimit(for: items.count, size: size)
+        let limit = maxRowsOverride.map { min(baseLimit, $0) } ?? baseLimit
+        let line = statusLine(status, busy: busy)
+        let checking = status.checkingInNow || busy
+        let zone = ProactivityBeta.gatewayZone(status)
+        let showsStatStrip = size.rowSpan > 1 && !isNarrow
+
+        Text(line.text)
+            .font(Font.hq(.caption))
+            .foregroundStyle(line.color)
+            .lineLimit(1)
+
+        if showsStatStrip {
+            statStrip(overview: overview)
+        }
+
+        if items.isEmpty {
+            Spacer(minLength: 0)
+            HStack(alignment: .top, spacing: dp(8)) {
+                Image(systemName: checking ? ProactivityBeta.symbol : "checkmark.circle.fill")
+                    .font(Font.hq(.title3))
+                    .foregroundStyle(checking ? Color.hqTint : Color.hqGreen)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: dp(2)) {
+                    Text(checking ? "Checking in right now" : "All Caught Up")
+                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel)
+                    Text(emptyDetail(status: status, checking: checking))
+                        .font(Font.hq(.caption))
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(2)
+                }
+            }
+            Spacer(minLength: 0)
+        } else {
+            VStack(alignment: .leading, spacing: dp(6)) {
+                ForEach(Array(items.prefix(limit))) { entry in
+                    entryRow(entry, profile: profile, zone: zone)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+
+        let overflow = max(0, items.count - limit)
+        HStack(spacing: dp(8)) {
+            if overflow > 0 {
+                Text("+\(overflow) more")
+                    .font(Font.hq(.caption))
+                    .foregroundStyle(Color.hqLabel2)
+                    .lineLimit(1)
+            } else if !showsStatStrip && !status.isObserveOnly {
+                Text("\(ProactivityBeta.messagesTodayWords(status)) today")
+                    .font(Font.hq(.caption2))
+                    .foregroundStyle(Color.hqLabel2)
+                    .lineLimit(1)
+            } else {
+                Text("Last looked \(ProactivityBeta.lastLookedWords(status.lastCheckAt))")
+                    .font(Font.hq(.caption2))
+                    .foregroundStyle(Color.hqLabel2)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if !dimmed {
+                Button { onCheckIn(profile) } label: {
+                    HStack(spacing: dp(4)) {
+                        Image(systemName: ProactivityBeta.symbol)
+                            .font(Font.hq(.caption2).weight(.semibold))
+                        Text(checking ? "Checking…" : (isNarrow ? "Check In" : "Check In Now"))
+                            .font(Font.hq(.caption).weight(.semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(checking ? Color.hqLabel2 : Color.hqTintText)
+                    .padding(.horizontal, dp(10))
+                    .padding(.vertical, dp(6))
+                    .background(Capsule().fill(Color.hqFill3))
+                }
+                .buttonStyle(.plain)
+                .disabled(checking)
+                .accessibilityLabel("Check In Now")
+            }
+        }
+    }
+
+    private func statStrip(overview: ProactivityBeta.Overview) -> some View {
+        let status = overview.status
+        let waiting = max(status.waiting, overview.pendingTasks.count + overview.waitingFinds.count)
+        let open = max(status.openLoops, overview.openLoops.count)
+        return HStack(spacing: dp(6)) {
+            statPill("\(waiting) waiting", highlighted: waiting > 0)
+            statPill("\(open) open", highlighted: false)
+            if !status.isObserveOnly {
+                statPill("\(ProactivityBeta.messagesTodayWords(status)) sent", highlighted: false)
+            }
+        }
+    }
+
+    private func statPill(_ text: String, highlighted: Bool) -> some View {
+        Text(text)
+            .font(Font.hq(.caption2).weight(.semibold))
+            .monospacedDigit()
+            .foregroundStyle(highlighted ? Color.hqOrange : Color.hqLabel2)
+            .padding(.horizontal, dp(8))
+            .padding(.vertical, dp(2))
+            .background(Capsule().fill(highlighted ? Color.hqOrange.opacity(0.12) : Color.hqFill3))
+            .lineLimit(1)
+    }
+
+    @ViewBuilder
+    private func entryRow(_ entry: Entry, profile: String, zone: TimeZone) -> some View {
+        switch entry {
+        case .task(let task):
+            HStack(spacing: dp(8)) {
+                RoundedRectangle(cornerRadius: dp(6), style: .continuous)
+                    .fill(Color.hqOrange.opacity(0.18))
+                    .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
+                    .overlay {
+                        Image(systemName: ProactiveDeckCards.glyph(for: task.icon))
+                            .font(Font.hq(.caption2).weight(.semibold))
+                            .foregroundStyle(Color.hqOrange)
+                    }
+                    .accessibilityHidden(true)
+
+                Button { onOpenProactivity(profile) } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(task.title)
+                            .font(Font.hq(.footnote).weight(.semibold))
+                            .foregroundStyle(Color.hqLabel)
+                            .lineLimit(1)
+                        Text(task.source ?? task.pitch)
+                            .font(Font.hq(.caption2))
+                            .foregroundStyle(Color.hqLabel2)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if !dimmed {
+                    if !isNarrow {
+                        Button { model.hideProactiveTask(task.id, profile: profile) } label: {
+                            Image(systemName: "xmark")
+                                .font(Font.hq(.caption2).weight(.semibold))
+                                .foregroundStyle(Color.hqLabel3)
+                                .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
+                                .contentShape(Rectangle().inset(by: -4))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Hide \(task.title)")
+                    }
+                    Button { onStartTask(profile, task) } label: {
+                        Text("Start")
+                            .font(Font.hq(.caption2).weight(.semibold))
+                            .foregroundStyle(Color.hqOnTint)
+                            .padding(.horizontal, dp(10))
+                            .padding(.vertical, dp(4))
+                            .background(Capsule().fill(Color.hqTint))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Start \(task.title)")
+                }
+            }
+
+        case .find(let find):
+            let acting = model.proactivityActingItems.contains("find:\(find.id)")
+            HStack(spacing: dp(8)) {
+                Image(systemName: find.symbol)
+                    .font(Font.hq(.footnote).weight(.semibold))
+                    .foregroundStyle(find.urgent ? Color.hqOrange : Color.hqTint)
+                    .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
+                    .accessibilityHidden(true)
+
+                Button { onOpenProactivity(profile) } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(find.title)
+                            .font(Font.hq(.footnote).weight(.semibold))
+                            .foregroundStyle(acting ? Color.hqLabel2 : Color.hqLabel)
+                            .strikethrough(acting, color: Color.hqLabel3)
+                            .lineLimit(1)
+                        Text(findSubtitle(find))
+                            .font(Font.hq(.caption2))
+                            .foregroundStyle(find.urgent ? Color.hqOrange : Color.hqLabel2)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if !find.hasDraft && !dimmed {
+                    Button { model.acceptProactiveFind(find.id, profile: profile) } label: {
+                        Image(systemName: acting ? "checkmark.circle.fill" : "checkmark.circle")
+                            .font(Font.hq(.callout))
+                            .foregroundStyle(acting ? Color.hqGreen : Color.hqLabel3)
+                            .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
+                            .contentShape(Rectangle().inset(by: -6))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(acting)
+                    .accessibilityLabel(find.isSaidInChat ? "Mark \(find.title) Helpful" : "Mark \(find.title) Done")
+                } else {
+                    Image(systemName: "chevron.right")
+                        .font(Font.hq(.caption2).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel3)
+                        .accessibilityHidden(true)
+                }
+            }
+
+        case .loop(let loop):
+            let acting = model.proactivityActingItems.contains("loop:\(loop.id)")
+            let overdue = loop.isOverdue()
+            HStack(spacing: dp(8)) {
+                Button { model.resolveProactiveLoop(loop.id, profile: profile) } label: {
+                    Image(systemName: acting ? "checkmark.circle.fill" : "circle")
+                        .font(Font.hq(.callout))
+                        .foregroundStyle(acting ? Color.hqTint : (overdue ? Color.hqRed : Color.hqLabel3))
+                        .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
+                        .contentShape(Rectangle().inset(by: -6))
+                }
+                .buttonStyle(.plain)
+                .disabled(dimmed || acting)
+                .accessibilityLabel("Mark \(loop.title) Done")
+
+                Button { onOpenProactivity(profile) } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(loop.title)
+                            .font(Font.hq(.footnote).weight(.semibold))
+                            .foregroundStyle(acting ? Color.hqLabel2 : Color.hqLabel)
+                            .strikethrough(acting, color: Color.hqLabel3)
+                            .lineLimit(1)
+                        if let sub = loop.subtitle(zone: zone), !sub.isEmpty {
+                            Text(sub)
+                                .font(Font.hq(.caption2))
+                                .foregroundStyle(overdue ? Color.hqRed : Color.hqLabel2)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func entryTitle(_ entry: Entry) -> String {
+        switch entry {
+        case .task(let t): t.title
+        case .find(let f): f.title
+        case .loop(let l): l.title
+        }
+    }
+
+    private func findSubtitle(_ find: ProactivityBeta.Find) -> String {
+        if find.urgent { return "Time-sensitive" }
+        if find.isSaidInChat { return "Sent to chat" }
+        if let why = find.why, !why.isEmpty { return why }
+        if !find.summary.isEmpty { return find.summary }
+        return "Waiting for you"
+    }
+
+    private func emptyDetail(status: ProactivityBeta.Status, checking: Bool) -> String {
+        if checking { return "Looking across chats, tasks, and connected apps." }
+        if status.lastCheckAt != nil {
+            return "Last looked \(ProactivityBeta.lastLookedWords(status.lastCheckAt)). Nothing waiting on you."
+        }
+        return "Offered tasks, finds, and open items appear here."
+    }
+
+    private func statusLine(_ status: ProactivityBeta.Status, busy: Bool) -> (text: String, color: Color) {
+        if ProactivityBeta.scheduleTrouble(status) {
+            return ("Check-in couldn’t be scheduled", Color.hqOrange)
+        }
+        if status.checkingInNow || busy {
+            return ("Checking in now…", Color.hqTintText)
+        }
+        if status.isObserveOnly {
+            return ("Keeping track only", Color.hqLabel2)
+        }
+        let next = ProactivityBeta.nextCheckinSummary(status)
+        if status.quietHoursActive {
+            let until = "Quiet until \(ProactivityBeta.clockWords(status.quietEnd))"
+            if let next, !isNarrow { return ("\(until) · Next \(next)", Color.hqLabel2) }
+            return (until, Color.hqLabel2)
+        }
+        if let next {
+            return ("Next check-in \(next)", Color.hqLabel2)
+        }
+        return ("No check-in scheduled", Color.hqOrange)
     }
 }

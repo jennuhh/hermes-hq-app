@@ -139,8 +139,9 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
     private var scopeObserver: UUID?
     private var minuteTimer: Timer?
     private var refreshStarted: Date?
-    private var skeletonShown = false
-    private var skeletonWork: DispatchWorkItem?
+    /// Nothing for 400 ms, then skeleton rows (§2.4): the one delayed show (`HQDelayedShow`).
+    private lazy var skeleton = HQDelayedShow(after: 0.4, while: { [weak self] in self.map { !$0.store.hasList && $0.store.loading } ?? false },
+                                              onShow: { [weak self] in self?.reload(animated: false) })
     private var updateAsked = false
     private var ideas: TaskIdeasStore { TasksHub.ideas(for: store) }
     private var ideaCards: [String: TaskIdeaCardModel] = [:]
@@ -281,7 +282,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
 
     private func layoutSidebarAndContent() {
         guard DeviceWord.isMac, isViewLoaded, collectionView != nil else { return }
-        let uiScale = MacGlyph.chromeScale
+        let uiScale = MacGlyph.uiScale   // [mac-idiom] the widths are window points at 100 %
         let width = TasksNavigationLayout.fittedSidebarWidth(sidebar.wantedWidth, paneWidth: view.bounds.width, scale: uiScale)
         let next = TasksNavigationLayout.shouldShowMacSidebar(
             isMac: DeviceWord.isMac,
@@ -342,7 +343,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
 
     private func fitWide() {
         let wide = TasksNavigationLayout.shouldUseMacTable(isMac: DeviceWord.isMac, contentWidth: listContainer.bounds.width,
-                                                           scale: MacGlyph.chromeScale)
+                                                           scale: MacGlyph.uiScale)
         guard wide != isTable else { return }
         isTable = wide
         scopeItem.compact = !wide
@@ -652,7 +653,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             cell.contentConfiguration = UIHostingConfiguration {
                 TodoRowView(row: row, toggle: { [weak self] in self?.toggleDone(id) },
                             open: { [weak self] in self.map { $0.collectionView.pressRow(at: $0.dataSource.indexPath(for: .task(id))) } })
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             cell.contentView.alpha = self.dusted.contains(id) ? 0 : 1   // [task-check-off]
             cell.accessibilityIdentifier = "task-row-\(row.title)"
             cell.accessibilityTraits = row.picked ? [.button, .selected] : .button
@@ -672,7 +673,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
                 TaskIdeaCell(card: card, open: self.ideaOpen, enabled: enabled,
                              add: { [weak self] start in self?.addIdea(id, start: start) },
                              dismiss: { [weak self] in self?.dismissIdea(id) })
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             // The card is laid out whole from the first frame; the cell shows as much of it as it has grown to.
             cell.clipsToBounds = true
             cell.contentView.clipsToBounds = true
@@ -714,7 +715,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
                               lookNow: { [weak self] in self?.lookForIdeas() },
                               openSources: openSources,
                               settings: { [weak self] in self?.openSettings() })
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let ideaNoteCell = UICollectionView.CellRegistration<SoftCardListCell, TaskIdeasNote> { [weak self] cell, _, note in
@@ -723,7 +724,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
                 TaskIdeasNoteView(note: note, enabled: enabled,
                                   primary: { [weak self] in self?.notePrimary(note) },
                                   secondary: { [weak self] in self?.importReminders() })
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let filtersCell = UICollectionView.CellRegistration<SoftCardListCell, Item> { [weak self] cell, _, _ in
@@ -735,7 +736,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
                     clearPriority: { [weak self] in PagesHaptics.selection(); self?.priorityFilter = nil; self?.reload(animated: true) },
                     clearTag: { [weak self] in PagesHaptics.selection(); self?.tagFilter = nil; self?.reload(animated: true) }
                 )
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let weekCell = UICollectionView.CellRegistration<SoftCardListCell, Item> { [weak self] cell, _, _ in
@@ -750,14 +751,14 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
                     goToday: { [weak self] in self?.jumpToThisWeek() },
                     onDropTask: { [weak self] taskID, dayKey in self?.rescheduleDroppedTask(taskID, onto: dayKey) ?? false }
                 )
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let offerCell = UICollectionView.CellRegistration<SoftCardListCell, String> { [weak self] cell, _, id in
             guard let self, let card = self.offerCards[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
                 TaskOfferCard(model: card, enabled: !self.store.readOnlyGateway) { [weak self] button in self?.answerOffer(id, button) }
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let goalOfferCell = UICollectionView.CellRegistration<SoftCardListCell, String> { [weak self] cell, _, id in
@@ -767,21 +768,21 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
                               tap: { [weak self] button in self?.answerGoalOffer(id, button) },
                               undo: { [weak self] in self?.undoGoalOffer(id) },
                               more: { [weak self] in self?.showGoalOffer(id) })
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let keeperCell = UICollectionView.CellRegistration<SoftCardListCell, String> { cell, _, text in
-            cell.contentConfiguration = UIHostingConfiguration { TaskKeeperRow(text: text) }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { TaskKeeperRow(text: text) }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let moreCell = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, id in
             guard let self else { return }
             let text = TodoViews.moreLine(self.mores[id] ?? 0, list: self.listName(id) ?? "List")
-            cell.contentConfiguration = UIHostingConfiguration { TaskMoreRow(text: text) }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { TaskMoreRow(text: text) }.hqMargins().margins(.all, 0)
             cell.configurationUpdateHandler = { cell, state in Self.rowBackground(cell as! UICollectionViewListCell, state) }
         }
         let emptyCell = UICollectionView.CellRegistration<SoftCardListCell, String> { cell, _, text in
-            cell.contentConfiguration = UIHostingConfiguration { TodoViewEmptyRow(text: text) }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { TodoViewEmptyRow(text: text) }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         // [goals] A goal's card (a tap opens its page: `didSelectItemAt`), "+ New Goal", and the view with no goals.
@@ -789,7 +790,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             guard let self, let card = self.goalCards[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
                 GoalCard(model: card) { [weak self] task in self?.toggleDone(task) }
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
             #if targetEnvironment(macCatalyst)
             MacHover.ownsHover(cell) { _ in }   // GoalCard paints its own rounded card hover via hqPointerFill
@@ -797,14 +798,14 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             cell.accessibilityIdentifier = "goal-cell-\(card.title)"
         }
         let newGoalCell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { cell, _, _ in
-            cell.contentConfiguration = UIHostingConfiguration { GoalNewRow() }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { GoalNewRow() }.hqMargins().margins(.all, 0)
             cell.configurationUpdateHandler = { cell, state in Self.rowBackground(cell as! UICollectionViewListCell, state) }
         }
         let goalsEmptyCell = UICollectionView.CellRegistration<SoftCardListCell, Item> { [weak self] cell, _, _ in
             let enabled = !(self?.store.readOnlyGateway ?? true)
             cell.contentConfiguration = UIHostingConfiguration {
                 GoalsEmptyRow(enabled: enabled) { [weak self] in self?.newGoal() }
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         // [goals] Step 2: Today's Goals shelf (its heading and its row of cards, one cell).
@@ -816,7 +817,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
                               open: { [weak self] id in PagesHaptics.selection(); self?.openGoal(id) },
                               all: { [weak self] in PagesHaptics.selection(); self?.show(.goals) },
                               look: GoalTeamLook(bots: self.bots))
-            }
+            }.hqMargins()
             .margins(.all, 0)
             // Folded, the line is shorter than a list row's least height: without this the row kept that height and
             // centred "Goals 3" in it, so the heading dropped 6 pt as the cards folded away.
@@ -825,14 +826,14 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             cell.accessibilityIdentifier = "goals.shelf.cell"
         }
         let skeletonCell = UICollectionView.CellRegistration<SoftCardListCell, Int> { cell, _, _ in
-            cell.contentConfiguration = UIHostingConfiguration { PageSkeletonRow() }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { PageSkeletonRow() }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let overviewSmartCell = UICollectionView.CellRegistration<SoftCardListCell, Item> { [weak self] cell, _, _ in
             guard let self else { return }
             cell.contentConfiguration = UIHostingConfiguration {
                 TasksSmartGridView(tiles: self.overviewSmart) { [weak self] view in self?.show(view) }
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let overviewSuggestedCell = UICollectionView.CellRegistration<SoftCardListCell, Item> { [weak self] cell, _, _ in
@@ -847,7 +848,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
                     onAdd: { [weak self] id, start in self?.addIdea(id, start: start) },
                     onDismiss: { [weak self] id in self?.dismissIdea(id) }
                 )
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let overviewListsCell = UICollectionView.CellRegistration<SoftCardListCell, Item> { [weak self] cell, _, _ in
@@ -857,14 +858,14 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
                 TasksOverviewListsCard(lists: self.overviewLists, editsLists: edits,
                                        onPick: { [weak self] id in self?.show(.list(id)) },
                                        actions: self.listActions)
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let overviewAgentsCell = UICollectionView.CellRegistration<SoftCardListCell, Item> { [weak self] cell, _, _ in
             guard let self, let agents = self.overviewAgents else { return }
             cell.contentConfiguration = UIHostingConfiguration {
                 TasksOverviewAgentsCard(agents: agents) { [weak self] view in self?.show(view) }
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
@@ -961,7 +962,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             let count = overviewSuggested?.totalCount ?? 0
             header.contentConfiguration = UIHostingConfiguration {
                 TasksOverviewSuggestedHeader(count: count) { [weak self] in self?.show(.suggested) }
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             header.backgroundConfiguration = .clear()
             header.accessibilityIdentifier = "tasks.section.Suggested"
             return
@@ -973,7 +974,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
                                            actionTitle: edits ? "New List" : nil,
                                            actionIdentifier: "tasks.view.new-list",
                                            action: edits ? { [weak self] in self?.promptNewList(moving: []) } : nil)
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             header.backgroundConfiguration = .clear()
             header.accessibilityIdentifier = "tasks.section.My Lists"
             return
@@ -981,7 +982,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         if section == .overviewAgents {
             header.contentConfiguration = UIHostingConfiguration {
                 TasksOverviewSectionHeader(title: "Agents")
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             header.backgroundConfiguration = .clear()
             header.accessibilityIdentifier = "tasks.section.Agents"
             return
@@ -1009,7 +1010,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             if !searching { view.fold = (doneOpen ? "Hide" : "Show", { [weak self] in self?.toggleDoneSection() }) }
         default: break
         }
-        header.contentConfiguration = UIHostingConfiguration { view }.margins(.all, 0)
+        header.contentConfiguration = UIHostingConfiguration { view }.hqMargins().margins(.all, 0)
         header.backgroundConfiguration = .clear()
         header.accessibilityIdentifier = "tasks.section.\(words.title)"
     }
@@ -1116,7 +1117,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         }
 
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
-        if !store.hasList && store.loading && skeletonShown {
+        if !store.hasList && store.loading && skeleton.isShown {
             snapshot.appendSections([.skeleton])
             snapshot.appendItems((0..<8).map { .skeleton($0) }, toSection: .skeleton)
         }
@@ -1286,7 +1287,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         moreItem.isEnabled = live
         searchCapsule?.searchItem?.isEnabled = live
         updateEmptyState(matches: showingOverview || !groups.isEmpty || goalsFound)
-        scheduleSkeleton()
+        skeleton.update(waiting: !store.hasList && store.loading)
         if let started = refreshStarted, !store.loading {
             let wait = max(0, 0.5 - Date().timeIntervalSince(started))
             DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
@@ -1510,7 +1511,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         if store.needsAddOn {
             var state = PageStates.empty(symbol: "puzzlepiece.extension", title: "Update the Add-on",
                                          text: "Tasks needs \(AddOnUpdate.pushName) 0.9.32 or later on \(HostWord.phrase).")   // Mac polish #139
-            var button = UIButton.Configuration.hqMacPush(or: .hqFilled(), capsule: true)
+            var button = UIButton.Configuration.hqEmptyAction()
             button.title = updateAsked ? "Updating…" : "Update Add-on"
             state.button = button
             state.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.updateAddOn() }
@@ -1519,7 +1520,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             // [goals-addon] Goals is there, and the add-on on the computer is from before it.
             var state = PageStates.empty(symbol: "flag", title: "Goals Need a Newer Add-on",
                                          text: "Update \(AddOnUpdate.pushName) on \(HostWord.phrase) to set goals, milestones and the tasks under them.")
-            var button = UIButton.Configuration.hqMacPush(or: .hqFilled(), capsule: true)
+            var button = UIButton.Configuration.hqEmptyAction()
             button.title = updateAsked ? "Updating…" : "Update Add-on"
             state.button = button
             state.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.updateAddOn() }
@@ -1572,22 +1573,6 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             collectionView.backgroundView = nil
             contentUnavailableConfiguration = shown.configuration
         }
-    }
-
-    private func scheduleSkeleton() {
-        guard !store.hasList, store.loading, !skeletonShown, skeletonWork == nil else {
-            if store.hasList || !store.loading { skeletonWork?.cancel(); skeletonWork = nil; skeletonShown = false }
-            return
-        }
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.skeletonWork = nil
-            guard !self.store.hasList, self.store.loading else { return }
-            self.skeletonShown = true
-            self.reload(animated: false)
-        }
-        skeletonWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
     private func toggleDoneSection() {
@@ -2656,7 +2641,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
     func collectionView(_ collectionView: UICollectionView, dragPreviewParametersForItemAt indexPath: IndexPath) -> UIDragPreviewParameters? {
         guard let cell = collectionView.cellForItem(at: indexPath) else { return nil }
         let parameters = UIDragPreviewParameters()
-        parameters.visiblePath = UIBezierPath(roundedRect: cell.bounds, cornerRadius: 12)
+        parameters.visiblePath = UIBezierPath(roundedRect: cell.bounds, cornerRadius: dp(12))
         parameters.backgroundColor = HQPalette.page
         return parameters
     }
@@ -2797,7 +2782,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             view.fold = (goalFoldsOpen.contains(key) ? "Hide" : "Show", { [weak self] in self?.toggleGoalFold(key) })
             view.foldID = "goals.fold.\(key.rawValue)"
         }
-        header.contentConfiguration = UIHostingConfiguration { view }.margins(.all, 0)
+        header.contentConfiguration = UIHostingConfiguration { view }.hqMargins().margins(.all, 0)
         header.backgroundConfiguration = .clear()
         header.accessibilityIdentifier = "tasks.section.\(title)"
     }

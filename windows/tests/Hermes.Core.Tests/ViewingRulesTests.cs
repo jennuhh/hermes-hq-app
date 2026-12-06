@@ -84,5 +84,8 @@ public sealed class ViewingRulesTests
 
         var ws = ViewingRules.ViewingSocketUri(new Uri("http://127.0.0.1:9119"), "win-12345678");
         Assert.Equal("ws://127.0.0.1:9119/api/plugins/hermes-hq-push/viewing/win-12345678", ws?.AbsoluteUri);
+
+        var defaultPortWithBasePath = ViewingRules.ViewingSocketUri(new Uri("https://example.test"), "win-12345678", "/hermes/", "tkt+1");
+        Assert.Equal("wss://example.test/hermes/api/plugins/hermes-hq-push/viewing/win-12345678?ticket=tkt%2B1", defaultPortWithBasePath?.AbsoluteUri);
     }
 }

@@ -77,7 +77,7 @@ struct GuideActions {
             if let anchor, !anchor.isEmpty {
                 popover.sourceRect = host.view.convert(anchor, from: nil)
             } else {
-                popover.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.maxY - 80, width: 1, height: 1)
+                popover.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.maxY - dp(80), width: 1, height: 1)
             }
         }
         host.present(sheet, animated: true)

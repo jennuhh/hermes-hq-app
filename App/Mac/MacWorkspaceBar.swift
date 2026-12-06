@@ -29,17 +29,17 @@ final class MacWorkspaceBar: UIView {
     private weak var tabs: MainTabController?
 
     // Left controls: Back, Forward, and optional collapsible list toggle (only shown when a list column can fold).
-    private let backButton = BarIconButton(symbol: "chevron.left", weight: .semibold, label: "Back", tip: "Back (⌘[)")
-    private let forwardButton = BarIconButton(symbol: "chevron.right", weight: .semibold, label: "Forward", tip: "Forward (⌘])")
+    private let backButton = BarIconButton(symbol: "chevron.left", weight: .semibold, label: "Back", tip: KeyCommands.tooltip("Back", for: KeyCommands.back))
+    private let forwardButton = BarIconButton(symbol: "chevron.right", weight: .semibold, label: "Forward", tip: "Forward")
     private let listToggleButton = BarIconButton(
         symbol: UIImage(systemName: "rectangle.leadingthird.inset.filled") != nil ? "rectangle.leadingthird.inset.filled" : "sidebar.leading",
-        weight: .medium, label: "Hide List", tip: "Hide List (⇧⌘L)"
+        weight: .medium, label: "Hide List", tip: KeyCommands.tooltip("Hide List", for: KeyCommands.toggleList)
     )
 
     /// [rail-top-bar] Owner 2026-11-28: "we also can probably not have the search and new message next to each other
     /// like this bc now we have more room on the top". While the sidebar is folded to its rail, Search is here, first
     /// in the bar (New Chat is the bar's own + at its far end); open, the sidebar's header has both.
-    private let searchButton = BarIconButton(symbol: "magnifyingglass", weight: .medium, label: "Search", tip: "Search or jump to… (⌘K)")
+    private let searchButton = BarIconButton(symbol: "magnifyingglass", weight: .medium, label: "Search", tip: KeyCommands.tooltip("Search or jump to…", for: KeyCommands.openQuickly))
 
     // Center scrollable workspace tab strip
     private let scroll = UIScrollView()
@@ -54,7 +54,7 @@ final class MacWorkspaceBar: UIView {
     private var shownItems: [TabItem] = []
 
     // Trailing + button
-    private let addButton = BarIconButton(symbol: "plus", weight: .medium, label: "New Chat", tip: "New Chat (⌘N)")
+    private let addButton = BarIconButton(symbol: "plus", weight: .medium, label: "New Chat", tip: KeyCommands.tooltip("New Chat", for: KeyCommands.newChat))
 
     // History state
     private var history: [Destination] = []
@@ -107,6 +107,13 @@ final class MacWorkspaceBar: UIView {
         scroll.backgroundColor = .clear
         scroll.delaysContentTouches = false
         scroll.delegate = self
+        // [mac-crisp] The strip reaches into the titlebar band now that it sits on the window buttons' middle: the
+        // system then frosted it as a scroll view under a bar, blurring every tab. It is a bar, not content.
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.topEdgeEffect.isHidden = true
+        scroll.bottomEdgeEffect.isHidden = true
+        scroll.leftEdgeEffect.isHidden = true
+        scroll.rightEdgeEffect.isHidden = true
         scrollHost.backgroundColor = .clear
         scrollHost.addSubview(scroll)
         scrollFade.startPoint = CGPoint(x: 0, y: 0.5)
@@ -114,7 +121,7 @@ final class MacWorkspaceBar: UIView {
 
         strip.axis = .horizontal
         strip.alignment = .center
-        strip.spacing = 4
+        strip.spacing = dp(4)
         strip.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(strip)
 
@@ -162,9 +169,14 @@ final class MacWorkspaceBar: UIView {
             MainActor.assumeIsolated { self?.recolor() }
         }
 
+        // [mac-crisp] Buttons and tabs follow the window buttons' middle once the NSWindow is found.
+        NotificationCenter.default.addObserver(self, selector: #selector(chromeWindowAttached), name: MacGlassShell.didAttachWindow, object: nil)
+
         updateHistoryButtons()
         recolor()
     }
+
+    @objc private func chromeWindowAttached() { setNeedsLayout() }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
@@ -182,14 +194,15 @@ final class MacWorkspaceBar: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         sync()
+        setNeedsLayout()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         let h = bounds.height
         let chrome = MacSidebar.chrome
-        let btnSize = min(h - 8, (34 * chrome).rounded())
-        let midY = h / 2
+        let btnSize = min(h - dp(8), (34 * chrome).rounded())
+        let midY = MacGlassShell.chromeMidY(in: self, height: h)
 
         var x: CGFloat = MacSpacing.md
         // [rail-top-bar] Search leads the bar while the sidebar is its rail (the open sidebar's header holds it).
@@ -217,7 +230,7 @@ final class MacWorkspaceBar: UIView {
         let addFrame = CGRect(x: bounds.width - trailingPad - btnSize, y: (midY - btnSize / 2).rounded(), width: btnSize, height: btnSize)
         addButton.frame = addFrame
 
-        let stripHeight = min(h - 4, max(36, (34 * chrome).rounded() + 4))
+        let stripHeight = min(h - dp(4), max(dp(36), (34 * chrome).rounded() + dp(4)))
         let scrollWidth = max(0, addFrame.minX - MacSpacing.md - x)
         scrollHost.frame = CGRect(x: x, y: (midY - stripHeight / 2).rounded(), width: scrollWidth, height: stripHeight)
         scroll.frame = scrollHost.bounds
@@ -240,7 +253,7 @@ final class MacWorkspaceBar: UIView {
             if scrollHost.layer.mask != nil { scrollHost.layer.mask = nil }
             return
         }
-        let fade = min(28, width / 3) / width
+        let fade = min(dp(28), width / 3) / width
         let clear = UIColor.clear.cgColor, solid = UIColor.black.cgColor
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -315,7 +328,7 @@ final class MacWorkspaceBar: UIView {
         if show {
             let hidden = split.isListCollapsedForUser
             listToggleButton.accessibilityLabel = hidden ? "Show List" : "Hide List"
-            listToggleButton.toolTip = hidden ? "Show List (⇧⌘L)" : "Hide List (⇧⌘L)"
+            listToggleButton.toolTip = KeyCommands.tooltip(hidden ? "Show List" : "Hide List", for: KeyCommands.toggleList)
             listToggleButton.isSelectedState = hidden
         }
         if changed { setNeedsLayout() }
@@ -492,7 +505,7 @@ final class MacWorkspaceBar: UIView {
         }
         var displayItems: [TabItem] = []
         displayItems.reserveCapacity(openTabs.count)
-        let botIcon: UIImage? = needBotIds.isEmpty ? nil : TabIcons.bot(pointSize: 13.5, line: 0.08)
+        let botIcon: UIImage? = needBotIds.isEmpty ? nil : TabIcons.bot(pointSize: (13.5 * MacSidebar.chrome).rounded(), line: 0.08)
 
         for record in openTabs {
             let dest = destination(for: record)
@@ -570,7 +583,7 @@ final class MacWorkspaceBar: UIView {
         DispatchQueue.main.async { [weak self, weak active] in
             guard let self, self.dragState == nil, !self.settlingDrag, let active, active.superview != nil else { return }
             self.scroll.layoutIfNeeded()
-            let rect = active.convert(active.bounds, to: self.scroll).insetBy(dx: -12, dy: 0)
+            let rect = active.convert(active.bounds, to: self.scroll).insetBy(dx: -dp(12), dy: 0)
             self.scroll.scrollRectToVisible(rect, animated: !HQMotion.reduced)
         }
     }
@@ -1078,7 +1091,7 @@ final class MacWorkspaceBar: UIView {
             scroll.layoutIfNeeded()
         }
         if let movedView = tabView(for: id) {
-            let rect = movedView.convert(movedView.bounds, to: scroll).insetBy(dx: -12, dy: 0)
+            let rect = movedView.convert(movedView.bounds, to: scroll).insetBy(dx: -dp(12), dy: 0)
             scroll.scrollRectToVisible(rect, animated: !HQMotion.reduced)
         }
         if let movedTitle { HQAnnounce.say("\(movedTitle), moved") }
@@ -1117,7 +1130,7 @@ final class MacWorkspaceBar: UIView {
         guard maxOffset > 0.5 else { return }
 
         let pointerXInHost = tabDragGesture.location(in: scrollHost).x
-        let edgeZone: CGFloat = 40
+        let edgeZone: CGFloat = dp(40)
         let maxSpeed: CGFloat = 420
         var velocity: CGFloat = 0
         if pointerXInHost < edgeZone, scroll.contentOffset.x > 0 {
@@ -1273,13 +1286,20 @@ private final class BarIconButton: UIControl {
         if refreshSymbol { applySymbol() }
         pill.layer.cornerRadius = HQShape.radius(MacRadius.control, .control)
         let dark = traitCollection.userInterfaceStyle == .dark
+        let customSkin = !ThemeTable.set(generation: traitCollection[ThemeGenerationTrait.self]).isDefaultSkin
         iconView.tintColor = (hovered || isSelectedState) ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.68 : 0.58)
         if isHighlighted {
-            pill.backgroundColor = dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.09)
+            pill.backgroundColor = customSkin
+                ? HQPalette.label.withAlphaComponent(dark ? 0.14 : 0.09)
+                : (dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 0, alpha: 0.08))
         } else if isSelectedState {
-            pill.backgroundColor = dark ? UIColor(white: 1, alpha: 0.11) : UIColor(white: 1, alpha: 0.65)
+            pill.backgroundColor = customSkin
+                ? HQPalette.card.withAlphaComponent(dark ? 0.85 : 0.80)
+                : (dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 1, alpha: 0.68))
         } else if hovered {
-            pill.backgroundColor = dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.055)
+            pill.backgroundColor = customSkin
+                ? HQPalette.label.withAlphaComponent(dark ? 0.08 : 0.055)
+                : (dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.06))
         } else {
             pill.backgroundColor = .clear
         }
@@ -1309,7 +1329,7 @@ private final class WorkspaceTabButton: UIControl {
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let iconView = TabIconView()
     private let titleLabel = UILabel()
-    private let closeButton = UIButton(type: .system)
+    private let closeButton = UIButton(type: .system).hqPad()
     private var hovered = false
 
     init(item: MacWorkspaceBar.TabItem) {
@@ -1323,27 +1343,27 @@ private final class WorkspaceTabButton: UIControl {
         MacHover.drawsOwnHover(self)
 
         bg.isUserInteractionEnabled = false
-        bg.layer.cornerRadius = 9
+        bg.layer.cornerRadius = dp(10)
         bg.layer.cornerCurve = .continuous
         bg.translatesAutoresizingMaskIntoConstraints = false
         addSubview(bg)
 
         stack.axis = .horizontal
         stack.alignment = .center
-        stack.spacing = 5
+        stack.spacing = dp(6)
         stack.isUserInteractionEnabled = false
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
 
         dot.translatesAutoresizingMaskIntoConstraints = false
-        dot.layer.cornerRadius = 2.75
-        dot.widthAnchor.constraint(equalToConstant: 5.5).isActive = true
-        dot.heightAnchor.constraint(equalToConstant: 5.5).isActive = true
+        dot.layer.cornerRadius = dp(4)
+        dot.widthAnchor.constraint(equalToConstant: dp(5.5)).isActive = true
+        dot.heightAnchor.constraint(equalToConstant: dp(5.5)).isActive = true
 
         spinner.transform = CGAffineTransform(scaleX: 0.56, y: 0.56)
         spinner.translatesAutoresizingMaskIntoConstraints = false
-        spinner.widthAnchor.constraint(equalToConstant: 14).isActive = true
-        spinner.heightAnchor.constraint(equalToConstant: 14).isActive = true
+        spinner.widthAnchor.constraint(equalToConstant: dp(14)).isActive = true
+        spinner.heightAnchor.constraint(equalToConstant: dp(14)).isActive = true
 
         let chrome = MacSidebar.chrome
         let iconSide = (20 * chrome).rounded()
@@ -1375,7 +1395,7 @@ private final class WorkspaceTabButton: UIControl {
 
         var closeConfig = UIButton.Configuration.plain()
         closeConfig.image = UIImage(systemName: "xmark", withConfiguration: MacGlyph.close())
-        closeConfig.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4)
+        closeConfig.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(4), bottom: dp(4), trailing: dp(4))
         closeButton.configuration = closeConfig
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         closeButton.alpha = 0
@@ -1385,17 +1405,17 @@ private final class WorkspaceTabButton: UIControl {
         MacTitleBarClick.markInteractive(closeButton)
         addSubview(closeButton)
 
-        let trailingPad: CGFloat = item.closable ? 30 : 12
+        let trailingPad: CGFloat = item.closable ? dp(30) : dp(12)
         // [breathing-room] 264 (was 224): a chat's name was cut short ("Fix the login redir…") beside free room.
         let maxW: CGFloat = ((item.closable ? 264 : 164) * chrome).rounded()
         let minW: CGFloat = (96 * chrome).rounded()
-        let tabH: CGFloat = min(MacGlassShell.topBarHeight - 8, (34 * chrome).rounded())
+        let tabH: CGFloat = min(MacGlassShell.topBarHeight - dp(8), (34 * chrome).rounded())
         let closeSide = min(MacCanvas.accessoryTargetSize, tabH)
         PointerEffects.outline(closeButton) { [weak closeButton] in
             guard let closeButton else { return nil }
             let box = closeButton.bounds
             guard box.width > 0, box.height > 0 else { return nil }
-            let side = min(max(18, min(box.width, box.height) - 10), (22 * MacSidebar.chrome).rounded())
+            let side = min(max(dp(18), min(box.width, box.height) - dp(10)), (22 * MacSidebar.chrome).rounded())
             let rect = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
             return PointerEffects.Outline(rect: rect, radius: HQShape.radius(side / 2, .control))
         }
@@ -1407,10 +1427,10 @@ private final class WorkspaceTabButton: UIControl {
             bg.bottomAnchor.constraint(equalTo: bottomAnchor),
             bg.leadingAnchor.constraint(equalTo: leadingAnchor),
             bg.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 11),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(12)),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -trailingPad),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(2)),
             closeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             closeButton.widthAnchor.constraint(equalToConstant: closeSide),
             closeButton.heightAnchor.constraint(equalToConstant: closeSide),
@@ -1429,6 +1449,13 @@ private final class WorkspaceTabButton: UIControl {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if isDragging, !bg.bounds.isEmpty {
+            bg.layer.shadowPath = UIBezierPath(roundedRect: bg.bounds, cornerRadius: dp(10)).cgPath
+        }
+    }
 
     override var isHighlighted: Bool { didSet { recolor() } }
 
@@ -1519,28 +1546,41 @@ private final class WorkspaceTabButton: UIControl {
         closeButton.tintColor = HQPalette.label2
         closeButton.alpha = (item.closable && hovered && !isDragging) ? 0.85 : 0
 
+        let customSkin = !ThemeTable.set(generation: traitCollection[ThemeGenerationTrait.self]).isDefaultSkin
         if isDragging {
-            bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.18) : UIColor(white: 1, alpha: 0.92)
+            bg.backgroundColor = customSkin
+                ? HQPalette.card.withAlphaComponent(dark ? 0.94 : 0.96)
+                : (dark ? UIColor(white: 1, alpha: 0.18) : UIColor(white: 1, alpha: 0.92))
             bg.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
-            bg.layer.borderColor = (dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 0, alpha: 0.08)).cgColor
+            bg.layer.borderColor = (customSkin
+                ? HQPalette.stroke.resolvedColor(with: traitCollection)
+                : (dark ? UIColor(white: 1, alpha: 0.18) : UIColor(white: 0, alpha: 0.08))).cgColor
             bg.layer.shadowColor = UIColor.black.cgColor
             bg.layer.shadowOpacity = dark ? 0.26 : 0.12
-            bg.layer.shadowRadius = 5
-            bg.layer.shadowOffset = CGSize(width: 0, height: 1.5)
-            bg.layer.shadowPath = UIBezierPath(roundedRect: bg.bounds, cornerRadius: 9).cgPath
+            bg.layer.shadowRadius = dp(5)
+            bg.layer.shadowOffset = CGSize(width: 0, height: dp(1.5))
+            bg.layer.shadowPath = bg.bounds.isEmpty ? nil : UIBezierPath(roundedRect: bg.bounds, cornerRadius: dp(10)).cgPath
         } else if active {
-            bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 1, alpha: 0.78)
+            bg.backgroundColor = customSkin
+                ? HQPalette.card.withAlphaComponent(dark ? 0.82 : 0.88)
+                : (dark ? UIColor(white: 245 / 255, alpha: 0.08) : UIColor(white: 1, alpha: 0.92))
             bg.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
-            bg.layer.borderColor = (dark ? UIColor(white: 1, alpha: 0.11) : UIColor(white: 0, alpha: 0.05)).cgColor
+            bg.layer.borderColor = (customSkin
+                ? HQPalette.stroke.resolvedColor(with: traitCollection)
+                : (dark ? UIColor(white: 245 / 255, alpha: 0.08) : UIColor(white: 28 / 255, alpha: 0.08))).cgColor
             bg.layer.shadowOpacity = 0
             bg.layer.shadowPath = nil
         } else if isHighlighted {
-            bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.10) : UIColor(white: 0, alpha: 0.07)
+            bg.backgroundColor = customSkin
+                ? HQPalette.label.withAlphaComponent(dark ? 0.11 : 0.07)
+                : (dark ? UIColor(white: 245 / 255, alpha: 0.10) : UIColor(white: 28 / 255, alpha: 0.08))
             bg.layer.borderWidth = 0
             bg.layer.shadowOpacity = 0
             bg.layer.shadowPath = nil
         } else if hovered {
-            bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.07) : UIColor(white: 0, alpha: 0.045)
+            bg.backgroundColor = customSkin
+                ? HQPalette.label.withAlphaComponent(dark ? 0.07 : 0.045)
+                : (dark ? UIColor(white: 245 / 255, alpha: 0.06) : UIColor(white: 28 / 255, alpha: 0.06))
             bg.layer.borderWidth = 0
             bg.layer.shadowOpacity = 0
             bg.layer.shadowPath = nil

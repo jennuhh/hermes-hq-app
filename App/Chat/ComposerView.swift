@@ -172,6 +172,15 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     let mic = MemoMicControl()
     /// Voice is wired for this chat (a live chat with an account).
     var micAvailable = false { didSet { if micAvailable != oldValue { updateMic(); setNeedsLayout() } } }
+    /// What the composer mic button starts (Voice Memo or Dictate).
+    var micMode: MicButtonMode = .memo {
+        didSet {
+            guard micMode != oldValue else { return }
+            mic.mode = micMode
+            updateMic()
+            setNeedsLayout()
+        }
+    }
     /// A take runs in this chat: the mic gives way to the recorder.
     var memoActive = false { didSet { if memoActive != oldValue { updateMic(); setNeedsLayout() } } }
     var memoPrimary: MemoPrimary = .normal { didSet { if memoPrimary != oldValue { updatePrimary(animated: true) } } }
@@ -188,11 +197,14 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// VoiceOver's "Voice options" action on Talk (the same menu, as a list).
     var onTalkOptions: (() -> Void)? { didSet { primaryButton.onOptions = onTalkOptions } }
     func refreshTalkMenu() { primaryButton.refreshVisibleMenu() }
-    /// A dictation records or transcribes: the circle is Stop Dictation (§8).
+    /// A dictation records or transcribes: the circle is Send (or Stop Dictation while editing a queued message).
     var dictating = false { didSet { if dictating != oldValue { updatePrimary(animated: true); updateMic() } } }
-    /// [talk] The words are being fetched: Stop Dictation has nothing left to stop, so it is dimmed (✕ still cancels).
+    /// [talk] The words are being fetched: Send is dimmed while transcribing (trash still cancels).
     var dictationBusy = false { didSet { if dictationBusy != oldValue { updatePrimary(animated: true) } } }
+    /// Hold-to-dictate hides the primary circle underneath the floating red circle (as held voice memos do).
+    var dictationPrimaryHidden = false { didSet { if dictationPrimaryHidden != oldValue { updatePrimary(animated: true) } } }
     var onStopDictation: (() -> Void)?
+    var onSendDictation: (() -> Void)?
     /// The primary circle (the Talk tip points at it).
     var primaryView: UIView { primaryButton }
 
@@ -236,9 +248,9 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// [ui-sizing 2026-11-09] At least 44, and room for the chip's title over its status: a fixed 44 held them
     /// touching at 100 % and clipped them from about 125 % (UI Scale or a larger text size).
     static var memoChipHeight: CGFloat {
-        max(44, ceil(HQFont.preferred(.subheadline).lineHeight + HQFont.preferred(.caption1).lineHeight) + 10)
+        max(44, ceil(HQFont.preferred(.subheadline).lineHeight + HQFont.preferred(.caption1).lineHeight) + MacIdiom.pt(10))
     }
-    private var chipExtra: CGFloat { memoChip == nil ? 0 : Self.memoChipHeight + 8 }
+    private var chipExtra: CGFloat { memoChip == nil ? 0 : Self.memoChipHeight + dp(8) }
     /// The recorder's row, inside the field's glass (the field keeps its height; the text view goes invisible).
     var recorderContent: UIView? {
         didSet {
@@ -390,7 +402,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         // [live words] From the row's own bottom, never the field's last frame: the screen asks while the bar is growing
         // to two rows, before the field has moved, and the recorder's circle drew 22 pt above its row.
         let y = bounds.height - ChatMetrics.control / 2 - toolbarPad
-        if Self.oneBox { return CGPoint(x: primaryButton.frame.midX - 36, y: y) }
+        if Self.oneBox { return CGPoint(x: primaryButton.frame.midX - dp(36), y: y) }
         let p = primaryButton.frame
         switch micPlacement {
         case .disc: return CGPoint(x: p.minX - barScaled(22), y: y)   // its disc 8 pt before the circle
@@ -438,18 +450,18 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// in the Mac's one box the model's name sits at the box's trailing end, before the mic (or the circle), and opens
     /// the same model panel as the iPhone's bubble. Not while the recorder or a draft memo has the box.
     private var macBoxChip: Bool { DeviceWord.isMac && Self.oneBox && recorderContent == nil && memoChip == nil }
-    private static let macChipHeight: CGFloat = 28
+    private static let macChipHeight: CGFloat = MacIdiom.pt(28)
     /// The Mac chip's width in a field `fieldW` wide (0 when it doesn't show or has no room).
     private func macChipWidth(fieldW: CGFloat) -> CGFloat {
         guard macBoxChip, modelChip.title != nil, !recorderTakesRow, !leadingHeld else { return 0 }
         // [macpass-chat r4] The chip leaves the text room for a whole "Message" (a long model name in a 900 pt window
         // cut the placeholder to "Mes…"): it narrows to what is left, and steps aside when that is under 56 pt.
         let font = textView.font ?? HQFont.preferred(.body)
-        let word = ceil(("Message" as NSString).size(withAttributes: [.font: font]).width) + 4
-        let left = fieldW - 2 * ChatMetrics.fieldPadH - micInset - 10 - word
-        let w = modelChip.fittedWidth(in: min(240, fieldW * 0.4, max(0, left)), height: Self.macChipHeight)
+        let word = ceil(("Message" as NSString).size(withAttributes: [.font: font]).width) + dp(4)
+        let left = fieldW - 2 * ChatMetrics.fieldPadH - micInset - dp(10) - word
+        let w = modelChip.fittedWidth(in: min(dp(240), fieldW * 0.4, max(0, left)), height: Self.macChipHeight)
         // [Mac AAA 2026-11-16] Never narrower than its words at full size: it steps aside instead (⋯ › Model stays).
-        return w >= max(56, modelChip.fullSizeWidth()) ? w : 0
+        return w >= max(dp(56), modelChip.fullSizeWidth()) ? w : 0
     }
 
     /// Reads the title again (after a switch, and each time the bar grows to two rows). A bubble on screen eases to
@@ -477,20 +489,22 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     enum MicPlacement { case field, disc }
     /// A touch it is tracking, or a take starting or on screen, keeps it where it began.
     var micPlacement: MicPlacement {
-        if mic.isTracking || mic.pressed || memoActive { return mic.placement }
+        if mic.isTracking || mic.pressed || memoActive || dictating { return mic.placement }
         return barMode ? .disc : .field
     }
-    /// Only on an empty field with an empty tray (spec 1x-voice V5).
+    /// In Voice Memo mode, shown only on an empty composer with an empty tray (spec 1x-voice V5). In Dictate mode,
+    /// also stays in the two-row bar while typing or attaching so hold-to-dictate works everywhere.
     private var micShown: Bool {
-        micAvailable && !memoActive && !dictating && memoChip == nil && textView.text.isEmpty && attachmentCount == 0   // [talk] !dictating
-            && !editingQueued   // [composer] a memo isn't a queued message's new words
+        let roomForMode = (textView.text.isEmpty && attachmentCount == 0) || (micMode == .dictate && expanded)
+        return micAvailable && !memoActive && !dictating && memoChip == nil && roomForMode
+            && !editingQueued   // [composer] a memo or hold-to-dictate isn't a queued message's new words
     }
 
     /// The mic stays in place under a finger still holding it (hiding a tracking control would drop its touch); its
     /// glyph gives way to the recorder.
     func updateMic() {
         let shown = micShown
-        let holding = memoActive && mic.isTracking
+        let holding = (memoActive || dictating) && mic.isTracking
         // [perf] The row lays out again only when the mic comes or goes (its inset narrows the text), not per keystroke.
         let changed = mic.isHidden != !(shown || holding) || lastMicShown != shown
         lastMicShown = shown
@@ -538,6 +552,10 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         super.init(frame: frame)
         backgroundColor = .clear
         desktopBox.isUserInteractionEnabled = false      // [desktoplook2] the one-box composer's box
+        desktopBoxShadow.isUserInteractionEnabled = false
+        desktopBoxShadow.backgroundColor = .clear
+        desktopBoxShadow.isHidden = true
+        addSubview(desktopBoxShadow)
         #if targetEnvironment(macCatalyst)
         desktopBox.clipsToBounds = true
         DesktopLayout.keepOwnLook(desktopBox)
@@ -560,12 +578,16 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         // [m9/ipad] A hardware keyboard's Return does what the Send button would do right now (never Stop).
         (textView as? ComposerTextView)?.onHardwareReturn = { [weak self] command in
             guard let self, self.primary == .send else { return }
+            if self.dictating {
+                self.primaryTapped()
+                return
+            }
             self.send(queue: SendWhileBusy.queues(command: command, chosen: SendWhileBusy.chosen))
         }
         // [m9/composer] Return in the empty field: the chat sends a waiting queue row (docs/spec/3x-composer.md §1.2).
-        // Never while dictation is being stopped or a memo holds the circle.
+        // Never while dictation is active or a memo holds the circle.
         (textView as? ComposerTextView)?.onHardwareReturnEmpty = { [weak self] in
-            guard let self, self.primary != .stopDictation, self.memoPrimary == .normal, self.memoChip == nil else { return }
+            guard let self, !self.dictating, self.primary != .stopDictation, self.memoPrimary == .normal, self.memoChip == nil else { return }
             self.onHardwareReturnEmpty?()
         }
         (textView as? ComposerTextView)?.hasMoreToSend = { [weak self] in (self?.attachmentCount ?? 0) > 0 || self?.memoChip != nil }
@@ -691,7 +713,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
     /// Body, kept between 16 and 28 pt (spec 06 §10: the composer's text at accessibility sizes is capped at 28).
     private func composerFont(_ style: ChatStyle) -> UIFont {
-        style.body.withSize(min(28, max(16, style.body.pointSize)))
+        style.body.withSize(min(dp(28), max(dp(16), style.body.pointSize)))
     }
 
     var text: String {
@@ -727,13 +749,13 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     var currentSideInset: CGFloat { appliedSide < 0 ? sideInset.rounded() : appliedSide }
     /// [desktoplook2] How far the look's one box reaches past the row on each side (`layoutDesktopBox`): the cards
     /// docked above it reach as far, so their edges line up with the box's.
-    var boxOutset: CGFloat { Self.oneBox ? 4 : 0 }
+    var boxOutset: CGFloat { Self.oneBox ? dp(4) : 0 }
     /// [Mac AAA rest 2026-11-17] How far the reply / edit banner reaches past the row: to the box's edges on the Mac
     /// only; the iPhone's and iPad's Desktop Look box keeps its banner 4 pt inside, as before the Mac polish.
     private var bannerOutset: CGFloat { DeviceWord.isMac ? boxOutset : 0 }
     /// How far that box rises over the composer's own top (`layoutDesktopBox`: 3 pt above the row): a card resting on
     /// the composer keeps its gap from the box, not from the bounds hidden under it.
-    var boxRise: CGFloat { Self.oneBox ? 3 - boxTrim : 0 }
+    var boxRise: CGFloat { Self.oneBox ? dp(3) - boxTrim : 0 }
 
     /// [Mac AAA 2026-11-16] The plain box's top comes down by what one line of text measures over the 54 pt control
     /// row, so the box is even round the ☰, +, model name, mic and circle: one line measured 56, the box was centred on
@@ -751,9 +773,9 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             probe.textContainer.lineFragmentPadding = 0
             probe.isScrollEnabled = false
             probe.text = "Message"
-            oneLineFit = (key, ceil(probe.sizeThatFits(CGSize(width: 400, height: CGFloat.greatestFiniteMagnitude)).height))
+            oneLineFit = (key, ceil(probe.sizeThatFits(CGSize(width: dp(400), height: CGFloat.greatestFiniteMagnitude)).height))
         }
-        return max(0, min(3, (oneLineFit?.height ?? 0) - ChatMetrics.control))
+        return max(0, min(dp(3), (oneLineFit?.height ?? 0) - ChatMetrics.control))
     }
     private var oneLineFit: (key: String, height: CGFloat)?
 
@@ -867,8 +889,8 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             let p = primaryButton.frame
             // [Mac AAA 2026-11-16] Clear of the circle's own edge (its 36 pt, not 28): beside Send the chip stood 5 px
             // from the circle, against 13 from the mic's glyph.
-            let circleHalf = Self.macPlainBox ? MacMessageBox.circle / 2 : 14
-            let end = (micShown ? micCenter.x - 12 : p.midX - circleHalf) - 8
+            let circleHalf = Self.macPlainBox ? MacMessageBox.circle / 2 : dp(14)
+            let end = (micShown ? micCenter.x - dp(12) : p.midX - circleHalf) - dp(8)
             let h = Self.macChipHeight
             modelChip.frame = CGRect(x: (end - macChip).rounded(), y: (p.midY - h / 2).rounded(), width: macChip, height: h)
         } else if chipShown, let last = leadingViews.last {
@@ -900,6 +922,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     // editor surface, square-cornered; the field draws nothing of its own. Send keeps its round accent button, as the
     // desktop's.
 
+    private let desktopBoxShadow = UIView()
     #if targetEnvironment(macCatalyst)
     private let desktopBox = UIVisualEffectView()
     #else
@@ -963,6 +986,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     private func applySurfaces(side: CGFloat, rowTop: CGFloat) {
         let desktop = Self.oneBox
         desktopBox.isHidden = !desktop
+        desktopBoxShadow.isHidden = !desktop
         // ☰ and + never draw glass of their own: they sit on the bar or in the box. [desktoplook3] A leading button that
         // holds its glass inside (the + circle) is flattened too.
         let leadingGlass = leadingViews.flatMap { view -> [UIVisualEffectView] in
@@ -975,7 +999,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         if desktop {
             flatten(field)
             let trim = boxTrim
-            let box = CGRect(x: side - boxOutset, y: rowTop - 3 + trim, width: bounds.width - 2 * side + 2 * boxOutset, height: fieldHeight + 6 - trim)
+            let box = CGRect(x: side - boxOutset, y: rowTop - dp(3) + trim, width: bounds.width - 2 * side + 2 * boxOutset, height: fieldHeight + dp(6) - trim)
             desktopBox.frame = box
             let plainBox = Self.macPlainBox
             let fill = plainBox ? MacMessageBox.fill : ChatPalette.editor
@@ -983,7 +1007,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             // Soften scrolling text only inside the rounded input, so it stays distinct from the draft.
             if macFrostBox {
                 if desktopBox.effect == nil { desktopBox.effect = UIBlurEffect(style: .systemThinMaterial) }
-                desktopBox.contentView.backgroundColor = MacGlassShell.replyFrostColor
+                desktopBox.contentView.backgroundColor = MacGlassShell.composerFrostColor
             } else {
                 if desktopBox.effect != nil { desktopBox.effect = nil }
                 desktopBox.contentView.backgroundColor = fill
@@ -996,7 +1020,14 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             // capsule at one line.
             desktopBox.layer.cornerRadius = Theme.isDesktop ? min(ChatMetrics.bubbleRadius, box.height / 2) : Self.macBoxRadius
             desktopBox.layer.cornerCurve = .continuous
-            desktopBox.layer.borderWidth = HQShape.hairline
+            desktopBox.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
+            let dark = traitCollection.userInterfaceStyle == .dark
+            desktopBoxShadow.frame = box
+            desktopBoxShadow.layer.shadowColor = UIColor.black.cgColor
+            desktopBoxShadow.layer.shadowOpacity = dark ? 0.34 : 0.085
+            desktopBoxShadow.layer.shadowRadius = dark ? 10 : 8
+            desktopBoxShadow.layer.shadowOffset = CGSize(width: 0, height: dark ? 3 : 2)
+            desktopBoxShadow.layer.shadowPath = UIBezierPath(roundedRect: desktopBoxShadow.bounds, cornerRadius: desktopBox.layer.cornerRadius).cgPath
             // The desktop's surface keeps its quiet line (styles.css:1997, stroke-secondary); typing steps it up to the
             // bar's own outline, never the accent (a blue ring read as a web form field, owner 2026-10-15).
             // [mac-message-box] The iOS look's box: one even line all round, a step stronger while typing.
@@ -1081,10 +1112,10 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     }
 
     /// [desktoplook] VOICE: the text view's trailing inset grows by 20 pt while the mic shows.
-    private var micInset: CGFloat { micShown ? 20 : 0 }
+    private var micInset: CGFloat { micShown ? dp(20) : 0 }
 
     /// [desktoplook] The primary slot moves 4 pt in so its smaller circle sits as far from the box's edge as ☰ does.
-    private var primaryInset: CGFloat { Self.oneBox ? 4 : 0 }
+    private var primaryInset: CGFloat { Self.oneBox ? dp(4) : 0 }
 
     /// Where the field starts and how wide it is in a row `width` wide at side inset `side`. [composer-bar] The bar
     /// spans the row. [desktoplook] ☰ and + before the field, unless the recorder has the whole row.
@@ -1105,7 +1136,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// desktop's composer icons (24 px, 4 px apart; owner 2026-10-15), and the field starts one step after the last.
     /// Their slots overlap by 8 pt; the later view (+ over ☰, + over the field's padding) takes it.
     /// [composer-expand] On their discs (in one row or two) they stand 8 pt apart, a 44 pt step.
-    private var leadingStep: CGFloat { Self.oneBox ? 32 : barScaled(44) }
+    private var leadingStep: CGFloat { Self.oneBox ? dp(32) : barScaled(44) }
 
     /// Where the text starts in a field `fieldW` wide and how wide it is. [composer-bar] It starts 10 pt past the last
     /// leading disc and ends 8 pt clear of the circle, or 10 pt clear of the mic's disc while the mic shows.
@@ -1113,7 +1144,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let padH = ChatMetrics.fieldPadH
         guard barMode else {
             let chip = macChipWidth(fieldW: fieldW)
-            return (padH, max(0, fieldW - 2 * padH - micInset - (chip > 0 ? chip + 10 : 0)))
+            return (padH, max(0, fieldW - 2 * padH - micInset - (chip > 0 ? chip + dp(10) : 0)))
         }
         // [composer-expand] Two rows: the text has the whole top row, in line with the + disc's edge.
         if expanded { return (barScaled(16), max(0, fieldW - 2 * barScaled(16))) }
@@ -1136,10 +1167,10 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
     private var textInsets: UIEdgeInsets {
         let line = textView.font?.lineHeight ?? 20
-        let v = max(8, ((ChatMetrics.control - line) / 2).rounded(.down))
+        let v = max(dp(8), ((ChatMetrics.control - line) / 2).rounded(.down))
         // [mac-message-box] The words' capitals stand above the middle of their line, so centred by the line they sat
         // 3 pt above the ☰, +, model name and mic (measured: capitals' middle 987.5, the glyphs' 990.5). One line only.
-        let drop: CGFloat = Self.macPlainBox && !expanded ? min(MacMessageBox.textDrop, v - 8) : 0
+        let drop: CGFloat = Self.macPlainBox && !expanded ? min(MacMessageBox.textDrop, v - dp(8)) : 0
         if drop > 0 { return UIEdgeInsets(top: v + drop, left: 0, bottom: v - drop, right: 0) }
         // [composer-expand] Two rows: the buttons' row below keeps its own room.
         // Owner 2026-10-31 ("it feels cluttered"): 16 pt above the text and 12 pt between it and the discs.
@@ -1299,11 +1330,11 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     }
 
     /// [talk] Dictated words go in at the cursor, with a space before them when the text there does not end in white
-    /// space, and the keyboard comes up (docs/spec/3x-talk.md §8).
-    func insertDictation(_ words: String) {
+    /// space. `focus` brings up the keyboard (false when sending immediately with the keyboard down).
+    func insertDictation(_ words: String, focus: Bool = true) {
         let result = Self.dictationInsert(into: textView.text ?? "", selection: textView.selectedRange, words: words)
         text = result.text
-        textView.becomeFirstResponder()
+        if focus { textView.becomeFirstResponder() }
         textView.selectedRange = NSRange(location: result.caret, length: 0)
     }
 
@@ -1343,21 +1374,26 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let dimTalk = DeviceWord.isMac && next == .disabled && !isEnabled && talkAvailable && !hasText && attachmentCount == 0 && memoChip == nil
             && memoSend == nil && !editingQueued && !dictating
         let drawn: Primary = dimTalk ? .talk : next
-        primaryButton.alpha = memoPrimary == .hidden ? 0 : busy || dimTalk ? 0.45 : 1
-        primaryButton.isUserInteractionEnabled = memoPrimary != .hidden && !busy && !dimTalk
+        let hidden = memoPrimary == .hidden || dictationPrimaryHidden
+        primaryButton.alpha = hidden ? 0 : busy || dimTalk ? 0.45 : 1
+        primaryButton.isUserInteractionEnabled = !hidden && !busy && !dimTalk
         defer {
             if busy || dimTalk { primaryButton.accessibilityTraits.insert(.notEnabled) } else { primaryButton.accessibilityTraits.remove(.notEnabled) }
         }
         // [composer] While a queued message is edited the circle is its Save (spec 3x-composer §15.5).
         defer {
             if memoSend == nil, drawn == .send || drawn == .disabled {
-                primaryButton.accessibilityLabel = editingQueued ? "Save" : "Send"
+                if dictating && drawn == .send {
+                    primaryButton.accessibilityLabel = "Send Dictation"
+                } else {
+                    primaryButton.accessibilityLabel = editingQueued ? "Save" : "Send"
+                }
             }
         }
         defer { if case .send = memoPrimary { primaryButton.accessibilityLabel = "Send Voice Memo" } }   // VOICE
         // A hold on Send while a reply runs picks Steer or Queue (owner 2026-10-31); typed text only, as only it steers.
         primaryButton.offersSendOptions = isEnabled && next == .send && isRunning && offersSteerQueue && hasText && attachmentCount == 0
-            && memoPrimary == .normal && memoChip == nil && !editingQueued
+            && memoPrimary == .normal && memoChip == nil && !editingQueued && !dictating
         let saveCheck = editingQueued && memoSend == nil && (drawn == .send || drawn == .disabled)
         guard next != primary || primaryButton.kind != drawn || primaryButton.showsSaveCheck != saveCheck else { return }
         primary = next
@@ -1372,10 +1408,14 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
                                           dictating: Bool, running: Bool, talkAvailable: Bool, editingQueued: Bool = false,
                                           allowsDeferredSend: Bool = false) -> Primary {
         if let memoSend { return (memoSend && !preparing) ? .send : .disabled }
-        // A dictation's Stop comes before Send: its words aren't in the field yet, so a Send now would go without them
-        // (owner 2026-11-01: with a picture in the tray the circle was Send, and only the picture went). It works even
-        // while the chat is reconnecting (§8).
-        if dictating { return .stopDictation }
+        // Dictation matches hands-free Voice Memo: the row's red Stop (■) inserts the words to edit, and the primary
+        // circle is Send (↑) to finish, merge with any text/attachments, and send immediately (unless editing a queued
+        // message, preparing attachments, or unable to send right now).
+        if dictating {
+            if editingQueued { return .stopDictation }
+            if preparing { return .disabled }
+            return (enabled || (allowsDeferredSend && !memoChip)) ? .send : .disabled
+        }
         // [composer] Editing a queued message: the circle is Save (off while blank), Stop waits behind it, and the
         // queue is the phone's own, so it saves offline too (docs/spec/3x-composer.md §15.5).
         if editingQueued { return hasText ? .send : .disabled }
@@ -1465,6 +1505,11 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     @objc private func primaryTapped() {
         switch primary {
         case .send:
+            if dictating {
+                Haptics.play(.light)
+                onSendDictation?()
+                return
+            }
             // VOICE: the recorder's Send, or a draft chip's (with the field's words).
             if memoPrimary != .normal || memoChip != nil {
                 Haptics.play(.light)
@@ -1578,12 +1623,12 @@ final class PrimaryButton: UIControl {
 
     /// A 48 pt hit box around the 44 pt slot.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        bounds.insetBy(dx: -2, dy: -2).contains(point)
+        bounds.insetBy(dx: -dp(2), dy: -dp(2)).contains(point)
     }
 
     /// [talk] Accessibility is told the size that takes the touch (44 pt), not the drawn circle's 40 (stress round 1).
     override var accessibilityFrame: CGRect {
-        get { UIAccessibility.convertToScreenCoordinates(bounds.insetBy(dx: -2, dy: -2), in: self) }
+        get { UIAccessibility.convertToScreenCoordinates(bounds.insetBy(dx: -dp(2), dy: -dp(2)), in: self) }
         set { super.accessibilityFrame = newValue }
     }
 
@@ -1680,18 +1725,26 @@ final class PrimaryButton: UIControl {
     private var drawn: CGRect {
         if ComposerView.oneBox {
             // [mac-talk-glyph] The Mac's plain box: a 36 pt circle, the box's one filled button (28 in the Desktop Look).
-            let side: CGFloat = ComposerView.macPlainBox ? MacMessageBox.circle : 28
+            let side: CGFloat = ComposerView.macPlainBox ? MacMessageBox.circle : dp(28)
             return bounds.insetBy(dx: (bounds.width - side) / 2, dy: (bounds.height - side) / 2)
         }
         let inset = (bounds.width * 4 / 44).rounded()
         return bounds.insetBy(dx: inset, dy: inset)
     }
 
+    private var primaryShapePath: UIBezierPath {
+        if Theme.isDesktop {
+            let r = min(drawn.width / 2, max(dp(5), DesktopRows.radius))
+            return UIBezierPath(roundedRect: drawn, cornerRadius: r)
+        }
+        return UIBezierPath(ovalIn: drawn)
+    }
+
     private func circlePreview() -> UITargetedPreview? {
         guard window != nil else { return nil }
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = .clear
-        parameters.visiblePath = UIBezierPath(ovalIn: drawn)
+        parameters.visiblePath = primaryShapePath
         return UITargetedPreview(view: self, parameters: parameters)
     }
 
@@ -1701,7 +1754,7 @@ final class PrimaryButton: UIControl {
         disc.frame = drawn
         disc.isHidden = ComposerView.oneBox || paperSolidTalk
         circle.frame = bounds
-        circle.path = UIBezierPath(ovalIn: drawn).cgPath
+        circle.path = primaryShapePath.cgPath
         glyph.frame = bounds
         let s = bounds.width
         // The 36 pt circle's glyphs (owner 2026-10-24: "too small"); the Desktop Look's 28 pt circle keeps the smaller ones.
@@ -1715,8 +1768,12 @@ final class PrimaryButton: UIControl {
         symbol.isHidden = kind != .talk
         if kind == .talk {
             glyph.path = nil
+            // [mac-ui-audit 2026-12-04] The Desktop Look's 28 pt circle on the Mac took the same 13 pt mark, a speck in
+            // the ink disc at 77 %: there it keeps the plain box's proportions (about half the circle), a weight up.
+            let deskMac = desk && !macTalk && DeviceWord.isMac
             let config = macTalk ? UIImage.SymbolConfiguration(pointSize: MacMessageBox.talkSymbol, weight: .bold)
-                                 : UIImage.SymbolConfiguration(pointSize: desk ? 13 : 17, weight: .semibold)
+                : deskMac ? UIImage.SymbolConfiguration(pointSize: MacIdiom.half(15), weight: .bold)
+                : UIImage.SymbolConfiguration(pointSize: MacIdiom.half(desk ? 13 : 17), weight: .semibold)
             if let image = UIImage(systemName: "waveform", withConfiguration: config) {
                 let size = image.size
                 symbol.frame = CGRect(x: ((s - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(),
@@ -1726,18 +1783,18 @@ final class PrimaryButton: UIControl {
                 symbolMask.contentsScale = window?.screen.scale ?? traitCollection.displayScale
             }
         } else if kind == .stop {
-            let side: CGFloat = desk ? 9 : 12
-            glyph.path = UIBezierPath(roundedRect: CGRect(x: (s - side) / 2, y: (s - side) / 2, width: side, height: side), cornerRadius: 2.5).cgPath
+            let side: CGFloat = desk ? dp(9) : dp(12)
+            glyph.path = UIBezierPath(roundedRect: CGRect(x: (s - side) / 2, y: (s - side) / 2, width: side, height: side), cornerRadius: dp(4)).cgPath
             glyph.lineWidth = 0
         } else if kind == .stopDictation || showsSaveCheck {
             // A 20 pt tick (15 in the look), drawn like the arrow: a 24-unit path at stroke 2.6.
-            let glyphSize: CGFloat = desk ? 15 : 20, scale = glyphSize / 24
+            let glyphSize: CGFloat = desk ? dp(15) : dp(20), scale = glyphSize / 24
             var t = CGAffineTransform(translationX: (s - glyphSize) / 2, y: (s - glyphSize) / 2).scaledBy(x: scale, y: scale)
             glyph.path = SVGPath.parse("M5 12.5 9.5 17 19 7").copy(using: &t)
             glyph.lineWidth = 2.6 * scale
         } else {
             // A 20 pt arrow (15 in the look): the 24-unit path at stroke 2.6, scaled to it.
-            let glyphSize: CGFloat = desk ? 15 : 20, scale = glyphSize / 24
+            let glyphSize: CGFloat = desk ? dp(15) : dp(20), scale = glyphSize / 24
             var t = CGAffineTransform(translationX: (s - glyphSize) / 2, y: (s - glyphSize) / 2).scaledBy(x: scale, y: scale)
             glyph.path = SVGPath.parse("M12 20V5M5.5 11.5 12 5l6.5 6.5").copy(using: &t)
             glyph.lineWidth = 2.6 * scale
@@ -1768,7 +1825,7 @@ final class PrimaryButton: UIControl {
             // [mac] The iOS look's box: the accent circle with a white glyph, as Messages on the Mac (no glass disc).
             let tint = ChatPalette.tint.resolvedColor(with: t), white = ChatPalette.onTint.resolvedColor(with: t).cgColor
             switch kind {
-            case .disabled: circle.fillColor = tint.withAlphaComponent(0.35).cgColor
+            case .disabled: circle.fillColor = tint.withAlphaComponent(0.32).cgColor
             case .stop, .stopDictation: circle.fillColor = ChatPalette.label.resolvedColor(with: t).cgColor
             default: circle.fillColor = tint.cgColor
             }
@@ -1781,7 +1838,7 @@ final class PrimaryButton: UIControl {
         }
         if Theme.boxComposer {
             let ink = ChatPalette.label.resolvedColor(with: t), ground = ChatPalette.page.resolvedColor(with: t).cgColor
-            circle.fillColor = (kind == .disabled ? ink.withAlphaComponent(0.3) : ink).cgColor
+            circle.fillColor = (kind == .disabled ? ink.withAlphaComponent(0.32) : ink).cgColor
             glyph.fillColor = kind == .stop || kind == .talk ? ground : nil
             glyph.strokeColor = kind == .send || kind == .disabled || kind == .stopDictation ? ground : nil
             symbol.backgroundColor = ground

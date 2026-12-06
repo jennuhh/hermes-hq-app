@@ -22,8 +22,8 @@ final class ScreenSetupCard: UIView {
     private let windowsNote = UILabel()
     // [glass-design] No glass inside the solid card: the accent capsule and a tinted capsule in the iOS look; the
     // Desktop Look and the Mac keep their buttons.
-    private let primary = UIButton(configuration: GlassSheetKit.designed ? .hqSheetProminent() : .hqProminentGlass())
-    private let second = UIButton(configuration: GlassSheetKit.designed ? .hqSheetAction(onCard: true) : .hqGlass())
+    private let primary = UIButton(configuration: GlassSheetKit.designed ? .hqSheetProminent() : .hqProminentGlass()).hqPad()
+    private let second = UIButton(configuration: GlassSheetKit.designed ? .hqSheetAction(onCard: true) : .hqGlass()).hqPad()
     private var busy = false
     private var checking = false
 
@@ -45,8 +45,8 @@ final class ScreenSetupCard: UIView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16), stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 4), stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(16)), stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(16)),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: dp(4)), stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(8)),
         ])
         style(heading, .headline, HQPalette.label, "screen.setup.heading")
         heading.accessibilityTraits = .header
@@ -63,7 +63,7 @@ final class ScreenSetupCard: UIView {
         for button in [primary, second] {
             button.titleLabel?.adjustsFontForContentSizeCategory = true
             button.configuration?.titleLineBreakMode = .byWordWrapping
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(48)).isActive = true
         }
         primary.accessibilityIdentifier = "screen.setup.primary"
         second.accessibilityIdentifier = "screen.setup.check"
@@ -71,15 +71,15 @@ final class ScreenSetupCard: UIView {
         second.addAction(UIAction { [weak self] _ in self?.check() }, for: .primaryActionTriggered)
         let buttons = UIStackView(arrangedSubviews: [primary, second])
         buttons.axis = .vertical
-        buttons.spacing = 10
+        buttons.spacing = dp(10)
         buttons.isLayoutMarginsRelativeArrangement = true
-        buttons.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)
+        buttons.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(8), leading: 0, bottom: dp(8), trailing: 0)
         // [screen-points] Three short points in place of the two paragraphs (`how`, `shares`): a mark, the first words
         // in semibold, the rest; the sharing warning's mark in orange.
         pointsBox.axis = .vertical
-        pointsBox.spacing = 12
+        pointsBox.spacing = dp(12)
         pointsBox.isLayoutMarginsRelativeArrangement = true
-        pointsBox.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 4, leading: 0, bottom: 12, trailing: 0)
+        pointsBox.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(4), leading: 0, bottom: dp(12), trailing: 0)
         for (index, point) in ScreenSetupCopy.points.enumerated() {
             let mark = UIImageView(image: UIImage(systemName: point.symbol))
             mark.tintColor = point.warning ? .systemOrange : HQPalette.tint
@@ -88,7 +88,7 @@ final class ScreenSetupCard: UIView {
             mark.isAccessibilityElement = false
             mark.setContentHuggingPriority(.required, for: .horizontal)
             mark.setContentCompressionResistancePriority(.required, for: .horizontal)
-            mark.widthAnchor.constraint(equalToConstant: 22).isActive = true
+            mark.widthAnchor.constraint(equalToConstant: dp(22)).isActive = true
             let words = UILabel()
             style(words, .subheadline, HQPalette.label2, "screen.setup.point.\(index)")
             let font = HQFont.preferred(.subheadline)
@@ -97,7 +97,7 @@ final class ScreenSetupCard: UIView {
             text.append(NSAttributedString(string: point.rest, attributes: [.font: font, .foregroundColor: HQPalette.label2]))
             words.attributedText = text
             let row = UIStackView(arrangedSubviews: [mark, words])
-            row.spacing = 10
+            row.spacing = dp(10)
             row.alignment = .firstBaseline
             pointsBox.addArrangedSubview(row)
         }
@@ -122,7 +122,7 @@ final class ScreenSetupCard: UIView {
     private func padded(_ label: UILabel) -> UIView {
         let box = UIStackView(arrangedSubviews: [label])
         box.isLayoutMarginsRelativeArrangement = true
-        box.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0)
+        box.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(12), leading: 0, bottom: dp(12), trailing: 0)
         return box
     }
 
@@ -220,16 +220,16 @@ final class ScreenSetupSheet: UIViewController {
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scroll.topAnchor.constraint(equalTo: view.topAnchor), scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            card.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 12),
-            card.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
+            card.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: dp(12)),
+            card.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -dp(24)),
         ])
         // [glass-design] The grouped cards' edges in the iOS look (the view's margins), 16 pt in the Desktop Look as before.
         if GlassSheetKit.designed {
             card.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor).isActive = true
             card.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor).isActive = true
         } else {
-            card.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 16).isActive = true
-            card.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -16).isActive = true
+            card.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: dp(16)).isActive = true
+            card.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -dp(16)).isActive = true
         }
     }
 }

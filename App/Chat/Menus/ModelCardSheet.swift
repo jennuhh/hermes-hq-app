@@ -12,10 +12,10 @@ import UIKit
 
 @MainActor final class ModelCardSheet: UIViewController, UISheetPresentationControllerDelegate {
     /// The sheet's cards (Thinking, the rows) and tiles (the facts) share the Add context sheet's corners.
-    static let cardRadius: CGFloat = 26
-    static let tileRadius: CGFloat = 24
+    static let cardRadius: CGFloat = MacIdiom.pt(26)
+    static let tileRadius: CGFloat = MacIdiom.pt(24)
     /// About the sheet's own top corners, for the sky's cut-out behind it.
-    static let radius: CGFloat = 38
+    static let radius: CGFloat = MacIdiom.pt(38)
 
     /// The cards' and tiles' fill: the sheets' frosted card (`HQPalette.sheetCard`), as Commands' rows have it, with
     /// its thin edge (`hqGlassEdge`). [popup-consistency] Owner 2026-11-19, of + / the model sheet / Commands in Dark:
@@ -114,7 +114,7 @@ import UIKit
 /// and behind the bar a few small stars twinkle, faint at Off and brighter the harder the bot is set to think (the
 /// drive's own sky pours out behind the sheet while the bar is held). Still under Reduce Motion and in Low Power Mode.
 final class ThinkingCard: UIView {
-    static let inset = UIEdgeInsets(top: 13, left: 16, bottom: 16, right: 16)
+    static let inset = UIEdgeInsets(top: dp(14), left: dp(16), bottom: dp(16), right: dp(16))
 
     private let sky = UIView()
     private var stars: [CALayer] = []
@@ -171,7 +171,10 @@ final class ThinkingCard: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard window != nil, !HQMotion.decorativeStill else { return }
+        guard window != nil, !HQMotion.decorativeStill, AppVisibility.shared.isVisible else {
+            for star in stars { star.removeAnimation(forKey: "twinkle") }
+            return
+        }
         for (i, star) in stars.enumerated() where star.animation(forKey: "twinkle") == nil {
             let twinkle = CABasicAnimation(keyPath: "opacity")   // motion-ok: decoration, guarded by decorativeStill above
             twinkle.fromValue = 1
@@ -181,6 +184,7 @@ final class ThinkingCard: UIView {
             twinkle.autoreverses = true
             twinkle.repeatCount = .infinity
             twinkle.isRemovedOnCompletion = false
+            twinkle.preferredFrameRateRange = HQMotion.pulseFrameRate
             star.add(twinkle, forKey: "twinkle")
         }
     }

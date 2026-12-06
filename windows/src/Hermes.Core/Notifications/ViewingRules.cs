@@ -99,23 +99,21 @@ public static class ViewingRules
     public static string ViewingRoute(string deviceId) =>
         $"{PushPolicy.PluginRoute}/viewing/{Uri.EscapeDataString(deviceId)}";
 
-    public static Uri? ViewingSocketUri(Uri? gatewayBase, string deviceId)
+    public static Uri? ViewingSocketUri(Uri? gatewayBase, string deviceId, string? basePath = null, string? ticket = null)
     {
         if (gatewayBase == null || string.IsNullOrWhiteSpace(deviceId)) return null;
-        var scheme = gatewayBase.Scheme switch
+        var scheme = gatewayBase.Scheme.ToLowerInvariant() switch
         {
             "https" => "wss",
             "http" => "ws",
             _ => null,
         };
         if (scheme == null) return null;
-        var builder = new UriBuilder(gatewayBase)
-        {
-            Scheme = scheme,
-            Path = ViewingRoute(deviceId),
-            Query = "",
-            Fragment = "",
-        };
-        return builder.Uri;
+        var prefix = basePath ?? gatewayBase.AbsolutePath;
+        var trimmedPrefix = string.IsNullOrEmpty(prefix) || prefix == "/" ? "" : prefix.TrimEnd('/');
+        var url = $"{scheme}://{gatewayBase.Authority}{trimmedPrefix}{ViewingRoute(deviceId)}";
+        if (!string.IsNullOrEmpty(ticket))
+            url += $"?ticket={Uri.EscapeDataString(ticket)}";
+        return new Uri(url);
     }
 }

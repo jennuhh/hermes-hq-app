@@ -359,8 +359,8 @@ final class TranscriptEndToEndTests: XCTestCase {
         XCTAssertEqual(copy.label, "Copy as Text")
         shot("table-sheet")
         copy.tap()
-        XCTAssertTrue(waitUntil(timeout: 4) { copy.label == "Copied" }, "the button says Copied: \(copy.label)")
-        XCTAssertTrue(waitUntil(timeout: 6) { copy.label == "Copy as Text" }, "and goes back")
+        XCTAssertTrue(app.descendants(matching: .any)["toast.copied"].waitForExistence(timeout: 4), "the Copied toast")
+        XCTAssertEqual(copy.label, "Copy as Text", "the button keeps its name")
     }
 
     // MARK: T12b A wide table: the card's footer, and the Table page (owner 2026-10-29)
@@ -416,7 +416,7 @@ final class TranscriptEndToEndTests: XCTestCase {
         shot("widetable-page-share")
         XCTAssertTrue(app.buttons["Copy as CSV"].waitForExistence(timeout: 3))
         app.buttons["Copy as CSV"].tap()
-        XCTAssertTrue(waitUntil(timeout: 3) { app.buttons["table.sheet.copy"].label == "Copied" })
+        XCTAssertTrue(app.descendants(matching: .any)["toast.copied"].waitForExistence(timeout: 3))
         app.buttons["sheet.close"].tap()
         // The long table: search it.
         XCTAssertTrue(expand.element(boundBy: 1).waitForExistence(timeout: 6))

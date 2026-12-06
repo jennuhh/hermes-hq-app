@@ -16,9 +16,12 @@ import UIKit
     let notice = MemoNoticeCard()
     /// The circle, halo and lock capsule (over the whole screen).
     let overlay = MemoRecorderOverlay()
-    private let holdRow = MemoHoldRow()
+    let holdRow = MemoHoldRow()
     private let lockedRow = MemoLockedRow()
     private let chip = MemoDraftChip()
+    /// Which voice mode owns the current mic gesture (frozen on touch-down so changing settings mid-hold can't split it).
+    private enum ActiveMic { case memo, dictate }
+    private var activeMic: ActiveMic?
     private(set) var isOnScreen = false
     private var appearedAt: CFTimeInterval = 0
     private var pendingTip: MemoTip?
@@ -75,21 +78,66 @@ import UIKit
         NotificationCenter.default.addObserver(self, selector: #selector(talkWordsChanged), name: TalkController.wordsChanged, object: nil)
         ReadAloudCenter.shared.onFailure = { scope, failure in ChatReadAloudHost.failed(failure, scope: scope) }
         composer.micAvailable = true
+        composer.micMode = MicButtonMode.chosen
         let mic = composer.mic
-        mic.onDown = { [weak self] in self?.micDown(a11y: false) }
+        mic.onDown = { [weak self] in
+            guard let self else { return }
+            if MicButtonMode.chosen == .dictate && TalkMenus.dictate != nil {
+                self.activeMic = .dictate
+                self.dictation.micDown(a11y: false)
+            } else {
+                self.activeMic = .memo
+                self.micDown(a11y: false)
+            }
+        }
         mic.onMove = { [weak self] dx, dy in
-            guard let self, self.controller.isTarget(self) else { return }
-            self.controller.input(.move(dx: Double(dx), dy: Double(dy)))
+            guard let self else { return }
+            switch self.activeMic {
+            case .dictate:
+                self.dictation.micMove(dx: dx, dy: dy)
+            case .memo:
+                guard self.controller.isTarget(self) else { return }
+                self.controller.input(.move(dx: Double(dx), dy: Double(dy)))
+            case nil:
+                break
+            }
         }
         mic.onUp = { [weak self] in
-            guard let self, self.controller.isTarget(self) else { return }
-            self.controller.input(.up(at: CACurrentMediaTime() * 1000))
+            guard let self else { return }
+            let mode = self.activeMic
+            self.activeMic = nil
+            switch mode {
+            case .dictate:
+                self.dictation.micUp()
+            case .memo:
+                guard self.controller.isTarget(self) else { return }
+                self.controller.input(.up(at: CACurrentMediaTime() * 1000))
+            case nil:
+                break
+            }
         }
         mic.onCancel = { [weak self] in
-            guard let self, self.controller.isTarget(self) else { return }
-            self.controller.input(.pointerCancel)
+            guard let self else { return }
+            let mode = self.activeMic
+            self.activeMic = nil
+            switch mode {
+            case .dictate:
+                self.dictation.micCancel()
+            case .memo:
+                guard self.controller.isTarget(self) else { return }
+                self.controller.input(.pointerCancel)
+            case nil:
+                break
+            }
         }
-        mic.onAccessibilityOpen = { [weak self] in self?.micDown(a11y: true) }
+        mic.onAccessibilityOpen = { [weak self] in
+            guard let self else { return }
+            if MicButtonMode.chosen == .dictate && TalkMenus.dictate != nil {
+                self.dictation.micDown(a11y: true)
+            } else {
+                self.micDown(a11y: true)
+            }
+        }
         composer.onMemoSend = { [weak self] in self?.primarySend() }
         // [live words] A memo's words fixed in review are the words it carries (spec 3x-live-words §3.1.1).
         composer.onHeardEdited = { [weak self] words in
@@ -108,8 +156,13 @@ import UIKit
         center.addObserver(self, selector: #selector(draftsChanged(_:)), name: MemoDraftStore.didChange, object: nil)
         center.addObserver(self, selector: #selector(noticesChanged(_:)), name: MemoController.noticesChanged, object: nil)
         center.addObserver(self, selector: #selector(playerChanged(_:)), name: MemoPlayer.didChange, object: nil)
+        center.addObserver(self, selector: #selector(micModeChanged), name: MicButtonMode.didChange, object: nil)
         refreshChip()
         refreshNotice()
+    }
+
+    @objc private func micModeChanged() {
+        composer?.micMode = MicButtonMode.chosen
     }
 
     // MARK: Screen lifecycle
@@ -123,6 +176,7 @@ import UIKit
         #endif
         refreshTurnHold()   // [talk]
         guard isAvailable else { return }
+        composer?.micMode = MicButtonMode.chosen
         registerPlayback()
         refreshChip()
         refreshNotice()
@@ -287,8 +341,10 @@ import UIKit
         guard let key = MemoAccountStores.shared.key else { return nil }
         // [words from Hermes] The chat's own gateway and profile hear a memo's words when Words From is Hermes.
         let chat = screen?.session as? ChatVoiceTurns
+        let client = chat?.voiceClient
         return MemoTarget(scope: scope, host: self, session: memos, botName: botName.isEmpty ? "Hermes" : botName, accountKey: key,
-                          hermes: { [weak chat] in chat.flatMap { GatewayWordsLink.forTake(client: $0.voiceClient, profile: $0.profile) } })
+                          hermes: { [weak chat] in chat.flatMap { GatewayWordsLink.forTake(client: $0.voiceClient, profile: $0.profile) } },
+                          holdBackground: { [weak client] on in client?.holdThroughBackground(on) })
     }
 
     private func micDown(a11y: Bool) {
@@ -371,7 +427,7 @@ import UIKit
             composer.memoPrimary = .send(enabled: true)
             if let file = controller.file { lockedRow.showReview(file: file, ending: false) }
         case .idle, .pressing:
-            overlay.hide()
+            if !dictation.isHolding { overlay.hide() }
             composer.recorderKeepsPlus = false
             if !composer.dictating { composer.recorderContent = nil }   // [talk] the dictation row is not the memo's to remove
             composer.memoPrimary = .normal
@@ -442,12 +498,12 @@ import UIKit
         layoutWords()
     }
 
-    /// While a memo is held the words stop short of the recorder's circle and the lock above it; once locked (or in
-    /// review) they have the bar's width.
+    /// While a memo or dictation is held the words stop short of the recorder's circle and the lock above it; once
+    /// locked (or in review) they have the bar's width.
     private func layoutWords() {
         guard let screen, let composer else { return }
         let phase = controller.isActive(for: self) ? controller.state.phase : .idle
-        let held = phase == .holding || (phase == .ending && controller.shownPhase == .holding)
+        let held = phase == .holding || (phase == .ending && controller.shownPhase == .holding) || dictation.isHolding
         composer.heardLimitX = held ? composer.convert(CGPoint(x: overlay.anchor.x - 64, y: 0), from: screen.view).x : nil
     }
 
@@ -598,9 +654,11 @@ import UIKit
     /// button isn't showing (voice-extras.tsx:40-41,70-78), nor while a task's page holds the task's top. Never times out.
     private func scheduleTip() {
         guard pendingTip != nil, isOnScreen else { return }
+        tipRetryCount = 0
         tipTimer?.invalidate()
         let wait = max(0.05, appearedAt + 0.7 - CACurrentMediaTime())
         let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.showTipIfReady() } }
+        timer.tolerance = min(0.2, wait * 0.2)
         RunLoop.main.add(timer, forMode: .common)
         tipTimer = timer
     }
@@ -685,6 +743,7 @@ import UIKit
                 self.talkTipCheckQueued = false
                 guard self.talkTip != nil, self.talkTipYields else { return }
                 self.hideTalkTip(finish: false)
+                self.tipRetryCount = 0
                 if self.isOnScreen, self.pendingTip != nil { self.scheduleTipLater() }
             }
         }
@@ -705,14 +764,14 @@ import UIKit
         let side = screen.composer.currentSideInset - screen.composer.boxOutset   // [desktoplook2] the one box's edges
         let width = max(120, bounds.width - safe.left - safe.right - 2 * side)
         // At most about a third of the chat, and never under the top bar (at AX5 it covered the whole chat).
-        let top = safe.top + 8
+        let top = safe.top + dp(8)
         let limit = max(120, (base - safe.top) * 0.35)
         let height = bubble.height(for: width, limit: limit)
-        return CGRect(x: safe.left + side, y: max(top, base - height - 8), width: width, height: height)
+        return CGRect(x: safe.left + side, y: max(top, base - height - dp(8)), width: width, height: height)
     }
 
     /// [mac] Stress test 2026-10-28 round 8: the room the tip adds above itself on the Mac (7 + the transcript's own 7 = the bubbles' 14).
-    private static let macTipGap: CGFloat = 7
+    private static let macTipGap: CGFloat = MacIdiom.pt(7)
 
     /// The screen asks where the transcript ends: above the tip while it shows.
     private func talkTipTop(base: CGFloat) -> CGFloat {
@@ -728,9 +787,17 @@ import UIKit
         bubble.frame = frame
     }
 
+    private var tipRetryCount = 0
+
     private func scheduleTipLater() {
         tipTimer?.invalidate()
-        let timer = Timer(timeInterval: 0.5, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.showTipIfReady() } }
+        tipTimer = nil
+        guard AppVisibility.shared.isVisible, tipRetryCount < 8 else { return }
+        let delays: [TimeInterval] = [0.5, 1.0, 2.0, 4.0, 8.0, 15.0, 15.0, 15.0]
+        let wait = delays[min(tipRetryCount, delays.count - 1)]
+        tipRetryCount += 1
+        let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.showTipIfReady() } }
+        timer.tolerance = wait * 0.2
         RunLoop.main.add(timer, forMode: .common)
         tipTimer = timer
     }

@@ -68,16 +68,16 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
     /// [question-tidy] The foot (Back, Next) is away: the card ends under the text section.
     private var bareBottom: NSLayoutConstraint!
     private var autoAdvance: DispatchWorkItem?
-    private let skipButton = UIButton(type: .system)
-    private let minimizeButton = UIButton(type: .system)
+    private let skipButton = UIButton(type: .system).hqPad()
+    private let minimizeButton = UIButton(type: .system).hqPad()
     private let pagesScroll = PagesScrollView()
     private let pagesHost = UIView()
     private var pages: [QuestionPageView] = []
     /// The shown page's bottom is the pages' bottom: only that page sets the dock's height.
     private var pageFits: [NSLayoutConstraint] = []
-    private let backButton = UIButton(type: .system)
-    private let explainButton = UIButton(type: .system)
-    private let primaryButton = UIButton(type: .system)
+    private let backButton = UIButton(type: .system).hqPad()
+    private let explainButton = UIButton(type: .system).hqPad()
+    private let primaryButton = UIButton(type: .system).hqPad()
     private var bottomPadding: NSLayoutConstraint!
     private var keyboardDown: Bool?
     private let hairline = CAShapeLayer()
@@ -144,7 +144,7 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
         // The look's shadow is cast upward only, from a path inset 10 pt: nothing spills below the card (shadow-band fix).
         layer.shadowColor = UIColor.black.cgColor
         layer.shadowRadius = 12
-        layer.shadowOffset = CGSize(width: 0, height: -8)
+        layer.shadowOffset = CGSize(width: 0, height: -dp(8))
 
         DesktopLayout.keepOwnLook(card)      // the Desktop Look's solid panel is drawn here (applyLook), not flattened
         card.translatesAutoresizingMaskIntoConstraints = false
@@ -172,7 +172,7 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
         // Skip answers {} (spec 1x-questions.md: cancel-all), so on several questions it says it skips them all.
         skip.title = later ? "Cancel" : prompt.questions.count > 1 ? "Skip All" : "Skip"
         skip.baseForegroundColor = ChatPalette.tintText
-        skip.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 0)
+        skip.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(12), bottom: 0, trailing: 0)
         skip.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
             var a = a; a.font = HQFont.preferred(.body); return a
         }
@@ -237,7 +237,7 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
         backButton.accessibilityIdentifier = "question.back"
         backButton.addAction(UIAction { [weak self] _ in self?.go(by: -1) }, for: .primaryActionTriggered)
         explainButton.accessibilityIdentifier = "question.explain"
-        explainButton.accessibilityLabel = "Explain first"
+        explainButton.accessibilityLabel = "Explain First"
         explainButton.accessibilityHint = "Asks for the context in chat before choosing."
         explainButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         explainButton.addAction(UIAction { [weak self] _ in self.map { $0.delegate?.dockExplain($0) } }, for: .primaryActionTriggered)
@@ -252,8 +252,8 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
         foot.addSubview(primaryButton)
         card.contentView.addSubview(foot)
 
-        bottomPadding = foot.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12)
-        bareBottom = pagesScroll.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -(Self.textCardInset + 8))
+        bottomPadding = foot.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -dp(12))
+        bareBottom = pagesScroll.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -(Self.textCardInset + dp(8)))
         let fill = pagesScroll.heightAnchor.constraint(equalTo: pagesHost.heightAnchor)
         fill.priority = .defaultHigh - 1
         NSLayoutConstraint.activate(pageConstraints + [
@@ -265,51 +265,51 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
             textCard.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: Self.textCardInset),
             textCard.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -Self.textCardInset),
             textCard.bottomAnchor.constraint(equalTo: pagesScroll.bottomAnchor, constant: Self.textCardInset),
-            head.topAnchor.constraint(equalTo: card.topAnchor, constant: 6),
-            head.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
-            head.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
-            head.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            head.topAnchor.constraint(equalTo: card.topAnchor, constant: dp(6)),
+            head.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: dp(16)),
+            head.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -dp(16)),
+            head.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
             stepBars.leadingAnchor.constraint(equalTo: head.leadingAnchor),
             stepBars.centerYAnchor.constraint(equalTo: head.centerYAnchor),
             stepLabel.leadingAnchor.constraint(equalTo: stepBars.shows ? stepBars.trailingAnchor : head.leadingAnchor,
-                                               constant: stepBars.shows ? 8 : 0),
+                                               constant: stepBars.shows ? dp(8) : 0),
             stepLabel.centerYAnchor.constraint(equalTo: head.centerYAnchor),
-            stepLabel.trailingAnchor.constraint(lessThanOrEqualTo: minimizeButton.leadingAnchor, constant: -8),
-            stepLabel.topAnchor.constraint(greaterThanOrEqualTo: head.topAnchor, constant: 6),
-            minimizeButton.trailingAnchor.constraint(equalTo: skipButton.leadingAnchor, constant: -4),
+            stepLabel.trailingAnchor.constraint(lessThanOrEqualTo: minimizeButton.leadingAnchor, constant: -dp(8)),
+            stepLabel.topAnchor.constraint(greaterThanOrEqualTo: head.topAnchor, constant: dp(6)),
+            minimizeButton.trailingAnchor.constraint(equalTo: skipButton.leadingAnchor, constant: -dp(4)),
             minimizeButton.topAnchor.constraint(equalTo: head.topAnchor),
             minimizeButton.bottomAnchor.constraint(equalTo: head.bottomAnchor),
-            minimizeButton.widthAnchor.constraint(equalToConstant: 44),
+            minimizeButton.widthAnchor.constraint(equalToConstant: dp(44)),
             skipButton.trailingAnchor.constraint(equalTo: head.trailingAnchor),
             skipButton.topAnchor.constraint(equalTo: head.topAnchor),
             skipButton.bottomAnchor.constraint(equalTo: head.bottomAnchor),
-            skipButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            skipButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
             pagesScroll.topAnchor.constraint(equalTo: head.bottomAnchor),
-            pagesScroll.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
-            pagesScroll.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+            pagesScroll.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: dp(16)),
+            pagesScroll.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -dp(16)),
             fill,
             pagesHost.topAnchor.constraint(equalTo: pagesScroll.contentLayoutGuide.topAnchor),
             pagesHost.bottomAnchor.constraint(equalTo: pagesScroll.contentLayoutGuide.bottomAnchor),
             pagesHost.leadingAnchor.constraint(equalTo: pagesScroll.contentLayoutGuide.leadingAnchor),
             pagesHost.trailingAnchor.constraint(equalTo: pagesScroll.contentLayoutGuide.trailingAnchor),
             pagesHost.widthAnchor.constraint(equalTo: pagesScroll.frameLayoutGuide.widthAnchor),
-            foot.topAnchor.constraint(equalTo: pagesScroll.bottomAnchor, constant: 16),
-            foot.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
-            foot.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+            foot.topAnchor.constraint(equalTo: pagesScroll.bottomAnchor, constant: dp(16)),
+            foot.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: dp(16)),
+            foot.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -dp(16)),
             bottomPadding,
             backButton.leadingAnchor.constraint(equalTo: foot.leadingAnchor),
             backButton.centerYAnchor.constraint(equalTo: foot.centerYAnchor),
-            backButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            backButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
             explainButton.leadingAnchor.constraint(equalTo: foot.leadingAnchor),
             explainButton.centerYAnchor.constraint(equalTo: foot.centerYAnchor),
-            explainButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            explainButton.trailingAnchor.constraint(lessThanOrEqualTo: primaryButton.leadingAnchor, constant: -8),
+            explainButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
+            explainButton.trailingAnchor.constraint(lessThanOrEqualTo: primaryButton.leadingAnchor, constant: -dp(8)),
             primaryButton.trailingAnchor.constraint(equalTo: foot.trailingAnchor),
             primaryButton.topAnchor.constraint(equalTo: foot.topAnchor),
             primaryButton.bottomAnchor.constraint(equalTo: foot.bottomAnchor),
-            primaryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            primaryButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 96),
-            backButton.trailingAnchor.constraint(lessThanOrEqualTo: primaryButton.leadingAnchor, constant: -8),
+            primaryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
+            primaryButton.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(96)),
+            backButton.trailingAnchor.constraint(lessThanOrEqualTo: primaryButton.leadingAnchor, constant: -dp(8)),
         ])
         applyLook()
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (dock: QuestionDockView, _) in
@@ -354,7 +354,7 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
     }
 
     /// The text section's solid card: 8 pt inside the glass, its corners concentric with the card's 26 pt.
-    static let textCardInset: CGFloat = 8
+    static let textCardInset: CGFloat = MacIdiom.pt(8)
     static var textCardRadius: CGFloat { 26 - textCardInset }
 
     /// Back: the look's plain tinted words; on glass a solid capsule (the words would sit on bare glass).
@@ -365,11 +365,11 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
         back.imagePadding = 4
         back.baseForegroundColor = ChatPalette.tintText
         if desktop {
-            back.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 12)
+            back.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: dp(12))
         } else {
             back.baseBackgroundColor = DockFill.answers
             back.cornerStyle = .capsule
-            back.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 20)
+            back.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(16), bottom: 0, trailing: dp(20))
         }
         back.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
             var a = a; a.font = HQFont.preferred(.body); return a
@@ -381,14 +381,14 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
     /// the bot for the missing context in chat instead of getting stuck in Skip.
     private func configureExplain(desktop: Bool) {
         var explain = desktop ? UIButton.Configuration.plain() : UIButton.Configuration.filled()
-        explain.title = "Explain first"
+        explain.title = "Explain First"
         explain.baseForegroundColor = ChatPalette.tintText
         if desktop {
-            explain.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 12)
+            explain.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: dp(12))
         } else {
             explain.baseBackgroundColor = DockFill.answers
             explain.cornerStyle = .capsule
-            explain.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
+            explain.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(16), bottom: 0, trailing: dp(16))
         }
         explain.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
             var a = a
@@ -402,8 +402,8 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
             guard box.width > 0, box.height > 0 else { return nil }
             if Theme.isDesktop {
                 if let lbl = explainButton.titleLabel, lbl.bounds.width > 0, lbl.bounds.height > 0 {
-                    let frame = lbl.convert(lbl.bounds, to: explainButton).insetBy(dx: -8, dy: -5)
-                    let minH: CGFloat = 26
+                    let frame = lbl.convert(lbl.bounds, to: explainButton).insetBy(dx: -dp(8), dy: -dp(5))
+                    let minH: CGFloat = dp(26)
                     let h = max(frame.height, minH)
                     let rect = CGRect(x: frame.minX, y: frame.midY - h / 2, width: frame.width, height: h)
                     return PointerEffects.Outline(rect: rect, radius: HQShape.radius(6, .control))
@@ -638,7 +638,7 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
         c.baseBackgroundColor = ChatPalette.tint
         c.baseForegroundColor = ChatPalette.onTint   // [paper-ink]
         c.cornerStyle = .capsule
-        c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 22, bottom: 0, trailing: 22)
+        c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(24), bottom: 0, trailing: dp(24))
         c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
             var a = a; a.font = HQFont.preferred(.headline); return a
         }
@@ -740,17 +740,17 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
             // Without the foot, the glass under the text section clears the home indicator the same way.
             bareBottom.constant = -(Self.textCardInset + (down ? max(8, safe - 12) : 8))
             if down {
-                card.cornerConfiguration = .corners(topLeftRadius: .fixed(26), topRightRadius: .fixed(26),
-                                                    bottomLeftRadius: .containerConcentric(minimum: 26),
-                                                    bottomRightRadius: .containerConcentric(minimum: 26))
+                card.cornerConfiguration = .corners(topLeftRadius: .fixed(dp(28)), topRightRadius: .fixed(dp(28)),
+                                                    bottomLeftRadius: .containerConcentric(minimum: dp(28)),
+                                                    bottomRightRadius: .containerConcentric(minimum: dp(28)))
             } else {
-                card.cornerConfiguration = .uniformCorners(radius: .fixed(26))
+                card.cornerConfiguration = .uniformCorners(radius: .fixed(dp(28)))
             }
             updateTextCardCorners()
             setNeedsLayout()
         }
-        let path = bounds.insetBy(dx: 10, dy: 10)
-        layer.shadowPath = UIBezierPath(roundedRect: path, cornerRadius: 26).cgPath
+        let path = bounds.insetBy(dx: dp(10), dy: dp(10))
+        layer.shadowPath = UIBezierPath(roundedRect: path, cornerRadius: dp(28)).cgPath
         updateHairline()
     }
 
@@ -782,7 +782,7 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
     private func keepFieldInView() {
         guard pages.indices.contains(draft.page), let field = pages[draft.page].editingField else { return }
         pagesHost.layoutIfNeeded()   // the field's frame before the page's own layout pass is stale
-        let rect = field.convert(field.bounds, to: pagesScroll).insetBy(dx: 0, dy: -8)
+        let rect = field.convert(field.bounds, to: pagesScroll).insetBy(dx: 0, dy: -dp(8))
         pagesScroll.scrollRectToVisible(rect, animated: false)
     }
 
@@ -796,7 +796,7 @@ private final class PagesScrollView: UIScrollView {
     var onResize: (() -> Void)?
     private var seen: (CGFloat, CGFloat) = (0, 0)
     private let fade = CAGradientLayer()
-    static let fadeHeight: CGFloat = 28
+    static let fadeHeight: CGFloat = MacIdiom.pt(28)
 
     /// Every scroll moves the bounds; the mask is in bounds space, so it moves with them (a layout pass doesn't follow
     /// every offset change, and a stale mask hid the whole page).
@@ -833,7 +833,7 @@ private final class PagesScrollView: UIScrollView {
 final class QuestionPageView: UIView, UITextViewDelegate, UITextFieldDelegate {
     /// The question to its choices or field (owner 2026-10-30: at 8 pt the grey list crowded the question).
     /// [question-tidy] 10: the choices are rows on the card now, the first under its own hairline.
-    static let answersGap: CGFloat = 10
+    static let answersGap: CGFloat = MacIdiom.pt(10)
     /// [question-tidy] A pick-one choice was tapped (the dock moves on).
     var onPicked: (() -> Void)?
     let question: ClarifyQuestion
@@ -900,7 +900,7 @@ final class QuestionPageView: UIView, UITextViewDelegate, UITextFieldDelegate {
             hint.adjustsFontForContentSizeCategory = true
             hint.textColor = ChatPalette.label2
             hint.text = "Choose any that apply."
-            stack.setCustomSpacing(4, after: title)
+            stack.setCustomSpacing(dp(4), after: title)
             stack.addArrangedSubview(hint)
             stack.setCustomSpacing(Self.answersGap, after: hint)
         } else {
@@ -1114,7 +1114,7 @@ final class ChoiceRow: UIControl {
         mark.isUserInteractionEnabled = false
         addSubview(mark)
         textStack.axis = .vertical
-        textStack.spacing = 2
+        textStack.spacing = dp(2)
         textStack.isUserInteractionEnabled = false
         textStack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(textStack)
@@ -1139,29 +1139,29 @@ final class ChoiceRow: UIControl {
             guard box.width > 0, box.height > 0 else { return nil }
             return PointerEffects.Outline(rect: box, radius: HQShape.radius(10, .control), strong: false)
         }
-        var trailing = textStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2)
+        var trailing = textStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(2))
         if recommended {
             recommendedTag.translatesAutoresizingMaskIntoConstraints = false
             recommendedTag.isUserInteractionEnabled = false
             addSubview(recommendedTag)
             // At most: the words keep their own width and the tag stays at the edge (an equal width stretched the tag).
-            trailing = textStack.trailingAnchor.constraint(lessThanOrEqualTo: recommendedTag.leadingAnchor, constant: -8)
+            trailing = textStack.trailingAnchor.constraint(lessThanOrEqualTo: recommendedTag.leadingAnchor, constant: -dp(8))
             NSLayoutConstraint.activate([
-                recommendedTag.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+                recommendedTag.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(2)),
                 recommendedTag.centerYAnchor.constraint(equalTo: mark.centerYAnchor),
             ])
         }
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            mark.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
-            mark.widthAnchor.constraint(equalToConstant: 24),
-            mark.heightAnchor.constraint(equalToConstant: 24),
-            mark.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 10),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
+            mark.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(2)),
+            mark.widthAnchor.constraint(equalToConstant: dp(24)),
+            mark.heightAnchor.constraint(equalToConstant: dp(24)),
+            mark.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: dp(10)),
             mark.centerYAnchor.constraint(equalTo: textStack.topAnchor, constant: max(12, label.font.lineHeight / 2)).withPriority(.defaultHigh),
-            textStack.leadingAnchor.constraint(equalTo: mark.trailingAnchor, constant: 12),
+            textStack.leadingAnchor.constraint(equalTo: mark.trailingAnchor, constant: dp(12)),
             trailing,
-            textStack.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            textStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            textStack.topAnchor.constraint(equalTo: topAnchor, constant: dp(10)),
+            textStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(10)),
         ])
         isAccessibilityElement = true
         accessibilityLabel = choice.map(ClarifyText.bareChoice) ?? "Something else"
@@ -1195,10 +1195,10 @@ final class ChoiceRow: UIControl {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
             NSLayoutConstraint.activate([
-                view.leadingAnchor.constraint(equalTo: mark.trailingAnchor, constant: 8),
+                view.leadingAnchor.constraint(equalTo: mark.trailingAnchor, constant: dp(8)),
                 view.trailingAnchor.constraint(equalTo: trailingAnchor),
-                view.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-                view.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+                view.topAnchor.constraint(equalTo: topAnchor, constant: dp(4)),
+                view.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(4)),
             ])
         }
         PointerEffects.outlineDidLayout(self)
@@ -1218,12 +1218,12 @@ final class RecommendedTag: UIView {
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            label.topAnchor.constraint(equalTo: topAnchor, constant: 3),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(8)),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(8)),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: dp(4)),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(4)),
         ])
-        layer.cornerRadius = 7
+        layer.cornerRadius = dp(8)
         layer.cornerCurve = .continuous
         isAccessibilityElement = false
         setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -1238,7 +1238,7 @@ final class RecommendedTag: UIView {
 
     private func update() {
         label.textColor = ChatPalette.tintText
-        backgroundColor = ChatPalette.tint.withAlphaComponent(0.16)
+        backgroundColor = ChatPalette.tint.withAlphaComponent(0.18)
     }
 }
 
@@ -1249,8 +1249,8 @@ final class StepBarsView: UIView {
     var current = 0 { didSet { if current != oldValue { setNeedsLayout() } } }
     var shows: Bool { (2...6).contains(count) }
     private var bars: [UIView] = []
-    private static let bar = CGSize(width: 16, height: 4)
-    private static let gap: CGFloat = 4
+    private static let bar = CGSize(width: dp(16), height: dp(4))
+    private static let gap: CGFloat = MacIdiom.half(4)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1274,7 +1274,7 @@ final class StepBarsView: UIView {
         for (i, bar) in bars.enumerated() {
             bar.frame = CGRect(x: CGFloat(i) * (Self.bar.width + Self.gap), y: (bounds.height - Self.bar.height) / 2,
                                width: Self.bar.width, height: Self.bar.height)
-            bar.backgroundColor = i <= current ? ChatPalette.tint : ChatPalette.label3.withAlphaComponent(0.5)
+            bar.backgroundColor = i <= current ? ChatPalette.tint : ChatPalette.label3.withAlphaComponent(0.56)
         }
     }
 }
@@ -1286,7 +1286,7 @@ final class MarkView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        check.image = UIImage(systemName: "checkmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .heavy))
+        check.image = UIImage(systemName: "checkmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(12), weight: .heavy))
         check.tintColor = ChatPalette.onTint   // [paper-ink] on the tint when on
         check.contentMode = .center
         addSubview(check)
@@ -1356,17 +1356,17 @@ final class DockTextField: UIView {
     private let inline: Bool
     /// The text's own insets, before the mic's room.
     private let baseInset: UIEdgeInsets
-    private let micButton = UIButton(type: .system)
+    private let micButton = UIButton(type: .system).hqPad()
 
     init(placeholder text: String, accessibility: String, inline: Bool = false, multi: Bool = false, oneTimeCode: Bool = false) {
         self.inline = inline
         self.oneTimeCode = oneTimeCode
-        baseInset = inline ? UIEdgeInsets(top: 8, left: 4, bottom: 8, right: 4) : UIEdgeInsets(top: 11, left: 14, bottom: 11, right: 14)
+        baseInset = inline ? UIEdgeInsets(top: dp(8), left: dp(4), bottom: dp(8), right: dp(4)) : UIEdgeInsets(top: dp(12), left: dp(14), bottom: dp(12), right: dp(14))
         let otpField: UITextField? = oneTimeCode ? UITextField() : nil
         self.codeField = otpField
         super.init(frame: .zero)
         backgroundColor = inline ? .clear : DockFill.answers   // [glass-phone] opaque on the glass card
-        layer.cornerRadius = 12
+        layer.cornerRadius = dp(12)
         layer.cornerCurve = .continuous
         textView.backgroundColor = .clear
         textView.font = HQFont.preferred(.body)
@@ -1405,8 +1405,8 @@ final class DockTextField: UIView {
             otpField.translatesAutoresizingMaskIntoConstraints = false
             addSubview(otpField)
         }
-        height = heightAnchor.constraint(equalToConstant: 44)
-        placeholderTrailing = placeholder.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8)
+        height = heightAnchor.constraint(equalToConstant: dp(44))
+        placeholderTrailing = placeholder.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -dp(8))
         // [question-dictate] The composer's Dictate glyph, at the field's last line (as the composer's mic sits).
         var mic = UIButton.Configuration.plain()
         mic.image = UIImage(systemName: "mic", withConfiguration: UIImage.SymbolConfiguration(textStyle: .body, scale: .medium))
@@ -1456,7 +1456,7 @@ final class DockTextField: UIView {
 
     // MARK: [question-dictate] Dictation (#438)
 
-    static let micSize: CGFloat = 44
+    static let micSize: CGFloat = MacIdiom.pt(44)
 
     /// The mic: the composer's dictation, its words typed here. nil: no mic (no voice in this chat).
     var onDictate: (() -> Void)? { didSet { updateMic() } }

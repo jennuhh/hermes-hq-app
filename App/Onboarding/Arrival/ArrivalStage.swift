@@ -157,6 +157,10 @@ private let easeInOut = ArrivalWorld.Ease.inOut
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(wentAway), name: UIApplication.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(cameBack), name: UIApplication.willEnterForegroundNotification, object: nil)
+        #if targetEnvironment(macCatalyst)
+        active = AppVisibility.shared.isVisible
+        center.addObserver(self, selector: #selector(visibilityChanged), name: AppVisibility.didChange, object: nil)
+        #endif
         ArrivalSound.prepare()
     }
 
@@ -168,7 +172,7 @@ private let easeInOut = ArrivalWorld.Ease.inOut
         for view in [under, over, touch] { view.frame = bounds }
         size = bounds.size
         pixelScale = Double(scale)
-        let tall = Double(bounds.height - safeTop - safeBottom) + 54 + 34
+        let tall = Double(bounds.height - safeTop - safeBottom) + dp(54) + dp(34)
         k = min(1, Double(bounds.width) / ArrivalWorld.phone.width, tall / ArrivalWorld.phone.height)
         ox = Double(bounds.width) / 2 - 195 * k
         oy = Double(safeTop) - 54 * k
@@ -240,6 +244,11 @@ private let easeInOut = ArrivalWorld.Ease.inOut
 
     @objc private func wentAway() { active = false; pauseLink() }
     @objc private func cameBack() { active = true; startIfDue() }
+    #if targetEnvironment(macCatalyst)
+    @objc private func visibilityChanged() {
+        if AppVisibility.shared.isVisible { cameBack() } else { wentAway() }
+    }
+    #endif
 
     private var running: Bool { link != nil }
 
@@ -263,6 +272,7 @@ private let easeInOut = ArrivalWorld.Ease.inOut
     func stop() {
         pauseLink()
         cancelWork()
+        ArrivalSound.release()
     }
 
     private func cancelWork() {

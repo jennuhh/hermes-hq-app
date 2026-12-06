@@ -348,7 +348,7 @@ struct ConfigFieldsContent: View {
                 Section {
                     Text("Hermes has nothing to change on this page.")
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, dp(6))
                 }
             }
             ForEach(DeviceWord.isMac ? [] : fields) { field in
@@ -565,7 +565,7 @@ struct ConfigFieldEditor: View {
             Section {
                 TextEditor(text: $text)
                     .font(field.control == .json ? .footnote.monospaced() : .body)
-                    .frame(minHeight: 180)
+                    .frame(minHeight: dp(180))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .focused($focused)

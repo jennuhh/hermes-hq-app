@@ -39,7 +39,7 @@ struct GatewayRestartNotice: View {
 
     var body: some View {
         Section {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: dp(8)) {
                 Label {
                     Text(text).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                 } icon: {
@@ -47,7 +47,7 @@ struct GatewayRestartNotice: View {
                 }
                 GatewayRestartProgress(run: run)
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, dp(6))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("gateway-restart.notice")
             if canWrite, !run.isBusy {
@@ -66,7 +66,7 @@ struct GatewayRestartProgress: View {
 
     var body: some View {
         if let words = GatewayRestart.words(run.phase) {
-            HStack(spacing: 8) {
+            HStack(spacing: dp(8)) {
                 if words.isBusy { ProgressView().controlSize(.small) }
                 Text(words.text)
                     .font(Font.hq(.subheadline))

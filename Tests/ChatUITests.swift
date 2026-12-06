@@ -289,8 +289,8 @@ struct ChatRowBuilderTests {
         #expect(bubbles[0].1.joinsBelow && !bubbles[0].1.tail && bubbles[0].1.time == nil && bubbles[0].1.spokenTime == nil)
         #expect(bubbles[1].1.joinsAbove && bubbles[1].1.tail && bubbles[1].1.time == nil && bubbles[1].1.spokenTime != nil)
         #expect(bubbles[2].1.tail && !bubbles[2].1.joinsAbove && bubbles[2].1.time == nil && bubbles[2].1.spokenTime != nil)
-        // 2 pt inside a run; a change of speaker has its own gap (10 pt on the phone).
-        #expect(rows.first(where: { $0.messageId == "u2" })?.gapAbove == 2)
+        // Even run gap inside a run; a change of speaker has its own gap.
+        #expect(rows.first(where: { $0.messageId == "u2" })?.gapAbove == ChatMetrics.runGap)
         #expect(rows.first(where: { $0.messageId == "a1" })?.gapAbove == ChatMetrics.speakerGap)
     }
 

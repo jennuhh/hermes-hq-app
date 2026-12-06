@@ -281,12 +281,12 @@ struct BotInfoGroupsSection: View {
                     // [botinfo-chats] No chevron: a room row closes Bot Info and opens the group chat, and a chevron
                     // says a page opens inside the sheet (owner 2026-11-03, menu/nav review). Add to Group Chat… below
                     // keeps its chevron: it does push a page here.
-                    HStack(spacing: 12) {
-                        GroupAvatar(image: room.image, faces: faces(room), size: 28)
+                    HStack(spacing: dp(12)) {
+                        GroupAvatar(image: room.image, faces: faces(room), size: dp(28))
                         Text(room.name).foregroundStyle(Color.hqLabel)
                         Spacer(minLength: 0)
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, dp(2))
                 }
                 .accessibilityIdentifier("bot-info.group.\(room.name)")
             }

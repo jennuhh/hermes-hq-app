@@ -16,6 +16,22 @@ import UIKit
     private var expired: Set<String> = []
     private var ticker: Timer?
 
+    // [receipts] Answered approvals' one-line receipts. What this screen saw of each open card: the message the turn was
+    // on when it came, and the choice sent for it (from here, an alert, Favorites). Kept by chat scope for this run,
+    // so the lines are there again when the chat is opened again.
+    private var receiptAnchors: [String: (anchor: String?, seen: Date)] = [:]
+    private var receiptChoices: [String: ApprovalChoice] = [:]
+    private static var receiptsByScope: [String: [ApprovalReceiptRow]] = [:]
+    /// The most lines one chat keeps (the oldest go first).
+    static let receiptLimit = 24
+    private var receipts: [ApprovalReceiptRow] {
+        get { chat.map { Self.receiptsByScope[$0.scope] ?? [] } ?? [] }
+        set {
+            guard let scope = chat?.scope else { return }
+            Self.receiptsByScope[scope] = newValue.isEmpty ? nil : Array(newValue.suffix(Self.receiptLimit))
+        }
+    }
+
     // The dock.
     private var dock: QuestionDockView?
     private let resumeDock = QuestionResumeView()
@@ -73,7 +89,30 @@ import UIKit
         Self.listeners[ObjectIdentifier(prompting)] = WeakController(controller: self)
         prompting.onPromptsChange = { [weak self] in self?.refresh() }
         refresh()
+        #if DEBUG
+        answerForDemo()
+        #endif
     }
+
+    #if DEBUG
+    /// [receipts] `-HQDemoApprovalAnswer once,deny`: the demo's approval cards are answered in turn, a second apart,
+    /// with these choices (once, session, always, deny; `expire` lets the first run out as its countdown would), so
+    /// their receipts can be looked at.
+    private func answerForDemo() {
+        guard let words = ChatDemo.argument("-HQDemoApprovalAnswer")?.split(separator: ","), !words.isEmpty else { return }
+        for (n, word) in words.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5 + Double(n) * 1.2) { [weak self] in
+                guard let self, let first = self.prompts.approvals.first(where: { !$0.leaving }) else { return }
+                if word == "expire" {
+                    self.expired.insert(first.id)
+                    self.prompting.dismissExpiredApproval(first.id)
+                } else if let choice = ApprovalChoice(rawValue: String(word)) {
+                    self.answer(first.id, choice)
+                }
+            }
+        }
+    }
+    #endif
 
     /// The screen went: timers stop, a sheet it still shows is tucked (its text kept while the request is open), and
     /// it stops listening. Idempotent.
@@ -126,7 +165,43 @@ import UIKit
         } else if let sent = prompts.sentClarify {
             out.clarifyNote = .sent(sent.rows)
         }
-        return out.approval == nil && out.clarifyNote == nil ? nil : out
+        out.receipts = receipts   // [receipts]
+        return out.approval == nil && out.clarifyNote == nil && out.receipts.isEmpty ? nil : out
+    }
+
+    /// [receipts] Notes each open card's place and choice; a card that went leaves its line. Returns the messages whose
+    /// rows change (a new line's, and a returning card's line that goes).
+    private func foldAnswered(from previous: ChatPrompts) -> [String] {
+        var touched: [String] = []
+        var lines = receipts
+        for approval in prompts.approvals {
+            if receiptAnchors[approval.id] == nil {
+                receiptAnchors[approval.id] = (chat?.session.messages.last?.id, approval.firstSeen)
+            }
+            if let choice = approval.answering { receiptChoices[approval.id] = choice }
+            // Back again (a reconnect dropped it, then the gateway named it again): its line goes.
+            if let at = lines.firstIndex(where: { $0.id == approval.id }) {
+                if let anchor = lines[at].anchor { touched.append(anchor) }
+                lines.remove(at: at)
+            }
+        }
+        let open = Set(prompts.approvals.map(\.id))
+        for gone in previous.approvals where !open.contains(gone.id) {
+            let place = receiptAnchors.removeValue(forKey: gone.id)
+            let choice = receiptChoices.removeValue(forKey: gone.id) ?? gone.answering
+            let outcome = ApprovalReceipts.outcome(choice: choice, expired: expired.contains(gone.id),
+                                                   turnRunning: chat?.session.isRunning ?? false)
+            let subject = gone.kind == .command
+                ? (gone.showsDescription ? gone.description : gone.command)
+                : gone.kind == .access ? (gone.path ?? gone.description) : (gone.label ?? gone.host ?? "")
+            let line = ApprovalReceiptRow(id: gone.id, outcome: outcome, kind: gone.kind, subject: subject,
+                                          anchor: place?.anchor, seen: place?.seen ?? gone.firstSeen)
+            AppLog.note("chat", "approval \(AppLog.tag(gone.id)) folded to its receipt (\(outcome.rawValue))")
+            lines.append(line)
+            if let anchor = line.anchor { touched.append(anchor) }
+        }
+        if lines != receipts { receipts = lines }
+        return touched
     }
 
     // MARK: Changes
@@ -134,6 +209,7 @@ import UIKit
     func refresh() {
         let previous = prompts
         prompts = prompting.prompts
+        let receiptMessages = foldAnswered(from: previous)   // [receipts] before `expired` forgets the cards that went
         expired = expired.filter { id in prompts.approvals.contains { $0.id == id } }
         updateTicker()
         if !prompts.approvals.isEmpty && timeout == nil { readTimeout(fresh: false) }
@@ -150,7 +226,7 @@ import UIKit
         dropStaleConfirm()
         // An answered card that faded out now goes: the rows above glide into its place.
         let closing = previous.approvals.first?.leaving == true && prompts.approvals.first?.id != previous.approvals.first?.id
-        chat?.promptsDidChange(closingGap: closing)
+        chat?.promptsDidChange(closingGap: closing, touching: receiptMessages)
     }
 
     // MARK: Approval card
@@ -305,6 +381,7 @@ import UIKit
     private func answer(_ id: String, _ choice: ApprovalChoice, reason: String? = nil) {
         // Answered elsewhere meanwhile: nothing is sent, so nothing confirms it (no success tap, no allowlist rule).
         guard isOpen(id) else { return }
+        receiptChoices[id] = choice   // [receipts] the line names it once the card goes
         Task { [weak self] in
             guard let self else { return }
             do {
@@ -312,6 +389,7 @@ import UIKit
                 // Allowing plays success; Reject is silent (MEM:taptic-feedback-gaps).
                 if choice != .deny { Haptics.play(.success) }
             } catch {
+                self.receiptChoices[id] = nil   // [receipts] not sent: the card is open again
                 self.failed(error, fallback: ServerRequestCenter.approvalFailed)
             }
         }

@@ -54,8 +54,8 @@ nonisolated struct ThemeState: Sendable, Hashable {
 
     static let `default` = ThemeState()
     static let scalePresets = [90, 100, 110, 125, 150]
-    /// The chat bubbles' corner in the iOS look (spec 06 §2.2), and how far the slider on the Theme page goes.
-    static let defaultBubbleCorners = 12
+    /// The chat bubbles' corner in the standard look (Sand 18 pt pill bubbles), and how far the slider on the Theme page goes.
+    static let defaultBubbleCorners = 18
     static let bubbleCornerRange = 0...24
     /// [desktop-corners] The desktop's own box corner (phone-ui-desktop.css:59-66), on the same slider.
     static let defaultDesktopCorners = 4
@@ -79,11 +79,25 @@ nonisolated struct ThemeState: Sendable, Hashable {
     /// `macBody` is 1: the app's body text is 15 pt, as chat text (13 pt from Mac 1002 to 1009 read too small).
     static func macBase(desktopLook: Bool) -> Double {
         #if targetEnvironment(macCatalyst)
-        (desktopLook ? 1.3 : 1.15) * macBody
+        // [mac-idiom] Under the Mac idiom the window is drawn at 100 %, not 77 %: the same sizes on the screen
+        // take 0.77 of the app's points.
+        (desktopLook ? 1.3 : 1.15) * macBody * (macIdiom ? 0.77 : 1)
         #else
         1
         #endif
     }
+
+    /// [mac-idiom] The Mac build draws with the Mac idiom (Info.plist UIDeviceFamily includes 6, "Optimize
+    /// Interface for Mac"): 100 % instead of the iPad layout at 77 %. Read from the bundle so it is safe off the main
+    /// actor. Always false on the iPhone and iPad.
+    static let macIdiom: Bool = {
+        #if targetEnvironment(macCatalyst)
+        let families = Bundle.main.object(forInfoDictionaryKey: "UIDeviceFamily") as? [Any] ?? []
+        return families.contains { ($0 as? NSNumber)?.intValue == 6 || ($0 as? String) == "6" }
+        #else
+        return false
+        #endif
+    }()
 
     /// [type-body] The Mac's body text size on the screen over 15 pt. 1 again (15 pt body, Grok Bot's sizes): Mac 1002
     /// drew the app at 13 pt (owner 2026-11-14, from pictures), and in use it was too small (owner 2026-11-16: "I don't
@@ -206,7 +220,7 @@ nonisolated enum MessageColour: Sendable, Hashable {
         func seed(dark: Bool) -> RGBA? {
             func pick(_ light: UInt32, _ darkValue: UInt32) -> RGBA { RGBA(hex: dark ? darkValue : light) }
             return switch self {
-            case .blue: pick(0x0053FD, 0x3863BF)      // the app's own blue (`ThemeResolver.base`)
+            case .blue: pick(0x126FD4, 0x116DD2)      // the app's own blue (`ThemeResolver.base`)
             case .indigo: pick(0x5856D6, 0x625BBF)
             case .purple: pick(0x9A45D6, 0x8A49B8)
             case .pink: pick(0xCE3F71, 0xAF3A62)

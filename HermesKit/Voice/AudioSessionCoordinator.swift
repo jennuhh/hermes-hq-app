@@ -168,6 +168,10 @@ nonisolated enum AudioWork {
                 watchInputMute()
             }
         } catch {
+            if self.owner == owner, self.grant == held {
+                self.owner = nil
+                self.borrower = nil
+            }
             VoiceEvents.note("audio session: \(owner.rawValue) failed: \(VoiceReport.scrub(error.localizedDescription))")
             throw error
         }

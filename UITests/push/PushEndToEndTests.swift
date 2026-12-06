@@ -128,6 +128,71 @@ final class PushEndToEndTests: XCTestCase {
         attach("push-tap-cold")
     }
 
+    // MARK: 3b. A reply read in the app, here or on another device, leaves Notification Center (issue 784)
+
+    @MainActor func test3b_ReadInTheAppClearsItsAlert() throws {
+        // Sam, not Ivy: the public stand-in (windows/ci/fixtures, HQN_REF) has only the default bot and Sam. The default
+        // bot's alert is never read: it shows Notification Center really opened every time Sam's alert is looked for.
+        try account.control("/__fixture/push", ["plugin": "ready"])
+        launch()
+        dismissSetupOffer()
+        ensurePermission()
+        goHome()
+        try deliverReply("default", "Control fixture reply.")
+        // Opened from the list: the chat comes on screen and its alert goes.
+        try deliverReply("sam", "Listed fixture reply.")
+        XCTAssertTrue(notificationCenterShows("Listed fixture reply"), "it waits in Notification Center")
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        openBot("sam")
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        goHome()
+        XCTAssertFalse(notificationCenterShows("Listed fixture reply"), "opening the chat from the list cleared its alert")
+        // Already on screen: the app comes back to the same chat, which is read, so its alert goes too.
+        try deliverReply("sam", "Waiting fixture reply.")
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        XCTAssertTrue(waitUntil(timeout: 10) { self.chatTitle().contains("Sam") }, "back in Sam's chat: \(chatTitle())")
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        goHome()
+        XCTAssertFalse(notificationCenterShows("Waiting fixture reply"), "coming back to the chat on screen cleared its alert")
+        // Read on another device: the add-on's silent "read" push clears it here. A simulator delivers a silent push only
+        // with words on it, and to the app in front (as Device Access's wake-up), so it arrives on the Bots list: no chat
+        // on screen there, so nothing else clears Sam's alerts (checked first).
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        XCTAssertTrue(waitUntil(timeout: 10) { self.chatTitle().contains("Sam") }, "back in Sam's chat: \(chatTitle())")
+        let listed = { self.app.cells["bot-row-sam"].exists || self.app.cells["bot-tile-sam"].exists }
+        for _ in 0..<3 where !listed() {
+            let back = app.navigationBars.buttons["BackButton"]
+            if back.waitForExistence(timeout: 5) { back.tap() }
+            _ = waitUntil(timeout: 4, listed)
+        }
+        XCTAssertTrue(listed(), "back on the Bots list")
+        goHome()
+        try deliverReply("sam", "Elsewhere fixture reply.")
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        goHome()
+        XCTAssertTrue(notificationCenterShows("Elsewhere fixture reply"), "coming back to the list leaves it")
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        try account.control("/__fixture/push/deliver", ["kind": "read", "profile": "sam"])
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        goHome()
+        XCTAssertFalse(notificationCenterShows("Elsewhere fixture reply"), "read on another device, its alert left this one")
+        attach("notification-center-after-read")
+    }
+
+    /// A reply alert for `profile`'s chat, delivered while the app is in the background (its banner shows, then goes).
+    @MainActor private func deliverReply(_ profile: String, _ text: String) throws {
+        try account.control("/__fixture/push/deliver", ["kind": "turnDone", "profile": profile, "text": text])
+        let shown = banner(containing: String(text.dropLast()))
+        XCTAssertTrue(shown.waitForExistence(timeout: 15), "the alert arrives: \(text)")
+        XCTAssertTrue(waitUntil(timeout: 10) { !shown.exists }, "its banner goes")
+    }
+
     // MARK: 4. Approve once from a pushed approval, without opening the app
 
     @MainActor func test4_ApproveOnceFromTheAlert() throws {
@@ -841,6 +906,24 @@ final class PushEndToEndTests: XCTestCase {
         XCTAssertTrue(element.waitForExistence(timeout: 15), "the alert shows: \(text)")
         attach("banner")
         element.tap()
+    }
+
+    /// Notification Center pulled down over the Home Screen, its history too: does an alert with `text` wait there? Fails
+    /// the test unless the never-read control alert shows (so a pull that didn't open it, or an alert only moved to the
+    /// history, can't pass for a cleared alert). Closes it.
+    @MainActor private func notificationCenterShows(_ text: String) -> Bool {
+        let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.005))
+        top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.7)))
+        // Alerts already seen there move to its history, shown by a swipe up: the control and any cleared alert alike.
+        let control = banner(containing: "Control fixture reply")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+            .press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)))
+        XCTAssertTrue(control.waitForExistence(timeout: 6), "Notification Center is open, its history shown")
+        let shown = banner(containing: text).waitForExistence(timeout: 1)
+        XCUIDevice.shared.press(.home)
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        return shown
     }
 
     private func state() -> [String: Any] { (try? account.control("/__fixture/push")) ?? [:] }

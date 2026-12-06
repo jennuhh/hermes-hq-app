@@ -117,6 +117,33 @@ private func tile(_ kind: QuickTileKind, id: String = UUID().uuidString, bot: St
         #expect(box.defaults.data(forKey: QuickTileStore.unreadableKey) == junk)
         #expect(QuickTileStore.load(box.defaults).tiles.map(\.id) == ["s"])
     }
+
+    @Test func duplicateTileIDsArePreventedOnAddAndSelfHealedOnLoad() throws {
+        let box = IntentsDefaults()
+        var list = QuickTileList()
+        let pro = tile(.proactivity, id: "dup-pro", wide: true)
+        list.add(tile(.memo, id: "m1", bot: "otto"))
+        list.add(pro)
+        list.add(pro)
+        #expect(list.tiles.map(\.id) == ["m1", "dup-pro"], "adding the same tile id twice never creates duplicates")
+
+        // Corrupted JSON already on disk with duplicate tile IDs self-heals on load and rewrites UserDefaults.
+        let corrupted = """
+        {"version":1,"seeded":true,"tiles":[
+          {"id":"m1","kind":"memo","name":"Memo","symbol":"mic.fill","color":"red","bot":"otto"},
+          {"id":"dup-pro","kind":"proactivity","name":"Proactivity","symbol":"sun.horizon","color":"orange","wide":true},
+          {"id":"dup-pro","kind":"proactivity","name":"Proactivity","symbol":"sun.horizon","color":"orange","wide":true}
+        ]}
+        """
+        box.defaults.set(Data(corrupted.utf8), forKey: QuickTileStore.key)
+        let loaded = QuickTileStore.load(box.defaults)
+        #expect(loaded.tiles.map(\.id) == ["m1", "dup-pro"])
+
+        let healedRaw = try #require(box.defaults.data(forKey: QuickTileStore.key))
+        let healedJSON = try #require(JSONSerialization.jsonObject(with: healedRaw) as? [String: Any])
+        let healedTiles = try #require(healedJSON["tiles"] as? [[String: Any]])
+        #expect(healedTiles.count == 2, "UserDefaults is rewritten with deduplicated tiles on load")
+    }
 }
 
 @Suite struct QuickTileSeedingTests {

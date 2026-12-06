@@ -295,6 +295,7 @@ public sealed class PhoneCallController
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            _localAnswers.Remove(toolCallId);
             _pendingOwnerLines.Remove(pendingLine);
             if (ActiveCall is { Id: var id } cur && id == call.Id)
             {

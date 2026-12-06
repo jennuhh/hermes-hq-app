@@ -14,7 +14,7 @@ struct OfflineView: View {
     var onSwitch: (String) -> Void = { _ in }
     /// DEBUG: UI tests read the visible countdown (VoiceOver never hears the number).
     var exposesStatus = false
-    @ScaledMetric(relativeTo: .body) private var buttonHeight: CGFloat = 34
+    @ScaledMetric(relativeTo: .body) private var buttonHeight: CGFloat = dp(34)
     @AccessibilityFocusState private var statusFocused: Bool
 
     var body: some View {
@@ -22,18 +22,18 @@ struct OfflineView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     header
-                        .padding(.bottom, 24)
+                        .padding(.bottom, dp(24))
                     if let card = model.card {
                         cardView(card)
-                            .padding(.bottom, 24)
+                            .padding(.bottom, dp(24))
                     }
                     buttons
                     status
-                        .padding(.top, 20)
+                        .padding(.top, dp(20))
                 }
-                .frame(maxWidth: 440)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 32)
+                .frame(maxWidth: dp(440))
+                .padding(.horizontal, dp(24))
+                .padding(.vertical, dp(32))
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -42,9 +42,9 @@ struct OfflineView: View {
     }
 
     private var header: some View {
-        VStack(spacing: 10) {
-            WornAppIcon(side: 72)
-                .padding(.bottom, 6)
+        VStack(spacing: dp(10)) {
+            WornAppIcon(side: dp(72))
+                .padding(.bottom, dp(6))
             Text(model.screen.title)
                 .font(Font.hq(.title).weight(.hqBold))
                 .foregroundStyle(Color.hqLabel)
@@ -57,14 +57,14 @@ struct OfflineView: View {
                 .foregroundStyle(Color.hqLabel2)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 360)
+                .frame(maxWidth: dp(360))
                 .textSelection(.enabled)   // a setting's exact name (HERMES_DASHBOARD_PUBLIC_URL) can be copied
                 .accessibilityIdentifier("offline.recovery")
         }
     }
 
     private func cardView(_ card: OfflineCopy.Card) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             Text(card.name)
                 .font(Font.hq(.headline))
                 .foregroundStyle(Color.hqLabel)
@@ -80,8 +80,8 @@ struct OfflineView: View {
         }
         .lineSpacing(2)
         // Both lines can wrap: explicit vertical padding (13 pt), never the text's own height alone.
-        .padding(.vertical, 13)
-        .padding(.horizontal, 16)
+        .padding(.vertical, dp(14))
+        .padding(.horizontal, dp(16))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(uiColor: HQPalette.groupedCard), in: RoundedRectangle(cornerRadius: HQShape.radius(20, .card), style: .continuous))
         .accessibilityElement(children: .combine)
@@ -89,7 +89,7 @@ struct OfflineView: View {
     }
 
     private var buttons: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: dp(16)) {
             Button(action: onTryAgain) { buttonLabel(OfflineCopy.tryAgain) }
                 .hqGlassProminentButtonStyle()
                 .tint(Color.hqTint)
@@ -124,9 +124,9 @@ struct OfflineView: View {
     /// The countdown is redrawn from the due date; VoiceOver gets the fixed words and never a number that would be
     /// wrong by the time it is read.
     private var status: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { context in
+        TimelineView(.periodic(from: .now, by: 1.0)) { context in
             let words = model.statusText(now: context.date)
-            HStack(spacing: 8) {
+            HStack(spacing: dp(8)) {
                 if model.connecting, model.problem == nil { ProgressView().controlSize(.small) }
                 Text(words)
                     .font(Font.hq(.footnote))
@@ -135,7 +135,7 @@ struct OfflineView: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, minHeight: 22)
+            .frame(maxWidth: .infinity, minHeight: dp(22))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(model.spokenStatus)
             .accessibilityValue(exposesStatus ? words : "")

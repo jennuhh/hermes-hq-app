@@ -39,6 +39,7 @@
 // longer stall the window (it did for 2 s on a Mac returning to the app). `files` first, then `lock`, never the reverse.
 
 import Foundation
+import Synchronization
 import UIKit
 
 nonisolated final class LogUploader: @unchecked Sendable {
@@ -80,9 +81,13 @@ nonisolated final class LogUploader: @unchecked Sendable {
     /// `directory`: where the outbox lives (tests); the diagnostic log's own folder otherwise.
     init(directory: URL? = nil) {
         customDirectory = directory
+        Self.reloadEnabledFromDefaults()
         if directory != nil {
             owner = ((try? String(contentsOf: ownerFile, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         } else {
+            NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: nil) { _ in
+                Self.reloadEnabledFromDefaults()
+            }
             // #349: avoid synchronous `open()` on the main thread during cold launch.
             queue.async { [self] in
                 files.lock(); defer { files.unlock() }
@@ -93,18 +98,36 @@ nonisolated final class LogUploader: @unchecked Sendable {
     }
 
     static let enabledKey = "hqn.perfLog.enabled"
+    /// [battery] Cached mirror of `UserDefaults.standard` so hot-path logging doesn't read UserDefaults per event.
+    private static let enabledCache = Mutex<Bool?>(nil)
 
     /// Send Performance Logs to Your Computer (default on).
-    static var isEnabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+    static var isEnabled: Bool {
+        enabledCache.withLock { cached in
+            if let cached { return cached }
+            let val = UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
+            cached = val
+            return val
+        }
+    }
+
+    /// Refreshes the cached enabled flag after external `UserDefaults` changes (tests / launch arguments).
+    static func reloadEnabledFromDefaults() {
+        let val = UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
+        enabledCache.withLock { $0 = val }
+    }
 
     /// The Settings switch. Off deletes what was waiting to be sent; on sends the next batch soon.
     func setEnabled(_ on: Bool) {
         UserDefaults.standard.set(on, forKey: Self.enabledKey)
+        Self.enabledCache.withLock { $0 = on }
         if on {
             kick("enabled")
         } else {
             queue.async { [self] in
                 files.lock(); defer { files.unlock() }
+                pendingOutboxData.removeAll(keepingCapacity: false)
+                cancelFlushTimer()
                 closeOpenOutbox()
                 let (busy, onItsWay) = lock.withLock { (inFlight, sending) }
                 // Every account's outbox (and every batch not on its way).
@@ -117,6 +140,9 @@ nonisolated final class LogUploader: @unchecked Sendable {
                 lock.withLock { lostLines = false }
             }
         }
+        #if targetEnvironment(macCatalyst)
+        Task { @MainActor in SystemLog.syncVisibility() }
+        #endif
     }
 
     /// "That was janky just now": a marker in the log on the owner's computer, sent straight away. Returns its id.
@@ -135,8 +161,8 @@ nonisolated final class LogUploader: @unchecked Sendable {
     /// Bytes waiting to be sent (Diagnostics).
     var pendingBytes: Int {
         let size = { (url: URL) in (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
-        lock.lock(); let urls = (outbox, sending); lock.unlock()
-        return size(urls.0) + size(urls.1)
+        lock.lock(); let urls = (outbox, sending); let buffered = pendingOutboxByteCount; lock.unlock()
+        return size(urls.0) + size(urls.1) + buffered
     }
 
     private var directory: URL { customDirectory ?? DiagnosticLog.shared.directory }
@@ -202,7 +228,10 @@ nonisolated final class LogUploader: @unchecked Sendable {
         guard Self.isEnabled else { return }
         let kind = "note." + String(category.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "-" }.prefix(30))
         if let line = Self.event(kind, at: date, [("m", message)]) { append([line]) }
-        lock.lock(); let due = Date().timeIntervalSince(lastKick) > 60 && Date() >= quietUntil; lock.unlock()
+        // [battery] Stretch periodic upload cadence (60 s → 300 s) and skip periodic kicks while occluded/away so an
+        // idle background Mac window never wakes the radio just to upload trace lines.
+        guard !AppVisibility.isOccludedOrAwayNow else { return }
+        lock.lock(); let due = Date().timeIntervalSince(lastKick) > 300 && Date() >= quietUntil; lock.unlock()
         if due { kick("periodic") }
     }
 
@@ -217,20 +246,28 @@ nonisolated final class LogUploader: @unchecked Sendable {
     private var openOutboxURL: URL?
     private var openOutboxHandle: FileHandle?
     private var openOutboxSize: Int = 0
+    /// [battery] In-memory write buffer (under `files` lock) to coalesce per-line SSD writes into 16 KB / 10 s chunks.
+    private var pendingOutboxData = Data()
+    private var pendingOutboxByteCount = 0
+    private var flushTimer: DispatchSourceTimer?
+    private static let outboxFlushBytes = 16 << 10
 
     /// Under `files`.
-    private func closeOpenOutbox() {
-        try? openOutboxHandle?.close()
-        openOutboxHandle = nil
-        openOutboxURL = nil
-        openOutboxSize = 0
+    private func cancelFlushTimer() {
+        flushTimer?.cancel()
+        flushTimer = nil
     }
 
-    private func append(_ lines: [String]) {
-        files.lock(); defer { files.unlock() }
+    /// Under `files`.
+    private func flushPendingOutbox() {
+        cancelFlushTimer()
+        guard !pendingOutboxData.isEmpty else { return }
+        let data = pendingOutboxData
+        pendingOutboxData.removeAll(keepingCapacity: data.count <= 32 << 10)
+        lock.withLock { pendingOutboxByteCount = 0 }
         let outbox = lock.withLock { self.outbox }   // the owner only changes under `files`
         if openOutboxURL != outbox {
-            closeOpenOutbox()
+            closeOpenOutboxHandleOnly()
         }
         let size: Int
         if openOutboxHandle != nil {
@@ -239,14 +276,13 @@ nonisolated final class LogUploader: @unchecked Sendable {
             size = (try? outbox.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         }
         guard size < Self.maxOutboxBytes else { lock.withLock { lostLines = true }; return }
-        let data = Data(lines.map { $0 + "\n" }.joined().utf8)
         if let handle = openOutboxHandle {
             do {
                 try handle.write(contentsOf: data)
                 openOutboxSize += data.count
                 return
             } catch {
-                closeOpenOutbox()
+                closeOpenOutboxHandleOnly()
             }
         }
         if let handle = try? FileHandle(forWritingTo: outbox) {
@@ -266,6 +302,42 @@ nonisolated final class LogUploader: @unchecked Sendable {
                 openOutboxHandle = handle
                 openOutboxSize = Int(end)
             }
+        }
+    }
+
+    /// Under `files`.
+    private func closeOpenOutboxHandleOnly() {
+        try? openOutboxHandle?.close()
+        openOutboxHandle = nil
+        openOutboxURL = nil
+        openOutboxSize = 0
+    }
+
+    /// Under `files`.
+    private func closeOpenOutbox() {
+        flushPendingOutbox()
+        closeOpenOutboxHandleOnly()
+    }
+
+    private func append(_ lines: [String]) {
+        guard !lines.isEmpty else { return }
+        files.lock(); defer { files.unlock() }
+        let data = Data(lines.map { $0 + "\n" }.joined().utf8)
+        pendingOutboxData.append(data)
+        let buffered = pendingOutboxData.count
+        lock.withLock { pendingOutboxByteCount = buffered }
+        if buffered >= Self.outboxFlushBytes {
+            flushPendingOutbox()
+        } else if flushTimer == nil {
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + 10, leeway: .seconds(2))
+            timer.setEventHandler { [weak self] in
+                guard let self else { return }
+                self.files.lock(); defer { self.files.unlock() }
+                self.flushPendingOutbox()
+            }
+            flushTimer = timer
+            timer.resume()
         }
     }
 
@@ -460,8 +532,13 @@ nonisolated final class LogUploader: @unchecked Sendable {
         }
     }
 
-    /// Waits for work already queued (tests).
-    func settle() { queue.sync {} }
+    /// Waits for work already queued and flushes buffered outbox bytes (tests, shutdown).
+    func settle() {
+        queue.sync {
+            files.lock(); defer { files.unlock() }
+            flushPendingOutbox()
+        }
+    }
 
     /// Tests: the next kick does not wait out a back-off.
     func clearBackOff() {
@@ -491,8 +568,8 @@ nonisolated final class LogUploader: @unchecked Sendable {
             let outbox = self.outbox, batch = sending
             lock.unlock()
             if !FileManager.default.fileExists(atPath: batch.path) {
-                guard FileManager.default.fileExists(atPath: outbox.path) else { files.unlock(); done?(); return }
                 closeOpenOutbox()
+                guard FileManager.default.fileExists(atPath: outbox.path) else { files.unlock(); done?(); return }
                 try? FileManager.default.moveItem(at: outbox, to: batch)
             }
             let lost = lock.withLock {

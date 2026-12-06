@@ -98,7 +98,7 @@ nonisolated final class TextKitLayout: @unchecked Sendable {
         guard index < text.length else { return nil }
         // Only count a hit on the glyph itself (not the empty space after a line).
         let glyph = manager.glyphIndexForCharacter(at: index)
-        let rect = manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).insetBy(dx: -6, dy: -6)
+        let rect = manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).insetBy(dx: -dp(6), dy: -dp(6))
         guard rect.contains(point) else { return nil }
         return text.attribute(key, at: index, effectiveRange: nil)
     }
@@ -602,8 +602,8 @@ nonisolated struct ActionsLayout: Sendable {
 
 nonisolated struct WaitingLayout: @unchecked Sendable {
     /// [thinking] The bot's face, then the typing dots' capsule (it replaced the desktop's dither square).
-    static let face: CGFloat = 24
-    static let capsule = CGSize(width: 40, height: 24)
+    static let face: CGFloat = MacIdiom.pt(24)
+    static let capsule = CGSize(width: dp(40), height: dp(24))
     /// The bot's face; nil in a room's typing row (the member's face sits in the face column) or with no bot known.
     var face: CGRect?
     /// The typing dots' capsule.
@@ -777,22 +777,22 @@ nonisolated enum TextLayout {
             let text = until.map { ChatRowBuilder.dayRange(date, $0, now: now) }
                 ?? ChatRowBuilder.dayLabel(date, now: now, sameDay: sameDay)
             let tk = TextKitLayout(line(text, font: style.day, color: ChatPalette.lineInk, align: .center), width: width - 16)
-            let h = 12 + tk.size.height + 12
+            let h = 12 + tk.size.height + dp(12)
             return RowLayout(height: ceil(max(0, gap) + h),
-                             content: .line(LineLayout(text: tk, frame: CGRect(x: 8, y: max(0, gap) + 12, width: width - 16, height: tk.size.height))))
+                             content: .line(LineLayout(text: tk, frame: CGRect(x: dp(8), y: max(0, gap) + dp(12), width: width - dp(16), height: tk.size.height))))
         case .notice(let text):
             let w = width - 2 * 32
             let tk = TextKitLayout(line(text, font: style.notice, color: ChatPalette.lineInk, align: .center), width: w)
             // [Mac AAA 2026-11-16] On the Mac a notice ("Model changed to …") takes a centred update line's row (40 pt,
             // its words in the middle): between two turns it sat 5 pt tighter than "Edited 2 files" or "Background task
             // finished" a screen away, two rhythms for one kind of line.
-            let rowH = DeviceWord.isMac ? max(ChatMetrics.toolRowMin, tk.size.height + 12) : tk.size.height + 12
+            let rowH = DeviceWord.isMac ? max(ChatMetrics.toolRowMin, tk.size.height + dp(12)) : tk.size.height + dp(12)
             return RowLayout(height: ceil(gap + rowH),
-                             content: .line(LineLayout(text: tk, frame: CGRect(x: 32, y: gap + ((rowH - tk.size.height) / 2).rounded(),
+                             content: .line(LineLayout(text: tk, frame: CGRect(x: dp(32), y: gap + ((rowH - tk.size.height) / 2).rounded(),
                                                                                 width: w, height: tk.size.height))))
         case .caption(let text):
             let tk = TextKitLayout(line(text, font: style.caption, color: ChatPalette.lineInk, align: .natural), width: width - 2 * ChatMetrics.sideInset)
-            return RowLayout(height: ceil(gap + tk.size.height + 2),
+            return RowLayout(height: ceil(gap + tk.size.height + dp(2)),
                              content: .line(LineLayout(text: tk, frame: CGRect(x: ChatMetrics.sideInset, y: gap, width: width - 2 * ChatMetrics.sideInset, height: tk.size.height))))
         case .stoppedEarly(let text, let retry):
             // The line, then a Retry capsule 12 pt after it (under it when it doesn't fit), 4 pt above and below; the
@@ -802,27 +802,27 @@ nonisolated enum TextLayout {
             let available = width - 2 * side
             let tk = TextKitLayout(line(text, font: style.stoppedLine, color: ChatPalette.lineInk, align: .natural), width: available)
             guard retry else {
-                let rowH = tk.size.height + 8
+                let rowH = tk.size.height + dp(8)
                 return RowLayout(height: ceil(gap + rowH),
-                                 content: .line(LineLayout(text: tk, frame: CGRect(x: side, y: gap + 4, width: available, height: tk.size.height))))
+                                 content: .line(LineLayout(text: tk, frame: CGRect(x: side, y: gap + dp(4), width: available, height: tk.size.height))))
             }
             let capsule = RetryCapsuleMetrics.size(style: style)
             let textH = tk.size.height
             var textFrame = CGRect(x: side, y: 0, width: available, height: textH)
             var capsuleFrame: CGRect
-            if tk.size.width + 12 + capsule.width <= available {
+            if tk.size.width + dp(12) + capsule.width <= available {
                 let lineH = max(textH, capsule.height)
                 textFrame.origin.y = (lineH - textH) / 2
-                capsuleFrame = CGRect(x: side + tk.size.width + 12, y: (lineH - capsule.height) / 2, width: capsule.width, height: capsule.height)
+                capsuleFrame = CGRect(x: side + tk.size.width + dp(12), y: (lineH - capsule.height) / 2, width: capsule.width, height: capsule.height)
             } else {
-                capsuleFrame = CGRect(x: side, y: textH + 4, width: capsule.width, height: capsule.height)
+                capsuleFrame = CGRect(x: side, y: textH + dp(4), width: capsule.width, height: capsule.height)
             }
             let contentH = max(textFrame.maxY, capsuleFrame.maxY)
             let rowH = max(44, contentH + 8)
             let shift = gap + (rowH - contentH) / 2
             textFrame.origin.y += shift
             capsuleFrame.origin.y += shift
-            let tap = capsuleFrame.insetBy(dx: -8, dy: -(44 - capsuleFrame.height) / 2)
+            let tap = capsuleFrame.insetBy(dx: -dp(8), dy: -(44 - capsuleFrame.height) / 2)
             return RowLayout(height: ceil(gap + rowH),
                              content: .line(LineLayout(text: tk, frame: textFrame, retryFrame: capsuleFrame, retryTap: tap)))
         case .error(let e):
@@ -830,10 +830,10 @@ nonisolated enum TextLayout {
         case .sendState(let state):
             // One line under your bubble, trailing, Footnote: red and a button when it offers Check (spec 06 §5.6.4).
             let color = state.actionable ? ChatPalette.red : ChatPalette.lineInk
-            let w = width - 2 * ChatMetrics.sideInset - 12
+            let w = width - 2 * ChatMetrics.sideInset - dp(12)
             let tk = TextKitLayout(line(state.text, font: style.notice, color: color, align: .right), width: w)
-            let rowH = max(32, tk.size.height + 8)
-            let frame = CGRect(x: ChatMetrics.sideInset + 6, y: gap + (rowH - tk.size.height) / 2, width: w, height: tk.size.height)
+            let rowH = max(32, tk.size.height + dp(8))
+            let frame = CGRect(x: ChatMetrics.sideInset + dp(6), y: gap + (rowH - tk.size.height) / 2, width: w, height: tk.size.height)
             let textW = min(w, tk.lastLineMaxX > 0 ? tk.size.width : w)
             let tapW = max(44, textW + 24)
             let tap = CGRect(x: width - ChatMetrics.sideInset - tapW, y: gap, width: tapW, height: rowH)
@@ -841,8 +841,8 @@ nonisolated enum TextLayout {
         case .slashOutput(let command, let output, let markdown):
             return slashOutput(command: command, output: output, gap: gap, width: width, style: style, markdown: markdown)   // MENUS (spec 1x §8.4)
         case .actions:
-            return RowLayout(height: gap + 44,
-                             content: .actions(ActionsLayout(copyFrame: CGRect(x: ChatMetrics.sideInset - 10, y: gap, width: 44, height: 44))))
+            return RowLayout(height: gap + dp(44),
+                             content: .actions(ActionsLayout(copyFrame: CGRect(x: ChatMetrics.sideInset - dp(10), y: gap, width: dp(44), height: dp(44)))))
         case .prompt(let prompt):
             return PromptLayout.make(prompt, row: row, width: width, style: style)   // [questions]
         case .activity(let kind):
@@ -862,11 +862,11 @@ nonisolated enum TextLayout {
             if !waiting.plain, waiting.bot != nil {
                 let side = WaitingLayout.face
                 face = CGRect(x: x, y: gap + ((h - side) / 2).rounded(), width: side, height: side)
-                x += side + 6
+                x += side + dp(6)
             }
             let size = WaitingLayout.capsule
             let capsule = CGRect(x: x, y: gap + ((h - size.height) / 2).rounded(), width: size.width, height: size.height)
-            let textX = capsule.maxX + 8
+            let textX = capsule.maxX + dp(8)
             return RowLayout(height: gap + h, content: .waiting(WaitingLayout(
                 face: face, capsule: capsule,
                 textFrame: CGRect(x: textX, y: gap + (h - textH) / 2, width: max(0, width - textX - 16), height: textH))))
@@ -916,7 +916,7 @@ nonisolated enum TextLayout {
         let color = ChatPalette.meTime
         let header = NSMutableAttributedString()
         let config = UIImage.SymbolConfiguration(font: style.timeBold)
-        if let glyph = UIImage(systemName: "waveform", withConfiguration: config)?.withTintColor(.white.withAlphaComponent(0.85),
+        if let glyph = UIImage(systemName: "waveform", withConfiguration: config)?.withTintColor(.white.withAlphaComponent(0.8),
                                                                                                     renderingMode: .alwaysOriginal) {
             let attachment = NSTextAttachment(image: glyph)
             let h = style.timeBold.capHeight
@@ -1014,11 +1014,11 @@ nonisolated enum TextLayout {
     }
 
     /// [groups] A room's typing row: a 28 pt face and 6 pt before the capsule (§7.12).
-    static let senderColumn: CGFloat = 34
-    static let senderFace: CGFloat = 28
+    static let senderColumn: CGFloat = MacIdiom.pt(34)
+    static let senderFace: CGFloat = MacIdiom.pt(28)
     /// A sender's face on its name line, before the name (owner, 2026-10-14: no face column pushing replies in).
-    static let nameFace: CGFloat = 20
-    static let nameFaceGap: CGFloat = 6
+    static let nameFace: CGFloat = MacIdiom.pt(20)
+    static let nameFaceGap: CGFloat = MacIdiom.pt(6)
     /// [desktoplook] A reply's side padding: none in the look, where its bubble is not drawn.
     static func sidePad(mine: Bool) -> CGFloat { !mine && HQShape.plainReplies ? 0 : ChatMetrics.bubblePadH }
     /// [groups] A sender's name over their message: the notice's size (which already carries UI Scale), semibold. With
@@ -1043,7 +1043,7 @@ nonisolated enum TextLayout {
             let lineH = max(ceil(font.lineHeight), face == nil ? 0 : faceSide)
             let maxText = maxBubbleWidth(mine: false, width: width, style: style) - 2 * padH
             let nameW = min(maxText - faceW, ceil((label as NSString).size(withAttributes: [.font: font]).width))
-            let shift = lineH + 2
+            let shift = lineH + dp(2)
             for i in box.blocks.indices { box.blocks[i].frame.origin.y += shift }
             box.timeFrame.origin.y += shift
             if var more = box.showMoreFrame { more.origin.y += shift; box.showMoreFrame = more }
@@ -1163,8 +1163,8 @@ nonisolated enum TextLayout {
                 let blockMax = maxText - listIndent
                 defer { if listIndent > 0, !placed.isEmpty { placed[placed.count - 1].frame.origin.x += listIndent } }
                 if alert != nil {
-                    let pad: CGFloat = 10
-                    let titleH = ceil(HQFont.scaled(13, weight: .semibold, like: .footnote, cap: 22, category: style.category).lineHeight) + 4
+                    let pad: CGFloat = dp(10)
+                    let titleH = ceil(HQFont.scaled(13, weight: .semibold, like: .footnote, cap: 22, category: style.category).lineHeight) + MacIdiom.pt(4)
                     let laid = pieces(s, width: blockMax - 2 * pad, keep: keep)
                     let h = pad + titleH + laid.height + pad
                     placed.append(PlacedBlock(block: block, frame: CGRect(x: 0, y: y, width: blockMax, height: h),
@@ -1174,7 +1174,7 @@ nonisolated enum TextLayout {
                     fullWidth = true
                     y += h
                 } else {
-                    let indent: CGFloat = 12
+                    let indent: CGFloat = dp(12)
                     let laid = pieces(s, width: blockMax - indent, keep: keep)
                     let w = laid.width + indent
                     placed.append(PlacedBlock(block: block, frame: CGRect(x: 0, y: y, width: w, height: laid.height),
@@ -1258,7 +1258,7 @@ nonisolated enum TextLayout {
                 let listIndent = min(rendered.indents[i] ?? 0, maxText / 3)
                 let blockMax = max(180, maxText - listIndent)
                 let diagramSize = MermaidRenderer.inlineSize(for: diagram, maxWidth: blockMax - 16)
-                let h = MermaidCardView.headerHeight + diagramSize.height + 8
+                let h = MermaidCardView.headerHeight + diagramSize.height + dp(8)
                 placed.append(PlacedBlock(block: block, frame: CGRect(x: listIndent, y: y, width: blockMax, height: h), textFrame: .zero,
                                           contentWidth: blockMax, contentHeight: h, layoutWidth: nil, pieces: [], codeOpen: nil))
                 fullWidth = true
@@ -1349,7 +1349,7 @@ nonisolated enum TextLayout {
         var showMoreWidth: CGFloat = 0
         if showMore {
             let more = NSAttributedString(string: "Show More", attributes: [.font: style.timeBold])
-            showMoreWidth = max(44, ceil(more.size().width) + 20)
+            showMoreWidth = max(44, ceil(more.size().width) + dp(20))
             contentWidth = max(contentWidth, showMoreWidth + reserve)
         }
         let bubbleW = ceil(min(maxBubble, contentWidth + 2 * padH))
@@ -1395,7 +1395,7 @@ nonisolated enum TextLayout {
         let shape = BubbleShape.Key(width: bubbleW, height: bubbleH, mine: b.mine, joinsAbove: b.joinsAbove,
                                     joinsBelow: b.joinsBelow, tail: b.tail)
         // Show More: 2 pt in from the bubble's padding edge, on the bottom line, a 44 pt target (spec 06 §2.1).
-        let showMoreFrame: CGRect? = showMore ? CGRect(x: 3, y: bubbleH - 1 - 44, width: showMoreWidth, height: 44) : nil
+        let showMoreFrame: CGRect? = showMore ? CGRect(x: dp(3), y: bubbleH - 1 - 44, width: showMoreWidth, height: dp(44)) : nil
         let layout = BubbleLayout(frame: CGRect(x: x, y: gap, width: bubbleW, height: bubbleH), shape: shape, mine: b.mine,
                                   blocks: placed, timeText: timeText, timeFrame: timeFrame,
                                   // A send is never drawn faded (spec 06 §5.2 "no fade"; §5.6.4: nothing for 2 s, then
@@ -1491,8 +1491,8 @@ nonisolated enum TextLayout {
                 let tk = TextKitLayout(askedText(asked, then: resultText(thought, links: thoughtLinks, style: style), style: style),
                                        width: cardW - 24)
                 thoughtTK = tk
-                thoughtFrame = CGRect(x: 12, y: 10, width: tk.size.width, height: tk.size.height)
-                y = 10 + tk.size.height + 10
+                thoughtFrame = CGRect(x: dp(12), y: dp(10), width: tk.size.width, height: tk.size.height)
+                y = 10 + tk.size.height + dp(10)
             }
             do {   // One Line opens on its thought and its steps together; other rows have one or the other
                 let stepH = max(ChatMetrics.stepMinHeight, ChatMetrics.stepPadV * 2 + lineH)
@@ -1501,27 +1501,27 @@ nonisolated enum TextLayout {
                 let capped = capsSteps && steps.count > 12
                 if capped {
                     firstStep = steps.count - 10
-                    showAllFrame = CGRect(x: 12, y: y, width: cardW - 24, height: stepH)
+                    showAllFrame = CGRect(x: dp(12), y: y, width: cardW - 24, height: stepH)
                     y += stepH
                 }
                 for call in steps[firstStep...] {
                     let stepTitle = ChatRunSummary.summarize([call], live: live && call.state == .running)
                     stepLines.append((stepTitle, call.state == .failed ? "Failed" : nil,
-                                      CGRect(x: 12, y: y, width: cardW - 24, height: stepH), call.state == .failed,
+                                      CGRect(x: dp(12), y: y, width: cardW - 24, height: stepH), call.state == .failed,
                                       call.state == .running))
                     y += stepH
                 }
                 if capped {
-                    showLessFrame = CGRect(x: 12, y: y, width: cardW - 24, height: stepH)
+                    showLessFrame = CGRect(x: dp(12), y: y, width: cardW - 24, height: stepH)
                     y += stepH
                 }
             }
             if centered {
                 // 4 pt under its line's row.
-                cardFrame = CGRect(x: cardX, y: height + 4, width: cardW, height: ceil(y))
+                cardFrame = CGRect(x: cardX, y: height + dp(4), width: cardW, height: ceil(y))
                 height = cardFrame.maxY + UpdateCard.after
             } else {
-                cardFrame = CGRect(x: cardX, y: height + 2, width: cardW, height: ceil(y))
+                cardFrame = CGRect(x: cardX, y: height + dp(2), width: cardW, height: ceil(y))
                 height += 2 + ceil(y) + 8
             }
         }
@@ -1626,10 +1626,10 @@ nonisolated enum TextLayout {
 
     private static func errorCard(_ e: ErrorRow, gap: CGFloat, width: CGFloat, style: ChatStyle) -> RowLayout {
         let cardW = replyWidth(width)
-        let pad: CGFloat = 12
-        let textX = pad + 18 + 8
+        let pad: CGFloat = dp(12)
+        let textX = pad + dp(18) + dp(8)
         // The heading leaves room for the ✕ (a 44 pt target at its trailing end, spec 06 §5.6.1).
-        let close: CGFloat = 44
+        let close: CGFloat = dp(44)
         let titleW = cardW - textX - close + 4
         let textW = cardW - textX - pad
         let title = TextKitLayout(NSAttributedString(string: e.title, attributes: [.font: style.errorTitle, .foregroundColor: ChatPalette.label]),
@@ -1643,8 +1643,8 @@ nonisolated enum TextLayout {
         let columnW = cardW - 2 * pad
         // At least 44 pt, and taller once the words need it: the cell draws one line of `errorBody` with 10 pt above
         // and below it (at the largest sizes a fixed 44 pt let the words spill over the button under it).
-        let buttonH = max(44, ceil(style.errorBody.lineHeight) + 20)
-        var y = reasonY + reason.size.height + 8
+        let buttonH = max(44, ceil(style.errorBody.lineHeight) + MacIdiom.pt(20))
+        var y = reasonY + reason.size.height + dp(8)
         var retryFrame: CGRect?
         var detailsFrame = CGRect(x: pad, y: y, width: columnW, height: buttonH)
         // [ui-sizing 2026-11-09] Both actions side by side when each half has room for its word ("Choose a Model" the
@@ -1661,11 +1661,11 @@ nonisolated enum TextLayout {
                 detailsFrame = CGRect(x: pad, y: y, width: columnW, height: buttonH)
             }
         }
-        let cardH = detailsFrame.maxY + 4
+        let cardH = detailsFrame.maxY + dp(4)
         let top = max(0, gap)
         return RowLayout(height: ceil(top + cardH + 8), content: .error(ErrorLayout(
             cardFrame: CGRect(x: ChatMetrics.sideInset, y: top, width: cardW, height: ceil(cardH)),
-            glyphFrame: CGRect(x: pad, y: pad + max(0, (min(titleH, ceil(style.errorTitle.lineHeight)) - 18) / 2), width: 18, height: 18),
+            glyphFrame: CGRect(x: pad, y: pad + max(0, (min(titleH, ceil(style.errorTitle.lineHeight)) - 18) / 2), width: dp(18), height: dp(18)),
             title: title, titleFrame: CGRect(x: textX, y: pad, width: titleW, height: titleH),
             reason: reason, reasonFrame: CGRect(x: textX, y: reasonY, width: textW, height: reason.size.height),
             copyText: e.details,
@@ -1815,8 +1815,8 @@ nonisolated enum TextKitPool {
 /// the accent, a 1 pt accent border at 35 %, no fill, padding 1.6 / 8.8 pt.
 nonisolated enum RetryCapsuleMetrics {
     static let title = "Try Again"
-    static let gap: CGFloat = 4.8
-    static let padH: CGFloat = 8.8
+    static let gap: CGFloat = MacIdiom.half(4.8)
+    static let padH: CGFloat = MacIdiom.half(8.8)
 
     /// The glyph's box grows with the label (the text size, and the Mac's 13 pt floor) so the arrow keeps its 14 : 11.5.
     static func glyph(_ style: ChatStyle) -> CGFloat { max(14, (14 * font(style).pointSize / 11.5).rounded()) }
@@ -1826,7 +1826,7 @@ nonisolated enum RetryCapsuleMetrics {
         let f = font(style)
         let label = ceil((title as NSString).size(withAttributes: [.font: f]).width)
         let g = glyph(style)
-        let height = max(g, ceil(f.lineHeight * 1.5)) + 4
+        let height = max(g, ceil(f.lineHeight * 1.5)) + MacIdiom.pt(4)
         return CGSize(width: ceil(padH + g + gap + label + padH), height: height)
     }
 }
@@ -1834,13 +1834,13 @@ nonisolated enum RetryCapsuleMetrics {
 /// [updates] The card a centred line of one update opens on its words, under the line.
 nonisolated enum UpdateCard {
     /// Under the card: as far from the next row as a closed line's words are.
-    static let after: CGFloat = 12
+    static let after: CGFloat = MacIdiom.pt(12)
 
     /// The reply column less 12 pt each side, so its edges don't line up with the bubbles' and it doesn't read as one
     /// more bot bubble (review 2026-10-28). [desktoplook] Replies have no bubble there and run from the text margin:
     /// the card is the reply column itself, so its edge sits on the text's grid (review 2026-10-28).
     static func width(_ width: CGFloat) -> CGFloat {
-        HQShape.plainReplies ? TextLayout.replyWidth(width) : max(0, TextLayout.replyWidth(width) - 24)
+        HQShape.plainReplies ? TextLayout.replyWidth(width) : max(0, TextLayout.replyWidth(width) - dp(24))
     }
 
     static func x(_ width: CGFloat) -> CGFloat {

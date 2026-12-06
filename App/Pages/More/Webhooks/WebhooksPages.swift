@@ -188,7 +188,7 @@ final class WebhooksModel {
         guard !route.url.isEmpty else { return }
         UIPasteboard.general.string = route.url
         PagesHaptics.success()
-        if let host = front ?? host { PagesHUD.show("Copied", symbol: "doc.on.doc", from: host) }
+        if let host = front ?? host { HQToast.copied(in: host) }
     }
 
     /// Delete asks first; `then` runs once the webhook is gone.
@@ -334,7 +334,7 @@ struct WebhooksListView: View {
         return List { Group {
             if !model.receiverOn {
                 Section {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: dp(6)) {
                         Label {
                             Text("Webhook Receiver Is Off").font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                         } icon: {
@@ -343,7 +343,7 @@ struct WebhooksListView: View {
                         Text("Turn it on to let other services send events to your bots.")
                             .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, dp(6))
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("webhooks.receiver-off")
                     if !model.readOnly {
@@ -358,7 +358,7 @@ struct WebhooksListView: View {
             }
             if model.showsRestartNotice {
                 if case .finished(ok: true, _) = model.restart.phase, !model.restartNeeded {
-                    Section { GatewayRestartProgress(run: model.restart).padding(.vertical, 6) }
+                    Section { GatewayRestartProgress(run: model.restart).padding(.vertical, dp(6)) }
                 } else {
                     GatewayRestartNotice(text: "Webhooks are enabled, but the gateway still needs a restart before the receiver can come online.",
                                          run: model.restart, canWrite: model.canWrite) { model.askRestart() }
@@ -367,19 +367,19 @@ struct WebhooksListView: View {
             if model.receiverOn, model.routes.isEmpty {
                 // Under the restart notice: the page still says there is nothing here yet.
                 Section {
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: dp(4)) {
                         Text("No Webhooks Yet").foregroundStyle(Color.hqLabel)
                         Text("A webhook lets another service start a bot.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, dp(6))
                     .accessibilityElement(children: .combine)
                 }
             }
             if !model.routes.isEmpty {
                 if rows.isEmpty {
                     Section {
-                        ContentUnavailableView.search(text: model.query).frame(minHeight: 280).listRowBackground(Color.clear)
+                        HQEmptyState.searchView(model.query, placement: .inline).frame(minHeight: dp(280)).listRowBackground(Color.clear)
                     }
                 } else {
                     Section {
@@ -405,11 +405,11 @@ struct WebhooksListView: View {
         // At the accessibility sizes the switch goes under the words, which keep the card's width and every line
         // (UX study #97: beside the chevron and switch they were cut to "push, pull_req…"); the chevron stays at the top.
         let large = typeSize.isAccessibilitySize
-        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(10))) : AnyLayout(HStackLayout(spacing: dp(12)))
         return layout {
             Button { WebhooksPages.open(route, model: model) } label: {
-                HStack(alignment: large ? .top : .center, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: large ? .top : .center, spacing: dp(8)) {
+                    VStack(alignment: .leading, spacing: dp(4)) {
                         Text(route.name).font(Font.hq(.body)).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                         Text(route.summary).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(large ? nil : 2)
                             .multilineTextAlignment(.leading)
@@ -439,7 +439,7 @@ struct WebhooksListView: View {
                     .accessibilityIdentifier("webhooks.switch.\(route.name)")
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, dp(6))
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if model.canWrite {
                 Button("Delete") { model.askDelete(route) }
@@ -484,11 +484,11 @@ struct WebhookDetailView: View {
                         .font(Font.hq(.footnote).monospaced())
                         .foregroundStyle(Color.hqLabel)
                         .textSelection(.enabled)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, dp(6))
                         .accessibilityIdentifier("webhooks.detail.url")
                     if DeviceWord.isMac, !route.url.isEmpty {
                         // [macpass-settings2] On the Mac a small Copy push button in the URL's row, not a blue link row.
-                        HStack(spacing: 12) {
+                        HStack(spacing: dp(12)) {
                             url.frame(maxWidth: .infinity, alignment: .leading)
                             Button("Copy") { model.copyURL(route) }
                                 .buttonStyle(MacPushButtonStyle(kind: .plain)).fixedSize()
@@ -514,12 +514,12 @@ struct WebhookDetailView: View {
                 }
                 if !route.description.isEmpty {
                     Section {
-                        Text(route.description).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true).padding(.vertical, 6)
+                        Text(route.description).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true).padding(.vertical, dp(6))
                     } header: { HQSectionLabel { Text("Description") } }
                 }
                 if !route.prompt.isEmpty {
                     Section {
-                        Text(route.prompt).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true).padding(.vertical, 6)
+                        Text(route.prompt).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true).padding(.vertical, dp(6))
                             .textSelection(.enabled)
                     } header: { HQSectionLabel { Text("Prompt") } }
                 }
@@ -552,14 +552,14 @@ struct WebhookDetailView: View {
                 Spacer(minLength: 12)
                 Text(value).foregroundStyle(Color.hqLabel2).multilineTextAlignment(.trailing)
             }
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(title).foregroundStyle(Color.hqLabel)
                 Text(value).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
             }
         }
         // [macpass-settings2] The Mac form's row height, as Bot Profiles' facts: the extra 4 pt made these rows a third
         // taller than every other Settings row.
-        .padding(.vertical, DeviceWord.isMac ? 0 : 4)
+        .padding(.vertical, DeviceWord.isMac ? 0 : dp(4))
         .hqMacFormRowHeight()
         .accessibilityElement(children: .combine)
     }
@@ -594,7 +594,7 @@ struct WebhookFormView: View {
                     } icon: {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.hqRed)
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, dp(6))
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("webhooks.new.failure")
                 }
@@ -702,7 +702,6 @@ struct WebhookFormView: View {
 struct WebhookCreatedView: View {
     let created: WebhookCreated
     var done: () -> Void
-    @State private var copied: String?
 
     var body: some View {
         List { Group {
@@ -713,7 +712,7 @@ struct WebhookCreatedView: View {
                 } icon: {
                     Image(systemName: "key.fill").foregroundStyle(Color.hqOrange)
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, dp(6))
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("webhooks.created.hint")
             }
@@ -724,7 +723,7 @@ struct WebhookCreatedView: View {
             }
             Section {
                 if created.secret.isEmpty {
-                    Text("Your gateway didn’t send a secret for this webhook.").foregroundStyle(Color.hqLabel2).padding(.vertical, 6)
+                    Text("Your gateway didn’t send a secret for this webhook.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(6))
                 } else {
                     copyable(created.secret, what: "secret")
                 }
@@ -742,13 +741,13 @@ struct WebhookCreatedView: View {
     /// row ([macpass-settings2]: a blue "Copy" link row under each value read as the iPhone's); a row of its own elsewhere.
     @ViewBuilder private func copyable(_ value: String, what: String) -> some View {
         let text = Text(value).font(Font.hq(.footnote).monospaced()).foregroundStyle(Color.hqLabel).textSelection(.enabled)
-            .padding(.vertical, 6)
+            .padding(.vertical, dp(6))
             .accessibilityIdentifier("webhooks.created.\(what)")
-        let button = Button(copied == what ? "Copied" : "Copy") { copy(value, what) }
-            .accessibilityLabel(copied == what ? "Copied" : (what == "url" ? "Copy URL" : "Copy Secret"))
+        let button = Button("Copy") { copy(value, what) }
+            .accessibilityLabel(what == "url" ? "Copy URL" : "Copy Secret")
             .accessibilityIdentifier("webhooks.created.copy-\(what)")
         if DeviceWord.isMac {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 text.frame(maxWidth: .infinity, alignment: .leading)
                 button.buttonStyle(MacPushButtonStyle(kind: .plain)).fixedSize()
             }
@@ -761,7 +760,6 @@ struct WebhookCreatedView: View {
     private func copy(_ text: String, _ what: String) {
         UIPasteboard.general.string = text
         PagesHaptics.success()
-        copied = what
-        HQAnnounce.say("Copied")
+        HQToast.copied()   // [toast] the one "Copied"
     }
 }

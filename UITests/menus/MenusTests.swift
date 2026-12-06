@@ -650,8 +650,8 @@ final class MenusTests: XCTestCase {
         shot(app, "hold-menu-reply")
         app.buttons["message.copy"].tap()
         // The HUD lasts 1.5 s: look it up by identifier (a whole-tree label search can take longer than that).
-        XCTAssertTrue(app.otherElements["menus.hud"].waitForExistence(timeout: 2), "the HUD")
-        XCTAssertEqual(app.otherElements["menus.hud"].label, "Copied")
+        XCTAssertTrue(app.otherElements["toast.copied"].waitForExistence(timeout: 2), "the toast")
+        XCTAssertEqual(app.otherElements["toast.copied"].label, "Copied")
         // What Copy left on the pasteboard is the reply's Markdown (spec 1x §14.3 check 30).
         if let copied = textOut("copy.txt") {
             XCTAssertEqual(copied, markdown, "the pasteboard holds the Markdown")

@@ -673,10 +673,10 @@ final class ComposioModel {
     // MARK: Words
 
     var botsRow: (title: String, subtitle: String, choose: Bool) {
-        guard botStates != nil else { return ("Checking bots…", "", false) }
+        guard botStates != nil else { return ("Checking Bots…", "", false) }
         let total = bots.count, on = onBots
-        if allBots { return ("Used by all bots", "\(total == 1 ? "1 bot" : "\(total) bots"), including new ones", false) }
-        if on.isEmpty { return ("No bots use your apps yet", "Choose Bots", true) }
+        if allBots { return ("Used by All Bots", "\(total == 1 ? "1 bot" : "\(total) bots"), including new ones", false) }
+        if on.isEmpty { return ("No Bots Use Your Apps Yet", "Choose Bots", true) }
         return ("Used by \(ComposioCatalog.nameList(on.map(\.name)))", "\(on.count) of \(total == 1 ? "1 bot" : "\(total) bots")", false)
     }
 }
@@ -710,9 +710,9 @@ final class ComposioConnect {
     var label: String? {
         switch phase {
         case .idle: nil
-        case .preparing: "Getting ready…"
+        case .preparing: "Getting Ready…"
         case .link: "Opening…"
-        case .signIn: "Signing in…"
+        case .signIn: "Signing In…"
         case .checking: "Checking…"
         }
     }
@@ -822,44 +822,82 @@ final class ComposioConnect {
 
 /// While "All Bots" is on, a bot that has no `composio` server yet gets one. It never removes anything by itself, runs
 /// only with a key in this iPhone's Keychain, a live link and a gateway that can be changed (DECISION 10.7-a).
+/// [battery] Event-driven (connection/roster/key/active notifications + one-shot delayed task only when work is pending)
+/// instead of a 2 s repeating RunLoop timer (0 idle wakeups/hr).
 @MainActor final class ComposioReconciler {
     static let shared = ComposioReconciler()
     private weak var model: AppModel?
-    private var timer: Timer?
+    private var scheduled: Task<Void, Never>?
+    private var keyCheck: Task<Void, Never>?
     private var task: Task<Void, Never>?
     private var rosterCount = -1
     private var changedAt: Date?
     private var tries = 0
     private var retryAt: Date?
     private var account = ""
-    /// Whether this device's Keychain holds the key: read at start and on each return to the app, and set when Connect
-    /// Apps saves one. Not read on every tick: with no key, that was a Keychain read every 2 s for as long as the app ran.
+    private var started = false
+    /// Whether this device's Keychain holds the key: read off main at start and on return to the app, and set when
+    /// Connect Apps saves one.
     private var hasKey = false
 
     func start(model: AppModel) {
         stop()
         guard ConnectAppsFeature.isOn else { return }
         self.model = model
+        self.started = true
         account = model.account?.id ?? ""
-        hasKey = ComposioKeychain().status().saved
         tries = 0; retryAt = nil; rosterCount = -1; changedAt = Date()
-        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        refreshKeyStatus()
     }
 
-    func stop() { timer?.invalidate(); timer = nil; task?.cancel(); task = nil }
+    func stop() {
+        started = false
+        scheduled?.cancel(); scheduled = nil
+        keyCheck?.cancel(); keyCheck = nil
+        task?.cancel(); task = nil
+    }
 
     func appActive() {
-        if timer != nil { hasKey = ComposioKeychain().status().saved }
+        guard started else { return }
         if retryAt != nil { retryAt = Date() }
+        refreshKeyStatus()
     }
 
-    func keySaved() { hasKey = true }
+    func keySaved() {
+        hasKey = true
+        evaluate()
+    }
 
+    func connectionChanged() { evaluate() }
+    func rosterChanged() { evaluate() }
+    func botsGateReleased() { evaluate() }
 
-    private func tick() {
-        guard let model, task == nil, model.connection == .ready, !model.readOnlyGateway, UIApplication.shared.applicationState == .active,
+    private func refreshKeyStatus() {
+        keyCheck?.cancel()
+        keyCheck = Task { [weak self] in
+            let saved = await Task.detached(priority: .utility) { ComposioKeychain().status().saved }.value
+            guard !Task.isCancelled, let self, self.started else { return }
+            self.hasKey = saved
+            self.evaluate()
+        }
+    }
+
+    private func scheduleAfter(_ delay: TimeInterval) {
+        scheduled?.cancel()
+        let seconds = max(0.25, delay)
+        scheduled = Task { [weak self] in
+            let wait = Duration.seconds(seconds)
+            try? await Task.sleep(for: wait, tolerance: PowerPolls.tolerance(for: wait))
+            guard !Task.isCancelled, let self else { return }
+            self.scheduled = nil
+            self.evaluate()
+        }
+    }
+
+    private func evaluate() {
+        scheduled?.cancel(); scheduled = nil
+        guard started, hasKey, tries < 6, let model, task == nil, model.connection == .ready, !model.readOnlyGateway,
+              UIApplication.shared.applicationState == .active, AppVisibility.shared.isVisible,
               !ComposioBotsGate.applying else { return }
         let count = model.bots.count
         if count != rosterCount { rosterCount = count; changedAt = Date() }
@@ -869,9 +907,15 @@ final class ComposioConnect {
         if !model.bots.isEmpty { ComposioVerified.write(verified, account: account) }
         let missing = model.bots.map(\.id).filter { !verified.contains($0) }
         guard !missing.isEmpty else { return }
-        if let changedAt, Date().timeIntervalSince(changedAt) < 2 { return }           // 2 s debounce
-        if let retryAt, Date() < retryAt { return }
-        guard tries < 6, hasKey else { return }
+        let now = Date()
+        if let changedAt {
+            let remaining = 2 - now.timeIntervalSince(changedAt)
+            if remaining > 0 { scheduleAfter(remaining); return }           // 2 s debounce
+        }
+        if let retryAt {
+            let remaining = retryAt.timeIntervalSince(now)
+            if remaining > 0 { scheduleAfter(remaining); return }
+        }
         guard let store = model.settingsHub.capabilitiesStore else { return }
         let account = account
         let start = ContinuousClock.now
@@ -911,8 +955,13 @@ final class ComposioConnect {
 
     private func backOff() {
         tries += 1
-        retryAt = Date().addingTimeInterval(30 * pow(2, Double(tries - 1)))
-        if tries >= 6 { AppLog.note("connect", "composio reconciler gave up after 6 tries") }
+        let delay = 30 * pow(2, Double(tries - 1))
+        retryAt = Date().addingTimeInterval(delay)
+        if tries >= 6 {
+            AppLog.note("connect", "composio reconciler gave up after 6 tries")
+        } else {
+            scheduleAfter(delay)
+        }
     }
 }
 
@@ -932,7 +981,11 @@ final class ComposioConnect {
 }
 
 /// The Bots page is applying: the reconciler waits.
-@MainActor enum ComposioBotsGate { static var applying = false }
+@MainActor enum ComposioBotsGate {
+    static var applying = false {
+        didSet { if oldValue && !applying { ComposioReconciler.shared.botsGateReleased() } }
+    }
+}
 
 /// A few main-actor jobs at once (the gateway calls suspend, so they overlap), answers in the order asked.
 @MainActor enum Together {

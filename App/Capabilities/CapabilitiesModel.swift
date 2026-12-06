@@ -132,7 +132,11 @@ final class CapabilitiesModel {
         Self.liveModels.add(self)
     }
 
-    deinit { if let updateObserver { NotificationCenter.default.removeObserver(updateObserver) } }
+    isolated deinit {
+        statusTimer?.cancel()
+        waitTimer?.invalidate()
+        if let updateObserver { NotificationCenter.default.removeObserver(updateObserver) }
+    }
 
     /// Releases cached payloads for profiles other than the currently selected one.
     func trimInactiveProfiles() {
@@ -303,13 +307,14 @@ final class CapabilitiesModel {
     /// Retried when the gateway link returns.
     func waitForLink() {
         guard waitTimer == nil else { return }
-        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.isConnected else { return }
+                guard let self, AppVisibility.shared.isVisible, self.isConnected else { return }
                 self.waitTimer?.invalidate(); self.waitTimer = nil
                 self.load()
             }
         }
+        timer.tolerance = 0.5
         RunLoop.main.add(timer, forMode: .common)
         waitTimer = timer
     }

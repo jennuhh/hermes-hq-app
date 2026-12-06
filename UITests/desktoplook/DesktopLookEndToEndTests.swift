@@ -269,7 +269,7 @@ final class DesktopLookEndToEndTests: XCTestCase {
         for _ in 0..<4 where !copy.isHittable { app.swipeUp() }
         XCTAssertEqual(copy.label, "Copy Install from Git Link")
         copy.tap()
-        XCTAssertTrue(waitUntil(timeout: 3) { copy.label == "Copied" }, "the button reads Copied")
+        XCTAssertTrue(app.descendants(matching: .any)["toast.copied"].waitForExistence(timeout: 3), "the Copied toast")
         // The app writes what it copied (DEBUG `-HQDebugTextOut`; the simulator shares the Mac's file system). The
         // pasteboard itself is read in the unit test copyLinkCopiesTheLink.
         let out = NSTemporaryDirectory() + "hqn-look-out/theme-link.txt"

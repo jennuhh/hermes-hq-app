@@ -81,8 +81,8 @@ final class BrowserEndToEndTests: XCTestCase {
         attach("viewer-clipboard-menu")
         copy.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { self.inputs().contains { $0["type"] as? String == "copy" } }, "Copy reached the page")
-        XCTAssertTrue(app.descendants(matching: .any)["browser.notice"].waitForExistence(timeout: 5), "Copied shows")
-        XCTAssertEqual(app.descendants(matching: .any)["browser.notice"].label, "Copied")
+        XCTAssertTrue(app.descendants(matching: .any)["toast.copied"].waitForExistence(timeout: 5), "Copied shows")
+        XCTAssertEqual(app.descendants(matching: .any)["toast.copied"].label, "Copied")
 
         // Hold, then drag (a tester, 2026-11-16: "drag and drop does not work"): the page's button goes down where the
         // pointer is, the pointer travels with it held, and the button comes up where the finger lifts. No click.

@@ -1,7 +1,20 @@
-// The Undo pill (spec 1x-settings §5.3, `S/ui-kit/undo-pill.tsx`): an interactive glass capsule floating 8 pt above the
-// tab bar — "Hidden · Undo" — for 4 s (8 s at accessibility text sizes; "Deleted “Work”" 8 s always), held while touched
-// or VoiceOver-focused. It shows with the change itself (not after the gateway answered); a write that fails takes it
-// away as its alert shows. Not the tab bar's bottom accessory (the owner rejected that slot).
+// [toast] Owner 2026-12-05 (Grok Bot design study, step 2): the app's one toast. Before it there were five: the Undo pill,
+// the Menus HUD (top of the screen, 1.5 s), the Pages HUD (over the tab bar, 1.5 s), the pages' notice (under the bar,
+// 3 s), and three kinds of "Copied" (a HUD, a button's title turning into "Copied", a pill without Undo). Now one:
+//   - what it says, an optional symbol before it, an optional line under it, an optional action (Undo, Show, Cancel);
+//   - one look: the interactive glass capsule (a rounded card at two lines), the subheadline words, the tint action;
+//   - one place: bottom centre, 8 pt above whatever is at the foot — the tab bar (or the Desktop Look's docked bar), a
+//     chat's message box, the keys, else the safe area — and `lift` above a sheet's own button row;
+//   - one clock (`HQToast.seconds`): 2 s for a short word, 3 s for a sentence, 5 s for a long one, 4 s with an action,
+//     at least 8 s at accessibility text sizes; held while touched, pointed at or VoiceOver-focused.
+// `MenusHUD`, `PagesHUD` and `PageNoticeHost` are thin forwarders to it; every "Copied" is `HQToast.copied`. The chat's
+// own notice under its title (`ChatNoticeToast`) wears the same look and clock. Banners about the connection and
+// notices inside a card are not toasts and stay where they are.
+//
+// The Undo pill (spec 1x-settings §5.3, `S/ui-kit/undo-pill.tsx`) is this toast with Undo: "Hidden · Undo" for 4 s
+// ("Deleted “Work”" 8 s). It shows with the change itself (not after the gateway answered); a write that fails takes it
+// away as its alert shows. Not the tab bar's bottom accessory (the owner rejected that slot). A change that waits for
+// the toast to end before it reaches the gateway (Delete Chat) runs on `onExpire`.
 
 import UIKit
 
@@ -51,15 +64,45 @@ nonisolated struct UndoPillClock: Equatable, Sendable {
     }
 }
 
-final class UndoPill: UIView {
+/// The Undo pill is the toast with Undo (call sites and tests keep its name).
+typealias UndoPill = HQToast
+
+/// The toast's look, worn also by the chat's notice under its title (`ChatNoticeToast`).
+enum HQToastLook {
+    /// The words.
+    static var font: UIFont { HQFont.preferred(.subheadline) }
+    /// The action's word (Undo, Show), in the tint.
+    static var actionFont: UIFont { HQFont.preferred(.subheadline).withWeight(.semibold) }
+    /// Above and below the words.
+    static var vertical: CGFloat { dp(10) }
+    /// Before the words and after the last thing in the row.
+    static var side: CGFloat { dp(20) }
+}
+
+final class HQToast: UIView {
+    /// How long a toast stays: by its words (`seconds(for:)`), a given time, or until it is taken down.
+    enum Duration: Equatable {
+        case auto
+        case seconds(TimeInterval)
+        case untilDismissed
+    }
+
+    /// The one clock: 2 s for a word or two ("Copied"), 3 s for a sentence, 5 s for a long one; 4 s with an action
+    /// (Undo). At accessibility text sizes the toast's clock makes any of these at least 8 s (`UndoPillClock`).
+    nonisolated static func seconds(for text: String, detail: String? = nil, action: Bool) -> TimeInterval {
+        let length = text.count + (detail?.count ?? 0)
+        let reading: TimeInterval = length > 80 ? 5 : length > 24 ? 3 : 2
+        return action ? max(4, reading) : reading
+    }
+
     /// Whether the Talk "away" pill is up over the tab bar (it takes the place; the Undo pill waits). Tests replace it.
     static var awayPillShowing: () -> Bool = { TalkAwayPill.isShowing }
     /// The clock's "now" (tests replace it).
     static var now: () -> Date = { Date() }
-    /// The pill on show or waiting for the away pill to go (tests read it).
-    static var current: UndoPill? { shown }
+    /// The toast on show or waiting for the away pill to go (tests read it).
+    static var current: HQToast? { shown }
 
-    private static weak var shown: UndoPill?
+    private static weak var shown: HQToast?
 
     private let glass: UIVisualEffectView = {
         let effect = UIGlassEffect(style: .regular)
@@ -71,12 +114,19 @@ final class UndoPill: UIView {
     /// The glass is a 22 pt card (two lines), not a capsule: the Mac's backing follows its shape.
     private var roundedCard = false
     private let label = UILabel()
-    private let button = UIButton(type: .system)
+    private let button = UIButton(type: .system).hqPad()
     private let dot = UILabel()
+    /// The symbol before the words ("checkmark" on "Copied").
+    private var symbolView: UIImageView?
     /// The smaller lines under the words (the way back, the detail).
     private var lines: [UILabel] = []
     private let wayBack: String?
     private var onUndo: (() -> Void)?
+    /// Runs once when the toast goes without its action used (its time ran out, another toast took its place, its page
+    /// left): a deferred change (Delete Chat) is sent then.
+    private var onExpire: (() -> Void)?
+    /// Stays until `dismiss` (a "Preparing…" toast that the answer takes down).
+    private var sticky = false
     private var timer: Timer?
     private(set) var clock = UndoPillClock(duration: 4, accessibilitySize: false)
     /// The page the change was made on: a pill that waited out the away pill is dropped if that page has gone.
@@ -88,6 +138,59 @@ final class UndoPill: UIView {
     /// On screen (not waiting behind the away pill).
     var isOnShow: Bool { !isHidden && superview != nil }
 
+    /// Shows a toast over `host` (its tab controller's view, or the host's own view: a sheet, a pane). `action`: a
+    /// button after the words ("Undo", "Show"); `onExpire` runs when the toast goes without it. One at a time: a new
+    /// toast takes the place of the one on show (which expires).
+    @discardableResult
+    static func show(_ text: String, symbol: String? = nil, detail: String? = nil,
+                     action: (title: String, run: () -> Void)? = nil, duration: Duration = .auto,
+                     in host: UIViewController?, lift: CGFloat = 0, identifier: String? = nil,
+                     onExpire: (() -> Void)? = nil) -> HQToast? {
+        present(text, symbol: symbol, wayBack: nil, showsWayBack: false, detail: detail, actionTitle: action?.title,
+                duration: duration, in: host, lift: lift, identifier: identifier, onAction: action?.run, onExpire: onExpire)
+    }
+
+    /// Shows a toast over the screen `view` belongs to (the chat, the sheet it was asked from, a window's top screen).
+    @discardableResult
+    static func show(_ text: String, symbol: String? = nil, detail: String? = nil,
+                     action: (title: String, run: () -> Void)? = nil, duration: Duration = .auto,
+                     over view: UIView?, lift: CGFloat = 0, identifier: String? = nil) -> HQToast? {
+        show(text, symbol: symbol, detail: detail, action: action, duration: duration, in: controller(for: view), lift: lift,
+             identifier: identifier)
+    }
+
+    /// The one "Copied": the same toast everywhere something was copied (a row, a message, a code block, a log line,
+    /// a Copy button). No host: the front screen of the app's key window.
+    @discardableResult
+    static func copied(_ text: String = "Copied", in host: UIViewController? = nil, lift: CGFloat = 0) -> HQToast? {
+        show(text, symbol: "checkmark", in: host ?? frontController(), lift: lift, identifier: "toast.copied")
+    }
+
+    /// `copied` over the screen `view` belongs to.
+    @discardableResult
+    static func copied(_ text: String = "Copied", over view: UIView?) -> HQToast? {
+        copied(text, in: controller(for: view) ?? frontController())
+    }
+
+    /// The screen a view belongs to: its nearest controller, or for a window the top screen presented in it.
+    static func controller(for view: UIView?) -> UIViewController? {
+        guard let view else { return nil }
+        if let window = view as? UIWindow { return MenusSheet.top(window.rootViewController) }
+        var responder: UIResponder? = view
+        while let next = responder {
+            if let controller = next as? UIViewController { return controller }
+            responder = next.next
+        }
+        return nil
+    }
+
+    /// The key window's top screen (a toast asked for from SwiftUI with nothing to hang it on).
+    static func frontController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
+        return MenusSheet.top(window?.rootViewController)
+    }
+
     /// Shows a pill over `host` (a tab controller's view, or any view with a tab bar above its bottom) for `duration`
     /// seconds (at least 8 at accessibility text sizes). UX study #152: every "did X · Undo" notice is this pill —
     /// `detail` is a line under the words (Kanban's "Archived tasks are on the desktop board."), `actionTitle` the
@@ -97,26 +200,52 @@ final class UndoPill: UIView {
     static func show(label: String, wayBack: String? = nil, showsWayBack: Bool = false, detail: String? = nil,
                      actionTitle: String = "Undo", duration: TimeInterval = 4, in host: UIViewController?,
                      showsUndo: Bool = true,   // [groups] false: a plain notice ("“Launch Room” was deleted.")
-                     onUndo: @escaping () -> Void) -> UndoPill? {
+                     onExpire: (() -> Void)? = nil,
+                     onUndo: @escaping () -> Void) -> HQToast? {
+        present(label, symbol: nil, wayBack: wayBack, showsWayBack: showsWayBack, detail: detail,
+                actionTitle: showsUndo ? actionTitle : nil, duration: .seconds(duration), in: host, lift: 0, identifier: nil,
+                onAction: onUndo, onExpire: onExpire)
+    }
+
+    private static func present(_ text: String, symbol: String?, wayBack: String?, showsWayBack: Bool, detail: String?,
+                                actionTitle: String?, duration asked: Duration, in host: UIViewController?, lift: CGFloat,
+                                identifier: String?, onAction: (() -> Void)?, onExpire: (() -> Void)?) -> HQToast? {
         let origin = host
-        guard let given = host?.tabBarController ?? host, let givenView = given.view else { return nil }
+        guard let given = host?.tabBarController ?? host, let givenView = given.view else { onExpire?(); return nil }
         #if targetEnvironment(macCatalyst)
         let (host, view, paneBar) = shownPane(given, givenView)
-        // [Mac AAA rest 2026-11-17] Asked to show over a chat itself (or its pane's stack), it stands above that chat's
-        // message box too: at the pane's foot it lay across the box.
-        let messageBar = paneBar ?? (((host as? UINavigationController)?.topViewController ?? host) as? ChatViewController)?.composer
         #else
-        let (host, view) = (given, givenView)
+        let (host, view, paneBar): (UIViewController, UIView, UIView?) = (given, givenView, nil)
         #endif
+        // [Mac AAA rest 2026-11-17] Asked to show over a chat itself (or its pane's stack, or the tab whose chat is in
+        // front), it stands above that chat's message box: at the foot it lay across the box.
+        let messageBar = paneBar ?? chatOnShow(origin: origin, host: host)?.composer
         shown?.dismiss(animated: false)
-        var duration = duration
+        var duration: TimeInterval
+        switch asked {
+        case .auto: duration = seconds(for: text, detail: detail, action: actionTitle != nil)
+        case .seconds(let given): duration = given
+        case .untilDismissed: duration = 0
+        }
         #if DEBUG
         // [sessions-m9] UI tests (`-HQDebugUndoSeconds 30`): a busy simulator can take longer than the pill lasts to
-        // answer the queries a test makes before it presses Undo.
-        duration = max(duration, UserDefaults.standard.double(forKey: "HQDebugUndoSeconds"))
+        // answer the queries a test makes before it presses Undo. `-HQDebugHUDSeconds` / `-HQPagesHUDSeconds`: the
+        // same for a toast without an action (the old HUDs' keys).
+        let defaults = UserDefaults.standard
+        duration = max(duration, defaults.double(forKey: actionTitle != nil ? "HQDebugUndoSeconds" : "HQDebugHUDSeconds"))
+        if actionTitle == nil { duration = max(duration, defaults.double(forKey: "HQPagesHUDSeconds")) }
         #endif
-        let pill = UndoPill(label: label, wayBack: wayBack, showsWayBack: showsWayBack, detail: detail, actionTitle: actionTitle,
-                            duration: duration, showsUndo: showsUndo, onUndo: onUndo)
+        let pill = HQToast(label: text, symbol: symbol, wayBack: wayBack, showsWayBack: showsWayBack, detail: detail,
+                           actionTitle: actionTitle ?? "Undo", duration: duration, showsUndo: actionTitle != nil,
+                           onUndo: onAction ?? {})
+        pill.sticky = asked == .untilDismissed
+        pill.onExpire = onExpire
+        if let identifier { pill.accessibilityIdentifier = identifier }
+        if actionTitle == nil {
+            // No action: the toast is one element, its words its label (as the HUDs it replaced read in VoiceOver and tests).
+            pill.isAccessibilityElement = true
+            pill.accessibilityLabel = pill.label.accessibilityLabel
+        }
         pill.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(pill)
         // [desktoplook] The bar the pill sits over must share the host's view tree (as `PagesHUD`): with Desktop Look
@@ -126,22 +255,23 @@ final class UndoPill: UIView {
             let bar = tabs.tabBar
             return !tabs.isTabBarHidden && !bar.isHidden && bar.isDescendant(of: view) ? bar : nil
         }
-        let bottom = tabBar.map { pill.bottomAnchor.constraint(equalTo: $0.topAnchor, constant: -8) }
-            ?? pill.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8)
-        #if targetEnvironment(macCatalyst)
+        let bottom = tabBar.map { pill.bottomAnchor.constraint(equalTo: $0.topAnchor, constant: -dp(8) - lift) }
+            ?? pill.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -dp(8) - lift)
+        bottom.priority = .defaultHigh
         if let messageBar, messageBar.isDescendant(of: view) {
-            // Over the message bar while the chat is there; at the pane's foot should the chat go first.
+            // Over the message bar while the chat is there; at the foot should the chat go first.
             bottom.priority = .defaultLow
-            pill.bottomAnchor.constraint(lessThanOrEqualTo: messageBar.topAnchor, constant: -8).isActive = true
+            pill.bottomAnchor.constraint(lessThanOrEqualTo: messageBar.topAnchor, constant: -dp(8)).isActive = true
         }
-        #endif
         NSLayoutConstraint.activate([
             bottom,
+            // Never under the keys.
+            pill.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -dp(8)),
             pill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            pill.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16),
-            pill.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
+            pill.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: dp(16)),
+            pill.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -dp(16)),
         ])
-        pill.wrapLines(within: view.bounds.width - 32)
+        pill.wrapLines(within: view.bounds.width - dp(32))
         shown = pill
         pill.origin = origin
         pill.begin()
@@ -161,8 +291,19 @@ final class UndoPill: UIView {
     }
     #endif
 
-    private init(label text: String, wayBack: String?, showsWayBack: Bool = false, detail: String?, actionTitle: String,
-                 duration: TimeInterval, showsUndo: Bool = true, onUndo: @escaping () -> Void) {
+    /// The chat the toast was asked from, or the one in front on the host's stack (or its selected tab's).
+    private static func chatOnShow(origin: UIViewController?, host: UIViewController) -> ChatViewController? {
+        func front(_ controller: UIViewController?) -> ChatViewController? {
+            if let chat = controller as? ChatViewController { return chat }
+            if let navigation = controller as? UINavigationController { return navigation.topViewController as? ChatViewController }
+            if let tabs = controller as? UITabBarController { return front(tabs.selectedViewController) }
+            return nil
+        }
+        return front(origin) ?? front(origin?.navigationController) ?? front(host)
+    }
+
+    private init(label text: String, symbol: String? = nil, wayBack: String?, showsWayBack: Bool = false, detail: String?,
+                 actionTitle: String, duration: TimeInterval, showsUndo: Bool = true, onUndo: @escaping () -> Void) {
         self.wayBack = wayBack
         self.onUndo = onUndo
         super.init(frame: .zero)
@@ -176,7 +317,7 @@ final class UndoPill: UIView {
         addSubview(glass)
         glass.translatesAutoresizingMaskIntoConstraints = false
         label.text = text
-        label.font = HQFont.preferred(.subheadline)
+        label.font = HQToastLook.font
         label.adjustsFontForContentSizeCategory = true
         label.textColor = HQPalette.label
         label.numberOfLines = 2
@@ -190,10 +331,10 @@ final class UndoPill: UIView {
         config.baseForegroundColor = HQPalette.tint
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var next = attributes
-            next.font = HQFont.preferred(.subheadline).withWeight(.semibold)
+            next.font = HQToastLook.actionFont
             return next
         }
-        config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 8, bottom: 10, trailing: 14)
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(10), leading: dp(8), bottom: dp(10), trailing: dp(14))
         button.configuration = config
         button.accessibilityIdentifier = "undo-pill.undo"
         PointerEffects.outline(button) { [weak button] in
@@ -201,7 +342,7 @@ final class UndoPill: UIView {
             let box = button.bounds
             guard box.width > 12, box.height > 12 else { return nil }
             let rtl = button.effectiveUserInterfaceLayoutDirection == .rightToLeft
-            let rect = box.inset(by: UIEdgeInsets(top: 6, left: rtl ? 8 : 2, bottom: 6, right: rtl ? 2 : 8))
+            let rect = box.inset(by: UIEdgeInsets(top: dp(6), left: rtl ? 8 : 2, bottom: dp(6), right: rtl ? 2 : 8))
             guard rect.width > 0, rect.height > 0 else { return nil }
             return PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule))
         }
@@ -244,20 +385,32 @@ final class UndoPill: UIView {
             stack.spacing = 1
             stack.alignment = .leading
             stack.isLayoutMarginsRelativeArrangement = showsUndo   // without Undo the row has these margins
-            stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0)
+            stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(10), leading: 0, bottom: dp(10), trailing: 0)
             words = stack
-            glass.cornerConfiguration = .uniformCorners(radius: .fixed(22))
+            glass.cornerConfiguration = .uniformCorners(radius: .fixed(dp(22)))
             roundedCard = true
         }
-        let row = UIStackView(arrangedSubviews: [words, dot, button])
+        var leading: [UIView] = []
+        if let symbol {
+            let image = UIImageView(image: UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(textStyle: .subheadline, scale: .medium)))
+            image.tintColor = HQPalette.label
+            image.contentMode = .center
+            image.isAccessibilityElement = false
+            image.setContentHuggingPriority(.required, for: .horizontal)
+            image.setContentCompressionResistancePriority(.required, for: .horizontal)
+            symbolView = image
+            leading.append(image)
+        }
+        let row = UIStackView(arrangedSubviews: leading + [words, dot, button])
         row.axis = .horizontal
         row.alignment = .center
-        row.spacing = 6
+        row.spacing = dp(6)
+        if let symbolView { row.setCustomSpacing(dp(8), after: symbolView) }
         if !showsUndo {   // [groups] nothing to undo: the words alone, with the pill's own side padding
             dot.isHidden = true
             button.isHidden = true
             row.isLayoutMarginsRelativeArrangement = true
-            row.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 18)
+            row.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(10), leading: 0, bottom: dp(10), trailing: dp(20))
         }
         row.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(row)
@@ -268,9 +421,9 @@ final class UndoPill: UIView {
             glass.trailingAnchor.constraint(equalTo: trailingAnchor),
             row.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
             row.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
-            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 18),
+            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(20)),
             row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
         ])
         // A resting finger holds it.
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(holding(_:)))
@@ -318,7 +471,7 @@ final class UndoPill: UIView {
 
     /// [keys] 2026-11-14 (Mac full pass, round 3): the pill on show whose Undo Edit › Undo (⌘Z) runs. Edit › Undo was
     /// dimmed after Archive in Sessions: nothing had the keyboard, so the menu asked only the app, which had no undo.
-    static var menuUndo: UndoPill? {
+    static var menuUndo: HQToast? {
         guard let pill = shown, pill.isOnShow, pill.undoable, pill.onUndo != nil else { return nil }
         return pill
     }
@@ -329,7 +482,7 @@ final class UndoPill: UIView {
     /// The verb a pill's words begin with, as Edit › Undo names it ("Undo Archive"): nil when the words don't start
     /// with one the app uses.
     nonisolated static func actionName(for label: String) -> String? {
-        let verbs: [(String, String)] = [("Archived", "Archive"), ("Unarchived", "Unarchive"), ("Hidden", "Hide"),
+        let verbs: [(String, String)] = [("Chat Deleted", "Delete Chat"), ("Archived", "Archive"), ("Unarchived", "Unarchive"), ("Hidden", "Hide"),
                                          ("Deleted", "Delete"), ("Unpinned", "Unpin"), ("Pinned", "Pin"),
                                          ("Dismissed", "Dismiss"), ("Marked Done", "Mark Done"), ("Head Reset", "Reset Head"),
                                          ("Moved", "Move"), ("Renamed", "Rename"), ("Removed", "Remove")]
@@ -345,9 +498,10 @@ final class UndoPill: UIView {
     /// The lines under the words wrap at the width the pill can have. Left to the row, "Archived tasks are on the
     /// desktop board." folded into four short lines whatever the room (seen on the Mac, 2026-10-23).
     private func wrapLines(within width: CGFloat) {
-        let beside = button.isHidden ? 18 : dot.intrinsicContentSize.width + button.intrinsicContentSize.width + 12
+        let symbol = symbolView.map { $0.intrinsicContentSize.width + dp(8) } ?? 0
+        let beside = (button.isHidden ? 18 : dot.intrinsicContentSize.width + button.intrinsicContentSize.width + dp(12)) + symbol
         for line in lines { line.preferredMaxLayoutWidth = max(120, width - 18 - beside) }
-        label.preferredMaxLayoutWidth = max(120, width - 18 - beside)
+        label.preferredMaxLayoutWidth = max(120, width - dp(18) - beside)
     }
 
     /// Shows now, or waits (not drawn, clock not started) while the away pill has the place.
@@ -393,7 +547,7 @@ final class UndoPill: UIView {
     /// Runs the clock for what is left of it (a hold keeps the remainder: it resumes, it does not start over).
     private func resumeClock() {
         timer?.invalidate(); timer = nil
-        guard let left = clock.resume(now: Self.now()) else { return }
+        guard !sticky, let left = clock.resume(now: Self.now()) else { return }
         arm(left)
     }
 
@@ -413,7 +567,7 @@ final class UndoPill: UIView {
             timer?.invalidate(); timer = nil
         } else {
             guard clock.holds.contains(hold) else { return }
-            if let left = clock.release(hold, now: Self.now()) { arm(left) }
+            if let left = clock.release(hold, now: Self.now()), !sticky { arm(left) }
         }
     }
 
@@ -440,6 +594,7 @@ final class UndoPill: UIView {
     private func undo() {
         let action = onUndo
         onUndo = nil
+        onExpire = nil   // the action was used: nothing expires
         // A light tap that the change was taken back (the pill going is the rest of the answer). Only when there was
         // something to undo: a second press while the pill fades plays nothing.
         if action != nil { Haptics.play(.light) }
@@ -450,12 +605,14 @@ final class UndoPill: UIView {
     func dismiss(animated: Bool) {
         timer?.invalidate()
         timer = nil
+        // Gone without its action used: a change that waited for this runs now (once).
+        if let expire = onExpire { onExpire = nil; expire() }
         guard animated, !HQMotion.reduced, !isHidden else { removeFromSuperview(); return }
         UIView.animate(withDuration: HQMotion.fade, animations: { self.alpha = 0 }, completion: { _ in self.removeFromSuperview() })
     }
 }
 
-extension UndoPill: UIGestureRecognizerDelegate {
+extension HQToast: UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }

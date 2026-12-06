@@ -476,7 +476,7 @@ struct GatewayPageView: View {
                     Button { model.rename(current) } label: {
                         // A name given is a value (secondary, as Account below); none yet is an invitation (tint).
                         LabeledContent {
-                            HStack(spacing: 6) {
+                            HStack(spacing: dp(6)) {
                                 // [mac] Stress test 2026-10-28 #85: on the Mac a name given is grey like the others and has
                                 // no chevron (Rename asks in a prompt; it doesn't push a page). Mac polish #97: none yet
                                 // is tinted there too, or "Add Name…" read as a value you can't change.
@@ -516,12 +516,12 @@ struct GatewayPageView: View {
                         // right of its row, as Name, Account and Saved Sign-In are; a longer one keeps the label over
                         // it, breaking only between its parts.
                         ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 12) {
+                            HStack(spacing: dp(12)) {
                                 Text("Address").foregroundStyle(Color.hqLabel).fixedSize()
                                 Spacer(minLength: 12)
                                 Text(model.address).foregroundStyle(Color.hqLabel2).lineLimit(1).fixedSize()
                             }
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: dp(4)) {
                                 Text("Address").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                                 // Breaks only between the address's parts; VoiceOver and Copy get the plain address.
                                 Text(SettingsRootModel.wrappable(model.address))
@@ -530,7 +530,7 @@ struct GatewayPageView: View {
                                     .fixedSize(horizontal: false, vertical: true)
                                     .accessibilityLabel(model.address)
                             }
-                            .padding(.vertical, 6)
+                            .padding(.vertical, dp(6))
                         }
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("Address")
@@ -630,13 +630,13 @@ struct GatewayRowView: View {
     var body: some View {
         // At accessibility sizes the check (or the Edit buttons) goes under the text, so the address keeps the width.
         let large = typeSize.isAccessibilitySize
-        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 12))
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(6))) : AnyLayout(HStackLayout(spacing: dp(12)))
         layout {
             // [mac] Stress test 2026-10-31: the Mac's option list, a radio leading the row as on every other page (#51);
             // the ✓ sat at the far end, about 600 pt from the gateway it marked.
             HStack(alignment: .firstTextBaseline, spacing: DeviceWord.isMac ? MacForm.radioGap : 0) {
             HQRadioMark(selected: row.isCurrent)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(SettingsRootModel.wrappable(row.title))
                     .font(Font.hq(.body))
                     .foregroundStyle(Color.hqLabel)
@@ -709,7 +709,7 @@ struct GatewayRowView: View {
         let font = DeviceWord.isMac ? MacType.footnoteFont : Font.hq(.footnote)
         if let run = update.run {
             Button { run.show(from: update.from) } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: dp(6)) {
                     if run.isRunning { ProgressView().controlSize(.mini) }
                     Text(run.isRunning ? (run.rowStatus.map { "\(run.rowTitle) \($0)" } ?? run.rowTitle) : run.headline)
                         .font(font)

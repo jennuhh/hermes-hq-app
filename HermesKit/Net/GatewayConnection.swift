@@ -53,6 +53,11 @@ actor GatewayConnection {
         case reconnectNow
         case setVisibleActivitySession(token: UUID, sessionId: String?)
         case noteActivityInput
+        /// [battery] Mac Catalyst window occlusion / hide / away state: stretches heartbeat and reconnect backoff while
+        /// keeping the main socket open so macOS local notifications still arrive.
+        case setMacOccluded(Bool)
+        /// [battery] Low Power Mode or thermal stress (iOS & Mac): stretches heartbeat and post-ready reconnect cadence.
+        case setPowerSaving(Bool)
         case shutdown
     }
 
@@ -165,6 +170,8 @@ actor GatewayConnection {
     private var started = false
     private var backgrounded = false
     private var backgroundClosed = false
+    private var macOccluded = false
+    private var powerSaving = false
     /// [talk-background] A conversation holds the socket open through the background (`Command.holdOpen`).
     private var held = false
     private var lastActivation: ContinuousClock.Instant?
@@ -218,7 +225,31 @@ actor GatewayConnection {
         case .noteActivityInput:
             activity.noteInput()
             if !activity.isAway, !activity.sessions.isEmpty { sendAggregatedActivity() }
+        case .setMacOccluded(let occluded):
+            setMacOccluded(occluded)
+        case .setPowerSaving(let saving):
+            setPowerSaving(saving)
         case .shutdown: shutdown()
+        }
+    }
+
+    private func setMacOccluded(_ occluded: Bool) {
+        guard macOccluded != occluded else { return }
+        macOccluded = occluded
+        if socketReady {
+            // Re-arm liveness immediately with the active or occluded cadence.
+            startLiveness(epoch: socketEpoch)
+        } else if !occluded, socket == nil, retryTask != nil, !backgroundClosed {
+            // Returning to view while waiting out a stretched occluded reconnect backoff: dial promptly.
+            reconnectNow(forced: false)
+        }
+    }
+
+    private func setPowerSaving(_ saving: Bool) {
+        guard powerSaving != saving else { return }
+        powerSaving = saving
+        if socketReady {
+            startLiveness(epoch: socketEpoch)
         }
     }
 
@@ -661,6 +692,11 @@ actor GatewayConnection {
         // [offline] §3.6: before the first ready the wait is the offline screen's ladder (3, 6, 12, 24, 30 s, no jitter),
         // so the countdown shown is this timer and not a second clock.
         var delay = everReady ? backoff.delay(attempt: attempt - 1) : RetryLadder.wait(attempt: attempt - 1)
+        // [battery] When occluded on Mac, or when saving power/hot on iOS after initial connect, stretch reconnect
+        // backoff up to 5 minutes instead of re-dialing every 30 s and keeping the cellular/Wi-Fi radio hot.
+        if macOccluded || (powerSaving && everReady) {
+            delay = min(300, max(delay * 4, 60))
+        }
         // The same oversized frame again right away: wait the full cap so it can never loop tightly.
         if failure == .responseTooLarge, tooLargeStreak >= 2 { delay = max(delay, backoff.cap) }
         if let retryAfter {
@@ -676,7 +712,9 @@ actor GatewayConnection {
         else { setState(.offline(reason: (failure ?? .unreachable).code)) }
         retryTask?.cancel()
         retryTask = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            let wait = Duration.seconds(delay)
+            let tol = wait >= .seconds(5) ? min(wait / 5, .seconds(10)) : .zero
+            do { try await Task.sleep(for: wait, tolerance: tol) } catch { return }
             await self?.retryFired()
         }
         if !everReady { out.offline.retry(due: Date().addingTimeInterval(delay)) }      // [offline] §3.6
@@ -995,6 +1033,7 @@ actor GatewayConnection {
     private func noteStreaming(_ event: GatewayEvent) {
         let type = event.type, session = event.sessionId
         guard !session.isEmpty || type == "session.reclaimed" else { return }
+        let wasEmpty = streaming.isEmpty
         if type.hasPrefix("message.start") || type == "message.delta" || type == "message.interim" || type == "thinking.delta"
             || type == "reasoning.delta" || type == "reasoning.available" || type.hasPrefix("tool.") {
             streaming[session] = .now
@@ -1005,16 +1044,71 @@ actor GatewayConnection {
         } else if type == "session.reclaimed" {
             streaming[event.payload["session_id"]?.string ?? session] = nil
         }
+        // [battery] Liveness sleeps indefinitely when idle without heartbeat; arm it as soon as streaming starts.
+        if wasEmpty, !streaming.isEmpty, socketReady, livenessTask == nil {
+            startLiveness(epoch: socketEpoch)
+        }
+    }
+
+    private var relaxedCadence: Bool { macOccluded || powerSaving }
+
+    private var effectiveHeartbeatInterval: Duration {
+        relaxedCadence ? max(timing.heartbeatInterval, .seconds(45)) : timing.heartbeatInterval
+    }
+
+    private var effectiveHeartbeatSilence: Duration {
+        relaxedCadence ? max(timing.heartbeatSilence, .seconds(120)) : timing.heartbeatSilence
+    }
+
+    /// [battery] Exact time until the next heartbeat, silence timeout, or stream liveness check. Returns nil when
+    /// neither heartbeat nor streaming is active so the idle socket generates 0 timer wakeups/hr (was 3,600/hr).
+    private func nextLivenessDelay(now: ContinuousClock.Instant) -> Duration? {
+        guard socket != nil, socketReady else { return nil }
+        var soonest: Duration?
+        func consider(_ d: Duration) {
+            let clamped = max(.milliseconds(10), d)
+            if let existing = soonest { soonest = min(existing, clamped) } else { soonest = clamped }
+        }
+        if heartbeat {
+            let silence = lastInbound.duration(to: now)
+            consider(effectiveHeartbeatSilence - silence)
+            // Skip redundant pings while inbound traffic is actively arriving: wait `effectiveHeartbeatInterval`
+            // from the latest of `lastInbound` and `lastHeartbeatSent`.
+            let lastActivity = lastHeartbeatSent.map { max($0, lastInbound) } ?? lastInbound
+            consider(effectiveHeartbeatInterval - lastActivity.duration(to: now))
+        }
+        if !streaming.isEmpty {
+            let silence = lastInbound.duration(to: now)
+            if pingInFlight == nil {
+                consider(timing.streamPingAfter - silence)
+            }
+            if let oldest = streaming.values.min() {
+                consider(.seconds(180) - oldest.duration(to: now))
+            }
+        }
+        return soonest
     }
 
     private func startLiveness(epoch: Int) {
         livenessTask?.cancel()
+        livenessTask = nil
+        guard socketReady, epoch == socketEpoch else { return }
+        guard heartbeat || !streaming.isEmpty else { return }
         livenessTask = Task { [weak self] in
             while true {
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                guard let self, await self.livenessTick(epoch: epoch) else { return }
+                guard let self, let wait = await self.nextLivenessDelay(now: .now) else {
+                    await self?.clearLivenessTask(epoch: epoch)
+                    return
+                }
+                let tol = wait >= .seconds(5) ? min(wait / 5, .seconds(5)) : .zero
+                do { try await Task.sleep(for: wait, tolerance: tol) } catch { return }
+                guard await self.livenessTick(epoch: epoch) else { return }
             }
         }
+    }
+
+    private func clearLivenessTask(epoch: Int) {
+        if epoch == socketEpoch { livenessTask = nil }
     }
 
     private func livenessTick(epoch: Int) -> Bool {
@@ -1022,12 +1116,13 @@ actor GatewayConnection {
         let now = ContinuousClock.now
         let silence = lastInbound.duration(to: now)
         if heartbeat {
-            if silence >= timing.heartbeatSilence {
+            if silence >= effectiveHeartbeatSilence {
                 AppLog.note("socket", "heartbeat: nothing heard for too long")
                 invalidate(.socketDead)
                 return false
             }
-            if lastHeartbeatSent.map({ $0.duration(to: now) >= timing.heartbeatInterval }) ?? true {
+            let lastActivity = lastHeartbeatSent.map { max($0, lastInbound) } ?? lastInbound
+            if lastActivity.duration(to: now) >= effectiveHeartbeatInterval {
                 if heartbeatsOutstanding.count >= 8 { heartbeatsOutstanding.removeAll() }
                 heartbeatSeq += 1
                 let id = "heartbeat-\(heartbeatSeq)"
@@ -1183,8 +1278,8 @@ actor GatewayConnection {
     /// The grace before the background close: a timer inside the UIKit background task, or at once without one.
     private func startGrace(epoch: Int, granted: Bool) {
         guard granted else { return closeForBackground(epoch: epoch, flush: false) }
-        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .global(qos: .utility))
-        timer.schedule(deadline: .now() + timing.backgroundGrace, leeway: .milliseconds(50))
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        timer.schedule(deadline: .now() + timing.backgroundGrace, leeway: .seconds(1))
         timer.setEventHandler { [weak self] in
             Task { await self?.closeForBackground(epoch: epoch, flush: true) }
         }

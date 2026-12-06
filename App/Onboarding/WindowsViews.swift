@@ -6,7 +6,7 @@ import SwiftUI
 struct WindowsTailscaleView: View {
     let go: (OnboardingStep) -> Void
     @State private var links: GuideLinkOpener
-    @ScaledMetric(relativeTo: .body) private var badge: CGFloat = 28
+    @ScaledMetric(relativeTo: .body) private var badge: CGFloat = dp(28)
 
     init(actions: GuideActions, go: @escaping (OnboardingStep) -> Void) {
         self.go = go
@@ -17,9 +17,9 @@ struct WindowsTailscaleView: View {
         let copy = OnboardingCopy.Windows.self
         GuidePage(id: "onboarding.other-1", heading: copy.heading1, error: links.error) {
             GuideParagraph(copy.lead1)
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: dp(20)) {
                 GuideStepRow(number: 1, badge: badge) {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: dp(10)) {
                         GuideParagraph(copy.steps1[0], color: .hqLabel)
                             .accessibilityLabel("1. " + GuideText.spoken(copy.steps1[0]))
                         GuideTintedButton(title: copy.getTailscale, id: "onboarding.other-1.get-tailscale") {
@@ -60,7 +60,7 @@ struct WindowsMessageView: View {
             Button(copy.myself) { go(.manual) }
                 .font(Font.hq(.body))
                 .foregroundStyle(Color.hqTint)
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: dp(44))
                 .accessibilityIdentifier("onboarding.other-2.myself")
         } footer: {
             GuideActionButton(title: copy.signIn, id: "onboarding.other-2.next") { go(.connect) }

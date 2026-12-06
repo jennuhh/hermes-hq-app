@@ -119,7 +119,7 @@ enum ListsDemo {
                     config.imagePlacement = .trailing
                     config.imagePadding = 4
                     config.baseForegroundColor = HQPalette.label2
-                    let btn = UIButton(configuration: config)
+                    let btn = UIButton(configuration: config).hqPad()
                     btn.sizeToFit()
                     vc.navigationItem.largeSubtitleView = btn
                     vc.navigationController?.navigationBar.setNeedsLayout()
@@ -145,6 +145,15 @@ enum ListsDemo {
                         list.scrollToItem(at: last, at: .bottom, animated: false)
                     }
                 }
+            }
+        }
+        // [toast] `-HQDemoToast Copied` (a plain toast) or `-HQDemoToast "Chat Deleted"` with `-HQDemoToastUndo YES`: the
+        // app's one toast over the lists, held until dismissed, for screenshots of its look in either Look.
+        if let text = UserDefaults.standard.string(forKey: "HQDemoToast") {
+            let undo = UserDefaults.standard.bool(forKey: "HQDemoToastUndo")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak root] in
+                HQToast.show(text, symbol: undo ? nil : "checkmark", action: undo ? ("Undo", {}) : nil,
+                             duration: .untilDismissed, in: root)
             }
         }
         #if targetEnvironment(macCatalyst)

@@ -68,8 +68,8 @@ struct PinCardView: View {
                 .overlay { if let working { TileChangingVeil(words: working) } }
                 .clipped()
             .overlay(alignment: .bottom) { Rectangle().fill(Color.hqStroke).frame(height: HQShape.line(0.5)) }
-            .overlay(alignment: .topTrailing) { TileHealthMark(health: health).padding(8) }
-            HStack(spacing: 8) {
+            .overlay(alignment: .topTrailing) { TileHealthMark(health: health).padding(dp(8)) }
+            HStack(spacing: dp(8)) {
                 // At the accessibility sizes the name has the row (the picture above says what it is).
                 if !typeSize.isAccessibilitySize {
                     // Mac polish #46: a picture that's gone wears the broken mark here too, in grey, not the blue photo.
@@ -88,12 +88,12 @@ struct PinCardView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 UIMenuButton(menu: menu, label: "Actions for \(pin.name)")
-                    .frame(width: 44, height: 44)   // [ui-sizing] every other ⋯ is 44 × 44 (was 32 × 36)
-                    .padding(.vertical, -4)
+                    .frame(width: dp(44), height: dp(44))   // [ui-sizing] every other ⋯ is 44 × 44 (was 32 × 36)
+                    .padding(.vertical, -dp(4))
             }
-            .padding(.leading, 12)
-            .padding(.trailing, 2)
-            .padding(.vertical, typeSize.isAccessibilitySize ? 10 : 7)
+            .padding(.leading, dp(12))
+            .padding(.trailing, dp(2))
+            .padding(.vertical, typeSize.isAccessibilitySize ? dp(10) : dp(7))
             .fixedSize(horizontal: false, vertical: true)
         }
         .background(Color(uiColor: ProjectPageHeader.fill))
@@ -124,7 +124,7 @@ private struct PinHoverFill<S: Shape>: View {
     var shape: S
 
     var body: some View {
-        if hover?.on == true { shape.fill(Color.hqLabel.opacity(0.05)).allowsHitTesting(false) }
+        if hover?.on == true { shape.fill(Color.hqLabel.opacity(0.06)).allowsHitTesting(false) }
     }
 }
 
@@ -192,19 +192,19 @@ struct PinTileView: View {
     static var radius: CGFloat { HQShape.radius(26, .card) }
 
     /// The handle's box in the tile's bottom-right corner (the page starts a resize from a touch inside it).
-    static let handleBox: CGFloat = 44
+    static let handleBox: CGFloat = MacIdiom.pt(44)
 
     /// The name's line under the tile (the layout keeps this much room under every row of tiles): Caption 1, growing
     /// with the text to 17 pt.
     /// Owner 2026-11-17 (Mac calls Q14): on the Mac the body's size (15 pt on the screen, as the rows beside it), not
     /// Caption 1 (about 12 pt there); the room under each row of tiles follows (`nameHeight`).
     static var nameFont: UIFont { DeviceWord.isMac ? MacType.row : HQFont.style(.caption1, cap: 17) }
-    static var nameHeight: CGFloat { ceil(nameFont.lineHeight) + 5 }
+    static var nameHeight: CGFloat { ceil(nameFont.lineHeight) + MacIdiom.pt(5) }
 
     var body: some View {
         let radius = Self.radius
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        VStack(spacing: 5) {
+        VStack(spacing: dp(6)) {
             Rectangle()
                 .fill(picture.flatMap { fills ? nil : PinPictures.edgeColor($0) }.map { Color(uiColor: $0) } ?? Color(uiColor: ProjectPageHeader.fill))
                 .overlay {
@@ -217,7 +217,7 @@ struct PinTileView: View {
                     } else if busy {
                         ProgressView()
                     } else {
-                        VStack(spacing: 8) {
+                        VStack(spacing: dp(8)) {
                             Image(systemName: failed ? PinCardView.goneGlyph(pin) : PinCardView.glyph(pin)).hqSymbolFont(26, weight: .light, cap: 40)
                                 .foregroundStyle(failed ? Color.hqLabel3 : Color.hqTint)
                             if !showsName && (failed || !pin.isPage && pin.kind != .image) {
@@ -226,7 +226,7 @@ struct PinTileView: View {
                                     .foregroundStyle(Color.hqLabel)
                                     .multilineTextAlignment(.center)
                                     .lineLimit(3).truncationMode(.middle)
-                                    .padding(.horizontal, 10)
+                                    .padding(.horizontal, dp(10))
                             }
                         }
                     }
@@ -244,15 +244,15 @@ struct PinTileView: View {
                     if editing, let unpin {
                         Button(action: unpin) {
                             Image(systemName: "minus")
-                                .font(.system(size: 13, weight: .bold))   // a11y-font-ok: sized to its 26 pt disc, as Home Screen's badge
+                                .font(.system(size: dp(13), weight: .bold))   // a11y-font-ok: sized to its 26 pt disc, as Home Screen's badge
                                 .foregroundStyle(Color.hqLabel)
-                                .frame(width: 26, height: 26)
+                                .frame(width: dp(26), height: dp(26))
                                 .hqTileMark(Circle())
                                 .overlay { Circle().strokeBorder(Color.hqStroke, lineWidth: HQShape.line(0.5)) }
-                                .frame(width: 44, height: 44)
+                                .frame(width: dp(44), height: dp(44))
                                 .contentShape(Rectangle())
                         }
-                        .offset(x: -16, y: -16)   // on the corner, as Home Screen's, off the tile's content
+                        .offset(x: -dp(16), y: -16)   // on the corner, as Home Screen's, off the tile's content
                         .buttonStyle(.plain)
                         .hqIconLabel("Unpin \(pin.name)")
                         .accessibilityIdentifier("pin.unpin-badge")
@@ -260,7 +260,7 @@ struct PinTileView: View {
                     }
                 }
                 .overlay(alignment: .topTrailing) {
-                    if !editing { TileHealthMark(health: health).padding(7) }
+                    if !editing { TileHealthMark(health: health).padding(dp(8)) }
                 }
                 .overlay(alignment: .bottomTrailing) {
                     if editing {
@@ -270,12 +270,12 @@ struct PinTileView: View {
                             .transition(.opacity)
                     } else if liveCapped {
                         Image(systemName: "bolt.slash.fill")
-                            .font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : .system(size: 10, weight: .semibold))   // a11y-font-ok: compact status badge
+                            .font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : .system(size: dp(10), weight: .semibold))   // a11y-font-ok: compact status badge
                             .foregroundStyle(Color.hqLabel2)
                             .frame(width: TileHealthMark.badge, height: TileHealthMark.badge)
                             .hqTileMark(Circle())
                             .overlay { Circle().strokeBorder(Color.hqStroke, lineWidth: HQShape.line(0.5)) }
-                            .padding(7)
+                            .padding(dp(8))
                             .accessibilityHidden(true)
                     }
                 }
@@ -288,7 +288,7 @@ struct PinTileView: View {
                     .foregroundStyle(Color.hqLabel2)
                     .lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: .infinity)
-                    .frame(height: Self.nameHeight - 5)
+                    .frame(height: Self.nameHeight - dp(5))
             }
         }
         .contentShape(Rectangle())
@@ -331,17 +331,17 @@ extension View {
 private struct ResizeHandleMark: View {
     var body: some View {
         ZStack {
-            Color.clear.frame(width: 28, height: 28).hqTileMark(Circle())
+            Color.clear.frame(width: dp(28), height: dp(28)).hqTileMark(Circle())
                 .overlay { Circle().strokeBorder(Color.hqStroke, lineWidth: HQShape.line(0.5)) }
             Path { path in
                 path.move(to: CGPoint(x: 18, y: 8))
-                path.addQuadCurve(to: CGPoint(x: 8, y: 18), control: CGPoint(x: 18, y: 18))
+                path.addQuadCurve(to: CGPoint(x: dp(8), y: dp(18)), control: CGPoint(x: dp(18), y: dp(18)))
             }
-            .stroke(Color.hqLabel, style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
-            .frame(width: 26, height: 26)
+            .stroke(Color.hqLabel, style: StrokeStyle(lineWidth: dp(2.6), lineCap: .round))
+            .frame(width: dp(26), height: dp(26))
             .offset(x: -1, y: -1)
         }
-        .padding([.trailing, .bottom], 4)
+        .padding([.trailing, .bottom], dp(4))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
     }
 }
@@ -375,7 +375,7 @@ struct TileHealthMark: View {
                 .foregroundStyle(.white)
                 .frame(width: Self.size, height: Self.size)
                 .background(Color.red, in: Circle())
-                .overlay { Circle().strokeBorder(.white.opacity(0.6), lineWidth: HQShape.hairline) }
+                .overlay { Circle().strokeBorder(.white.opacity(0.56), lineWidth: HQShape.hairline) }
                 .accessibilityIdentifier("tile.health.failed")
         case .late:
             disc(Image(systemName: "clock").font(Self.glyph(11, .semibold)), id: "late")   // a badge
@@ -509,7 +509,14 @@ final class PinPictures {
 
     /// Pre-warms up to 12 locally cached page tiles in the opposite light/dark mode at background priority so
     /// switching appearance hits an already-warm snapshot.
+    /// [battery] Skipped on iPhone (and whenever saving power) to avoid spinning up off-screen WKWebViews for an
+    /// appearance mode the user isn't viewing.
     func prewarmOppositeMode(_ pins: [ArtifactPin], traits: UITraitCollection, shape: (ArtifactPin) -> PageSnapshots.Shape) {
+        #if !targetEnvironment(macCatalyst)
+        if UIDevice.current.userInterfaceIdiom == .phone || PowerState.shared.saving { return }
+        #else
+        if PowerState.shared.saving { return }
+        #endif
         guard ThemeTable.current.forcedDark == nil else { return }
         let opposite = Self.oppositeTraits(traits)
         let oppThemeKey = HTMLPageSheet.themeKey(opposite)
@@ -595,15 +602,36 @@ final class PinPictures {
         pin.id + "|" + themeKey + "|" + shape.key
     }
 
+    private static let edgeColorCache = NSMapTable<UIImage, UIColor>.weakToStrongObjects()
+    private static let edgeColorNone = UIColor.clear
+
     /// The picture's top-left pixel: the page's own background, around a chart fitted whole.
+    /// [battery] Crops a 1×1 corner and caches per UIImage instead of redrawing the entire full-resolution bitmap
+    /// on the main thread during every SwiftUI body pass.
     static func edgeColor(_ image: UIImage) -> UIColor? {
-        guard let cg = image.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        if let cached = edgeColorCache.object(forKey: image) {
+            return cached === edgeColorNone ? nil : cached
+        }
+        guard let cg = image.cgImage, cg.width > 0, cg.height > 0,
+              let corner = cg.cropping(to: CGRect(x: 0, y: 0, width: 1, height: 1)),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else {
+            edgeColorCache.setObject(edgeColorNone, forKey: image)
+            return nil
+        }
         var px = [UInt8](repeating: 0, count: 4)
         guard let ctx = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.draw(cg, in: CGRect(x: 0, y: 1 - CGFloat(cg.height), width: CGFloat(cg.width), height: CGFloat(cg.height)))
-        guard px[3] > 200 else { return nil }
-        return UIColor(red: CGFloat(px[0]) / 255, green: CGFloat(px[1]) / 255, blue: CGFloat(px[2]) / 255, alpha: 1)
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            edgeColorCache.setObject(edgeColorNone, forKey: image)
+            return nil
+        }
+        ctx.draw(corner, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard px[3] > 200 else {
+            edgeColorCache.setObject(edgeColorNone, forKey: image)
+            return nil
+        }
+        let color = UIColor(red: CGFloat(px[0]) / 255, green: CGFloat(px[1]) / 255, blue: CGFloat(px[2]) / 255, alpha: 1)
+        edgeColorCache.setObject(color, forKey: image)
+        return color
     }
 }
 
@@ -770,11 +798,11 @@ enum PinActions {
                 for column in 0..<cols {
                     let rect = CGRect(x: CGFloat(column) * (cell + gap), y: CGFloat(row) * (cell + gap), width: cell, height: cell)
                     let filled = row < filledRows && column < filledCols
-                    let path = UIBezierPath(roundedRect: rect.insetBy(dx: filled ? 0 : 0.5, dy: filled ? 0 : 0.5), cornerRadius: 1.5)
+                    let path = UIBezierPath(roundedRect: rect.insetBy(dx: filled ? 0 : 0.5, dy: filled ? 0 : 0.5), cornerRadius: 2)
                     if filled {
                         UIColor.black.setFill(); path.fill()
                     } else {
-                        UIColor.black.withAlphaComponent(0.45).setStroke(); path.lineWidth = 1.0; path.stroke()
+                        UIColor.black.withAlphaComponent(0.4).setStroke(); path.lineWidth = 1.0; path.stroke()
                     }
                 }
             }
@@ -783,7 +811,7 @@ enum PinActions {
                 let across = CGFloat(filledCols), down = CGFloat(filledRows)
                 UIColor.black.setFill()
                 UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: across * cell + (across - 1) * gap,
-                                                 height: down * cell + (down - 1) * gap), cornerRadius: 2).fill()
+                                                 height: down * cell + (down - 1) * gap), cornerRadius: dp(2)).fill()
             }
         }
         return image.withRenderingMode(.alwaysTemplate)

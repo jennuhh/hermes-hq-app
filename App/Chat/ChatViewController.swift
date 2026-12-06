@@ -100,7 +100,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private let jumpButton = JumpButton()
     private lazy var jumpWidth = jumpButton.widthAnchor.constraint(equalToConstant: ChatMetrics.jumpSize)
     /// [Mac UI check 2026-11-13] V8: the Mac's arrow, from the composer's trailing edge to the box's (`placeMacJump`).
-    private lazy var macJumpTrailing = jumpButton.trailingAnchor.constraint(equalTo: composer.trailingAnchor, constant: -26)
+    private lazy var macJumpTrailing = jumpButton.trailingAnchor.constraint(equalTo: composer.trailingAnchor, constant: -dp(28))
     private lazy var statusPillTop = statusPill.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor,
                                                                      constant: ChatMetrics.statusPillTop)
     private lazy var jumpHeight = jumpButton.heightAnchor.constraint(equalToConstant: ChatMetrics.jumpSize)
@@ -237,7 +237,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private var topEdgeBottom: NSLayoutConstraint!
     /// [edge-fade-height] 24 in the iOS look on the iPhone (the fade there is the stand-in, at full strength until its
     /// last 26 pt); 30 under the system's edge (Desktop Look, Mac).
-    @MainActor static var topEdgeBelowShownStatus: CGFloat { DeviceWord.isMac || Theme.isDesktop ? 30 : 24 }
+    @MainActor static var topEdgeBelowShownStatus: CGFloat { DeviceWord.isMac || Theme.isDesktop ? dp(30) : 24 }
     /// [edge-fade-height] Owner 2026-11-17: "Our fade … from the top of the screen goes down too far" (Grok's is
     /// shorter). With no status showing the element ran on past the empty status row and 10 pt more, 28 pt under the
     /// bar, and the blur frosted the first message well below the pills. It ends at the bar's foot now.
@@ -248,7 +248,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         return -(ChatMetrics.statusLineHeight + ChatMetrics.statusPillTop) + topEdgeTail
     }
     /// How far past the bar's foot the fade runs out (the system's ran ~30 pt).
-    static let topEdgeTail: CGFloat = 10
+    static let topEdgeTail: CGFloat = MacIdiom.pt(10)
     /// The chat has finished its first appearance (the stand-in's hand-over to the system's edge is due from then on).
     private var chatAppeared = false
     /// A push waiting for this chat's first rows (`push(_:on:limit:done:)`).
@@ -342,6 +342,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private var throttledApply: Timer?
     private var trimTimer: Timer?
     private var revealing = false
+    /// False while covered by another screen or switched away to another tab; defers streaming table layouts until return.
+    private var viewOnScreen = true
+    private var deferredApplyWhileHidden = false
 
     // MARK: Scrolling state
 
@@ -461,7 +464,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         style = ChatStyleCache.shared.style(for: category)
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         // [m9/ipad] In a pane or a resized window the first screen is laid out for the pane, not the device's screen.
-        let screen = Self.openingSize ?? scene?.screen.bounds.size ?? CGSize(width: 402, height: 874)
+        let screen = Self.openingSize ?? scene?.screen.bounds.size ?? CGSize(width: dp(402), height: dp(874))
         layoutWidth = ReadableColumn.fit(pane: screen.width).width   // [m9/ipad] at most the readable column
         TextLayout.screenHeight = screen.height
         super.init(nibName: nil, bundle: nil)
@@ -531,7 +534,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             for theme in [MarkdownTheme.bot, .me] {
                 for block in MarkdownRenderer.render(sample, style: style, theme: theme).blocks {
                     switch block {
-                    case .text(let t), .quote(let t, _), .code(_, _, let t, _): _ = TextKitLayout(t, width: 300)
+                    case .text(let t), .quote(let t, _), .code(_, _, let t, _): _ = TextKitLayout(t, width: dp(300))
                     case .table(let t): t.header.forEach { _ = TextKitLayout($0, width: nil) }
                     case .mermaid: break
                     case .spacer, .media, .linkChip, .pageCard, .phoneProposal: break
@@ -572,7 +575,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             }
             #endif
             idle(after: 0.05) {
-                let composer = ComposerView(frame: CGRect(x: 0, y: 0, width: 390, height: 40))
+                let composer = ComposerView(frame: CGRect(x: 0, y: 0, width: dp(390), height: dp(40)))
                 composer.text = "warm"
                 composer.layoutIfNeeded()
                 composer.text = ""
@@ -833,7 +836,23 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // [desktop-glass-sweep] The chat keeps its soft edges in the Desktop Look too (owner 2026-10-18: the top and
         // bottom of chats see-through "like it used to be", as the look's bar has been since 2026-10-13).
         DesktopEdges.leaveAlone(edgeHost)
-        edgeHost.addSubview(tableView)
+        if DeviceWord.isMac {
+            // [battery] Hardware scissor-clipping container (`clipsToBounds = true`) instead of `edgeHost.layer.mask`,
+            // avoiding a full-window GPU offscreen render pass on every frame.
+            transcriptClipView.clipsToBounds = true
+            transcriptClipView.backgroundColor = .clear
+            edgeHost.addSubview(transcriptClipView)
+            transcriptClipView.addSubview(tableView)
+            // Sand soft vertical scroll-edge fade overlays (single-pass alpha blend, zero offscreen mask cost).
+            topScrollFade.startPoint = CGPoint(x: 0.5, y: 0)
+            topScrollFade.endPoint = CGPoint(x: 0.5, y: 1)
+            bottomScrollFade.startPoint = CGPoint(x: 0.5, y: 0)
+            bottomScrollFade.endPoint = CGPoint(x: 0.5, y: 1)
+            transcriptClipView.layer.addSublayer(topScrollFade)
+            transcriptClipView.layer.addSublayer(bottomScrollFade)
+        } else {
+            edgeHost.addSubview(tableView)
+        }
         view.addSubview(edgeHost)
         if DeviceWord.isMac {
             // [Mac AAA 2026-11-17] The owner: white title, "Working…", face and buttons on a pale bar, with one of his
@@ -868,6 +887,15 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             self?.view.setNeedsLayout()
             self?.updateBarBacking()
         }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (vc: ChatViewController, _) in
+            vc.updateMacScrollFades()
+        }
+        #else
+        // Sand `--sand-ts-peek`: leftward horizontal drag peeks the quiet right-edge timestamp rail on visible bubbles.
+        timestampPeekPan.addTarget(self, action: #selector(handleTimestampPeek(_:)))
+        timestampPeekPan.delegate = timestampPeekGate
+        timestampPeekGate.host = self
+        tableView.addGestureRecognizer(timestampPeekPan)
         #endif
         // The top edge's own element: the bar region down to 10 pt under the status line. With it the soft edge is
         // drawn by the still host from the first frame (it doesn't wait for the bar to adopt the scroll view at the
@@ -1067,13 +1095,13 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             jumpAboveQueue,
             // [questions] A tall question dock (AX sizes, many choices) can't push it up over the bar and status line.
             jumpButton.topAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.topAnchor,
-                                            constant: ChatMetrics.statusLineHeight + 8),
+                                            constant: ChatMetrics.statusLineHeight + dp(8)),
             statusPill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             statusPillTop,
             statusPill.heightAnchor.constraint(equalToConstant: ChatMetrics.statusLineHeight),
             noticeToast.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             noticeTop(under: statusPill),
-            noticeToast.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -48),
+            noticeToast.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -dp(48)),
             topEdgeElement.topAnchor.constraint(equalTo: view.topAnchor),
             topEdgeElement.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             topEdgeElement.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -1414,7 +1442,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                      view.safeAreaLayoutGuide.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: dockSideInset)]
         dockSides += sides
         let top = panel.topAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.topAnchor,
-                                             constant: ChatMetrics.statusLineHeight + 44)
+                                             constant: ChatMetrics.statusLineHeight + dp(44))
         top.priority = UILayoutPriority(240)   // over the drawer's own height (200), under anything that places the composer
         NSLayoutConstraint.activate(sides + [panel.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -8 - composer.boxRise), top])   // [Mac full pass 2026-11-14] 8 pt clear of the Mac's box (it was 5)
         drawer.watchTaps(on: tableView)
@@ -1441,11 +1469,13 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         activity.setSideInset(side)
     }
 
-    private let transcriptClip: CALayer = {
-        let layer = CALayer()
-        layer.backgroundColor = UIColor.black.cgColor
-        return layer
-    }()
+    private let transcriptClipView = UIView()
+    private let topScrollFade = CAGradientLayer()
+    private let bottomScrollFade = CAGradientLayer()
+    #if !targetEnvironment(macCatalyst)
+    private let timestampPeekPan = UIPanGestureRecognizer()
+    private let timestampPeekGate = TimestampPeekGate()
+    #endif
 
     /// [Mac AAA 2026-11-17] How far the bar's title (the name, and "Working…" under it) reaches below the bar's foot:
     /// at a large UI Scale it outgrew the bar, and the status capsule, placed from the bar's foot, ran through its
@@ -1476,29 +1506,49 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     /// Clip only the scrolling rows. The header, composer and floating controls keep their own backgrounds.
     private func updateMacTranscriptClip() {
+        let bounds = edgeHost.bounds
         let headerBottom = macBarFoot()
         let overlayTop = macTranscriptOverlayBoundary()
-        guard headerBottom != nil || overlayTop != nil else {
-            edgeHost.layer.mask = nil
-            return
-        }
-        let bounds = edgeHost.bounds
-        let top = max(bounds.minY, headerBottom ?? bounds.minY)
-        let bottom = min(bounds.maxY, overlayTop ?? bounds.maxY)
-        let frame = CGRect(x: bounds.minX, y: top, width: bounds.width, height: max(0, bottom - top))
-        let installed = edgeHost.layer.mask === transcriptClip
-        guard !installed || transcriptClip.frame != frame else { return }
-
-        CATransaction.begin()
-        let duration = UIView.inheritedAnimationDuration
-        if installed && duration > 0 {
-            CATransaction.setAnimationDuration(duration)
-            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
+        let frame: CGRect
+        if headerBottom != nil || overlayTop != nil {
+            let top = max(bounds.minY, headerBottom ?? bounds.minY)
+            let bottom = min(bounds.maxY, overlayTop ?? bounds.maxY)
+            frame = CGRect(x: bounds.minX, y: top, width: bounds.width, height: max(0, bottom - top))
         } else {
-            CATransaction.setDisableActions(true)
+            frame = bounds
         }
-        transcriptClip.frame = frame
-        if !installed { edgeHost.layer.mask = transcriptClip }
+        if transcriptClipView.frame != frame {
+            if UIView.inheritedAnimationDuration > 0 {
+                transcriptClipView.frame = frame
+            } else {
+                UIView.performWithoutAnimation { transcriptClipView.frame = frame }
+            }
+        }
+        updateMacScrollFades()
+    }
+
+    private func updateMacScrollFades() {
+        guard DeviceWord.isMac else { return }
+        let show = !Theme.isDesktop && !Backdrop.chats.shows && transcriptClipView.bounds.height > 80
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        topScrollFade.isHidden = !show
+        bottomScrollFade.isHidden = !show
+        if show {
+            let page = ChatPalette.page.resolvedColor(with: traitCollection)
+            let solid = page.cgColor
+            let clear = page.withAlphaComponent(0).cgColor
+            let w = transcriptClipView.bounds.width
+            let h = transcriptClipView.bounds.height
+            let topH: CGFloat = 22
+            let botH: CGFloat = 30
+            topScrollFade.frame = CGRect(x: 0, y: 0, width: w, height: topH)
+            topScrollFade.colors = [solid, clear]
+            bottomScrollFade.frame = CGRect(x: 0, y: h - botH, width: w, height: botH)
+            bottomScrollFade.colors = [clear, solid]
+            topScrollFade.zPosition = 20
+            bottomScrollFade.zPosition = 20
+        }
         CATransaction.commit()
     }
 
@@ -1610,7 +1660,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // column down one edge (iOS 27.2 SDK), and its ⋯ sat on the first bubble. The composer, the docks and the
         // column guide keep to the same safe area. Zero on every other iPhone, iPad and Mac.
         let safe = view.safeAreaInsets
-        let target = view.convert(view.bounds.inset(by: UIEdgeInsets(top: 0, left: safe.left, bottom: 0, right: safe.right)), to: edgeHost)
+        let tableHost: UIView = DeviceWord.isMac ? transcriptClipView : edgeHost
+        let target = view.convert(view.bounds.inset(by: UIEdgeInsets(top: 0, left: safe.left, bottom: 0, right: safe.right)), to: tableHost)
         if tableView.bounds.size != target.size {
             tableView.bounds = CGRect(origin: tableView.bounds.origin, size: target.size)
         }
@@ -1674,7 +1725,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     private var transcriptRoom: CGRect {
         let dockTop = transcriptBottom   // [questions] composer or dock, queue card, prompt chip; VOICE memo notice; [activity] shelf
-        let top = view.safeAreaInsets.top + macTitleOverhang + ChatMetrics.statusLineHeight - 4 + ChatMetrics.transcriptTopGap
+        let top = view.safeAreaInsets.top + macTitleOverhang + ChatMetrics.statusLineHeight - dp(4) + ChatMetrics.transcriptTopGap
         return CGRect(x: 0, y: top, width: view.bounds.width, height: max(0, dockTop - ChatMetrics.composerContentGap - top))
     }
 
@@ -1687,7 +1738,13 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         ChatPerf.mark("chat.viewWillAppear")
         claimLandsNext()   // [notify] a kept screen, shown again for a tapped alert
         applyChatColour()   // [bot-colour] the face may have changed while this chat was covered
+        viewOnScreen = true
+        (session as? LiveChatSession)?.covered = false   // [784] uncovered: read again
         if attached { activity.setAttached(true) }     // [activity] uncovered by a pop: this chat's polls run again
+        if deferredApplyWhileHidden {
+            deferredApplyWhileHidden = false
+            requestApply(urgent: true)
+        }
         if isMovingToParent { fadeBottomBarWithTabBar(appearing: true) }
     }
 
@@ -1824,6 +1881,17 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         if isMovingFromParent || isBeingDismissed || navigationController == nil || navigationController?.isBeingDismissed == true {
             detach()
             MainTrail.set("chatRows", nil)                // [diagnostics] build 292
+        } else {
+            // Covered by a pushed view or switched to another tab: stop live display links and pause activity polls
+            // until `viewWillAppear` brings this chat back on screen.
+            viewOnScreen = false
+            (session as? LiveChatSession)?.covered = true   // [784] not being read while covered
+            endLift()
+            stopGlide()
+            stopStreamGlide()
+            throttledApply?.invalidate()
+            throttledApply = nil
+            activity.setAttached(false)
         }
     }
 
@@ -2217,8 +2285,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let animate = view.window != nil && !HQMotion.reduced
         if show && queueCard.isHidden { queueCard.alpha = 0; queueCard.isHidden = false }
         queueCollapsed.isActive = !show
-        queueGap.constant = (show ? -8 : 0) - macBoxRise
-        promptQueueGap?.constant = show ? -8 : 0   // [questions] the queue card sits 8 pt above the dock too (Q13)
+        queueGap.constant = (show ? dp(-8) : 0) - macBoxRise
+        promptQueueGap?.constant = show ? dp(-8) : 0   // [questions] the queue card sits 8 pt above the dock too (Q13)
         let changes = {
             self.queueCard.alpha = show ? 1 : 0
             self.view.layoutIfNeeded()
@@ -2268,8 +2336,15 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // pane's own bar instead (the look's frost, no hairline, `ListBarAppearance`), and that edge stays off.
         edgeHost.topEdgeEffect.isHidden = true   // [Mac AAA 2026-11-17] in both looks (see `viewDidLoad`'s still view)
         view.setNeedsLayout()   // The transcript clip follows the header appearance.
+        updateMacScrollFades()
         updateBarBacking()
-        if desktop { clear = ThemeChrome.solidBar(frosted: true) }
+        if desktop {
+            clear = ThemeChrome.solidBar(frosted: true)
+            // [mac-ui-audit] When the session strip sits directly under the bar in Hermes Look, the strip draws the
+            // one horizontal rule at its foot (aligned with the inspector's rule); hide the bar's own rule so two
+            // parallel lines don't stack.
+            if visibleSessionStripHeight > 0 { clear?.shadowColor = .clear }
+        }
         // [mac] Stress test 2026-10-28 #57 (round 2): in the iOS look the chat pane's bar drew a hairline under it and
         // the list pane's bar beside it none. The system's own bar, without its line, so the two pane headers match.
         if !desktop {
@@ -2365,7 +2440,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     /// Distance from the newest end within which opening the keyboard for the composer snaps cleanly to the bottom
     /// (for example when only the 44 pt actions row or minor interactive-dismiss drift sits below the fold).
-    private static let composerKeyboardBottomSnap: CGFloat = 80
+    private static let composerKeyboardBottomSnap: CGFloat = MacIdiom.pt(80)
 
     /// True when the keyboard belongs to the chat's bottom input (composer, verification-code banner, or question dock),
     /// not to Find, an activity card's Steer field, or a lead editor.
@@ -2391,7 +2466,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let bottom = max(0, view.bounds.maxY - dockTop) + ChatMetrics.composerContentGap
         // [Mac AAA 2026-11-17] The Find bar standing in the empty status line's place (`findGap`) takes that much less.
         let findRoom = findInset > 0 && findGap < 0 ? max(0, findInset + findGap) : findInset
-        let top = max(view.safeAreaInsets.top + macTitleOverhang + ChatMetrics.statusLineHeight - 4 + ChatMetrics.transcriptTopGap + findRoom,
+        let top = max(view.safeAreaInsets.top + macTitleOverhang + ChatMetrics.statusLineHeight - dp(4) + ChatMetrics.transcriptTopGap + findRoom,
                       earlierRoom)
         let old = tableView.contentInset
         // The scroll bar runs the whole height the rows can show in: down behind the composer to the screen's bottom
@@ -2399,7 +2474,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // top, it never reached the bottom with the chat at its newest end.
         let keysTop = view.keyboardLayoutGuide.layoutFrame.minY
         let barBottom = max(view.safeAreaInsets.bottom, view.bounds.maxY - keysTop)
-        let bar = UIEdgeInsets(top: barBottom, left: 0, bottom: top - 12, right: 0)
+        let bar = UIEdgeInsets(top: barBottom, left: 0, bottom: top - dp(12), right: 0)
         if tableView.verticalScrollIndicatorInsets != bar { tableView.verticalScrollIndicatorInsets = bar }
         guard abs(old.top - bottom) > 0.25 || abs(topInset - top) > 0.25 else { return }
         #if DEBUG
@@ -2436,7 +2511,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         if holdingAnchor && !following {
             // If shrinking the bottom inset (e.g. closing the keyboard) brought the held offset back to the newest
             // end, the whole reply now fits on screen: resume following so a later keyboard open moves the chat up.
-            if (streamTarget ?? offset) <= -bottom + 2 {
+            if (streamTarget ?? offset) <= -bottom + dp(2) {
                 tableView.contentOffset.y = -bottom
                 stopStreamGlide()
                 resumeFollowing()
@@ -2467,7 +2542,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             // Keep what sits just above the composer where it is, clamped to valid scroll bounds.
             let maxOffset = max(-bottom, tableView.contentSize.height + top - tableView.bounds.height)
             let target = min(maxOffset, max(-bottom, offset - (bottom - old.top)))
-            if bottom < old.top - 0.5, target <= -bottom + 2 {
+            if bottom < old.top - 0.5, target <= -bottom + dp(2) {
                 if tableView.isDecelerating {
                     UIView.performWithoutAnimation { tableView.setContentOffset(tableView.contentOffset, animated: false) }
                 }
@@ -2906,6 +2981,27 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// thread first (or right here when they are small), then applied in one batch with no animation.
     /// `urgent`: the reader is waiting for it (a reveal, a toggle); otherwise a big table deep in history takes
     /// newest-end updates at most five times a second (the held position doesn't move either way).
+    /// Adaptive streaming layout interval based on the pending row's UTF-8 byte cost and device thermal/power state
+    /// to avoid quadratic Markdown+TextKit re-parsing on long streaming replies.
+    nonisolated static func streamApplyInterval(cost: Int, warmOrSaving: Bool) -> TimeInterval {
+        if warmOrSaving { return cost > 5_000 ? 0.2 : 0.14 }
+        if cost > 5_000 { return 0.15 }
+        if cost > 1_500 { return 0.09 }
+        return 0.05
+    }
+
+    private func scheduleThrottledApply(after wait: TimeInterval) {
+        guard throttledApply == nil else { return }
+        let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.throttledApply = nil
+                self?.requestApply(urgent: true)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        throttledApply = timer
+    }
+
     private func requestApply(urgent: Bool = false) {
         guard isViewLoaded else {
             // Before the view exists (changes between init and viewDidLoad): just take the rows.
@@ -2913,20 +3009,15 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             layouts = rows.map { TextLayout.layout($0, width: layoutWidth, style: style, keep: true) }
             return
         }
+        if !viewOnScreen && didAppear && !urgent && !syncApply {
+            deferredApplyWhileHidden = true
+            return
+        }
         if layoutInFlight { return }   // the measure in flight applies when it lands
         if !urgent && !following && rows.count > Self.heavyTableRows {
             let wait = lastApplyTime + 0.2 - CACurrentMediaTime()
             if wait > 0 {
-                if throttledApply == nil {
-                    let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in
-                        MainActor.assumeIsolated {
-                            self?.throttledApply = nil
-                            self?.requestApply(urgent: true)
-                        }
-                    }
-                    RunLoop.main.add(timer, forMode: .common)
-                    throttledApply = timer
-                }
+                scheduleThrottledApply(after: wait)
                 return
             }
         }
@@ -2944,6 +3035,14 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             if TextLayout.cached(row, width: layoutWidth, style: style) == nil {
                 missing.append(row)
                 cost += Self.measureCost(row)
+            }
+        }
+        if !urgent && !syncApply && session.isRunning && !missing.isEmpty {
+            let interval = Self.streamApplyInterval(cost: cost, warmOrSaving: PowerState.shared.isWarmOrSaving)
+            let wait = lastApplyTime + interval - CACurrentMediaTime()
+            if wait > 0 {
+                scheduleThrottledApply(after: wait)
+                return
             }
         }
         if missing.isEmpty || (cost < 1200 && missing.count <= 4) || syncApply {
@@ -2976,7 +3075,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                     let d = ChatRowDiff.make(old: self.rows, new: measured.value)
                     if !d.isEmpty { self.apply(d, shown: measured.value) }
                 }
-                self.requestApply(urgent: true)
+                self.requestApply(urgent: !self.session.isRunning)
                 if self.rows.isEmpty { self.updatePlaceholder(animated: true); self.pushIfWaiting() }
             }
         }
@@ -3235,7 +3334,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// mid-glide carries on from where the text is.
     private func startStreamGlide(carry: CGFloat, growth: CGFloat) {
         let total = carry + growth
-        guard total > 0.5, total <= 280, !HQMotion.reduced else { stopStreamGlide(); return }
+        guard total > 0.5, total <= 280, !HQMotion.reduced, !PowerState.shared.saving, viewOnScreen, !AppVisibility.shared.isOccludedOrAway else { stopStreamGlide(); return }
         streamTarget = nil
         if growth > 0.5 {
             streamDuration = total <= 44 ? 0.2 : total <= 110 ? 0.32 : 0.42
@@ -3246,8 +3345,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         ensureHeadroom(for: minOffset + total)
         tableView.contentOffset.y = minOffset + total
         if streamLink == nil {
-            let link = CADisplayLink(target: self, selector: #selector(streamStep(_:)))   // motion-ok: the glide is refused under Reduce Motion in the guard above
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            let proxy = HQDisplayLinkProxy(owner: self) { vc, link in vc.streamStep(link) }
+            let link = CADisplayLink(target: proxy, selector: #selector(HQDisplayLinkProxy.tick(_:)))   // motion-ok: the glide is refused under Reduce Motion in the guard above
+            link.preferredFrameRateRange = HQMotion.interactiveFrameRate
             link.add(to: .main, forMode: .common)
             streamLink = link
         }
@@ -3260,6 +3360,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     @objc private func streamStep(_ link: CADisplayLink) {
+        if AppVisibility.shared.isOccludedOrAway {
+            tableView.contentOffset.y = streamTarget ?? minOffset
+            stopStreamGlide()
+            return
+        }
         let t = min(1, streamClock.tick() / streamDuration)
         let remaining = streamFrom * (1 - CGFloat(streamCurve.solve(t)))
         tableView.contentOffset.y = (streamTarget ?? minOffset) + remaining
@@ -3274,7 +3379,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// timing for that distance (spec 06 §5.4: growth up to 280 pt glides).
     private func startHoldGlide(from start: CGFloat, to hold: CGFloat) {
         let distance = start - hold
-        guard distance > 0.5, distance <= 280, !HQMotion.reduced else {
+        guard distance > 0.5, distance <= 280, !HQMotion.reduced, !PowerState.shared.saving, viewOnScreen, !AppVisibility.shared.isOccludedOrAway else {
             stopStreamGlide()
             tableView.contentOffset.y = hold
             return
@@ -3287,8 +3392,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         ensureHeadroom(for: start)
         tableView.contentOffset.y = start
         if streamLink == nil {
-            let link = CADisplayLink(target: self, selector: #selector(streamStep(_:)))   // motion-ok: the glide is refused under Reduce Motion in the guard above
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            let proxy = HQDisplayLinkProxy(owner: self) { vc, link in vc.streamStep(link) }
+            let link = CADisplayLink(target: proxy, selector: #selector(HQDisplayLinkProxy.tick(_:)))   // motion-ok: the glide is refused under Reduce Motion in the guard above
+            link.preferredFrameRateRange = HQMotion.interactiveFrameRate
             link.add(to: .main, forMode: .common)
             streamLink = link
         }
@@ -3311,6 +3417,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// flies above the composer (the field's glass would blur the real row) and hands over to the row at the end.
     private struct Lift {
         var rowId: String
+        var layoutKey: TextLayoutKey?
         var standIn: ChatBubbleCell
         /// The start minus the real row's live place when the lift began (screen points, the rows' rise included): the
         /// stand-in sits at the row's live place plus this × (1 − progress), so it lands exactly on the row wherever the
@@ -3328,6 +3435,14 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private var liftLink: CADisplayLink?
     static let liftDuration: CFTimeInterval = 0.34
     private static let liftCurve = UnitBezier(0.22, 0.8, 0.25, 1)
+
+    /// Starting offset from the lifting row's live top to its stand-in at progress 0. Clamping y ≥ 0 ensures a
+    /// multiline send (after the composer shrinks) or a back-to-back send with carry-over growth never lifts through
+    /// or touches the bubble directly above it.
+    static func liftStartDelta(source: CGRect, rest: CGRect, text: CGRect, growth: CGFloat) -> CGPoint {
+        CGPoint(x: source.minX - (rest.minX + text.minX),
+                y: max(0, source.maxY - (rest.minY + text.maxY) - growth))
+    }
 
     /// Starts the lift for the pending send if its bubble is in the table (called right after the apply that added
     /// it, with the content offset at the end). `growth`: how far the rows above moved up.
@@ -3353,8 +3468,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let rest = cell.contentView.convert(cell.contentView.bounds, to: view)
         let source = pending.source
         // `rest` is the row at the end (offset at its minimum); the lift starts with the rows `growth` lower.
-        let delta = CGPoint(x: source.minX - (rest.minX + text.minX), y: source.maxY - (rest.minY + text.maxY) - growth)
-        let pad: CGFloat = 6
+        let delta = Self.liftStartDelta(source: source, rest: rest, text: text, growth: growth)
+        let pad: CGFloat = dp(6)
         var inBubble = text.offsetBy(dx: -b.frame.minX, dy: -b.frame.minY)
         if hasMedia {
             // [attachments] The bubble opens out from the tray's size at its leading bottom: the photos rise out of it.
@@ -3367,11 +3482,12 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let standIn = ChatBubbleCell.liftStandIn(rows[index], layout: layouts[index], width: rest.width, host: view, above: composer)
         cell.contentView.isHidden = true
         stopStreamGlide()
-        lift = Lift(rowId: rows[index].id, standIn: standIn, delta: delta, growth: growth, startInsets: startInsets)
+        lift = Lift(rowId: rows[index].id, layoutKey: layouts[index].key, standIn: standIn, delta: delta, growth: growth, startInsets: startInsets)
         ensureHeadroom(for: minOffset + growth)
         renderLift(progress: 0)
-        let link = CADisplayLink(target: self, selector: #selector(liftStep(_:)))   // motion-ok: the lift is refused under Reduce Motion in the guard above
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        let proxy = HQDisplayLinkProxy(owner: self) { vc, link in vc.liftStep(link) }
+        let link = CADisplayLink(target: proxy, selector: #selector(HQDisplayLinkProxy.tick(_:)))   // motion-ok: the lift is refused under Reduce Motion in the guard above
+        link.preferredFrameRateRange = HQMotion.interactiveFrameRate
         link.add(to: .main, forMode: .common)
         liftLink = link
         updateJumpButton()
@@ -3395,8 +3511,13 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // The real row's live place (it moves with the offset), plus the share of the flight still to go.
         let live = cell.contentView.convert(cell.contentView.bounds, to: view)
         l.standIn.frame = CGRect(x: live.minX + l.delta.x * r, y: live.minY + l.delta.y * r, width: live.width, height: live.height)
+        if index < layouts.count, layouts[index].key != l.layoutKey {
+            lift?.layoutKey = layouts[index].key
+            l.standIn.contentView.frame = l.standIn.bounds
+            l.standIn.configure(rows[index], layout: layouts[index])
+        }
         let s = l.startInsets
-        let open: CGFloat = -24
+        let open: CGFloat = -dp(24)
         l.standIn.setReveal(UIEdgeInsets(top: s.top + (open - s.top) * e, left: s.left + (open - s.left) * e,
                                          bottom: s.bottom + (open - s.bottom) * e, right: s.right + (open - s.right) * e))
     }
@@ -3765,11 +3886,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         guard let top else { return }
         let replyTop = tableView.rectForRow(at: IndexPath(row: top, section: 0)).maxY
         let visibleTop = tableView.contentOffset.y + tableView.bounds.height - topInset
-        if replyTop + 4 > visibleTop {
+        if replyTop + dp(4) > visibleTop {
             following = false
             holdingAnchor = true
             stopStreamGlide()
-            let hold = replyTop + 4 - tableView.bounds.height + topInset
+            let hold = replyTop + dp(4) - tableView.bounds.height + topInset
             if Self.traceScroll { print(String(format: "[Scroll] hold engages: from %.1f to %.1f", start ?? -1, hold)) }
             AppLog.trace("scroll", "hold engages \(logTag): reply passed the bar, following stopped")
             if let start, start > hold + 0.5 {
@@ -4095,8 +4216,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         NSLayoutConstraint.activate([
             earlierPill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             earlierTop,
-            earlierPill.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -48),
-            earlierPill.widthAnchor.constraint(lessThanOrEqualToConstant: ReadableColumn.maxWidth - 48),
+            earlierPill.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -dp(48)),
+            earlierPill.widthAnchor.constraint(lessThanOrEqualToConstant: ReadableColumn.maxWidth - dp(48)),
         ])
         earlierPill.onLoad = { [weak self] in
             guard let self else { return }
@@ -4130,7 +4251,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         guard !DeviceWord.isMac, isViewLoaded, session.hasOlder, findInset == 0, !transcriptCovered else { return 0 }
         let words = statusPill.text == nil ? 0 : ChatMetrics.statusLineHeight + ChatMetrics.underBarGap
         let pillTop = view.safeAreaInsets.top + ChatMetrics.statusPillTop + words
-        return pillTop + max(48, earlierPill.bounds.height) + 8
+        return pillTop + max(48, earlierPill.bounds.height) + dp(8)
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -4205,7 +4326,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             let visibleTop = view.safeAreaInsets.top
             let visibleBottom = composer.frame.minY
             // Consider visible if at least part of the card's action area is inside the safe viewport.
-            if rect.maxY > visibleTop + 44 && rect.minY < visibleBottom - 44 { return nil }
+            if rect.maxY > visibleTop + dp(44) && rect.minY < visibleBottom - dp(44) { return nil }
             return rect.midY < visibleTop
         }
         let visibleRows = tableView.indexPathsForVisibleRows?.map(\.row) ?? []
@@ -4261,7 +4382,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             tableView.layoutIfNeeded()
         }
         guard let rect = approvalActionsRect() else { return }
-        let delta = rect.maxY - (composer.frame.minY - 16)
+        let delta = rect.maxY - (composer.frame.minY - dp(16))
         let target = max(minOffset, tableView.contentOffset.y - delta)
         following = target <= minOffset + 2
         if HQMotion.reduced {
@@ -4308,8 +4429,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         if tableView.contentOffset.y - minOffset > cut { tableView.contentOffset.y = minOffset + cut }
         glideStart = (GlideClock.started(), tableView.contentOffset.y)
         glideLink?.invalidate()
-        let link = CADisplayLink(target: self, selector: #selector(glideStep(_:)))   // motion-ok: Reduce Motion returned above (at the end at once)
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        let proxy = HQDisplayLinkProxy(owner: self) { vc, link in vc.glideStep(link) }
+        let link = CADisplayLink(target: proxy, selector: #selector(HQDisplayLinkProxy.tick(_:)))   // motion-ok: Reduce Motion returned above (at the end at once)
+        link.preferredFrameRateRange = HQMotion.interactiveFrameRate
         link.add(to: .main, forMode: .common)
         glideLink = link
         following = true
@@ -4329,7 +4451,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         if source == "keys" { topClimb = nil }
         let low = minOffset
         let high = max(low, tableView.contentSize.height + tableView.contentInset.bottom - tableView.bounds.height)
-        let page = max(88, transcriptBottom - topInset - 44)
+        let page = max(88, transcriptBottom - topInset - dp(44))
         let now = tableView.contentOffset.y
         // Upside down: a larger offset shows older messages.
         let target: CGFloat = switch key {
@@ -4493,6 +4615,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// `engage: false` ([tasks] an answer tapped on the task's view): the words go out, and the task's view stays.
     /// `scrollToBottom: false` ([asks] answering an inline ask above the fold keeps the user's reading position).
     func sendFromCard(_ text: String, display: String, engage: Bool = true, scrollToBottom shouldScroll: Bool = true) {
+        if composer.viewOnlyReason != nil { return }
+        if let roomChrome, roomChrome.refuses(text) { return }
         leadPinEnded = true   // [tasks] a send: the newest end wins over the task's details
         endLanding()
         if engage { onEngage?(.send) }
@@ -4504,7 +4628,21 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             if !isAtBottom { scrollToBottom(animated: true) }
             following = true
         }
+        let before = session.messages.last?.id
+        if composer.sendsToQueue { (session as? ChatSendQueueing)?.queuesNextSend = true }
         if let live = session as? LiveChatSession { live.send(text, display: display) } else { session.send(text) }
+        guard let sent = session.messages.last, sent.id != before, sent.role == .user else { return }
+        (session as? ChatChangeFlushing)?.flushChanges()
+        if flushScheduled {
+            syncApply = true
+            flush()
+            syncApply = false
+        }
+        let id = sent.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + ChatRowBuilder.sendingDelay + 0.05) { [weak self] in
+            guard let self, self.session.messages.last(where: { $0.id == id })?.isPending == true else { return }
+            self.rebuildMessage(id)
+        }
     }
 
     private func send(_ text: String) {
@@ -4703,7 +4841,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let animate = view.window != nil && !HQMotion.reduced
         if shown && card.isHidden { card.alpha = 0; card.isHidden = false }
         noticeCollapsed.isActive = !shown
-        noticeGap.constant = shown ? -8 : 0
+        noticeGap.constant = shown ? dp(-8) : 0
         let changes = {
             card.alpha = shown ? 1 : 0
             self.view.layoutIfNeeded()
@@ -4729,7 +4867,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     private func installComposerNotices() {
         composerNotices.axis = .vertical
-        composerNotices.spacing = 8
+        composerNotices.spacing = dp(8)
         composerNotices.isHidden = true
         composerNotices.translatesAutoresizingMaskIntoConstraints = false
         problemCard.isHidden = true
@@ -4824,7 +4962,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let animate = view.window != nil && !HQMotion.reduced
         if shown && composerNotices.isHidden { composerNotices.alpha = 0; composerNotices.isHidden = false }
         composerNoticesCollapsed.isActive = !shown
-        composerNoticesGap.constant = shown ? -8 : 0
+        composerNoticesGap.constant = shown ? dp(-8) : 0
         let changes = {
             self.composerNotices.alpha = shown ? 1 : 0
             self.view.layoutIfNeeded()
@@ -5128,7 +5266,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private var promptDockCrowdsJump: Bool {
         guard let dock = promptDock, dock.frame.height > 0 else { return false }
         let room = dock.frame.minY - ChatMetrics.jumpAboveComposer - ChatMetrics.jumpSize
-        return room < view.safeAreaInsets.top + ChatMetrics.statusLineHeight + 8
+        return room < view.safeAreaInsets.top + ChatMetrics.statusLineHeight + dp(8)
     }
 
     /// Bottom of the unobstructed reading area, used for resting insets and scroll targets.
@@ -5167,9 +5305,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     /// The open requests changed: the newest rows (the card, the note) are rebuilt on the next apply. `closingGap`: an
     /// answered card's row goes now; at the newest end the rows above glide down into its place instead of jumping.
-    func promptsDidChange(closingGap: Bool = false) {
+    func promptsDidChange(closingGap: Bool = false, touching: [String] = []) {
         guard isViewLoaded else { return }
         if closingGap { promptGapPending = true }
+        pendingTouched += touching   // [receipts] an answered approval's line under its message
         if let last = session.messages.last?.id { pendingTouched.append(last) } else { pendingNewest = true }
         updateVerificationCodeBanner()
         scheduleFlush()
@@ -5230,15 +5369,15 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         promptChip = chip
         chip.translatesAutoresizingMaskIntoConstraints = false
         view.insertSubview(chip, belowSubview: noticeToast)
-        let chipAboveNotice = chip.bottomAnchor.constraint(equalTo: voice.notice.topAnchor, constant: -8)   // VOICE: over the memo notice too
+        let chipAboveNotice = chip.bottomAnchor.constraint(equalTo: voice.notice.topAnchor, constant: -dp(8))   // VOICE: over the memo notice too
         chipAboveNotice.priority = .defaultHigh
         NSLayoutConstraint.activate([
             chip.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             chipAboveNotice,
             // [activity] and over the shelf when it shows (an empty shelf's top is 6 pt above the notice's)
-            chip.bottomAnchor.constraint(lessThanOrEqualTo: activity.shelf.topAnchor, constant: ActivityShelfView.gap - 8),
-            chip.widthAnchor.constraint(lessThanOrEqualToConstant: 256),
-            chip.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16),
+            chip.bottomAnchor.constraint(lessThanOrEqualTo: activity.shelf.topAnchor, constant: ActivityShelfView.gap - dp(8)),
+            chip.widthAnchor.constraint(lessThanOrEqualToConstant: dp(256)),
+            chip.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: dp(16)),
         ])
     }
 
@@ -5316,7 +5455,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                                                           verticalFittingPriority: .fittingSizeLevel).height
                 let cap = dock is QuestionDockView ? round(view.bounds.height * (DeviceWord.isMac ? 0.62 : 0.56)) : view.bounds.height
                 dock.translatesAutoresizingMaskIntoConstraints = true
-                dock.frame = CGRect(x: side, y: view.bounds.maxY + 16, width: width, height: min(height, cap))
+                dock.frame = CGRect(x: side, y: view.bounds.maxY + dp(16), width: width, height: min(height, cap))
                 dock.layoutIfNeeded()
             }
             dock.translatesAutoresizingMaskIntoConstraints = false
@@ -5341,7 +5480,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             promptQueueGap = gap
             // The shelf is the top of what sits on the dock; the dock's page scrolls inside what is left.
             let stackTop = activity.shelf.topAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.topAnchor,
-                                                               constant: ChatMetrics.statusLineHeight + 8)
+                                                               constant: ChatMetrics.statusLineHeight + dp(8))
             stackTop.priority = .required - 1
             promptStackTop?.isActive = false
             promptStackTop = stackTop
@@ -5352,7 +5491,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                 dock.bottomAnchor.constraint(lessThanOrEqualTo: guide.topAnchor, constant: -keys),
                 follow,
                 dock.topAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.topAnchor,
-                                          constant: ChatMetrics.statusLineHeight + 30),
+                                          constant: ChatMetrics.statusLineHeight + dp(30)),
                 gap,
                 stackTop,
             ]
@@ -5378,7 +5517,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             composer.quietActions()
         }
         // The card leaving slides down past the screen's bottom edge (opaque all the way), uncovering the composer.
-        let drop = old.map { max(120, view.bounds.height - $0.frame.minY + 16) } ?? 0
+        let drop = old.map { max(120, view.bounds.height - $0.frame.minY + dp(16)) } ?? 0
         let changes = {
             self.composer.alpha = dock == nil ? 1 : 0
             if fade { old?.transform = CGAffineTransform(translationX: 0, y: drop) } else { old?.alpha = 0 }
@@ -5488,12 +5627,12 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             bar.trailingAnchor.constraint(equalTo: columnGuide.trailingAnchor, constant: -Self.findBarSide),
         ])
         NSLayoutConstraint.activate([noticeTop(under: bar)])
-        findInset = ChatFindBar.height + 8
+        findInset = ChatFindBar.height + dp(8)
         onEngage?(.find)   // [tasks] the pinned panel rolls up while you find
         // Two lines at large text, the Search Earlier row: the transcript starts under the bar as drawn.
         bar.onHeightChange = { [weak self] height in
             guard let self, self.findInset > 0 else { return }
-            self.findInset = height + 8
+            self.findInset = height + dp(8)
             self.updateInsets()
         }
         updateInsets()
@@ -5587,7 +5726,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // A tall reply: the occurrence itself, not the bubble's top.
         if let cell = tableView.cellForRow(at: IndexPath(row: index, section: 0)) as? ChatBubbleCell, let box = cell.currentFindRect(),
            box.minY > room / 2 {
-            place(rect.maxY - box.minY + 8)
+            place(rect.maxY - box.minY + dp(8))
             tableView.layoutIfNeeded()
         }
         updateJumpButton()
@@ -5697,6 +5836,22 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         }
         #if targetEnvironment(macCatalyst)
         updateTopBand()
+        if Theme.isDesktop {
+            let wantClear = visibleSessionStripHeight > 0
+            let hasClear = navigationItem.standardAppearance?.shadowColor == .clear
+            if wantClear != hasClear {
+                let look = ThemeChrome.solidBar(frosted: true)
+                if wantClear { look.shadowColor = .clear }
+                navigationItem.standardAppearance = look
+                navigationItem.scrollEdgeAppearance = look
+                navigationItem.compactAppearance = look
+                navigationItem.compactScrollEdgeAppearance = look
+            }
+        }
+        // [mac-ui-audit] The side panel's rule follows the strip's line (`MacInspector.stripHeight`): the split lays out again.
+        var holder = parent
+        while let next = holder, !(next is RootSplitController) { holder = next.parent }
+        holder?.view.setNeedsLayout()
         #endif
     }
 
@@ -5767,7 +5922,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         guard lead != nil, lead?.view.isHidden == false, !tableView.isTracking,
               let field = Self.firstResponder(in: leadUpright) else { return }
         let rect = field.convert(field.bounds, to: view)
-        let top = topInset + 8, bottom = transcriptBottom - 8
+        let top = topInset + dp(8), bottom = transcriptBottom - dp(8)
         guard bottom - top > 44 else { return }
         var shift: CGFloat = 0   // how far the content moves up the screen
         if rect.maxY > bottom { shift = rect.maxY - bottom }
@@ -6072,7 +6227,57 @@ extension ChatViewController: TalkPillAnchoring {
         guard isViewLoaded else { return 0 }
         return view.convert(CGPoint(x: 0, y: bottomStackTop), to: nil).y
     }
+
+    #if !targetEnvironment(macCatalyst)
+    fileprivate func timestampPeekShouldBegin(_ pan: UIPanGestureRecognizer) -> Bool {
+        let v = pan.velocity(in: view)
+        // Leftward horizontal drag only (rightward drag is reserved for swipe-to-reply on bot bubbles).
+        guard v.x < -40 && abs(v.x) > abs(v.y) * 1.6 else { return false }
+        // Never hijack horizontal scrolling inside wide code blocks or tables.
+        let pt = pan.location(in: tableView)
+        var hit = tableView.hitTest(pt, with: nil)
+        while let current = hit, current !== tableView {
+            if let sv = current as? UIScrollView, sv.isScrollEnabled, sv.contentSize.width > sv.bounds.width + 1 {
+                return false
+            }
+            hit = current.superview
+        }
+        return true
+    }
+
+    fileprivate var transcriptPanGesture: UIPanGestureRecognizer { tableView.panGestureRecognizer }
+
+    @objc private func handleTimestampPeek(_ pan: UIPanGestureRecognizer) {
+        let cells = tableView.visibleCells.compactMap { $0 as? ChatBubbleCell }
+        switch pan.state {
+        case .began, .changed:
+            let dx = max(0, -pan.translation(in: view).x)
+            let progress = min(1, dx / 64)
+            for cell in cells { cell.setTimestampPeek(progress, animated: false) }
+        case .ended, .cancelled, .failed:
+            for cell in cells { cell.setTimestampPeek(0, animated: true) }
+        default:
+            break
+        }
+    }
+    #endif
 }
+
+#if !targetEnvironment(macCatalyst)
+private final class TimestampPeekGate: NSObject, UIGestureRecognizerDelegate {
+    weak var host: ChatViewController?
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+        return host?.timestampPeekShouldBegin(pan) ?? false
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        otherGestureRecognizer === host?.transcriptPanGesture
+    }
+}
+#endif
 
 /// The chat's table. A drag that starts on a row's button (a tool, delivery or note line, a link chip) scrolls the
 /// chat; by default a scroll view leaves a touch that began on a control with the control (owner, 2026-10-18).

@@ -670,6 +670,51 @@ import Testing
         let left = try #require(leaving.value)
         #expect(ShareAccounts.current(in: left) == nil)
     }
+
+    @Test func nonRotatingSelfHostedOIDCRefreshesAndSurvivesReplayCacheEcho() async throws {
+        // 1. Self-hosted OIDC returning the same refresh token with a fresh access token: persists with provider kept.
+        let gateway = ShareStubGateway()
+        let now = Date().timeIntervalSince1970
+        let sso = ShareNous(accessToken: "sso_at_1", refreshToken: "sso_rt_static", expiresAt: now + 5, userId: "u1",
+                            obtainedAt: now - 300, provider: "self-hosted")
+        let keychain = gateway.keychain(nous: sso.json, username: "nous:u1")
+        gateway.onHTTP { seen in
+            guard seen.path == "/auth/native/refresh" else { return nil }
+            return .json(["provider": "self-hosted", "access_token": "sso_at_2", "refresh_token": "sso_rt_static",
+                          "expires_at": now + 300, "user_id": "u1"])
+        }
+        let sender = gateway.sender(keychain)
+        sender.leaseDirectory = nil
+        let result = try await sender.send(ShareRequest(bot: ShareSamples.bot(), message: "hi"), roster: gateway.roster(username: "nous:u1"))
+        #expect(result.renewedCookies)
+        let savedData = try #require(keychain.value)
+        let saved = try #require(ShareAccounts.current(in: savedData)?.nous)
+        #expect(saved.accessToken == "sso_at_2" && saved.refreshToken == "sso_rt_static" && saved.provider == "self-hosted")
+
+        // 2. Warm replay cache returning the exact same expired access token on a 401 fails transiently (503), never
+        //    falsely claiming the gateway ended the session.
+        let cached = ShareStubGateway()
+        let expiredSSO = ShareNous(accessToken: "sso_at_1", refreshToken: "sso_rt_static", expiresAt: now + 300, userId: "u1",
+                                   obtainedAt: now, provider: "self-hosted")
+        let cachedKeychain = cached.keychain(nous: expiredSSO.json, username: "nous:u1")
+        cached.onHTTP { seen in
+            if seen.path == "/api/auth/me" { return .status(401) }
+            if seen.path == "/auth/native/refresh" {
+                return .json(["provider": "self-hosted", "access_token": "sso_at_1", "refresh_token": "sso_rt_static",
+                              "expires_at": now + 300, "user_id": "u1"])
+            }
+            return nil
+        }
+        let cachedSender = cached.sender(cachedKeychain)
+        cachedSender.leaseDirectory = nil
+        do {
+            _ = try await cachedSender.send(ShareRequest(bot: ShareSamples.bot(), message: "hi"), roster: cached.roster(username: "nous:u1"))
+            Issue.record("expected transient 503 failure")
+        } catch let failure as ShareFailure {
+            #expect(failure == .gateway(503), "warm replay cache must not report sessionEnded, got \(failure)")
+        }
+        #expect(cached.count("GET /api/auth/me") == 1, "must not retry /api/auth/me with the exact rejected bearer")
+    }
 }
 
 /// A Keychain whose contents change (as the app would change them) after the share's first `after` reads.

@@ -22,6 +22,8 @@ import os
     var onEvent: ((MemoCaptureEvent) -> Void)? { get set }
     /// Whose memo folder a saved take goes to (`MemoPaths.accountKey`).
     var accountKey: String? { get set }
+    /// Keep recording when the app enters the background (locked hands-free takes under UIBackgroundModes=audio).
+    var continuesInBackground: Bool { get set }
     var isRecording: Bool { get }
     /// Milliseconds from `begin` to recording (A-P1), once started.
     var startLatencyMs: Double? { get }
@@ -38,6 +40,7 @@ import os
 
     var onEvent: ((MemoCaptureEvent) -> Void)?
     var accountKey: String?
+    var continuesInBackground = false
     private(set) var startLatencyMs: Double?
 
     private(set) var token: String?
@@ -417,6 +420,21 @@ import os
         let fixtureWave: Data? = nil
         #endif
         return Task.detached(priority: .userInitiated) {
+            // Keep a short background task while finalizing so hitting the limit or stopping from another app finishes saving.
+            let bgTask: UIBackgroundTaskIdentifier = await MainActor.run {
+                var id = UIBackgroundTaskIdentifier.invalid
+                id = UIApplication.shared.beginBackgroundTask(withName: "hq.memo.save") {
+                    let expired = id
+                    id = .invalid
+                    if expired != .invalid { UIApplication.shared.endBackgroundTask(expired) }
+                }
+                return id
+            }
+            defer {
+                if bgTask != .invalid {
+                    Task { @MainActor in UIApplication.shared.endBackgroundTask(bgTask) }
+                }
+            }
             // The recorder's file is complete once its stop ran on the audio queue.
             if let stopped { for await _ in stopped {} }
             let target = MemoPaths.newRecording(key, ext: mime == "audio/wav" ? "wav" : "m4a")
@@ -491,7 +509,15 @@ import os
             }
         })
         observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.nativeStop(.background) }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.continuesInBackground {
+                    VoiceEvents.note("memo continuing in background")
+                    AppLog.trace("talk", "memo continuing in background")
+                } else {
+                    self.nativeStop(.background)
+                }
+            }
         })
     }
 

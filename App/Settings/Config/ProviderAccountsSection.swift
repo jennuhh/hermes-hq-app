@@ -94,7 +94,7 @@ struct ProviderAccountsSection: View {
             }
         } header: {
             HQSectionLabel {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     Text("Accounts")
                     if pooled {
                         Text("Auto-Switch")
@@ -102,9 +102,9 @@ struct ProviderAccountsSection: View {
                             .textCase(nil)
                             .tracking(0)
                             .foregroundStyle(Color.hqTint)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.hqTint.opacity(0.14)))
+                            .padding(.horizontal, dp(8))
+                            .padding(.vertical, dp(2))
+                            .background(Capsule().fill(Color.hqTint.opacity(0.12)))
                             .accessibilityIdentifier("provider-accounts.auto-switch-badge")
                     }
                 }
@@ -129,21 +129,21 @@ struct ProviderAccountsSection: View {
     }
 
     private func singleAccountFallbackRow(_ account: OAuthProviderRow) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: dp(12)) {
             Circle()
                 .fill(Color(uiColor: .systemGreen))
-                .frame(width: 8, height: 8)
+                .frame(width: dp(8), height: dp(8))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: dp(2)) {
+                HStack(spacing: dp(6)) {
                     Text(account.detail ?? "Signed In")
                         .foregroundStyle(Color.hqLabel)
                     if account.inherited {
                         Text("Inherited")
                             .font(Font.hq(.caption2).weight(.semibold))
                             .foregroundStyle(Color.hqLabel2)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
+                            .padding(.horizontal, dp(6))
+                            .padding(.vertical, dp(2))
                             .background(Capsule().fill(Color.hqTint.opacity(0.12)))
                             .accessibilityIdentifier("provider-page.account.inherited")
                     }
@@ -336,12 +336,12 @@ private struct ProviderAccountRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .center, spacing: 7) {
+        HStack(alignment: .center, spacing: dp(12)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
+                HStack(alignment: .center, spacing: dp(8)) {
                     Circle()
                         .fill(dotColor)
-                        .frame(width: 8, height: 8)
+                        .frame(width: dp(8), height: dp(8))
                         .accessibilityHidden(true)
                     Text(item.displayName)
                         .foregroundStyle(Color.hqLabel)
@@ -349,16 +349,16 @@ private struct ProviderAccountRow: View {
                     Text(item.kindBadge)
                         .font(Font.hq(.caption2).weight(.medium))
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
+                        .padding(.horizontal, dp(6))
+                        .padding(.vertical, dp(2))
                         .background(Capsule().fill(Color.hqFill3))
                     if showActiveBadge && item.isPrimary {
                         Text("Active")
                             .font(Font.hq(.caption2).weight(.semibold))
                             .foregroundStyle(Color(uiColor: .systemGreen))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background(Capsule().fill(Color(uiColor: .systemGreen).opacity(0.14)))
+                            .padding(.horizontal, dp(6))
+                            .padding(.vertical, dp(2))
+                            .background(Capsule().fill(Color(uiColor: .systemGreen).opacity(0.12)))
                     }
                     Spacer(minLength: 0)
                 }
@@ -368,11 +368,11 @@ private struct ProviderAccountRow: View {
                     .monospacedDigit()
                     .foregroundStyle(item.tone == .limited || item.tone == .expired ? dotColor : Color.hqLabel2)
                     .lineLimit(2)
-                    .padding(.leading, 15)
+                    .padding(.leading, dp(16))
 
                 if let left = item.leftFraction, !removing {
-                    UsageBar(left: left, height: 4)
-                        .padding(.leading, 15)
+                    UsageBar(left: left, height: dp(4))
+                        .padding(.leading, dp(16))
                         .padding(.top, 1)
                 }
             }
@@ -422,14 +422,14 @@ struct ProviderPoolStrategyPicker: View {
                             Haptics.play(.selection)
                             store.set(CredentialPoolSupport.strategyConfigKey(for: providerId), .string(option.rawValue))
                         } label: {
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: dp(4)) {
                                 HQOptionRowLabel(title: option.title, selected: option == selected)
                                 Text(option.detail)
                                     .font(Font.hq(.footnote))
                                     .foregroundStyle(Color.hqLabel2)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                            .padding(.vertical, 3)
+                            .padding(.vertical, dp(4))
                             .contentShape(Rectangle())
                         }
                         .disabled(readOnly)
@@ -509,7 +509,6 @@ private struct AddProviderAccountView: View {
     @State private var apiKey = ""
     @State private var saving = false
     @State private var failure: String?
-    @State private var copied = false
 
     init(providerId: String, providerName: String, model: ProvidersModel,
          onOpenTerminal: ((String) -> Void)?, onDone: @escaping () -> Void) {
@@ -582,22 +581,18 @@ private struct AddProviderAccountView: View {
         }
 
         Section {
-            HStack(spacing: 10) {
+            HStack(spacing: dp(10)) {
                 Text(oauthCommand)
                     .font(Font.hqSystem(.footnote, design: .monospaced))
                     .foregroundStyle(Color.hqLabel)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button(copied ? "Copied" : "Copy") {
+                Button("Copy") {
                     UIPasteboard.general.string = oauthCommand
                     Haptics.play(.success)
-                    copied = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(1.6))
-                        copied = false
-                    }
+                    HQToast.copied()   // [toast] the one "Copied"
                 }
-                .buttonStyle(.bordered)
+                .hqBorderedButtonStyle(prominent: false)
                 .controlSize(.small)
                 .accessibilityIdentifier("add-account.copy-command")
             }
@@ -608,13 +603,13 @@ private struct AddProviderAccountView: View {
                     Haptics.play(.selection)
                     onOpenTerminal(oauthCommand)
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: dp(8)) {
                         Image(systemName: "apple.terminal")
                         Text("Sign In in Terminal")
                             .fontWeight(.semibold)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, dp(6))
                 }
                 .hqProminentButtonStyle()
                 .accessibilityIdentifier("add-account.run-terminal")
@@ -655,13 +650,13 @@ private struct AddProviderAccountView: View {
             Button {
                 submitApiKey()
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     if saving { ProgressView().controlSize(.small) }
                     Text(saving ? "Adding Key…" : "Add API Key")
                         .fontWeight(.semibold)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
+                .padding(.vertical, dp(6))
             }
             .hqProminentButtonStyle()
             .disabled(saving || apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -739,7 +734,7 @@ private struct OAuthPKCESignInView: View {
 
             if starting {
                 Section {
-                    HStack(spacing: 10) {
+                    HStack(spacing: dp(10)) {
                         ProgressView().controlSize(.small)
                         Text("Starting sign-in…")
                             .foregroundStyle(Color.hqLabel2)
@@ -755,7 +750,7 @@ private struct OAuthPKCESignInView: View {
                             Label("Open Sign-In Page in Browser", systemImage: "safari")
                                 .fontWeight(.semibold)
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
+                                .padding(.vertical, dp(6))
                         }
                         .hqProminentButtonStyle()
                         .accessibilityIdentifier("pkce-signin.open-browser")
@@ -784,13 +779,13 @@ private struct OAuthPKCESignInView: View {
                     Button {
                         submitCode(session)
                     } label: {
-                        HStack(spacing: 8) {
+                        HStack(spacing: dp(8)) {
                             if submitting { ProgressView().controlSize(.small) }
                             Text(submitting ? "Completing Sign-In…" : "Complete Sign-In")
                                 .fontWeight(.semibold)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, dp(6))
                     }
                     .hqProminentButtonStyle()
                     .disabled(submitting || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

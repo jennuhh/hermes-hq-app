@@ -134,13 +134,16 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
             selectedTitle[.foregroundColor] = selectedColor
             layout.selected.titleTextAttributes = selectedTitle
         }
-        for state in [appearance.stackedLayoutAppearance.normal, appearance.stackedLayoutAppearance.selected] {
-            state.badgeBackgroundColor = barBadgesShown ? nil : .clear
-            state.badgeTextAttributes = barBadgesShown ? [:] : [.foregroundColor: UIColor.clear]
-            state.badgePositionAdjustment = TabBadgeOverlay.shift
+        for layout in [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance] {
+            for state in [layout.normal, layout.selected] {
+                state.badgeBackgroundColor = barBadgesShown ? nil : .clear
+                state.badgeTextAttributes = barBadgesShown ? [:] : [.foregroundColor: UIColor.clear]
+                state.badgePositionAdjustment = TabBadgeOverlay.shift
+            }
         }
         tabBar.standardAppearance = appearance
-        if tabBar.scrollEdgeAppearance != nil { tabBar.scrollEdgeAppearance = appearance }
+        // nil uses UIKit's default at the scroll edge, which draws a second badge behind our overlay.
+        tabBar.scrollEdgeAppearance = appearance
     }
 
     override func viewDidLayoutSubviews() {
@@ -707,7 +710,7 @@ enum TabIcons {
             case (.bot, false):
                 return TabIcons.glyph(pointSize: pointSize, line: line, rect: nil, paths: [moved[0], SVGPathData.path(botHead)] + moved.dropFirst() + cutouts)
             case (.kanban, false):
-                return TabIcons.glyph(pointSize: pointSize, line: line, rect: CGRect(x: 3, y: 3, width: 18, height: 18), paths: cutouts)
+                return TabIcons.glyph(pointSize: pointSize, line: line, rect: CGRect(x: 3, y: 3, width: dp(18), height: dp(18)), paths: cutouts)
             }
         }
 
@@ -821,7 +824,7 @@ enum TabIcons {
         }
         return image
     }()
-    private static let jobsBarSize: CGFloat = 25
+    private static let jobsBarSize: CGFloat = MacIdiom.pt(25)
 
     /// [tabmotion] The symbol `jobs` is drawn from, where it sits in that image, and the image's size.
     static var jobsArt: (symbol: UIImage, origin: CGPoint, size: CGSize) {
@@ -885,13 +888,13 @@ enum TabIcons {
         return spinner
     }
 
-    /// The running icon as one animated image (120 frames, one turn a second; one still frame with Reduce Motion or on Mac, where `TabIconView` rotates its ring on the GPU).
+    /// The running icon as one animated image (24 frames, one turn a second; one still frame with Reduce Motion or on Mac, where `TabIconView` rotates its ring on the GPU).
     static func jobsRunning(pointSize: CGFloat, weight: UIImage.SymbolWeight = .regular, systemBar: Bool = false) -> UIImage {
         let spinner = jobsSpinner(pointSize: pointSize, weight: weight, systemBar: systemBar)
         #if targetEnvironment(macCatalyst)
         let count = 1
         #else
-        let count = HQMotion.reduced ? 1 : 120
+        let count = HQMotion.reduced ? 1 : 24
         #endif
         let frames = (0..<count).map { step in
             UIGraphicsImageRenderer(size: spinner.still.size).image { context in
@@ -980,7 +983,10 @@ final class TabIconView: UIImageView {
             view.colourRing()
         }
         NotificationCenter.default.addObserver(self, selector: #selector(turn), name: UIApplication.willEnterForegroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(turn), name: AppVisibility.didChange, object: nil)
     }
+
+    isolated deinit { NotificationCenter.default.removeObserver(self) }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
@@ -1033,14 +1039,19 @@ final class TabIconView: UIImageView {
     }
 
     @objc private func turn() {
-        guard let ring, window != nil, !HQMotion.reduced, ring.animation(forKey: Self.turnKey) == nil else { return }
+        guard let ring else { return }
+        guard window != nil, !HQMotion.reduced, AppVisibility.shared.isVisible else {
+            ring.removeAnimation(forKey: Self.turnKey)
+            return
+        }
+        guard ring.animation(forKey: Self.turnKey) == nil else { return }
         let turn = CABasicAnimation(keyPath: "transform.rotation.z")
         turn.fromValue = 0
         turn.toValue = 2 * CGFloat.pi
         turn.duration = 1
         turn.repeatCount = .infinity
         turn.isRemovedOnCompletion = false
-        turn.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        turn.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 30)
         ring.add(turn, forKey: Self.turnKey)
     }
 }

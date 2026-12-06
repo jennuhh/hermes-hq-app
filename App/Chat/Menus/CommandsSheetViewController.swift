@@ -270,7 +270,7 @@ final class CommandRowCell: UITableViewCell {
 
     private let title = UILabel()
     private let detail = UILabel()
-    private let star = UIButton(type: .system)
+    private let star = UIButton(type: .system).hqPad()
     private var starred = false
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
@@ -285,23 +285,23 @@ final class CommandRowCell: UITableViewCell {
         detail.isAccessibilityElement = false
         let labels = UIStackView(arrangedSubviews: [title, detail])
         labels.axis = .vertical
-        labels.spacing = 2
+        labels.spacing = dp(2)
         star.addAction(UIAction { [weak self] _ in self?.onStar?() }, for: .primaryActionTriggered)
         for v in [labels, star] as [UIView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(v)
         }
         NSLayoutConstraint.activate([
-            labels.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
-            labels.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -12),
+            labels.topAnchor.constraint(equalTo: contentView.topAnchor, constant: dp(12)),
+            labels.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -dp(12)),
             labels.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
-            labels.trailingAnchor.constraint(equalTo: star.leadingAnchor, constant: -4),
-            star.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -6),
+            labels.trailingAnchor.constraint(equalTo: star.leadingAnchor, constant: -dp(4)),
+            star.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -dp(6)),
             star.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            star.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            star.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            star.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
+            star.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
             star.heightAnchor.constraint(lessThanOrEqualTo: contentView.heightAnchor),
-            contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
         ])
         star.setContentHuggingPriority(.required, for: .horizontal)
         star.setContentCompressionResistancePriority(.required, for: .horizontal)

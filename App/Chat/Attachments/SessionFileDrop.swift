@@ -129,7 +129,7 @@ nonisolated struct SpringHold: Equatable {
         var view: UIView
         /// The part of `view` to light (nil: all of it).
         var rect: CGRect? = nil
-        var cornerRadius: CGFloat = 12
+        var cornerRadius: CGFloat = dp(12)
         /// The chat the row opens, for the files let go over the row.
         var chat: DroppedFilesHandOff.Chat
         /// Opens the row's chat, as a click on it does.
@@ -295,7 +295,7 @@ final class SpringLight: UIView {
     private func apply() {
         let color = tintColor.resolvedColor(with: traitCollection)
         layer.borderColor = color.cgColor
-        backgroundColor = color.withAlphaComponent(0.16)
+        backgroundColor = color.withAlphaComponent(0.18)
     }
 
     func appear() {

@@ -14,11 +14,7 @@ struct ToolsetsSections: View {
             if toolsets.isEmpty {
                 // Stress test 2026-10-28 #90 (both): the app's empty state (as Skills draws it), not a bare card.
                 Section {
-                    ContentUnavailableView {
-                        UnavailableTitle("No Tools", systemImage: "wrench.and.screwdriver")
-                    } description: {
-                        Text("This gateway has no tools to turn on or off.").hqMacFont(MacType.emptyBodyFont)
-                    }
+                    HQEmptyStateView(symbol: "wrench.and.screwdriver", title: "No Tools", text: "This gateway has no tools to turn on or off.", placement: .row)
                     .listRowBackground(Color.clear)
                     // [mac] Stress test 2026-10-28 round 7: no card in either look (the Desktop Look boxed it), centred
                     // under the Bot and tab rows as Speech to Text's empty state is.
@@ -27,7 +23,7 @@ struct ToolsetsSections: View {
                     .accessibilityIdentifier("tools.empty")
                 }
             } else if shown.isEmpty {
-                Section { Text("No Results for “\(model.query)”").foregroundStyle(Color.hqLabel2).padding(.vertical, 12) }
+                Section { Text("No Results for “\(model.query)”").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12)) }
             } else {
                 Section {
                     if model.query.trimmingCharacters(in: .whitespaces).isEmpty, !model.readOnly {
@@ -37,7 +33,7 @@ struct ToolsetsSections: View {
                         .disabled(!model.toolToggling.isEmpty)
                         .accessibilityHint("Turn every tool on or off")
                         .accessibilityIdentifier("toolset-switch-all")
-                        .padding(.vertical, 3)
+                        .padding(.vertical, dp(4))
                     }
                     ForEach(shown) { toolset in
                         ToolsetRow(toolset: toolset, meta: model.toolMeta(toolset), busy: model.toolToggling.contains(toolset.name),
@@ -52,13 +48,13 @@ struct ToolsetsSections: View {
         } else if model.toolsTooOld {
             Section {
                 Text("This gateway’s Hermes is too old to list tools here. Update Hermes on \(HostWord.updateTarget).")
-                    .foregroundStyle(Color.hqLabel2).padding(.vertical, 12)
+                    .foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12))
                 HermesUpdateButton()
             }
         } else if let error = model.toolsError {
             LoadErrorSection(title: "Couldn’t Load Tools", reason: error) { Task { await model.reloadTools() } }
         } else if !model.isConnected {
-            Section { Text("Waiting for your gateway…").foregroundStyle(Color.hqLabel2).padding(.vertical, 12) }
+            Section { Text("Waiting for your gateway…").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12)) }
         } else {
             Section { ForEach(0..<3, id: \.self) { _ in SkeletonLine() } }
         }
@@ -75,16 +71,16 @@ struct ToolsetRow: View {
     let open: () -> Void
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
+        HStack(alignment: .center, spacing: dp(16)) {
             Button(action: open) {
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: dp(8)) {
+                    VStack(alignment: .leading, spacing: dp(4)) {
                         Text(toolset.label).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                         if !toolset.description.isEmpty {
                             Text(toolset.description).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                                 .lineLimit(typeSize.isAccessibilitySize ? nil : Density.compact ? 1 : 2)   // [ui-sizing] Compact: one line
                         }
-                        Text("\(Text(meta).foregroundStyle(Color.hqLabel2))\(Text(toolset.configured ? "" : " · ").foregroundStyle(Color.hqLabel2))\(Text(toolset.configured ? "" : "Needs keys").foregroundStyle(Color.hqOrange))")
+                        Text("\(Text(meta).foregroundStyle(Color.hqLabel2))\(Text(toolset.configured ? "" : " · ").foregroundStyle(Color.hqLabel2))\(Text(toolset.configured ? "" : "Needs Keys").foregroundStyle(Color.hqOrange))")
                             .font(Font.hq(.caption))
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -103,7 +99,7 @@ struct ToolsetRow: View {
                     .accessibilityIdentifier("toolset-switch-\(toolset.name)")
             }
         }
-        .padding(.vertical, Theme.isDesktop ? 3 : 0) // [compact] iOS look: the list row's own inset only
+        .padding(.vertical, Theme.isDesktop ? dp(4) : 0) // [compact] iOS look: the list row's own inset only
     }
 }
 
@@ -365,17 +361,17 @@ struct ToolsetPageView: View {
         List {
             if let toolset = page.toolset {
                 Section {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: dp(8)) {
                         Text(toolset.description.isEmpty ? "No description." : toolset.description)
                             .foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
                         if !toolset.configured {
-                            Text("Needs keys").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqOrange)
-                                .padding(.horizontal, 10).padding(.vertical, 4)
-                                .background(Color.hqOrange.opacity(0.15), in: Capsule())
+                            Text("Needs Keys").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqOrange)
+                                .padding(.horizontal, dp(10)).padding(.vertical, dp(4))
+                                .background(Color.hqOrange.opacity(0.18), in: Capsule())
                                 .accessibilityIdentifier("toolset-needs-keys")
                         }
                     }
-                    .padding(.vertical, 3)
+                    .padding(.vertical, dp(4))
                     if !page.readOnly {
                         Toggle("On for \(page.bot)", isOn: Binding(get: { toolset.enabled }, set: { page.parent.setToolset(toolset, enabled: $0) }))
                             .disabled(page.parent.toolToggling.contains(toolset.name))
@@ -391,7 +387,7 @@ struct ToolsetPageView: View {
                     Text(page.readOnly ? "This gateway is read-only." : "Changes apply to new chats.")
                 } }
             } else {
-                Section { Text("This tool isn’t on \(page.bot) any more.").foregroundStyle(Color.hqLabel2).padding(.vertical, 12) }
+                Section { Text("This tool isn’t on \(page.bot) any more.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12)) }
             }
         }
         .hqGroupedPage()   // [desktoplook] the page follows the skin
@@ -446,7 +442,7 @@ struct SecretEntrySheet: View {
         NavigationStack {
             Form {
                 Section {
-                    HStack(spacing: 12) {
+                    HStack(spacing: dp(12)) {
                         SecureField(placeholder ?? (isSet ? "Enter a new value" : "Paste the key"), text: $value)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                             .accessibilityIdentifier("secret.field")

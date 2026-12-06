@@ -176,14 +176,14 @@ nonisolated enum AppIconArt {
         if dark {
             // Light from behind (a soft pool under the head), then a fine rim round the figure.
             let space = CGColorSpace(name: CGColorSpace.sRGB)
-            if let pool = CGGradient(colorsSpace: space, colors: [CGColor(srgbRed: 0.42, green: 0.45, blue: 0.5, alpha: 0.42),
+            if let pool = CGGradient(colorsSpace: space, colors: [CGColor(srgbRed: 0.42, green: 0.45, blue: 0.5, alpha: 0.4),
                                                                CGColor(srgbRed: 0.42, green: 0.45, blue: 0.5, alpha: 0)] as CFArray,
                                      locations: [0, 1]) {
                 let centre = CGPoint(x: side / 2, y: dest.minY + h * 0.42)
                 ctx.drawRadialGradient(pool, startCenter: centre, startRadius: 0, endCenter: centre, endRadius: side * 0.42, options: [])
             }
             place {
-                ctx.setShadow(offset: .zero, blur: 7, color: CGColor(srgbRed: 0.8, green: 0.84, blue: 0.9, alpha: 0.75))
+                ctx.setShadow(offset: .zero, blur: 7, color: CGColor(srgbRed: 0.8, green: 0.84, blue: 0.9, alpha: 0.8))
                 ctx.draw(crop, in: frame)
             }
         }

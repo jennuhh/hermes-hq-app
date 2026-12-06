@@ -70,10 +70,10 @@ struct GroupRowView: View {
             HStack(alignment: large ? .top : .center, spacing: desk ? DesktopRows.gap : BotRowMetrics.gap) {
                 // [compact] A bot row's metrics (BotRowMetrics): the face, gap, padding and height match the rows around it.
                 GroupAvatar(image: room.image, faces: room.faces, size: desk ? DesktopRows.face : BotRowMetrics.face)
-                    .padding(.top, large ? 4 : 0)
-                VStack(alignment: .leading, spacing: desk || Density.compact ? 1 : 4) {   // [ui-sizing] Compact, as a bot row
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    .padding(.top, large ? dp(4) : 0)
+                VStack(alignment: .leading, spacing: desk || Density.compact ? dp(1) : dp(4)) {   // [ui-sizing] Compact, as a bot row
+                    HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+                        HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                             Text(room.name)
                                 .font(Font.hq(desk ? DesktopRows.titleStyle : Density.compact ? .callout : .body).weight(.semibold))
                                 .foregroundStyle(Color.hqLabel)
@@ -92,7 +92,7 @@ struct GroupRowView: View {
                     // [a11y] At accessibility sizes the bell, pin and unread dot sit on the time's line, as a bot row's
                     // do, so the second line keeps the row's whole width (audit 05-8).
                     if large {
-                        HStack(alignment: .center, spacing: 8) {
+                        HStack(alignment: .center, spacing: dp(8)) {
                             timeText
                             Spacer(minLength: 0)
                             marks(topPadded: false)
@@ -133,7 +133,7 @@ struct GroupRowView: View {
     }
 
     private var bottomLine: some View {
-        HStack(alignment: .top, spacing: 6) {
+        HStack(alignment: .top, spacing: dp(6)) {
             Text(room.line)
                 .font(Font.hq(desk ? DesktopRows.previewStyle : Density.compact ? .footnote : .subheadline))
                 .foregroundStyle(lineColor)
@@ -174,10 +174,10 @@ struct GroupTileView: View {
     var press: TilePress
 
     var body: some View {
-        VStack(spacing: Theme.isDesktop ? 8 : PinnedTileView.gap) {
+        VStack(spacing: Theme.isDesktop ? dp(8) : PinnedTileView.gap) {
             GroupAvatar(image: room.image, faces: room.faces, size: Theme.isDesktop ? HQFont.scaled(48) : PinnedTileView.face)   // [desktoplook2]
                 .modifier(TileHalo(press: press))
-            HStack(alignment: .top, spacing: 4) {
+            HStack(alignment: .top, spacing: dp(4)) {
                 Text(room.name)
                     .font(Font.hq(.footnote).weight(.medium))
                     .foregroundStyle(Color.hqLabel)
@@ -187,15 +187,15 @@ struct GroupTileView: View {
                     Image(systemName: "bell.slash.fill")
                         .font(Font.hq(.caption2))
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.top, 2)
+                        .padding(.top, dp(2))
                         .accessibilityHidden(true)
                 }
                 if room.unread {
-                    Circle().fill(room.muted ? Color.hqLabel3 : Color.hqTint).frame(width: 10, height: 10).padding(.top, 4)
+                    Circle().fill(room.muted ? Color.hqLabel3 : Color.hqTint).frame(width: dp(10), height: dp(10)).padding(.top, dp(4))
                 }
             }
         }
-        .padding(4)
+        .padding(dp(4))
         .frame(maxWidth: .infinity, alignment: .top)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
@@ -214,7 +214,7 @@ struct GroupSectionHintView: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, ListGutter.side)
-            .padding(.vertical, 12)
+            .padding(.vertical, dp(12))
             .accessibilityIdentifier("group-section-hint")
     }
 }

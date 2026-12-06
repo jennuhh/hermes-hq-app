@@ -25,15 +25,27 @@ nonisolated enum FieldHistory {
     }
 
     private static let lock = NSLock()
-
-    /// A payload's day as `yyyy-MM-dd`, UTC (its own key, whatever the phone's calendar or zone).
-    static func day(_ date: Date) -> String {
+    private static let dayLock = NSLock()
+    private static let dayFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .iso8601)
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "UTC")
         formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: date)
+        return formatter
+    }()
+    nonisolated(unsafe) private static var cachedDayNumber: Int64 = .min
+    nonisolated(unsafe) private static var cachedDayString: String = ""
+
+    /// A payload's day as `yyyy-MM-dd`, UTC (its own key, whatever the phone's calendar or zone).
+    static func day(_ date: Date) -> String {
+        let dayNumber = Int64(floor(date.timeIntervalSince1970 / 86_400))
+        dayLock.lock(); defer { dayLock.unlock() }
+        if dayNumber == cachedDayNumber { return cachedDayString }
+        let formatted = dayFormatter.string(from: date)
+        cachedDayNumber = dayNumber
+        cachedDayString = formatted
+        return formatted
     }
 
     /// A day's entry for `build` takes `values`: a repeated daily summary replaces its figures, while `diag.` counts

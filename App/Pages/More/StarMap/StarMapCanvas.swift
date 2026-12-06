@@ -143,7 +143,7 @@ final class StarMapStage {
         let cluster = layout.clusters[index]
         let rect = CGRect(x: cluster.center.x - cluster.radius, y: cluster.center.y - cluster.radius,
                           width: cluster.radius * 2, height: cluster.radius * 2)
-        return framing(rect.insetBy(dx: -28, dy: -28), most: StarMapCamera.maxZoom)
+        return framing(rect.insetBy(dx: -dp(28), dy: -dp(28)), most: StarMapCamera.maxZoom)
     }
 
     private func move(to next: StarMapCamera) {
@@ -185,7 +185,7 @@ struct StarMapCanvas: View {
             }
             .overlay(alignment: .topTrailing) {
                 // [macpass-tools] Mac full pass 2026-11-14 (round 2): the page's side inset (12 pt sat 9 px from the window's edge).
-                if DeviceWord.isMac { StarMapZoomButtons(stage: stage).padding(.top, 12).padding(.trailing, MacInset.side) }
+                if DeviceWord.isMac { StarMapZoomButtons(stage: stage).padding(.top, dp(12)).padding(.trailing, MacInset.side) }
             }
             .frame(width: size.width, height: size.height)
             .clipped()
@@ -305,7 +305,7 @@ struct StarMapDrawing: View, @MainActor Animatable {
             if radius < 1.1 { dots[slot].addRect(box) } else { dots[slot].addEllipse(in: box) }
             if withHalos, star.useCount > 0 { halos[slot].addEllipse(in: box.insetBy(dx: -radius * 0.9, dy: -radius * 0.9)) }
             // A pinned star's ring, once the star is large enough on screen to carry one.
-            if star.pinned, radius >= 2 { rings.addEllipse(in: box.insetBy(dx: -2.5, dy: -2.5)) }
+            if star.pinned, radius >= 2 { rings.addEllipse(in: box.insetBy(dx: -dp(2.5), dy: -dp(2.5))) }
         }
         for slot in 0..<slots where !dots[slot].isEmpty {
             let color = StarMapPalette.colors[slot]
@@ -320,16 +320,16 @@ struct StarMapDrawing: View, @MainActor Animatable {
             let edge = camera.screen(CGPoint(x: cluster.center.x + cluster.labelSide.x * cluster.radius,
                                              y: cluster.center.y + cluster.labelSide.y * cluster.radius), in: size)
             let point = CGPoint(x: edge.x + cluster.labelSide.x * StarMapLayout.labelDrop, y: edge.y + cluster.labelSide.y * StarMapLayout.labelDrop)
-            guard point.x > -120, point.x < size.width + 120, point.y > -30, point.y < size.height + 30 else { continue }
+            guard point.x > -120, point.x < size.width + dp(120), point.y > -30, point.y < size.height + dp(30) else { continue }
             let anchor = cluster.labelAnchor
             let text = context.resolve(Text(cluster.title).font(style.clusterFont).foregroundStyle(style.secondary.opacity(appear)))
-            let measured = text.measure(in: CGSize(width: 240, height: 60))
+            let measured = text.measure(in: CGSize(width: dp(240), height: dp(60)))
             // A name that would run into a neighbour's (larger text sizes) moves further out until it is clear.
             var place = point
             var box = CGRect(x: place.x - measured.width * anchor.x, y: place.y - measured.height * anchor.y,
                              width: measured.width, height: measured.height)
             var tries = 0
-            while tries < 6, taken.contains(where: { $0.intersects(box.insetBy(dx: -2, dy: 0)) }) {
+            while tries < 6, taken.contains(where: { $0.intersects(box.insetBy(dx: -dp(2), dy: 0)) }) {
                 tries += 1
                 place = CGPoint(x: place.x + cluster.labelSide.x * 8, y: place.y + cluster.labelSide.y * 8)
                 box.origin = CGPoint(x: place.x - measured.width * anchor.x, y: place.y - measured.height * anchor.y)
@@ -350,10 +350,10 @@ struct StarMapDrawing: View, @MainActor Animatable {
                 let point = camera.screen(star.point, in: size)
                 let name = star.label.count > 24 ? star.label.prefix(23) + "…" : star.label
                 let text = context.resolve(Text(name).font(style.starFont).foregroundStyle(style.label.opacity(0.9 * fade)))
-                let measured = text.measure(in: CGSize(width: 260, height: 60))
+                let measured = text.measure(in: CGSize(width: dp(260), height: dp(60)))
                 let top = point.y + camera.starRadius(star.radius) + 3
                 let box = CGRect(x: point.x - measured.width / 2, y: top, width: measured.width, height: measured.height)
-                if taken.contains(where: { $0.intersects(box.insetBy(dx: -4, dy: -1)) }) { continue }
+                if taken.contains(where: { $0.intersects(box.insetBy(dx: -dp(4), dy: -1)) }) { continue }
                 taken.append(box)
                 context.draw(text, at: CGPoint(x: point.x, y: top), anchor: .top)
             }
@@ -382,9 +382,9 @@ struct StarMapZoomButtons: View {
     /// the system's one-pixel Divider (the polish's 1 pt drew three times as thick on a phone).
     @ViewBuilder private var zoomRule: some View {
         #if targetEnvironment(macCatalyst)
-        Rectangle().fill(Color(uiColor: HQPalette.separator)).frame(width: 28, height: HQShape.hairline)
+        Rectangle().fill(Color(uiColor: HQPalette.separator)).frame(width: dp(28), height: HQShape.hairline)
         #else
-        Divider().frame(width: 28)
+        Divider().frame(width: dp(28))
         #endif
     }
 
@@ -393,7 +393,7 @@ struct StarMapZoomButtons: View {
             Image(systemName: symbol)
                 .font(Font.hq(.body))
                 .foregroundStyle(Color.hqLabel)
-                .frame(width: 40, height: 40)
+                .frame(width: dp(40), height: dp(40))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

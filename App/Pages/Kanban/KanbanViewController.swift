@@ -231,7 +231,7 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
                   collectionView.numberOfItems(inSection: index) > 0,
                   let last = collectionView.collectionViewLayout.layoutAttributesForItem(
                       at: IndexPath(item: collectionView.numberOfItems(inSection: index) - 1, section: index)) else { continue }
-            above = last.frame.maxY + 14
+            above = last.frame.maxY + dp(14)
             break
         }
         emptyTopHeight = collectionView.bounds.height
@@ -244,7 +244,7 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
     private static func emptyEstimate(button: Bool) -> CGFloat {
         guard DeviceWord.isMac else { return button ? 190 : 140 }
         let line = MacType.emptyBody.lineHeight
-        let parts = HQFont.scaled(34) + 4 + 8 + MacType.emptyTitle.lineHeight + 8 + line
+        let parts = HQFont.scaled(34) + 4 + 8 + MacType.emptyTitle.lineHeight + MacIdiom.pt(8) + line
         return (parts + (button ? 8 + 8 + line + 14 : 0)).rounded()
     }
 
@@ -302,7 +302,7 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
     /// (`chipsRoom` more than a row's, so the chips stand as far over the card's foot as the board's name under its
     /// top) and the first group's card one gap on, as every card (it stood 24 pt off).
     private static func chipsFoot(_ onCards: Bool) -> CGFloat { onCards ? 0 : 14 }
-    private static let chipsRoom: CGFloat = 14
+    private static let chipsRoom: CGFloat = MacIdiom.pt(14)
 
     private func makeLayout() -> UICollectionViewLayout {
         let layout = BackdropCardLayout { [weak self] index, environment in   // [soft-cards] one card behind joined sections
@@ -326,10 +326,10 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
                     // [mac] Mac stress #46: a sideways row only scrolls with Shift and the wheel, so on the Mac the chips
                     // wrap onto as many lines as the column needs (the window is wide; it is one line at most sizes).
                     let line = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(chipHeight)), subitems: [item])
-                    line.interItemSpacing = .fixed(8)
+                    line.interItemSpacing = .fixed(dp(8))
                     let s = NSCollectionLayoutSection(group: line)
                     s.interGroupSpacing = 8
-                    s.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: ListGutter.side, bottom: Self.chipsFoot(BackdropCards.on(self)), trailing: ListGutter.side)
+                    s.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: ListGutter.side, bottom: Self.chipsFoot(BackdropCards.on(self)), trailing: ListGutter.side)
                     BackdropCards.card(s, on: BackdropCards.on(self), keepWidth: true, join: .above, extraBottom: Self.chipsRoom)   // [backdrop-cards]
                     return ScrollBarLane.keep(s)
                 }
@@ -337,7 +337,7 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
                 let s = NSCollectionLayoutSection(group: group)
                 s.orthogonalScrollingBehavior = .continuous
                 s.interGroupSpacing = 8
-                s.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: ListGutter.side, bottom: Self.chipsFoot(BackdropCards.on(self)), trailing: ListGutter.side)
+                s.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: ListGutter.side, bottom: Self.chipsFoot(BackdropCards.on(self)), trailing: ListGutter.side)
                 BackdropCards.card(s, on: BackdropCards.on(self), keepWidth: true, join: .above, extraBottom: Self.chipsRoom)   // [backdrop-cards]
                 return ScrollBarLane.keep(s)
             case .group:
@@ -362,8 +362,8 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
                 // board's own card, as far in as every page's (`BackdropCards.side`).
                 if BackdropCards.on(self) {
                     // 4 pt more than the card's side: the line and the faces start 30 pt in, as every card's rows.
-                    s.contentInsets.leading = BackdropCards.side + 4
-                    s.contentInsets.trailing = BackdropCards.side + 4
+                    s.contentInsets.leading = BackdropCards.side + dp(4)
+                    s.contentInsets.trailing = BackdropCards.side + dp(4)
                     BackdropCards.card(s, on: true, header: true, keepWidth: true)
                     return ScrollBarLane.keep(s)
                 }
@@ -393,7 +393,7 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
             guard let self else { return }
             let count = self.chipCounts[status] ?? 0, selected = status == self.chosen
             let height = KanbanChipView.height(for: self.traitCollection)
-            cell.contentConfiguration = UIHostingConfiguration { KanbanChipView(status: status, count: count, selected: selected, height: height) }
+            cell.contentConfiguration = UIHostingConfiguration { KanbanChipView(status: status, count: count, selected: selected, height: height) }.hqMargins()
                 .margins(.all, 0)
             cell.accessibilityIdentifier = "kanban.chip.\(status)"
             #if targetEnvironment(macCatalyst)
@@ -403,7 +403,7 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
         }
         let taskCell = UICollectionView.CellRegistration<SoftCardListCell, String> { [weak self] cell, _, id in
             guard let self, let row = self.rowModels[id] else { return }
-            cell.contentConfiguration = UIHostingConfiguration { KanbanRowView(row: row) }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { KanbanRowView(row: row) }.hqMargins().margins(.all, 0)
             cell.accessibilityIdentifier = "kanban-task-\(id)"
             // Verify round 3: the group's card shows on the page colour (the default white card had no edge in light).
             cell.configurationUpdateHandler = { cell, state in
@@ -423,14 +423,14 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
             let top = self.emptyTop(estimate: Self.emptyEstimate(button: canAdd && words.isEmpty))   // [mac] Stress test 2026-10-28 #9
             cell.contentConfiguration = UIHostingConfiguration {
                 KanbanEmptyView(status: status, query: words, newTask: canAdd ? { [weak self] in self?.newTask() } : nil, top: top)
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
         }
         let statusCell = UICollectionView.CellRegistration<UICollectionViewCell, String> { [weak self] cell, _, _ in
             guard let self else { return }
             let error = self.store.board == nil ? self.store.boardError : nil
             cell.contentConfiguration = UIHostingConfiguration {
                 KanbanStatusView(loading: self.store.loadingBoard, error: error, retrying: self.retrying) { [weak self] in self?.retry() }
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
         }
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
             elementKind: UICollectionView.elementKindSectionHeader) { [weak self] header, _, path in
@@ -450,18 +450,13 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
     }
 
     private func headerContent(_ key: String) -> UIListContentConfiguration {
-        var content = UIListContentConfiguration.header().hqScaled()
-        content.text = groups.first { $0.key == key }?.heading ?? ""
-        content.textProperties.transform = .none
-        content.textProperties.font = HQFont.preferred(.footnote)
-        content.textProperties.color = HQPalette.label2
+        var content = HQSectionHeaderStyle.content(groups.first { $0.key == key }?.heading ?? "")   // [design-study step 2] the one section header
         content.directionalLayoutMargins.leading = 16
         if Theme.isDesktop {   // [desktoplook2] the desktop's label
             // On the list gutter with the title, the chips and the task box (it sat 16 pt further in).
             content.directionalLayoutMargins.leading = 0
             // A zero margin alone still took the header cell's own 16 pt (the content keeps the larger of the two).
             content.axesPreservingSuperviewLayoutMargins = []
-            content.attributedText = NSAttributedString(string: content.text?.uppercased() ?? "", attributes: DesktopLayout.labelAttributes())
         }
         return content.hqMacSectionHeader()   // [mac] Stress test 2026-10-28 #52
     }
@@ -502,12 +497,12 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
         config.background.strokeColor = MacPush.stroke
         config.background.backgroundColor = MacPush.fill
         config.titleLineBreakMode = .byTruncatingMiddle
-        let button = UIButton(configuration: config)
+        let button = UIButton(configuration: config).hqPad()
         button.showsMenuAsPrimaryAction = true
         button.accessibilityIdentifier = "kanban.board"
         button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         button.heightAnchor.constraint(equalToConstant: MacForm.controlHeight).isActive = true
-        button.widthAnchor.constraint(lessThanOrEqualToConstant: 280).isActive = true
+        button.widthAnchor.constraint(lessThanOrEqualToConstant: dp(280)).isActive = true
         button.configurationUpdateHandler = { button in
             guard var updated = button.configuration else { return }
             updated.background.cornerRadius = MacField.radius
@@ -518,11 +513,11 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
         }
         barBoardButton = button
         let stack = UIStackView(arrangedSubviews: [label, button])
-        stack.spacing = 12
+        stack.spacing = dp(12)
         stack.alignment = .center
         // Align tool title to `MacCanvas.pageLeading` (UIKit starts bar items ~10 pt from the edge).
         stack.isLayoutMarginsRelativeArrangement = true
-        stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: max(0, MacCanvas.pageLeading - 10), bottom: 0, trailing: 0)
+        stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: max(0, MacCanvas.pageLeading - dp(10)), bottom: 0, trailing: 0)
         let lead = UIBarButtonItem(customView: stack)
         lead.hidesSharedBackground = true   // words and a pop-up on the bar, not a glass button
         navigationItem.leftBarButtonItem = lead
@@ -635,7 +630,7 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
         }
         // The name wraps (it was cut to "Release 2…" at accessibility sizes, and it is all that says which board is open).
         config.titleLineBreakMode = .byWordWrapping
-        let button = UIButton(configuration: config)
+        let button = UIButton(configuration: config).hqPad()
         button.titleLabel?.numberOfLines = 0
         button.showsMenuAsPrimaryAction = true
         button.contentHorizontalAlignment = .leading
@@ -647,7 +642,7 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
             button.trailingAnchor.constraint(lessThanOrEqualTo: cell.contentView.trailingAnchor, constant: -ListGutter.side),
             button.topAnchor.constraint(equalTo: cell.contentView.topAnchor),
             button.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor),
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
         ])
         return button
     }
@@ -1360,17 +1355,17 @@ struct KanbanAboutView: View {
         List {
             Section {
                 Text("You don’t run the tasks; your bots do. Put a task in Ready with someone assigned and that bot picks it up within a minute.")
-                    .padding(.vertical, 4)
+                    .padding(.vertical, dp(4))
             }
             Section {
                 ForEach(KanbanModel.statusOrder, id: \.self) { status in
-                    HStack(alignment: .top, spacing: 12) {
+                    HStack(alignment: .top, spacing: dp(12)) {
                         Circle()
                             .fill(KanbanTone.color(status))
-                            .frame(width: 9, height: 9)
-                            .padding(.top, 6)
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
+                            .frame(width: dp(9), height: dp(9))
+                            .padding(.top, dp(6))
+                        VStack(alignment: .leading, spacing: dp(4)) {
+                            HStack(spacing: dp(6)) {
                                 Text(KanbanModel.label(status))
                                     .font(Font.hq(.body).weight(.semibold))
                                     .foregroundStyle(Color.hqLabel)
@@ -1387,7 +1382,7 @@ struct KanbanAboutView: View {
                                 .lineSpacing(1.5)
                         }
                     }
-                    .padding(.vertical, 3)
+                    .padding(.vertical, dp(4))
                 }
             }
             Section {
@@ -1462,7 +1457,7 @@ final class HorizontalEdgeFade: NSObject {
     private weak var scrollView: UIScrollView?
     private let mask = CAGradientLayer()
     private var offsetObserver: NSKeyValueObservation?
-    var width: CGFloat = 20
+    var width: CGFloat = dp(20)
     /// How far in from the row's own edges it is cut (a card's sides on Soft Cards); the fades stand there.
     var sides: (left: CGFloat, right: CGFloat) = (0, 0)
 

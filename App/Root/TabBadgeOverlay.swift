@@ -29,15 +29,15 @@ nonisolated enum TabBadgeLayout {
 
     /// Standard badge height on the floating capsule bar (compact enough that 2–3 digit badges clear adjacent pills on
     /// narrow 5-tab iPhones without burying the icon).
-    static let badgeHeight: CGFloat = 18
+    static let badgeHeight: CGFloat = MacIdiom.pt(18)
     /// Minimum Euclidean gap between a badge and an adjacent tab's selection pill.
-    static let neighborGap: CGFloat = 6
+    static let neighborGap: CGFloat = MacIdiom.pt(6)
     /// Minimum Euclidean inset keeping a badge inside its own tab's curved selection pill.
-    static let ownPillInset: CGFloat = 2.5
+    static let ownPillInset: CGFloat = MacIdiom.half(2.5)
     /// Minimum Euclidean inset keeping a badge inside the outer bar capsule.
-    static let capsuleInset: CGFloat = 4
+    static let capsuleInset: CGFloat = MacIdiom.half(4)
     /// How far inside the icon's right edge the badge's left edge prefers to sit before slot clamping kicks in.
-    static let preferredIconOverlap: CGFloat = 8.5
+    static let preferredIconOverlap: CGFloat = MacIdiom.half(8.5)
 
     /// Computes the badge frame for `slot` and `badgeSize` (a pill of corner radius `badgeSize.height / 2`).
     static func frame(for slot: Slot, badgeSize: CGSize) -> CGRect {
@@ -193,6 +193,7 @@ final class TabBadgeOverlay: UIView {
     private var calm = 0
     private var touching = false
     private var lastBoundsSize: CGSize = .zero
+    private var visibilityObserver: NSObjectProtocol?
 
     /// Visible badge frames by tab index (for unit tests).
     var badgeFramesForTests: [Int: CGRect] {
@@ -215,14 +216,41 @@ final class TabBadgeOverlay: UIView {
         let watch = TouchWatch(target: nil, action: nil)
         watch.onTouch = { [weak self] down in self?.touched(down) }
         bar.addGestureRecognizer(watch)
+        visibilityObserver = NotificationCenter.default.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if !AppVisibility.shared.isVisible {
+                    self.touching = false
+                    self.stopWaiting()
+                }
+            }
+        }
+    }
+
+    isolated deinit {
+        stopWaiting()
+        if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver) }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     override func didMoveToSuperview() {
         super.didMoveToSuperview()
-        if superview == nil { stopWaiting() }
+        if superview == nil {
+            touching = false
+            stopWaiting()
+        }
         refresh()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            touching = false
+            stopWaiting()
+        } else {
+            refresh()
+        }
     }
 
     override func layoutSubviews() {
@@ -300,7 +328,7 @@ final class TabBadgeOverlay: UIView {
     /// Estimates the outer floating capsule rect from the buttons' union + standard 4 pt inset.
     private func measuredCapsule(from buttonRects: [CGRect]) -> CGRect? {
         guard let first = buttonRects.first, let last = buttonRects.last else { return nil }
-        let inset: CGFloat = 4
+        let inset: CGFloat = dp(4)
         let minX = min(first.minX, last.minX) - inset
         let maxX = max(first.maxX, last.maxX) + inset
         let minY = buttonRects.map(\.minY).min()! - inset
@@ -325,7 +353,7 @@ final class TabBadgeOverlay: UIView {
         }
         // Conservative fallback matching iOS 26/27's measured pill (78 pt on a 360 pt capsule with 5 tabs).
         if let capsule, !buttonRects.isEmpty {
-            let room = max(0, capsule.width - 8)
+            let room = max(0, capsule.width - dp(8))
             let estimated = min(DesktopTabBar.Glass.maxButtonWidth, room / CGFloat(buttonRects.count) + 8)
             return max(maxButtonWidth, estimated)
         }
@@ -365,7 +393,7 @@ final class TabBadgeOverlay: UIView {
             badge.isHidden = false
             badge.text = value
             let height = TabBadgeLayout.badgeHeight
-            let width = max(height, ceil(badge.intrinsicContentSize.width) + 8)
+            let width = max(height, ceil(badge.intrinsicContentSize.width) + dp(8))
             badge.frame = TabBadgeLayout.frame(for: slots[index], badgeSize: CGSize(width: width, height: height))
         }
     }
@@ -377,9 +405,11 @@ final class TabBadgeOverlay: UIView {
 
     private func startWaiting() {
         calm = 0
-        guard wait == nil, window != nil, bar?.isHidden == false else { return }
+        guard wait == nil, window != nil, bar?.isHidden == false, AppVisibility.shared.isVisible else { return }
         // motion-ok: moves nothing; it only notices when iOS's own bar animation has finished
-        let link = CADisplayLink(target: self, selector: #selector(step(_:)))
+        let proxy = HQDisplayLinkProxy(owner: self) { overlay, link in overlay.step(link) }
+        let link = CADisplayLink(target: proxy, selector: #selector(HQDisplayLinkProxy.tick(_:)))
+        link.preferredFrameRateRange = HQMotion.smoothFrameRate
         link.add(to: .main, forMode: .common)
         wait = link
         waitStart = CACurrentMediaTime()
@@ -392,7 +422,12 @@ final class TabBadgeOverlay: UIView {
 
     /// At rest for a few frames in a row (or, with no finger down, after 3 s whatever is still moving, such as the
     /// Jobs ring): find the tabs afresh (the picked tab or the order may have changed) and measure.
-    @objc private func step(_ link: CADisplayLink) {
+    private func step(_ link: CADisplayLink) {
+        guard window != nil, bar?.isHidden == false, AppVisibility.shared.isVisible else {
+            touching = false
+            stopWaiting()
+            return
+        }
         if touching { waitStart = link.timestamp; calm = 0; return }
         calm = atRest() ? calm + 1 : 0
         guard calm >= 3 || link.timestamp - waitStart > 3 else { return }
@@ -404,7 +439,7 @@ final class TabBadgeOverlay: UIView {
 
     private func makeBadge() -> UILabel {
         let badge = UILabel()
-        badge.font = .systemFont(ofSize: 12, weight: .semibold)   // a11y-font-ok: iOS's tab bar badge keeps a fixed compact size
+        badge.font = .systemFont(ofSize: dp(12), weight: .semibold)   // a11y-font-ok: iOS's tab bar badge keeps a fixed compact size
         badge.textColor = .white
         badge.textAlignment = .center
         badge.backgroundColor = .systemRed
@@ -449,6 +484,11 @@ private final class TouchWatch: UIGestureRecognizer {
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lifted(event) }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lifted(event) }
+
+    override func reset() {
+        super.reset()
+        onTouch?(false)
+    }
 
     private func lifted(_ event: UIEvent) {
         let left = event.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled } ?? []

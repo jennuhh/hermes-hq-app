@@ -88,15 +88,15 @@ final class ScreenControlBar: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         column.axis = .vertical
-        column.spacing = 8
+        column.spacing = dp(8)
         column.translatesAutoresizingMaskIntoConstraints = false
-        directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
+        directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: dp(16), bottom: 0, trailing: dp(16))
         addSubview(column)
         NSLayoutConstraint.activate([
             column.leadingAnchor.constraint(equalTo: layoutMarginsGuide.leadingAnchor),
             column.trailingAnchor.constraint(equalTo: layoutMarginsGuide.trailingAnchor),
-            column.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            column.topAnchor.constraint(equalTo: topAnchor, constant: dp(8)),
+            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(8)),
         ])
 
         caption.font = HQFont.preferred(.subheadline)
@@ -111,13 +111,13 @@ final class ScreenControlBar: UIView {
         badge.isHidden = true
         who.addArrangedSubview(badge)
         who.addArrangedSubview(caption)
-        who.spacing = 6
+        who.spacing = dp(6)
         who.alignment = .center
-        buttons.spacing = 8
+        buttons.spacing = dp(8)
         buttons.addArrangedSubview(give)
         buttons.addArrangedSubview(force)
         buttons.addArrangedSubview(take)
-        controlRow.spacing = 10
+        controlRow.spacing = dp(10)
         controlRow.alignment = .center
         controlRow.addArrangedSubview(who)
         controlRow.addArrangedSubview(buttons)
@@ -142,7 +142,7 @@ final class ScreenControlBar: UIView {
             mods[which] = button
         }
         for (scroll, row) in [(keysScroll, keysRow), (modsScroll, modsRow)] {
-            row.spacing = 6
+            row.spacing = dp(6)
             row.translatesAutoresizingMaskIntoConstraints = false
             scroll.showsHorizontalScrollIndicator = false
             scroll.alwaysBounceHorizontal = false
@@ -182,7 +182,7 @@ final class ScreenControlBar: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let now = bounds.width < 520
+        let now = bounds.width < dp(520)
         if now != narrow {
             narrow = now
             apply()
@@ -194,15 +194,15 @@ final class ScreenControlBar: UIView {
         config.title = title
         config.titleLineBreakMode = .byWordWrapping
         config.imagePadding = 6
-        let button = UIButton(configuration: config)
+        let button = UIButton(configuration: config).hqPad()
         button.accessibilityIdentifier = id
         button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.addAction(UIAction { _ in run() }, for: .primaryActionTriggered)
-        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        let atLeast = button.widthAnchor.constraint(greaterThanOrEqualToConstant: 120)
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
+        let atLeast = button.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(120))
         atLeast.isActive = true
         wide[button] = atLeast
-        let target = button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        let target = button.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(44))
         target.isActive = true
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         button.setContentHuggingPriority(.defaultHigh, for: .horizontal)
@@ -218,15 +218,15 @@ final class ScreenControlBar: UIView {
     private func key(_ face: String, spoken: String, id: String, _ run: @escaping () -> Void) -> UIButton {
         var config = UIButton.Configuration.hqGlass()
         config.title = face
-        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10)
-        let button = UIButton(configuration: config)
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(10), bottom: dp(6), trailing: dp(10))
+        let button = UIButton(configuration: config).hqPad()
         button.accessibilityLabel = spoken
         button.accessibilityIdentifier = id
         button.showsLargeContentViewer = true
         button.largeContentTitle = spoken
         button.addAction(UIAction { _ in run() }, for: .primaryActionTriggered)
-        button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        button.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
         fixedWidth(button)
         return button
     }
@@ -235,14 +235,14 @@ final class ScreenControlBar: UIView {
         var config = UIButton.Configuration.hqGlass()
         config.image = UIImage(systemName: symbol)
         config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
-        let button = UIButton(configuration: config)
+        let button = UIButton(configuration: config).hqPad()
         button.accessibilityLabel = label
         button.accessibilityIdentifier = id
         button.showsLargeContentViewer = true
         button.largeContentTitle = label
         button.addAction(UIAction { _ in run() }, for: .primaryActionTriggered)
-        button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        button.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
         fixedWidth(button)
         return button
     }
@@ -327,14 +327,14 @@ final class ScreenControlBar: UIView {
         var giveConfig = give.configuration
         giveConfig?.title = keysOnly ? nil : ControlWords.give
         giveConfig?.image = keysOnly ? (UIImage(systemName: "hand.raised.slash") ?? UIImage(systemName: "arrow.uturn.backward")) : nil
-        giveConfig?.contentInsets = keysOnly ? NSDirectionalEdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10) : Self.wordedInsets
+        giveConfig?.contentInsets = keysOnly ? NSDirectionalEdgeInsets(top: dp(6), leading: dp(10), bottom: dp(6), trailing: dp(10)) : Self.wordedInsets
         give.configuration = giveConfig
         give.accessibilityLabel = ControlWords.give
         give.showsLargeContentViewer = keysOnly
         give.largeContentTitle = ControlWords.give
         let inset: CGFloat = keysOnly ? 8 : 10
         for button in specials + Array(mods.values) + [paste, fit] where button.configuration?.contentInsets.leading != inset {
-            button.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: inset, bottom: 6, trailing: inset)
+            button.configuration?.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: inset, bottom: dp(6), trailing: inset)
         }
         column.axis = oneRow ? .horizontal : .vertical
         who.isHidden = keysOnly
@@ -416,8 +416,8 @@ final class ScreenNotesView: UIView {
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -16),
+            stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: dp(16)),
+            stack.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -dp(16)),
             stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
             stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
             fits,
@@ -458,10 +458,10 @@ final class ScreenNotesView: UIView {
         views.append(label)
         if let trailing { views.append(trailing) }
         let line = UIStackView(arrangedSubviews: views)
-        line.spacing = 8
+        line.spacing = dp(8)
         line.alignment = .firstBaseline
         line.isLayoutMarginsRelativeArrangement = true
-        line.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0)
+        line.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(12), leading: 0, bottom: dp(12), trailing: 0)
         return line
     }
 
@@ -470,11 +470,11 @@ final class ScreenNotesView: UIView {
         if let error = model.error, !error.isEmpty {
             var config = UIButton.Configuration.plain()
             config.title = "Dismiss"
-            config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 0)
-            let dismiss = UIButton(configuration: config)
+            config.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(8), bottom: dp(4), trailing: 0)
+            let dismiss = UIButton(configuration: config).hqPad()
             dismiss.accessibilityIdentifier = "screen.error.dismiss"
             // [a11y] A full 44 pt to tap, as the Enable row below it.
-            dismiss.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            dismiss.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
             dismiss.setContentHuggingPriority(.required, for: .horizontal)
             dismiss.setContentCompressionResistancePriority(.required, for: .horizontal)
             dismiss.addAction(UIAction { [weak self] _ in self?.onDismissError?() }, for: .primaryActionTriggered)
@@ -491,13 +491,13 @@ final class ScreenNotesView: UIView {
             config.imagePlacement = .trailing
             config.imagePadding = 6
             config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
-            config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0)
+            config.contentInsets = NSDirectionalEdgeInsets(top: dp(12), leading: 0, bottom: dp(12), trailing: 0)
             config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
                 var out = incoming
                 out.font = HQFont.preferred(.footnote)
                 return out
             }
-            let button = UIButton(configuration: config)
+            let button = UIButton(configuration: config).hqPad()
             button.contentHorizontalAlignment = .leading
             button.accessibilityIdentifier = "screen.enable-control"
             button.addAction(UIAction { [weak self] _ in self?.onEnableControl?() }, for: .primaryActionTriggered)

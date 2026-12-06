@@ -145,7 +145,7 @@ final class StepDetailViewController: UIViewController {
         scroll.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll)
         stack.axis = .vertical
-        stack.spacing = 8
+        stack.spacing = dp(8)
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
         // [mac] The sheet's safe area holds the Mac's sheet edges (`MacSheetEdges`): the cards sat 12 px from the sides
@@ -160,10 +160,10 @@ final class StepDetailViewController: UIViewController {
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 8),
-            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
-            stack.leadingAnchor.constraint(equalTo: sides.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: sides.trailingAnchor, constant: -16),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: dp(8)),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -dp(24)),
+            stack.leadingAnchor.constraint(equalTo: sides.leadingAnchor, constant: dp(16)),
+            stack.trailingAnchor.constraint(equalTo: sides.trailingAnchor, constant: -dp(16)),
         ])
         build()
         if detail?.payloadRef != nil, source != nil { loadServerPage(offset: 0) }
@@ -199,7 +199,7 @@ final class StepDetailViewController: UIViewController {
             sub.accessibilityIdentifier = "step.subtitle"
             stack.addArrangedSubview(sub)
         }
-        if let last = stack.arrangedSubviews.last { stack.setCustomSpacing(16, after: last) }
+        if let last = stack.arrangedSubviews.last { stack.setCustomSpacing(dp(16), after: last) }
         // [screen] The step's screenshot, or the note that the gateway no longer has it.
         if let shot = detail?.screenshot, let screenshotContext {
             let block = StepScreenshotBlock(shot: shot, toolCallId: call.id, context: screenshotContext,
@@ -209,7 +209,7 @@ final class StepDetailViewController: UIViewController {
                 build()
             }
             stack.addArrangedSubview(block)
-            stack.setCustomSpacing(18, after: block)
+            stack.setCustomSpacing(dp(20), after: block)
         }
         let gone = screenshotExpired || detail?.screenshot?.expired == true      // [screen] the Output starts with the note
 
@@ -219,7 +219,7 @@ final class StepDetailViewController: UIViewController {
         if !diff.isEmpty, diff.count <= StepRules.pageSize {
             addLabel("Changes")
             stack.addArrangedSubview(DiffPanel(lines: StepRules.diffLines(diff)))
-            stack.setCustomSpacing(18, after: stack.arrangedSubviews.last!)
+            stack.setCustomSpacing(dp(20), after: stack.arrangedSubviews.last!)
         } else if !diff.isEmpty {
             addSection("Changes", diff)
         }
@@ -240,17 +240,17 @@ final class StepDetailViewController: UIViewController {
             block.onRetry = { [weak self] in self?.loadServerPage(offset: self?.serverPages.last ?? 0) }
             serverBlock = block
             stack.addArrangedSubview(block)
-            stack.setCustomSpacing(18, after: block)
+            stack.setCustomSpacing(dp(20), after: block)
             updateServerPager()
         } else if let detail {
             if detail.stdout != nil || detail.stderr != nil {
                 addSection("Output", detail.stdout)
-                addSection("Error output", detail.stderr)
+                addSection("Error Output", detail.stderr)
             } else if !(isEdit && !diff.isEmpty) {
                 let text = detail.errorText ?? detail.detail ?? call.summary
                 addSection(call.state == .failed ? "Error" : "Output", gone ? ToolScreenshots.expiredOutput(text) : text)   // [screen]
             }
-            if Self.isTerminal(call), let code = detail.exitCode, code != 0 { addSection("Exit code", String(code), mono: false) }
+            if Self.isTerminal(call), let code = detail.exitCode, code != 0 { addSection("Exit Code", String(code), mono: false) }
         } else {
             addSection(call.state == .failed ? "Error" : "Output", call.summary)
         }
@@ -275,7 +275,7 @@ final class StepDetailViewController: UIViewController {
         if DeviceWord.isMac {
             config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(font: HQFont.preferred(.body), scale: .small)
         }
-        let copy = UIButton(configuration: config, primaryAction: UIAction { [weak self] action in self?.copyAll(action.sender as? UIButton) })
+        let copy = UIButton(configuration: config, primaryAction: UIAction { [weak self] action in self?.copyAll(action.sender as? UIButton) }).hqPad()
         copy.accessibilityIdentifier = "sheet.copy"
         let row = UIStackView(arrangedSubviews: [copy, UIView()])
         stack.addArrangedSubview(row)
@@ -285,7 +285,7 @@ final class StepDetailViewController: UIViewController {
         let label = ShelfText.label(HQFont.preferred(.footnote), color: ChatPalette.label2)
         label.text = text
         stack.addArrangedSubview(label)
-        stack.setCustomSpacing(6, after: label)
+        stack.setCustomSpacing(dp(6), after: label)
     }
 
     private func addSection(_ name: String, _ value: String?, mono: Bool = true) {
@@ -295,7 +295,7 @@ final class StepDetailViewController: UIViewController {
         addLabel(name)
         let block = PagedTextBlock(text: value, mono: mono)
         stack.addArrangedSubview(block)
-        stack.setCustomSpacing(18, after: block)
+        stack.setCustomSpacing(dp(20), after: block)
     }
 
     // MARK: Server output
@@ -358,10 +358,7 @@ final class StepDetailViewController: UIViewController {
             if let extra { all.append(extra) }
             UIPasteboard.general.string = all.joined(separator: "\n\n")
             Haptics.play(.success)
-            var config = button?.configuration
-            config?.title = note ?? "Copied"
-            config?.image = UIImage(systemName: "checkmark")
-            button?.configuration = config
+            HQToast.copied(note ?? "Copied", over: button ?? view)   // [toast] the one "Copied" (with what it held back)
         }
         guard detail?.payloadRef != nil, let source else { finish(nil, note: nil); return }
         Task {
@@ -381,10 +378,10 @@ final class StepDetailViewController: UIViewController {
 final class PagedTextBlock: UIView {
     private let body = UITextView()
     private let pager = UIStackView()
-    private let previousButton = UIButton(type: .system)
-    private let nextButton = UIButton(type: .system)
+    private let previousButton = UIButton(type: .system).hqPad()
+    private let nextButton = UIButton(type: .system).hqPad()
     private let position = UILabel()
-    private let retry = UIButton(type: .system)
+    private let retry = UIButton(type: .system).hqPad()
     private(set) var fullText: String
     private var page = 0
     var onPrevious: (() -> Void)?
@@ -402,7 +399,7 @@ final class PagedTextBlock: UIView {
         body.isEditable = false
         body.isScrollEnabled = false
         body.backgroundColor = .clear
-        body.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        body.textContainerInset = UIEdgeInsets(top: dp(12), left: dp(12), bottom: dp(12), right: dp(12))
         body.textContainer.lineFragmentPadding = 0
         body.adjustsFontForContentSizeCategory = true
         body.textColor = ChatPalette.label
@@ -413,13 +410,13 @@ final class PagedTextBlock: UIView {
         position.textAlignment = .center
         previousButton.addAction(UIAction { [weak self] _ in self?.go(-1) }, for: .touchUpInside)
         nextButton.addAction(UIAction { [weak self] _ in self?.go(1) }, for: .touchUpInside)
-        for b in [previousButton, nextButton] { b.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true }
+        for b in [previousButton, nextButton] { b.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true }
         pager.addArrangedSubview(previousButton)
         pager.addArrangedSubview(position)
         pager.addArrangedSubview(nextButton)
         pager.distribution = .equalSpacing
         pager.isLayoutMarginsRelativeArrangement = true
-        pager.layoutMargins = UIEdgeInsets(top: 0, left: 12, bottom: 4, right: 12)
+        pager.layoutMargins = UIEdgeInsets(top: 0, left: dp(12), bottom: dp(4), right: dp(12))
         retry.isHidden = true
         retry.titleLabel?.numberOfLines = 0
         retry.addAction(UIAction { [weak self] _ in self?.onRetry?() }, for: .touchUpInside)
@@ -520,8 +517,8 @@ final class DiffPanel: UIView {
             column.addArrangedSubview(label)
         }
         NSLayoutConstraint.activate([
-            column.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            column.topAnchor.constraint(equalTo: topAnchor, constant: dp(8)),
+            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(8)),
             column.leadingAnchor.constraint(equalTo: leadingAnchor),
             column.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
@@ -543,7 +540,7 @@ final class DiffPanel: UIView {
 /// A label with padding around its text: lines break at the padded width and are drawn inside it (a wrapping label
 /// that only inset its drawing broke lines 24 pt too wide and clipped their ends).
 final class PaddedLabel: UILabel {
-    var padding = UIEdgeInsets(top: 1, left: 12, bottom: 1, right: 12) { didSet { invalidateIntrinsicContentSize() } }
+    var padding = UIEdgeInsets(top: 1, left: dp(12), bottom: 1, right: dp(12)) { didSet { invalidateIntrinsicContentSize() } }
 
     override func textRect(forBounds bounds: CGRect, limitedToNumberOfLines numberOfLines: Int) -> CGRect {
         let inner = super.textRect(forBounds: bounds.inset(by: padding), limitedToNumberOfLines: numberOfLines)
@@ -592,8 +589,8 @@ final class StepsListViewController: UITableViewController {
         tableView.separatorStyle = .none
         tableView.sectionHeaderTopPadding = 0
         tableView.sectionHeaderHeight = 0
-        tableView.tableHeaderView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: 4))
-        tableView.tableFooterView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: 12))
+        tableView.tableHeaderView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: dp(4)))
+        tableView.tableFooterView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: dp(12)))
         dressForPanel()
         updateSubtitle()
         let copy = UIBarButtonItem(title: "Copy", image: nil, primaryAction: UIAction { [weak self] _ in self?.copyAll() })
@@ -624,8 +621,8 @@ final class StepsListViewController: UITableViewController {
         NSLayoutConstraint.activate([
             label.titleCentre.constraint(equalTo: host.centerYAnchor, constant: -MacInset.emptyLift),   // [Mac AAA 2026-11-16]
             label.centerXAnchor.constraint(equalTo: host.centerXAnchor),
-            label.leadingAnchor.constraint(greaterThanOrEqualTo: host.leadingAnchor, constant: 24),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: host.trailingAnchor, constant: -24),
+            label.leadingAnchor.constraint(greaterThanOrEqualTo: host.leadingAnchor, constant: dp(24)),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: host.trailingAnchor, constant: -dp(24)),
         ])
         tableView.backgroundView = host
     }
@@ -652,7 +649,7 @@ final class StepsListViewController: UITableViewController {
     private func dressForPanel() {
         guard compact else { return }
         InspectorLook.dress(tableView)
-        tableView.tableFooterView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: 12))
+        tableView.tableFooterView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: dp(12)))
     }
 
     /// The live list moved on.
@@ -708,10 +705,10 @@ final class StepsListViewController: UITableViewController {
         label.translatesAutoresizingMaskIntoConstraints = false
         host.addSubview(label)
         NSLayoutConstraint.activate([
-            label.topAnchor.constraint(equalTo: host.topAnchor, constant: 16),
-            label.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 16),
-            label.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -16),
-            label.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -16),
+            label.topAnchor.constraint(equalTo: host.topAnchor, constant: dp(16)),
+            label.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: dp(16)),
+            label.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -dp(16)),
+            label.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -dp(16)),
         ])
         return host
     }
@@ -730,12 +727,7 @@ final class StepsListViewController: UITableViewController {
     private func copyAll() {
         UIPasteboard.general.string = steps.map { ToolLines.line($0.call).copyText }.joined(separator: "\n")
         Haptics.play(.success)
-        // "Copied" for a moment, as a step sheet's own Copy says it. Its own item: on the Mac the trailing item is the
-        // parked Done (`SheetStyle`), so Copy never changed (stress test 2026-10-31).
-        let item = copyItem
-        item?.title = "Copied"
-        HQAnnounce.say("Copied")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak item] in item?.title = "Copy" }
+        HQToast.copied(in: self)   // [toast] the one "Copied"
     }
 }
 
@@ -767,10 +759,10 @@ final class StepLineCell: UITableViewCell {
 
     static let codeLineCount = 3
     /// Words inside a card, from its edges; the code block's corners are the card's less this, so the two nest.
-    static let cardPadding: CGFloat = 12
-    static let codeRadius: CGFloat = 8
+    static let cardPadding: CGFloat = MacIdiom.pt(12)
+    static let codeRadius: CGFloat = MacIdiom.pt(8)
     /// The glass between two cards.
-    static let cardGap: CGFloat = 8
+    static let cardGap: CGFloat = MacIdiom.pt(8)
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         backgroundConfiguration = .clear()
@@ -801,14 +793,14 @@ final class StepLineCell: UITableViewCell {
         spinner.setContentHuggingPriority(.required, for: .horizontal)
 
         codeLines.axis = .vertical
-        codeLines.spacing = 2
+        codeLines.spacing = dp(2)
         codeLines.translatesAutoresizingMaskIntoConstraints = false
         code.addSubview(codeLines)
         NSLayoutConstraint.activate([
-            codeLines.topAnchor.constraint(equalTo: code.topAnchor, constant: 7),
-            codeLines.bottomAnchor.constraint(equalTo: code.bottomAnchor, constant: -7),
-            codeLines.leadingAnchor.constraint(equalTo: code.leadingAnchor, constant: 10),
-            codeLines.trailingAnchor.constraint(equalTo: code.trailingAnchor, constant: -10),
+            codeLines.topAnchor.constraint(equalTo: code.topAnchor, constant: dp(8)),
+            codeLines.bottomAnchor.constraint(equalTo: code.bottomAnchor, constant: -dp(8)),
+            codeLines.leadingAnchor.constraint(equalTo: code.leadingAnchor, constant: dp(10)),
+            codeLines.trailingAnchor.constraint(equalTo: code.trailingAnchor, constant: -dp(10)),
         ])
         for _ in 0...Self.codeLineCount {      // the lines, then "+N more lines"
             let label = UILabel()
@@ -826,12 +818,12 @@ final class StepLineCell: UITableViewCell {
         note.numberOfLines = 1
 
         let head = UIStackView(arrangedSubviews: [text, meta, spinner, chevron])
-        head.spacing = 6
+        head.spacing = dp(6)
         head.alignment = .firstBaseline
         let column = UIStackView(arrangedSubviews: [head, code, note])
         column.axis = .vertical
-        column.spacing = 8
-        column.setCustomSpacing(6, after: code)
+        column.spacing = dp(8)
+        column.setCustomSpacing(dp(6), after: code)
 
         for v in [card, hoverFill, railUp, railDown, badge, badgeWash, emoji, column] as [UIView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -873,23 +865,23 @@ final class StepLineCell: UITableViewCell {
             badgeWash.trailingAnchor.constraint(equalTo: badge.trailingAnchor),
             emoji.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
             emoji.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
-            railUp.widthAnchor.constraint(equalToConstant: 2),
+            railUp.widthAnchor.constraint(equalToConstant: dp(2)),
             railUp.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
             railUp.topAnchor.constraint(equalTo: contentView.topAnchor),
-            railUp.bottomAnchor.constraint(equalTo: badge.topAnchor, constant: -4),
-            railDown.widthAnchor.constraint(equalToConstant: 2),
+            railUp.bottomAnchor.constraint(equalTo: badge.topAnchor, constant: -dp(4)),
+            railDown.widthAnchor.constraint(equalToConstant: dp(2)),
             railDown.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
-            railDown.topAnchor.constraint(equalTo: badge.bottomAnchor, constant: 4),
+            railDown.topAnchor.constraint(equalTo: badge.bottomAnchor, constant: dp(4)),
             railDown.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: Self.cardGap / 2),
             card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Self.cardGap / 2),
-            card.leadingAnchor.constraint(equalTo: badge.trailingAnchor, constant: 10),
+            card.leadingAnchor.constraint(equalTo: badge.trailingAnchor, constant: dp(10)),
             card.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
             column.topAnchor.constraint(equalTo: card.topAnchor, constant: pad),
             column.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -pad),
-            column.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: pad + 2),
-            column.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -pad - 2),
-            card.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
+            column.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: pad + dp(2)),
+            column.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -pad - dp(2)),
+            card.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(48)),
         ])
     }
 

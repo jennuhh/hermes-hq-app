@@ -378,7 +378,7 @@ public sealed class BrowserViewerController : IBrowserStageHost
 
     // ------------------------------------------------------------------ Activity & watch session
 
-    private BrowserRow? Row => Scope.Row(Service.Activity.Rows);
+    private BrowserRow? Row => Scope.ViewerRow(Service.Activity.Rows);
 
     private void UpdateShown()
     {

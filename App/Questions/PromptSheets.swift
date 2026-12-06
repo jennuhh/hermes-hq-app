@@ -181,7 +181,7 @@ final class PromptSheetController: UIViewController, UITextFieldDelegate, UIAdap
         scroll.keyboardDismissMode = .interactive
         view.addSubview(scroll)
         stack.axis = .vertical
-        stack.spacing = 12
+        stack.spacing = dp(12)
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -189,14 +189,14 @@ final class PromptSheetController: UIViewController, UITextFieldDelegate, UIAdap
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 8),
-            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
-            stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -20),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: dp(8)),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -dp(24)),
+            stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: dp(20)),
+            stack.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -dp(20)),
         ])
         // [glass-design] The explanation, with the missing-command line or the key under it, is one card on the glass
         // (a paragraph never stands on the blurred chat); off the glass the words sit on the page as before.
-        let words = SheetGlassCard(spacing: 12)
+        let words = SheetGlassCard(spacing: dp(12))
         words.verticalPadding = 14
         let text = label(copy.text, style: .body, color: HQPalette.label)
         text.accessibilityIdentifier = "prompt.text"
@@ -221,7 +221,7 @@ final class PromptSheetController: UIViewController, UITextFieldDelegate, UIAdap
         if let command = copy.command {
             let heading = label(paired ? "\(botLead) wants to run" : "Command", style: .footnote, color: HQPalette.label2)
             stack.addArrangedSubview(heading)
-            stack.setCustomSpacing(6, after: heading)
+            stack.setCustomSpacing(dp(6), after: heading)
             let block = PromptCommandBlock(command: command)
             block.onShowAll = { [weak self] in self?.showWholeCommand() }
             stack.addArrangedSubview(block)
@@ -247,7 +247,7 @@ final class PromptSheetController: UIViewController, UITextFieldDelegate, UIAdap
             group.addArrangedSubview(field)
         }
         fieldGroup = group
-        stack.setCustomSpacing(16, after: stack.arrangedSubviews.last ?? words)
+        stack.setCustomSpacing(dp(16), after: stack.arrangedSubviews.last ?? words)
         stack.addArrangedSubview(group)
         if Self.siteBoxesEverywhere || OnePasswordAllowModel.known.supported { useWebFields() }
         if wordsLast {
@@ -255,8 +255,8 @@ final class PromptSheetController: UIViewController, UITextFieldDelegate, UIAdap
             note.accessibilityIdentifier = "prompt.text"
             let row = UIStackView(arrangedSubviews: [note])
             row.isLayoutMarginsRelativeArrangement = true
-            row.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
-            stack.setCustomSpacing(8, after: group)
+            row.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: dp(16), bottom: 0, trailing: dp(16))
+            stack.setCustomSpacing(dp(8), after: group)
             stack.addArrangedSubview(row)
         }
         // [glass-design] The red decline as the sheets' solid action (the plain red word read 3.5:1 on the glass); the
@@ -264,21 +264,21 @@ final class PromptSheetController: UIViewController, UITextFieldDelegate, UIAdap
         // the sheet and 44 pt tall it read as a bar, not a button (stress test 2026-10-31).
         var decline = UIButton.Configuration.hqSheetAction(destructive: true)
         decline.title = copy.decline
-        let declineButton = UIButton(configuration: decline, primaryAction: UIAction { [weak self] _ in self?.send("") })
+        let declineButton = UIButton(configuration: decline, primaryAction: UIAction { [weak self] _ in self?.send("") }).hqPad()
         declineButton.accessibilityIdentifier = "prompt.decline"
         self.declineButton = declineButton
-        if !DeviceWord.isMac { declineButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true }
+        if !DeviceWord.isMac { declineButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true }
         let declineRow = UIStackView(arrangedSubviews: [declineButton])
         if paired {
             var send = UIButton.Configuration.hqSheetProminent()
             send.title = copy.primary
-            let sendButton = UIButton(configuration: send, primaryAction: UIAction { [weak self] _ in self?.primaryTapped() })
+            let sendButton = UIButton(configuration: send, primaryAction: UIAction { [weak self] _ in self?.primaryTapped() }).hqPad()
             sendButton.accessibilityIdentifier = "prompt.primary"
-            if !DeviceWord.isMac { sendButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true }
+            if !DeviceWord.isMac { sendButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true }
             pairedPrimary = sendButton
             declineRow.addArrangedSubview(sendButton)
             declineRow.axis = .horizontal
-            declineRow.spacing = 10
+            declineRow.spacing = dp(10)
             declineRow.distribution = DeviceWord.isMac ? .fill : .fillEqually
             if DeviceWord.isMac { declineRow.insertArrangedSubview(UIView(), at: 0) }
         } else {
@@ -365,13 +365,13 @@ final class PromptSheetController: UIViewController, UITextFieldDelegate, UIAdap
         look.image = UIImage(systemName: "arrow.right.arrow.left")
         look.imagePadding = 6
         look.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(scale: .small)
-        let button = UIButton(configuration: look, primaryAction: UIAction { [weak self] _ in self?.openMove() })
+        let button = UIButton(configuration: look, primaryAction: UIAction { [weak self] _ in self?.openMove() }).hqPad()
         button.accessibilityIdentifier = "prompt.move-1password"
-        if !DeviceWord.isMac { button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true }
+        if !DeviceWord.isMac { button.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true }
         let row = UIStackView(arrangedSubviews: [button])
         row.axis = .vertical
         row.alignment = .center
-        stack.setCustomSpacing(10, after: stack.arrangedSubviews.last ?? stack)
+        stack.setCustomSpacing(dp(10), after: stack.arrangedSubviews.last ?? stack)
         stack.addArrangedSubview(row)
         moveButton = button
     }
@@ -474,7 +474,7 @@ final class PromptSheetController: UIViewController, UITextFieldDelegate, UIAdap
         f.smartDashesType = .no
         f.spellCheckingType = .no
         f.delegate = self
-        f.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
+        f.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(48)).isActive = true
         f.addTarget(self, action: #selector(changed), for: .editingChanged)
         switch kind {
         case .secure(let placeholder):
@@ -614,7 +614,7 @@ final class PromptCommandBlock: UIView {
     static let maxLines = 8
     var onShowAll: (() -> Void)?
     private let body = UITextView(usingTextLayoutManager: false)
-    private let showAll = UIButton(type: .system)
+    private let showAll = UIButton(type: .system).hqPad()
     private let text: NSAttributedString
     private let font: UIFont
     private let preCut: Bool
@@ -629,7 +629,7 @@ final class PromptCommandBlock: UIView {
         super.init(frame: .zero)
         let card = UIView()
         card.backgroundColor = HQPalette.sheetCard   // [glass-design] frosted on a glass sheet, solid off it
-        card.layer.cornerRadius = 14
+        card.layer.cornerRadius = dp(14)
         card.layer.cornerCurve = .continuous
         card.hqGlassEdge()
         card.translatesAutoresizingMaskIntoConstraints = false
@@ -637,7 +637,7 @@ final class PromptCommandBlock: UIView {
         body.isEditable = false
         body.isScrollEnabled = false
         body.backgroundColor = .clear
-        body.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        body.textContainerInset = UIEdgeInsets(top: dp(12), left: dp(12), bottom: dp(12), right: dp(12))
         body.textContainer.lineFragmentPadding = 0
         body.textContainer.maximumNumberOfLines = Self.maxLines
         body.textContainer.lineBreakMode = .byTruncatingTail
@@ -675,7 +675,7 @@ final class PromptCommandBlock: UIView {
             body.leadingAnchor.constraint(equalTo: card.leadingAnchor),
             body.trailingAnchor.constraint(equalTo: card.trailingAnchor),
             body.bottomAnchor.constraint(equalTo: card.bottomAnchor),
-            showAll.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            showAll.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
         ])
     }
 
@@ -706,9 +706,9 @@ final class PromptCommandBlock: UIView {
 }
 
 private final class InsetTextField: UITextField {
-    override func textRect(forBounds bounds: CGRect) -> CGRect { bounds.insetBy(dx: 16, dy: 0) }
-    override func editingRect(forBounds bounds: CGRect) -> CGRect { bounds.insetBy(dx: 16, dy: 0) }
-    override func placeholderRect(forBounds bounds: CGRect) -> CGRect { bounds.insetBy(dx: 16, dy: 0) }
+    override func textRect(forBounds bounds: CGRect) -> CGRect { bounds.insetBy(dx: dp(16), dy: 0) }
+    override func editingRect(forBounds bounds: CGRect) -> CGRect { bounds.insetBy(dx: dp(16), dy: 0) }
+    override func placeholderRect(forBounds bounds: CGRect) -> CGRect { bounds.insetBy(dx: dp(16), dy: 0) }
 }
 
 // MARK: - The chip
@@ -743,7 +743,7 @@ final class PromptChipView: UIView {
         label.textColor = ChatPalette.label
         label.lineBreakMode = .byTruncatingTail
         let row = UIStackView(arrangedSubviews: [icon, label])
-        row.spacing = 6
+        row.spacing = dp(6)
         row.alignment = .center
         row.isUserInteractionEnabled = false
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -753,11 +753,11 @@ final class PromptChipView: UIView {
             glass.bottomAnchor.constraint(equalTo: bottomAnchor),
             glass.leadingAnchor.constraint(equalTo: leadingAnchor),
             glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 16),
-            row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -16),
+            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(16)),
+            row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(16)),
             row.centerYAnchor.constraint(equalTo: glass.contentView.centerYAnchor),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            row.topAnchor.constraint(greaterThanOrEqualTo: glass.contentView.topAnchor, constant: 8),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
+            row.topAnchor.constraint(greaterThanOrEqualTo: glass.contentView.topAnchor, constant: dp(8)),
         ])
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
         isAccessibilityElement = true

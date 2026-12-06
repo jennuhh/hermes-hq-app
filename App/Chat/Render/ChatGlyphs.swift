@@ -248,7 +248,8 @@ nonisolated enum BubbleShape {
     nonisolated(unsafe) private static var cachedRadius: CGFloat = -1
     private static let lock = NSLock()
 
-    /// All four corners match Theme › Bubble Corners equally, with no chat bubble tail.
+    /// Standard bubbles round outer corners to `ChatMetrics.bubbleRadius` and tighten consecutive grouped inner
+    /// speaking-side corners to Sand's `6 pt` (`joinsAbove` / `joinsBelow`) on both iOS and Mac.
     static func path(_ key: Key) -> CGPath {
         // [desktoplook] The Desktop Look's box: no tail, never joined corners (not cached: the cache holds the standard
         // look's shapes). [desktop-corners] Its corners are the look's own Corners (the desktop's 4 pt unless another
@@ -260,12 +261,17 @@ nonisolated enum BubbleShape {
             return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
         }
         let r = ChatMetrics.bubbleRadius
-        let cacheKey = Key(width: key.width, height: key.height, mine: false, joinsAbove: false, joinsBelow: false, tail: false)
+        let grouped = r >= 12 && (key.joinsAbove || key.joinsBelow)
+        let cacheKey = Key(width: key.width, height: key.height,
+                           mine: grouped ? key.mine : false,
+                           joinsAbove: grouped ? key.joinsAbove : false,
+                           joinsBelow: grouped ? key.joinsBelow : false,
+                           tail: false)
         lock.lock()
         if r != cachedRadius { cache.removeAll(); cachedRadius = r }
         if let p = cache[cacheKey] { lock.unlock(); return p }
         lock.unlock()
-        let p = make(cacheKey, radius: r)
+        let p = make(cacheKey, radius: r, grouped: grouped)
         lock.lock()
         if cache.count > 2000 { cache.removeAll() }
         if r == cachedRadius { cache[cacheKey] = p }
@@ -274,13 +280,33 @@ nonisolated enum BubbleShape {
     }
 
     /// The iOS look's outline with a corner of `radius`, not cached: Theme › Bubble Corners previews it as it moves.
-    static func path(_ key: Key, radius: CGFloat) -> CGPath { make(key, radius: radius) }
+    static func path(_ key: Key, radius: CGFloat) -> CGPath { make(key, radius: radius, grouped: false) }
 
-    private static func make(_ k: Key, radius r: CGFloat) -> CGPath {
+    private static func make(_ k: Key, radius r: CGFloat, grouped: Bool) -> CGPath {
         let rect = CGRect(x: 0, y: 0, width: k.width, height: k.height)
-        // All four corners match Theme › Bubble Corners equally, with no chat bubble tail.
         let corner = max(0, min(r, min(rect.width, rect.height) / 2))
         guard corner > 0 else { return CGPath(rect: rect, transform: nil) }
-        return CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+        guard grouped else {
+            return CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+        }
+        // Sand grouped bubble geometry: inner speaking-side corners tighten to 6 pt (`border-*-radius: 6px`).
+        let inner = min(6, corner)
+        let tl = (!k.mine && k.joinsAbove) ? inner : corner
+        let tr = (k.mine && k.joinsAbove) ? inner : corner
+        let bl = (!k.mine && k.joinsBelow) ? inner : corner
+        let br = (k.mine && k.joinsBelow) ? inner : corner
+        let path = CGMutablePath()
+        let minX = rect.minX, maxX = rect.maxX, minY = rect.minY, maxY = rect.maxY
+        path.move(to: CGPoint(x: minX + tl, y: minY))
+        path.addLine(to: CGPoint(x: maxX - tr, y: minY))
+        path.addArc(tangent1End: CGPoint(x: maxX, y: minY), tangent2End: CGPoint(x: maxX, y: minY + tr), radius: tr)
+        path.addLine(to: CGPoint(x: maxX, y: maxY - br))
+        path.addArc(tangent1End: CGPoint(x: maxX, y: maxY), tangent2End: CGPoint(x: maxX - br, y: maxY), radius: br)
+        path.addLine(to: CGPoint(x: minX + bl, y: maxY))
+        path.addArc(tangent1End: CGPoint(x: minX, y: maxY), tangent2End: CGPoint(x: minX, y: maxY - bl), radius: bl)
+        path.addLine(to: CGPoint(x: minX, y: minY + tl))
+        path.addArc(tangent1End: CGPoint(x: minX, y: minY), tangent2End: CGPoint(x: minX + tl, y: minY), radius: tl)
+        path.closeSubpath()
+        return path
     }
 }

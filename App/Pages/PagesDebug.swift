@@ -68,7 +68,7 @@ enum PagesDebug {
                 for _ in 0..<60 where MainTabController.current?.view.window == nil { try? await Task.sleep(for: .milliseconds(500)) }
                 try? await Task.sleep(for: .seconds(2))
                 MainTabController.current?.view.window?.windowScene?.requestGeometryUpdate(
-                    .Mac(systemFrame: CGRect(x: 80, y: 80, width: size[0], height: size[1]))) { _ in }
+                    .Mac(systemFrame: CGRect(x: dp(80), y: dp(80), width: size[0], height: size[1]))) { _ in }
             }
         }
         #endif

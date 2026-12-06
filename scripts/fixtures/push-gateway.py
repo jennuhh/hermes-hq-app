@@ -20,7 +20,7 @@ Fixture control:
                         older one is "not out yet" for the app, and the install leaves the plugin outdated)
   GET  /__fixture/push  {devices, removed, approvals, calls}
   POST /__fixture/push/reset
-  POST /__fixture/push/deliver  {kind: turnDone|approval, profile, text?, request?}  -> xcrun simctl push to --sim/--bundle
+  POST /__fixture/push/deliver  {kind: turnDone|approval|read, profile, text?, request?}  -> xcrun simctl push to --sim/--bundle
 [device-access] hermes-hq-push 0.9.21's Device Access routes (device_access.py), the phone's side:
   PUT    /api/plugins/hermes-hq-push/device-access/<id>                what the phone shares {access, account, name, platform}
   DELETE /api/plugins/hermes-hq-push/device-access/<id>
@@ -40,7 +40,7 @@ Fixture control:
 import hashlib, importlib.util, json, os, pathlib, re, subprocess, sys, tempfile, threading
 from urllib.parse import urlparse
 
-REF = pathlib.Path('/Users/me/Projects/hermes-hq-native-ref238/scripts')
+REF = pathlib.Path(os.environ.get('HQN_REF', '/Users/me/Projects/hermes-hq-native-ref238')) / 'scripts'
 _spec = importlib.util.spec_from_file_location('hqn_push_perf', REF / 'performance-fixture-gateway.py')
 perf = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(perf)
@@ -84,6 +84,9 @@ def payload(body):
     dispatch = {'kind': kind, 'session': session, 'profile': profile}
     if account:
         dispatch['account'] = account
+    if kind == 'read':
+        # Issue 784: the chat was read on another device (hermes-hq-push's silent push): its alerts leave this one.
+        return {'Simulator Target Bundle': SIM['bundle'], 'aps': {'content-available': 1}, 'dispatch': {**dispatch, 'settled': True}}
     aps = {'sound': 'default', 'interruption-level': 'active', 'thread-id': session}
     if kind == 'approval':
         request = body.get('request', 'req_fixture_1')
@@ -357,14 +360,14 @@ def handler(gateway):
                 body = self.body()
                 if not SIM['udid'] or not SIM['bundle']:
                     return self.reply(409, {'detail': 'start the fixture with --sim and --bundle'})
-                with tempfile.NamedTemporaryFile('w', suffix='.apns', delete=False) as handle:
-                    json.dump(payload(body), handle)
-                    name = handle.name
-                try:
-                    done = subprocess.run(['xcrun', 'simctl', 'push', SIM['udid'], SIM['bundle'], name], capture_output=True, text=True, timeout=30)
-                finally:
-                    os.unlink(name)
-                return self.reply(200 if done.returncode == 0 else 500, {'ok': done.returncode == 0, 'stderr': done.stderr[-300:]})
+                built = payload(body)
+                if built['aps'].get('content-available'):
+                    # A silent push (kind "read"): the simulator refuses one with no words (UNErrorDomain 1401, after
+                    # about 7 s, longer than a test waits), so it goes with words at once, as Device Access's wake-up
+                    # falls back to: they still reach application(_:didReceiveRemoteNotification:fetchCompletionHandler:).
+                    built['aps']['alert'] = {'title': 'Fixture', 'body': 'Silent push stand-in'}
+                ok, err = simctl_push(built)
+                return self.reply(200 if ok else 500, {'ok': ok, 'stderr': err})
             return super().do_POST()
     return Handler
 

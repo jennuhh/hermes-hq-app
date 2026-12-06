@@ -34,7 +34,7 @@ nonisolated enum HQPalette {
         #if targetEnvironment(macCatalyst)
         if traits[MacGlassCanvasTrait.self], MacGlassShell.isTransparencyEnabled {
             let dark = traits.userInterfaceStyle == .dark
-            return dark ? UIColor(white: 1, alpha: 0.025) : UIColor(white: 0, alpha: 0.022)
+            return dark ? UIColor(white: 1, alpha: 0.04) : UIColor(white: 0, alpha: 0.04)
         }
         #endif
         return groupedPage.resolvedColor(with: traits)
@@ -116,7 +116,7 @@ nonisolated enum HQPalette {
     /// The frosted card itself, for a surface that is always on glass (the model panel) whatever the trait says.
     static let glassPane = UIColor { @Sendable traits in
         if traits.userInterfaceStyle == .dark, ThemeTable.set(generation: traits[ThemeGenerationTrait.self]).groupedPageIsSystem {
-            return UIColor(white: 1, alpha: 0.07)
+            return UIColor(white: 1, alpha: 0.08)
         }
         return solidSheetCard.resolvedColor(with: traits).withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.4 : 0.55)
     }
@@ -403,7 +403,7 @@ private final class EdgeHostScrollView: UIScrollView {
     /// [backdrop-ink] The page this host is on (found once).
     private weak var page: UIViewController?
     /// How far past the header the soft edge reaches once rows are under it (none at rest: the first row stays sharp).
-    private static let reachBelow: CGFloat = 16
+    private static let reachBelow: CGFloat = MacIdiom.pt(16)
     /// A list this close to its top is at rest: it settles on a whole pixel, which an inset need not be.
     private static let restSlack: CGFloat = 0.5
     #if targetEnvironment(macCatalyst)
@@ -433,7 +433,7 @@ private final class EdgeHostScrollView: UIScrollView {
     /// `SoftCard.tint`), fading out under the header, so the bar's words stand on what the cards' words stand on.
     private let cardBand = UIView()
     private let cardFade = CAGradientLayer()
-    private static let cardFadeHeight: CGFloat = 18
+    private static let cardFadeHeight: CGFloat = MacIdiom.pt(18)
 
     isolated deinit {
         if let a11yToken { NotificationCenter.default.removeObserver(a11yToken) }

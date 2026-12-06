@@ -76,14 +76,24 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
                                        services: model.services as? AppModel)
     }
 
-    deinit {
+    isolated deinit {
         loadTask?.cancel()
         watchdog?.cancel()
+        web?.stopLoading()
+        web?.pauseAllMediaPlayback()
+        web?.configuration.userContentController.removeAllScriptMessageHandlers()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        web?.setAllMediaPlaybackSuspended(false)
         installBarItemTips()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        web?.pauseAllMediaPlayback()
+        web?.setAllMediaPlaybackSuspended(true)
     }
 
     override func viewDidLayoutSubviews() {
@@ -303,7 +313,7 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
 
     /// [plugin-pages-more] The bots that have this page; picking one shows its page in this one's place.
     private func botMenu() -> UIMenu {
-        UIMenu(title: "Show for", children: otherBots.map { bot in
+        UIMenu(title: "Show For", children: otherBots.map { bot in
             UIAction(title: bot.name, state: bot.profile == profile ? .on : .off) { [weak self] _ in
                 guard let self, bot.profile != self.profile, let navigation = self.navigationController,
                       let next = PluginPagesMore.open(self.page.name, profile: bot.profile) else { return }
@@ -705,7 +715,7 @@ struct PluginWebPageTrouble: View {
 
     var body: some View {
         if let words = state.trouble, state.phase == .ready {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.hqOrange).accessibilityHidden(true)
                 Text(words).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -713,11 +723,11 @@ struct PluginWebPageTrouble: View {
                 Button("Try Again", action: retry).hqBorderedButtonStyle()
                     .accessibilityIdentifier("plugin-web-page.trouble-retry")
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.horizontal, dp(16))
+            .padding(.vertical, dp(12))
             .background(Color.hqGroupedCard, in: RoundedRectangle(cornerRadius: HQShape.radius(12, .card), style: .continuous))
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
+            .padding(.horizontal, dp(16))
+            .padding(.bottom, dp(16))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("plugin-web-page.trouble")
         }
@@ -740,7 +750,7 @@ struct PluginWebPageStatus: View {
             case .ready:
                 Color.clear.allowsHitTesting(false)
             case .loading:
-                VStack(spacing: 12) {
+                VStack(spacing: dp(12)) {
                     ProgressView()
                     Text("Opening \(page.label)…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 }
@@ -756,7 +766,7 @@ struct PluginWebPageStatus: View {
             case .needsRestart:
                 message(symbol: "arrow.clockwise.circle", title: "Restart Hermes to Finish",
                         words: "\(page.label) is installed, but Hermes loads a plugin’s web routes only when its web server starts. Restart Hermes once and this page will work.") {
-                    VStack(spacing: 10) {
+                    VStack(spacing: dp(10)) {
                         if canAsk {
                             Button(state.asking ? "Asking…" : "Ask Hermes to Restart", action: restart)
                                 .hqEmptyActionButtonStyle(glass: true)
@@ -776,21 +786,9 @@ struct PluginWebPageStatus: View {
         .animation(HQMotion.swiftUI(.easeOut(duration: HQMotion.fade)), value: state.phase)
     }
 
-    private func message<Actions: View>(symbol: String, title: String, words: String, @ViewBuilder actions: () -> Actions) -> some View {
-        VStack(spacing: 0) {
-            Image(systemName: symbol).font(.system(size: HQFont.scaled(GlassSheetKit.emptySymbolSize))).foregroundStyle(Color.hqLabel2)   // a11y-font-ok: sized with HQFont.scaled
-                .padding(.bottom, GlassSheetKit.emptySymbolGap)
-            Text(title).font(Font.hq(.title3).weight(.semibold)).foregroundStyle(Color.hqLabel).multilineTextAlignment(.center)
-                .padding(.bottom, GlassSheetKit.emptyLineGap)
-            Text(words).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, GlassSheetKit.emptyButtonGap)
-            actions()
-        }
-        .padding(.horizontal, GlassSheetKit.emptySide)
-        .frame(maxWidth: 460)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.hqGroupedPage)
+    /// [design-study step 2] The one empty state (`HQEmptyStateView`).
+    private func message<Actions: View>(symbol: String, title: String, words: String, @ViewBuilder actions: @escaping () -> Actions) -> some View {
+        HQEmptyStateView(symbol: symbol, title: title, text: words, background: Color.hqGroupedPage, actions: actions)
     }
 }
 

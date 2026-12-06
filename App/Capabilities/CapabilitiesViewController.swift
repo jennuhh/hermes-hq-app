@@ -159,9 +159,9 @@ struct CapabilitiesView: View {
                     LabeledContent {
                         Text(model.botName).foregroundStyle(Color.hqLabel2)
                     } label: {
-                        HStack(spacing: 12) {
+                        HStack(spacing: dp(12)) {
                             if let bot = model.pickerBots.first(where: { $0.id == model.profile }) {
-                                HeadImage(raw: bot.head, profile: bot.id, size: 28)
+                                HeadImage(raw: bot.head, profile: bot.id, size: dp(28))
                             }
                             Text("Bot").foregroundStyle(Color.hqLabel)
                         }
@@ -178,12 +178,12 @@ struct CapabilitiesView: View {
             }
             if let failed = model.refreshFailed, failed == model.tab {
                 Section {
-                    HStack(spacing: 12) {
+                    HStack(spacing: dp(12)) {
                         Text("Couldn’t refresh. Showing the last list.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Button("Try Again") { Task { await model.refresh() } }.hqBorderedButtonStyle()
                     }
-                    .padding(.vertical, 3)
+                    .padding(.vertical, dp(4))
                     .accessibilityIdentifier("capabilities.refresh-failed")
                 }
             }
@@ -209,162 +209,6 @@ struct CapabilitiesView: View {
 
 }
 
-/// Tabs whose labels are never cut (3x §2, DECISION 2-a): one row while every whole label fits, else rows of two acting
-/// as one control; a pull-down at accessibility sizes. Bot Info's five tabs and Theme's three ([cap-pages] Capabilities'
-/// four are pages of their own since 2026-11-03).
-/// [page-tabs] An odd number of tabs that doesn't fit one row is the pull-down too: rows of two would leave one alone.
-struct WholeLabelTabs<Tab: Hashable>: View {
-    var tabs: [Tab]
-    var title: (Tab) -> String
-    @Binding var selection: Tab
-    var identifier: String
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        if typeSize.isAccessibilitySize {
-            pullDown
-        } else if tabs.count.isMultiple(of: 2) {
-            ViewThatFits(in: .horizontal) {
-                oneRow
-                VStack(spacing: 8) {
-                    ForEach(Array(stride(from: 0, to: tabs.count, by: 2)), id: \.self) { start in
-                        let pair = Array(tabs[start..<min(start + 2, tabs.count)])
-                        WholeLabelSegments(titles: pair.map(title),
-                                           selected: Binding(get: { pair.firstIndex(of: selection) ?? UISegmentedControl.noSegment },
-                                                             set: { if pair.indices.contains($0) { selection = pair[$0] } }))
-                            .frame(height: HQFont.scaled(32))   // [ui-sizing] × UI Scale, as its titles
-                    }
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier(identifier)
-            }
-        } else {
-            ViewThatFits(in: .horizontal) {
-                oneRow
-                pullDown
-            }
-        }
-    }
-
-    private var oneRow: some View {
-        WholeLabelSegments(titles: tabs.map(title),
-                           selected: Binding(get: { tabs.firstIndex(of: selection) ?? 0 }, set: { selection = tabs[$0] }),
-                           fitsWhole: true)
-            .frame(height: HQFont.scaled(32))   // [ui-sizing] × UI Scale, as its titles
-            .accessibilityIdentifier(identifier)
-    }
-
-    private var pullDown: some View {
-        Menu {
-            ForEach(tabs, id: \.self) { tab in
-                Button { selection = tab } label: {
-                    if tab == selection { Label(title(tab), systemImage: "checkmark") } else { Text(title(tab)) }
-                }
-            }
-        } label: {
-            HStack {
-                Text(title(selection)).font(Font.hq(.body).weight(.semibold))
-                Image(systemName: "chevron.up.chevron.down").font(Font.hq(.footnote))
-            }
-            // [page-tabs] The whole row opens it, not only its words (a tap beside them did nothing).
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .accessibilityIdentifier(identifier)
-    }
-}
-
-/// A segmented control whose labels are never cut: equal segments while every label fits one, else each segment as
-/// wide as its label (`apportionsSegmentWidthsByContent`, `MEM/segmented-labels-whole.md`).
-final class WholeLabelSegmentedControl: UISegmentedControl {
-    /// [page-tabs] The font the titles are drawn in: the control's own 13 pt (the chosen one semibold, the widest), which
-    /// doesn't grow with the text size, unless one is set (the Mac's). Measured in Body was a guess that ran 15–40 % wide:
-    /// Bot Info's five tabs, 304 pt in a 370 pt row, read as not fitting.
-    var drawnFont: UIFont {
-        (titleTextAttributes(for: .selected)?[.font] as? UIFont) ?? (titleTextAttributes(for: .normal)?[.font] as? UIFont)
-            ?? HQFont.segmentedDefault
-    }
-
-    override func layoutSubviews() {
-        let font = drawnFont
-        let widest = (0..<numberOfSegments).map { (titleForSegment(at: $0) ?? "") as NSString }
-            .map { $0.size(withAttributes: [.font: font]).width }.max() ?? 0
-        let fits = numberOfSegments > 0 && widest + 24 <= bounds.width / CGFloat(numberOfSegments)
-        if apportionsSegmentWidthsByContent == fits { apportionsSegmentWidthsByContent = !fits }
-        super.layoutSubviews()
-    }
-}
-
-/// iOS 26's segmented control with the Desktop Look off; the desktop's outlined strip with it on. The control draws
-/// its own glass pill over any images UIKit is given, which on the look showed the chosen tab as a dark smudge (owner,
-/// 2026-10-14: "it's currently black instead of, like, showing that it's selected").
-struct WholeLabelSegments: View {
-    var titles: [String]
-    @Binding var selected: Int
-    /// [capabilities] Report the width every whole label needs (for `ViewThatFits`); otherwise take what is offered.
-    var fitsWhole = false
-    /// A tick on a new pick (false: the caller plays its own).
-    var ticks = true
-
-    var body: some View {
-        let _ = Theme.touch()         // follows a live toggle of the look
-        if Theme.isDesktop {
-            DesktopSegmentStrip(options: titles.enumerated().map { ($0.element, $0.offset) }, selection: $selected,
-                                wholeLabels: true, ticks: ticks)
-                .accessibilityElement(children: .contain)
-        } else {
-            WholeLabelSegmentsControl(titles: titles, selected: $selected, fitsWhole: fitsWhole, ticks: ticks)
-        }
-    }
-}
-
-struct WholeLabelSegmentsControl: UIViewRepresentable {
-    var titles: [String]
-    @Binding var selected: Int
-    var fitsWhole = false
-    var ticks = true
-
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISegmentedControl, context: Context) -> CGSize? {
-        let font = (uiView as? WholeLabelSegmentedControl)?.drawnFont ?? HQFont.segmentedDefault
-        // Each whole label and the control's own room around it (about 19 pt a segment on iOS 26; 24 kept to spare).
-        let needed = titles.reduce(CGFloat(0)) { $0 + ($1 as NSString).size(withAttributes: [.font: font]).width.rounded(.up) + 24 }
-        let height = proposal.height ?? 32
-        if fitsWhole, proposal.width == nil { return CGSize(width: needed, height: height) }
-        return CGSize(width: proposal.width ?? needed, height: height)
-    }
-
-    func makeUIView(context: Context) -> UISegmentedControl {
-        let control = WholeLabelSegmentedControl(items: titles)
-        control.apportionsSegmentWidthsByContent = true
-        control.addAction(UIAction { [weak control] _ in
-            guard let control else { return }
-            if context.coordinator.ticks { Haptics.play(.selection) }
-            context.coordinator.selected.wrappedValue = control.selectedSegmentIndex
-        }, for: .valueChanged)
-        control.setContentHuggingPriority(.required, for: .vertical)
-        DesktopSegments.macTitles(control)   // [ui-sizing] its titles at the UI Scale (iOS's 13 pt at 100 %)
-        return control
-    }
-
-    func updateUIView(_ control: UISegmentedControl, context: Context) {
-        context.coordinator.selected = $selected
-        context.coordinator.ticks = ticks
-        if control.selectedSegmentIndex != selected { control.selectedSegmentIndex = selected }
-        // [ui-sizing] A UI Scale change redraws the strip (`WholeLabelSegments` reads the theme): the titles follow it.
-        let before = control.titleTextAttributes(for: .normal)?[.font] as? UIFont
-        DesktopSegments.macTitles(control)
-        if (control.titleTextAttributes(for: .normal)?[.font] as? UIFont) !== before { control.setNeedsLayout(); control.invalidateIntrinsicContentSize() }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(selected: $selected, ticks: ticks) }
-
-    final class Coordinator {
-        var selected: Binding<Int>
-        var ticks: Bool
-        init(selected: Binding<Int>, ticks: Bool) { self.selected = selected; self.ticks = ticks }
-    }
-}
-
 // MARK: - Skills
 
 struct SkillsSections: View {
@@ -378,13 +222,13 @@ struct SkillsSections: View {
             let available = model.available
             let notices = model.installNotices.filter { $0.profile == model.profile }
             if !model.query.isEmpty, shown.isEmpty, available.isEmpty {
-                Section { Text("No Results for “\(model.query)”").foregroundStyle(Color.hqLabel2).padding(.vertical, 12) }
+                Section { Text("No Results for “\(model.query)”").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12)) }
                 HubSection(model: model)
             } else {
                 if !model.skillUpdates.isEmpty, !model.readOnly, model.query.isEmpty {
                     Section {
                         ForEach(model.skillUpdates) { update in
-                            HStack(spacing: 12) {
+                            HStack(spacing: dp(12)) {
                                 VStack(alignment: .leading, spacing: SkillRowMetrics.lineGap) {
                                     Text(DisplayName.title(update.name))
                                         .font(Font.hq(.body).weight(SkillRowMetrics.titleWeight))
@@ -401,13 +245,13 @@ struct SkillsSections: View {
                             .accessibilityIdentifier("skill-update-\(update.name)")
                         }
                         if model.updatingSkills {
-                            HStack(spacing: 8) {
+                            HStack(spacing: dp(8)) {
                                 ProgressView().controlSize(.small)
                                 Text("Updating skills…")
                                     .font(Font.hq(.subheadline))
                                     .foregroundStyle(Color.hqLabel2)
                             }
-                            .padding(.vertical, 3)
+                            .padding(.vertical, dp(4))
                         } else {
                             Button("Update All") { model.updateAllSkills() }
                                 .font(Font.hq(.body).weight(.semibold))
@@ -424,11 +268,7 @@ struct SkillsSections: View {
                     if skills.isEmpty, model.query.isEmpty {
                         // UX study #55: what an empty list means and where skills come from, with a way to find them.
                         let words = SkillsEmptyWords.make(botName: model.botName, hasAvailable: !available.isEmpty)
-                        ContentUnavailableView {
-                            UnavailableTitle(words.title, systemImage: "sparkles")
-                        } description: {
-                            Text(words.text).hqMacFont(MacType.emptyBodyFont)   // [mac] Stress test 2026-10-28 #52
-                        } actions: {
+                        HQEmptyStateView(symbol: "sparkles", title: words.title, text: words.text, placement: .row) {
                             if let action = words.action, model.openSearch != nil {
                                 Button(action) { model.openSearch?() }
                                     .hqBorderedButtonStyle()
@@ -477,7 +317,7 @@ struct SkillsSections: View {
         } else if let error = model.skillsError {
             LoadErrorSection(title: "Couldn’t Load Skills", reason: error) { Task { await model.reloadSkills() } }
         } else if !model.isConnected {
-            Section { Text("Waiting for your gateway…").foregroundStyle(Color.hqLabel2).padding(.vertical, 12) }
+            Section { Text("Waiting for your gateway…").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12)) }
         } else {
             Section { ForEach(0..<3, id: \.self) { _ in SkeletonLine() } }
         }
@@ -522,7 +362,7 @@ struct SkillRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
+        HStack(alignment: .center, spacing: dp(16)) {
             Button(action: open) {
                 VStack(alignment: .leading, spacing: SkillRowMetrics.lineGap) {
                     Text(DisplayName.title(skill.name)).font(Font.hq(.body).weight(SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)
@@ -564,7 +404,7 @@ struct OfficialSkillRow: View {
     let install: () -> Void
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
+        HStack(alignment: .center, spacing: dp(16)) {
             VStack(alignment: .leading, spacing: SkillRowMetrics.lineGap) {
                 Text(DisplayName.title(skill.name)).font(Font.hq(.body).weight(SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)
                 if DeviceWord.isMac {
@@ -587,7 +427,7 @@ struct OfficialSkillRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if installing {
-                ProgressView().frame(minWidth: 52)
+                ProgressView().frame(minWidth: dp(52))
                     .accessibilityLabel("Installing \(skill.name)")
             } else {
                 Button("Get", action: install)
@@ -608,24 +448,25 @@ struct LoadErrorSection: View {
 
     var body: some View {
         Section {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: dp(8)) {
                 Text(title).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                 Text(reason).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
-                Button("Try Again", action: retry).hqBorderedButtonStyle().padding(.top, 4)
+                Button("Try Again", action: retry).hqBorderedButtonStyle().padding(.top, dp(4))
             }
-            .padding(.vertical, 12)
+            .padding(.vertical, dp(12))
         }
     }
 }
 
+/// A skill row's placeholder: its name and a line of its description, in the one placeholder (`HQSkeleton`).
 struct SkeletonLine: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            RoundedRectangle(cornerRadius: 6).fill(Color.hqFill3).frame(width: 120, height: 15)
-            RoundedRectangle(cornerRadius: 6).fill(Color.hqFill3).frame(height: 12)
+        VStack(alignment: .leading, spacing: dp(8)) {
+            HQSkeletonBar(width: dp(120), height: dp(15))
+            HQSkeletonBar(height: dp(12))
         }
         .padding(.vertical, SkillRowMetrics.pad) // [compact] iOS look: the list row's own inset only
-        .accessibilityHidden(true)
+        .hqSkeletonShine()
     }
 }
 
@@ -639,20 +480,20 @@ struct NoticeRow: View {
     var close: (() -> Void)?
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
             Image(systemName: symbol).foregroundStyle(tint).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: dp(8)) {
                 Text(text).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                 if let action, let run { Button(action, action: run).hqBorderedButtonStyle().font(Font.hq(.subheadline).weight(.semibold)) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let close {
                 Button(action: close) { Image(systemName: "xmark").font(Font.hq(.footnote).weight(.semibold)) }
-                    .buttonStyle(.plain).foregroundStyle(Color.hqLabel2).frame(minWidth: 44, minHeight: 44)
+                    .buttonStyle(.plain).foregroundStyle(Color.hqLabel2).frame(minWidth: dp(44), minHeight: dp(44))
                     .hqIconLabel("Close")   // [Mac AAA 2026-11-16] its name as the pointer's tip too
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, dp(4))
     }
 }
 
@@ -660,8 +501,8 @@ struct InstallNoticeRow: View {
     let notice: InstallNotice
 
     var body: some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: dp(16)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(notice.title).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
                 Text(notice.message).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
             }
@@ -672,7 +513,7 @@ struct InstallNoticeRow: View {
                 ProgressView()
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, dp(4))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("skill-install-progress-\(notice.name)")
     }

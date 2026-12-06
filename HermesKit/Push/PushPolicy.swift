@@ -68,7 +68,25 @@ nonisolated enum PushPolicy {
             && liveQuick(body) && terminalKnown(body) && tasks(body) && cronMedia(body) && namedTabs(body)
             && ideasRun(body) && draftCardsKnown(body) && pluginUpdatesKnown(body) && taskFields(body)
             && helperAlerts(body) && jobReportAsks(body) && updatesCheckedKnown(body) && goals(body)
+            && vaultSessionFix(body) && privateLoginsMove(body)
     }
+    /// [vault-session-fix] hermes-hq-push 0.9.89+ forwards Hermes v0.23.4's pinned `session_id` argument in
+    /// `gateway_logins.install_frames` so `browser_vault` autofill doesn't crash with `TypeError` (a tester,
+    /// 2026-12-04: autofill crashed because the add-on's wrapper rejected `session_id`), and sends an input push alert
+    /// when a bot calls `browser_ask_user`. The frame wrapper runs in each bot's own copy. No flag of its own: the
+    /// add-on says its version.
+    static func vaultSessionFix(_ body: [String: Any]?) -> Bool {
+        (body?["pluginVersion"] as? String).map { versionAtLeast($0, vaultSessionFixVersion) } ?? false
+    }
+    static let vaultSessionFixVersion = "0.9.89"
+    /// [onepassword-main-vault] hermes-hq-push 0.9.94+ brings the latest published add-on fixes: context before clarify
+    /// cards (0.9.91), reply pushes for local Bot Chats and ticking user task steps from chat (0.9.92), real-photo
+    /// verification on product and hotel cards (0.9.93), and moving 1Password Private logins to Main on a tick (0.9.94).
+    /// No flag of its own: the add-on says its version.
+    static func privateLoginsMove(_ body: [String: Any]?) -> Bool {
+        (body?["pluginVersion"] as? String).map { versionAtLeast($0, privateLoginsMoveVersion) } ?? false
+    }
+    static let privateLoginsMoveVersion = "0.9.94"
     /// [goals-addon] The add-on keeps Goals: `goal_pages` in `/status` (goals.py's `status()`). The version can't say
     /// it: Goals first reached the public add-on 2026-11-20 as a second "0.9.73" (hermes-hq-plugins 9f9e0e8) on top
     /// of a published 0.9.73 with no Goals, then 0.9.74. The earlier "0.9.65"/"0.9.66" Goals were installed on the
@@ -199,8 +217,12 @@ nonisolated enum PushPolicy {
     /// came out cut off and crowded, 2026-11-11); 0.9.54 the first whose alert for a helper's approval or question opens
     /// the chat that started the helper (`helperAlerts`: the alert goes from each bot's own copy); 0.9.57 the first
     /// whose approval or question, asked while that bot handles a job's report, shows as a card in the app
-    /// (`jobReportAsks`: the card is bridged from each bot's own copy).
-    static let everyBotVersion = "0.9.57"
+    /// (`jobReportAsks`: the card is bridged from each bot's own copy); 0.9.89 the first whose frame wrapper accepts
+    /// Hermes v0.23.4's pinned `session_id` without crashing `browser_vault` autofill and alerts on `browser_ask_user`
+    /// (`vaultSessionFix`: installed in each bot's own copy); 0.9.93 the first whose clarify-context guard (0.9.91),
+    /// chat task-step ticking (0.9.92), and real-photo verification on shopping/hotel cards (0.9.93) all run in each
+    /// bot's own copy.
+    static let everyBotVersion = "0.9.93"
 
     /// [addon-reminder] The add-on version whose flags `current` checks: raise it with every flag added there. The
     /// launch alert offers an update once per `offerLevel`; after Not Now the app only reminds quietly (AddOnReminder)
@@ -213,8 +235,10 @@ nonisolated enum PushPolicy {
     /// 0.9.54: `helperAlerts` (a helper's approval alert opens the chat with the card). 0.9.57: a bot handling a job's
     /// report can ask for approval or an answer in its chat. 0.9.58: `pluginUpdatesChecked` (a plugin's update is
     /// applied only as you saw it: the packages, the scan's findings and what it adds). 0.9.74: `goal_pages` (Goals in
-    /// Tasks; see `goals`).
-    static let wantedVersion = "0.9.74"
+    /// Tasks; see `goals`). 0.9.89: `vaultSessionFix` (fixes Hermes v0.23.4 `browser_vault` autofill crash and alerts
+    /// on `browser_ask_user`). 0.9.94: `privateLoginsMove` (clarify context, local Bot Chat reply pushes, card photo
+    /// verification, and moving 1Password Private logins to Main).
+    static let wantedVersion = "0.9.94"
     static let offerLevel = "\(wantedVersion)/\(everyBotVersion)"
     static let pluginName = "hermes-hq-push"
 

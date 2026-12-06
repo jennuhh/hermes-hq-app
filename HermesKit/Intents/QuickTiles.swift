@@ -50,6 +50,8 @@ nonisolated enum QuickTileKind: String, CaseIterable, Sendable {
     case inlineAsk = "inline-ask"
     /// Live Watch Browser & Bot Screen peek card.
     case livePeek = "live-peek"
+    /// Live Proactivity card showing check-in status, offered tasks, waiting finds, and open items.
+    case proactivity
 
     // Deeper destinations, smart actions, routines & organization
     /// Run a saved prompt from PromptLibrary against a bot.
@@ -83,7 +85,7 @@ nonisolated enum QuickTileKind: String, CaseIterable, Sendable {
     /// Native live card rendered by `FavoriteLiveCards` (not a static icon square).
     var isLiveCard: Bool {
         [.tasks, .goal, .needsYou, .botCard, .groupChat, .chatSession, .jobCard, .kanban, .gatewayStatus, .usage,
-         .approvals, .activeRuns, .inlineAsk, .livePeek].contains(self)
+         .approvals, .activeRuns, .inlineAsk, .livePeek, .proactivity].contains(self)
     }
 
     /// Any rich visual widget (Dashboard tile or native live card).
@@ -136,6 +138,7 @@ nonisolated enum QuickTileKind: String, CaseIterable, Sendable {
         case .activeRuns: "Active Now"
         case .inlineAsk: bot.flatMap { $0.isEmpty ? nil : "Ask \($0)" } ?? "Inline Ask"
         case .livePeek: "Browser & Screen"
+        case .proactivity: "Proactivity"
         case .prompt: page.flatMap { $0.isEmpty ? nil : $0 } ?? "Saved Prompt"
         case .slashCommand: page.flatMap { $0.isEmpty ? nil : $0 } ?? "Command"
         case .quickAsk: bot.flatMap { $0.isEmpty ? nil : "Ask \($0)" } ?? "Quick Ask"
@@ -174,6 +177,7 @@ nonisolated enum QuickTileKind: String, CaseIterable, Sendable {
         case .activeRuns: ("bolt.horizontal.circle.fill", .accent)
         case .inlineAsk: ("text.bubble.fill", .indigo)
         case .livePeek: ("display", .teal)
+        case .proactivity: (ProactivityBeta.symbol, .orange)
         case .prompt: ("text.quote", .indigo)
         case .slashCommand: ("command", .pink)
         case .quickAsk: ("sparkles", .accent)
@@ -672,6 +676,7 @@ nonisolated struct QuickTile: Codable, Equatable, Identifiable, Sendable {
         case .activeRuns: return "running"
         case .inlineAsk: return who.isEmpty ? "ask inline" : "ask \(who)"
         case .livePeek: return "live view"
+        case .proactivity: return who.isEmpty ? "check-ins" : who
         case .prompt: return flag == true ? "with \(who)" : "asks \(who)"
         case .slashCommand:
             let cmd = command ?? "/command"
@@ -765,6 +770,7 @@ nonisolated enum QuickTileRoute: Equatable, Sendable {
     case activeRuns
     case inlineAsk(profile: String)
     case livePeek(profile: String?)
+    case proactivity(profile: String?)
     case quickAsk(profile: String, defaultOpen: Bool)
     case slashCommand(profile: String, command: String)
     case dashboardPage(id: String)
@@ -825,6 +831,7 @@ nonisolated enum QuickTileRoute: Equatable, Sendable {
         case .activeRuns: return .activeRuns
         case .inlineAsk: return .inlineAsk(profile: bot)
         case .livePeek: return .livePeek(profile: tile.bot?.nilIfEmpty)
+        case .proactivity: return .proactivity(profile: tile.bot?.nilIfEmpty)
         case .dashboardPage: return .dashboardPage(id: tile.dashboardPageId?.nilIfEmpty ?? "main")
         case .filesFolder: return .filesFolder(profile: tile.bot?.nilIfEmpty, path: tile.folderPath ?? "")
         case .link:
@@ -857,7 +864,8 @@ nonisolated enum QuickTileRules {
     /// One sentence when the tile's target isn't on this gateway (nil: it is, or that isn't known yet).
     static func missing(_ tile: QuickTile, world: QuickTileWorld) -> String? {
         guard let kind = tile.known else { return newerApp }
-        if kind.needsBot || (kind == .addTask && tile.bot != nil), let bot = tile.bot, let bots = world.bots {
+        if kind.needsBot || ((kind == .addTask || kind == .proactivity) && tile.bot != nil),
+           let bot = tile.bot, !bot.isEmpty, let bots = world.bots {
             if bots[bot] == nil { return "\(tile.botName ?? bot) isn’t on this gateway." }
         }
         if kind.needsBot, (tile.bot ?? "").isEmpty { return "Choose a bot for this action in Edit." }
@@ -922,7 +930,8 @@ nonisolated enum QuickTileRules {
             return true
         }
         if let kind = tile.known, kind.isSection || kind == .link || kind == .search || kind == .needsYou
-            || kind == .gatewayStatus || kind == .usage || kind == .approvals || kind == .activeRuns || kind == .livePeek {
+            || kind == .gatewayStatus || kind == .usage || kind == .approvals || kind == .activeRuns || kind == .livePeek
+            || (kind == .proactivity && (tile.bot ?? "").isEmpty) {
             return false
         }
         return missing(tile, world: world) != nil
@@ -982,7 +991,29 @@ nonisolated struct QuickTileList: Equatable, Sendable {
         return count
     }
 
-    mutating func add(_ tile: QuickTile) { tiles.append(tile) }
+    /// Preserves order while keeping only the first tile for each `id`, preventing duplicate diffable snapshot IDs.
+    static func deduplicated(_ tiles: [QuickTile]) -> [QuickTile] {
+        var seen = Set<String>()
+        var out: [QuickTile] = []
+        out.reserveCapacity(tiles.count)
+        for tile in tiles where seen.insert(tile.id).inserted {
+            out.append(tile)
+        }
+        return out
+    }
+
+    static func deduplicatedPages(_ pages: [FavoritePage]) -> [FavoritePage] {
+        var seen = Set<String>()
+        return pages.filter { seen.insert($0.id).inserted }
+    }
+
+    mutating func add(_ tile: QuickTile) {
+        if let index = tiles.firstIndex(where: { $0.id == tile.id }) {
+            tiles[index] = tile
+        } else {
+            tiles.append(tile)
+        }
+    }
 
     mutating func replace(_ tile: QuickTile) {
         if let index = tiles.firstIndex(where: { $0.id == tile.id }) { tiles[index] = tile } else { tiles.append(tile) }
@@ -1179,22 +1210,37 @@ nonisolated enum QuickTileStore {
 
     static func decode(_ data: Data) -> QuickTileList? {
         guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data) else { return nil }
-        return QuickTileList(tiles: envelope.tiles.map(\.tile),
-                             seeded: envelope.seeded ?? !envelope.tiles.isEmpty,
-                             pages: envelope.pages ?? [])
+        let tiles = QuickTileList.deduplicated(envelope.tiles.map(\.tile))
+        let pages = QuickTileList.deduplicatedPages(envelope.pages ?? [])
+        return QuickTileList(tiles: tiles,
+                             seeded: envelope.seeded ?? !tiles.isEmpty,
+                             pages: pages)
     }
 
     static func encode(_ list: QuickTileList, version: Int = QuickTileStore.version) -> Data? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        let pages: [FavoritePage]? = list.pages.isEmpty ? nil : list.pages
+        let tiles = QuickTileList.deduplicated(list.tiles)
+        let dedupedPages = QuickTileList.deduplicatedPages(list.pages)
+        let pages: [FavoritePage]? = dedupedPages.isEmpty ? nil : dedupedPages
         return try? encoder.encode(Envelope(version: version, seeded: list.seeded,
-                                            tiles: list.tiles.map(Entry.init), pages: pages))
+                                            tiles: tiles.map(Entry.init), pages: pages))
     }
 
     static func load(_ defaults: UserDefaults = .standard) -> QuickTileList {
         guard let data = defaults.data(forKey: key) else { return QuickTileList() }
-        if let list = decode(data) { return list }
+        if let envelope = try? JSONDecoder().decode(Envelope.self, from: data) {
+            let rawTiles = envelope.tiles.map(\.tile)
+            let tiles = QuickTileList.deduplicated(rawTiles)
+            let rawPages = envelope.pages ?? []
+            let pages = QuickTileList.deduplicatedPages(rawPages)
+            let list = QuickTileList(tiles: tiles, seeded: envelope.seeded ?? !tiles.isEmpty, pages: pages)
+            if tiles.count != rawTiles.count || pages.count != rawPages.count,
+               let cleaned = encode(list, version: max(envelope.version, Self.version)) {
+                defaults.set(cleaned, forKey: key)
+            }
+            return list
+        }
         if defaults.data(forKey: unreadableKey) == nil { defaults.set(data, forKey: unreadableKey) }
         return QuickTileList(tiles: [], seeded: true)
     }
@@ -1203,6 +1249,8 @@ nonisolated enum QuickTileStore {
     @discardableResult
     static func save(_ list: QuickTileList, _ defaults: UserDefaults = .standard, notifySync: Bool = true) -> Bool {
         var list = list
+        list.tiles = QuickTileList.deduplicated(list.tiles)
+        list.pages = QuickTileList.deduplicatedPages(list.pages)
         list.seeded = true
         if let data = defaults.data(forKey: key), decode(data) == nil, defaults.data(forKey: unreadableKey) == nil {
             defaults.set(data, forKey: unreadableKey)
@@ -1485,8 +1533,8 @@ nonisolated enum QuickTileLayout {
     /// Responsive column count: 1 at AX3+, 2 on phones (< 620 pt), 3–5 on iPad and Mac.
     static func columns(width: CGFloat, gap: CGFloat, stacked: Bool, scale: CGFloat = 1) -> Int {
         guard !stacked else { return 1 }
-        if width < 620 { return 2 }
-        let minCell = 200 * max(1, scale)
+        if width < MacIdiom.pt(620) { return 2 }
+        let minCell = 200 * max(MacIdiom.design, scale)
         return max(2, min(5, Int((width + gap) / (minCell + gap))))
     }
 
@@ -1528,7 +1576,7 @@ nonisolated enum QuickTileLayout {
         let size = tile.effectiveSize
         guard size.isWideSpan, size.rowSpan == 1, let kind = tile.known else { return false }
         switch kind {
-        case .tasks, .needsYou, .activeRuns:
+        case .tasks, .needsYou, .activeRuns, .proactivity:
             return true
         case .jobCard:
             return (tile.job ?? "").isEmpty

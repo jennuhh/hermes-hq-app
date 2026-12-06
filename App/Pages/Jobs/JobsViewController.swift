@@ -39,8 +39,9 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
     private var sections: [(JobWords.Section, [String])] = []
     private var query = ""
     private var completedOpen = false
-    private var skeletonShown = false
-    private var skeletonWork: DispatchWorkItem?
+    /// Nothing for 400 ms, then skeleton rows (§2.4): the one delayed show (`HQDelayedShow`).
+    private lazy var skeleton = HQDelayedShow(after: 0.4, while: { [weak self] in self.map { !$0.store.hasList && $0.store.loading } ?? false },
+                                              onShow: { [weak self] in self?.reload(animated: false) })
     /// UX study #206: the skeleton still up after 15 s says the gateway is slow, with Try Again.
     private let slowClock = SlowLoadClock()
     private var minuteTimer: Timer?
@@ -231,7 +232,7 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
             guard let self, let row = self.rows[key] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
                 JobRowView(row: row, open: { [weak self] in self.map { $0.collectionView.pressRow(at: $0.dataSource.indexPath(for: .job(key))) } })
-            }
+            }.hqMargins()
             .margins(.all, 0)
             cell.accessibilityIdentifier = "job-row-\(key)"
             cell.configurationUpdateHandler = { cell, state in
@@ -245,7 +246,7 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
             }
         }
         let completedCell = UICollectionView.CellRegistration<SoftCardListCell, Int> { cell, _, count in
-            cell.contentConfiguration = UIHostingConfiguration { ShowCompletedRowView(count: count) }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { ShowCompletedRowView(count: count) }.hqMargins().margins(.all, 0)
             cell.accessibilityIdentifier = "jobs.show-completed"
             cell.configurationUpdateHandler = { cell, state in
                 #if targetEnvironment(macCatalyst)
@@ -263,11 +264,11 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
             }
         }
         let countCell = UICollectionView.CellRegistration<SoftCardListCell, String> { cell, _, text in
-            cell.contentConfiguration = UIHostingConfiguration { PageCountView(text: text) }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { PageCountView(text: text) }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let skeletonCell = UICollectionView.CellRegistration<SoftCardListCell, Int> { cell, _, _ in
-            cell.contentConfiguration = UIHostingConfiguration { PageSkeletonRow() }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { PageSkeletonRow() }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let slowCell = UICollectionView.CellRegistration<SoftCardListCell, Item> { [weak self] cell, _, _ in
@@ -278,17 +279,17 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
                     self.reload(animated: false)
                     Task { await self.store.refresh() }
                 }, identifier: "jobs.slow")
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let emptyCell = UICollectionView.CellRegistration<SoftCardListCell, String> { cell, _, text in
-            cell.contentConfiguration = UIHostingConfiguration { JobsEmptyNoteView(text: text) }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { JobsEmptyNoteView(text: text) }.hqMargins().margins(.all, 0)
             cell.accessibilityIdentifier = "jobs.empty"
             cell.backgroundConfiguration = .clear()
         }
         let blueprintCell = UICollectionView.CellRegistration<SoftCardListCell, String> { [weak self] cell, _, key in
             guard let self, let blueprint = self.blueprintRows[key] else { return }
-            cell.contentConfiguration = UIHostingConfiguration { BlueprintRowView(blueprint: blueprint) }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { BlueprintRowView(blueprint: blueprint) }.hqMargins().margins(.all, 0)
             cell.accessibilityIdentifier = "blueprint-row-\(key)"
             cell.configurationUpdateHandler = { cell, state in
                 #if targetEnvironment(macCatalyst)
@@ -376,13 +377,13 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
         // or not: the list is the place the badge sends the person to.
         if observing { store.markAttentionSeen(now: now) }
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
-        if !store.hasList && store.loading && skeletonShown {
+        if !store.hasList && store.loading && skeleton.isShown {
             snapshot.appendSections([.skeleton])
             // UX study #206: after 15 s the slow line stands over a shorter skeleton (MoreSkeleton's).
             if slowClock.slow { snapshot.appendItems([.slow], toSection: .skeleton) }
             snapshot.appendItems((0..<(slowClock.slow ? RosterStateCopy.slowSkeletonRows : 8)).map { .skeleton($0) }, toSection: .skeleton)
         }
-        slowClock.update(loading: !store.hasList && store.loading && skeletonShown)
+        slowClock.update(loading: !store.hasList && store.loading && skeleton.isShown)
         let open = completedOpen || !words.isEmpty
         for (section, keys) in sections {
             snapshot.appendSections([.group(section)])
@@ -439,7 +440,7 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
             if inboxStore?.supported == true { items.insert(inboxItem, at: 0) }
             if navigationItem.rightBarButtonItems ?? [] != items { navigationItem.rightBarButtonItems = items }
         }
-        scheduleSkeleton()
+        skeleton.update(waiting: !store.hasList && store.loading)
         if let started = refreshStarted, !store.loading {
             let wait = max(0, 0.5 - Date().timeIntervalSince(started))
             DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
@@ -464,7 +465,7 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
         let onCard = BackdropCards.on(self)
         header.contentConfiguration = UIHostingConfiguration {
             JobsPlainHeaderView(title: "Blueprints", count: blueprintRows.count, onCard: onCard)
-        }.margins(.all, 0)
+        }.hqMargins().margins(.all, 0)
         header.backgroundConfiguration = .clear()
         header.accessibilityIdentifier = "jobs.section.Blueprints"
     }
@@ -497,26 +498,9 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
         let onCard = BackdropCards.on(self)
         header.contentConfiguration = UIHostingConfiguration {
             JobSectionHeaderView(section: section, count: count, open: open, toggle: toggle, onCard: onCard)
-        }.margins(.all, 0)
+        }.hqMargins().margins(.all, 0)
         header.backgroundConfiguration = .clear()
         header.accessibilityIdentifier = "jobs.section.\(section.rawValue)"
-    }
-
-    /// Nothing for 400 ms, then skeleton rows (§2.4).
-    private func scheduleSkeleton() {
-        guard !store.hasList, store.loading, !skeletonShown, skeletonWork == nil else {
-            if store.hasList || !store.loading { skeletonWork?.cancel(); skeletonWork = nil; skeletonShown = false }
-            return
-        }
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.skeletonWork = nil
-            guard !self.store.hasList, self.store.loading else { return }
-            self.skeletonShown = true
-            self.reload(animated: false)
-        }
-        skeletonWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
     private func updateEmptyState(visibleCount: Int) {

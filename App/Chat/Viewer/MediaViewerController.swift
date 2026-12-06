@@ -383,10 +383,7 @@ final class MediaPageController: UIViewController, UIScrollViewDelegate {
         }
         let retry = UIAction { [weak self] _ in self?.load() }
         if imageView.image == nil {
-            var config = UIContentUnavailableConfiguration.empty().hqScaled()
-            config.image = UIImage(systemName: "photo")
-            config.text = "Couldn’t Load the Photo"
-            config.secondaryText = message
+            var config = HQEmptyState.configuration(symbol: "photo", title: "Couldn’t Load the Photo", text: message)
             if canRetry {
                 var button = UIButton.Configuration.hqGlass()
                 button.title = "Try Again"
@@ -402,7 +399,7 @@ final class MediaPageController: UIViewController, UIScrollViewDelegate {
         config.image = UIImage(systemName: "arrow.clockwise")
         config.imagePadding = 8
         config.titleAlignment = .leading
-        let caption = UIButton(configuration: config, primaryAction: retry)
+        let caption = UIButton(configuration: config, primaryAction: retry).hqPad()
         caption.accessibilityHint = "Tries to load the full-size photo again"
         caption.accessibilityIdentifier = "viewer.retry"
         caption.titleLabel?.numberOfLines = 0
@@ -410,8 +407,8 @@ final class MediaPageController: UIViewController, UIScrollViewDelegate {
         view.addSubview(caption)
         NSLayoutConstraint.activate([
             caption.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            caption.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            caption.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
+            caption.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: dp(16)),
+            caption.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -dp(12)),
         ])
         failedCaption = caption
     }

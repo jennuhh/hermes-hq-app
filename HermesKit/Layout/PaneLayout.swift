@@ -11,16 +11,16 @@ nonisolated enum PaneLayout: Equatable, Sendable {
     case double(sidebar: CGFloat)
 
     /// Two panes need a window at least this wide…
-    static let minWidth: CGFloat = 768
+    static let minWidth: CGFloat = MacIdiom.pt(768)
     /// …and taller than this.
-    static let minHeight: CGFloat = 500
+    static let minHeight: CGFloat = MacIdiom.pt(500)
     /// The list pane: as wide as a phone (375 pt) whenever the chat beside it keeps the web's 448 px minimum, narrowing
     /// to 320 pt at the 768 pt edge (768 − 320 = 448). UX study 2026-10-19: a flat 320 pt below 1000 pt (an 820 pt
     /// portrait iPad) was narrower than any iPhone, so row subtitles cut harder at Extra Large text than on a phone.
-    static let narrowSidebar: CGFloat = 320, wideSidebar: CGFloat = 375, chatMinWidth: CGFloat = 448
+    static let narrowSidebar: CGFloat = MacIdiom.pt(320), wideSidebar: CGFloat = MacIdiom.pt(375), chatMinWidth: CGFloat = MacIdiom.pt(448)
     /// [mac] The Mac's list pane is dragged to the width it wants (`preferred`), kept between the narrow width, this
     /// and what leaves the chat its minimum.
-    static let widestSidebar: CGFloat = 640
+    static let widestSidebar: CGFloat = MacIdiom.pt(640)
 
     static func decide(size: CGSize, pad: Bool, preferred: CGFloat? = nil, foldable: Bool = false) -> PaneLayout {
         guard pad else { return .single }
@@ -87,7 +87,7 @@ nonisolated enum ReadableColumn {
     /// stop at today's 728 (`ChatMetrics.replyMaxWidth`); your messages and the composer reach the column's edges.
     static var maxWidth: CGFloat {
         #if targetEnvironment(macCatalyst)
-        1280
+        MacIdiom.pt(1280)
         #else
         760
         #endif

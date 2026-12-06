@@ -25,12 +25,12 @@ final class ActivityShelfView: UIView {
     var summary = ActivityPill(entries: [])
     var maxCardHeight: CGFloat = 300 { didSet { if maxCardHeight != oldValue { setNeedsLayout() } } }
     var maxHeight: CGFloat = .greatestFiniteMagnitude { didSet { if maxHeight != oldValue { setNeedsLayout() } } }
-    static let gap: CGFloat = 6
+    static let gap: CGFloat = MacIdiom.pt(6)
     /// The folded pill's glass inside its 44 pt tap area, above and below (34 pt of glass).
-    static let pillMargin: CGFloat = 5
-    static let minCardBody: CGFloat = 60
+    static let pillMargin: CGFloat = MacIdiom.half(5)
+    static let minCardBody: CGFloat = MacIdiom.pt(60)
     /// [pill-card-floats] The folded pill's height (its 44 pt tap area, taller at accessibility sizes), last measured.
-    private(set) var foldedHeight: CGFloat = 44
+    private(set) var foldedHeight: CGFloat = dp(44)
     private var themeWatch: NSObjectProtocol?
     private var styledExpanded: Bool?
     private var turnedExpanded: Bool?
@@ -40,7 +40,7 @@ final class ActivityShelfView: UIView {
     /// [collapse-all] Owner 2026-11-19: "there needs to be an icon in this circle area to completely collapse the entire
     /// thing no matter how many sub levels you have expanded … moving the arrow by Activity to the right side and
     /// changing its function." Shown only while expanded (the overview or a detail), at the header's trailing edge.
-    let collapseAll = UIButton(type: .system)
+    let collapseAll = UIButton(type: .system).hqPad()
     private var collapseGlyphSize: CGFloat = 0
 
     private static func makeRule() -> UIView {
@@ -68,8 +68,8 @@ final class ActivityShelfView: UIView {
         callNotice.isAccessibilityElement = false
         callNotice.layer.cornerCurve = .continuous
         callNotice.layer.shadowOpacity = 0.10
-        callNotice.layer.shadowRadius = 6
-        callNotice.layer.shadowOffset = CGSize(width: 0, height: 2)
+        callNotice.layer.shadowRadius = dp(6)
+        callNotice.layer.shadowOffset = CGSize(width: 0, height: dp(2))
         addSubview(callNotice)
         // The header is outside the glass so the invisible 5 pt margins remain tappable.
         addSubview(summaryHeader)
@@ -204,11 +204,11 @@ final class ActivityShelfView: UIView {
         summaryHeader.reservesTrailingControl = expanded
         let direct = showsCallNotice ? summaryIcon : nil
         let icon = summaryHeader.leadingIcon
-        let config = UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        let config = UIImage.SymbolConfiguration(pointSize: MacIdiom.half(12), weight: .semibold)
         icon.image = direct.flatMap { UIImage(systemName: $0.name, withConfiguration: config) }
         icon.tintColor = direct.map { PhoneCardColors.ink(on: $0.tint, minimum: 3) }
         icon.backgroundColor = direct?.tint
-        icon.layer.cornerRadius = 14
+        icon.layer.cornerRadius = dp(14)
         icon.isHidden = direct == nil
         summaryHeader.callBadge = direct != nil
         if summaryHeader.isRow != (direct != nil) { summaryHeader.isRow = direct != nil }
@@ -308,7 +308,7 @@ final class ActivityShelfView: UIView {
                 let config = UIImage.SymbolConfiguration(pointSize: glyph, weight: .semibold)
                 collapseAll.setImage(UIImage(systemName: "chevron.up", withConfiguration: config), for: .normal)
             }
-            collapseAll.frame = CGRect(x: x + actualW - 10 - 44, y: (headerH - 44) / 2, width: 44, height: 44)
+            collapseAll.frame = CGRect(x: x + actualW - 10 - 44, y: (headerH - 44) / 2, width: dp(44), height: dp(44))
         }
         if backing.superview != nil {
             backing.frame = glass.frame
@@ -338,7 +338,7 @@ final class ActivityShelfView: UIView {
         }
         let hair = HQShape.pixel(traitCollection.displayScale)
         headerRule.isHidden = !expanded
-        headerRule.frame = CGRect(x: 14, y: headerH - hair, width: max(0, actualW - 28), height: hair)
+        headerRule.frame = CGRect(x: dp(14), y: headerH - hair, width: max(0, actualW - 28), height: hair)
         let rows = detail == nil ? frames.values.map(\.minY).sorted().dropFirst() : []
         while rowRules.count < rows.count {
             let rule = Self.makeRule()
@@ -446,8 +446,8 @@ final class ShelfPieceView: UIView {
     /// Capsule chip, 18 pt card; the Desktop Look's corners either way (its flat panels).
     private func applyCorners() {
         cornerConfiguration = Theme.isDesktop
-            ? .corners(radius: .fixed(HQShape.radius(isOpen ? 18 : 22, isOpen ? .card : .capsule)))
-            : isOpen ? .corners(radius: .fixed(18)) : .capsule()
+            ? .corners(radius: .fixed(HQShape.radius(isOpen ? dp(18) : dp(22), isOpen ? .card : .capsule)))
+            : isOpen ? .corners(radius: .fixed(dp(18))) : .capsule()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -498,7 +498,7 @@ final class ShelfPieceView: UIView {
         super.layoutSubviews()
         let headerH = header.height(width: bounds.width, compact: header.compact && !isOpen)
         header.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerH)
-        header.more.frame = CGRect(x: bounds.width - 44, y: (headerH - 44) / 2, width: 44, height: 44)
+        header.more.frame = CGRect(x: bounds.width - dp(44), y: (headerH - 44) / 2, width: dp(44), height: dp(44))
         scroll.frame = CGRect(x: 0, y: headerH, width: bounds.width, height: max(0, bounds.height - headerH))
     }
 
@@ -537,7 +537,7 @@ final class ShelfPieceView: UIView {
     /// The opened card's glass tint: the page colour at half strength in light, nothing in dark.
     static let cardTint = UIColor { @Sendable traits in
         traits.userInterfaceStyle == .dark ? UIColor(white: 0, alpha: 0)
-            : ChatPalette.page.resolvedColor(with: traits).withAlphaComponent(0.55)   // the theme's page, not fixed white (audit 10-17)
+            : ChatPalette.page.resolvedColor(with: traits).withAlphaComponent(0.56)   // the theme's page, not fixed white (audit 10-17)
     }
 
     func setOpen(_ open: Bool, animated: Bool) {
@@ -590,7 +590,7 @@ final class ShelfHeader: UIControl {
     let leadingDot = UIView()
     /// [browser] A symbol before the words (the browser chip's globe), shown whenever it has an image.
     let leadingIcon = UIImageView()
-    let more = UIButton(type: .system)
+    let more = UIButton(type: .system).hqPad()
     private var open = false
     /// An urgent summary must remain readable even at a narrow ordinary text size.
     var requiresFullText = false {
@@ -622,7 +622,7 @@ final class ShelfHeader: UIControl {
         chevron.tintColor = ChatPalette.label2
         chevron.isUserInteractionEnabled = false
         addSubview(chevron)
-        leadingDot.layer.cornerRadius = 4
+        leadingDot.layer.cornerRadius = dp(4)
         leadingDot.isHidden = true
         leadingDot.isUserInteractionEnabled = false
         addSubview(leadingDot)
@@ -703,14 +703,14 @@ final class ShelfHeader: UIControl {
         accessibilityValue = open ? "expanded" : "collapsed"
         let angle: CGFloat = switch chevronStyle { case .disclosure: open ? .pi / 2 : 0; case .expand: open ? .pi : 0; case .back, .hidden: 0 }
         let turn = { self.chevron.transform = CGAffineTransform(rotationAngle: angle) }
-        if animated && !HQMotion.reduced { UIView.animate(withDuration: HQMotion.pane, animations: turn) } else { turn() }
+        if animated && !HQMotion.reduced { HQMotion.ease(HQMotion.pane, changes: turn) } else { turn() }
         setNeedsLayout()
     }
 
     /// 44 pt; at accessibility sizes the words wrap and the header grows.
     func height(width: CGFloat?, compact: Bool = false) -> CGFloat {
         guard isLarge || requiresFullText else { return 44 }
-        if compact { return max(44, ceil(label.font.lineHeight) + 20) }
+        if compact { return max(44, ceil(label.font.lineHeight) + MacIdiom.pt(20)) }
         let w = availableLabelWidth(in: width ?? 340)
         let text = label.sizeThatFits(CGSize(width: w, height: .greatestFiniteMagnitude)).height
         return max(44, ceil(text) + 20)
@@ -719,7 +719,7 @@ final class ShelfHeader: UIControl {
     private var chevronWidth: CGFloat { (chevron.image?.size.width ?? 8) + 4 }
     /// A back chevron leads the words; the others trail them.
     private var leadingReserve: CGFloat {
-        14 + (leadingDot.isHidden ? 0 : 16) + (leadingIcon.isHidden ? 0 : leadingIconSide + 6) + (chevronStyle == .back ? chevronWidth + 2 : 0)
+        14 + (leadingDot.isHidden ? 0 : 16) + (leadingIcon.isHidden ? 0 : leadingIconSide + dp(6)) + (chevronStyle == .back ? chevronWidth + dp(2) : 0)
     }
     /// The value column, at most half the row, plus its gap before the chevron.
     private func valueWidth(in width: CGFloat) -> CGFloat {
@@ -729,36 +729,36 @@ final class ShelfHeader: UIControl {
     /// Measurement and placement must reserve the same space for the goal's dot, actions, value and optional spinner.
     private func availableLabelWidth(in width: CGFloat) -> CGFloat {
         let trailing = trailingInset
-        let chev = chevronStyle == .back || chevronStyle == .hidden ? 0 : chevronWidth + 2
+        let chev = chevronStyle == .back || chevronStyle == .hidden ? 0 : chevronWidth + dp(2)
         let spinW = spinner.map { $0.intrinsicContentSize.width } ?? 0
-        return max(1, width - leadingReserve - trailing - chev - (spinW > 0 ? spinW + 4 : 0) - valueWidth(in: width) - 4)
+        return max(1, width - leadingReserve - trailing - chev - (spinW > 0 ? spinW + 4 : 0) - valueWidth(in: width) - dp(4))
     }
 
     /// Words + value + spinner + chevron + paddings.
     var fittingWidth: CGFloat {
         let words = ceil(label.intrinsicContentSize.width)
-        let spin = spinner.map { $0.intrinsicContentSize.width + 4 } ?? 0
+        let spin = spinner.map { $0.intrinsicContentSize.width + dp(4) } ?? 0
         let chev: CGFloat = chevronStyle == .back || chevronStyle == .hidden ? 0 : 2 + chevronWidth
-        let value = valueLabel.isHidden ? 0 : ceil(valueLabel.intrinsicContentSize.width) + 8
+        let value = valueLabel.isHidden ? 0 : ceil(valueLabel.intrinsicContentSize.width) + dp(8)
         return leadingReserve + words + 4 + spin + value + chev + 10
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         let h = bounds.height
-        var x: CGFloat = 14
+        var x: CGFloat = dp(14)
         if chevronStyle == .back {
-            chevron.frame = CGRect(x: x, y: (h - 16) / 2, width: chevronWidth - 4, height: 16)
-            x += chevronWidth + 2
+            chevron.frame = CGRect(x: x, y: (h - 16) / 2, width: chevronWidth - dp(4), height: dp(16))
+            x += chevronWidth + dp(2)
         }
         if !leadingDot.isHidden {
-            leadingDot.frame = CGRect(x: x, y: (h - 8) / 2, width: 8, height: 8)
+            leadingDot.frame = CGRect(x: x, y: (h - 8) / 2, width: dp(8), height: dp(8))
             x += 8 + 8
         }
         if !leadingIcon.isHidden {
             let side = leadingIconSide
             leadingIcon.frame = CGRect(x: x, y: (h - side) / 2, width: side, height: side)
-            x += side + 6
+            x += side + dp(6)
         }
         let chevW = chevronWidth
         let spinW = spinner.map { $0.intrinsicContentSize.width } ?? 0
@@ -770,19 +770,26 @@ final class ShelfHeader: UIControl {
         let wordsW = max(1, min(available, ceil(label.intrinsicContentSize.width)))
         let labelH = wrapsNow ? ceil(label.sizeThatFits(CGSize(width: wordsW, height: .greatestFiniteMagnitude)).height) : ceil(label.font.lineHeight)
         label.frame = CGRect(x: x, y: (h - labelH) / 2, width: wordsW, height: labelH)
+        // Sand luminous text-mask shimmer on live running steps (`--sand-shimmer`).
+        Shimmer.set(spinner != nil && window != nil && !isHidden, on: label, font: label.font)
         guard chevronStyle != .back, chevronStyle != .hidden else { return }
         if valueLabel.isHidden && !isRow {
-            chevron.frame = CGRect(x: label.frame.maxX + 6, y: (h - 16) / 2, width: chevW - 4, height: 16)
+            chevron.frame = CGRect(x: label.frame.maxX + dp(6), y: (h - 16) / 2, width: chevW - 4, height: dp(16))
         } else {
             // A row: the chevron at the trailing edge, the value right-aligned before it.
             let trailing = trailingInset
-            chevron.frame = CGRect(x: bounds.width - trailing - (chevW - 4), y: (h - 16) / 2, width: chevW - 4, height: 16)
+            chevron.frame = CGRect(x: bounds.width - trailing - (chevW - 4), y: (h - 16) / 2, width: chevW - 4, height: dp(16))
             guard !valueLabel.isHidden else { return }
-            let valueRight = chevron.frame.minX - 6
-            let valueW = max(0, min(ceil(valueLabel.intrinsicContentSize.width), valueRight - label.frame.maxX - 8))
+            let valueRight = chevron.frame.minX - dp(6)
+            let valueW = max(0, min(ceil(valueLabel.intrinsicContentSize.width), valueRight - label.frame.maxX - dp(8)))
             let valueH = ceil(valueLabel.font.lineHeight)
             valueLabel.frame = CGRect(x: valueRight - valueW, y: (h - valueH) / 2, width: valueW, height: valueH)
         }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        Shimmer.set(spinner != nil && window != nil && !isHidden, on: label, font: label.font)
     }
 
     override var isHighlighted: Bool { didSet { alpha = isHighlighted ? 0.6 : 1 } }

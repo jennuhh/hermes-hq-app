@@ -1654,12 +1654,12 @@ final class SessionStore {
         pollTask?.cancel()
         pollTask = nil
         // Polls only stand in for a gateway that does not broadcast changes.
-        guard started, !stopped, appActive, readInFlight == nil, changeEvents == false else { return }
+        guard started, !stopped, appActive, readInFlight == nil, changeEvents == false, !client.isGatewayDown else { return }
         let base = listVisible ? timing.fallbackOnScreenPoll : timing.fallbackOffScreenPoll
         // [offline] §6.9: stretched in Low Power Mode or when the phone is hot.
         let wait = PowerPolls.period(max(base, lastReadDuration * 10), floor: .zero, saving: PowerState.shared.saving)
         pollTask = Task { [weak self] in
-            try? await Task.sleep(for: wait)
+            try? await Task.sleep(for: wait, tolerance: PowerPolls.tolerance(for: wait))
             guard !Task.isCancelled, let self, self.appActive, !self.stopped else { return }
             self.pollTask = nil
             self.readTask(probeFirst: !self.listVisible)
@@ -2096,8 +2096,9 @@ final class SessionStore {
         schedulePRDiscovery()
         prPollTask = Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(60)) } catch { return }
-                guard let self, self.appActive, !self.stopped, self.listVisible || self.chatFocused else { return }
+                // [battery] 180 s PR poll (was 60 s raw sleep) via PowerPolls for tolerance, unfocused stretch, and occlusion pause.
+                await PowerPolls.wait(.seconds(180), floor: .zero)
+                guard !Task.isCancelled, let self, self.appActive, !self.stopped, self.listVisible || self.chatFocused else { return }
                 if self.prReposState == .failed { _ = await self.loadPRRepos() }
                 self.schedulePRDiscovery()
             }
@@ -2218,13 +2219,14 @@ final class SessionStore {
         let nextSessions = ordered.map { summary($0, messaging: false, words: &nextWords) }
         // The scheduled runs' section (Other Apps, with Show › Background Runs): a section of a run's own, so its rows
         // are never unread, as the platforms' and the one-off runs' (spec 02 §9.3). An id-only cron row is named a cron row.
-        let nextCron = cron.filter { !SessionRules.isBotChat($0) }.sorted { $0.recency > $1.recency }
+        let nextCron = cron.filter { !SessionRules.isBotChat($0) && !leaving.contains(Self.writeKey(id: $0.id, profile: $0.profile)) }.sorted { $0.recency > $1.recency }
             .map { row -> SessionSummary in
                 var summary = summary(row, messaging: true, words: &nextWords)
                 if !ChatSource.hasFolder(summary.source) { summary.source = ChatSource.scheduled }
                 return summary
             }
-        let nextMessaging = messaging.filter { !SessionRules.isBotChat($0) && (showRuns || !SessionRules.isBackgroundRun($0)) }
+        let nextMessaging = messaging.filter { !SessionRules.isBotChat($0) && (showRuns || !SessionRules.isBackgroundRun($0))
+            && !leaving.contains(Self.writeKey(id: $0.id, profile: $0.profile)) }
             .sorted { $0.recency > $1.recency }.map { summary($0, messaging: true, words: &nextWords) }
         // Show › Archived adds these to the list, so they keep its rules: a run only with Background Runs (or pinned),
         // a chat from outside the recents (Telegram, a cron job, …) only with Outside Chats.

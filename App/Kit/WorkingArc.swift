@@ -53,7 +53,7 @@ final class WorkingArcView: UIView {
         travel.anchorPoint = .zero
         layer.addSublayer(travel)
         let center = NotificationCenter.default
-        for name in [HQAccessibility.didChange, PowerState.changed, UIApplication.willEnterForegroundNotification] {
+        for name in [HQAccessibility.didChange, PowerState.changed, UIApplication.willEnterForegroundNotification, AppVisibility.didChange] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.restart() }
             })
@@ -134,7 +134,7 @@ final class WorkingArcView: UIView {
     private func paint() {
         let dark = traitCollection.userInterfaceStyle == .dark
         let c1 = (dark ? HQPalette.label : HQPalette.tint).resolvedColor(with: traitCollection)
-        let clear = c1.withAlphaComponent(0).cgColor, bright = c1.cgColor, tail = c1.withAlphaComponent(0.45).cgColor
+        let clear = c1.withAlphaComponent(0).cgColor, bright = c1.cgColor, tail = c1.withAlphaComponent(0.4).cgColor
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         travel.colors = [clear, clear, bright, tail, clear, clear, clear, bright, tail, clear, clear, clear, bright]
@@ -152,13 +152,14 @@ final class WorkingArcView: UIView {
         CATransaction.setDisableActions(true)
         travel.position = CGPoint(x: -size.width * 0.1, y: -size.height * 0.1)
         CATransaction.commit()
-        guard !HQMotion.reduced else { return }
+        guard !HQMotion.reduced, AppVisibility.shared.isVisible else { return }
         let lap = CABasicAnimation(keyPath: "position")   // HQMotion: reduced checked above
         lap.fromValue = CGPoint(x: -size.width * 0.1, y: -size.height * 0.1)
         lap.toValue = CGPoint(x: -size.width * 0.5, y: -size.height * 0.5)
         lap.duration = Self.lap
         lap.repeatCount = .infinity
         lap.isRemovedOnCompletion = false
+        lap.preferredFrameRateRange = HQMotion.pulseFrameRate
         travel.position = lap.fromValue as! CGPoint
         travel.add(lap, forKey: Self.key)
     }
@@ -169,7 +170,7 @@ extension WorkingArc {
     /// ring does: a circle round a plain round head or a dot-matrix head, the head's own edge round any other bare
     /// Shapes head (a blob, a cloud: owner, the square round Inbox's blob read as a different animation from Hermes's
     /// circle), else the app-icon corner (22.37 %) of a tile or photo so it never cuts a corner.
-    static let faceOutset: CGFloat = 3
+    static let faceOutset: CGFloat = MacIdiom.half(3)
     static let faceLine: CGFloat = 1.25
 
     @MainActor static func faceShape(raw: JSONValue?, profile: String, size: CGFloat) -> Shape {
@@ -212,7 +213,7 @@ extension WorkingArc {
     static let rowLine: CGFloat = 1.25
     static var rowCorner: CGFloat { HQShape.radius(14, .inline) }
     static var rowInsets: EdgeInsets {
-        guard Theme.isDesktop else { return EdgeInsets(top: 5, leading: 8, bottom: 5, trailing: 8) }
+        guard Theme.isDesktop else { return EdgeInsets(top: dp(6), leading: dp(8), bottom: dp(6), trailing: dp(8)) }
         let inset = DesktopRows.pressInset
         return EdgeInsets(top: inset.top, leading: inset.leading, bottom: inset.bottom, trailing: inset.trailing)
     }

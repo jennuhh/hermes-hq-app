@@ -64,7 +64,7 @@ final class DisabledBarTitle: UILabel {
         // The system's own side padding: inside the glass capsule in the iOS look, none in the Desktop Look's or Mac's plain bar.
         let pad: CGFloat = (Theme.isDesktop || DesktopBars.plainItems) ? 0 : 28
         let width = ceil((lastTitle as NSString).size(withAttributes: [.font: font as Any]).width)
-        fitted = CGSize(width: width + pad, height: 44)
+        fitted = CGSize(width: width + pad, height: dp(44))
         frame.size = fitted
         invalidateIntrinsicContentSize()
     }

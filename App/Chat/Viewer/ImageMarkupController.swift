@@ -129,7 +129,7 @@ nonisolated enum ImageMarkupRenderer {
             let textColor: UIColor = (pin.color == .white || pin.color == .yellow) ? .black : .white
 
             cg.saveGState()
-            cg.setShadow(offset: CGSize(width: 0, height: 2), blur: 4, color: UIColor.black.withAlphaComponent(0.35).cgColor)
+            cg.setShadow(offset: CGSize(width: 0, height: 2), blur: 4, color: UIColor.black.withAlphaComponent(0.32).cgColor)
             fill.setFill()
             UIBezierPath(ovalIn: circle).fill()
             cg.restoreGState()
@@ -180,8 +180,8 @@ nonisolated enum ImageMarkupRenderer {
 /// The strokes and pins, drawn over the photo. The photo itself sits in an image view under this one (the editor
 /// lays both out the same), so a stroke in progress redraws a few lines, not a 12-megapixel picture, on every move.
 final class ImageMarkupCanvasView: UIView {
-    var image: UIImage { didSet { settled = nil; setNeedsLayout(); setNeedsDisplay() } }
-    var document = ImageMarkupDocument() { didSet { settled = nil; onChange?(); setNeedsDisplay() } }
+    var image: UIImage { didSet { settled = nil; setNeedsLayout(); setNeedsDisplay(); refreshPinAccessibility() } }
+    var document = ImageMarkupDocument() { didSet { settled = nil; onChange?(); setNeedsDisplay(); refreshPinAccessibility() } }
     var tool: ImageMarkupTool = .pen
     var color: ImageMarkupColor = .red
     var onChange: (() -> Void)?
@@ -249,7 +249,7 @@ final class ImageMarkupCanvasView: UIView {
 
     private func existingPin(near location: CGPoint) -> ImageMarkupPin? {
         let target = imageRect
-        let hitRadius: CGFloat = 24
+        let hitRadius: CGFloat = dp(24)
         for pin in document.pins.reversed() {
             let pt = pin.point.cgPoint(in: target.size)
             let center = CGPoint(x: target.minX + pt.x, y: target.minY + pt.y)
@@ -311,6 +311,44 @@ final class ImageMarkupCanvasView: UIView {
         Haptics.play(.light)
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        refreshPinAccessibility()
+    }
+
+    private func refreshPinAccessibility() {
+        let target = imageRect
+        guard !document.pins.isEmpty, target.width >= 1, target.height >= 1 else {
+            accessibilityElements = nil
+            return
+        }
+        let diameter = max(44, ImageMarkupRenderer.badgeDiameter(forMinSide: min(target.width, target.height)))
+        accessibilityElements = document.pins.map { pin in
+            let el = PinAccessibilityElement(accessibilityContainer: self) { [weak self] in
+                self?.onPinTap?(pin.point, pin)
+                return true
+            }
+            let pt = pin.point.cgPoint(in: target.size)
+            let frame = CGRect(x: target.minX + pt.x - diameter / 2, y: target.minY + pt.y - diameter / 2,
+                               width: diameter, height: diameter)
+            el.accessibilityFrameInContainerSpace = frame
+            el.accessibilityLabel = pin.note.isEmpty ? "Pin \(pin.number)" : "Pin \(pin.number): \(pin.note)"
+            el.accessibilityHint = "Double-tap to edit or remove pin"
+            el.accessibilityTraits = .button
+            el.accessibilityIdentifier = "markup.pin.\(pin.number)"
+            return el
+        }
+    }
+
+    private final class PinAccessibilityElement: UIAccessibilityElement {
+        private let onActivatePin: () -> Bool
+        init(accessibilityContainer container: Any, onActivate: @escaping () -> Bool) {
+            self.onActivatePin = onActivate
+            super.init(accessibilityContainer: container)
+        }
+        override func accessibilityActivate() -> Bool { onActivatePin() }
+    }
+
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         activeStroke = nil
         setNeedsDisplay()
@@ -338,13 +376,16 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
     private let colorsStack = UIStackView()
     private let noteField = UITextField()
     private let pinsBadge = UILabel()
-    private let submitButton = UIButton(type: .system)
+    private let submitButton = UIButton(type: .system).hqPad()
 
     private var toolButtons: [ImageMarkupTool: UIButton] = [:]
     private var colorButtons: [ImageMarkupColor: UIButton] = [:]
     private var undoItem: UIBarButtonItem!
     private var redoItem: UIBarButtonItem!
     private var clearItem: UIBarButtonItem!
+    /// Unshrunk canvas short side captured while the keyboard is hidden so tapping "Use Markup" while typing a note
+    /// doesn't export pin badges at 2–3× scale.
+    private var restingCanvasMinSide: CGFloat = 0
 
     init(image: UIImage, mode: Mode = .sendToChat, onComplete: @escaping (UIImage, String) -> Void) {
         self.sourceImage = image
@@ -418,18 +459,18 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
         view.addSubview(bottomBar)
 
         NSLayoutConstraint.activate([
-            canvas.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-            canvas.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
-            canvas.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
-            canvas.bottomAnchor.constraint(equalTo: bottomBar.topAnchor, constant: -10),
+            canvas.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: dp(8)),
+            canvas.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: dp(8)),
+            canvas.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -dp(8)),
+            canvas.bottomAnchor.constraint(equalTo: bottomBar.topAnchor, constant: -dp(10)),
             photo.topAnchor.constraint(equalTo: canvas.topAnchor),
             photo.leadingAnchor.constraint(equalTo: canvas.leadingAnchor),
             photo.trailingAnchor.constraint(equalTo: canvas.trailingAnchor),
             photo.bottomAnchor.constraint(equalTo: canvas.bottomAnchor),
 
-            bottomBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
-            bottomBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
-            bottomBar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -8),
+            bottomBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: dp(12)),
+            bottomBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -dp(12)),
+            bottomBar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -dp(8)),
         ])
 
         refreshControls()
@@ -439,12 +480,12 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
         bottomBar.translatesAutoresizingMaskIntoConstraints = false
         bottomBar.cornerConfiguration = .corners(radius: .fixed(22))
         let glass = UIGlassEffect(style: .regular)
-        glass.tintColor = UIColor.black.withAlphaComponent(0.35)
+        glass.tintColor = UIColor.black.withAlphaComponent(0.32)
         bottomBar.effect = glass
 
         let vStack = UIStackView()
         vStack.axis = .vertical
-        vStack.spacing = 10
+        vStack.spacing = dp(10)
         vStack.translatesAutoresizingMaskIntoConstraints = false
         bottomBar.contentView.addSubview(vStack)
 
@@ -452,14 +493,14 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
         toolsStack.axis = .horizontal
         toolsStack.alignment = .center
         toolsStack.distribution = .fillEqually
-        toolsStack.spacing = 6
+        toolsStack.spacing = dp(6)
         for tool in ImageMarkupTool.allCases {
-            let btn = UIButton(type: .system)
+            let btn = UIButton(type: .system).hqPad()
             var cfg = UIButton.Configuration.plain()
             cfg.image = UIImage(systemName: tool.symbol)
             cfg.cornerStyle = .capsule
-            cfg.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10)
-            cfg.background.cornerRadius = 16
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: dp(8), leading: dp(10), bottom: dp(8), trailing: dp(10))
+            cfg.background.cornerRadius = dp(16)
             btn.configuration = cfg
             btn.accessibilityLabel = tool.title
             btn.accessibilityIdentifier = "markup.tool.\(tool.rawValue)"
@@ -480,17 +521,17 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
         // Row 2: Color palette centered cleanly so narrow iPhones never crowd controls
         colorsStack.axis = .horizontal
         colorsStack.alignment = .center
-        colorsStack.spacing = 14
+        colorsStack.spacing = dp(14)
         for color in ImageMarkupColor.allCases {
-            let btn = UIButton(type: .custom)
+            let btn = UIButton(type: .custom).hqPad()
             btn.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([
-                btn.widthAnchor.constraint(equalToConstant: 28),
-                btn.heightAnchor.constraint(equalToConstant: 28),
+                btn.widthAnchor.constraint(equalToConstant: dp(28)),
+                btn.heightAnchor.constraint(equalToConstant: dp(28)),
             ])
             let rgba = color.rgba
             btn.backgroundColor = UIColor(red: rgba.r, green: rgba.g, blue: rgba.b, alpha: 1)
-            btn.layer.cornerRadius = 14
+            btn.layer.cornerRadius = dp(14)
             btn.layer.borderColor = UIColor.white.cgColor
             btn.accessibilityLabel = color.title
             btn.accessibilityIdentifier = "markup.color.\(color.rawValue)"
@@ -512,7 +553,7 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
         let noteRow = UIStackView()
         noteRow.axis = .horizontal
         noteRow.alignment = .center
-        noteRow.spacing = 8
+        noteRow.spacing = dp(8)
 
         noteField.placeholder = "Add edit note (optional)…"
         noteField.font = HQFont.preferred(.subheadline)
@@ -520,24 +561,24 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
         noteField.textColor = .white
         noteField.attributedPlaceholder = NSAttributedString(
             string: "Add edit note (optional)…",
-            attributes: [.foregroundColor: UIColor.white.withAlphaComponent(0.55)]
+            attributes: [.foregroundColor: UIColor.white.withAlphaComponent(0.56)]
         )
         noteField.backgroundColor = UIColor.white.withAlphaComponent(0.12)
-        noteField.layer.cornerRadius = 12
-        noteField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 1))
+        noteField.layer.cornerRadius = dp(12)
+        noteField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: dp(10), height: 1))
         noteField.leftViewMode = .always
-        noteField.rightView = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 1))
+        noteField.rightView = UIView(frame: CGRect(x: 0, y: 0, width: dp(10), height: 1))
         noteField.rightViewMode = .always
         noteField.returnKeyType = .done
         noteField.delegate = self
         noteField.addAction(UIAction { [weak self] _ in self?.refreshControls() }, for: .editingChanged)
         noteField.accessibilityIdentifier = "markup.note"
         noteField.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        noteField.heightAnchor.constraint(greaterThanOrEqualToConstant: 38).isActive = true
+        noteField.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(38)).isActive = true
         noteRow.addArrangedSubview(noteField)
 
         pinsBadge.font = HQFont.style(.caption1, weight: .semibold)
-        pinsBadge.textColor = UIColor.white.withAlphaComponent(0.85)
+        pinsBadge.textColor = UIColor.white.withAlphaComponent(0.8)
         pinsBadge.isHidden = true
         pinsBadge.accessibilityIdentifier = "markup.pinsBadge"
         noteRow.addArrangedSubview(pinsBadge)
@@ -551,7 +592,7 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
         subCfg.cornerStyle = .capsule
         subCfg.baseBackgroundColor = HQPalette.tint
         subCfg.baseForegroundColor = .white
-        subCfg.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14)
+        subCfg.contentInsets = NSDirectionalEdgeInsets(top: dp(8), leading: dp(14), bottom: dp(8), trailing: dp(14))
         subCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
             var out = a
             out.font = HQFont.style(.subheadline, weight: .semibold)
@@ -568,10 +609,10 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
         vStack.addArrangedSubview(noteRow)
 
         NSLayoutConstraint.activate([
-            vStack.topAnchor.constraint(equalTo: bottomBar.contentView.topAnchor, constant: 12),
-            vStack.bottomAnchor.constraint(equalTo: bottomBar.contentView.bottomAnchor, constant: -12),
-            vStack.leadingAnchor.constraint(equalTo: bottomBar.contentView.leadingAnchor, constant: 14),
-            vStack.trailingAnchor.constraint(equalTo: bottomBar.contentView.trailingAnchor, constant: -14),
+            vStack.topAnchor.constraint(equalTo: bottomBar.contentView.topAnchor, constant: dp(12)),
+            vStack.bottomAnchor.constraint(equalTo: bottomBar.contentView.bottomAnchor, constant: -dp(12)),
+            vStack.leadingAnchor.constraint(equalTo: bottomBar.contentView.leadingAnchor, constant: dp(14)),
+            vStack.trailingAnchor.constraint(equalTo: bottomBar.contentView.trailingAnchor, constant: -dp(14)),
         ])
     }
 
@@ -584,7 +625,7 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
             let active = (t == canvas.tool)
             var cfg = btn.configuration
             cfg?.background.backgroundColor = active ? HQPalette.tint : UIColor.white.withAlphaComponent(0.08)
-            cfg?.baseForegroundColor = active ? .white : UIColor.white.withAlphaComponent(0.82)
+            cfg?.baseForegroundColor = active ? .white : UIColor.white.withAlphaComponent(0.8)
             btn.configuration = cfg
             btn.isSelected = active
         }
@@ -634,9 +675,19 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
         return true
     }
 
-    /// Cancel with marks on the picture asks first: one stray tap shouldn't throw the drawing away.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if !noteField.isFirstResponder {
+            let s = canvas.imageRect.size
+            let side = min(s.width, s.height)
+            if side > 1 { restingCanvasMinSide = side }
+        }
+    }
+
+    /// Cancel with marks or a typed edit note asks first: one stray tap shouldn't throw work away.
     private func cancelTapped() {
-        guard !canvas.document.isEmpty else { dismiss(animated: true); return }
+        let hasNote = !(noteField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard !canvas.document.isEmpty || hasNote else { dismiss(animated: true); return }
         let sheet = UIAlertController(title: nil, message: "Discard your markup?", preferredStyle: .actionSheet)
         sheet.addAction(UIAlertAction(title: "Discard Markup", style: .destructive) { [weak self] _ in self?.dismiss(animated: true) })
         sheet.addAction(UIAlertAction(title: "Keep Editing", style: .cancel))
@@ -646,8 +697,10 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
 
     private func finishMarkup() {
         let shown = canvas.imageRect.size
+        let liveSide = min(shown.width, shown.height)
+        let exportMinSide = restingCanvasMinSide > 1 ? max(restingCanvasMinSide, liveSide) : liveSide
         let composited = ImageMarkupRenderer.composite(image: sourceImage, document: canvas.document,
-                                                       displayMinSide: min(shown.width, shown.height))
+                                                       displayMinSide: exportMinSide)
         let prompt = ImageMarkupPrompt.compose(note: noteField.text ?? "", pins: canvas.document.pins,
                                                hasMarks: !canvas.document.isEmpty)
         Haptics.play(.success)

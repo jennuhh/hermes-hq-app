@@ -520,6 +520,7 @@ nonisolated enum ActivityRows {
                         return c.name == DraftCards.tool || c.name == AskCards.tool
                             || c.name == ProactiveDeckCards.tool
                             || ShoppingCards.tools.contains(c.name)
+                            || TravelCards.tools.contains(c.name)
                             || c.name == "tasks_add" || c.name == "tasks_offer" || c.name == "goals_offer"
                     case .reasoning: return false
                     }
@@ -546,6 +547,7 @@ nonisolated enum ActivityRows {
                     return c.name == DraftCards.tool || c.name == AskCards.tool
                         || c.name == ProactiveDeckCards.tool
                         || ShoppingCards.tools.contains(c.name)
+                        || TravelCards.tools.contains(c.name)
                         || c.name == "tasks_add" || c.name == "tasks_offer" || c.name == "goals_offer"
                 case .reasoning: return false
                 }
@@ -746,27 +748,32 @@ nonisolated enum ActivityRows {
             guard let ia = position[rows[a].messageId], let ib = position[rows[b].messageId] else { return false }
             if ia == ib { return true }
             let (lo, hi) = ia < ib ? (ia, ib) : (ib, ia)
-            return hi == lo + 1 && ChatRowBuilder.joins(messages[lo], messages[hi])
+            return ChatRowBuilder.joins(messages[lo], messages[hi])
+        }
+        func sameSender(_ a: Int, _ b: Int) -> Bool {
+            guard let ia = position[rows[a].messageId], let ib = position[rows[b].messageId] else { return false }
+            return messages[ia].sender?.key == messages[ib].sender?.key
         }
         var lastBubbleRow: [String: Int] = [:]
         for (r, row) in rows.enumerated() where row.bubbleSide != nil { lastBubbleRow[row.messageId] = r }
         for r in rows.indices {
             guard let side = rows[r].bubbleSide, !side, let mi = position[rows[r].messageId] else { continue }
+            let sameSpeakerAbove = r > 0 && rows[r - 1].bubbleSide == false && sameSender(r - 1, r)
             let joinsAbove = r > 0 && rows[r - 1].bubbleSide == false && sameRun(r - 1, r)
             let joinsBelow = r + 1 < rows.count && rows[r + 1].bubbleSide == false && sameRun(r, r + 1)
             let message = messages[mi]
-            let nextJoins = mi + 1 < messages.count && ChatRowBuilder.joins(message, messages[mi + 1])
-            let tail = !nextJoins && lastBubbleRow[message.id] == r
+            let tail = !joinsBelow && lastBubbleRow[message.id] == r
             switch rows[r].kind {
             case .bubble(var b):
-                guard b.joinsAbove != joinsAbove || b.joinsBelow != joinsBelow || b.tail != tail else { continue }
+                let gapChanged = sameSpeakerAbove && rows[r].gapAbove != ChatMetrics.runGap
+                guard b.joinsAbove != joinsAbove || b.joinsBelow != joinsBelow || b.tail != tail || gapChanged else { continue }
                 b.joinsAbove = joinsAbove
                 b.joinsBelow = joinsBelow
                 b.tail = tail
                 b.time = nil
                 b.spokenTime = tail ? message.timestamp : nil
                 rows[r].kind = .bubble(b)
-                rows[r].gapAbove = joinsAbove ? ChatMetrics.runGap : ChatMetrics.turnGap
+                if sameSpeakerAbove { rows[r].gapAbove = ChatMetrics.runGap }
                 var hasher = Hasher()
                 hasher.combine(b.joinsAbove); hasher.combine(b.joinsBelow); hasher.combine(b.tail)
                 hasher.combine(b.time); hasher.combine(b.pending); hasher.combine(b.expanded)
@@ -781,7 +788,7 @@ nonisolated enum ActivityRows {
                 t.tail = tail
                 t.time = nil
                 rows[r].kind = .activity(.toolBubble(t))
-                rows[r].gapAbove = joinsAbove ? ChatMetrics.runGap : ChatMetrics.turnGap
+                if sameSpeakerAbove { rows[r].gapAbove = ChatMetrics.runGap }
                 var hasher = Hasher()
                 hasher.combine(joinsAbove); hasher.combine(joinsBelow); hasher.combine(tail); hasher.combine(t.time)
                 rows[r].variant = hasher.finalize()
@@ -1088,7 +1095,7 @@ nonisolated enum ActivityLayouts {
 
     /// [calm-chat] Cohesive compact card width on Mac (360 pt at 77% Catalyst scale felt disproportionately skinny
     /// beside wider reply cards); iPhone/iPad keep 360 pt.
-    private static var compactCardCap: CGFloat { DeviceWord.isMac ? 480 : 360 }
+    private static var compactCardCap: CGFloat { DeviceWord.isMac ? dp(480) : 360 }
 
     private static func tasksOffer(_ t: TasksOfferRow, row: ChatRow, width: CGFloat, style: ChatStyle) -> RowLayout {
         let columnW = min(TextLayout.replyWidth(width), compactCardCap)
@@ -1096,14 +1103,14 @@ nonisolated enum ActivityLayouts {
         let headFont = HQFont.face(ofSize: font.pointSize, weight: .semibold)
         let detailFont = HQFont.face(ofSize: (13 * style.chromeBody / 17).rounded())
         let lineH = ceil(font.lineHeight), detailH = ceil(detailFont.lineHeight)
-        let pad: CGFloat = 14
+        let pad: CGFloat = dp(14)
         let left = ChatMetrics.sideInset
         var top = max(0, row.gapAbove)
         var foldFrame: CGRect?, foldText: NSAttributedString?, foldFont: UIFont?, foldGood = false
         if t.folded {
             let notice = style.notice
             let boldNotice = HQFont.face(ofSize: notice.pointSize, weight: .semibold)
-            let rowH = max(32, ceil(notice.lineHeight) + 10)
+            let rowH = max(32, ceil(notice.lineHeight) + MacIdiom.pt(10))
             let maxLineW = PromptLayout.cardWidth(for: width)
             foldFrame = CGRect(x: left, y: top, width: maxLineW, height: rowH)
             let (shown, past) = TodoOfferStates.shown(t.offer)
@@ -1117,18 +1124,18 @@ nonisolated enum ActivityLayouts {
             foldText = out
             foldFont = notice
             if !t.opened {
-                return RowLayout(height: ceil(top + rowH + 2), content: .activity(.tasksOffer(TasksOfferLayout(
+                return RowLayout(height: ceil(top + rowH + dp(2)), content: .activity(.tasksOffer(TasksOfferLayout(
                     cardFrame: .zero, badgeFrame: .zero, titleFrame: .zero, title: t.title, whyFrame: nil, lines: [],
                     moreFrame: nil, more: t.more, mainFrame: .zero, footFrame: .zero, font: font, detailFont: detailFont,
                     offer: t.offer, foldFrame: foldFrame, foldText: foldText, foldFont: foldFont, foldGood: foldGood,
                     opened: false, cardShown: false))))
             }
-            top += rowH + 6
+            top += rowH + dp(6)
         }
         let badge = ceil(headFont.pointSize * 1.15)
         let titleW = max(40, columnW - 2 * pad - badge - 8)
         let titleH = height(t.title, font: headFont, width: titleW, lines: 2)
-        var y = top + 12
+        var y = top + dp(12)
         let titleFrame = CGRect(x: left + pad + badge + 8, y: y, width: titleW, height: titleH)
         let badgeFrame = CGRect(x: left + pad, y: y + ((ceil(headFont.lineHeight) - badge) / 2).rounded(), width: badge, height: badge)
         y += titleH
@@ -1141,7 +1148,7 @@ nonisolated enum ActivityLayouts {
         }
         y += 8
         let circle = ceil(detailFont.pointSize * 1.25)
-        let rowH = max(34, lineH + 12)
+        let rowH = max(34, lineH + dp(12))
         let dueFont = detailFont
         var lines: [TasksOfferLayout.Line] = []
         for line in t.lines {
@@ -1161,9 +1168,9 @@ nonisolated enum ActivityLayouts {
             y += detailH + 6
         }
         y += 8
-        let mainFrame = CGRect(x: left + pad, y: y, width: columnW - 2 * pad, height: max(38, lineH + 16))
+        let mainFrame = CGRect(x: left + pad, y: y, width: columnW - 2 * pad, height: max(38, lineH + dp(16)))
         y = mainFrame.maxY
-        let footFrame = CGRect(x: left, y: y, width: columnW, height: 44)
+        let footFrame = CGRect(x: left, y: y, width: columnW, height: dp(44))
         y += 44
         return RowLayout(height: ceil(y + 2), content: .activity(.tasksOffer(TasksOfferLayout(
             cardFrame: CGRect(x: left, y: top, width: columnW, height: y - top), badgeFrame: badgeFrame, titleFrame: titleFrame,
@@ -1183,14 +1190,14 @@ nonisolated enum ActivityLayouts {
         let buttonFont = HQFont.face(ofSize: font.pointSize, weight: .semibold)
         let detailFont = HQFont.face(ofSize: (14 * style.chromeBody / 17).rounded())
         let lineH = ceil(font.lineHeight)
-        let pad: CGFloat = 14
+        let pad: CGFloat = dp(14)
         let left = ChatMetrics.sideInset
         var top = max(0, row.gapAbove)
         var foldFrame: CGRect?, foldText: NSAttributedString?, foldFont: UIFont?
         if t.folded {
             let notice = style.notice
             let boldNotice = HQFont.face(ofSize: notice.pointSize, weight: .semibold)
-            let rowH = max(32, ceil(notice.lineHeight) + 10)
+            let rowH = max(32, ceil(notice.lineHeight) + MacIdiom.pt(10))
             let maxLineW = PromptLayout.cardWidth(for: width)
             foldFrame = CGRect(x: left, y: top, width: maxLineW, height: rowH)
             let lead = TodoCloseCards.words(t.state) ?? "Still open"
@@ -1201,16 +1208,16 @@ nonisolated enum ActivityLayouts {
             foldText = out
             foldFont = notice
             if !t.opened {
-                return RowLayout(height: ceil(top + rowH + 2), content: .activity(.taskClose(TaskCloseLayout(
+                return RowLayout(height: ceil(top + rowH + dp(2)), content: .activity(.taskClose(TaskCloseLayout(
                     cardFrame: .zero, markFrame: nil, lineFrame: nil, circleFrame: .zero, titleFrame: .zero,
                     footFrame: .zero, doneFrame: .zero, keepFrame: .zero, statusFrame: .zero, undoFrame: .zero,
                     font: font, detailFont: detailFont, row: t,
                     foldFrame: foldFrame, foldText: foldText, foldFont: foldFont, opened: false, cardShown: false))))
             }
-            top += rowH + 6
+            top += rowH + dp(6)
         }
         let innerW = columnW - 2 * pad
-        var y = top + 12
+        var y = top + dp(12)
         var markFrame: CGRect?, lineFrame: CGRect?
         if let line = t.line {
             let mark = ceil(detailFont.pointSize * 1.1)
@@ -1227,14 +1234,14 @@ nonisolated enum ActivityLayouts {
         let titleFrame = CGRect(x: left + pad + circle + 9, y: y, width: titleW, height: titleH)
         y += titleH + 12
         // The foot: Mark Done (filled) and Keep Open (quiet), side by side when they fit.
-        let buttonH = max(40, lineH + 18)
-        func wide(_ text: String) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: buttonFont]).width) + 28 }
+        let buttonH = max(40, lineH + dp(18))
+        func wide(_ text: String) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: buttonFont]).width) + dp(28) }
         let doneW = wide("Mark Done"), keepW = wide("Keep Open")
         var doneFrame: CGRect, keepFrame: CGRect
         var footH: CGFloat
         if doneW + 8 + keepW <= innerW {
             doneFrame = CGRect(x: left + pad, y: y, width: doneW, height: buttonH)
-            keepFrame = CGRect(x: doneFrame.maxX + 8, y: y, width: keepW, height: buttonH)
+            keepFrame = CGRect(x: doneFrame.maxX + dp(8), y: y, width: keepW, height: buttonH)
             footH = buttonH
         } else {
             doneFrame = CGRect(x: left + pad, y: y, width: innerW, height: buttonH)
@@ -1246,12 +1253,12 @@ nonisolated enum ActivityLayouts {
         let mark = ceil(font.pointSize * 1.1)
         let wordsW = max(40, innerW - undoW - 8 - mark - 7)
         let wordsH = TodoCloseCards.allWords.map { height($0, font: buttonFont, width: wordsW, lines: 3) }.max() ?? lineH
-        footH = max(footH, wordsH + 12)
+        footH = max(footH, wordsH + dp(12))
         let footFrame = CGRect(x: left + pad, y: y, width: innerW, height: footH)
         let undoH = max(44, buttonH)
         let undoFrame = CGRect(x: footFrame.maxX - undoW, y: y + ((footH - undoH) / 2).rounded(), width: undoW, height: undoH)
         let statusFrame = CGRect(x: left + pad, y: y, width: innerW - undoW - 8, height: footH)
-        y += footH + 12
+        y += footH + dp(12)
         return RowLayout(height: ceil(y + 2), content: .activity(.taskClose(TaskCloseLayout(
             cardFrame: CGRect(x: left, y: top, width: columnW, height: y - top), markFrame: markFrame, lineFrame: lineFrame,
             circleFrame: circleFrame, titleFrame: titleFrame, footFrame: footFrame, doneFrame: doneFrame, keepFrame: keepFrame,
@@ -1262,21 +1269,21 @@ nonisolated enum ActivityLayouts {
     // MARK: A goal's offer ([goals step 3])
 
     private static func goalOffer(_ g: GoalOfferRow, row: ChatRow, width: CGFloat, style: ChatStyle) -> RowLayout {
-        let columnW = min(TextLayout.replyWidth(width), DeviceWord.isMac ? 500 : 380)
+        let columnW = min(TextLayout.replyWidth(width), DeviceWord.isMac ? dp(500) : 380)
         let font = HQFont.face(ofSize: (16 * style.chromeBody / 17).rounded())
         let headFont = HQFont.face(ofSize: font.pointSize, weight: .semibold)
         let detailFont = HQFont.face(ofSize: (14 * style.chromeBody / 17).rounded())
         let smallFont = HQFont.face(ofSize: (12 * style.chromeBody / 17).rounded(), weight: .semibold)
         let lineH = ceil(detailFont.lineHeight), smallH = ceil(smallFont.lineHeight)
-        let pad: CGFloat = 14
+        let pad: CGFloat = dp(14)
         let left = ChatMetrics.sideInset
         let top = max(0, row.gapAbove)
         let innerW = columnW - 2 * pad
-        var y = top + 12
+        var y = top + dp(12)
         var kickerFrame: CGRect?
         if g.kicker != nil {
             kickerFrame = CGRect(x: left + pad, y: y, width: innerW, height: ceil(detailFont.lineHeight))
-            y += ceil(detailFont.lineHeight) + 4
+            y += ceil(detailFont.lineHeight) + MacIdiom.pt(4)
         }
         let mark = ceil(headFont.pointSize * 1.05)
         let titleW = max(40, innerW - mark - 7)
@@ -1294,7 +1301,7 @@ nonisolated enum ActivityLayouts {
         var headers: [GoalOfferLayout.Header] = []
         var lines: [GoalOfferLayout.Line] = []
         var mores: [GoalOfferLayout.Header] = []
-        let rowH = max(30, lineH + 12)
+        let rowH = max(30, lineH + dp(12))
         let box = ceil(detailFont.pointSize * 1.15)
         let trailW = min(120, (innerW * 0.34).rounded())
         func section(_ header: String?, _ items: [GoalOfferRow.Line], more: Int) {
@@ -1316,8 +1323,8 @@ nonisolated enum ActivityLayouts {
                 y += rowH
             }
             if more > 0 {
-                mores.append(.init(frame: CGRect(x: left + pad, y: y, width: innerW, height: max(28, lineH + 8)), text: "\(more) more ›"))
-                y += max(28, lineH + 8)
+                mores.append(.init(frame: CGRect(x: left + pad, y: y, width: innerW, height: max(28, lineH + dp(8))), text: "\(more) more ›"))
+                y += max(28, lineH + dp(8))
             }
         }
         // [goals set-up] Under the title: what the plan rests on, then what accepting it also sets. Fixed words, so the
@@ -1351,11 +1358,11 @@ nonisolated enum ActivityLayouts {
         section(g.milestonesHeader, g.milestones, more: g.milestonesMore)
         section(g.tasksHeader, g.tasks, more: g.tasksMore)
         y += 12
-        let buttonsFrame = CGRect(x: left + pad, y: y, width: innerW, height: max(40, ceil(font.lineHeight) + 18))
+        let buttonsFrame = CGRect(x: left + pad, y: y, width: innerW, height: max(40, ceil(font.lineHeight) + MacIdiom.pt(18)))
         y = buttonsFrame.maxY
         var quietFrame: CGRect?
         if let quiet = g.quiet {
-            let h = g.quietIsButton ? max(36, ceil(detailFont.lineHeight) + 16) : height(quiet, font: detailFont, width: innerW, lines: 3) + 14
+            let h = g.quietIsButton ? max(36, ceil(detailFont.lineHeight) + MacIdiom.pt(16)) : height(quiet, font: detailFont, width: innerW, lines: 3) + 14
             quietFrame = CGRect(x: left + pad, y: y + 2, width: innerW, height: h)
             y += 2 + h
         } else {
@@ -1375,14 +1382,14 @@ nonisolated enum ActivityLayouts {
         let font = HQFont.face(ofSize: (16 * style.chromeBody / 17).rounded())
         let detailFont = HQFont.face(ofSize: (13 * style.chromeBody / 17).rounded())
         let lineH = ceil(font.lineHeight), detailH = ceil(detailFont.lineHeight)
-        let pad: CGFloat = 14
+        let pad: CGFloat = dp(14)
         let left = ChatMetrics.sideInset
         var top = max(0, row.gapAbove)
         var lineFrame: CGRect?, lineText: NSAttributedString?, lineFont: UIFont?
         if t.folded {
             let notice = style.notice
             let boldNotice = HQFont.face(ofSize: notice.pointSize, weight: .semibold)
-            let rowH = max(32, ceil(notice.lineHeight) + 10)
+            let rowH = max(32, ceil(notice.lineHeight) + MacIdiom.pt(10))
             let maxLineW = PromptLayout.cardWidth(for: width)
             lineFrame = CGRect(x: left, y: top, width: maxLineW, height: rowH)
             let lead = t.undone ? "Removed from Tasks" : t.helping ? "\(t.botName) Is Helping" : "Added to Tasks"
@@ -1394,14 +1401,14 @@ nonisolated enum ActivityLayouts {
             lineText = out
             lineFont = notice
             if !t.opened {
-                return RowLayout(height: ceil(top + rowH + 2), content: .activity(.tasksAdded(TasksAddedLayout(
+                return RowLayout(height: ceil(top + rowH + dp(2)), content: .activity(.tasksAdded(TasksAddedLayout(
                     cardFrame: .zero, headerFrame: .zero, undone: t.undone, font: font, detailFont: detailFont,
                     lines: [], footerFrame: .zero, helping: t.helping, botName: t.botName, helpFrame: nil,
                     lineFrame: lineFrame, lineText: lineText, lineFont: lineFont, opened: false, cardShown: false))))
             }
-            top += rowH + 6
+            top += rowH + dp(6)
         }
-        let headerH = max(40, ceil(font.lineHeight) + 18)
+        let headerH = max(40, ceil(font.lineHeight) + MacIdiom.pt(18))
         let headerFrame = CGRect(x: left + pad, y: top, width: columnW - 2 * pad, height: headerH)
         var y = top + headerH
         let circle = ceil(max(22, font.pointSize * 1.4))
@@ -1409,20 +1416,20 @@ nonisolated enum ActivityLayouts {
         let stepH = detailH + 8
         for (i, task) in t.tasks.prefix(8).enumerated() {
             let (steps, more) = TodoCardWords.steps(task, botName: t.botName)
-            let headH = max(52, 10 + lineH + 2 + detailH + 10)
+            let headH = max(52, 10 + lineH + dp(2) + detailH + 10)
             let stepsH = steps.isEmpty ? 0 : CGFloat(steps.count + (more > 0 ? 1 : 0)) * stepH + 8
             let rowH = headH + stepsH
             let textX = left + pad + circle + 12
             let textW = max(40, left + columnW - pad - textX)
-            let block = lineH + 2 + detailH
+            let block = lineH + dp(2) + detailH
             let textY = y + ((headH - block) / 2).rounded()
             var line = TasksAddedLayout.Line(frame: CGRect(x: left, y: y, width: columnW, height: rowH), id: task.id,
                                circleFrame: CGRect(x: left + pad, y: y + ((headH - circle) / 2).rounded(), width: circle, height: circle),
                                titleFrame: CGRect(x: textX, y: textY, width: textW, height: lineH), title: task.title,
-                               detailFrame: CGRect(x: textX, y: textY + lineH + 2, width: textW, height: detailH),
+                               detailFrame: CGRect(x: textX, y: textY + lineH + dp(2), width: textW, height: detailH),
                                detail: i < t.lines.count ? t.lines[i] : "")
             // [tasks] Its steps, under the title's column: a mark, the words, and the bot's "Started" at the right.
-            var stepY = headH - 4
+            var stepY = headH - dp(4)
             let mark = ceil(detailFont.pointSize * 1.05)
             let statusFont = HQFont.face(ofSize: detailFont.pointSize, weight: .semibold)  // the cell draws it semibold
             for step in steps {
@@ -1444,10 +1451,10 @@ nonisolated enum ActivityLayouts {
         }
         var helpFrame: CGRect?
         if !t.helping, !t.undone, TodoCardWords.offersHelp(t.tasks) {
-            helpFrame = CGRect(x: left, y: y, width: columnW, height: 46)
+            helpFrame = CGRect(x: left, y: y, width: columnW, height: dp(46))
             y += 46
         }
-        let footerFrame = CGRect(x: left, y: y, width: columnW, height: 46)
+        let footerFrame = CGRect(x: left, y: y, width: columnW, height: dp(46))
         y += 46
         let cardFrame = CGRect(x: left, y: top, width: columnW, height: y - top)
         return RowLayout(height: ceil(y + 4), content: .activity(.tasksAdded(TasksAddedLayout(
@@ -1529,9 +1536,9 @@ nonisolated enum ActivityLayouts {
                 let codeH = min(codeTK.size.height, codeLine * 2)
                 let contentW = max(headTK.size.width, min(codeTK.size.width, maxCodeW))
                 let blockY = y + 4
-                let headFrame = CGRect(x: 12, y: 4, width: headTK.size.width, height: headTK.size.height)
-                let codeFrame = CGRect(x: 12, y: headFrame.maxY + 2, width: maxCodeW, height: codeH)
-                let blockH = codeFrame.maxY + 6
+                let headFrame = CGRect(x: dp(12), y: dp(4), width: headTK.size.width, height: headTK.size.height)
+                let codeFrame = CGRect(x: dp(12), y: headFrame.maxY + dp(2), width: maxCodeW, height: codeH)
+                let blockH = codeFrame.maxY + dp(6)
                 layout.blockFrame = CGRect(x: padH, y: blockY, width: min(textW, contentW + 12 + 10), height: blockH)
                 layout.head = headTK
                 layout.headFrame = headFrame
@@ -1584,7 +1591,7 @@ nonisolated enum ActivityLayouts {
         let tabular = HQFont.monoDigitFace(ofSize: font.pointSize, weight: .regular)
         let lineH = ceil(font.lineHeight)
         let columnW = TextLayout.replyWidth(width)
-        let pad: CGFloat = 12
+        let pad: CGFloat = dp(12)
         var y = max(0, row.gapAbove)
         var rows: [DelegateCardLayout.Row] = []
         for r in d.rows {
@@ -1615,7 +1622,7 @@ nonisolated enum ActivityLayouts {
                 .font: font, .foregroundColor: ChatPalette.label2,
             ]), width: nil)
             let glyph: CGFloat = 14
-            let agent: CGFloat = 12
+            let agent: CGFloat = dp(12)
             let timerW: CGFloat = live ? ceil(("00:00" as NSString).size(withAttributes: [.font: tabular]).width) : 0
             let innerW = columnW - 2 * pad
             let metaW = min(metaTK?.size.width ?? 0, innerW * 0.45)
@@ -1630,7 +1637,7 @@ nonisolated enum ActivityLayouts {
             // Frames inside the row's own box.
             let line1Y = pad
             let goalFrame = CGRect(x: pad + glyph + 6, y: line1Y, width: goalW, height: lineH)
-            var x = goalFrame.maxX + 8
+            var x = goalFrame.maxX + dp(8)
             let metaFrame = CGRect(x: x, y: line1Y, width: metaW, height: lineH)
             if metaW > 0 { x += metaW + 8 }
             let timerFrame: CGRect? = live ? CGRect(x: x, y: line1Y, width: timerW, height: lineH) : nil
@@ -1638,7 +1645,7 @@ nonisolated enum ActivityLayouts {
             let activityLineH = ceil(activityFont.lineHeight)
             let activity = r.activity.last
             let hasActivity = activity != nil || live
-            let activityFrame = CGRect(x: pad + 20, y: line1Y + lineH + 2, width: innerW - 20, height: hasActivity ? activityLineH : 0)
+            let activityFrame = CGRect(x: pad + dp(20), y: line1Y + lineH + dp(2), width: innerW - 20, height: hasActivity ? activityLineH : 0)
             let rowH = pad + lineH + (hasActivity ? 2 + activityLineH : 0) + pad
             let status: String = {
                 switch r.status {
@@ -1654,7 +1661,7 @@ nonisolated enum ActivityLayouts {
                               startedAt: r.startedAt, glyphFrame: CGRect(x: pad, y: line1Y + (lineH - glyph) / 2, width: glyph, height: glyph),
                               agentFrame: agentFrame, activityFrame: activityFrame, activity: activity,
                               accessibility: ([r.goal, status] + meta + (activity.map { [$0] } ?? [])).joined(separator: ", ")))
-            y += rowH + 6
+            y += rowH + dp(6)
         }
         let height = ceil(y - 6 + 2)
         return RowLayout(height: height, content: .activity(.delegate(DelegateCardLayout(rows: rows, font: font, activityFont: activityFont))))
@@ -1667,8 +1674,8 @@ nonisolated enum ActivityLayouts {
         let gap = max(0, row.gapAbove)
         if i.failed {
             // The one deliberate size change: the frame collapses to a 44 pt link row (tap retries).
-            return RowLayout(height: ceil(gap + 44), content: .activity(.image(ImageCardLayout(
-                frame: CGRect(x: ChatMetrics.sideInset, y: gap, width: maxW, height: 44), path: i.path, running: false,
+            return RowLayout(height: ceil(gap + dp(44)), content: .activity(.image(ImageCardLayout(
+                frame: CGRect(x: ChatMetrics.sideInset, y: gap, width: maxW, height: dp(44)), path: i.path, running: false,
                 profile: i.profile, failed: true))))
         }
         let maxH = TextLayout.screenHeight * 0.55
@@ -1718,7 +1725,7 @@ nonisolated enum ActivityLayouts {
         let columnW = TextLayout.replyWidth(width)
         let font = delegateFont(style)
         let lineH = ceil(font.lineHeight)
-        let pad: CGFloat = 12
+        let pad: CGFloat = dp(12)
         let left = ChatMetrics.sideInset
         var top = max(0, row.gapAbove)
         // [files] Folded: the work line's own row (40 pt, the notice face), its words and the summed +/− centred in it.
@@ -1735,7 +1742,7 @@ nonisolated enum ActivityLayouts {
                     showAllFrame: nil, showAllTitle: nil, lineFrame: lineFrame, lineText: lineText, lineFont: lineFont,
                     opened: false, cardShown: false))))
             }
-            top += rowH + 4   // the card 4 pt under its line, as an opened update line's
+            top += rowH + dp(4)   // the card 4 pt under its line, as an opened update line's
         }
         let rowH = max(44, ChatMetrics.stepPadV * 2 + lineH)   // each a tap target of its own
         let headerFrame = CGRect(x: left + pad, y: top, width: columnW - 2 * pad, height: rowH)
@@ -1749,7 +1756,7 @@ nonisolated enum ActivityLayouts {
             let glyphFrame = CGRect(x: left + pad, y: y + ((rowH - glyphSize) / 2).rounded(), width: glyphSize, height: glyphSize)
             let nameX = glyphFrame.maxX + 8
             let statsFrame = CGRect(x: left + columnW - pad - statsW, y: y + ((rowH - lineH) / 2).rounded(), width: statsW, height: lineH)
-            let nameW = max(40, statsFrame.minX - 10 - nameX)
+            let nameW = max(40, statsFrame.minX - dp(10) - nameX)
             let (glyph, color) = fileGlyph(file)
             let counts = MoreWorkspaceRoot.counts(added: file.added, removed: file.removed)
             rows.append(.init(frame: CGRect(x: left, y: y, width: columnW, height: rowH), path: file.path,
@@ -1822,7 +1829,7 @@ nonisolated enum ActivityLayouts {
     private static func diffPreview(_ d: DiffPreviewRow, row: ChatRow, width: CGFloat, style: ChatStyle) -> RowLayout {
         let columnW = TextLayout.replyWidth(width)
         let gap = max(0, row.gapAbove)
-        let pad: CGFloat = 10
+        let pad: CGFloat = dp(10)
         let headerFont = delegateFont(style)
         let header = NSMutableAttributedString(string: ChangedFiles.basename(d.path), attributes: [
             .font: HQFont.face(ofSize: headerFont.pointSize, weight: .semibold), .foregroundColor: ChatPalette.label,
@@ -1834,7 +1841,7 @@ nonisolated enum ActivityLayouts {
         let font = codeFont(style)
         let text = diffPreviewText(d.lines, font: font)
         let textTK = TextKitLayout(text, width: columnW - 2 * pad)
-        let textFrame = CGRect(x: ChatMetrics.sideInset + pad, y: headerFrame.maxY + 6, width: columnW - 2 * pad, height: textTK.size.height)
+        let textFrame = CGRect(x: ChatMetrics.sideInset + pad, y: headerFrame.maxY + dp(6), width: columnW - 2 * pad, height: textTK.size.height)
         var y = textFrame.maxY
         var moreFrame: CGRect?
         var moreTK: TextKitLayout?

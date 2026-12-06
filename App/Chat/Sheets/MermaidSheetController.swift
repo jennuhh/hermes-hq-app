@@ -25,7 +25,7 @@ final class MermaidSheetController: UIViewController, UIScrollViewDelegate, UICo
         let page = MermaidSheetController(diagram: diagram)
         let sheet = ChatSheet.wrap(page, title: diagram.kindLabel, detents: [.large()])
         #if targetEnvironment(macCatalyst)
-        SheetStyle.macPage(sheet, width: 900, from: vc)
+        SheetStyle.macPage(sheet, width: dp(900), from: vc)
         #else
         SheetStyle.widen(sheet, to: 900, from: vc)
         #endif
@@ -110,7 +110,7 @@ final class MermaidSheetController: UIViewController, UIScrollViewDelegate, UICo
         guard let img = imageView.image, img.size.width > 0, img.size.height > 0 else { return }
         let bounds = scroll.bounds.size
         guard bounds.width > 0, bounds.height > 0 else { return }
-        let fit = min(1.5, min((bounds.width - 32) / img.size.width, (bounds.height - 32) / img.size.height))
+        let fit = min(1.5, min((bounds.width - dp(32)) / img.size.width, (bounds.height - dp(32)) / img.size.height))
         let drawn = CGSize(width: max(120, img.size.width * fit), height: max(80, img.size.height * fit))
         if scroll.zoomScale == 1 {
             imageView.frame = CGRect(origin: .zero, size: drawn)
@@ -154,7 +154,7 @@ final class MermaidSheetController: UIViewController, UIScrollViewDelegate, UICo
                 tv.font = HQFont.mono(ofSize: 13)
                 tv.textColor = HQPalette.label
                 tv.backgroundColor = HQPalette.sheetPage
-                tv.textContainerInset = UIEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+                tv.textContainerInset = UIEdgeInsets(top: dp(16), left: dp(16), bottom: dp(16), right: dp(16))
                 tv.text = diagram.source
                 tv.accessibilityIdentifier = "mermaid.source"
                 view.addSubview(tv)

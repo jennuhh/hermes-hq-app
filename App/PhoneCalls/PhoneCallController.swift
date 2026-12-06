@@ -131,7 +131,7 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
     var statusText: String {
         switch state {
         case .calling: return "Ringing…"
-        case .live: return voicemail ? "Voicemail answered" : "On the call"
+        case .live: return voicemail ? "Voicemail Answered" : "On the Call"
         case .ending: return "Ending…"
         case .ended: return outcome.map { phoneOutcomeTitle($0, duration: duration) } ?? "Ended"
         }
@@ -167,7 +167,8 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
     let history: PhoneHistoryStore?
     /// The client for a key (tests swap in a stubbed URLSession).
     var makeAPI: (String) -> samplehostAPI = { samplehostAPI(key: $0) }
-    var now: () -> Date = { Date() }
+    var now: () -> Date = { Date() } { didSet { usesCustomClock = true } }
+    @ObservationIgnored private var usesCustomClock = false
     var pollInterval: Duration = .milliseconds(900)
     var afterEndInterval: Duration = .milliseconds(1200)
     var afterDeliveredInterval: Duration = .seconds(3)
@@ -312,7 +313,7 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
                 let delay: Duration = after.active
                     ? self.pollInterval
                     : (after.settled && after.result != .none ? self.afterDeliveredInterval : self.afterEndInterval)
-                let sleeper = Task<Void, Never> { _ = try? await Task.sleep(for: delay) }
+                let sleeper = Task<Void, Never> { _ = try? await Task.sleep(for: delay, tolerance: PowerPolls.tolerance(for: delay)) }
                 self.sleepTasks[id] = sleeper
                 await sleeper.value
                 self.sleepTasks[id] = nil
@@ -459,7 +460,7 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
         let commandID = calls[i].hangupCommandID
         _ = await Result.of { try await api.hangup(callControlID: id, commandID: commandID) }
         guard let j = index(id) else { return }
-        if startFailed, calls[j].endNote == nil { calls[j].endNote = "Voice assistant couldn't start" }
+        if startFailed, calls[j].endNote == nil { calls[j].endNote = "Voice Assistant Couldn't Start" }
         markOver(id, local: nil)
         judge(id)
     }
@@ -822,11 +823,17 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
         watchdogs[id] = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self, let call = self.calls.first(where: { $0.id == id }), call.active else { return }
-                if self.now() >= phoneHangupDeadline(placedAt: call.placedAt) {
+                let remaining = phoneHangupDeadline(placedAt: call.placedAt).timeIntervalSince(self.now())
+                if remaining <= 0 {
                     await self.hangup(id, automatic: true)
                     if self.calls.first(where: { $0.id == id })?.active != true { return }
+                    try? await Task.sleep(for: .seconds(5), tolerance: .seconds(1))
+                    continue
                 }
-                try? await Task.sleep(for: .seconds(1))
+                let wait: Duration = self.usesCustomClock
+                    ? .milliseconds(500)
+                    : Duration.seconds(max(0.5, remaining))
+                try? await Task.sleep(for: wait, tolerance: self.usesCustomClock ? .zero : PowerPolls.tolerance(for: wait))
             }
         }
     }

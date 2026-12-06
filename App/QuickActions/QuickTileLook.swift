@@ -95,22 +95,22 @@ struct QuickTileFace: View {
         let side = HQFont.scaled(short ? 28 : 34)
         Group {
             if short {
-                HStack(alignment: .center, spacing: 10) {
+                HStack(alignment: .center, spacing: dp(10)) {
                     leadIcon(side: side)
                     lines(name: name.isEmpty ? " " : name, subtitle: effectiveSubtitle, limit: 1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     trailingAccessory
                 }
             } else if stacked {
-                HStack(alignment: .center, spacing: 12) {
+                HStack(alignment: .center, spacing: dp(12)) {
                     leadIcon(side: side)
                     words(reserve: false)
                     Spacer(minLength: 0)
                     trailingAccessory
                 }
             } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: dp(10)) {
+                    HStack(alignment: .top, spacing: dp(8)) {
                         leadIcon(side: side)
                         Spacer(minLength: 0)
                         trailingAccessory
@@ -121,8 +121,8 @@ struct QuickTileFace: View {
                 .frame(maxWidth: .infinity, maxHeight: fills ? .infinity : nil, alignment: .leading)
             }
         }
-        .padding(.horizontal, short ? 12 : 14)
-        .padding(.vertical, short ? 9 : 12)
+        .padding(.horizontal, short ? dp(12) : dp(14))
+        .padding(.vertical, short ? dp(10) : dp(12))
         .opacity(dimmed ? 0.4 : 1)
     }
 
@@ -171,7 +171,7 @@ struct QuickTileFace: View {
     }
 
     private func lines(name: String, subtitle: String, limit: Int = 2) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: dp(2)) {
             Text(name)
                 .font(Font.hq(.headline))
                 .foregroundStyle(Color.hqLabel)

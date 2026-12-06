@@ -95,7 +95,7 @@ extension AppModel: SessionsServices {}
         // [safer-deletes] Delete Chat alone at the end, as the Bots, Jobs and Kanban menus keep Delete (owner 2026-11-03:
         // "destructive actions sit next to everyday ones").
         let delete: [BotMenuNode] = [
-            .action("Delete Chat", "trash", destructive: true) { [weak self] in self?.confirmDelete(session) },
+            .action("Delete Chat", "trash", destructive: true) { [weak self] in self?.deleteChat(session) },
         ]
         return [
             BotMenuNode(title: "", kind: .tiles(tiles)),
@@ -214,7 +214,7 @@ extension AppModel: SessionsServices {}
     func trailingActions(for session: SessionSummary, key: String) -> UISwipeActionsConfiguration {
         let delete = UIContextualAction(style: .normal, title: "Delete") { [weak self] _, _, done in
             done(true)
-            self?.confirmDelete(session)
+            self?.deleteChat(session)
         }
         delete.image = UIImage(systemName: "trash.fill")
         delete.backgroundColor = .systemRed
@@ -370,7 +370,7 @@ extension AppModel: SessionsServices {}
         }
         // [ipad-polish] Two panes: a pop-over off the compose button, as tall as its rows.
         PanePopover.hangNext(on: host.composeAnchor?.bar, rect: host.composeAnchor?.rect, arrow: .up, from: host,
-                             size: CGSize(width: 400, height: 640), bar: false)
+                             size: CGSize(width: dp(400), height: dp(640)), bar: false)
         let sheet = ChatSheet.wrap(page, title: "New Chat", detents: [fit, .large()])
         box.sheet = sheet
         host.present(sheet, animated: true)
@@ -652,18 +652,31 @@ extension AppModel: SessionsServices {}
         }
     }
 
-    /// Delete always asks, as an action sheet from the row; then the row dims with a spinner and closes up when the
-    /// gateway has deleted it (a failure undims it and says why).
-    func confirmDelete(_ session: SessionSummary) {
-        guard let host else { return }
-        let key = SessionsViewController.key(session)
-        TextPrompt.confirm(title: "Delete “\(SessionRowView.title(session))”?", message: SessionActionText.deleteMessage, action: "Delete Chat",
-                           style: .actionSheet, from: host, sourceView: host.cell(forKey: key)) { [weak self] in
-            self?.delete(session)
-        }
+    /// [undo-delete] Delete asks nothing (owner 2026-12-05, Grok Bot design study; it used to ask in an action sheet):
+    /// the row goes at once and "Chat Deleted · Undo" shows for about 8 s. The delete is sent only when the toast ends
+    /// without Undo (`DeferredDelete`); a failure then puts the row back and says why. A read-only gateway refuses at
+    /// once with its reason (`deleteNow`), as before.
+    func deleteChat(_ session: SessionSummary) {
+        guard let store else { return }
+        guard !store.readOnlyGateway else { deleteNow(session); return }
+        Haptics.play(.selection)
+        DeferredDelete.run(in: surface, hide: {
+            store.hideForDelete(id: session.id, profile: session.profile)
+            MainTabController.current?.leaveDetailChat(profile: session.profile, sessionId: session.id)   // [m9/ipad]
+        }, restore: {
+            store.keepAfterDelete(id: session.id, profile: session.profile)
+        }, commit: {
+            try await store.delete(session)
+        }, failed: { [weak self] error in
+            guard let self else { return }
+            FailureAlert.present(title: "Couldn’t Delete Chat", reason: SessionActionText.reason(error, owner: session.owner),
+                                 detail: SessionActionText.detail(error), from: self.host) { [weak self] in self?.deleteChat(session) }
+        })
     }
 
-    private func delete(_ session: SessionSummary) {
+    /// The delete sent at once: the row dims with a spinner and closes up when the gateway has deleted it (a failure
+    /// undims it and says why).
+    private func deleteNow(_ session: SessionSummary) {
         guard let store else { return }
         let key = SessionsViewController.key(session)
         host?.setBusy(key, true)
@@ -674,7 +687,7 @@ extension AppModel: SessionsServices {}
                 MainTabController.current?.leaveDetailChat(profile: session.profile, sessionId: session.id)   // [m9/ipad]
             },
             failed: { [weak self] in self?.host?.setBusy(key, false) },
-            retry: { [weak self] in self?.delete(session) })
+            retry: { [weak self] in self?.deleteNow(session) })
     }
 
     /// Rename… : a prompt with the title, Save off until it changes.
@@ -731,7 +744,7 @@ extension AppModel: SessionsServices {}
         DebugHooks.recordText(session.id, as: "copy.txt")
         #endif
         Haptics.play(.success)
-        MenusHUD.show("Copied", in: surface?.view)
+        HQToast.copied(over: surface?.view)
     }
 
     func move(_ session: SessionSummary, to project: SessionProject) {
@@ -939,7 +952,7 @@ struct ChooseBotView: View {
                     Button { pick(bot) } label: {
                         // [ui-sizing 2026-11-09] A name-only row: a 32 pt face in a 44 pt row (× UI Scale), not the Bots
                         // list's 50 pt face in a 58 pt row; four bots filled the half sheet on a 375 pt phone.
-                        HStack(spacing: 12) {
+                        HStack(spacing: dp(12)) {
                             HeadImage(raw: bot.head, profile: bot.id, size: HQFont.scaled(32), working: false)
                             Text(bot.name).foregroundStyle(Color.hqLabel)
                             Spacer(minLength: 0)
@@ -1002,7 +1015,7 @@ struct NewChatSheetView: View {
     /// The bot pills' room inside their card (owner 2026-11-22: 2pt left them pressed against the card's sides). The
     /// same 8 all round, so the pills sit centred with an even rim; on the phone it is the strip's content inset, so a
     /// scrolled pill still slides out under the card's edge.
-    private static let pillInset = EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8)
+    private static let pillInset = EdgeInsets(top: dp(8), leading: dp(8), bottom: dp(8), trailing: dp(8))
 
     private var botName: String { bots.first { $0.id == bot }?.name ?? "Hermes" }
 
@@ -1023,7 +1036,7 @@ struct NewChatSheetView: View {
 
     private var newProjectRow: some View {
         Button { start(bot, Self.newProjectTag) } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 Image(systemName: "folder.badge.plus").frame(width: HQFont.scaled(24))
                 Text("New Project…")
                 Spacer(minLength: 0)
@@ -1062,7 +1075,7 @@ struct NewChatSheetView: View {
                     // Mac pass 2026-11-14: a plain mouse wheel can't move a sideways strip, so a bot past the sheet's
                     // edge (Finance, cut in half with five bots) was out of reach without a trackpad. On the Mac the
                     // pills wrap to another line, as the job editor's faces do (FEEL-LIST #32).
-                    PagesFlowLayout(spacing: 8, lineSpacing: 8) { botPills }
+                    PagesFlowLayout(spacing: dp(8), lineSpacing: 8) { botPills }
                         .padding(Self.pillInset)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .listRowInsets(EdgeInsets())
@@ -1071,7 +1084,7 @@ struct NewChatSheetView: View {
                 } else {
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal) {
-                            HStack(spacing: 8) { botPills }
+                            HStack(spacing: dp(8)) { botPills }
                                 .padding(Self.pillInset)
                         }
                         .scrollIndicators(.hidden)
@@ -1083,7 +1096,7 @@ struct NewChatSheetView: View {
                 }
             } header: { HQSectionLabel { Text("Bot") } }
             let allRow = Button { showAll(bot) } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     Image(systemName: "folder").foregroundStyle(Color.hqLabel3).frame(width: HQFont.scaled(24))
                     Text(Self.allTitle(projects)).foregroundStyle(Color.hqLabel2)
                     Spacer(minLength: 8)
@@ -1106,7 +1119,7 @@ struct NewChatSheetView: View {
                 Section {
                     ForEach(shownFolders, id: \.self) { entryRow($0, last: last) }
                     if listed.more { allRow }
-                } header: { HQSectionLabel { Text("In a folder") } }
+                } header: { HQSectionLabel { Text("In a Folder") } }
                 .hqSheetRows()
             }
             if hasProjects {
@@ -1129,8 +1142,8 @@ struct NewChatSheetView: View {
             .hqProminentButtonStyle()
             .buttonBorderShape(.capsule)
             .padding(.horizontal, ListGutter.side)
-            .padding(.top, 8)
-            .padding(.bottom, 6)
+            .padding(.top, dp(8))
+            .padding(.bottom, dp(6))
             .accessibilityLabel("Start Chat with \(botName)")
             .accessibilityIdentifier("new-chat-start")
         }
@@ -1148,7 +1161,7 @@ private struct NewChatProjectRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 ProjectLookMark(look: look, size: 17, defaultFilled: false)
                     .frame(width: HQFont.scaled(24))
                 // A long name is cut in the middle, so two that start alike ("acme-platform-…-web", "…-api") still
@@ -1157,14 +1170,14 @@ private struct NewChatProjectRow: View {
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 8)
                 if last {
-                    Text("Last used")
+                    Text("Last Used")
                         .font(Font.hq(.caption2).weight(.semibold))
                         .foregroundStyle(Color.hqTintText)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(Color.hqTint.opacity(0.16), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .padding(.horizontal, dp(8)).padding(.vertical, dp(4))
+                        .background(Color.hqTint.opacity(0.18), in: RoundedRectangle(cornerRadius: dp(8), style: .continuous))
                 }
             }
-            .padding(.vertical, lines > 1 ? 6 : 0)
+            .padding(.vertical, lines > 1 ? dp(6) : 0)
             .frame(minHeight: HQFont.scaled(44))
             .frame(height: lines > 1 ? nil : HQFont.scaled(44))
             .contentShape(Rectangle())
@@ -1199,7 +1212,7 @@ struct NewChatAllProjectsView: View {
     var body: some View {
         List {
             Section {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     Image(systemName: "magnifyingglass").foregroundStyle(Color.hqLabel2)
                     TextField(mixed ? "Search projects and folders" : "Search projects", text: $query)
                         .textInputAutocapitalization(.never)

@@ -109,7 +109,7 @@ import UIKit
         let center = NotificationCenter.default
         for name in [IntroSplash.didChange, FileBrowserPref.didChange, MessageReactionsPref.didChange, ToolCallSettings.didChange,
                      KanbanTabOverride.didChange, AttachmentLimit.didChange, TalkController.readRepliesAloudChanged,
-                     TalkController.engineChanged, PhoneVoiceChoice.changed, WordFixes.changed, ArtifactPins.viewChanged,
+                     TalkController.engineChanged, MicButtonMode.didChange, PhoneVoiceChoice.changed, WordFixes.changed, ArtifactPins.viewChanged,
                      WorkingRing.didChange] {
             center.post(name: name, object: nil)
         }

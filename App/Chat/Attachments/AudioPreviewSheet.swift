@@ -82,6 +82,12 @@ import UIKit
 
     init(item: AudioPreview.Item) { self.item = item }
 
+    isolated deinit {
+        load?.cancel()
+        ticker?.invalidate()
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+
     private var player: MemoPlayer { .shared }
 
     /// The sheet came up: the file is found and measured; nothing plays until Play is pressed (as on the web).
@@ -91,10 +97,20 @@ import UIKit
         observer = NotificationCenter.default.addObserver(forName: MemoPlayer.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.read() }
         }
-        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.read() } }
-        RunLoop.main.add(timer, forMode: .common)
-        ticker = timer
         measure()
+    }
+
+    private func syncTicker() {
+        if open && (playing || starting) {
+            guard ticker == nil else { return }
+            let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.read() } }
+            timer.tolerance = 0.02
+            RunLoop.main.add(timer, forMode: .common)
+            ticker = timer
+        } else {
+            ticker?.invalidate()
+            ticker = nil
+        }
     }
 
     private func measure() {
@@ -171,13 +187,15 @@ import UIKit
             if phase != .failed { phase = .failed }
             if playing { playing = false }
             if starting { starting = false }
+            syncTicker()
             return
         }
-        guard phase == .ready else { return }
+        guard phase == .ready else { syncTicker(); return }
         guard player.isCurrent(path) else {
             // Nothing of this file is in the player (never played, or another memo took it).
             if playing { playing = false }
             if starting { starting = false }
+            syncTicker()
             return
         }
         let state = player.state(of: path)
@@ -188,6 +206,7 @@ import UIKit
             let time = player.currentTime(path)
             if abs(time - elapsed) > 0.01 { elapsed = time }
         }
+        syncTicker()
     }
 }
 
@@ -294,7 +313,7 @@ struct AudioPreviewView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     // UX study #226: the header and Play glyphs grow with the text, capped so the header stays a glyph and Play fits
     // its 44 pt circle until that grows too.
-    @ScaledMetric(relativeTo: .title) private var headerGlyph: CGFloat = 34
+    @ScaledMetric(relativeTo: .title) private var headerGlyph: CGFloat = dp(34)
     @ScaledMetric(relativeTo: .body) private var playGlyph: CGFloat = 20
     @Environment(\.hqGlassSheet) private var glass
 
@@ -302,17 +321,17 @@ struct AudioPreviewView: View {
         content
             // [glass-design] On the glass the player is a solid card at the grouped cards' edges; off it (the Desktop
             // Look, the iPad) the page as before.
-            .padding(.horizontal, glass ? GlassSheetKit.cardPadding : 24)
-            .padding(.vertical, glass ? 18 : 0)
+            .padding(.horizontal, glass ? GlassSheetKit.cardPadding : dp(24))
+            .padding(.vertical, glass ? dp(20) : 0)
             .background(RoundedRectangle(cornerRadius: GlassSheetKit.cardRadius, style: .continuous)
                 .fill(glass ? Color(uiColor: HQPalette.sheetCard) : Color.clear))
             .overlay {   // [glass-design] the cards' thin edge on the glass
                 if glass { RoundedRectangle(cornerRadius: GlassSheetKit.cardRadius, style: .continuous)
                     .strokeBorder(Color(uiColor: HQPalette.cardEdge), lineWidth: HQShape.hairline) }
             }
-            .padding(.horizontal, glass ? 20 : 0)
-            .padding(.top, 4)
-            .padding(.bottom, glass ? 12 : 8)
+            .padding(.horizontal, glass ? dp(20) : 0)
+            .padding(.top, dp(4))
+            .padding(.bottom, glass ? dp(12) : dp(8))
             .frame(maxWidth: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { model.contentHeight = $0 }
             .frame(maxHeight: .infinity, alignment: .top)
@@ -332,7 +351,7 @@ struct AudioPreviewView: View {
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(2)
                     .truncationMode(.middle)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, dp(10))
                     .accessibilityIdentifier("audio.preview.title")
             }
             player
@@ -345,7 +364,7 @@ struct AudioPreviewView: View {
                     .accessibilityIdentifier("audio.preview.detail")
                 status
             }
-            .padding(.top, 10)
+            .padding(.top, dp(10))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -353,7 +372,7 @@ struct AudioPreviewView: View {
     /// Play, the scrubber and the time on one row. At accessibility text sizes the time would take the scrubber's
     /// width, so they stack: Play, a full-width scrubber, the time under it.
     private var player: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: dp(10))) : AnyLayout(HStackLayout(spacing: dp(12)))
         return layout {
             Button(action: model.toggle) {
                 ZStack {
@@ -435,7 +454,7 @@ private struct PlayButtonFace: ViewModifier {
     func body(content: Content) -> some View {
         if solid {
             content
-                .buttonStyle(SolidPlayStyle())
+                .buttonStyle(HQButtonStyle(.icon, look: .native, fill: .hqTint))   // the accent disc, every look
         } else {
             content
                 .hqGlassButtonStyle()
@@ -443,19 +462,6 @@ private struct PlayButtonFace: ViewModifier {
         }
     }
 }
-
-private struct SolidPlayStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(Color.hqOnTint)
-            .tint(Color.hqOnTint)                                // the loading spinner
-            .background(Circle().fill(Color.hqTint))
-            .opacity(configuration.isPressed ? 0.7 : enabled ? 1 : 0.5)
-            .contentShape(Circle())
-    }
-}
-
 
 /// [memo-slim] The sound's shape as thin bars across the scrubber's width, those before `played` in the tint.
 struct AudioShapeBars: View {
@@ -465,7 +471,7 @@ struct AudioShapeBars: View {
     var body: some View {
         GeometryReader { geometry in
             let count = max(1, shape.count)
-            let gap: CGFloat = 2
+            let gap: CGFloat = dp(2)
             let width = max(1, (geometry.size.width - gap * CGFloat(count - 1)) / CGFloat(count))
             HStack(alignment: .center, spacing: gap) {
                 ForEach(Array(shape.enumerated()), id: \.offset) { index, level in
@@ -476,6 +482,6 @@ struct AudioShapeBars: View {
             }
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .center)
         }
-        .frame(height: 30)
+        .frame(height: dp(30))
     }
 }

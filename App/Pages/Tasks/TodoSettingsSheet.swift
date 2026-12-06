@@ -311,7 +311,7 @@ struct TodoIdeasSourcesView: View {
                     PagesHaptics.selection()
                     model.updateSources { $0.chats = on }
                 })) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text("Recent Chats")
                         Text(TaskIdeasSummary.chatBotsSubtitle(sources: src, bots: model.bots))
                             .font(Font.hq(.footnote))
@@ -337,7 +337,7 @@ struct TodoIdeasSourcesView: View {
                     PagesHaptics.selection()
                     model.updateSources { $0.memory = on }
                 })) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text("Memory")
                         Text(src.memory ? "Ongoing projects and preferences" : "Off · blocked during runs")
                             .font(Font.hq(.footnote))
@@ -350,7 +350,7 @@ struct TodoIdeasSourcesView: View {
                     PagesHaptics.selection()
                     model.updateSources { $0.files = on }
                 })) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text("Local Files & Notes")
                         Text(src.files ? "Read-only sweep of workspace files" : "Off · blocked during runs")
                             .font(Font.hq(.footnote))
@@ -363,7 +363,7 @@ struct TodoIdeasSourcesView: View {
                     PagesHaptics.selection()
                     model.updateSources { $0.web = on }
                 })) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text("Web Search")
                         Text(src.web ? "Search the web while vetting ideas" : "Off · blocked during runs")
                             .font(Font.hq(.footnote))
@@ -376,7 +376,7 @@ struct TodoIdeasSourcesView: View {
 
             Section {
                 if model.loadingSources && model.connectors.isEmpty {
-                    HStack(spacing: 10) {
+                    HStack(spacing: dp(10)) {
                         ProgressView().controlSize(.small)
                         Text("Checking connected apps…")
                             .font(Font.hq(.subheadline))
@@ -393,7 +393,7 @@ struct TodoIdeasSourcesView: View {
                         Toggle(isOn: Binding(get: { enabled }, set: { on in
                             model.setConnector(connector, on: on)
                         })) {
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: dp(2)) {
                                 Text(connector.name)
                                 Text(enabled ? "Read-only sweep · \(owners)" : "Off · on \(owners)")
                                     .font(Font.hq(.footnote))
@@ -462,8 +462,8 @@ struct TodoIdeasBotsView: View {
                     Button {
                         model.setActiveBot(bot.id, on: !on)
                     } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: dp(12)) {
+                            VStack(alignment: .leading, spacing: dp(2)) {
                                 Text(bot.name)
                                     .foregroundStyle(Color.hqLabel)
                                 if !apps.isEmpty {
@@ -511,7 +511,7 @@ struct TodoIdeasChatBotsView: View {
                     Button {
                         model.setChatBot(bot.id, on: !on)
                     } label: {
-                        HStack(spacing: 12) {
+                        HStack(spacing: dp(12)) {
                             Text(bot.name)
                                 .foregroundStyle(Color.hqLabel)
                             Spacer(minLength: 8)

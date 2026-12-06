@@ -338,7 +338,8 @@ import UIKit
         retryPresent = Task { [weak self] in
             var looks = 0
             while true {
-                try? await Task.sleep(for: .milliseconds(looks < 20 ? 700 : 2000))
+                let base: Duration = looks < 20 ? .milliseconds(700) : .seconds(2)
+                await PowerPolls.wait(base, floor: .zero)
                 looks += 1
                 guard let self, !Task.isCancelled else { return }
                 guard self.appShown, self.owed else { break }

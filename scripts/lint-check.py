@@ -91,7 +91,8 @@ RE_RAW_FONT_PATTERNS = [
 RE_RAW_GLASS = re.compile(
     r"Configuration\.(glass|prominentGlass|clearGlass|prominentClearGlass)\(\)|\.glassEffect\(|\.buttonStyle\(\.glass"
 )
-RE_SEGMENTED_PICKER = re.compile(r"\.pickerStyle\(\.segmented\)")
+# [segments] A raw UIKit one too: the app's twin is HQSegmentedControl (App/Kit/HQSegments.swift).
+RE_SEGMENTED_PICKER = re.compile(r"\.pickerStyle\(\.segmented\)|(?<!\w)UISegmentedControl\(items:")
 RE_GLASS_SHEET_MARKER = re.compile(r"ChatSheet\.wrap\(|MenusSheet\.wrap\(|hqGlassPage\(\)")
 RE_OPAQUE_SHEET_ON_GLASS = re.compile(
     r"hqOpaqueGroupedPage\(\)|(?:ackgroundColor|\.background\()\s*=?\s*(?:HQPalette\.groupedPage|Color\.hqGroupedPage)\b"
@@ -294,6 +295,11 @@ def main() -> int:
     if err:
         errors.append(err)
 
+    # [scale] Owner 2026-12-05: gaps, corners, literal text sizes and transparency stay on App/Theme/HQScale.swift.
+    err = run_sibling_script(root, "scripts/scale-check.py", [], "scale-check")
+    if err:
+        errors.append(err)
+
     if args.include_release:
         err = run_sibling_script(root, "scripts/check-default-icon.py", [], "check-default-icon")
         if err:
@@ -308,7 +314,7 @@ def main() -> int:
             print(item, file=sys.stderr)
         return 1
 
-    print("lint-check PASSED: all 12 static lint rules, desktoplook-migrate, and tuple-try-await clean.", flush=True)
+    print("lint-check PASSED: all 12 static lint rules, desktoplook-migrate, tuple-try-await and scale-check clean.", flush=True)
     return 0
 
 

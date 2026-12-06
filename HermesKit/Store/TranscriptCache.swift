@@ -39,6 +39,8 @@ nonisolated final class TranscriptCache: Sendable {
         var index: [String: IndexEntry] = [:]     // by relative path
         var indexLoaded = false
         var indexDirty = false
+        var indexFlushScheduled = false
+        var rootExcludedFromBackup = false
         var pending: [Key: (entry: TranscriptEntry, generation: Int)] = [:]
         var generation = 0
         var visible: Set<Key> = []
@@ -261,7 +263,7 @@ nonisolated final class TranscriptCache: Sendable {
             return
         }
         evictIfNeeded()
-        saveIndexIfNeeded(force: true)
+        scheduleIndexSave()
     }
 
     /// The size ladder (R:src/transcript-persistence.ts:221-262): 40 → 40 without tool details → 8 → 3 → 1 → partial
@@ -298,10 +300,11 @@ nonisolated final class TranscriptCache: Sendable {
             var c = m
             c.parts = m.parts.map { part in
                 // [drafts] A draft call keeps its words: its card is drawn from them (cut, it would draw as a plain step).
-                // [shopping] So do product and order cards. [asks] And ask cards. [proactive-deck] And a task deck's
+                // [shopping] [travel] So do product, order, flight and hotel cards. [asks] And ask cards. [proactive-deck] And a task deck's
                 // call (its cards are on `call.card`, which no rung of the ladder cuts).
                 guard case .tool(var call) = part, call.name != DraftCards.tool, !ShoppingCards.tools.contains(call.name),
-                      call.name != AskCards.tool, call.name != ProactiveDeckCards.tool else { return part }
+                      !TravelCards.tools.contains(call.name), call.name != AskCards.tool,
+                      call.name != ProactiveDeckCards.tool else { return part }
                 call.argsText = call.argsText.map { ChatText.clip($0, max: 512) }
                 return .tool(call)
             }
@@ -404,6 +407,21 @@ nonisolated final class TranscriptCache: Sendable {
         return String(path.dropFirst(base.count))
     }
 
+    /// [battery] Debounce index.json atomic writes by 1.5 s so chat-tail saves coalesce instead of rewriting the whole
+    /// JSON index on every single tail write. `flush()`, `diskBytes`, `entryCount`, and invalidations flush immediately.
+    private func scheduleIndexSave() {
+        let shouldSchedule = state.withLock { s -> Bool in
+            guard !s.indexFlushScheduled else { return false }
+            s.indexFlushScheduled = true
+            return true
+        }
+        guard shouldSchedule else { return }
+        io.asyncAfter(deadline: .now() + 1.5) { [self] in
+            state.withLock { $0.indexFlushScheduled = false }
+            saveIndexIfNeeded(force: false)
+        }
+    }
+
     private func saveIndexIfNeeded(force: Bool) {
         let snapshot: [String: IndexEntry]? = state.withLock { s in
             guard s.indexLoaded, force || s.indexDirty else { return nil }
@@ -421,6 +439,12 @@ nonisolated final class TranscriptCache: Sendable {
     }
 
     private func excludeRootFromBackup() {
+        let needed = state.withLock { s -> Bool in
+            guard !s.rootExcludedFromBackup else { return false }
+            s.rootExcludedFromBackup = true
+            return true
+        }
+        guard needed else { return }
         var url = root
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -584,7 +608,7 @@ nonisolated final class TranscriptCache: Sendable {
     func purgeAll() {
         state.withLock { s in
             s.purgeGeneration += 1
-            s.pending = [:]; s.memory = [:]; s.memoryOrder = []; s.index = [:]; s.indexLoaded = false; s.indexDirty = false
+            s.pending = [:]; s.memory = [:]; s.memoryOrder = []; s.index = [:]; s.indexLoaded = false; s.indexDirty = false; s.rootExcludedFromBackup = false
         }
         io.sync { [self] in try? FileManager.default.removeItem(at: root) }
     }

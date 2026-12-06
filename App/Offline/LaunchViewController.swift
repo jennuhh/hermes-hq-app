@@ -9,10 +9,10 @@
 import UIKit
 
 final class LaunchViewController: UIViewController {
-    static let iconSide: CGFloat = 96
-    static let spinnerOffset: CGFloat = 90
-    static let captionOffset: CGFloat = 118
-    static let captionWidth: CGFloat = 300
+    static let iconSide: CGFloat = MacIdiom.pt(96)
+    static let spinnerOffset: CGFloat = MacIdiom.pt(90)
+    static let captionOffset: CGFloat = MacIdiom.pt(118)
+    static let captionWidth: CGFloat = MacIdiom.pt(300)
 
     var onTryAgain: (() -> Void)?
     var onDifferentGateway: (() -> Void)?
@@ -24,8 +24,8 @@ final class LaunchViewController: UIViewController {
     private let scroll = UIScrollView()
     private let foot = UIStackView()
     private let caption = UILabel()
-    private let tryAgain = UIButton(configuration: .hqProminentGlass())
-    private let different = UIButton(configuration: .hqGlass())
+    private let tryAgain = UIButton(configuration: .hqProminentGlass()).hqPad()
+    private let different = UIButton(configuration: .hqGlass()).hqPad()
     private(set) var shown = LaunchGate.View()
     private var spoken = ""
 
@@ -64,12 +64,12 @@ final class LaunchViewController: UIViewController {
 
         foot.axis = .vertical
         foot.alignment = .fill
-        foot.spacing = 16
+        foot.spacing = dp(16)
         foot.translatesAutoresizingMaskIntoConstraints = false
         foot.addArrangedSubview(caption)
         foot.addArrangedSubview(tryAgain)
         foot.addArrangedSubview(different)
-        foot.setCustomSpacing(20, after: caption)
+        foot.setCustomSpacing(dp(20), after: caption)
 
         // Everything sits in one scroll view the size of the window (stress round 1): the icon half a window down its
         // content, exactly where the system launch screen drew it, the words and the buttons under it. When they fit
@@ -111,10 +111,10 @@ final class LaunchViewController: UIViewController {
             spinner.centerYAnchor.constraint(equalTo: icon.centerYAnchor, constant: Self.spinnerOffset),
 
             foot.topAnchor.constraint(equalTo: icon.centerYAnchor, constant: Self.captionOffset),
-            foot.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16),
+            foot.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -dp(16)),
             foot.centerXAnchor.constraint(equalTo: content.centerXAnchor),
             foot.widthAnchor.constraint(lessThanOrEqualToConstant: Self.captionWidth),
-            foot.widthAnchor.constraint(lessThanOrEqualTo: frame.widthAnchor, constant: -48),
+            foot.widthAnchor.constraint(lessThanOrEqualTo: frame.widthAnchor, constant: -dp(48)),
         ])
         let wide = foot.widthAnchor.constraint(equalToConstant: Self.captionWidth)
         wide.priority = .defaultHigh
@@ -134,6 +134,9 @@ final class LaunchViewController: UIViewController {
     }
 
     private func configure(_ button: UIButton, title: String, id: String, action: @escaping () -> Void) {
+        // [mac-idiom] The app's glass capsule, never AppKit's push button (whose words aren't in the button's views),
+        // asked for before anything else is set on it.
+        button.preferredBehavioralStyle = .pad
         button.configuration?.title = title
         button.configuration?.buttonSize = .large
         button.configuration?.titleLineBreakMode = .byWordWrapping
@@ -148,8 +151,9 @@ final class LaunchViewController: UIViewController {
             return next
         }
         // The capsule is always taller than its words, however they wrap.
-        if let title = button.titleLabel {
-            button.heightAnchor.constraint(greaterThanOrEqualTo: title.heightAnchor, constant: 24).isActive = true
+        // Only while the words are the button's own view: a constraint to a label outside it throws.
+        if let title = button.titleLabel, title.isDescendant(of: button) {
+            button.heightAnchor.constraint(greaterThanOrEqualTo: title.heightAnchor, constant: dp(24)).isActive = true
         }
         button.accessibilityIdentifier = id
         button.addAction(UIAction { _ in action() }, for: .primaryActionTriggered)

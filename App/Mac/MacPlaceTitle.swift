@@ -62,7 +62,7 @@ enum MacPlaceTitle {
     private static func lead(_ page: UIViewController, afterBack: Bool = false) {
         if let existing = objc_getAssociatedObject(page, &watchKey) as? LeadWatch {
             page.navigationItem.leftItemsSupplementBackButton = afterBack
-            existing.leading.constant = afterBack ? 2 : max(0, MacCanvas.pageLeading - 10)
+            existing.leading.constant = afterBack ? dp(2) : max(0, MacCanvas.pageLeading - dp(10))
             return
         }
         page.loadViewIfNeeded()
@@ -80,7 +80,7 @@ enum MacPlaceTitle {
         let box = UIView()
         label.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(label)
-        let leading = label.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: afterBack ? 2 : max(0, MacCanvas.pageLeading - 10))
+        let leading = label.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: afterBack ? dp(2) : max(0, MacCanvas.pageLeading - dp(10)))
         NSLayoutConstraint.activate([
             leading,
             label.trailingAnchor.constraint(equalTo: box.trailingAnchor),

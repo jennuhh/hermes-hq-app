@@ -100,8 +100,19 @@ extension AppModel: ChatMenuHosting {
         refreshSessions()
     }
 
+    func chatDeleteStarted(_ chat: any ChatSessionModel) {
+        if let id = storedId(chat) { sessionStore?.hideForDelete(id: id, profile: chat.profile) }
+    }
+
+    func chatDeleteUndone(_ chat: any ChatSessionModel) {
+        if let id = storedId(chat) { sessionStore?.keepAfterDelete(id: id, profile: chat.profile) }
+    }
+
     func chatDeleted(_ chat: any ChatSessionModel) {
-        if let id = storedId(chat) { sessionStore?.forget(id: id, profile: chat.profile, deleting: true) }
+        if let id = storedId(chat) {
+            sessionStore?.forget(id: id, profile: chat.profile, deleting: true)
+            sessionStore?.keepAfterDelete(id: id, profile: chat.profile)   // [undo-delete] its rows are gone: no longer hidden
+        }
         refreshSessions()
     }
 

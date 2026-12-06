@@ -480,7 +480,7 @@ nonisolated final class PhoneCallsTests: XCTestCase {
         XCTAssertFalse((hangups.first?.json["command_id"] as? String ?? "").isEmpty)
         XCTAssertEqual(calls.calls.first?.state, .ended)
         XCTAssertEqual(calls.calls.first?.statusText, "Ended", "the outcome is still being read from the event log")
-        XCTAssertEqual(calls.calls.first?.endNote, "You hung up")
+        XCTAssertEqual(calls.calls.first?.endNote, "You Hung Up")
         await calls.hangup(Self.callID)
         await calls.refresh(Self.callID)
         XCTAssertEqual(samplehostStub.seen.filter { $0.path.hasSuffix("/actions/hangup") }.count, 1, "an ended call sends nothing")

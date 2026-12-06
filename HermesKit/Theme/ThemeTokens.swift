@@ -118,6 +118,12 @@ nonisolated struct ThemeSet: Sendable, Hashable {
     var groupedPageIsSystem: Bool {
         !state.desktopLook && (state.skinID == SkinCatalog.defaultID || state.skinID == SkinCatalog.iosID)
     }
+
+    /// True when the user is on the default system/Nous skin (regardless of Native vs. Hermes Look) so
+    /// MacGlassShell keeps consistent outer-shell vibrancy and canvas tones across both looks.
+    var isDefaultSkin: Bool {
+        state.skinID == SkinCatalog.defaultID || state.skinID == SkinCatalog.iosID
+    }
 }
 
 nonisolated enum ThemeResolver {
@@ -145,54 +151,72 @@ nonisolated enum ThemeResolver {
 
     // MARK: The iOS look
 
-    /// The Nous palette the app shipped with (spec 06 §1.2): the literals of HQPalette.swift and ChatPalette.swift.
+    /// The default neutral palette (Sand-inspired 4-step achromatic surface ladder and 4-tier ink/hairline ramp).
     static func base(dark: Bool) -> ThemeTokens {
         func pick(_ light: RGBA, _ darkValue: RGBA) -> RGBA { dark ? darkValue : light }
-        let ink = pick(RGBA(hex: 0x1F2328), RGBA(hex: 0xE6EDF3))
-        let page = pick(RGBA(hex: 0xFEFEFE), RGBA(hex: 0x0D1015))
-        let separator = pick(RGBA(60, 60, 67, 0.29), RGBA(84, 84, 88, 0.6))
-        let groupedCard = pick(RGBA(hex: 0xF2F2F7), RGBA(hex: 0x1C1C1E))
-        let tint = pick(RGBA(hex: 0x0053FD), RGBA(hex: 0x4A84FE))
-        let decisionCard = pick(RGBA(hex: 0xFFFFFF), RGBA(hex: 0x1A1D22))
-        let decisionEdge = pick(RGBA(31, 35, 40, 0.10), RGBA(255, 255, 255, 0.11))
-        let decisionTagBg = tint.alpha(dark ? 0.18 : 0.12)
+        // Pure neutral base ink (#1C1C1C light, #F5F5F5 dark — never harsh #000/#FFF or cool blue-grey).
+        let ink = pick(RGBA(hex: 0x1C1C1C), RGBA(hex: 0xF5F5F5))
+        // 4-step pure neutral surface ladder:
+        //   Light: sidebar #F5F5F5 -> pane #FFFFFF -> elevated #FFFFFF (hairline-separated)
+        //   Dark:  sidebar #0E0E0E -> chrome #121212 -> pane #161616 -> elevated #1F1F1F
+        let page = pick(RGBA(hex: 0xFFFFFF), RGBA(hex: 0x161616))
+        let sidebar = pick(RGBA(hex: 0xF5F5F5), RGBA(hex: 0x0E0E0E))
+        let elevated = pick(RGBA(hex: 0xF4F4F4), RGBA(hex: 0x1F1F1F))
+        let groupedCard = pick(RGBA(hex: 0xF5F5F5), RGBA(hex: 0x1F1F1F))
+        // 3-tier translucent hairline border ramp (Light 24/12/8%, Dark 22/10/6%).
+        let strokePrimary = ink.alpha(dark ? 0.22 : 0.24)
+        let strokeSecondary = ink.alpha(dark ? 0.10 : 0.12)
+        let strokeTertiary = ink.alpha(dark ? 0.06 : 0.08)
+        let separator = strokeSecondary
+        // Calibrated blue accent family (Sand blue/2 light #126FD4: 5.0:1 white contrast; dark #4D9BFF).
+        let tint = pick(RGBA(hex: 0x126FD4), RGBA(hex: 0x4D9BFF))
+        let tintText = pick(RGBA(hex: 0x0B6DD3), RGBA(hex: 0x4D9BFF))
+        let decisionCard = pick(RGBA(hex: 0xFFFFFF), RGBA(hex: 0x1F1F1F))
+        let decisionEdge = strokeSecondary
+        let decisionTagBg = tint.alpha(dark ? 0.16 : 0.10)
         let decisionGround = decisionCard.over(page)
-        let decisionTagFg = ThemeMath.readable(pick(RGBA(hex: 0x0040DD), RGBA(hex: 0x0A84FF)),
+        let decisionTagFg = ThemeMath.readable(tintText,
                                                text: dark ? .white : .black,
                                                on: [decisionTagBg.over(decisionGround), decisionGround], ratio: 4.5)
+        let fill1 = ink.alpha(dark ? 0.16 : 0.14)
+        let fill2 = ink.alpha(dark ? 0.12 : 0.10)
+        let fill3 = ink.alpha(dark ? 0.08 : 0.07)
+        let fill4 = ink.alpha(0.04)
+        let botBubble = pick(RGBA(hex: 0xF2F2F2), RGBA(hex: 0x1F1F1F))
+        let codeFill = pick(ink.alpha(0.04), RGBA(hex: 0x1A1A1A))
         return ThemeTokens(
-            page: page, label: ink.alpha(0.94), label2: ink.alpha(0.74), label3: ink.alpha(0.36),
-            tint: tint, tintText: pick(RGBA(hex: 0x0040DD), RGBA(hex: 0x0A84FF)), onTint: .white,
+            page: page, label: ink, label2: ink.alpha(dark ? 0.66 : 0.68), label3: ink.alpha(dark ? 0.48 : 0.50),
+            tint: tint, tintText: tintText, onTint: .white,
             separator: separator,
-            fill1: pick(RGBA(120, 120, 128, 0.2), RGBA(120, 120, 128, 0.36)),
-            fill2: pick(RGBA(120, 120, 128, 0.16), RGBA(120, 120, 128, 0.32)),
-            fill2OnPage: pick(RGBA(232.6, 232.6, 233.8), RGBA(47.2, 49.3, 55.2)),
-            fill3: pick(RGBA(118, 118, 128, 0.12), RGBA(118, 118, 128, 0.24)),
-            fill4: pick(RGBA(116, 116, 128, 0.08), RGBA(118, 118, 128, 0.18)),
-            cellPressed: pick(RGBA(hex: 0xD1D1D6), RGBA(hex: 0x2C2C2E)),
-            groupedCard: groupedCard, lifted: pick(RGBA(hex: 0xFFFFFF), RGBA(hex: 0x1C1C1E)),
-            searchFill: RGBA(118, 118, 128, 0.12),
-            orange: pick(RGBA(hex: 0xC93400), RGBA(hex: 0xFF9F0A)), red: pick(RGBA(hex: 0xD70015), RGBA(hex: 0xFF453A)),
-            alertRed: pick(RGBA(hex: 0xFF3B30), RGBA(hex: 0xFF453A)),
-            green: pick(RGBA(hex: 0x248A3D), RGBA(hex: 0x30D158)), muted: RGBA(hex: 0x8E8E93),
-            botBubble: pick(RGBA(hex: 0xE9E9EB), RGBA(hex: 0x26282C)),
-            promptCard: pick(RGBA(hex: 0xE9E9EB), RGBA(hex: 0x26282C)),
-            promptEdge: pick(RGBA(60, 60, 67, 0.22), RGBA(255, 255, 255, 0.14)),
+            fill1: fill1,
+            fill2: fill2,
+            fill2OnPage: fill2.over(page),
+            fill3: fill3,
+            fill4: fill4,
+            cellPressed: pick(RGBA(hex: 0xE5E5E5), RGBA(hex: 0x292929)),
+            groupedCard: groupedCard, lifted: pick(RGBA(hex: 0xFFFFFF), RGBA(hex: 0x1F1F1F)),
+            searchFill: ink.alpha(0.06),
+            orange: pick(RGBA(hex: 0xAA6300), RGBA(hex: 0xE28600)), red: pick(RGBA(hex: 0xCD2834), RGBA(hex: 0xFF6463)),
+            alertRed: pick(RGBA(hex: 0xE72E3B), RGBA(hex: 0xFF6463)),
+            green: pick(RGBA(hex: 0x00854A), RGBA(hex: 0x00BA69)), muted: pick(RGBA(hex: 0x7A7A7A), RGBA(hex: 0x8C8C8C)),
+            botBubble: botBubble,
+            promptCard: botBubble,
+            promptEdge: strokeSecondary,
             decisionCard: decisionCard,
             decisionEdge: decisionEdge,
             decisionTagBg: decisionTagBg,
             decisionTagFg: decisionTagFg,
-            meBubble: pick(RGBA(hex: 0x0053FD), RGBA(hex: 0x3863BF)), meText: .white,
+            meBubble: pick(RGBA(hex: 0x126FD4), RGBA(hex: 0x116DD2)), meText: .white,
             meTime: pick(RGBA.white.alpha(0.85), RGBA.white.alpha(0.88)),
-            codeFill: pick(RGBA(116, 116, 128, 0.08), RGBA(hex: 0x1F2023)),
-            codeFillOnBubble: pick(RGBA(223.6, 223.6, 226.4), RGBA(hex: 0x1F2023)),
-            codeText: pick(RGBA(hex: 0x1F2328), RGBA(hex: 0xA1ABB5)),
-            grouped: pick(RGBA(hex: 0xF6F8FA), RGBA(hex: 0x010409)),
-            statusWorking: pick(RGBA(hex: 0x0040DD), RGBA(hex: 0xE6EDF3, alpha: 0.94)),
-            editor: groupedCard, elevated: groupedCard, sidebar: pick(RGBA(hex: 0xF6F8FA), RGBA(hex: 0x010409)),
-            strokePrimary: separator, strokeSecondary: separator, strokeTertiary: separator,
-            meBorder: RGBA(unit: 0, 0, 0, 0), composerBorder: separator, composerGlyph: ink.alpha(0.74), caret: tint,
-            tabSelected: tint, tabIdle: ink.alpha(dark ? 0.56 : 0.54))
+            codeFill: codeFill,
+            codeFillOnBubble: dark ? codeFill : codeFill.over(botBubble),
+            codeText: pick(RGBA(hex: 0x1C1C1C), RGBA(hex: 0xC8C8C8)),
+            grouped: sidebar,
+            statusWorking: pick(tintText, ink),
+            editor: elevated, elevated: elevated, sidebar: sidebar,
+            strokePrimary: strokePrimary, strokeSecondary: strokeSecondary, strokeTertiary: strokeTertiary,
+            meBorder: RGBA(unit: 0, 0, 0, 0), composerBorder: strokePrimary, composerGlyph: ink.alpha(dark ? 0.64 : 0.66), caret: tint,
+            tabSelected: tint, tabIdle: ink.alpha(dark ? 0.54 : 0.56))
     }
 
     /// The desktop's chat surface (`--ui-bg-chrome`): the skin's background pulled toward a neutral
@@ -456,11 +480,11 @@ nonisolated enum ThemeResolver {
         t.meTime = RGBA.white.alpha(dark ? 0.88 : 0.85)
     }
 
-    /// [bot-colour] A near-black message colour (an ink face) in dark mode: `#363B44` cool slate charcoal on Nous dark,
-    /// and a hue-matched step above the reply bubble on every other skin so it never turns warm or washes out memo cards.
+    /// [bot-colour] A near-black message colour (an ink face) in dark mode: `#3E3E3E` pure neutral charcoal on default
+    /// dark (matching Sand's 18% ink over `#161616`), and a hue-matched step above the reply bubble on every other skin.
     static func darkInkBubble(_ t: ThemeTokens) -> RGBA {
-        if t.page == RGBA(hex: 0x0D1015), t.botBubble == RGBA(hex: 0x26282C) {
-            return RGBA(hex: 0x363B44)
+        if t.page == RGBA(hex: 0x161616), t.botBubble == RGBA(hex: 0x1F1F1F) {
+            return RGBA(hex: 0x3E3E3E)
         }
         let page = t.page.over(.white)
         let reply = t.botBubble.over(page)
@@ -548,6 +572,12 @@ nonisolated enum ThemeResolver {
         var rowActive = tinted(8, 5)
         var meBubble = dark ? (seeds.userBubble ?? seeds.popover).mix(46, neutralCard) : (seeds.userBubble ?? seeds.popover)
         var meBorder = seeds.userBubbleBorder ?? seeds.border
+        // On default Dark Hermes Look, give user messages a subtle tinted fill matching Hermes Light's visual weight
+        // instead of a hollow near-black box.
+        if dark, !contrast, (skinID == SkinCatalog.defaultID || skinID == SkinCatalog.iosID) {
+            meBubble = accent.mixOklab(16, page)
+            meBorder = accent.mixOklab(46, page)
+        }
         // Repair skins (such as Everforest) whose seed border equals the page background so the message box keeps an edge.
         let bubbleGround = meBubble.over(pageGround)
         if meBorder.over(pageGround).contrast(with: pageGround) < 1.15 &&

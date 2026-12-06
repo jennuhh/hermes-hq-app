@@ -99,7 +99,7 @@ struct AddProviderChooser: View {
             // on the right, so Popular, On Your Network and Other show together. A detail too long for the line (and
             // every row at the larger text sizes) keeps the two-line row.
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     Text(title).foregroundStyle(Color.hqLabel).lineLimit(1).fixedSize()
                     Spacer(minLength: 12)
                     if added {
@@ -109,8 +109,8 @@ struct AddProviderChooser: View {
                     }
                     SettingsChevron()
                 }
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: dp(12)) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text(title).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                         if let detail {
                             Text(detail).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
@@ -130,7 +130,7 @@ struct AddProviderChooser: View {
 
     /// Already there: the pick still opens it (to change the key or add a second one).
     private var addedMark: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: dp(4)) {
             Image(systemName: "checkmark").imageScale(.small).foregroundStyle(Color.hqTintText)
             Text("Added").foregroundStyle(Color.hqLabel2)
         }

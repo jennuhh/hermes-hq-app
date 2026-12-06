@@ -33,15 +33,15 @@ final class StepPanelCell: UITableViewCell {
         words.spacing = 1
         let row = UIStackView(arrangedSubviews: [emoji, words, meta, spinner])
         row.alignment = .firstBaseline
-        row.spacing = 10
+        row.spacing = dp(10)
         row.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(row)
         NSLayoutConstraint.activate([
             emoji.widthAnchor.constraint(equalToConstant: HQFont.scaled(18)),
             row.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: InspectorLook.margin),
             row.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -InspectorLook.margin),
-            row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
-            row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
+            row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: dp(8)),
+            row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -dp(8)),
         ])
         isAccessibilityElement = true
     }

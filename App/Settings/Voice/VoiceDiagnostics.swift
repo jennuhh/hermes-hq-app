@@ -60,7 +60,6 @@ nonisolated struct VoiceRouteRead: Sendable, Equatable {
     private(set) var status = VoiceTestStatus.start
     private(set) var facts = VoiceAudioFacts()
     private(set) var events: [VoiceEvent] = VoiceEvents.newestFirst
-    private(set) var copied = false
     private(set) var take: Take?
     private(set) var connected = false
 
@@ -71,7 +70,6 @@ nonisolated struct VoiceRouteRead: Sendable, Equatable {
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var test = 0
     @ObservationIgnored private var ticker: Timer?
-    @ObservationIgnored private var copiedTimer: Task<Void, Never>?
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     @ObservationIgnored private var shown = false
 
@@ -130,11 +128,31 @@ nonisolated struct VoiceRouteRead: Sendable, Equatable {
         observers.append(center.addObserver(forName: UIScene.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.endTest(note: "the app left the screen") }
         })
+        observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        })
+        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        })
+        observers.append(center.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncTicker() }
+        })
         events = VoiceEvents.newestFirst
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
+        syncTicker()
+        refresh()
+    }
+
+    private func syncTicker() {
+        guard shown, AppVisibility.shared.isVisible else {
+            ticker?.invalidate()
+            ticker = nil
+            return
+        }
+        guard ticker == nil else { return }
+        let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
+        timer.tolerance = 0.5
         RunLoop.main.add(timer, forMode: .common)
         ticker = timer
-        refresh()
     }
 
     /// Leaving the page ends a test in progress and throws the take away.
@@ -146,7 +164,6 @@ nonisolated struct VoiceRouteRead: Sendable, Equatable {
         ticker = nil
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
-        copiedTimer?.cancel()
         endTest(note: "the page was left")
         discardTake()
     }
@@ -316,8 +333,9 @@ nonisolated struct VoiceRouteRead: Sendable, Equatable {
         if AudioSessionCoordinator.shared.owner == .speech { TalkSpeaker.shared.stop() }
         let silent = EngineSpeechOutput.silent.withLock { $0 }
         work = Task { [weak self] in
+            var grant: Int?
             do {
-                try await AudioSessionCoordinator.shared.acquire(.speech)
+                grant = try await AudioSessionCoordinator.shared.acquire(.speech)
                 let made: UncheckedTestPlayer = try await AudioWork.run {
                     let player = try AVAudioPlayer(contentsOf: url)
                     if silent { player.volume = 0 }
@@ -325,7 +343,7 @@ nonisolated struct VoiceRouteRead: Sendable, Equatable {
                     return UncheckedTestPlayer(player)
                 }
                 guard let self, self.test == id, self.running == .playing else {
-                    AudioSessionCoordinator.shared.release(.speech)
+                    if let grant { AudioSessionCoordinator.shared.releaseAbandoned(.speech, grant: grant) }
                     return
                 }
                 let player = made.value
@@ -340,8 +358,8 @@ nonisolated struct VoiceRouteRead: Sendable, Equatable {
                 if !started { self.playEnded(seconds: 0, ok: false, id: id) }
                 self.refresh()
             } catch {
+                if let grant { AudioSessionCoordinator.shared.releaseAbandoned(.speech, grant: grant) }
                 guard let self, self.test == id, self.running == .playing else { return }
-                AudioSessionCoordinator.shared.release(.speech)
                 self.running = nil
                 let reason = (error as? VoiceFailure)?.reason ?? TalkEngineCapture.describe(error)
                 self.status = .playFailed(reason)
@@ -459,13 +477,7 @@ nonisolated struct VoiceRouteRead: Sendable, Equatable {
     func copy() {
         copyText(report)
         Haptics.play(.success)
-        copied = true
-        copiedTimer?.cancel()
-        copiedTimer = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled else { return }
-            self?.copied = false
-        }
+        HQToast.copied()   // [toast] the one "Copied"
     }
 
     /// [mac] Mac polish #11: the microphone's Privacy pane on the Mac.
@@ -499,7 +511,7 @@ struct VoiceDiagnosticsView: View {
     var body: some View {
         List { Group {
             Section {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: dp(14)) {
                     Text(Self.intro)
                         .font(Font.hq(.subheadline))
                         .foregroundStyle(Color.hqLabel2)
@@ -509,7 +521,7 @@ struct VoiceDiagnosticsView: View {
                 }
                 .hqRowPadding(4)   // [mac] Stress test 2026-10-28 round 9: the list's one room on the Mac
                 // The list's own row inset, so the block lines up with the section labels and rows below.
-                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+                .listRowInsets(EdgeInsets(top: 0, leading: dp(20), bottom: 0, trailing: dp(20)))
                 .listRowBackground(Color.clear)
                 .hqDesktopBareRow()
             }
@@ -524,10 +536,10 @@ struct VoiceDiagnosticsView: View {
                         .foregroundStyle(Color.hqLabel2)
                         .accessibilityIdentifier("voice.diag.events.none")
                 } else {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: dp(8)) {
                         ForEach(Array(model.events.enumerated()), id: \.offset) { _, event in eventLine(event) }
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, dp(6))
                     .accessibilityIdentifier("voice.diag.events")
                 }
             } header: { HQSectionLabel {
@@ -537,9 +549,9 @@ struct VoiceDiagnosticsView: View {
             } }
             Section {
                 Button(action: model.copy) {
-                    Text(model.copied ? "Copied" : "Copy Report")
+                    Text("Copy Report")
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 2)
+                        .padding(.vertical, dp(2))
                 }
                 .accessibilityIdentifier("voice.diag.copy")
             }
@@ -559,9 +571,9 @@ struct VoiceDiagnosticsView: View {
         let transcribe = testButton(VoiceTestButtons.transcribeTitle(model.running), id: "voice.diag.transcribe",
                                     enabled: model.canTranscribe, action: model.transcribe)
         if typeSize.isAccessibilitySize {
-            VStack(spacing: 10) { record; play; transcribe }
+            VStack(spacing: dp(10)) { record; play; transcribe }
         } else {
-            HStack(spacing: 8) { record; play; transcribe }
+            HStack(spacing: dp(8)) { record; play; transcribe }
         }
     }
 
@@ -571,7 +583,7 @@ struct VoiceDiagnosticsView: View {
                 .font(Font.hq(.subheadline).weight(.semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-                .frame(maxWidth: .infinity, minHeight: 30)
+                .frame(maxWidth: .infinity, minHeight: dp(30))
         }
         .hqGlassButtonStyle()
         .disabled(!enabled)
@@ -593,9 +605,9 @@ struct VoiceDiagnosticsView: View {
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier("voice.diag.open-settings")
             if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 8) { text; open }
+                VStack(alignment: .leading, spacing: dp(8)) { text; open }
             } else {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                     text
                     Spacer(minLength: 0)
                     open
@@ -611,26 +623,26 @@ struct VoiceDiagnosticsView: View {
     private func factRow(_ row: VoiceReport.Row) -> some View {
         Group {
             if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(row.name).foregroundStyle(Color.hqLabel)
                     Text(row.value).foregroundStyle(Color.hqLabel2)
                 }
             } else {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                     Text(row.name).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
                     Text(row.value).foregroundStyle(Color.hqLabel2).multilineTextAlignment(.trailing)
                 }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, dp(2))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(row.name)
         .accessibilityValue(row.value)
     }
 
     private func eventLine(_ event: VoiceEvent) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
             Text(VoiceReport.time(event.at))
                 .font(Font.hq(.footnote).monospacedDigit())
                 .foregroundStyle(Color.hqLabel2)

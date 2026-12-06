@@ -261,12 +261,11 @@ extension MenusTests {
         openTrip(relaunched)
         openMore(relaunched)
         relaunched.chatMoreRow("delete").tap()
-        let confirm = relaunched.sheets.firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "the confirm sheet")
-        XCTAssertTrue(confirm.staticTexts["Delete “Trip planning”?"].exists)
-        shot(relaunched, "delete-confirm")
-        confirm.buttons["Delete Chat"].tap()
-        XCTAssertTrue(waitUntil(timeout: 8) { self.deletes(account).count == 1 }, "DELETE /api/sessions/<id>")
+        // [undo-delete] No sheet: back on the list with "Chat Deleted · Undo"; the delete goes when it ends.
+        XCTAssertTrue(relaunched.descendants(matching: .any)["undo-pill"].waitForExistence(timeout: 5), "the Undo toast")
+        shot(relaunched, "delete-undo-toast")
+        XCTAssertTrue(deletes(account).isEmpty, "nothing sent while the toast shows")
+        XCTAssertTrue(waitUntil(timeout: 25) { self.deletes(account).count == 1 }, "DELETE /api/sessions/<id>")
         let delete = deletes(account).first
         XCTAssertEqual(delete?["path"] as? String, "/api/sessions/\(Self.trip)")
         XCTAssertTrue((delete?["query"] as? String ?? "").contains("profile=default"), "the profile is in the URL")

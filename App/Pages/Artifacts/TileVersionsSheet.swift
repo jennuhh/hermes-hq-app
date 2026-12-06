@@ -242,23 +242,23 @@ struct TileVersionsView: View {
                 Section {
                     ForEach(list.newestFirst) { version in
                         TileVersionRow(model: model, version: version, current: version.number == list.current)
-                            .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+                            .listRowInsets(EdgeInsets(top: dp(8), leading: dp(12), bottom: dp(8), trailing: dp(12)))
                     }
                 } footer: { HQSectionFooter { Text(footer(list)) } }
             } else if let problem = model.problem {
                 Section {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: dp(8)) {
                         Text("Couldn’t Read This Tile’s Versions").font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
                         Text(problem).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                         Button("Try Again") { model.load() }
                             .font(Font.hq(.subheadline))
                             .accessibilityIdentifier("tile.versions.retry")
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, dp(4))
                 }
             } else {
                 Section {
-                    HStack(spacing: 10) {
+                    HStack(spacing: dp(10)) {
                         ProgressView().controlSize(.small)
                         Text("Reading versions…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                     }
@@ -297,9 +297,9 @@ private struct TileVersionRow: View {
         let width = HQFont.scaled(88), height = HQFont.scaled(66)
         let shape = RoundedRectangle(cornerRadius: HQShape.radius(9, .card), style: .continuous)
         let picture = model.pictures[version.number]
-        HStack(spacing: 10) {
+        HStack(spacing: dp(10)) {
             Button { model.open(version) } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: dp(10)) {
                     Rectangle()
                         .fill(picture.flatMap(PinPictures.edgeColor).map { Color(uiColor: $0) } ?? Color.hqFill3)
                         .overlay {
@@ -313,8 +313,8 @@ private struct TileVersionRow: View {
                         .clipShape(shape)
                         .overlay { shape.strokeBorder(current ? Color.hqTint : Color.hqStroke, lineWidth: HQShape.line(current ? 2 : (Theme.isDesktop ? 1 : 0.5))) }
                         .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
+                        HStack(spacing: dp(6)) {
                             Text(version.title)
                                 .font(Font.hq(.subheadline).weight(.semibold))
                                 .foregroundStyle(Color.hqLabel)
@@ -322,9 +322,9 @@ private struct TileVersionRow: View {
                                 Text("Current")
                                     .font(Font.hq(.caption2).weight(.semibold))
                                     .foregroundStyle(Color.hqTintText)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 1.5)
-                                    .background(Capsule().fill(Color.hqTint.opacity(0.16)))
+                                    .padding(.horizontal, dp(6))
+                                    .padding(.vertical, dp(2))
+                                    .background(Capsule().fill(Color.hqTint.opacity(0.18)))
                             }
                         }
                         Text(version.words)
@@ -351,7 +351,7 @@ private struct TileVersionRow: View {
                     ProgressView().controlSize(.small).frame(minWidth: HQFont.scaled(64))
                 } else {
                     Button(model.verb(version)) { model.askRollBack(version, from: anchor.view) }
-                        .buttonStyle(.bordered)
+                        .hqBorderedButtonStyle(prominent: false)
                         .buttonBorderShape(.capsule)
                         .controlSize(.small)
                         .font(Font.hq(.footnote).weight(.medium))

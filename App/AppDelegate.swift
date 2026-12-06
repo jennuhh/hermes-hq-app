@@ -5,7 +5,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     // [screen] The iPhone app is portrait; only a bot's Screen rotates (docs/spec/3x-screen.md §5.7, DECISION D8).
     // [m9/ipad] An iPad turns every way, as Split View and Stage Manager need (docs/spec/3x-ipad.md D13).
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        if UIDevice.current.userInterfaceIdiom == .pad { return .all }
+        if UIDevice.current.userInterfaceIdiom.hqPadLike { return .all }
         // [duo] An iPhone Duo's open screen turns every way, as an iPad does: sideways is its two panes. Folded, a phone.
         if AppRoot.foldable, let screen = window?.windowScene?.screen,
            PaneLayout.unfolded(screen: screen.bounds.size) { return .all }
@@ -34,7 +34,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         #if targetEnvironment(macCatalyst)
         DeviceWord.name = "Mac"                           // [mac] the iPad idiom, but not an iPad
         GatewayNaming.thisComputer = MacComputerName.current   // [mac-audit] #22: a 127.0.0.1 gateway is this Mac
+        MacIdiomStyle.install()                           // [mac-idiom] iPad-style bars and buttons
+        MacSavedWidth.migrate()                           // [mac-idiom] saved pane widths in screen points, once
         #endif
+        AppVisibility.shared.install()                    // [battery] unified Mac occlusion / focus / sleep state
         CrashCapture.install()                         // Documents/Logs: the app log and crash records (DiagnosticLog.swift)
         #if targetEnvironment(macCatalyst)
         // [perf] Defer Sparkle framework dlopen + SPUUpdater setup past the first frame.
@@ -42,10 +45,6 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         MacTrail.install()                                // [mac] sleep and wake in the log
         MacSheetEdges.install()                           // [macpass-popups] every sheet's page 20 px in from its edges
         MacEmptyMeasure.install()                         // [Mac AAA 2026-11-17] every empty state wraps at one measure
-        Task.detached(priority: .utility) {                // [mac] Mac polish #34: the voices read before a reply needs them
-            try? await Task.sleep(for: .seconds(8))
-            _ = await PhoneVoiceList.load()
-        }
         MacSettingsWindow.forgetRestored(application)     // [mac-layout] Settings' own window isn't reopened at launch
         MacFileWindow.forgetRestored(application)         // [mac-files] nor are file windows
         MacTasksWindow.forgetRestored(application)        // [mac-tasks-window] nor is the Tasks window
@@ -59,6 +58,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         MemoryTrim.install()                           // [diagnostics] one path for giving memory back (warning, background)
         HangWatch.install()                            // [diagnostics] the performance log's stall source
         RunawayGuard.install()                         // [diagnostics] Mac: a stuck main thread eating memory stops the app
+        #if targetEnvironment(macCatalyst)
+        SystemLog.install()                            // [battery] only active while frontmost & Detailed Logging is on
+        #endif
         PowerLog.start()                               // [diagnostics] one `power` log event per real change
         FrameMeter.install()                           // [diagnostics] `frames` records: hitches while things move
         DesktopBars.hookBars()                         // 2026-10-30: a count's Back is fitted in the iOS look too
@@ -111,6 +113,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     /// ends. What waits to be sent goes with the next launch.
     func applicationWillTerminate(_ application: UIApplication) {
         AppLog.note("app", "quit")
+        AccountVault.app.flushSync()
         RosterDiskWriter.shared.flush()
         DiagnosticLog.shared.flush()
     }
@@ -135,6 +138,16 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             let done = UnsafeTransfer(completionHandler)
             Task { @MainActor in
                 await DeviceAccessCenter.shared.woke()
+                done.value(.newData)
+            }
+            return
+        }
+        // Issue 784: a chat was read on another device (the add-on's silent kind "read"): its alerts leave this one.
+        if let remote = opened["dispatch"] as? [String: Any], remote["kind"] as? String == "read",
+           let session = remote["session"] as? String {
+            let done = UnsafeTransfer(completionHandler)
+            Task { @MainActor in
+                await NotificationHub.shared.withdrawDeliveredNow(thread: session)
                 done.value(.newData)
             }
             return
@@ -186,7 +199,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
         let window: UIWindow = MeteredWindow(windowScene: windowScene)   // [diagnostics] scrolls and sheets for FrameMeter
         #endif
         // [m9/ipad] A resizable iPad window never gets smaller than the phone layout's floor.
-        if UIDevice.current.userInterfaceIdiom == .pad { windowScene.sizeRestrictions?.minimumSize = CGSize(width: 320, height: 480) }
+        if UIDevice.current.userInterfaceIdiom.hqPadLike { windowScene.sizeRestrictions?.minimumSize = CGSize(width: dp(320), height: dp(480)) }
         // [duo] Before any root is made: an iPhone that unfolds takes the two-pane root (AppRoot.make).
         if UIDevice.current.userInterfaceIdiom == .phone {
             AppRoot.foldable = PaneLayout.foldable(model: AppRoot.deviceModel, screen: windowScene.screen.bounds.size,
@@ -206,7 +219,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
         ThemeDebugHooks.applyBeforeLaunch()            // [desktoplook] before anything reads the stored theme
         #endif
         #if !targetEnvironment(macCatalyst)
-        DesktopSegments.macTitles(UISegmentedControl.appearance())   // [ui-sizing] segments at the UI Scale from launch
+        HQSegmentStyle.macTitles(UISegmentedControl.appearance())   // [ui-sizing] segments at the UI Scale from launch
         #endif
         KeyboardTapOut.install(on: window)             // [tap-out] a tap off the keyboard ticks, then closes it
         AppearanceSetting.apply(to: window)            // settings stream: System / Light / Dark before the first frame
@@ -451,9 +464,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
         defer { MainTrail.end(span) }
         if returned { MainTrail.set("return", "was") }    // HangWatch's context: "return was 8s ago"
         AppLog.note("app", returned ? "active" : "active (not a return)")
-        #if targetEnvironment(macCatalyst)
-        SystemLog.shared.start()                        // [diagnostics] the system's errors for the app, every 5 min
-        #endif
         if returned {
             model?.client?.wakeReads()                  // [offline] §6.1: the next read may probe at once
             launch?.appBecameActive()                   // [offline] §3.7: the offline screen retries at once
@@ -490,9 +500,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
     func sceneDidEnterBackground(_ scene: UIScene) {
         returnGate.enteredBackground()                  // [offline] §6.8
         AppLog.note("app", "background")
-        #if targetEnvironment(macCatalyst)
-        SystemLog.shared.stop()                         // [diagnostics] one last read of the system's errors
-        #endif
         model?.appDidEnterBackground()
         WidgetRefresh.schedule()                        // [tile-widgets] the widgets' next refresh, about 30 min away
         // [restore] The screen on show is what the next cold launch reopens; leaving cleanly clears the marker.

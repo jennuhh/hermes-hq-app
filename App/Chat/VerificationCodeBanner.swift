@@ -35,13 +35,13 @@ import UIKit
             out.font = .menusFont(.footnote, weight: .semibold)
             return out
         }
-        sendButton = UIButton(configuration: sendConfig)
+        sendButton = UIButton(configuration: sendConfig).hqPad()
 
         var dismissConfig = UIButton.Configuration.plain()
         dismissConfig.image = UIImage(systemName: "xmark",
                                       withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote, scale: .medium))
         dismissConfig.baseForegroundColor = ChatPalette.label2
-        dismissButton = UIButton(configuration: dismissConfig)
+        dismissButton = UIButton(configuration: dismissConfig).hqPad()
 
         super.init(frame: .zero)
         accessibilityIdentifier = Self.identifier
@@ -114,7 +114,7 @@ import UIKit
         let row = UIStackView(arrangedSubviews: [icon, codeField, sendButton, dismissButton])
         row.axis = .horizontal
         row.alignment = .center
-        row.spacing = 6
+        row.spacing = dp(6)
         row.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(row)
 
@@ -125,13 +125,13 @@ import UIKit
             glass.trailingAnchor.constraint(equalTo: trailingAnchor),
             row.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
             row.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
-            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 14),
-            row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -4),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            codeField.heightAnchor.constraint(greaterThanOrEqualToConstant: 40),
-            sendButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            dismissButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            dismissButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(14)),
+            row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(4)),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
+            codeField.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(40)),
+            sendButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
+            dismissButton.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
+            dismissButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
         ])
 
         #if targetEnvironment(macCatalyst)

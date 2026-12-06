@@ -61,6 +61,27 @@ struct BrowserWireTests {
         #expect(BrowserScope(profile: "wren", sessionIds: ["zz"], title: "Wren").row(in: [a, b]) == nil)
     }
 
+    /// A project chat or side chat (`chatOnly: true`) has no browser of its own until it calls a browser tool, yet
+    /// the bot's standing Chrome is already running. Watch Browser (`viewerRow`) prefers this chat's browser if one
+    /// matches, else falls back to the bot's browser (never another bot's), while the shelf card (`drivenRow`) stays off.
+    @Test func viewerRowFallsBackToTheBotsBrowserFromProjectChats() {
+        let standing = BrowserRow(id: id, profile: "wren", sessionId: "", sessionIds: [], agentAt: 0)
+        let botUsed = BrowserRow(id: id, profile: "wren", sessionId: "bot-chat", sessionIds: ["bot-chat"], agentAt: 20)
+        let own = BrowserRow(id: "abcdefabcdefabcdefabcdef", profile: "wren", sessionId: "project-chat", sessionIds: ["project-chat"], agentAt: 10)
+        let otherBot = BrowserRow(id: "111111111111111111111111", profile: "ivy", sessionId: "ivy-chat", agentAt: 30)
+
+        let project = BrowserScope(profile: "wren", sessionIds: ["project-chat"], title: "Wren", chatOnly: true)
+        let freshProject = BrowserScope(profile: "wren", sessionIds: [], title: "Wren", chatOnly: true)
+
+        #expect(project.viewerRow(in: [standing, otherBot])?.id == standing.id, "standing Chrome with no session ids yet")
+        #expect(project.viewerRow(in: [botUsed, otherBot])?.id == botUsed.id, "standing Chrome last used by Bot Chat")
+        #expect(freshProject.viewerRow(in: [standing, otherBot])?.id == standing.id, "brand-new project chat before first send")
+        #expect(project.viewerRow(in: [own, botUsed, otherBot])?.id == own.id, "prefers this chat's own browser when two exist")
+        #expect(project.viewerRow(in: [otherBot]) == nil, "never shows another bot's browser")
+        #expect(project.drivenRow(in: [standing, botUsed]) == nil, "shelf card stays off while another chat drives Chrome")
+        #expect(freshProject.drivenRow(in: [standing, botUsed]) == nil)
+    }
+
     /// The owner 2026-11-15: a bot browsing for its Bot Chat said "Browsing…" in every chat of that bot. Its one
     /// Chrome lists the last sixteen chats that used it; only the chat driving it now gets the card.
     @Test func theCardIsOnlyInTheChatDrivingTheBrowser() {
@@ -247,12 +268,12 @@ struct BrowserWireTests {
         #expect(BrowserHealth.popupsUpdate(drifted, offered: nil) == nil, "no update offer for an add-on that is off")
         let copy = BrowserEmptyCopy.addOnOff(drifted)
         #expect(copy.title == "Browser Add\u{2011}on Is Off")
-        #expect(copy.body == "This version of Hermes changed something the browser add\u{2011}on needs: browser tools unavailable. Add\u{2011}on 3.10.0 fixes this. Update it to watch your bots’ browsers again.")
+        #expect(copy.body == "This version of Hermes changed something the browser add\u{2011}on needs: browser tools unavailable. Add\u{2011}on 3.13.1 fixes this. Update it to watch your bots’ browsers again.")
         #expect(copy.action == .update)
         #expect(BrowserEmptyCopy.updateButton == "Update the Add\u{2011}on")
 
-        // 3.10.0 off all the same: no update to offer, the old words stand.
-        let currentOff = try JSONValue.parse(json(["installed": false, "protocol": 3, "drift": ["x changed"], "version": "3.10.0"]))
+        // 3.13.1 off all the same: no update to offer, the old words stand.
+        let currentOff = try JSONValue.parse(json(["installed": false, "protocol": 3, "drift": ["x changed"], "version": "3.13.1"]))
         #expect(BrowserHealth.setup(currentOff) == .drift)
         #expect(BrowserEmptyCopy.addOnOff(currentOff).body == "This version of Hermes changed something the browser add\u{2011}on needs: x changed. Reinstalling won’t help \u{2014} an add\u{2011}on update for this Hermes is on the way.")
         #expect(BrowserEmptyCopy.addOnOff(currentOff).action == nil)
@@ -276,28 +297,27 @@ struct BrowserWireTests {
         // No words as text: still off, and the sentence stands without them.
         let quiet = try JSONValue.parse(json(["installed": false, "protocol": 3, "drift": [1]]))
         #expect(BrowserHealth.setup(quiet) == .drift && BrowserHealth.driftWords(quiet) == nil)
-        #expect(BrowserEmptyCopy.addOnOff(quiet).body.hasPrefix("This version of Hermes changed something the browser add\u{2011}on needs. Add\u{2011}on 3.10.0 fixes this."),
-                "no version: older than 3.10.0, so the update is offered")
+        #expect(BrowserEmptyCopy.addOnOff(quiet).body.hasPrefix("This version of Hermes changed something the browser add\u{2011}on needs. Add\u{2011}on 3.13.1 fixes this."),
+                "no version: older than 3.13.1, so the update is offered")
     }
 
     /// [browser-update] Which browser add-ons the update sheet offers to update, and what counts as on afterwards.
     @Test func browserAddOnNeedFromHealth() throws {
         func health(_ object: [String: Any]) throws -> JSONValue { try JSONValue.parse(json(object)) }
-        #expect(BrowserAddOn.wantedVersion == "3.10.0")
+        #expect(BrowserAddOn.wantedVersion == "3.13.1")
         let older = try health(["installed": true, "protocol": 3, "version": "3.7.0", "features": ["control": true]])
         #expect(BrowserAddOn.need(older) == .outdated)
         #expect(BrowserAddOn.need(try health(["installed": true, "protocol": 3, "version": "3.6.10"])) == .outdated)
-        #expect(BrowserAddOn.need(try health(["installed": true, "protocol": 3, "version": "3.8.0"])) == .outdated, "3.10.0 fixes the chip's site")
-        #expect(BrowserAddOn.need(try health(["installed": true, "protocol": 3, "version": "3.10.0"])) == nil)
-        #expect(BrowserAddOn.need(try health(["installed": true, "protocol": 3, "version": "3.9.0"])) == .outdated, "3.9 is older than 3.10: numbers, not letters")
-        #expect(BrowserAddOn.need(try health(["installed": true, "protocol": 3, "version": "3.10.0"])) == nil, "numeric, not text, compare")
-        #expect(BrowserAddOn.need(try health(["installed": true, "protocol": 3, "version": " 3.10.1 "])) == nil)
+        #expect(BrowserAddOn.need(try health(["installed": true, "protocol": 3, "version": "3.10.0"])) == .outdated, "3.13.1 brings on-demand Chrome and checkout fallback")
+        #expect(BrowserAddOn.need(try health(["installed": true, "protocol": 3, "version": "3.13.0"])) == .outdated)
+        #expect(BrowserAddOn.need(try health(["installed": true, "protocol": 3, "version": "3.13.1"])) == nil, "numeric, not text, compare")
+        #expect(BrowserAddOn.need(try health(["installed": true, "protocol": 3, "version": " 3.13.2 "])) == nil)
         #expect(BrowserAddOn.need(try health(["installed": true, "protocol": 3, "version": "4.0"])) == nil)
         // Drift on an older add-on: off, and the update turns it back on.
         let off = try health(["installed": false, "protocol": 3, "version": "3.7.0", "drift": ["browser tools unavailable"]])
         #expect(BrowserAddOn.need(off) == .off)
         // Drift on a current one: nothing an update can do.
-        #expect(BrowserAddOn.need(try health(["installed": false, "protocol": 3, "version": "3.10.0", "drift": ["x"]])) == nil)
+        #expect(BrowserAddOn.need(try health(["installed": false, "protocol": 3, "version": "3.13.1", "drift": ["x"]])) == nil)
         // Not this add-on's protocol (the old test plugin): Watch Browser's own page, not this update.
         #expect(BrowserAddOn.need(try health(["installed": false, "protocol": 2, "version": "1.0.0"])) == nil)
         #expect(BrowserAddOn.need(try health(["ok": true])) == nil)
@@ -305,16 +325,19 @@ struct BrowserWireTests {
         #expect(BrowserAddOn.need(try health(["installed": false, "protocol": 3, "version": "3.7.0", "missing": "websockets"])) == .outdated)
 
         // On: this version or newer, installed, no drift.
-        #expect(BrowserAddOn.isOn(try health(["installed": true, "protocol": 3, "version": "3.10.0", "drift": [String]()])))
-        #expect(BrowserAddOn.isOn(try health(["installed": true, "protocol": 3, "version": "3.10.1"])))
+        #expect(BrowserAddOn.isOn(try health(["installed": true, "protocol": 3, "version": "3.13.1", "drift": [String]()])))
+        #expect(BrowserAddOn.isOn(try health(["installed": true, "protocol": 3, "version": "3.13.2"])))
+        #expect(!BrowserAddOn.isOn(try health(["installed": true, "protocol": 3, "version": "3.13.1"]), target: "3.14.0"), "custom target waits for newer version")
         #expect(!BrowserAddOn.isOn(try health(["installed": true, "protocol": 3, "version": "3.7.0"])), "still the old one")
-        #expect(!BrowserAddOn.isOn(try health(["installed": false, "protocol": 3, "version": "3.10.0"])), "not installed")
-        #expect(!BrowserAddOn.isOn(try health(["installed": true, "protocol": 3, "version": "3.10.0", "drift": ["x"]])), "drifted")
+        #expect(!BrowserAddOn.isOn(try health(["installed": false, "protocol": 3, "version": "3.13.1"])), "not installed")
+        #expect(!BrowserAddOn.isOn(try health(["installed": true, "protocol": 3, "version": "3.13.1", "drift": ["x"]])), "drifted")
         #expect(!BrowserAddOn.isOn(try health(["installed": true, "protocol": 3])), "no version")
-        // Restarted onto the new add-on: answering at 3.10.0, whatever else it says.
-        #expect(BrowserAddOn.restarted(try health(["installed": false, "protocol": 3, "version": "3.10.0", "drift": ["x"]])))
+        // Restarted onto the new add-on: answering at 3.13.1 (or custom target), whatever else it says.
+        #expect(BrowserAddOn.restarted(try health(["installed": false, "protocol": 3, "version": "3.13.1", "drift": ["x"]])))
+        #expect(!BrowserAddOn.restarted(try health(["installed": true, "protocol": 3, "version": "3.13.1"]), target: "3.14.0"))
+        #expect(BrowserAddOn.restarted(try health(["installed": true, "protocol": 3, "version": "3.14.0"]), target: "3.14.0"))
         #expect(!BrowserAddOn.restarted(older))
-        #expect(BrowserAddOn.version(try health(["version": "  3.10.0 "])) == "3.10.0")
+        #expect(BrowserAddOn.version(try health(["version": "  3.13.1 "])) == "3.13.1")
         #expect(BrowserAddOn.version(try health([:])) == "")
     }
 

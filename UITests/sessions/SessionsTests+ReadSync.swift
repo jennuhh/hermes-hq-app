@@ -57,7 +57,7 @@ extension SessionsTests {
         // A chat this app never opened waits for the person, by the gateway's own word: its row says so.
         fixture("/__fixture/mode", ["live": ["s-trip": "waiting", botChatId("research"): "waiting"]])
         fixture("/__fixture/burst", ["count": 1, "interval": 0.1])
-        XCTAssertTrue(waitUntil(60) { labelOf(trip).contains("Needs your input") || labelOf(trip).contains("Waiting") },
+        XCTAssertTrue(waitUntil(60) { labelOf(trip).contains("Needs Your Input") || labelOf(trip).contains("Waiting") },
                       "the waiting chat's row says so (\(labelOf(trip)))")
         shot(app, "readsync-3-waiting-session")
 

@@ -51,8 +51,8 @@ final class BotChatsPanel: UIViewController, UITableViewDataSource, UITableViewD
         guard row.kind == .botChat || row.kind == .chat else { return nil }
         let entry = SessionStripEntry(id: row.id, title: row.title, isBotChat: row.kind == .botChat, working: row.working,
                                       unread: row.unread, current: row.current)
-        return SessionFileDrop.Target(key: row.kind == .botChat ? "bot" : row.id, view: cell, rect: cell.bounds.insetBy(dx: 6, dy: 1),
-                                      cornerRadius: 8, chat: SessionStrip.dropChat(entry, screen: screen),
+        return SessionFileDrop.Target(key: row.kind == .botChat ? "bot" : row.id, view: cell, rect: cell.bounds.insetBy(dx: dp(6), dy: 1),
+                                      cornerRadius: dp(8), chat: SessionStrip.dropChat(entry, screen: screen),
                                       open: { [weak screen, weak app] in
                                           guard let screen, let app, !entry.current else { return }
                                           SessionStrip.open(entry, from: screen, app: app)
@@ -81,7 +81,7 @@ final class BotChatsPanel: UIViewController, UITableViewDataSource, UITableViewD
         table.backgroundColor = .clear
         table.separatorStyle = .none
         table.sectionHeaderTopPadding = 0
-        table.contentInset = UIEdgeInsets(top: 2, left: 0, bottom: 12, right: 0)
+        table.contentInset = UIEdgeInsets(top: dp(2), left: 0, bottom: dp(12), right: 0)
         table.accessibilityIdentifier = "mac.inspector.chats"
         MacHover.drawsOwnHover(table)   // BotChatCell paints its own inset rounded hover pill
         table.addInteraction(UIDropInteraction(delegate: fileDropInteraction))   // [spring-drop]
@@ -155,7 +155,7 @@ final class BotChatsPanel: UIViewController, UITableViewDataSource, UITableViewD
                 let current = chat.id == currentId
                 let unread = chat.unread && !current
                 let said = RosterPreview.cleanPreviewText(chat.preview)
-                let detail = needsInput ? "Needs your input" : working ? (chat.step ?? "Working…") : unread ? said : ""
+                let detail = needsInput ? "Needs Your Input" : working ? (chat.step ?? "Working…") : unread ? said : ""
                 let title = SessionRowView.title(chat)
                 out.append(Row(kind: .chat, id: chat.id, title: title, detail: detail, time: working ? "" : ListTime.string(chat.lastActive),
                                tip: said.isEmpty ? title : title + "\n" + said, needsInput: needsInput, working: working, unread: unread, current: current))
@@ -210,15 +210,15 @@ final class BotChatsPanel: UIViewController, UITableViewDataSource, UITableViewD
 /// end, and for a chat at work or not read a grey line under it. The row under the pointer and the chat on show take a
 /// rounded fill, as the sidebar's rows do. A group's name is a row too (small, grey, with air above it).
 private final class BotChatCell: UITableViewCell {
-    static let lineGap: CGFloat = 2
+    static let lineGap: CGFloat = MacIdiom.half(2)
     /// The fill's inset from the panel's edges, the words' inset inside it, and the glyph column's width.
-    private static let fillInset: CGFloat = 8
-    private static let pad: CGFloat = 8
-    private static let column: CGFloat = 16
+    private static let fillInset: CGFloat = MacIdiom.pt(8)
+    private static let pad: CGFloat = MacIdiom.pt(8)
+    private static let column: CGFloat = MacIdiom.pt(16)
     private static var headerFont: UIFont { HQFont.preferred(.caption1).pagesWeight(.semibold) }
 
     static func height(_ row: BotChatsPanel.Row) -> CGFloat {
-        if row.kind == .header { return (headerFont.lineHeight + 26).rounded(.up) }
+        if row.kind == .header { return (headerFont.lineHeight + MacIdiom.pt(26)).rounded(.up) }
         let lines = InspectorLook.textFont.lineHeight + (row.detail.isEmpty ? 0 : lineGap + InspectorLook.detailFont.lineHeight)
         return (lines + 14).rounded(.up) + 2   // 1 pt of air above and below the fill
     }
@@ -240,10 +240,10 @@ private final class BotChatCell: UITableViewCell {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         backgroundColor = .clear
         selectionStyle = .none
-        fill.layer.cornerRadius = 6
+        fill.layer.cornerRadius = dp(6)
         fill.layer.cornerCurve = .continuous
         fill.isUserInteractionEnabled = false
-        dot.layer.cornerRadius = 3.5
+        dot.layer.cornerRadius = dp(4)
         glyph.contentMode = .center
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -259,7 +259,7 @@ private final class BotChatCell: UITableViewCell {
         headerLabel.textColor = HQPalette.label3
         let first = UIStackView(arrangedSubviews: [titleLabel, timeLabel])
         first.axis = .horizontal
-        first.spacing = 8
+        first.spacing = dp(8)
         first.alignment = .firstBaseline
         lines.axis = .vertical
         lines.spacing = Self.lineGap
@@ -279,15 +279,15 @@ private final class BotChatCell: UITableViewCell {
             lines.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: words),
             lines.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -(Self.fillInset + Self.pad + 2)),
             lines.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            dot.widthAnchor.constraint(equalToConstant: 7),
-            dot.heightAnchor.constraint(equalToConstant: 7),
+            dot.widthAnchor.constraint(equalToConstant: dp(7)),
+            dot.heightAnchor.constraint(equalToConstant: dp(7)),
             dot.centerXAnchor.constraint(equalTo: contentView.leadingAnchor, constant: columnMiddle),
             dot.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             glyph.centerXAnchor.constraint(equalTo: contentView.leadingAnchor, constant: columnMiddle),
             glyph.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             // A group's name starts where the glyph column does and sits low in its row, near the rows it names.
             headerLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.fillInset + Self.pad),
-            headerLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -5),
+            headerLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -dp(6)),
         ])
         addInteraction(tip)
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
@@ -334,7 +334,7 @@ private final class BotChatCell: UITableViewCell {
     }
 
     private func updateFill() {
-        fill.backgroundColor = lit ? HQPalette.cellPressed : (hovers && pointerOver) ? HQPalette.cellPressed.withAlphaComponent(0.5) : .clear
+        fill.backgroundColor = lit ? HQPalette.cellPressed : (hovers && pointerOver) ? HQPalette.cellPressed.withAlphaComponent(0.56) : .clear
     }
 
     /// The row under the pointer lights a little, as the sidebar's rows do.

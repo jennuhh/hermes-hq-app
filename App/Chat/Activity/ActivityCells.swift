@@ -93,7 +93,7 @@ final class ToolBubbleCell: ChatBaseCell {
         override init(frame: CGRect) {
             super.init(frame: frame)
             addSubview(text)
-            block.layer.cornerRadius = 6
+            block.layer.cornerRadius = dp(6)
             block.layer.cornerCurve = .continuous
             block.clipsToBounds = true
             block.isUserInteractionEnabled = false
@@ -176,7 +176,7 @@ final class ToolBubbleCell: ChatBaseCell {
                 v.block.frame = block.offsetBy(dx: -origin.x, dy: -origin.y)
                 v.block.backgroundColor = accent.withAlphaComponent(0.1)
                 v.bar.backgroundColor = accent
-                v.bar.frame = CGRect(x: 0, y: 0, width: 3, height: block.height)
+                v.bar.frame = CGRect(x: 0, y: 0, width: dp(3), height: block.height)
                 v.head.frame = l.headFrame
                 v.head.set(layout: head)
                 v.code.frame = l.codeFrame
@@ -288,7 +288,7 @@ final class DelegateCardCell: ChatBaseCell {
             border.lineWidth = max(HQShape.pixel(traitCollection.displayScale), 1)
             layer.addSublayer(border)
             status.contentMode = .scaleAspectFit
-            dot.layer.cornerRadius = 3
+            dot.layer.cornerRadius = dp(4)
             for v: UIView in [breathe, status, dot, goal, meta, timer, agent, ticker] { addSubview(v) }
             agent.tintColor = ChatPalette.label3
             agent.contentMode = .scaleAspectFit
@@ -352,10 +352,10 @@ final class DelegateCardCell: ChatBaseCell {
             let live = r.status.isLive
             anyLive = anyLive || live
             v.breathe.isHidden = !live
-            v.breathe.frame = r.glyphFrame.insetBy(dx: -2, dy: -2)
+            v.breathe.frame = r.glyphFrame.insetBy(dx: -dp(2), dy: -dp(2))
             v.dot.isHidden = r.status != .dispatched
             v.dot.backgroundColor = ChatPalette.label3
-            v.dot.frame = CGRect(x: r.glyphFrame.midX - 3, y: r.glyphFrame.midY - 3, width: 6, height: 6)
+            v.dot.frame = CGRect(x: r.glyphFrame.midX - 3, y: r.glyphFrame.midY - 3, width: dp(6), height: dp(6))
             switch r.status {
             case .completed:
                 v.status.isHidden = false
@@ -423,7 +423,7 @@ final class ImageCardCell: ChatBaseCell {
     private let frameView = UIView()
     private let picture = UIImageView()
     private let placeholder = UIView()
-    private let link = UIButton(type: .system)
+    private let link = UIButton(type: .system).hqPad()
     private var path: String?
     private var loadTask: Task<Void, Never>?
 
@@ -626,7 +626,7 @@ final class ChangedFilesCell: ChatBaseCell {
         lineLabel.isUserInteractionEnabled = false
         lineLabel.lineBreakMode = .byTruncatingTail
         lineButton.addSubview(lineLabel)
-        lineButton.layer.cornerRadius = 10
+        lineButton.layer.cornerRadius = dp(10)
         lineButton.layer.cornerCurve = .continuous
         lineButton.addTarget(self, action: #selector(lineTapped), for: .touchUpInside)
         lineButton.addTarget(self, action: #selector(linePressed), for: [.touchDown, .touchDragEnter])
@@ -644,7 +644,7 @@ final class ChangedFilesCell: ChatBaseCell {
                 let rect = self.contentView.convert(pill, to: self.lineButton)
                 return PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule))
             }
-            let h = min(box.height, max(26, ceil(self.lineLabel.bounds.height) + 8))
+            let h = min(box.height, max(26, ceil(self.lineLabel.bounds.height) + dp(8)))
             let rect = CGRect(x: 0, y: ((box.height - h) / 2).rounded(), width: box.width, height: h)
             return PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule))
         }
@@ -719,7 +719,7 @@ final class ChangedFilesCell: ChatBaseCell {
             v.isHidden = false
             v.frame = r.frame
             PointerEffects.fit(v, card: c.cardFrame, radius: ChatMetrics.insetCardRadius)
-            v.rule.frame = CGRect(x: 12, y: 0, width: max(0, r.frame.width - 24), height: hairline)
+            v.rule.frame = CGRect(x: dp(12), y: 0, width: max(0, r.frame.width - dp(24)), height: hairline)
             v.path = r.path
             let origin = r.frame.origin
             v.glyph.image = UIImage(systemName: r.glyph, withConfiguration: UIImage.SymbolConfiguration(font: c.font, scale: .medium))
@@ -739,8 +739,8 @@ final class ChangedFilesCell: ChatBaseCell {
             showAllLabel.font = c.font
             showAllLabel.text = title
             showAllLabel.textAlignment = .natural
-            showAllLabel.frame = showAll.bounds.insetBy(dx: 12, dy: 0)
-            showAllRule.frame = CGRect(x: 12, y: 0, width: max(0, frame.width - 24), height: hairline)
+            showAllLabel.frame = showAll.bounds.insetBy(dx: dp(12), dy: 0)
+            showAllRule.frame = CGRect(x: dp(12), y: 0, width: max(0, frame.width - dp(24)), height: hairline)
             showAll.accessibilityLabel = title
         } else {
             showAll.isHidden = true
@@ -802,7 +802,7 @@ final class ChangedFilesCell: ChatBaseCell {
         lineButton.accessibilityLabel = words.string
         lineButton.accessibilityValue = c.opened ? "Expanded" : "Collapsed"
         // [backdrop] A capsule as tall as the words, as a work line's.
-        let pillH = min(h, ceil(max(font.lineHeight, side)) + 8)
+        let pillH = min(h, ceil(max(font.lineHeight, side)) + MacIdiom.pt(8))
         placeBacking(lineButton.frame.insetBy(dx: 0, dy: ((h - pillH) / 2).rounded()), radius: pillH / 2)
         PointerEffects.outlineDidLayout(lineButton)
     }
@@ -828,10 +828,10 @@ final class ChangedFilesCell: ChatBaseCell {
         header.chevron.frame = CGRect(x: header.bounds.width - ceil(chevronSize.width),
                                       y: (header.bounds.height - ceil(chevronSize.height)) / 2,
                                       width: ceil(chevronSize.width), height: ceil(chevronSize.height))
-        header.review.frame = CGRect(x: header.chevron.frame.minX - 4 - ceil(reviewSize.width),
+        header.review.frame = CGRect(x: header.chevron.frame.minX - dp(4) - ceil(reviewSize.width),
                                      y: (header.bounds.height - ceil(reviewSize.height)) / 2,
                                      width: ceil(reviewSize.width), height: ceil(reviewSize.height))
-        let titleW = max(0, header.review.frame.minX - 8)
+        let titleW = max(0, header.review.frame.minX - dp(8))
         header.title.frame = CGRect(x: 0, y: (header.bounds.height - ceil(titleSize.height)) / 2,
                                     width: min(ceil(titleSize.width), titleW), height: ceil(titleSize.height))
     }
@@ -869,7 +869,7 @@ extension ChangedFilesCell: UIContextMenuInteractionDelegate {
         let copy = UIAction(title: "Copy Path", image: UIImage(systemName: "doc.on.doc")) { [weak v] _ in
             UIPasteboard.general.string = path
             Haptics.play(.success)
-            MenusHUD.show("Copied", in: v?.window)
+            HQToast.copied(over: v?.window)
         }
         let menu = UIMenu(children: [review, copy])
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
@@ -1187,15 +1187,15 @@ final class ActivityImageViewer: UIViewController, UIScrollViewDelegate {
         config.image = UIImage(systemName: "arrow.clockwise")
         config.imagePadding = 8
         config.titleAlignment = .leading
-        let caption = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.loadWhole() })
+        let caption = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.loadWhole() }).hqPad()
         caption.accessibilityHint = "Tries to load the full-size picture again"
         caption.titleLabel?.numberOfLines = 0
         caption.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(caption)
         NSLayoutConstraint.activate([
             caption.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            caption.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            caption.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
+            caption.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: dp(16)),
+            caption.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -dp(12)),
         ])
         failedCaption = caption
     }
@@ -1261,10 +1261,10 @@ final class TasksAddedCell: ChatBaseCell {
     private let badge = UIImageView()
     private let header = UILabel()
     private let footerRule = UIView()
-    private let openButton = UIButton(type: .system)
-    private let undoButton = UIButton(type: .system)
+    private let openButton = UIButton(type: .system).hqPad()
+    private let undoButton = UIButton(type: .system).hqPad()
     private let helpRule = UIView()
-    private let helpButton = UIButton(type: .system)
+    private let helpButton = UIButton(type: .system).hqPad()
     private var lineViews: [LineView] = []
     private var ids: [String] = []
     private var titles: [String] = []
@@ -1366,7 +1366,7 @@ final class TasksAddedCell: ChatBaseCell {
         header.font = headFont
         let badgeSize = ceil(headFont.pointSize * 1.15)
         badge.frame = CGRect(x: t.headerFrame.minX, y: t.headerFrame.midY - badgeSize / 2, width: badgeSize, height: badgeSize)
-        header.frame = CGRect(x: badge.frame.maxX + 8, y: t.headerFrame.minY, width: t.headerFrame.width - badgeSize - 8,
+        header.frame = CGRect(x: badge.frame.maxX + dp(8), y: t.headerFrame.minY, width: t.headerFrame.width - badgeSize - 8,
                               height: t.headerFrame.height)
         paintHeader()
 
@@ -1384,7 +1384,7 @@ final class TasksAddedCell: ChatBaseCell {
             PointerEffects.fit(v, card: t.cardFrame, radius: ChatMetrics.insetCardRadius)
             v.taskId = line.id
             let origin = line.frame.origin
-            v.rule.frame = CGRect(x: 14, y: 0, width: max(0, line.frame.width - 28), height: hairline)
+            v.rule.frame = CGRect(x: dp(14), y: 0, width: max(0, line.frame.width - dp(28)), height: hairline)
             v.rule.isHidden = i == 0
             v.circle.image = UIImage(systemName: "circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: line.circleFrame.height, weight: .light))
             v.circle.frame = line.circleFrame.offsetBy(dx: -origin.x, dy: -origin.y)
@@ -1404,8 +1404,8 @@ final class TasksAddedCell: ChatBaseCell {
         if let help = t.helpFrame {
             helpRule.isHidden = false
             helpButton.isHidden = false
-            helpRule.frame = CGRect(x: help.minX + 14, y: help.minY, width: max(0, help.width - 28), height: hairline)
-            helpButton.frame = CGRect(x: help.minX + 14, y: help.minY, width: help.width - 28, height: help.height)
+            helpRule.frame = CGRect(x: help.minX + dp(14), y: help.minY, width: max(0, help.width - dp(28)), height: hairline)
+            helpButton.frame = CGRect(x: help.minX + dp(14), y: help.minY, width: help.width - dp(28), height: help.height)
             var config = UIButton.Configuration.plain()
             config.contentInsets = .zero
             config.imagePadding = 8
@@ -1418,9 +1418,9 @@ final class TasksAddedCell: ChatBaseCell {
             helpRule.isHidden = true
             helpButton.isHidden = true
         }
-        footerRule.frame = CGRect(x: t.footerFrame.minX + 14, y: t.footerFrame.minY, width: max(0, t.footerFrame.width - 28), height: hairline)
+        footerRule.frame = CGRect(x: t.footerFrame.minX + dp(14), y: t.footerFrame.minY, width: max(0, t.footerFrame.width - dp(28)), height: hairline)
         let half = t.footerFrame.width / 2
-        openButton.frame = CGRect(x: t.footerFrame.minX + 14, y: t.footerFrame.minY, width: half - 14, height: t.footerFrame.height)
+        openButton.frame = CGRect(x: t.footerFrame.minX + dp(14), y: t.footerFrame.minY, width: half - 14, height: t.footerFrame.height)
         undoButton.frame = CGRect(x: t.footerFrame.minX + half, y: t.footerFrame.minY, width: half - 14, height: t.footerFrame.height)
         setButton(openButton, "Open Tasks", font: t.font)
         setButton(undoButton, "Undo", font: t.font)
@@ -1462,7 +1462,7 @@ final class TasksAddedCell: ChatBaseCell {
 
     private func setButton(_ button: UIButton, _ title: String, font: UIFont) {
         button.setAttributedTitle(NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.tintText]), for: .normal)
-        button.setAttributedTitle(NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.tintText.withAlphaComponent(0.5)]), for: .highlighted)
+        button.setAttributedTitle(NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.tintText.withAlphaComponent(0.56)]), for: .highlighted)
     }
 
     private func paintHeader() {
@@ -1509,7 +1509,7 @@ final class TasksAddedCell: ChatBaseCell {
         foldChevron.tintColor = onPill ? ChatPalette.label2 : ChatPalette.label3
         foldButton.accessibilityLabel = words.string
         foldButton.accessibilityValue = t.opened ? "Expanded" : "Collapsed"
-        let pillH = min(row.height, ceil(max(font.lineHeight, iconSide)) + 8)
+        let pillH = min(row.height, ceil(max(font.lineHeight, iconSide)) + MacIdiom.pt(8))
         placeBacking(CGRect(x: row.minX - padX, y: row.minY + ((row.height - pillH) / 2).rounded(),
                             width: contentW + 2 * padX, height: pillH), radius: pillH / 2)
         PointerEffects.outlineDidLayout(foldButton)
@@ -1603,12 +1603,12 @@ final class TasksOfferCell: ChatBaseCell {
     private let header = UILabel()
     private let why = UILabel()
     private let more = UILabel()
-    private let mainButton = UIButton(type: .system)
+    private let mainButton = UIButton(type: .system).hqPad()
     private let status = UILabel()
     private let statusMark = UIImageView()
     private let footRule = UIView()
-    private let leftButton = UIButton(type: .system)
-    private let rightButton = UIButton(type: .system)
+    private let leftButton = UIButton(type: .system).hqPad()
+    private let rightButton = UIButton(type: .system).hqPad()
     private var lineViews: [LineView] = []
     private var layout: TasksOfferLayout?
     private var foot = TodoOfferFoot()
@@ -1735,10 +1735,10 @@ final class TasksOfferCell: ChatBaseCell {
         mainButton.frame = t.mainFrame
         let mark = ceil(t.font.pointSize * 1.1)
         statusMark.frame = CGRect(x: t.mainFrame.minX, y: t.mainFrame.midY - mark / 2, width: mark, height: mark)
-        footRule.frame = CGRect(x: t.footFrame.minX + 14, y: t.footFrame.minY + 6, width: max(0, t.footFrame.width - 28), height: hairline)
+        footRule.frame = CGRect(x: t.footFrame.minX + dp(14), y: t.footFrame.minY + dp(6), width: max(0, t.footFrame.width - dp(28)), height: hairline)
         let half = t.footFrame.width / 2
-        let footY = t.footFrame.minY + 6, footH = t.footFrame.height - 6
-        leftButton.frame = CGRect(x: t.footFrame.minX + 14, y: footY, width: half - 14, height: footH)
+        let footY = t.footFrame.minY + dp(6), footH = t.footFrame.height - dp(6)
+        leftButton.frame = CGRect(x: t.footFrame.minX + dp(14), y: footY, width: half - 14, height: footH)
         rightButton.frame = CGRect(x: t.footFrame.minX + half, y: footY, width: half - 14, height: footH)
         paint()
     }
@@ -1771,7 +1771,7 @@ final class TasksOfferCell: ChatBaseCell {
             }
             config.baseBackgroundColor = ChatPalette.tint
             config.baseForegroundColor = ChatPalette.onTint
-            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12)
+            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(12), bottom: 0, trailing: dp(12))
             config.titleLineBreakMode = .byTruncatingTail
             config.attributedTitle = AttributedString(main.title, attributes: AttributeContainer([
                 .font: HQFont.face(ofSize: t.font.pointSize, weight: .semibold)]))
@@ -1791,7 +1791,7 @@ final class TasksOfferCell: ChatBaseCell {
             status.font = HQFont.face(ofSize: t.font.pointSize, weight: foot.good ? .semibold : .regular)
             status.textColor = foot.good ? Self.green : ChatPalette.label2
             status.text = foot.line
-            let x = foot.good ? statusMark.frame.maxX + 7 : t.mainFrame.minX
+            let x = foot.good ? statusMark.frame.maxX + dp(7) : t.mainFrame.minX
             status.frame = CGRect(x: x, y: t.mainFrame.minY, width: t.mainFrame.maxX - x, height: t.mainFrame.height)
         }
         // The quiet row: at its start Open Tasks, or the first other answer; at its end Undo, or the second.
@@ -1825,7 +1825,7 @@ final class TasksOfferCell: ChatBaseCell {
         button.isHidden = title == nil
         guard let title else { return }
         button.setAttributedTitle(NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.tintText]), for: .normal)
-        button.setAttributedTitle(NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.tintText.withAlphaComponent(0.5)]), for: .highlighted)
+        button.setAttributedTitle(NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.tintText.withAlphaComponent(0.56)]), for: .highlighted)
         button.setAttributedTitle(NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: ChatPalette.label3]), for: .disabled)
         button.accessibilityLabel = title
     }
@@ -1878,7 +1878,7 @@ final class TasksOfferCell: ChatBaseCell {
         foldChevron.tintColor = onPill ? ChatPalette.label2 : ChatPalette.label3
         foldButton.accessibilityLabel = words.string
         foldButton.accessibilityValue = t.opened ? "Expanded" : "Collapsed"
-        let pillH = min(row.height, ceil(max(font.lineHeight, iconSide)) + 8)
+        let pillH = min(row.height, ceil(max(font.lineHeight, iconSide)) + MacIdiom.pt(8))
         placeBacking(CGRect(x: row.minX - padX, y: row.minY + ((row.height - pillH) / 2).rounded(),
                             width: contentW + 2 * padX, height: pillH), radius: pillH / 2)
         PointerEffects.outlineDidLayout(foldButton)
@@ -1942,9 +1942,9 @@ final class TaskCloseCell: ChatBaseCell {
     private let foldChevron = UIImageView()
     private let card = UIView()
     private let body = BodyView()
-    private let doneButton = UIButton(type: .system)
-    private let keepButton = UIButton(type: .system)
-    private let undoButton = UIButton(type: .system)
+    private let doneButton = UIButton(type: .system).hqPad()
+    private let keepButton = UIButton(type: .system).hqPad()
+    private let undoButton = UIButton(type: .system).hqPad()
     private let statusMark = UIImageView()
     private let status = UILabel()
     private var layout: TaskCloseLayout?
@@ -2086,7 +2086,7 @@ final class TaskCloseCell: ChatBaseCell {
         statusMark.image = UIImage(systemName: "checkmark.circle.fill")
         statusMark.tintColor = TodoInk.ready
         if let words {
-            let x = done ? statusMark.frame.maxX + 7 : t.statusFrame.minX
+            let x = done ? statusMark.frame.maxX + dp(7) : t.statusFrame.minX
             status.frame = CGRect(x: x, y: t.statusFrame.minY, width: t.statusFrame.maxX - x, height: t.statusFrame.height)
             status.font = HQFont.face(ofSize: t.font.pointSize, weight: done ? .semibold : .regular)
             status.textColor = done ? TodoInk.ready : ChatPalette.label2
@@ -2099,7 +2099,7 @@ final class TaskCloseCell: ChatBaseCell {
         if showsUndo {
             let font = t.font
             undoButton.setAttributedTitle(NSAttributedString(string: "Undo", attributes: [.font: font, .foregroundColor: ChatPalette.tintText]), for: .normal)
-            undoButton.setAttributedTitle(NSAttributedString(string: "Undo", attributes: [.font: font, .foregroundColor: ChatPalette.tintText.withAlphaComponent(0.5)]), for: .highlighted)
+            undoButton.setAttributedTitle(NSAttributedString(string: "Undo", attributes: [.font: font, .foregroundColor: ChatPalette.tintText.withAlphaComponent(0.56)]), for: .highlighted)
             undoButton.setAttributedTitle(NSAttributedString(string: "Undo", attributes: [.font: font, .foregroundColor: ChatPalette.label3]), for: .disabled)
             undoButton.accessibilityLabel = "Undo"
             undoButton.accessibilityHint = "Puts the task back on your list"
@@ -2127,7 +2127,7 @@ final class TaskCloseCell: ChatBaseCell {
         }
         config.baseBackgroundColor = main ? ChatPalette.tint : ChatPalette.fill3
         config.baseForegroundColor = main ? ChatPalette.onTint : ChatPalette.tintText
-        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12)
+        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(12), bottom: 0, trailing: dp(12))
         config.titleLineBreakMode = .byTruncatingTail
         config.attributedTitle = AttributedString(title, attributes: AttributeContainer([
             .font: HQFont.face(ofSize: font.pointSize, weight: .semibold)]))
@@ -2187,7 +2187,7 @@ final class TaskCloseCell: ChatBaseCell {
         foldChevron.tintColor = onPill ? ChatPalette.label2 : ChatPalette.label3
         foldButton.accessibilityLabel = words.string
         foldButton.accessibilityValue = t.opened ? "Expanded" : "Collapsed"
-        let pillH = min(row.height, ceil(max(font.lineHeight, iconSide)) + 8)
+        let pillH = min(row.height, ceil(max(font.lineHeight, iconSide)) + MacIdiom.pt(8))
         placeBacking(CGRect(x: row.minX - padX, y: row.minY + ((row.height - pillH) / 2).rounded(),
                             width: contentW + 2 * padX, height: pillH), radius: pillH / 2)
         PointerEffects.outlineDidLayout(foldButton)

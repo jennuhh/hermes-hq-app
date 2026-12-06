@@ -34,7 +34,7 @@ import UIKit
     init(session: String, customName: String = "") {
         self.session = session
         self.customName = customName
-        view = HQTerminalView(frame: CGRect(x: 0, y: 0, width: 320, height: 480), font: TerminalSettings.font())
+        view = HQTerminalView(frame: CGRect(x: 0, y: 0, width: dp(320), height: dp(480)), font: TerminalSettings.font())
         TerminalSettings.applyFont(to: view)
     }
 
@@ -55,7 +55,7 @@ import UIKit
 
 /// The row of tabs over the screens, on the panel's dark grey. The tab in front is filled and carries ✕.
 final class TerminalTabStrip: UIView {
-    static let height: CGFloat = 44
+    static let height: CGFloat = dp(44)
     /// The row's room at its ends: the Mac's reading edge, 8 pt on the iPhone and iPad.
     static var side: CGFloat { DeviceWord.isMac ? MacCanvas.readingLeading : 8 }
 
@@ -80,7 +80,7 @@ final class TerminalTabStrip: UIView {
         addSubview(scroll)
         row.translatesAutoresizingMaskIntoConstraints = false
         row.axis = .horizontal
-        row.spacing = 6
+        row.spacing = dp(6)
         row.alignment = .center
         scroll.addSubview(row)
         let rule = UIView()
@@ -151,8 +151,8 @@ final class TerminalTabStrip: UIView {
         let desktop = Theme.isDesktop
         var config = front ? UIButton.Configuration.filled() : UIButton.Configuration.plain()
         config.title = title
-        config.baseBackgroundColor = UIColor(white: 1, alpha: 0.16)
-        config.baseForegroundColor = front ? .white : UIColor(white: 1, alpha: 0.62)
+        config.baseBackgroundColor = UIColor(white: 1, alpha: 0.18)
+        config.baseForegroundColor = front ? .white : UIColor(white: 1, alpha: 0.56)
         config.cornerStyle = desktop ? .fixed : .capsule
         config.background.cornerRadius = desktop ? DesktopRows.radius : 0
         config.titleLineBreakMode = .byTruncatingTail
@@ -162,7 +162,7 @@ final class TerminalTabStrip: UIView {
             attributes.font = HQFont.mono(ofSize: 13)   // The fill marks the selected tab without changing its measurements.
             return attributes
         }
-        let button = UIButton(configuration: config)
+        let button = UIButton(configuration: config).hqPad()
         button.translatesAutoresizingMaskIntoConstraints = false
         button.accessibilityIdentifier = "terminal.tab.\(index + 1)"
         button.accessibilityLabel = title
@@ -199,7 +199,7 @@ final class TerminalTabStrip: UIView {
         x.image = UIImage(systemName: "xmark", withConfiguration: DeviceWord.isMac ? MacGlyph.close() : UIImage.SymbolConfiguration(pointSize: HQFont.scaled(10), weight: .bold))
         x.baseForegroundColor = UIColor(white: 1, alpha: 0.8)
         x.contentInsets = .zero
-        let close = UIButton(configuration: x)
+        let close = UIButton(configuration: x).hqPad()
         close.translatesAutoresizingMaskIntoConstraints = false
         close.accessibilityLabel = "Close Tab"
         close.accessibilityIdentifier = "terminal.tab.close"
@@ -211,13 +211,13 @@ final class TerminalTabStrip: UIView {
             return PointerEffects.Outline(rect: rect, radius: HQShape.radius(side / 2, .control))
         }
         box.addSubview(close)
-        let closeSide = DeviceWord.isMac ? HQFont.scaled(MacCanvas.accessoryTargetSize).rounded() : 44
+        let closeSide = DeviceWord.isMac ? HQFont.scaled(32).rounded() : 44
         NSLayoutConstraint.activate([
             button.leadingAnchor.constraint(equalTo: box.leadingAnchor),
             button.trailingAnchor.constraint(equalTo: box.trailingAnchor),
             button.centerYAnchor.constraint(equalTo: box.centerYAnchor),
             box.heightAnchor.constraint(equalToConstant: stripH),
-            close.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: DeviceWord.isMac ? -4 : 0),
+            close.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: DeviceWord.isMac ? dp(-4) : 0),
             close.centerYAnchor.constraint(equalTo: button.centerYAnchor),
             close.widthAnchor.constraint(equalToConstant: closeSide),
             close.heightAnchor.constraint(equalToConstant: closeSide),

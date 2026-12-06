@@ -62,7 +62,7 @@ struct OtherAppsRowView: View {
         HStack(spacing: desk ? DesktopRows.gap : ProjectCard.columnGap) {
             marks
             VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                     Text("Other Apps")
                         .font(desk ? Font.hq(DesktopRows.titleStyle).weight(.semibold) : Font.hq(Density.compact ? .callout : .body))
                         .foregroundStyle(Color.hqLabel)
@@ -75,10 +75,10 @@ struct OtherAppsRowView: View {
                     .lineLimit(large ? 3 : 1)
             }
             SettingsChevron()
-                .frame(width: 24)
+                .frame(width: dp(24))
         }
         .padding(.leading, ProjectCard.gutter)   // [projects-tidy] the list's margin
-        .padding(.trailing, ProjectCard.gutter - (desk ? 4 : 6))
+        .padding(.trailing, ProjectCard.gutter - (desk ? dp(4) : dp(6)))
         .padding(.vertical, desk ? 0 : Density.ios(13, 7))
         .frame(minHeight: large ? 0 : desk ? DesktopRows.height : Density.ios(72, 50))
         .frame(height: desk ? DesktopRows.height : nil)
@@ -90,7 +90,7 @@ struct OtherAppsRowView: View {
 
     @ViewBuilder private var secondLine: some View {
         if waiting {
-            Text("\(Text("Needs your input").foregroundStyle(Color.hqOrange))\(Text(" · \(names) · \(count)").foregroundStyle(Color.hqLabel2))")
+            Text("\(Text("Needs Your Input").foregroundStyle(Color.hqOrange))\(Text(" · \(names) · \(count)").foregroundStyle(Color.hqLabel2))")
         } else {
             Text("\(names) · \(count)").foregroundStyle(Color.hqLabel2)
         }
@@ -103,7 +103,7 @@ struct OtherAppsRowView: View {
         return ZStack {
             ForEach(Array(shown.enumerated()), id: \.offset) { index, platform in
                 PlatformMark(source: platform, size: shown.count == 1 ? face : 22 * scale)
-                    .background(RoundedRectangle(cornerRadius: 6 * scale, style: .continuous).fill(Color.hqPage).padding(-1.5))
+                    .background(RoundedRectangle(cornerRadius: 6 * scale, style: .continuous).fill(Color.hqPage).padding(-2))
                     .offset(Self.offset(index, of: shown.count, scale: scale))
             }
         }
@@ -112,9 +112,9 @@ struct OtherAppsRowView: View {
             if waiting {
                 // The chat rows' needs-you badge (`SessionRowView.face`).
                 Circle().fill(Color.hqOrange)
-                    .frame(width: desk ? 10 : 17, height: desk ? 10 : 17)
-                    .background(Circle().fill(Color.hqPage).padding(-2))
-                    .offset(x: 3, y: -3)
+                    .frame(width: desk ? dp(10) : dp(17), height: desk ? dp(10) : dp(17))
+                    .background(Circle().fill(Color.hqPage).padding(-dp(2)))
+                    .offset(x: dp(3), y: -3)
             }
         }
     }
@@ -123,9 +123,9 @@ struct OtherAppsRowView: View {
     private static func offset(_ index: Int, of count: Int, scale: CGFloat) -> CGSize {
         let base: CGSize
         switch count {
-        case 2: base = index == 0 ? CGSize(width: -7, height: -7) : CGSize(width: 7, height: 7)
-        case 3: base = [CGSize(width: 0, height: -8), CGSize(width: -9, height: 8), CGSize(width: 9, height: 8)][index]
-        case 4: base = [CGSize(width: -9, height: -9), CGSize(width: 9, height: -9), CGSize(width: -9, height: 9), CGSize(width: 9, height: 9)][index]
+        case 2: base = index == 0 ? CGSize(width: -dp(7), height: -dp(7)) : CGSize(width: dp(7), height: dp(7))
+        case 3: base = [CGSize(width: 0, height: -dp(8)), CGSize(width: -dp(9), height: dp(8)), CGSize(width: dp(9), height: dp(8))][index]
+        case 4: base = [CGSize(width: -dp(9), height: -dp(9)), CGSize(width: dp(9), height: -dp(9)), CGSize(width: -dp(9), height: dp(9)), CGSize(width: dp(9), height: dp(9))][index]
         default: base = .zero
         }
         return CGSize(width: base.width * scale, height: base.height * scale)

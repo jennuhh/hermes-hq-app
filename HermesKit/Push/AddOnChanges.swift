@@ -301,10 +301,22 @@ nonisolated enum AddOnChanges {
         return first.uppercased() + words.dropFirst()
     }
 
+    /// The newest release version for `plugin` strictly newer than `installed`, merging live GitHub releases with
+    /// curated built-in notes. Returns nil when `installed` is already at or ahead of every known release.
+    static func newerRelease(live: [Change], plugin: String, installed: String?) -> String? {
+        let merged = merge(live: live, plugin: plugin, after: installed, limit: 25)
+        guard let top = newest(merged) else { return nil }
+        if let installed, isValidVersion(installed), versionAtLeast(installed, top) { return nil }
+        return top
+    }
+
     // MARK: - Curated built-in release notes (newest first per HQ plugin)
 
     private static let builtInNotes: [String: [Change]] = [
         PushPolicy.pluginName: [
+            Change(version: "0.9.94", line: "Moves 1Password Private vault logins to a shared Main vault when you tick the option"),
+            Change(version: "0.9.93", line: "Requires and verifies real product and hotel photos on interactive cards"),
+            Change(version: "0.9.92", line: "Delivers reply alerts for local Bot Chats and lets bots tick your task steps when asked"),
             Change(version: "0.9.91", line: "Shows context before clarify question cards and replies in chat when asked to explain"),
             Change(version: "0.9.90", line: "Lets other add-ons send suggestions directly to Tasks › Ideas"),
             Change(version: "0.9.89", line: "Fixes vault login autofill on Hermes 0.23.4 and alerts when a bot asks for your browser"),

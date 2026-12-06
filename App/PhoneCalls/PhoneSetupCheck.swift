@@ -202,10 +202,10 @@ struct PhoneSetupCheckView: View {
             Section {
                 if rows.isEmpty && running { ProgressView() }
                 ForEach(rows) { row in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                         Image(systemName: symbol(row.state)).foregroundStyle(tint(row.state))
                             .accessibilityLabel(label(row.state))
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: dp(4)) {
                             Text(row.sentence)
                             if let fix = row.fix { Text(fix).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2) }
                         }
@@ -221,14 +221,14 @@ struct PhoneSetupCheckView: View {
             }
             Section {
                 if canFixConnection {
-                    Button(fixingConnection ? "Fixing voice connection…" : "Fix voice connection") {
+                    Button(fixingConnection ? "Fixing Voice Connection…" : "Fix Voice Connection") {
                         Task { await fixConnection() }
                     }
                     .disabled(running || optimizing || fixingConnection)
                     .accessibilityIdentifier("phone.check.fix-connection")
                 }
                 if canOptimize {
-                    Button(optimizing ? "Optimizing…" : "Optimize assistant for calls") { Task { await optimize() } }
+                    Button(optimizing ? "Optimizing…" : "Optimize Assistant for Calls") { Task { await optimize() } }
                         .disabled(running || optimizing || fixingConnection)
                         .accessibilityIdentifier("phone.check.optimize")
                 }
@@ -304,9 +304,9 @@ struct PhoneSetupCheckView: View {
     private func label(_ state: PhoneSetupCheck.State) -> String {
         switch state {
         case .pass: return "OK"
-        case .fail: return "Needs fixing"
+        case .fail: return "Needs Fixing"
         case .warn: return "Warning"
-        case .unknown: return "Couldn't check"
+        case .unknown: return "Couldn't Check"
         }
     }
 }

@@ -44,8 +44,20 @@ class CaretView: UIView {
         updateView()
     }
     
+    private var appIsActive = true
+
     @objc func foreground () {
+        appIsActive = true
         updateCursorStyle()
+    }
+
+    @objc private func backgroundOrResign () {
+        appIsActive = false
+        disableAnimations()
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
     
     required init?(coder: NSCoder) {
@@ -65,10 +77,18 @@ class CaretView: UIView {
     }
     
     override func didMoveToWindow() {
+        let center = NotificationCenter.default
+        center.removeObserver(self)
         if window != nil {
-            NotificationCenter.default.addObserver(self, selector: #selector(foreground), name: NSNotification.Name(rawValue: UIApplication.willEnterForegroundNotification.rawValue), object: nil)
-        } else {
-            NotificationCenter.default.removeObserver(self,  name: NSNotification.Name(rawValue: UIApplication.willEnterForegroundNotification.rawValue), object: nil)
+            center.addObserver(self, selector: #selector(foreground), name: UIApplication.willEnterForegroundNotification, object: nil)
+            center.addObserver(self, selector: #selector(foreground), name: UIApplication.didBecomeActiveNotification, object: nil)
+            center.addObserver(self, selector: #selector(backgroundOrResign), name: UIApplication.didEnterBackgroundNotification, object: nil)
+            center.addObserver(self, selector: #selector(backgroundOrResign), name: UIApplication.willResignActiveNotification, object: nil)
+            #if targetEnvironment(macCatalyst)
+            center.addObserver(self, selector: #selector(foreground), name: NSNotification.Name("NSApplicationDidBecomeActiveNotification"), object: nil)
+            center.addObserver(self, selector: #selector(backgroundOrResign), name: NSNotification.Name("NSApplicationDidResignActiveNotification"), object: nil)
+            center.addObserver(self, selector: #selector(backgroundOrResign), name: NSNotification.Name("NSApplicationDidHideNotification"), object: nil)
+            #endif
         }
         updateCursorStyle ();
     }
@@ -117,7 +137,7 @@ class CaretView: UIView {
     }
     
     func updateCursorStyle () {
-        let canBlink = !tracksFocus || (superview?.isFirstResponder ?? true)
+        let canBlink = appIsActive && (!tracksFocus || (superview?.isFirstResponder ?? true))
         switch style {
         case .blinkUnderline, .blinkBlock, .blinkBar:
             updateAnimation(to: canBlink)

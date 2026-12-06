@@ -45,7 +45,7 @@ struct TaskLogbookView: View {
         return List {
             if groups.isEmpty {
                 Section {
-                    VStack(spacing: 8) {
+                    VStack(spacing: dp(8)) {
                         Image(systemName: searching ? "magnifyingglass" : "checkmark.circle")
                             .font(Font.hq(.largeTitle))
                             .foregroundStyle(Color.hqLabel3)
@@ -60,7 +60,7 @@ struct TaskLogbookView: View {
                             .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 36)
+                    .padding(.vertical, dp(36))
                     .listRowBackground(Color.clear)
                 }
             } else {
@@ -82,7 +82,7 @@ struct TaskLogbookView: View {
     }
 
     private func row(_ task: TodoTask) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
             Button {
                 PagesHaptics.selection()
                 Task { if await !store.setDone(task.id, false) { PagesHaptics.error() } }
@@ -101,7 +101,7 @@ struct TaskLogbookView: View {
                 dismiss()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { onOpen(task.id) }
             } label: {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: dp(2)) {
                     Text(task.title.isEmpty ? "Untitled Task" : task.title)
                         .font(Font.hq(.callout))
                         .foregroundStyle(Color.hqLabel)
@@ -128,7 +128,7 @@ struct TaskLogbookView: View {
                     .lineLimit(1)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, dp(2))
         .accessibilityIdentifier("tasks.logbook.row.\(task.id)")
     }
 

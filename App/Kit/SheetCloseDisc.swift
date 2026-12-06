@@ -14,9 +14,9 @@ import UIKit
 
 @MainActor enum SheetCloseDisc {
     /// The tap target and the disc, as the bar's ✕.
-    static let side: CGFloat = 44
+    static let side: CGFloat = MacIdiom.pt(44)
     /// From the sheet's top and leading edges to the disc, where the bar puts its ✕.
-    static let inset: CGFloat = 16
+    static let inset: CGFloat = MacIdiom.pt(16)
     /// What UI tests and VoiceOver find (`ChatSheet.wrap`'s ✕ has the same).
     static let identifier = "sheet.close"
     /// The bar's own glyph for its ✕, read off the bar's image view (`theDiscsGlyphIsTheSystemBarsClose`): Body,
@@ -72,6 +72,7 @@ final class SheetCloseButton: UIButton {
     init(_ glyph: SheetCloseDisc.Glyph, action: UIAction?) {
         self.glyph = glyph
         super.init(frame: CGRect(x: 0, y: 0, width: SheetCloseDisc.side, height: SheetCloseDisc.side))
+        hqPad()   // [mac-idiom] the app draws this button itself
         restyle()
         name()
         if let action { addAction(action, for: .primaryActionTriggered) }

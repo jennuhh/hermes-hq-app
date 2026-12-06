@@ -142,7 +142,7 @@ final class WorkspacePage: UITableViewController {
     }
 
     private func render() {
-        if traitCollection.userInterfaceIdiom == .pad, case .changes(let changes) = content {
+        if traitCollection.userInterfaceIdiom.hqPadLike, case .changes(let changes) = content {
             largestChangeCount = PadChangeCell.largestCount(in: changes)
         }
         var empty: UIContentUnavailableConfiguration?
@@ -150,17 +150,11 @@ final class WorkspacePage: UITableViewController {
         case .loading:
             empty = .loading()
         case .noFolder:
-            var config = UIContentUnavailableConfiguration.empty().hqScaled()
-            config.image = UIImage(systemName: "folder")
-            config.text = "No Folder Yet"
-            config.secondaryText = kind == .files ? "This chat has no folder on \(HostWord.phrase) yet. Its files show here once it has one."
-                : "This chat has no folder on \(HostWord.phrase) yet. Its changes show here once it has one."
-            empty = config
+            empty = HQEmptyState.configuration(symbol: "folder", title: "No Folder Yet", text: kind == .files
+                ? "This chat has no folder on \(HostWord.phrase) yet. Its files show here once it has one."
+                : "This chat has no folder on \(HostWord.phrase) yet. Its changes show here once it has one.")
         case .failed(let reason):
-            var config = UIContentUnavailableConfiguration.empty().hqScaled()
-            config.image = UIImage(systemName: "exclamationmark.triangle")
-            config.text = kind == .files ? "Couldn’t Load Files" : "Couldn’t Load Changes"
-            config.secondaryText = reason
+            var config = HQEmptyState.configuration(symbol: "exclamationmark.triangle", title: kind == .files ? "Couldn’t Load Files" : "Couldn’t Load Changes", text: reason)
             var retry = UIButton.Configuration.hqPush()
             retry.title = "Try Again"
             config.button = retry
@@ -172,10 +166,7 @@ final class WorkspacePage: UITableViewController {
             config.text = "Empty Folder"
             empty = config
         case .changes(let changes) where changes.isEmpty:
-            var config = UIContentUnavailableConfiguration.empty().hqScaled()
-            config.image = UIImage(systemName: "checkmark.circle")
-            config.text = "No Changes"
-            config.secondaryText = "Nothing has changed in this chat’s folder since its last saved version."
+            var config = HQEmptyState.configuration(symbol: "checkmark.circle", title: "No Changes", text: "Nothing has changed in this chat’s folder since its last saved version.")
             empty = config
         default:
             break
@@ -298,7 +289,7 @@ final class WorkspacePage: UITableViewController {
         }
         let stack = UIStackView(arrangedSubviews: chevron || busy || keepsArrowRoom ? [label, mark] : [label])
         stack.alignment = .center
-        stack.spacing = 16
+        stack.spacing = dp(16)
         stack.isLayoutMarginsRelativeArrangement = true
         stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: trailing)
         stack.frame.size = stack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
@@ -331,7 +322,7 @@ final class WorkspacePage: UITableViewController {
             - row.directionalLayoutMargins.trailing - 8 - 8 - 4
         let arrow = 16 + (MacChevron.image?.size.width ?? 8)
         let natural = min(width(kind, kindFont ?? font), third)
-        let least: CGFloat = 44
+        let least: CGFloat = dp(44)
         if spare - arrow >= natural { return (min(third, spare - arrow), true) }
         if chevron { return spare - arrow >= least ? ((spare - arrow).rounded(.down), true) : (third, true) }
         if spare >= least { return (min(third, spare).rounded(.down), false) }
@@ -349,7 +340,7 @@ final class WorkspacePage: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let reuseID = kind == .changes && traitCollection.userInterfaceIdiom == .pad && !panel ? "pad-change" : "row"
+        let reuseID = kind == .changes && traitCollection.userInterfaceIdiom.hqPadLike && !panel ? "pad-change" : "row"
         let cell = tableView.dequeueReusableCell(withIdentifier: reuseID, for: indexPath)
         cell.accessibilityLabel = nil   // [mac] Mac polish #113: only a Mac Files row names itself (its kind is an accessory)
         var config = UIListContentConfiguration.subtitleCell().hqScaled()
@@ -379,7 +370,7 @@ final class WorkspacePage: UITableViewController {
             if panel {
                 row.imageProperties.reservedLayoutSize = CGSize(width: HQFont.scaled(18), height: 0)
                 row.imageProperties.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: InspectorLook.textFont)
-                row.imageToTextPadding = 10
+                row.imageToTextPadding = dp(10)
                 cell.backgroundColor = .clear
             }
             cell.accessoryType = .none
@@ -572,12 +563,12 @@ final class WorkspaceTextPage: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = HQPalette.page
+        view.backgroundColor = HQPalette.panePage
         textView.isEditable = false
         textView.isSelectable = true
         textView.backgroundColor = .clear
         textView.alwaysBounceVertical = true
-        textView.textContainerInset = UIEdgeInsets(top: 12, left: 16, bottom: 24, right: 16)
+        textView.textContainerInset = UIEdgeInsets(top: dp(12), left: dp(16), bottom: dp(24), right: dp(16))
         textView.accessibilityIdentifier = diff ? "workspace.diff" : "workspace.text"
         textView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(textView)
@@ -667,8 +658,8 @@ final class WorkspaceTextPage: UIViewController {
             var background: UIColor?
             if diff {
                 if line.hasPrefix("+++") || line.hasPrefix("---") { color = ChatPalette.label2 }
-                else if line.hasPrefix("+") { background = ChatPalette.green.withAlphaComponent(0.15) }
-                else if line.hasPrefix("-") { background = ChatPalette.red.withAlphaComponent(0.15) }
+                else if line.hasPrefix("+") { background = ChatPalette.green.withAlphaComponent(0.18) }
+                else if line.hasPrefix("-") { background = ChatPalette.red.withAlphaComponent(0.18) }
                 else if line.hasPrefix("@@") { color = Theme.inkIcons != nil ? HQPalette.label2 : ChatPalette.tintText }   // [paper-ink]
             }
             var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
@@ -725,7 +716,7 @@ final class PadChangeCell: UITableViewCell {
         isAccessibilityElement = true
         detail.translatesAutoresizingMaskIntoConstraints = false
         counts.translatesAutoresizingMaskIntoConstraints = false
-        counts.spacing = 8
+        counts.spacing = dp(8)
         counts.isUserInteractionEnabled = false
         for label in [additions, deletions] {
             counts.addArrangedSubview(label)

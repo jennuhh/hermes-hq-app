@@ -128,7 +128,7 @@ final class WhatsNewCoordinator {
             #if targetEnvironment(macCatalyst)
             SheetStyle.macTall(sheet, from: host)
             #else
-            sheet.preferredContentSize = CGSize(width: 540, height: 740)
+            sheet.preferredContentSize = CGSize(width: dp(540), height: dp(740))
             #endif
         } else {
             sheet.modalPresentationStyle = .pageSheet

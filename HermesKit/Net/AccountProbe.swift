@@ -123,7 +123,7 @@ nonisolated enum NousSessionKeepAlive {
                            olderThan interval: TimeInterval = defaultInterval,
                            now: Double = Date().timeIntervalSince1970,
                            makeProbe: ((StoredAccount) -> AccountProbe)? = nil) async -> Int {
-        guard !vault.isLocked else { return 0 }
+        // [battery] Load directly instead of paying a redundant `vault.isLocked` Keychain IPC first (`load()` fails cleanly if locked).
         guard let saved = try? vault.load() else { return 0 }
         var refreshed = 0
         for stored in saved.accounts {

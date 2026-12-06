@@ -56,7 +56,7 @@ nonisolated enum SettingsSearch {
     /// backgrounds' words are their own rows', which open their own pages: a search never leads to a page without what
     /// was typed. The Desktop Look's row is only there where its controls are shown.
     /// [macpass-settings2] And each skin's own name ("rose pine", "midnight" found nothing).
-    static let themeKeywords = ["theme", "skin", "colours", "colors", "desktop themes", "accent", "accent color", "rose pine", "high contrast"]
+    static let themeKeywords = ["theme", "skin", "colours", "colors", "desktop themes", "accent", "accent color", "rose pine", "high contrast", "light owl"]
         + SkinCatalog.all.map { $0.label.lowercased() }
 
     /// Row names the pages and this index share (UX study #68, #69, #71: they say what the row does, and the old names
@@ -212,8 +212,10 @@ nonisolated enum SettingsSearch {
         ("device-access", "Device Access", ["device", "contacts", "calendar", "calendars", "reminders", "location", "health",
                                             "photos", "permissions", "what bots can use"]),
         ("proactivity-beta", "Proactivity (Beta)", ["proactive", "proactivity", "beta", "open loops", "daily brief", "follow up",
-                                                    "morning check-in", "check-in", "check in", "quiet hours", "open items",
-                                                    "daytime looks", "messages a day", "hermes-hq-proactive"]),
+                                                    "morning check-in", "midday check-in", "check-in", "check in", "quiet hours",
+                                                    "open items", "daytime looks", "messages a day", "extra messages", "pace",
+                                                    "watch for", "leave alone", "what it may read", "where it tells you",
+                                                    "how it speaks up", "connected apps", "hermes-hq-proactive"]),
     ].map { SettingsSearchEntry(id: "page:\($0.0)", label: $0.1, context: "", keywords: $0.2, target: .root($0.0), isPage: true) }
         + capabilitiesPages
 

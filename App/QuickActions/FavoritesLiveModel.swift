@@ -81,6 +81,14 @@ final class FavoritesLiveModel {
         var usingComputer: Bool
     }
 
+    /// Live state of one bot's Proactivity plugin for the Proactivity live card.
+    enum ProactivityPhase: Equatable {
+        case loading
+        case notInstalled
+        case ready(ProactivityBeta.Overview)
+        case failed(String)
+    }
+
     /// Incremented whenever any observed store notifies, so SwiftUI cards stay current without redundant work.
     private(set) var tick = 0
     /// Tasks currently being ticked off inline (optimistic strikethrough while saving).
@@ -101,9 +109,26 @@ final class FavoritesLiveModel {
     private(set) var usageLoadingDays: Set<Int> = []
     private(set) var activeSubagents: Int?
     private(set) var activeSubagentItems: [ActiveRunItem] = []
+    private(set) var proactivityByProfile: [String: ProactivityPhase] = [:]
+    private(set) var proactivityLoadingProfiles: Set<String> = []
+    private(set) var proactivityBusyProfiles: Set<String> = []
+    private(set) var proactivityActingItems: Set<String> = []
+
+    #if DEBUG
+    @ObservationIgnored var debugOnlineOverride: Bool?
+    func setProactivityPhaseForPreview(_ phase: ProactivityPhase, for profile: String) {
+        lastAccountId = MorePages.context?.account.id ?? ""
+        proactivityByProfile[profile] = phase
+        lastProactivityAt[profile] = Date()
+        bump()
+    }
+    #endif
 
     var isGatewayOnline: Bool {
         _ = tick
+        #if DEBUG
+        if let debugOnlineOverride { return debugOnlineOverride }
+        #endif
         return MorePages.context?.isOnline ?? false
     }
 
@@ -120,6 +145,8 @@ final class FavoritesLiveModel {
     @ObservationIgnored private var lastStatusAt: Date?
     @ObservationIgnored private var lastUsageAt: [Int: Date] = [:]
     @ObservationIgnored private var lastSpawnAt: Date?
+    @ObservationIgnored private var lastProactivityAt: [String: Date] = [:]
+    @ObservationIgnored private var proactivityCheckinPollTasks: [String: Task<Void, Never>] = [:]
 
     // MARK: Lifecycle
 
@@ -166,6 +193,10 @@ final class FavoritesLiveModel {
         for tile in observedTiles where tile.known == .usage {
             await loadUsage(days: tile.days ?? 7, force: true)
         }
+        let proactivityProfiles = Set(observedTiles.filter { $0.known == .proactivity }.map { resolvedProactivityProfile(for: $0.bot) })
+        for profile in proactivityProfiles {
+            await loadProactivity(profile: profile, force: true)
+        }
         bump()
     }
 
@@ -176,9 +207,16 @@ final class FavoritesLiveModel {
         gatewayStatus = nil
         usageByDays = [:]
         activeSubagents = nil
+        proactivityByProfile = [:]
+        proactivityLoadingProfiles = []
+        proactivityBusyProfiles = []
+        proactivityActingItems = []
         lastStatusAt = nil
         lastUsageAt = [:]
         lastSpawnAt = nil
+        lastProactivityAt = [:]
+        proactivityCheckinPollTasks.values.forEach { $0.cancel() }
+        proactivityCheckinPollTasks = [:]
         watchedTasks = nil
         watchedJobs = nil
         watchedKanban = nil
@@ -360,6 +398,215 @@ final class FavoritesLiveModel {
         _ = tick
         guard let accountId = MorePages.context?.account.id, !accountId.isEmpty else { return [] }
         return TileMaker.makers(accountId: accountId)
+    }
+
+    // MARK: Proactivity live card
+
+    static func resolveProactivityProfile(requested: String?, bots: [Bot]) -> String {
+        if let requested, !requested.isEmpty { return requested }
+        if let listed = PluginPagesMore.listed().first(where: { $0.page.name == ProactivityBeta.pluginName }) {
+            if listed.profiles.contains("default") { return "default" }
+            if let first = listed.profiles.first { return first }
+        }
+        let visible = bots.filter { !$0.hidden }
+        return visible.first(where: { $0.id == "default" })?.id ?? visible.first?.id ?? "default"
+    }
+
+    func resolvedProactivityProfile(for requested: String?) -> String {
+        Self.resolveProactivityProfile(requested: requested, bots: bots)
+    }
+
+    /// Current phase for `profile`, with pending deck tasks filtered by `ProactiveDeckStore.shared` so actions taken
+    /// in Bot Chat or on Favorites stay immediately synchronized.
+    func proactivityPhase(for profile: String) -> ProactivityPhase {
+        _ = tick
+        guard let phase = proactivityByProfile[profile] else {
+            return proactivityLoadingProfiles.contains(profile) ? .loading : (isGatewayOnline ? .loading : .failed("Offline"))
+        }
+        guard case .ready(var overview) = phase else { return phase }
+        if let accountId = MorePages.context?.account.id, !accountId.isEmpty {
+            let scope = "\(accountId)|\(profile)"
+            let kept = ProactiveDeckStore.shared.states(scope: scope)
+            let handled = Set(kept.started).union(kept.hidden)
+            if !handled.isEmpty {
+                let before = overview.pendingTasks.count
+                overview.pendingTasks.removeAll { handled.contains($0.id) }
+                let removed = before - overview.pendingTasks.count
+                if removed > 0 {
+                    overview.status.pendingTasks = max(0, overview.status.pendingTasks - removed)
+                }
+            }
+        }
+        return .ready(overview)
+    }
+
+    func ensureProactivityLoaded(for requested: String?, force: Bool = false) {
+        resetIfAccountChanged()
+        let profile = resolvedProactivityProfile(for: requested)
+        Task { await loadProactivity(profile: profile, force: force) }
+    }
+
+    func enableProactivity(profile: String, onResult: ((Bool, String) -> Void)? = nil) {
+        guard let context = MorePages.context, !proactivityBusyProfiles.contains(profile) else { return }
+        PagesHaptics.selection()
+        proactivityBusyProfiles.insert(profile)
+        bump()
+        let accountId = context.account.id
+        let name = botName(profile)
+        Task { [weak self] in
+            defer {
+                if let self {
+                    self.proactivityBusyProfiles.remove(profile)
+                    self.bump()
+                }
+            }
+            do {
+                let updated = try await ProactivityBetaAPI.patchSettings(context.client, profile: profile, fields: ["enabled": .bool(true)])
+                guard let self, self.lastAccountId == accountId else { return }
+                if case .ready(var existing) = self.proactivityByProfile[profile] {
+                    existing.status = updated
+                    self.proactivityByProfile[profile] = .ready(existing)
+                } else {
+                    self.proactivityByProfile[profile] = .ready(ProactivityBeta.Overview(
+                        status: updated, pendingTasks: [], waitingFinds: [], openLoops: [], latestCheckIn: nil
+                    ))
+                }
+                PagesHaptics.success()
+                self.bump()
+                onResult?(true, "Proactivity on for \(name)")
+                await self.loadProactivity(profile: profile, force: true)
+            } catch {
+                guard let self, self.lastAccountId == accountId else { return }
+                PagesHaptics.error()
+                onResult?(false, ProactivityBetaAPI.errorWords(error, fallback: "Couldn’t turn on Proactivity."))
+            }
+        }
+    }
+
+    func checkInProactivity(profile: String, onResult: ((Bool, String) -> Void)? = nil) {
+        guard let context = MorePages.context, !proactivityBusyProfiles.contains(profile) else { return }
+        PagesHaptics.selection()
+        proactivityBusyProfiles.insert(profile)
+        bump()
+        let accountId = context.account.id
+        let name = botName(profile)
+        Task { [weak self] in
+            defer {
+                if let self {
+                    self.proactivityBusyProfiles.remove(profile)
+                    self.bump()
+                }
+            }
+            do {
+                _ = try await ProactivityBetaAPI.checkIn(context.client, profile: profile)
+                guard let self, self.lastAccountId == accountId else { return }
+                PagesHaptics.success()
+                if case .ready(var existing) = self.proactivityByProfile[profile] {
+                    existing.status.lastCheckinOutcome = "running"
+                    self.proactivityByProfile[profile] = .ready(existing)
+                }
+                self.syncProactivityCheckinPoll(profile: profile, checkingInNow: true)
+                self.bump()
+                onResult?(true, "Check-in started in \(name)’s chat")
+                await self.loadProactivity(profile: profile, force: true)
+            } catch {
+                guard let self, self.lastAccountId == accountId else { return }
+                PagesHaptics.error()
+                onResult?(false, ProactivityBetaAPI.errorWords(error, fallback: "Couldn’t start a check-in."))
+            }
+        }
+    }
+
+    func markProactiveTaskStartedLocally(_ taskId: String, profile: String) {
+        guard let context = MorePages.context else { return }
+        let scope = "\(context.account.id)|\(profile)"
+        ProactiveDeckStore.shared.markStarted(taskId, scope: scope)
+        let profileParam = profile == "default" ? nil : profile
+        ProactiveDeckStore.shared.notifyAction(client: context.client, profile: profileParam, scope: scope, cardId: taskId, start: true)
+        removePendingTaskFromCache(taskId, profile: profile)
+        PagesHaptics.selection()
+        bump()
+    }
+
+    func hideProactiveTask(_ taskId: String, profile: String) {
+        guard let context = MorePages.context else { return }
+        let scope = "\(context.account.id)|\(profile)"
+        ProactiveDeckStore.shared.markHidden(taskId, scope: scope)
+        let profileParam = profile == "default" ? nil : profile
+        ProactiveDeckStore.shared.notifyAction(client: context.client, profile: profileParam, scope: scope, cardId: taskId, start: false)
+        removePendingTaskFromCache(taskId, profile: profile)
+        PagesHaptics.selection()
+        bump()
+    }
+
+    private func removePendingTaskFromCache(_ taskId: String, profile: String) {
+        guard case .ready(var overview) = proactivityByProfile[profile] else { return }
+        let before = overview.pendingTasks.count
+        overview.pendingTasks.removeAll { $0.id == taskId }
+        if overview.pendingTasks.count < before {
+            overview.status.pendingTasks = max(0, overview.status.pendingTasks - (before - overview.pendingTasks.count))
+            proactivityByProfile[profile] = .ready(overview)
+        }
+    }
+
+    func resolveProactiveLoop(_ loopId: String, profile: String) {
+        let key = "loop:\(loopId)"
+        guard let context = MorePages.context, !proactivityActingItems.contains(key) else { return }
+        PagesHaptics.selection()
+        proactivityActingItems.insert(key)
+        bump()
+        let accountId = context.account.id
+        Task { [weak self] in
+            let res = await Result.of { try await ProactivityBetaAPI.resolveLoop(context.client, profile: profile, loopId: loopId) }
+            guard let self, self.lastAccountId == accountId else { return }
+            if case .success = res {
+                PagesHaptics.success()
+                try? await Task.sleep(for: .milliseconds(300))
+                if case .ready(var overview) = self.proactivityByProfile[profile] {
+                    let before = overview.openLoops.count
+                    overview.openLoops.removeAll { $0.id == loopId }
+                    if overview.openLoops.count < before {
+                        overview.status.openLoops = max(0, overview.status.openLoops - (before - overview.openLoops.count))
+                    }
+                    self.proactivityByProfile[profile] = .ready(overview)
+                }
+            } else {
+                PagesHaptics.error()
+            }
+            self.proactivityActingItems.remove(key)
+            self.bump()
+        }
+    }
+
+    func acceptProactiveFind(_ offerId: String, profile: String) {
+        let key = "find:\(offerId)"
+        guard let context = MorePages.context, !proactivityActingItems.contains(key) else { return }
+        PagesHaptics.selection()
+        proactivityActingItems.insert(key)
+        bump()
+        let accountId = context.account.id
+        Task { [weak self] in
+            let res = await Result.of {
+                try await ProactivityBetaAPI.respondOffer(context.client, profile: profile, offerId: offerId, action: "accept")
+            }
+            guard let self, self.lastAccountId == accountId else { return }
+            if case .success = res {
+                PagesHaptics.success()
+                try? await Task.sleep(for: .milliseconds(300))
+                if case .ready(var overview) = self.proactivityByProfile[profile] {
+                    let before = overview.waitingFinds.count
+                    overview.waitingFinds.removeAll { $0.id == offerId }
+                    if overview.waitingFinds.count < before {
+                        overview.status.waitingOffers = max(0, overview.status.waitingOffers - (before - overview.waitingFinds.count))
+                    }
+                    self.proactivityByProfile[profile] = .ready(overview)
+                }
+            } else {
+                PagesHaptics.error()
+            }
+            self.proactivityActingItems.remove(key)
+            self.bump()
+        }
     }
 
     // MARK: Inline Task & Goal Check-off
@@ -808,6 +1055,10 @@ final class FavoritesLiveModel {
         for days in usageDays {
             Task { await loadUsage(days: days, force: force) }
         }
+        let proactivityProfiles = Set(observedTiles.filter { $0.known == .proactivity }.map { resolvedProactivityProfile(for: $0.bot) })
+        for profile in proactivityProfiles {
+            Task { await loadProactivity(profile: profile, force: force) }
+        }
     }
 
     private func startPolling() {
@@ -823,9 +1074,11 @@ final class FavoritesLiveModel {
                 if kinds.contains(.gatewayStatus) || kinds.contains(.activeRuns) {
                     await self.loadSubagents(force: false)
                 }
-                if kinds.contains(.botCard) || kinds.contains(.groupChat) || kinds.contains(.chatSession)
-                    || kinds.contains(.needsYou) || kinds.contains(.approvals) || kinds.contains(.activeRuns) || kinds.contains(.livePeek) {
-                    self.bump()
+                if kinds.contains(.proactivity) {
+                    let profiles = Set(self.observedTiles.filter { $0.known == .proactivity }.map { self.resolvedProactivityProfile(for: $0.bot) })
+                    for profile in profiles {
+                        await self.loadProactivity(profile: profile, force: false)
+                    }
                 }
             }
         }
@@ -834,6 +1087,67 @@ final class FavoritesLiveModel {
     private func stopPolling() {
         pollTask?.cancel()
         pollTask = nil
+        proactivityCheckinPollTasks.values.forEach { $0.cancel() }
+        proactivityCheckinPollTasks = [:]
+    }
+
+    private func loadProactivity(profile: String, force: Bool) async {
+        guard let context = MorePages.context else { return }
+        if !force, let last = lastProactivityAt[profile], Date().timeIntervalSince(last) < 25 { return }
+        guard !proactivityLoadingProfiles.contains(profile) else { return }
+        let accountId = context.account.id
+        proactivityLoadingProfiles.insert(profile)
+        if proactivityByProfile[profile] == nil {
+            proactivityByProfile[profile] = .loading
+            bump()
+        }
+        defer { proactivityLoadingProfiles.remove(profile) }
+        do {
+            let overview = try await ProactivityBetaAPI.overview(context.client, profile: profile)
+            guard lastAccountId == accountId else { return }
+            let changed = proactivityByProfile[profile] != .ready(overview)
+            proactivityByProfile[profile] = .ready(overview)
+            lastProactivityAt[profile] = Date()
+            syncProactivityCheckinPoll(profile: profile, checkingInNow: overview.status.checkingInNow)
+            if changed { bump() }
+        } catch {
+            guard lastAccountId == accountId else { return }
+            if ProactivityBetaAPI.isRouteMissing(error) {
+                let changed = proactivityByProfile[profile] != .notInstalled
+                proactivityByProfile[profile] = .notInstalled
+                lastProactivityAt[profile] = Date()
+                syncProactivityCheckinPoll(profile: profile, checkingInNow: false)
+                if changed { bump() }
+            } else if case .ready = proactivityByProfile[profile] {
+                // Keep the last cached snapshot when a background refresh transiently fails.
+            } else {
+                let next = ProactivityPhase.failed(ProactivityBetaAPI.errorWords(error, fallback: "Couldn’t reach Hermes."))
+                let changed = proactivityByProfile[profile] != next
+                proactivityByProfile[profile] = next
+                if changed { bump() }
+            }
+        }
+    }
+
+    private func syncProactivityCheckinPoll(profile: String, checkingInNow: Bool) {
+        guard checkingInNow, visible else {
+            proactivityCheckinPollTasks[profile]?.cancel()
+            proactivityCheckinPollTasks.removeValue(forKey: profile)
+            return
+        }
+        guard proactivityCheckinPollTasks[profile] == nil else { return }
+        let accountId = lastAccountId
+        proactivityCheckinPollTasks[profile] = Task { [weak self] in
+            defer { self?.proactivityCheckinPollTasks.removeValue(forKey: profile) }
+            for _ in 0..<36 {
+                await PowerPolls.wait(.seconds(5), floor: .zero)
+                guard !Task.isCancelled, let self, self.visible, self.lastAccountId == accountId else { return }
+                await self.loadProactivity(profile: profile, force: true)
+                if case .ready(let overview) = self.proactivityByProfile[profile], !overview.status.checkingInNow {
+                    return
+                }
+            }
+        }
     }
 
     private func loadStatus(force: Bool) async {
@@ -843,9 +1157,10 @@ final class FavoritesLiveModel {
         defer { statusLoading = false }
         let api = CommandCenterAPI(client: context.client)
         if let report = try? await api.status() {
+            let changed = report != gatewayStatus
             gatewayStatus = report
             lastStatusAt = Date()
-            bump()
+            if changed { bump() }
         }
     }
 
@@ -900,9 +1215,10 @@ final class FavoritesLiveModel {
                 }
             }
         }
+        let changed = activeSubagents != total || activeSubagentItems != rows
         activeSubagents = total
         activeSubagentItems = rows
         lastSpawnAt = Date()
-        bump()
+        if changed { bump() }
     }
 }

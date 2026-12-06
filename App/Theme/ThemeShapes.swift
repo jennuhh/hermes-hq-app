@@ -11,11 +11,12 @@ nonisolated enum HQShape {
     /// matching phone-ui-desktop.css:59-66 at 4 pt: inline 2, control/tile 3, card/bubble/field/capsule/group 4, sheet 8).
     static func desktopRadius(_ role: Role, base: CGFloat = CGFloat(ThemeTable.desktopRadius)) -> CGFloat {
         let r = max(0, base)
+        // [mac-idiom] In design points: the corners were tuned on the iPad idiom's 77 %.
         switch role {
-        case .inline: return (r * 0.5).rounded()
-        case .control, .tile: return (r * 0.75).rounded()
-        case .card, .bubble, .field, .capsule, .group: return r
-        case .sheet: return r == 0 ? 0 : (r <= 4 ? r * 2 : min(28, r + 4))
+        case .inline: return dp((r * 0.5).rounded())
+        case .control, .tile: return dp((r * 0.75).rounded())
+        case .card, .bubble, .field, .capsule, .group: return dp(r)
+        case .sheet: return dp(r == 0 ? 0 : (r <= 4 ? r * 2 : min(28, r + 4)))
         }
     }
 
@@ -24,15 +25,22 @@ nonisolated enum HQShape {
         ThemeTable.desktopLook ? min(standard, desktopRadius(role)) : standard
     }
 
+    /// Sand concentric nested radius (`outer - inset`, clamped to `minimum`): keeps inner cards, rows, and pills
+    /// sharing the exact same corner center point as their parent container.
+    static func concentric(outer: CGFloat, inset: CGFloat, minimum: CGFloat = 6) -> CGFloat {
+        guard outer > 0 else { return 0 }
+        return max(minimum, (outer - inset).rounded())
+    }
+
     /// List and sheet gutter: 20 pt in the Desktop Look (phone-ui-desktop.css:349-351).
-    static func gutter(_ standard: CGFloat) -> CGFloat { ThemeTable.current.state.desktopLook ? 20 : standard }
+    static func gutter(_ standard: CGFloat) -> CGFloat { ThemeTable.current.state.desktopLook ? dp(20) : standard }
 
     /// A 1 pt line: on the Mac, on whole screen pixels (`line`). iPhone and iPad: 1.
     static var hairline: CGFloat { line(1) }
 
     // MARK: Lines on whole pixels
 
-    // [Mac AAA 2026-11-16] Feel list D33. The Mac draws the iPad layout at 77 %, so a line given in the app's points
+    // [Mac AAA 2026-11-16] Feel list D33. The iPad idiom drew the layout at 77 %, so a line given in the app's points
     // lands between pixels: an iPhone hairline (1 / displayScale) came out at 0.39 px on a 1× display and 0.77 px on a
     // Retina one, a 1 pt line at 0.77 / 1.54 px; side by side they read as blurred and uneven. These two are the one
     // way to size a line: `pixel` is the thinnest sharp line (exactly one screen pixel), `line` any other width snapped
@@ -54,7 +62,8 @@ nonisolated enum HQShape {
         #if targetEnvironment(macCatalyst)
         guard points > 0 else { return 0 }
         let perPoint = MacTypeSteps.catalyst * macBacking
-        return max(1, (points * perPoint).rounded()) / perPoint
+        // [mac-idiom] `points` in design points (× 0.77 under the Mac idiom): the same pixels as in the iPad idiom.
+        return max(1, (points * MacIdiom.design * perPoint).rounded()) / perPoint
         #else
         return points
         #endif
@@ -89,6 +98,67 @@ nonisolated enum HQShape {
     /// boxes it like your own message (owner, 2026-10-26) unless Chat Bubbles › Reply Bubbles is off, so it keeps the
     /// bubble's padding only then. [plain-replies] In the iOS look, when Chat Bubbles › Reply Bubbles is off (owner 2026-11-15).
     static var plainReplies: Bool { ThemeTable.current.state.appliedPlainReplies }
+}
+
+/// Sand 3-layer elevation recipe: crisp translucent hairline rim + tight key shadow + soft ambient lift.
+/// Automatically adapts between Dark and Light modes and stays flat in Desktop Look or High Contrast.
+@MainActor enum HQElevation {
+    enum Level { case inline, card, popover, modal }
+
+    static func apply(_ level: Level, to view: UIView, radius: CGFloat, rim: UIColor? = nil) {
+        let layer = view.layer
+        let traits = view.traitCollection
+        let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+        if Theme.isDesktop || high {
+            layer.shadowOpacity = 0
+            layer.shadowPath = nil
+            return
+        }
+        let dark = traits.userInterfaceStyle == .dark
+        let (opacity, blur, offsetY): (Float, CGFloat, CGFloat) = switch level {
+        case .inline:  (dark ? 0.24 : 0.06, dark ? 4 : 3, 1)
+        case .card:    (dark ? 0.28 : 0.075, dark ? 8 : 6, dark ? 2 : 1.5)
+        case .popover: (dark ? 0.42 : 0.11, dark ? 16 : 12, dark ? 5 : 3)
+        case .modal:   (dark ? 0.50 : 0.14, dark ? 22 : 18, dark ? 8 : 5)
+        }
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = opacity
+        layer.shadowRadius = blur
+        layer.shadowOffset = CGSize(width: 0, height: offsetY)
+        if view.bounds.width > 0 && view.bounds.height > 0 {
+            layer.shadowPath = UIBezierPath(roundedRect: view.bounds, cornerRadius: radius).cgPath
+        }
+        if let rim {
+            layer.borderWidth = HQShape.pixel(traits.displayScale)
+            layer.borderColor = rim.resolvedColor(with: traits).cgColor
+        }
+    }
+
+    static func clear(_ view: UIView) {
+        view.layer.shadowOpacity = 0
+        view.layer.shadowPath = nil
+    }
+}
+
+/// Sand translucent semantic tint recipe: soft 10-12% color wash + 20-24% translucent hairline rim + calibrated ink.
+nonisolated enum HQSemanticTint {
+    static func fill(_ tone: UIColor) -> UIColor {
+        UIColor { @Sendable traits in
+            let dark = traits.userInterfaceStyle == .dark
+            let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+            let alpha: CGFloat = high ? (dark ? 0.20 : 0.16) : (dark ? 0.13 : 0.10)
+            return tone.resolvedColor(with: traits).withAlphaComponent(alpha)
+        }
+    }
+
+    static func border(_ tone: UIColor) -> UIColor {
+        UIColor { @Sendable traits in
+            let dark = traits.userInterfaceStyle == .dark
+            let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+            let alpha: CGFloat = high ? (dark ? 0.44 : 0.36) : (dark ? 0.24 : 0.20)
+            return tone.resolvedColor(with: traits).withAlphaComponent(alpha)
+        }
+    }
 }
 
 /// [Mac AAA 2026-11-16] A pill: iOS's capsule with the look off; the Desktop Look's 4 pt box with it on (its brand is

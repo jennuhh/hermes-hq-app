@@ -91,20 +91,19 @@ final class SkillCatalogEntryModel {
 struct SkillCatalogEntryView: View {
     @Bindable var page: SkillCatalogEntryModel
     let router: SettingsRouter
-    @State private var copied = false
 
     private var entry: MarketSkill { page.entry }
 
     var body: some View {
         List {
             Section {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .center, spacing: 14) {
+                VStack(alignment: .leading, spacing: dp(10)) {
+                    HStack(alignment: .center, spacing: dp(14)) {
                         ConnectorSymbolTile(name: entry.name, symbol: SkillCatalogRow.symbol(entry), size: 56)
-                        VStack(alignment: .leading, spacing: 5) {
+                        VStack(alignment: .leading, spacing: dp(6)) {
                             Text(entry.name).font(Font.hq(.title3).weight(.hqBold)).foregroundStyle(Color.hqLabel)
                                 .fixedSize(horizontal: false, vertical: true)
-                            HStack(spacing: 6) {
+                            HStack(spacing: dp(6)) {
                                 PluginTierBadge(words: entry.badge)
                                 Text(entry.categoryLabel).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
                             }
@@ -117,7 +116,7 @@ struct SkillCatalogEntryView: View {
                             .textSelection(.enabled)
                     }
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, dp(6))
             }
             installSection
             if entry.skillFileURL != nil {
@@ -171,18 +170,18 @@ struct SkillCatalogEntryView: View {
             Section { MarketplaceInstallTo(model: page.parent).disabled(page.installing) }
         }
         Section {
-            VStack(spacing: 10) {
+            VStack(spacing: dp(10)) {
                 if page.installed {
                     Label("Installed for \(page.parent.botName)", systemImage: "checkmark.circle.fill")
                         .font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqGreen)
                         .accessibilityIdentifier("skill-catalog.installed")
                 } else {
                     Button { page.install() } label: {
-                        HStack(spacing: 8) {
+                        HStack(spacing: dp(8)) {
                             if page.installing { ProgressView().tint(Color.hqOnTint) }
                             Text(page.installing ? "Installing…" : "Install for \(page.parent.botName)").font(Font.hq(.body).weight(.semibold))
                         }
-                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .frame(maxWidth: .infinity, minHeight: dp(34))
                     }
                     .hqGlassProminentButtonStyle()
                     .disabled(!page.canInstall)
@@ -194,7 +193,7 @@ struct SkillCatalogEntryView: View {
                 }
                 MarketplaceCommand(command: entry.installCommand)
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, dp(4))
             .listRowBackground(Color.clear)
         }
     }
@@ -208,11 +207,11 @@ struct SkillCatalogEntryView: View {
     }
 
     private func detail(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             Text(label).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
             Text(value).foregroundStyle(Color.hqLabel).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, dp(4))
         .accessibilityElement(children: .combine)
     }
 
@@ -235,32 +234,29 @@ struct SkillCatalogEntryView: View {
 /// "Or from a terminal:" and the command, with Copy (the website's Install box).
 struct MarketplaceCommand: View {
     let command: String
-    @State private var copied = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: dp(6)) {
             Text("Or from a terminal:").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
-            HStack(spacing: 8) {
+            HStack(spacing: dp(8)) {
                 Text(command).font(Font.hq(.footnote).monospaced()).foregroundStyle(Color.hqLabel)
                     .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button {
                     UIPasteboard.general.string = command
                     Haptics.play(.success)
-                    copied = true
-                    HQAnnounce.say("Copied")
-                    Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+                    HQToast.copied()   // [toast] the one "Copied"
                 } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc").font(Font.hq(.subheadline).weight(.semibold))
-                        .frame(width: 30, height: 30)
+                    Image(systemName: "doc.on.doc").font(Font.hq(.subheadline).weight(.semibold))
+                        .frame(width: dp(30), height: dp(30))
                         .contentShape(Rectangle().inset(by: -7))   // a 44 pt target (audit 10-18)
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel(copied ? "Copied" : "Copy Command")
+                .accessibilityLabel("Copy Command")
                 .accessibilityIdentifier("marketplace.copy-command")
             }
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(Color.hqFill3, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(.horizontal, dp(10)).padding(.vertical, dp(6))
+            .background(Color.hqFill3, in: RoundedRectangle(cornerRadius: dp(8), style: .continuous))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

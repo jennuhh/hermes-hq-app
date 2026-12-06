@@ -34,7 +34,7 @@ struct KanbanCommentField: View {
             onFocusChange: onFocusChange
         )
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, panel ? 0 : 1)
+        .padding(.vertical, panel ? 0 : dp(1))
     }
 }
 
@@ -214,7 +214,7 @@ final class KanbanCommentTextView: UITextView {
         textColor = HQPalette.label
         tintColor = HQPalette.tint
         placeholderLabel.textColor = panel
-            ? (desktopLook ? HQPalette.label3 : HQPalette.label.withAlphaComponent(0.55))
+            ? (desktopLook ? HQPalette.label3 : HQPalette.label.withAlphaComponent(0.56))
             : HQPalette.label3
     }
 

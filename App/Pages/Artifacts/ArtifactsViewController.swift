@@ -43,7 +43,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     private var barFilterWidth: NSLayoutConstraint?
     private var barFilterHost = false
     private var filterInBar: Bool { barFilterHost && view.bounds.width >= Self.barFilterLeast }
-    private static let barFilterLeast: CGFloat = 660
+    private static let barFilterLeast: CGFloat = MacIdiom.pt(660)
     private var filterWasInBar: Bool?
     /// [mac-tools] The file open beside the grid: its card keeps the mark until another page takes the right pane.
     private var markedId: String?
@@ -65,6 +65,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     private var pinsViewObserver: NSObjectProtocol?
     private var tileObserver: NSObjectProtocol?
     private var tileChangedObserver: NSObjectProtocol?
+    private var tileUpdatesObserver: NSObjectProtocol?
     private var tileWatch: Task<Void, Never>?
     /// [tiles] While a bot makes a tile, its row's step words are read again each second.
     private var makingTimer: Timer?
@@ -136,8 +137,8 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     private var unavailableOpen = false
     private var opening: (id: String, task: Task<Void, Never>)?
     private var openingRow: String?
-    private var skeletonShown = false
-    private var skeletonWork: DispatchWorkItem?
+    /// The placeholder rows after `skeletonWait` (the one delayed show, `HQDelayedShow`).
+    private lazy var skeleton = HQDelayedShow(after: Self.skeletonWait, onShow: { [weak self] in self?.reload(animated: false) })
 
     init(store: ArtifactsStore, scope: PagesScope, services: PagesServices, pinnedOnly: Bool = false, fixedProfile: String? = nil,
          makeChat: @escaping (any ChatSessionModel) -> UIViewController) {
@@ -297,7 +298,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             }
         }
         // [tiles] Paused, resumed, run now or a new schedule from a tile's menu: its mark follows at once.
-        NotificationCenter.default.addObserver(forName: TileUpdates.changed, object: nil, queue: .main) { [weak self] _ in
+        tileUpdatesObserver = NotificationCenter.default.addObserver(forName: TileUpdates.changed, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.pinnedOnly, self.viewIfLoaded?.window != nil else { return }
                 self.watchTiles(true)
@@ -323,7 +324,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         themeObserver = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.barFilterWidth?.constant = (320 * max(1, HQFont.scale)).rounded()
+                self.barFilterWidth?.constant = (320 * max(MacIdiom.design, HQFont.scale)).rounded()
                 if HQFont.scale != self.drawnScale {
                     self.drawnScale = HQFont.scale
                     self.collectionView.collectionViewLayout.invalidateLayout()
@@ -346,7 +347,9 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         if let pinsViewObserver { NotificationCenter.default.removeObserver(pinsViewObserver) }
         if let tileObserver { NotificationCenter.default.removeObserver(tileObserver) }
         if let tileChangedObserver { NotificationCenter.default.removeObserver(tileChangedObserver) }
+        if let tileUpdatesObserver { NotificationCenter.default.removeObserver(tileUpdatesObserver) }
         if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
+        makingTimer?.invalidate()
         prewarmTask?.cancel()
         tileWatch?.cancel()
         if let hiddenObserver { NotificationCenter.default.removeObserver(hiddenObserver) }
@@ -426,9 +429,9 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             return
         }
         guard makingTimer == nil else { return }
-        makingTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        let t = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, let dataSource = self.dataSource else { return }
+                guard let self, AppVisibility.shared.isVisible, let dataSource = self.dataSource else { return }
                 var snapshot = dataSource.snapshot()
                 let rows = snapshot.itemIdentifiers.filter { if case .making = $0 { true } else { false } }
                 guard !rows.isEmpty else { return }
@@ -436,6 +439,8 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
                 dataSource.apply(snapshot, animatingDifferences: false)
             }
         }
+        t.tolerance = 0.25
+        makingTimer = t
     }
 
     // MARK: Edit Tiles
@@ -584,7 +589,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
                     let foot = self.dataSource?.sectionIdentifier(for: index + 1) == .showAllImages
                     BackdropCards.card(s, on: BackdropCards.on(self), header: true, keepWidth: true, join: foot ? .below : [], extraBottom: foot ? 0 : 10)
                 } else {
-                    s.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)
+                    s.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: 0, bottom: dp(4), trailing: 0)
                 }
                 return ScrollBarLane.keep(s)
             default:
@@ -663,7 +668,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         group.interItemSpacing = .fixed(Self.gridSpacing)
         let section = NSCollectionLayoutSection(group: group)
         section.interGroupSpacing = Self.gridSpacing
-        section.contentInsets = NSDirectionalEdgeInsets(top: filter == nil ? 0 : 8, leading: Self.gridInset, bottom: 14, trailing: Self.gridInset)
+        section.contentInsets = NSDirectionalEdgeInsets(top: filter == nil ? 0 : 8, leading: Self.gridInset, bottom: dp(14), trailing: Self.gridInset)
         if filter == nil { section.boundarySupplementaryItems = [gridHeader()] }
         section.supplementaryContentInsetsReference = .none
         return section
@@ -681,7 +686,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         group.interItemSpacing = .fixed(Self.gridSpacing)
         let section = NSCollectionLayoutSection(group: group)
         section.interGroupSpacing = Self.gridSpacing
-        section.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: Self.gridInset, bottom: 14, trailing: Self.gridInset)
+        section.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: Self.gridInset, bottom: dp(14), trailing: Self.gridInset)
         section.boundarySupplementaryItems = [gridHeader()]
         section.supplementaryContentInsetsReference = .none
         return section
@@ -705,7 +710,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         if barFilterView == nil {
             let made = ArtifactFilterBar { [weak self] index in self?.pickSegment(index) }
             made.translatesAutoresizingMaskIntoConstraints = false
-            let width = made.widthAnchor.constraint(equalToConstant: (320 * max(1, HQFont.scale)).rounded())
+            let width = made.widthAnchor.constraint(equalToConstant: (320 * max(MacIdiom.design, HQFont.scale)).rounded())
             width.priority = .init(999)   // the stack's own zero width wins while it is hidden
             width.isActive = true
             barFilterWidth = width
@@ -776,21 +781,21 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         if ArtifactPins.view == .list { return pinnedListLayout(environment) }
         if ArtifactPins.view == .grid { return pinnedGridLayout(environment) }
         let width = environment.container.effectiveContentSize.width
-        let wide = width >= 600
-        let textHeight = ceil(HQFont.preferred(.subheadline).lineHeight + HQFont.preferred(.caption1).lineHeight + 17)
+        let wide = width >= dp(600)
+        let textHeight = ceil(HQFont.preferred(.subheadline).lineHeight + HQFont.preferred(.caption1).lineHeight + MacIdiom.pt(17))
         if pinnedOnly {
             let columns = max(1, Int((width - 32) / 320))
             let picture: CGFloat = wide ? 230 : 210
             let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1 / CGFloat(columns)),
                                                                 heightDimension: .absolute(picture + textHeight)))
-            item.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
+            item.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(6), bottom: dp(6), trailing: dp(6))
             let group = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .fractionalWidth(1),
-                                                                             heightDimension: .absolute(picture + textHeight + 12)),
+                                                                             heightDimension: .absolute(picture + textHeight + dp(12))),
                                                            repeatingSubitem: item, count: columns)
             let section = NSCollectionLayoutSection(group: group)
             // Each card keeps 6 pt round it: on the Mac the cards stand on the page's one side inset (they stood 4 pt out).
-            let side: CGFloat = DeviceWord.isMac ? Self.gridInset - 6 : 10
-            section.contentInsets = NSDirectionalEdgeInsets(top: tilesInBar ? Self.tilesTop : 0, leading: side, bottom: 16, trailing: side)
+            let side: CGFloat = DeviceWord.isMac ? Self.gridInset - dp(6) : 10
+            section.contentInsets = NSDirectionalEdgeInsets(top: tilesInBar ? Self.tilesTop : 0, leading: side, bottom: dp(16), trailing: side)
             // Mac calls Q13: no header row on the Mac's Tiles page (its + and View As are in the bar).
             section.boundarySupplementaryItems = tilesInBar ? [] : [NSCollectionLayoutBoundarySupplementaryItem(
                 layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(36)),
@@ -807,7 +812,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         let section = NSCollectionLayoutSection(group: group)
         section.orthogonalScrollingBehavior = .continuousGroupLeadingBoundary
         section.interGroupSpacing = 12
-        section.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: Self.gridInset, bottom: 14, trailing: Self.gridInset)
+        section.contentInsets = NSDirectionalEdgeInsets(top: dp(2), leading: Self.gridInset, bottom: dp(14), trailing: Self.gridInset)
         let header = NSCollectionLayoutBoundarySupplementaryItem(
             layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(36)),
             elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)
@@ -836,7 +841,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             frames.map { NSCollectionLayoutGroupCustomItem(frame: $0) }
         }
         let section = NSCollectionLayoutSection(group: group)
-        section.contentInsets = NSDirectionalEdgeInsets(top: tilesInBar ? Self.tilesTop : 2, leading: inset, bottom: 16, trailing: inset)
+        section.contentInsets = NSDirectionalEdgeInsets(top: tilesInBar ? Self.tilesTop : 2, leading: inset, bottom: dp(16), trailing: inset)
         // Mac calls Q13: no header row on the Mac's Tiles page (its + and View As are in the bar).
         section.boundarySupplementaryItems = tilesInBar ? [] : [NSCollectionLayoutBoundarySupplementaryItem(
             layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(36)),
@@ -852,8 +857,8 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     static var separatorLeading: CGFloat { DeviceWord.isMac ? gridInset + Density.ios(36, 30) + 12 : 76 }
     /// Mac calls Q13: the room over the Mac's Tiles under the bar, with no header row there (as Artifacts' first heading
     /// stands under its bar).
-    nonisolated static let tilesTop: CGFloat = 8
-    nonisolated static let gridSpacing: CGFloat = 12
+    nonisolated static let tilesTop: CGFloat = MacIdiom.pt(8)
+    nonisolated static let gridSpacing: CGFloat = MacIdiom.pt(12)
 
     /// [dashboard] The shape of a pin's picture where it shows (its page is drawn in that shape): its Grid tile, a card's
     /// picture, a list row's square.
@@ -866,9 +871,9 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             let across = CGFloat(min(span.columns, metrics.columns)), down = CGFloat(span.rows)
             let rowGap = Self.gridSpacing + (ArtifactPins.showsNames ? PinTileView.nameHeight : 0)
             return .frame(width: across * metrics.cell + (across - 1) * Self.gridSpacing,
-                          height: down * metrics.cell + (down - 1) * rowGap, zoom: max(1, HQFont.scale))
+                          height: down * metrics.cell + (down - 1) * rowGap, zoom: max(MacIdiom.design, HQFont.scale))
         case .cards:
-            let wide = width >= 600
+            let wide = width >= dp(600)
             if pinnedOnly {
                 let columns = max(1, Int((width - 32) / 320))
                 return .tile(width: (width - 20) / CGFloat(columns) - 12, height: wide ? 230 : 210)
@@ -884,7 +889,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     /// were easy to see. The Mac draws the app at 77 % and the rest of it grows by UI Scale × 115–130 % (`HQFont.scale`);
     /// the cells and the pages in them (`pinPictureShape`, `LiveTileHost`) didn't.
     nonisolated static func gridMetrics(width: CGFloat, spacing: CGFloat, scale: CGFloat = 1) -> (columns: Int, cell: CGFloat) {
-        let least: CGFloat = (width >= 560 ? 190 : 150) * max(1, scale)
+        let least: CGFloat = (width >= dp(560) ? 190 : 150) * max(MacIdiom.design, scale)
         let columns = max(2, Int((width + spacing) / (least + spacing)))
         return (columns, floor((width - CGFloat(columns - 1) * spacing) / CGFloat(columns)))
     }
@@ -1068,7 +1073,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             cell.configurationUpdateHandler = actionRowBackground
         }
         let moreCell = UICollectionView.CellRegistration<SoftCardListCell, String> { cell, _, _ in
-            cell.contentConfiguration = UIHostingConfiguration { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12) }
+            cell.contentConfiguration = UIHostingConfiguration { ProgressView().frame(maxWidth: .infinity).padding(.vertical, dp(12)) }.hqMargins()
             cell.backgroundConfiguration = .clear()
         }
         let stateCell = UICollectionView.CellRegistration<SoftCardListCell, String> { [weak self] cell, _, _ in
@@ -1077,7 +1082,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             cell.backgroundConfiguration = .clear()
         }
         let countCell = UICollectionView.CellRegistration<SoftCardListCell, String> { cell, _, text in
-            cell.contentConfiguration = UIHostingConfiguration { PageCountView(text: text) }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { PageCountView(text: text) }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let pinCell = UICollectionView.CellRegistration<UICollectionViewCell, String> { [weak self] cell, _, id in
@@ -1098,7 +1103,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             cell.configurationUpdateHandler = actionRowBackground
         }
         let skeletonCell = UICollectionView.CellRegistration<SoftCardListCell, Int> { cell, _, _ in
-            cell.contentConfiguration = UIHostingConfiguration { PageSkeletonRow(tile: true) }.margins(.all, 0)
+            cell.contentConfiguration = UIHostingConfiguration { PageSkeletonRow(tile: true) }.hqMargins().margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
         let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
@@ -1111,9 +1116,10 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             case .pinned?: content.text = self.pinnedOnly ? self.dashboardHeader() : "Tiles"
             default: return
             }
-            content.textProperties.font = HQFont.preferred(.subheadline).pagesWeight(.semibold)
+            // [design-study step 2] The one section header's type and ink (`HQSectionHeaderStyle`); the look's capitals below.
+            content.textProperties.font = HQSectionHeaderStyle.uiFont
             content.textProperties.color = HQPalette.label2
-            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 8, leading: Self.gridInset, bottom: 6, trailing: Self.gridInset)
+            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(8), leading: Self.gridInset, bottom: dp(6), trailing: Self.gridInset)
             // [soft-cards] Owner 2026-11-13 ("Recheck everything"): on a card the name stands as far under the card's
             // top as the last row's words stand over its foot (17 pt).
             if BackdropCards.on(self) {
@@ -1172,7 +1178,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             if BackdropCards.on(self), self.tilesStandAlone,
                case .pinned? = self.dataSource.sectionIdentifier(for: path.section) {
                 background.customView = SoftCardSurface()
-                background.backgroundInsets = NSDirectionalEdgeInsets(top: 2, leading: BackdropCards.side, bottom: 4, trailing: BackdropCards.side)
+                background.backgroundInsets = NSDirectionalEdgeInsets(top: dp(2), leading: BackdropCards.side, bottom: dp(4), trailing: BackdropCards.side)
             }
             header.backgroundConfiguration = background
         }
@@ -1208,10 +1214,10 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         bar.translatesAutoresizingMaskIntoConstraints = false
         cell.contentView.addSubview(bar)
         NSLayoutConstraint.activate([
-            bar.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: 4),
-            bar.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -10),
-            bar.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: 16),
-            bar.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -16),
+            bar.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: dp(4)),
+            bar.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -dp(10)),
+            bar.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: dp(16)),
+            bar.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -dp(16)),
         ])
         return bar
     }
@@ -1234,7 +1240,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         let pinned = pins.isPinned(record)
         cell.contentConfiguration = UIHostingConfiguration {
             ArtifactTileView(image: image, failed: failed, hosted: hosted, rounded: rounded, pinned: pinned)
-        }.margins(.all, 0)
+        }.hqMargins().margins(.all, 0)
         cell.accessibilityIdentifier = "artifact-tile-\(record.label)"
         cell.isAccessibilityElement = true
         cell.accessibilityLabel = (hosted ? "\(record.label), on another site, \(record.sessionTitle)" : "\(record.label), \(record.sessionTitle)")
@@ -1250,7 +1256,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     /// [Mac AAA 2026-11-17] `-HQDebugTileHostile`'s tile for the `index`th pin: white, black, red, a photo, then again.
     private static func debugHostileTile(_ index: Int) -> (picture: UIImage, health: TileJobs.Health, working: Bool)? {
         guard UserDefaults.standard.bool(forKey: "HQDebugTileHostile") else { return nil }
-        let size = CGSize(width: 320, height: 320)
+        let size = CGSize(width: dp(320), height: dp(320))
         let kind = index % 4
         let picture = UIGraphicsImageRenderer(size: size).image { context in
             let colours: [UIColor] = [.white, .black, UIColor(red: 1, green: 0, blue: 0, alpha: 1)]
@@ -1268,8 +1274,8 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
                 UIColor(red: 0.08, green: 0.2, blue: 0.12, alpha: 1).setFill()
                 let hills = UIBezierPath()
                 hills.move(to: CGPoint(x: 0, y: 200))
-                hills.addQuadCurve(to: CGPoint(x: 160, y: 190), controlPoint: CGPoint(x: 80, y: 120))
-                hills.addQuadCurve(to: CGPoint(x: 320, y: 170), controlPoint: CGPoint(x: 240, y: 110))
+                hills.addQuadCurve(to: CGPoint(x: dp(160), y: dp(190)), controlPoint: CGPoint(x: dp(80), y: dp(120)))
+                hills.addQuadCurve(to: CGPoint(x: dp(320), y: dp(170)), controlPoint: CGPoint(x: dp(240), y: dp(110)))
                 hills.addLine(to: CGPoint(x: 320, y: 320)); hills.addLine(to: CGPoint(x: 0, y: 320)); hills.close()
                 hills.fill()
             }
@@ -1321,14 +1327,14 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
                     guard let self else { return }
                     PinActions.toggle(pin.record, pins: self.pins, from: self)
                 }
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
         } else {
             cell.contentConfiguration = UIHostingConfiguration {
                 PinCardView(pin: pin, picture: tilePicture, fills: fills, subtitle: subtitle, busy: busy, health: tileHealth,
                             hover: hover, failed: failed, working: working, ringed: ringed) { [weak self, weak cell] in
                     self?.pinMenu(kept, anchor: cell) ?? UIMenu(children: [])   // the kept pin: Rename… starts from its own name
                 }
-            }.margins(.all, 0)
+            }.hqMargins().margins(.all, 0)
         }
         cell.accessibilityIdentifier = "pin-card-\(pin.label)"
         cell.isAccessibilityElement = true
@@ -1415,7 +1421,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             ArtifactRowView(record: shown, subtitle: subtitle, busy: busy, missing: failed, pinned: true, health: health) { [weak self, weak cell] in
                 self?.pinMenu(pin, anchor: cell) ?? UIMenu(children: [])
             }
-        }.margins(.all, 0)
+        }.hqMargins().margins(.all, 0)
         cell.accessibilityIdentifier = "pin-row-\(pin.label)"
         cell.accessibilityValue = TileHealthMark.words(health)
         cell.accessibilityCustomActions = liveButtonActions(pin) + pinAccessibilityActions(pin)
@@ -1438,8 +1444,8 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             done.attributedTitle = AttributedString("Done", attributes: AttributeContainer([.font: HQFont.preferred(.subheadline).pagesWeight(.semibold)]))
             done.baseForegroundColor = HQPalette.tint
             done.contentInsets = .zero
-            let button = UIButton(configuration: done, primaryAction: UIAction { [weak self] _ in self?.setEditingTiles(false) })
-            button.frame = CGRect(x: 0, y: 0, width: 56, height: 36)
+            let button = UIButton(configuration: done, primaryAction: UIAction { [weak self] _ in self?.setEditingTiles(false) }).hqPad()
+            button.frame = CGRect(x: 0, y: 0, width: dp(56), height: dp(36))
             button.accessibilityIdentifier = "pins.done"
             return button
         }
@@ -1449,8 +1455,8 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: min(HQFont.preferred(.subheadline).pointSize, 22))
         config.baseForegroundColor = HQPalette.label2
         config.contentInsets = .zero
-        let button = UIButton(configuration: config)
-        button.frame = CGRect(x: 0, y: 0, width: 44, height: 36)
+        let button = UIButton(configuration: config).hqPad()
+        button.frame = CGRect(x: 0, y: 0, width: dp(44), height: dp(36))
         button.showsMenuAsPrimaryAction = true
         button.menu = tilesViewMenu(openAll: openAll)
         button.accessibilityIdentifier = "pins.view"
@@ -1681,13 +1687,13 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
                                                                                   weight: .semibold)
         config.baseForegroundColor = HQPalette.label2
         config.contentInsets = .zero
-        let plus = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.newTile() })
-        plus.frame = CGRect(x: 0, y: 0, width: 44, height: 36)
+        let plus = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.newTile() }).hqPad()
+        plus.frame = CGRect(x: 0, y: 0, width: dp(44), height: dp(36))
         plus.accessibilityIdentifier = "tile.new"
         plus.accessibilityLabel = "New Tile"
         let view = pinsHeaderButton(openAll: false)
         view.frame.origin.x = 44
-        let pair = UIView(frame: CGRect(x: 0, y: 0, width: 88, height: 36))
+        let pair = UIView(frame: CGRect(x: 0, y: 0, width: dp(88), height: dp(36)))
         pair.addSubview(plus)
         pair.addSubview(view)
         return pair
@@ -1995,7 +2001,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
                             edge: ArtifactListWords.parts(sessionTitle: record.sessionTitle, timestamp: record.timestamp)) { [weak self, weak cell] in
                 self?.menu(for: record, missing: missing, anchor: cell) ?? UIMenu(children: [])
             }
-        }.margins(.all, 0)
+        }.hqMargins().margins(.all, 0)
         cell.accessibilityIdentifier = "artifact-row-\(record.label)"
         cell.configurationUpdateHandler = { cell, state in
             #if targetEnvironment(macCatalyst)
@@ -2244,8 +2250,8 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         if view != .list {
             snapshot.appendSections([.state])
             if view == .loading {
-                if skeletonShown { snapshot.appendItems((0..<8).map { .skeleton($0) }, toSection: .state) }
-                else { scheduleSkeleton() }
+                if skeleton.isShown { snapshot.appendItems((0..<8).map { .skeleton($0) }, toSection: .state) }
+                else { skeleton.arm() }
             } else {
                 snapshot.appendItems([.state], toSection: .state)
             }
@@ -2329,18 +2335,6 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     /// iPad keep 0.4 s.
     private static var skeletonWait: TimeInterval { DeviceWord.isMac ? 1.5 : 0.4 }
 
-    private func scheduleSkeleton() {
-        guard skeletonWork == nil, !skeletonShown else { return }
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.skeletonWork = nil
-            self.skeletonShown = true
-            self.reload(animated: false)
-        }
-        skeletonWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.skeletonWait, execute: work)
-    }
-
     private func stateConfiguration() -> UIContentConfiguration {
         if pinnedOnly {
             let words = query.pgTrim
@@ -2359,7 +2353,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
                 // Owner 2026-11-01 on the first cut, one sentence: "Idk how to use this page". The way to the things
                 // to pin, as well as how.
                 // [dashboard] New Tile first (the easy button, owner 2026-11-03), then the way to things already made.
-                var button = UIButton.Configuration.hqMacPush(or: .hqFilled(), capsule: true)
+                var button = UIButton.Configuration.hqEmptyAction()
                 // [Mac AAA 2026-11-16] New Tile is the page's one primary action: the Mac's accent push button (as
                 // Terminal's Turn On), not a grey twin of Open Artifacts under it.
                 if DeviceWord.isMac, services != nil { button = MacPush.configuration(.prominent) }
@@ -2415,7 +2409,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     /// [mac] Stress test 2026-10-28 round 7: the title, not the whole state, `MacInset.emptyLift` above the middle, so it
     /// is level with the detail placeholder's title beside it (`MacEmptyTitle`); the state's height was a guess.
     private func stateMargins(for config: UIContentUnavailableConfiguration) -> NSDirectionalEdgeInsets {
-        var margins = NSDirectionalEdgeInsets(top: 40, leading: 24, bottom: 40, trailing: 24)
+        var margins = NSDirectionalEdgeInsets(top: dp(40), leading: dp(24), bottom: dp(40), trailing: dp(24))
         guard DeviceWord.isMac, let collectionView, collectionView.bounds.height > 0 else { return margins }
         // [mac-ten] Owner 2026-11-11 ("weird UI issues"): in a wide window the line under "No Artifacts in Recent
         // Chats" ran 900 pt across the page as one line. It wraps at a readable measure, as the pane's own states do.
@@ -2807,7 +2801,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         UIAction(title: link ? "Copy Link" : "Copy Path", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
             UIPasteboard.general.string = value
             PagesHaptics.success()
-            if let self { PagesHUD.show("Copied", symbol: "doc.on.doc", from: self) }
+            if let self { HQToast.copied(in: self) }
         }
     }
 
@@ -2895,10 +2889,11 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         tileWatch?.cancel()
         tileWatch = nil
         guard on, pinnedOnly else { return }
+        guard pins.pins.contains(where: \.isPage) else { return }
         tileWatch = Task { [weak self] in
             while !Task.isCancelled {
                 guard let gap = await self?.readTileJobs() else { return }
-                try? await Task.sleep(for: gap)
+                await PowerPolls.wait(gap, floor: .zero)
             }
         }
     }
@@ -3316,7 +3311,7 @@ struct ArtifactTileView: View {
             .overlay(alignment: .topTrailing) {
                 if pinned {
                     Image(systemName: "pin.fill").hqSymbolFont(10, weight: .semibold, cap: 14).foregroundStyle(.white)
-                        .frame(width: 20, height: 20).background(Circle().fill(Color.hqOrange)).padding(5)
+                        .frame(width: dp(20), height: dp(20)).background(Circle().fill(Color.hqOrange)).padding(dp(6))
                         .accessibilityHidden(true)
                 }
             }
@@ -3366,7 +3361,7 @@ struct ArtifactRowView: View {
 
     var body: some View {
         let large = typeSize.isAccessibilitySize
-        HStack(spacing: 12) {
+        HStack(spacing: dp(12)) {
             ZStack {
                 RoundedRectangle(cornerRadius: HQShape.radius(10, .card), style: .continuous).fill(Color.hqFill3)   // Mac polish #118
                 if busy { ProgressView() }
@@ -3377,8 +3372,8 @@ struct ArtifactRowView: View {
             // [ui-sizing 2026-11-09] A 36 pt tile (30 in Compact) × UI Scale, as Tasks' and Jobs' rows: the 44 pt tile and
             // ⋯ made a one-line name's row 64 pt.
             .frame(width: Density.ios(36, 30), height: Density.ios(36, 30))
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: dp(2)) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                     Text(record.label.isEmpty ? record.value : record.label)
                         .font(Font.hq(DeviceWord.isMac ? .callout : .body))   // [type] Mac: every list's row title
                         .foregroundStyle(missing ? Color.hqLabel2 : Color.hqLabel)
@@ -3417,14 +3412,14 @@ struct ArtifactRowView: View {
             }
             if !edged {
                 UIMenuButton(menu: menu, label: "Actions for \(record.label)")
-                    .frame(width: 44, height: 44)
-                    .padding(.vertical, -6)   // [ui-sizing] its 44 pt touch reaches into the padding, not the row's height
+                    .frame(width: dp(44), height: dp(44))
+                    .padding(.vertical, -dp(6))   // [ui-sizing] its 44 pt touch reaches into the padding, not the row's height
             }
         }
-        .padding(.leading, card ? 10 : ArtifactsViewController.gridInset)
-        .padding(.trailing, card ? 0 : edged ? ArtifactsViewController.gridInset : 6)
-        .padding(.vertical, large ? 12 : card ? 10 : Density.compact ? 6 : 10)
-        .frame(minHeight: large || card ? 64 : Density.ios(56, 46))
+        .padding(.leading, card ? dp(10) : ArtifactsViewController.gridInset)
+        .padding(.trailing, card ? 0 : edged ? ArtifactsViewController.gridInset : dp(6))
+        .padding(.vertical, large ? dp(12) : card ? dp(10) : Density.compact ? dp(6) : dp(10))
+        .frame(minHeight: large || card ? dp(64) : Density.ios(56, 46))
         .contentShape(Rectangle())
     }
 
@@ -3458,12 +3453,17 @@ final class ArtifactFilterBar: UIView {
     private var strip: UIView?
     private var stripHost: UIViewController?
     private let stripChoice = ArtifactFilterChoice()
+    private var themeObserver: NSObjectProtocol?
+
+    isolated deinit {
+        if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
+    }
 
     init(changed: @escaping (Int) -> Void) {
         self.changed = changed
         super.init(frame: .zero)
         stack.axis = .vertical
-        stack.spacing = 8
+        stack.spacing = dp(8)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
@@ -3475,7 +3475,7 @@ final class ArtifactFilterBar: UIView {
             // Rebuilt on every size change: the titles' font is read when the segments are made.
             if previous.preferredContentSizeCategory != bar.traitCollection.preferredContentSizeCategory { bar.build() }
         }
-        NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
+        themeObserver = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.build() }
         }
     }
@@ -3488,7 +3488,10 @@ final class ArtifactFilterBar: UIView {
         strip?.removeFromSuperview()
         strip = nil
         stripHost = nil
-        if Theme.isDesktop {
+        // [mac-ui-audit 2026-12-04] The Mac draws the strip in both looks: on the see-through card iOS 26's segmented
+        // control drew its chosen pill near black (#070B12 on a #2A2C30 track; the pill is a backdrop, and behind a
+        // half-clear card it finds nothing), so "All" looked sunk in rather than chosen.
+        if Theme.isDesktop || DeviceWord.isMac {
             stripChoice.index = selected
             let host = UIHostingController(rootView: ArtifactFilterStrip(titles: Self.titles, choice: stripChoice) { [weak self] index in
                 guard let self else { return }
@@ -3508,7 +3511,8 @@ final class ArtifactFilterBar: UIView {
         }
         let rows = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? [[0, 1], [2, 3]] : [[0, 1, 2, 3]]
         controls = rows.enumerated().map { number, indices in
-            let control = UISegmentedControl(items: indices.map { Self.titles[$0] })
+            let control = HQSegmentedControl(items: indices.map { Self.titles[$0] })
+            control.autoWidths = false
             // [mac] Stress test 2026-10-28 #68: segments sized by content drew the selected thumb narrower than its
             // segment on the Mac's control. The Mac never runs out of room for four short words: equal segments.
             control.apportionsSegmentWidthsByContent = !DeviceWord.isMac
@@ -3519,7 +3523,7 @@ final class ArtifactFilterBar: UIView {
             let font = HQFont.preferred(.subheadline, compatibleWith: capped)
             control.maximumContentSizeCategory = .accessibilityLarge
             // The control keeps its 32 pt height whatever the font: taller text needs a taller control.
-            control.heightAnchor.constraint(greaterThanOrEqualToConstant: ceil(font.lineHeight) + 14).isActive = true
+            control.heightAnchor.constraint(greaterThanOrEqualToConstant: ceil(font.lineHeight) + MacIdiom.pt(14)).isActive = true
             control.setTitleTextAttributes([.font: font], for: .normal)
             control.setTitleTextAttributes([.font: DeviceWord.isMac ? font : font.pagesWeight(.semibold)], for: .selected)   // [type] Mac: the thumb shows the choice
             control.accessibilityIdentifier = rows.count == 1 ? "artifacts.filter" : "artifacts.filter.\(number + 1)"

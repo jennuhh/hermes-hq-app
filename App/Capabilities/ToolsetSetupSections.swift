@@ -15,7 +15,7 @@ struct ToolsetSetupSections: View {
         switch page.setup {
         case .loading:
             Section {
-                HStack(spacing: 10) { ProgressView(); Text("Loading setup…").foregroundStyle(Color.hqLabel2) }
+                HStack(spacing: dp(10)) { ProgressView(); Text("Loading setup…").foregroundStyle(Color.hqLabel2) }
             }
         case .absent:
             if !toolset.configured {
@@ -25,11 +25,11 @@ struct ToolsetSetupSections: View {
             }
         case .failed:
             Section {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: dp(8)) {
                     Text("Couldn’t load this tool’s setup.").foregroundStyle(Color.hqLabel2)
                     Button("Try Again") { Task { await page.load() } }.hqBorderedButtonStyle()
                 }
-                .padding(.vertical, 3)
+                .padding(.vertical, dp(4))
             }
         case .loaded(let config):
             runsOn(config)
@@ -117,17 +117,17 @@ struct ToolsetSetupSections: View {
 
     @ViewBuilder private func providerRow(_ provider: ToolProvider, config: ToolsetConfig) -> some View {
         let isWeb = toolset.name == "web"
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             Button {
                 if isWeb || provider.isActive { page.expand(provider) } else { page.select(provider) }
             } label: {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
+                HStack(spacing: dp(12)) {
+                    VStack(alignment: .leading, spacing: dp(4)) {
+                        HStack(spacing: dp(6)) {
                             Text(provider.name).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
                             if !provider.badge.isEmpty {
                                 Text(provider.badge).font(Font.hq(.caption2).weight(.semibold)).foregroundStyle(Color.hqLabel2)
-                                    .padding(.horizontal, 7).padding(.vertical, 2).background(Color.hqFill3, in: Capsule())
+                                    .padding(.horizontal, dp(8)).padding(.vertical, dp(2)).background(Color.hqFill3, in: Capsule())
                             }
                         }
                         if !provider.tag.isEmpty {
@@ -150,7 +150,7 @@ struct ToolsetSetupSections: View {
             .disabled(page.readOnly && !isWeb)
             .accessibilityIdentifier("toolset-provider-\(provider.name)")
             if isWeb {
-                HStack(spacing: 10) {
+                HStack(spacing: dp(10)) {
                     if provider.capabilities.contains("search") {
                         capability(provider, "search", inUse: config.searchBackend != nil && config.searchBackend == provider.webBackend)
                     }
@@ -160,7 +160,7 @@ struct ToolsetSetupSections: View {
                 }
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, dp(4))
     }
 
     @ViewBuilder private func capability(_ provider: ToolProvider, _ kind: String, inUse: Bool) -> some View {
@@ -210,7 +210,7 @@ struct ToolsetSetupSections: View {
 
     @ViewBuilder private func oneTime(_ provider: ToolProvider, key: String) -> some View {
         Section {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: dp(10)) {
                 switch page.install {
                 case .done:
                     Text("Setup complete. \(key) installed.").foregroundStyle(Color.hqLabel).accessibilityIdentifier("toolset-setup-done")
@@ -224,7 +224,7 @@ struct ToolsetSetupSections: View {
                         .foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
                 }
                 if case .running(let line) = page.install {
-                    HStack(spacing: 10) { ProgressView(); Text("Installing…").foregroundStyle(Color.hqLabel2) }
+                    HStack(spacing: dp(10)) { ProgressView(); Text("Installing…").foregroundStyle(Color.hqLabel2) }
                     if !line.isEmpty { Text(line).font(Font.hq(.caption).monospaced()).foregroundStyle(Color.hqLabel2).lineLimit(1) }
                 } else if !page.readOnly {
                     Button(page.install == .failed ? "Run Again" : (provider.status == "ready" || page.install == .done ? "Run Setup Again" : "Run Setup")) {
@@ -234,7 +234,7 @@ struct ToolsetSetupSections: View {
                     .accessibilityIdentifier("toolset-post-setup")
                 }
             }
-            .padding(.vertical, 3)
+            .padding(.vertical, dp(4))
         } header: { HQSectionLabel { Text("One-Time Install") } }
     }
 
@@ -244,8 +244,8 @@ struct ToolsetSetupSections: View {
         Section {
             ForEach(models.models) { model in
                 Button { page.setModel(model) } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: dp(12)) {
+                        VStack(alignment: .leading, spacing: dp(4)) {
                             Text(model.id == models.fallback ? "\(model.display) · default" : model.display).foregroundStyle(Color.hqLabel)
                             if !model.caption.isEmpty { Text(model.caption).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2) }
                         }
@@ -278,8 +278,8 @@ struct ToolsetSetupSections: View {
             Section {
                 ForEach(list) { backend in
                     Button { page.pick(backend) } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: dp(12)) {
+                            VStack(alignment: .leading, spacing: dp(4)) {
                                 Text(backend.label).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
                                 if !backend.description.isEmpty {
                                     Text(backend.description).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
@@ -314,7 +314,7 @@ struct ToolsetSetupSections: View {
             } }
         } else if page.backendsFailed {
             Section {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: dp(8)) {
                     Text("Couldn’t load terminal backends").foregroundStyle(Color.hqLabel2)
                     Button("Try Again") { Task { await page.loadBackends() } }.hqBorderedButtonStyle()
                 }

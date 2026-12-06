@@ -124,9 +124,9 @@ enum DriveInk {
 
     /// A spark's streak: a hot head on the left (it flies left), its tail fading to the right.
     static let streak: CGImage? = UIGraphicsImageRenderer(size: CGSize(width: 18, height: 4)).image { ctx in
-        let colors = [UIColor.white.cgColor, UIColor.white.withAlphaComponent(0.55).cgColor, UIColor.white.withAlphaComponent(0).cgColor] as CFArray
+        let colors = [UIColor.white.cgColor, UIColor.white.withAlphaComponent(0.56).cgColor, UIColor.white.withAlphaComponent(0).cgColor] as CFArray
         guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 0.25, 1]) else { return }
-        ctx.cgContext.addPath(UIBezierPath(roundedRect: CGRect(x: 0, y: 0.5, width: 18, height: 3), cornerRadius: 1.5).cgPath)
+        ctx.cgContext.addPath(UIBezierPath(roundedRect: CGRect(x: 0, y: 0.5, width: 18, height: 3), cornerRadius: 2).cgPath)
         ctx.cgContext.clip()
         ctx.cgContext.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 18, y: 0), options: [])
     }.cgImage
@@ -136,7 +136,7 @@ enum DriveInk {
         let colors = [UIColor.white.cgColor, UIColor.white.cgColor, UIColor.white.withAlphaComponent(0).cgColor] as CFArray
         guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 0.35, 1]) else { return }
         ctx.cgContext.drawRadialGradient(gradient, startCenter: CGPoint(x: 4, y: 4), startRadius: 0,
-                                         endCenter: CGPoint(x: 4, y: 4), endRadius: 4, options: [])
+                                         endCenter: CGPoint(x: dp(4), y: dp(4)), endRadius: 4, options: [])
     }.cgImage
 
     /// A soft round light, for sparks.
@@ -144,7 +144,7 @@ enum DriveInk {
         let colors = [UIColor.white.cgColor, UIColor.white.withAlphaComponent(0).cgColor] as CFArray
         guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) else { return }
         ctx.cgContext.drawRadialGradient(gradient, startCenter: CGPoint(x: 6, y: 6), startRadius: 0,
-                                         endCenter: CGPoint(x: 6, y: 6), endRadius: 6, options: [])
+                                         endCenter: CGPoint(x: dp(6), y: dp(6)), endRadius: 6, options: [])
     }.cgImage
 }
 
@@ -228,7 +228,7 @@ final class LightspeedFill: ThinkingFill {
         }
         pulses.fillColor = nil
         pulses.lineCap = .round
-        pulses.strokeColor = UIColor.white.withAlphaComponent(0.5).cgColor
+        pulses.strokeColor = UIColor.white.withAlphaComponent(0.56).cgColor
         pulses.actions = ["path": NSNull(), "lineWidth": NSNull()]
         streaks.addSublayer(pulses)
         mask.actions = ["path": NSNull()]
@@ -404,7 +404,7 @@ final class AfterburnerFill: ThinkingFill {
         // back as it climbs, and every beat pushes it out a little.
         heatLayer.frame = CGRect(x: left, y: f.start.y - r, width: span, height: f.lineWidth)
         let push = min(1, h + flare * 0.12)
-        heatLayer.colors = [DriveInk.mix(f.tint, DriveInk.flame(f.tint, 0.4), h).withAlphaComponent(0.85).cgColor,
+        heatLayer.colors = [DriveInk.mix(f.tint, DriveInk.flame(f.tint, 0.4), h).withAlphaComponent(0.8).cgColor,
                             DriveInk.flame(f.tint, push * 0.62).cgColor,
                             DriveInk.flame(f.tint, push * 0.86).cgColor,
                             DriveInk.flame(f.tint, push).cgColor]
@@ -629,7 +629,7 @@ final class ThinkingBackdrop: UIView {
             let speed = 0.06 + 2.1 * pow(h, 1.7) + 1.6 * boost
             let trail = 0.012 + 0.10 * pow(h, 2) + 0.14 * boost
             let paths = depths.map { _ in CGMutablePath() }
-            let room = bounds.insetBy(dx: -40, dy: -40)
+            let room = bounds.insetBy(dx: -dp(40), dy: -dp(40))
             for i in stars.indices {
                 stars[i].z -= speed * f.dt
                 var star = stars[i]
@@ -661,12 +661,12 @@ final class ThinkingBackdrop: UIView {
             glow.frame = CGRect(x: knob.x - radius, y: knob.y - radius, width: 2 * radius, height: 2 * radius)
             let core = DriveInk.flame(f.tint, min(0.8, 0.25 + h * 0.6))
             let rim = DriveInk.mix(f.tint, UIColor(red: 0.85, green: 0.16, blue: 0.1, alpha: 1), min(1, h * 1.3))
-            glow.colors = [core.withAlphaComponent(0.7).cgColor, rim.withAlphaComponent(0.28).cgColor, rim.withAlphaComponent(0).cgColor]
+            glow.colors = [core.withAlphaComponent(0.68).cgColor, rim.withAlphaComponent(0.32).cgColor, rim.withAlphaComponent(0).cgColor]
             glow.locations = [0, 0.42, 1]
             glow.opacity = Float(f.engaged * (0.2 + 0.7 * h) * (0.72 + 0.28 * flare))
             let card = bounds.insetBy(dx: bounds.width * 0.05, dy: 0)
             embers.emitterPosition = CGPoint(x: card.midX, y: knob.y - 40)
-            embers.emitterSize = CGSize(width: card.width, height: 160)
+            embers.emitterSize = CGSize(width: card.width, height: dp(160))
             embers.birthRate = Float(f.engaged * (pow(max(0, h - 0.2) / 0.8, 1.6) * 70 + boost * 160))
             embers.velocity = Float(0.7 + 0.8 * h + 1.2 * boost)
         case .calm: break

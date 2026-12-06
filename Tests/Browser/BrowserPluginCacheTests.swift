@@ -201,6 +201,38 @@ nonisolated private final class QuietServer: GatewayPluginSockets, @unchecked Se
         service.shutdown()
     }
 
+    @Test func aProjectChatViewerWatchesTheBotsStandingBrowser() async throws {
+        let (service, _) = service(sockets: CountingSockets(hang: true))
+        _ = try await service.plugin()
+        let standingId = "0123456789abcdef01234567"
+        let ownId = "abcdefabcdefabcdefabcdef"
+        let scope = BrowserScope(profile: "wren", sessionIds: ["project-chat"], title: "Wren", chatOnly: true)
+        let viewer = BrowserViewerController(service: service, scope: scope)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = viewer
+        window.isHidden = false
+        viewer.view.layoutIfNeeded()
+        defer {
+            window.rootViewController = nil
+            window.isHidden = true
+            service.shutdown()
+        }
+
+        service.activity.debugPublish([
+            BrowserRow(id: standingId, profile: "wren", sessionId: "bot-chat", sessionIds: ["bot-chat"], agentAt: 20),
+        ])
+        #expect(await BotsTest.waitUntil { viewer.debugWatchingRowId == standingId },
+                "project chat watches the bot's standing Chrome instead of hanging")
+
+        service.activity.debugPublish([
+            BrowserRow(id: standingId, profile: "wren", sessionId: "bot-chat", sessionIds: ["bot-chat"], agentAt: 20),
+            BrowserRow(id: ownId, profile: "wren", sessionId: "project-chat", sessionIds: ["project-chat"], agentAt: 10),
+        ])
+        #expect(await BotsTest.waitUntil { viewer.debugWatchingRowId == ownId },
+                "switches to this chat's own browser when a distinct one appears")
+    }
+
     // MARK: The activity socket
 
     @Test func aTransportFailureKeepsTheCachedPlugin() async {

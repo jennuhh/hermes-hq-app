@@ -254,8 +254,8 @@ final class MacSidebarUsage: UIView {
             box.addSubview(label)
             NSLayoutConstraint.activate([
                 label.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: MacSidebar.contentLeading),
-                label.topAnchor.constraint(equalTo: box.topAnchor, constant: 2),
-                label.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -2),
+                label.topAnchor.constraint(equalTo: box.topAnchor, constant: dp(2)),
+                label.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -dp(2)),
             ])
             stack.addArrangedSubview(box)
         }
@@ -265,7 +265,7 @@ final class MacSidebarUsage: UIView {
     /// own steps). The sidebar's own ink while fine, not the accent: nothing here asks to be looked at until it should.
     fileprivate static func ink(_ gauge: UsageGauge) -> UIColor {
         switch SidebarUsage.level(gauge) {
-        case .fine: HQPalette.label.withAlphaComponent(0.58)
+        case .fine: HQPalette.label.withAlphaComponent(0.56)
         case .warning: HQPalette.orange
         case .low: HQPalette.red
         }
@@ -312,7 +312,7 @@ private final class UsagePlan: UIControl {
             let header = UIStackView(arrangedSubviews: [title, UIView(), count])
             header.axis = .horizontal
             header.alignment = .firstBaseline
-            header.spacing = 6
+            header.spacing = dp(6)
             lines.addArrangedSubview(header)
         } else {
             lines.addArrangedSubview(title)
@@ -328,7 +328,7 @@ private final class UsagePlan: UIControl {
             let name = UILabel()
             name.text = SidebarUsage.shortTitle(gauge)
             name.font = nameFont
-            name.textColor = HQPalette.label.withAlphaComponent(0.74)
+            name.textColor = HQPalette.label.withAlphaComponent(0.68)
             name.lineBreakMode = .byClipping
             let bar = UsageBarView(left: gauge.left, ink: MacSidebarUsage.ink(gauge))
             let figure = UILabel()
@@ -336,14 +336,14 @@ private final class UsagePlan: UIControl {
             figure.font = figureFont
             figure.textAlignment = .right
             figure.lineBreakMode = .byClipping
-            figure.textColor = SidebarUsage.level(gauge) == .fine ? HQPalette.label.withAlphaComponent(0.74) : MacSidebarUsage.ink(gauge)
+            figure.textColor = SidebarUsage.level(gauge) == .fine ? HQPalette.label.withAlphaComponent(0.68) : MacSidebarUsage.ink(gauge)
             let line = UIStackView(arrangedSubviews: [name, bar, figure])
             line.axis = .horizontal
             line.alignment = .center
             line.spacing = (8 * chrome).rounded()
             NSLayoutConstraint.activate([
                 name.widthAnchor.constraint(equalToConstant: min(ceil(nameWidth) + 2, (96 * chrome).rounded())),
-                figure.widthAnchor.constraint(equalToConstant: ceil(figureWidth) + 2),
+                figure.widthAnchor.constraint(equalToConstant: ceil(figureWidth) + dp(2)),
                 bar.heightAnchor.constraint(equalToConstant: UsageBarView.height),
             ])
             lines.addArrangedSubview(line)
@@ -422,7 +422,7 @@ private final class UsageRing: UIControl {
         let valueSize: CGFloat = text.count >= 4 ? 9 : 10.5
         value.font = HQFont.monoDigit(ofSize: (valueSize * chrome).rounded(), weight: .semibold)
         let warn = row.tightest.map { SidebarUsage.level($0) != .fine } ?? true
-        value.textColor = warn ? ink : HQPalette.label.withAlphaComponent(0.86)
+        value.textColor = warn ? ink : HQPalette.label.withAlphaComponent(0.8)
         // [breathing-room] The % sign smaller than the figure (as the battery ring does), so "41%" doesn't fill the
         // ring's inside edge to edge.
         if text.hasSuffix("%"), let font = value.font {
@@ -457,20 +457,20 @@ private final class UsageRing: UIControl {
         addSubview(caption)
 
         let railInner = (MacSidebar.compactRailWidth - 2 * MacSidebar.contentInset).rounded()
-        let boxWidth = min(railInner, max(side + 18, railInner))
+        let boxWidth = min(railInner, max(side + dp(18), railInner))
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: boxWidth),
-            ringHost.topAnchor.constraint(equalTo: topAnchor, constant: 3),
+            ringHost.topAnchor.constraint(equalTo: topAnchor, constant: dp(4)),
             ringHost.centerXAnchor.constraint(equalTo: centerXAnchor),
             ringHost.widthAnchor.constraint(equalToConstant: side),
             ringHost.heightAnchor.constraint(equalToConstant: side),
             value.centerXAnchor.constraint(equalTo: ringHost.centerXAnchor),
             value.centerYAnchor.constraint(equalTo: ringHost.centerYAnchor),
             value.widthAnchor.constraint(lessThanOrEqualTo: ringHost.widthAnchor, constant: -(line * 2) - (8 * chrome).rounded()),   // [breathing-room] 4 pt clear of the ring's inside
-            caption.topAnchor.constraint(equalTo: ringHost.bottomAnchor, constant: 3),
-            caption.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
-            caption.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
-            caption.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
+            caption.topAnchor.constraint(equalTo: ringHost.bottomAnchor, constant: dp(4)),
+            caption.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(2)),
+            caption.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(2)),
+            caption.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(4)),
         ])
 
         layer.cornerRadius = MacSelection.radius
@@ -585,7 +585,7 @@ private struct SidebarUsagePanelView: View {
     /// False only to measure: the panel is as tall as what it lists, and a scroll view has no height of its own.
     var scrolls = true
 
-    static let width: CGFloat = 420
+    static let width: CGFloat = MacIdiom.pt(420)
 
     /// The panel's own height for what the store holds now (a guessed one left a strip of empty glass under the
     /// button), up to a cap past which it scrolls.
@@ -617,8 +617,8 @@ private struct SidebarUsagePanelView: View {
     }
 
     private var sheet: some View {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: dp(20)) {
+                HStack(alignment: .center, spacing: dp(8)) {
                     Text("Plan Usage").font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                     Spacer()
                     if let line = UsageLimitsModel.freshness(updated, now: now, offline: false) {
@@ -648,12 +648,12 @@ private struct SidebarUsagePanelView: View {
                         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                         .filter { !$0.isEmpty }
                         .joined(separator: " · ")
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: dp(10)) {
                         Text(heading)
                             .font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
                         ForEach(block.gauges) { gauge in
                             let label = SidebarUsage.shortTitle(gauge)
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: dp(2)) {
                                 HStack(alignment: .firstTextBaseline) {
                                     Text(label).foregroundStyle(Color.hqLabel).lineLimit(1)
                                     Spacer(minLength: 12)
@@ -662,7 +662,7 @@ private struct SidebarUsagePanelView: View {
                                         .lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
                                 }
                                 .font(Font.hq(.footnote))
-                                UsageBar(left: gauge.left, elapsed: gauge.elapsed, height: 6)
+                                UsageBar(left: gauge.left, elapsed: gauge.elapsed, height: dp(6))
                             }
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel("\(label), \(gauge.detail)")
@@ -678,7 +678,7 @@ private struct SidebarUsagePanelView: View {
                         .accessibilityIdentifier("mac-sidebar.usage.open-page")
                 }
             }
-            .padding(18)
+            .padding(dp(20))
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

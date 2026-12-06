@@ -47,26 +47,39 @@ import UIKit
     // MARK: Keeping the items current
 
     private static var timer: Timer?
+    private static var lastSavedEpoch: String?
+    private static var lastSavedCatalog: [ShortcutTarget]?
     /// The lists as they are now (the app model sets it); nil while there is nothing to go by.
     static var rows: (() -> [ShortcutTarget]?)?
 
     /// A list changed or a chat was opened: rebuild half a second later (changes come in bursts).
     static func schedule() {
         guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { _ in
+        let t = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { _ in
             Task { @MainActor in
                 timer = nil
                 if let rows = rows?() ?? nil { update(rows) }
             }
         }
+        t.tolerance = 0.2
+        timer = t
     }
 
     /// Port of `DispatchShortcuts.update`: binds the targets to the sign-in epoch, stores them, sets the items.
     static func update(_ rows: [ShortcutTarget], defaults: UserDefaults = .standard) {
         guard ShortcutPolicy.digest(defaults) != nil, let epoch = ShortcutPolicy.epoch(defaults) else { return }
         let safe = ShortcutPolicy.catalog(rows, epoch: epoch, validSession: NotificationRules.valid)
+        // [battery] Skip JSON encoding + UserDefaults write when the catalog is unchanged since last save.
+        if defaults === UserDefaults.standard, epoch == lastSavedEpoch, safe == lastSavedCatalog {
+            apply(plan(safe), epoch: epoch)
+            return
+        }
         if let data = ShortcutPolicy.encoded(safe, defaults) {
             defaults.set(data, forKey: ShortcutPolicy.catalogKey)
+            if defaults === UserDefaults.standard {
+                lastSavedEpoch = epoch
+                lastSavedCatalog = safe
+            }
         } else if ShortcutPolicy.targets(defaults) != safe {
             return                                                       // over the size limit: keep what is stored
         }
@@ -95,6 +108,8 @@ import UIKit
     static func resetItems() {
         timer?.invalidate()
         timer = nil
+        lastSavedEpoch = nil
+        lastSavedCatalog = nil
         shown = []
         UIApplication.shared.shortcutItems = []
         IntentsEvents.note("quick actions 0")
@@ -104,6 +119,10 @@ import UIKit
     static func clear(defaults: UserDefaults = .standard) {
         timer?.invalidate()
         timer = nil
+        if defaults === UserDefaults.standard {
+            lastSavedEpoch = nil
+            lastSavedCatalog = nil
+        }
         ShortcutPolicy.clear(defaults)
         shown = []
         UIApplication.shared.shortcutItems = []

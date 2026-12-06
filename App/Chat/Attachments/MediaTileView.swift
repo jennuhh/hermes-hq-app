@@ -42,7 +42,9 @@ final class MediaTileView: UIView {
     private let failure = PhotoRetryTile()
     private let scrim = UIView()
     private let ring = ProgressRingView()
-    private let shimmer = CAGradientLayer()
+    /// "Rendering image": the whole tile as one placeholder bar, with the one light (`HQSkeleton`).
+    private let shimmer = HQSkeletonView()
+    private lazy var shimmerBar = shimmer.addBar(radius: 0)
     private let glyph = UIImageView()
     private var loadTask: Task<Void, Never>?
     private var spinnerWork: DispatchWorkItem?
@@ -78,7 +80,7 @@ final class MediaTileView: UIView {
         }
         glyph.contentMode = .center
         glyph.tintColor = ChatPalette.label3
-        glyph.image = UIImage(systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: 26, weight: .regular))
+        glyph.image = UIImage(systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(26), weight: .regular))
         glyph.isHidden = true
         addSubview(glyph)
         spinner.hidesWhenStopped = true
@@ -86,7 +88,7 @@ final class MediaTileView: UIView {
         failure.isHidden = true
         failure.isUserInteractionEnabled = false
         addSubview(failure)
-        scrim.backgroundColor = UIColor(white: 0, alpha: 0.3)
+        scrim.backgroundColor = UIColor(white: 0, alpha: 0.32)
         scrim.isHidden = true
         scrim.isUserInteractionEnabled = false
         addSubview(scrim)
@@ -121,8 +123,9 @@ final class MediaTileView: UIView {
         scrim.frame = bounds
         moreScrim?.frame = bounds
         moreLabel?.frame = bounds
-        ring.frame = CGRect(x: bounds.midX - 12, y: bounds.midY - 12, width: 24, height: 24)
+        ring.frame = CGRect(x: bounds.midX - dp(12), y: bounds.midY - dp(12), width: dp(24), height: dp(24))
         shimmer.frame = bounds
+        shimmerBar.frame = shimmer.bounds
     }
 
     /// The pixel size to decode at: the tile's points × screen scale.
@@ -205,7 +208,7 @@ final class MediaTileView: UIView {
         }
         if moreScrim == nil {
             let dim = UIView()
-            dim.backgroundColor = UIColor(white: 0, alpha: 0.45)
+            dim.backgroundColor = UIColor(white: 0, alpha: 0.4)
             dim.isUserInteractionEnabled = false
             let label = UILabel()
             label.textColor = .white
@@ -423,26 +426,15 @@ final class MediaTileView: UIView {
 
     private func startShimmer() {
         accessibilityLabel = "Rendering image"
-        guard !HQMotion.reduced else { return }
-        let base = ChatPalette.fill3.resolvedColor(with: traitCollection)
-        let light = ChatPalette.fill1.resolvedColor(with: traitCollection)
-        shimmer.colors = [base.cgColor, light.cgColor, base.cgColor]
-        shimmer.locations = [0, 0.5, 1]
-        shimmer.startPoint = CGPoint(x: 0, y: 0.5)
-        shimmer.endPoint = CGPoint(x: 1, y: 0.5)
         shimmer.frame = bounds
-        layer.insertSublayer(shimmer, at: 0)
-        let move = CABasicAnimation(keyPath: "locations")   // motion-ok: Reduce Motion returned in the guard above
-        move.fromValue = [-1, -0.5, 0]
-        move.toValue = [1, 1.5, 2]
-        move.duration = 1.6
-        move.repeatCount = .infinity
-        shimmer.add(move, forKey: "shimmer")
+        shimmerBar.frame = shimmer.bounds
+        if shimmer.superview == nil { insertSubview(shimmer, at: 0) }
+        shimmer.isHidden = false
     }
 
     private func stopShimmer() {
-        shimmer.removeAllAnimations()
-        shimmer.removeFromSuperlayer()
+        shimmer.isHidden = true
+        shimmer.removeFromSuperview()
     }
 }
 
@@ -462,7 +454,7 @@ final class ProgressRingView: UIView {
             l.lineCap = .round
             layer.addSublayer(l)
         }
-        track.strokeColor = UIColor(white: 1, alpha: 0.35).cgColor
+        track.strokeColor = UIColor(white: 1, alpha: 0.32).cgColor
         bar.strokeColor = UIColor.white.cgColor
         bar.strokeEnd = 0.02
     }
@@ -498,7 +490,7 @@ final class PhotoRetryTile: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = ChatPalette.label.withAlphaComponent(0.05)
+        backgroundColor = ChatPalette.label.withAlphaComponent(0.06)
         border.fillColor = nil
         border.lineWidth = HQShape.hairline
         border.lineDashPattern = [4, 3]
@@ -532,17 +524,17 @@ final class PhotoRetryTile: UIView {
         compact = height < 120
         switch kind {
         case .retry(let name, let generated):
-            glyph.image = UIImage(systemName: "arrow.clockwise", withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .regular))
+            glyph.image = UIImage(systemName: "arrow.clockwise", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(22), weight: .regular))
             title.text = generated ? "Couldn’t load image" : "Couldn’t load photo"
             action.text = "\(DeviceWord.Tap) to try again"
             nameLabel.text = name
         case .tooLarge(let name):
-            glyph.image = UIImage(systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .regular))
+            glyph.image = UIImage(systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(22), weight: .regular))
             title.text = "Photo too large to load"
             action.text = "\(DeviceWord.Tap) to open"
             nameLabel.text = name
         case .openLink(let name):
-            glyph.image = UIImage(systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .regular))
+            glyph.image = UIImage(systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(22), weight: .regular))
             title.text = "Couldn’t load image"
             action.text = "Open image: \(name)"
             nameLabel.text = nil
@@ -570,13 +562,13 @@ final class PhotoRetryTile: UIView {
         let lineName = nameLabel.text == nil ? 0 : ceil(nameLabel.font.lineHeight)
         let total: CGFloat = 26 + 8 + lineTitle + 2 + lineAction + (lineName > 0 ? 4 + lineName : 0)
         var y = (bounds.height - total) / 2
-        glyph.frame = CGRect(x: 0, y: y, width: bounds.width, height: 26)
+        glyph.frame = CGRect(x: 0, y: y, width: bounds.width, height: dp(26))
         y += 26 + 8
-        title.frame = CGRect(x: 8, y: y, width: bounds.width - 16, height: lineTitle)
+        title.frame = CGRect(x: dp(8), y: y, width: bounds.width - dp(16), height: lineTitle)
         y += lineTitle + 2
-        action.frame = CGRect(x: 8, y: y, width: bounds.width - 16, height: lineAction)
+        action.frame = CGRect(x: dp(8), y: y, width: bounds.width - dp(16), height: lineAction)
         y += lineAction + 4
-        nameLabel.frame = CGRect(x: 8, y: y, width: bounds.width - 16, height: lineName)
+        nameLabel.frame = CGRect(x: dp(8), y: y, width: bounds.width - dp(16), height: lineName)
     }
 }
 

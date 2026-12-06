@@ -1013,7 +1013,7 @@ final class ChatMenus: NSObject, ModelSwitchUI {
             DebugHooks.recordText(UIPasteboard.general.string ?? "", as: "copy.txt")
             #endif
             Haptics.play(.success)
-            MenusHUD.show("Copied", in: screen?.view)
+            HQToast.copied(over: screen?.view)
         case .share: shareMessage(markdown, from: source)
         case .selectText: selectText(markdown)
         case .steps: break   // the [activity] stream's own item
@@ -1098,7 +1098,7 @@ extension ChatViewController {
             let action = UIAction(title: title, image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
                 UIPasteboard.general.string = text
                 Haptics.play(.success)
-                MenusHUD.show("Copied", in: self?.view)
+                HQToast.copied(over: self?.view)
             }
             action.accessibilityIdentifier = id
             return action
@@ -1178,7 +1178,7 @@ extension ChatViewController {
             let copy = UIAction(title: "Copy Path", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
                 UIPasteboard.general.string = path
                 Haptics.play(.success)
-                MenusHUD.show("Copied", in: self?.view)
+                HQToast.copied(over: self?.view)
             }
             copy.accessibilityIdentifier = "link.copy-path"
             let pin = pinAction(path: path, name: (path as NSString).lastPathComponent)   // [pins]
@@ -1193,7 +1193,7 @@ extension ChatViewController {
         let copy = UIAction(title: "Copy Link", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
             UIPasteboard.general.url = url
             Haptics.play(.success)
-            MenusHUD.show("Copied", in: self?.view)
+            HQToast.copied(over: self?.view)
         }
         copy.accessibilityIdentifier = "link.copy"
         let share = UIAction(title: "Share…", image: UIImage(systemName: "square.and.arrow.up")) { [weak self, weak source] _ in

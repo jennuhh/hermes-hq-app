@@ -256,6 +256,16 @@ public sealed record BrowserScope
             (ids.Count == 0 || ids.Contains(row.SessionId) || row.SessionIds.Any(ids.Contains)));
     }
 
+    /// The browser Watch Browser opens: a browser matching this chat's sessions if one is listed, else the bot's own
+    /// browser (newest use first). A bot keeps one standing Chrome shared across its chats, so opening Watch Browser
+    /// from a project chat or side chat that hasn't browsed yet (or after another chat used Chrome) still shows the
+    /// bot's browser instead of waiting forever on "Opening …'s Browser".
+    public BrowserRow? ViewerRow(IEnumerable<BrowserRow> rows)
+    {
+        var list = rows as ICollection<BrowserRow> ?? rows.ToList();
+        return Row(list) ?? list.OrderByDescending(r => r.AgentAt).FirstOrDefault(row => row.Profile == Profile);
+    }
+
     /// The browser a chat's card speaks for: one this chat is driving now. Only the chat that used the browser last
     /// (`Driver`) counts. No ids: none (the viewer, not the card, shows "any browser of the bot").
     public BrowserRow? DrivenRow(IEnumerable<BrowserRow> rows)
@@ -904,7 +914,7 @@ public enum BrowserAddOnNeed { Outdated, Off }
 
 public static class BrowserAddOn
 {
-    public const string WantedVersion = "3.10.0";
+    public const string WantedVersion = "3.13.1";
 
     /// "3.10.0" >= "3.9.0" (numbers, not text); a missing part counts as 0 and an unreadable version as too old.
     public static bool VersionAtLeast(string version, string minimum)
@@ -1134,12 +1144,12 @@ public static class BrowserSetupPrompt
         When you're done, tell me in a sentence or two what you did.
         """;
 
-    public const string Update = """
-        Please update Hermes HQ's browser plugin (hermes-hq-browser) on this Hermes to version 3.10.0 or newer, so popups, sign-in windows and boxes a page shows reach this PC when I take over a bot's browser. Do it yourself with your terminal tools; ask me only for what you can't do.
+    public const string Update = $"""
+        Please update Hermes HQ's browser plugin (hermes-hq-browser) on this Hermes to version {BrowserAddOn.WantedVersion} or newer, so popups, sign-in windows and boxes a page shows reach this PC when I take over a bot's browser. Do it yourself with your terminal tools; ask me only for what you can't do.
 
         1. Update it for the main profile only: run hermes plugins update hermes-hq-browser. If that can't update it, run hermes plugins install mrcharlesiv/hermes-hq-plugins/hermes-hq-browser --enable --force instead. Once the server restarts, the plugin copies itself to every other bot profile, so don't update it per profile. If Hermes's security scan blocks it, stop and show me what it found. Don't work around the scan.
 
-        2. Check it: hermes plugins list --enabled must list hermes-hq-browser, version 3.10.0 or newer.
+        2. Check it: hermes plugins list --enabled must list hermes-hq-browser, version {BrowserAddOn.WantedVersion} or newer.
 
         3. Hermes loads a plugin's web routes only when its web server starts, so restart the server Hermes HQ connects to (hermes dashboard or hermes serve). Find how it runs first (whether a launchd, systemd or other service manages it), then restart it the same way, keeping its arguments and profile. Restarting ends this chat's connection for a moment, so tell me before you do it, and schedule the restart in the background to start about 15 seconds after your reply, so it survives this chat (for example nohup sh -c 'sleep 15; <restart command>' >/dev/null 2>&1 &). It must run exactly once: never schedule it with launchctl submit, a LaunchAgent, cron, a systemd timer or anything else that starts it again, because a restart that repeats keeps Hermes down and locks me out. Don't restart anything else.
 

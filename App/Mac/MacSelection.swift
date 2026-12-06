@@ -32,7 +32,7 @@ import UIKit
     /// The box's room inside its row and its corners: the Desktop Look's 4 pt radius is its brand, the iOS look's
     /// rounder one matches its cards and HeroSpace's soft rounded sidebar pills.
     static var insets: NSDirectionalEdgeInsets { DesktopRows.pressInset }
-    static var radius: CGFloat { Theme.isDesktop ? DesktopRows.radius : 10 }
+    static var radius: CGFloat { Theme.isDesktop ? DesktopRows.radius : (MacIdiom.on ? 10 : dp(10)) }
 
     /// [sidebar-intent] Whether the window is the one in front. Behind another window (or another app) its one accent
     /// mark stayed as bright as in front, the loudest thing on a screen it no longer had; a Mac's source lists go
@@ -68,52 +68,48 @@ import UIKit
         return pressed ? grey : nil
     }
 
-    /// Calm translucent neutral pill selection for rows sitting on the frosted glass sidebar shell.
+    /// Quiet neutral active pill selection matching Sand (`--sand-bg-active`: 8% ink in light and dark).
     nonisolated static let sidebarSelected = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
-        // [mac-inside-glass] A lit lens on the glass frame, the open tab's twin (`lens`).
-        if lensApplies(traits) { return dark ? UIColor(white: 1, alpha: 0.17) : UIColor(white: 1, alpha: 0.62) }
-        return dark ? UIColor(white: 1, alpha: 0.13) : UIColor(white: 0, alpha: 0.075)
+        return dark ? UIColor(white: 245 / 255, alpha: 0.08) : UIColor(white: 28 / 255, alpha: 0.08)
     }
-    /// [mac-inside-glass] The sidebar's open row is a lens (lit fill, hairline, soft shadow) while the frame is glass
-    /// in the iOS look; the Hermes Look and a solid window keep the flat mark.
+    /// [mac-inside-glass] Retained for callers; Sand uses a calm flat neutral pill with no border box or drop halo.
     nonisolated static func lensApplies(_ traits: UITraitCollection) -> Bool {
-        #if targetEnvironment(macCatalyst)
-        guard MacGlassShell.isTransparencyEnabled else { return false }
-        return !ThemeTable.set(generation: traits[ThemeGenerationTrait.self]).state.desktopLook
-        #else
-        return false
-        #endif
+        false
     }
-    /// The lens's edge and shadow on a sidebar row's backing, or none (`on`: the row is the open one, the window in front).
+    /// Clears any border or shadow on a sidebar row's backing so selection reads as a clean, whisper-quiet neutral wash.
     @MainActor static func lens(_ view: UIView, on: Bool) {
-        let traits = view.traitCollection
-        let show = on && emphasized(.sidebar) && lensApplies(traits)
-        let dark = traits.userInterfaceStyle == .dark
-        view.layer.borderWidth = show ? HQShape.pixel(traits.displayScale) : 0
-        view.layer.borderColor = show ? (dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 1, alpha: 0.9)).cgColor : nil
-        view.layer.shadowColor = UIColor.black.cgColor
-        view.layer.shadowOpacity = show ? (dark ? 0.28 : 0.10) : 0
-        view.layer.shadowRadius = 5
-        view.layer.shadowOffset = CGSize(width: 0, height: 1.5)
-        view.layer.shadowPath = show && !view.bounds.isEmpty ? UIBezierPath(roundedRect: view.bounds, cornerRadius: view.layer.cornerRadius).cgPath : nil
+        view.layer.borderWidth = 0
+        view.layer.borderColor = nil
+        view.layer.shadowOpacity = 0
+        view.layer.shadowPath = nil
+    }
+    /// Keeps a lens view's `shadowPath` matched to its live bounds.
+    @MainActor static func updateLensShadowPath(_ view: UIView) {
+        view.layer.shadowPath = view.layer.shadowOpacity > 0 && !view.bounds.isEmpty
+            ? UIBezierPath(roundedRect: view.bounds, cornerRadius: view.layer.cornerRadius).cgPath
+            : nil
     }
     nonisolated static let sidebarUnfocused = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
-        return dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.048)
+        return dark ? UIColor(white: 245 / 255, alpha: 0.06) : UIColor(white: 28 / 255, alpha: 0.06)
     }
     nonisolated static let sidebarPressed = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
-        return dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 0, alpha: 0.10)
+        return dark ? UIColor(white: 245 / 255, alpha: 0.12) : UIColor(white: 28 / 255, alpha: 0.12)
     }
 
-    /// The accent, soft enough that the row's own label and grey text still read on it (the rows draw their own
-    /// colours; a Mac's white-on-accent would need every row redrawn).
+    /// Quiet list selection pill: calm neutral active wash on default skins (matching Sand's 8–9% ink), or a
+    /// restrained low-chroma tint when the user picked an explicit bot/message colour or custom skin.
     nonisolated static let accent = UIColor { @Sendable traits in
-        // [message-colour] The message colour where one is picked (owner 2026-11-11), else the tint.
-        let tint = HQPalette.chosenRow.resolvedColor(with: traits)
+        let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
         let dark = traits.userInterfaceStyle == .dark
-        return tint.withAlphaComponent(dark ? (inkTint(tint) ? inkDarkShare : 0.42) : 0.24)
+        let tokens = set.tokens(dark: dark)
+        if set.isDefaultSkin, tokens.rowAccent == nil {
+            return HQPalette.label.resolvedColor(with: traits).withAlphaComponent(dark ? 0.095 : 0.08)
+        }
+        let tint = HQPalette.chosenRow.resolvedColor(with: traits)
+        return tint.withAlphaComponent(dark ? (inkTint(tint) ? inkDarkShare : 0.18) : 0.13)
     }
     /// [Mac AAA 2026-11-16] A skin whose accent is its ink (Paper; a grey message colour): in dark that ink is near
     /// white, and 42 % of it made the chosen row a loud light-grey slab (measured 119 on the black strip) far louder
@@ -128,9 +124,9 @@ import UIKit
         guard colour.getHue(nil, saturation: &saturation, brightness: &brightness, alpha: nil) else { return false }
         return saturation < 0.12 && brightness > 0.75
     }
-    /// The unfocused mark and a press: the sidebar's grey, tinted from the skin's ink.
+    /// The unfocused mark and a press: quiet neutral ink wash (Sand active/hover range).
     nonisolated static let grey = UIColor { @Sendable traits in
-        HQPalette.label.resolvedColor(with: traits).withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.14 : 0.09)
+        HQPalette.label.resolvedColor(with: traits).withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.08 : 0.065)
     }
 
     /// [mac] Stress test 2026-10-28 round 7: the unfocused mark on a grouped card in the iOS look, opaque: the Mac's own

@@ -518,7 +518,7 @@ nonisolated enum MatrixHead {
     /// grid (`drawn` LEDs across) as drawn, not traced onto the finer one: at mark sizes 20 LEDs ran together into a
     /// blur of colour with no eyes (review 2026-10-28: "Ivy = blue pill, Inbox = teal smudge"; owner: the line should
     /// "show that bot's face"). Every other head, at any size, and a mark from here up are drawn as ever.
-    static let coarseBelow: CGFloat = 30
+    static let coarseBelow: CGFloat = MacIdiom.pt(30)
 
     /// LEDs across a head drawn `pointSide` points square; `mark`: it's an update mark (`coarseBelow`).
     static func size(pointSide: CGFloat, mark: Bool) -> Int { mark && pointSide < coarseBelow ? drawn : grid }

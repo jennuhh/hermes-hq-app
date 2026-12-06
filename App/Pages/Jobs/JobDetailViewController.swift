@@ -313,12 +313,7 @@ struct JobDetailView: View {
             if let job = model.job {
                 content(job)
             } else {
-                ContentUnavailableView {
-                    UnavailableTitle("Job Removed", systemImage: "trash")   // [mac] Stress test 2026-10-28 #52
-                } description: {
-                    Text("This job is no longer on your gateway.").hqMacFont(MacType.emptyBodyFont)
-                }
-                .hqMacEmptyPlacement()
+                HQEmptyStateView(symbol: "trash", title: "Job Removed", text: "This job is no longer on your gateway.", placement: .page)
             }
         }
     }
@@ -340,7 +335,7 @@ struct JobDetailView: View {
                     // [Mac AAA 2026-11-16] On the Mac the name starts on the page's one edge, where "Schedule", "Repeats"
                     // and "Run History" do (it stood 16 pt left of them, 4 pt inside the cards' edge).
                     // Mac calls Q6: the push buttons end as far in as the name starts (on the rows' words' edge).
-                    .listRowInsets(EdgeInsets(top: 0, leading: DeviceWord.isMac ? 20 : 4, bottom: 6, trailing: DeviceWord.isMac ? 20 : 4))
+                    .listRowInsets(EdgeInsets(top: 0, leading: DeviceWord.isMac ? dp(20) : 4, bottom: dp(6), trailing: DeviceWord.isMac ? dp(20) : 4))
                 // Owner 2026-11-17 (Mac calls Q6): on the Mac Run Now and Pause are push buttons beside the name
                 // (`header`); the iPhone and iPad keep the two tiles.
                 if !DeviceWord.isMac {
@@ -348,14 +343,14 @@ struct JobDetailView: View {
                         .hqDesktopBareRow()
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                        .listRowInsets(EdgeInsets(top: dp(6), leading: 0, bottom: dp(6), trailing: 0))
                 }
                 if let error = job.lastError, !error.isEmpty {
                     errorCard(error, busy: busy)
                         .hqDesktopBareRow()
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                        .listRowInsets(EdgeInsets(top: dp(6), leading: 0, bottom: dp(6), trailing: 0))
                 }
             }
             .listSectionSeparator(.hidden)
@@ -384,7 +379,7 @@ struct JobDetailView: View {
             // UX study #90: no "Delivery" header over its one "Delivers To" row; the model, not a schedule fact, sits
             // with it.
             Section {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text("Delivers To").foregroundStyle(Color.hqLabel)
                     // [jobs] D-J8: the same words as the editor's row ("Run History Only").
                     Text(JobWords.humanDeliver(job.deliver ?? "", origin: job.origin, labels: JobDelivery.labels,
@@ -393,7 +388,7 @@ struct JobDetailView: View {
                         .font(Font.hq(.subheadline))
                         .foregroundStyle(Color.hqLabel2)
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, dp(4))
                 if let model = job.model, !model.isEmpty { LabeledContent("Model", value: ModelNames.displayModelName(model, provider: job.provider ?? "")) }
             }
 
@@ -407,7 +402,7 @@ struct JobDetailView: View {
                 }
                 .accessibilityIdentifier("job.delete")
             }
-            .padding(.top, 8)
+            .padding(.top, dp(8))
         }
         .hqGroupedPage()   // [desktoplook] the page follows the skin
         .listStyle(.insetGrouped)
@@ -423,8 +418,8 @@ struct JobDetailView: View {
     }
 
     private func header(_ job: CronJob, title: String, busy: Bool, paused: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
+        VStack(alignment: .leading, spacing: dp(6)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                 Text(title)
                     .font(DeviceWord.isMac ? Font.hq(.title3).weight(.semibold) : Font.hqSystem(.title, design: .default, weight: .bold))
                     .foregroundStyle(Color.hqLabel)
@@ -440,7 +435,7 @@ struct JobDetailView: View {
                 // Mac polish #68: a line of words in the second grey (`cardNote`), not the faintest (2.2:1 in the iOS look).
                 Text(raw).font(Font.hq(.footnote)).foregroundStyle(Color(uiColor: HQPalette.cardNote)).textSelection(.enabled)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: dp(8)) {
                 let status = model.store.showsRunning(job) ? "Running" : JobWords.statusWord(job)
                 // [Mac full pass 2026-11-14] The red card under the buttons already says "Last run failed: …" with the
                 // reason; the same words under the title said it twice. The line stays for every other state.
@@ -455,7 +450,7 @@ struct JobDetailView: View {
                     Text("Script")
                         .font(Font.hq(.caption).weight(.semibold))
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.horizontal, 8).padding(.vertical, 2)
+                        .padding(.horizontal, dp(8)).padding(.vertical, dp(2))
                         .background(Capsule().fill(Color.hqFill3))
                 }
             }
@@ -467,7 +462,7 @@ struct JobDetailView: View {
         // `runOut`: the busy work is a Run Now; `running` also covers a run the gateway has out, or a bot still on its output.
         let runOut = model.store.showsRunning(job)
         let running = runOut || JobWords.isRunning(job)
-        return HStack(spacing: 12) {
+        return HStack(spacing: dp(12)) {
             Button { model.run() } label: {
                 tileLabel(title: "Run Now", symbol: "bolt", spinning: running)
             }
@@ -492,7 +487,7 @@ struct JobDetailView: View {
     private func macButtons(_ job: CronJob, busy: Bool, paused: Bool) -> some View {
         let runOut = model.store.showsRunning(job)
         let running = runOut || JobWords.isRunning(job)
-        return HStack(spacing: 8) {
+        return HStack(spacing: dp(8)) {
             Button { model.run() } label: { macLabel("Run Now", spinning: running) }
                 .hqMacBordered()
                 .fixedSize()
@@ -511,14 +506,14 @@ struct JobDetailView: View {
     }
 
     private func macLabel(_ title: String, spinning: Bool) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: dp(6)) {
             if spinning { ProgressView().controlSize(.mini) }
             Text(title)
         }
     }
 
     private func tileLabel(title: String, symbol: String, spinning: Bool) -> some View {
-        VStack(spacing: 4) {
+        VStack(spacing: dp(4)) {
             // One slot the height of the tallest glyph (the bolt) for every icon and the spinner, so Run Now's and
             // Pause's words sit on one line (2026-10-30: the bolt pushed "Run Now" 2 pt below "Pause").
             Image(systemName: "bolt").hqSymbolFont(18, weight: .semibold, cap: 28).hidden()
@@ -526,19 +521,19 @@ struct JobDetailView: View {
                     if spinning { ProgressView().controlSize(.small) }
                     else { Image(systemName: symbol).hqSymbolFont(18, weight: .semibold, cap: 28) }
                 }
-                .frame(minHeight: 20)
+                .frame(minHeight: dp(20))
             Text(title).font(Font.hq(.footnote).weight(.semibold))
         }
-        .frame(maxWidth: .infinity, minHeight: 48)
+        .frame(maxWidth: .infinity, minHeight: dp(48))
     }
 
     private func errorCard(_ error: String, busy: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: dp(10)) {
             Button {
                 Haptics.play(.selection)   // a fold, as Jobs' Completed fold
                 HQMotion.withAnimation(.snappy) { model.errorOpen.toggle() }
             } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                     Image(systemName: "exclamationmark.triangle.fill")
                     Text("Last run failed: \(JobWords.lastErrorSummary(error))")
                         .multilineTextAlignment(.leading)
@@ -560,15 +555,15 @@ struct JobDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             // [jobs] Edit Job beside Run Again (docs/spec/3x-jobs.md §6.3); stacked at accessibility sizes.
-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: dp(10))) : AnyLayout(HStackLayout(spacing: dp(10)))
             layout {
                 Button { model.edit() } label: {
-                    Text("Edit Job").font(Font.hq(.subheadline).weight(.semibold)).frame(maxWidth: .infinity, minHeight: 28)
+                    Text("Edit Job").font(Font.hq(.subheadline).weight(.semibold)).frame(maxWidth: .infinity, minHeight: dp(28))
                 }
                 .hqBorderedButtonStyle()
                 .accessibilityIdentifier("job.error.edit")
                 Button { model.run() } label: {
-                    Text("Run Again").font(Font.hq(.subheadline).weight(.semibold)).frame(maxWidth: .infinity, minHeight: 28)
+                    Text("Run Again").font(Font.hq(.subheadline).weight(.semibold)).frame(maxWidth: .infinity, minHeight: dp(28))
                 }
                 .hqProminentButtonStyle()
                 .accessibilityIdentifier("job.error.run")
@@ -576,7 +571,7 @@ struct JobDetailView: View {
             .tint(Color.hqRed)
             .disabled(busy)
         }
-        .padding(14)
+        .padding(dp(14))
         .background(RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : 14, style: .continuous)
             .fill(Color.hqRed.opacity(0.1)))
     }
@@ -597,7 +592,7 @@ struct JobDetailView: View {
         let note = JobWords.lastRunNote(job)
         Section {
             if !model.runsLoaded {
-                HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, 6)
+                HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, dp(6))
             } else if model.runs.isEmpty {
                 // [mac] Stress test 2026-10-31: under "Last ran yesterday at 6:00 AM · Failed", "No saved runs yet" read as
                 // the job never having run. It ran; Hermes kept nothing from it.
@@ -607,8 +602,8 @@ struct JobDetailView: View {
                 ForEach(model.runs) { run in
                     let label = JobWords.cronRunLabel(run)
                     let opens = run.opens != .nothing && (run.opens == .chat || !(job.hermesHome ?? "").isEmpty)
-                    let row = HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 2) {
+                    let row = HStack(spacing: dp(8)) {
+                        VStack(alignment: .leading, spacing: dp(2)) {
                             Text(label.title).foregroundStyle(Color.hqLabel)
                             if !label.detail.isEmpty {
                                 Text(label.detail).font(Font.hq(.footnote))
@@ -618,7 +613,7 @@ struct JobDetailView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         if opens { SettingsChevron() }
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, dp(6))
                     .contentShape(Rectangle())
                     // [Mac AAA 2026-11-16] A run with nothing to open is a plain row: as a disabled button its date and
                     // its red "Failed · …" were drawn dimmed, as if the run itself were switched off.
@@ -633,7 +628,7 @@ struct JobDetailView: View {
                 }
             }
         } header: { HQSectionLabel {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: dp(2)) {
                 Text(model.runs.isEmpty ? "Run History" : "Run History · \(model.runs.count)")
                 if let note { Text(note).textCase(nil).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2) }
             }
@@ -651,7 +646,7 @@ private struct PromptBlock: View {
 
     var body: some View {
         let attributed = render()
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             AttributedTextView(text: attributed, maxLines: open ? 0 : 6, identifier: "job.prompt")
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             if !open && AttributedTextView.exceeds(attributed, lines: 6, width: width) {
@@ -661,7 +656,7 @@ private struct PromptBlock: View {
                     .foregroundStyle(Color.hqTint)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
     }
 
     private func render() -> NSAttributedString {

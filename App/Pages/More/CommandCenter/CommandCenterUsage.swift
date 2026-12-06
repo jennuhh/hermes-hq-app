@@ -136,7 +136,7 @@ struct UsageSections: View {
             Picker(selection: $model.days) {
                 ForEach([7, 30, 90], id: \.self) { Text("\($0) Days").tag($0) }
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     Text("Period").foregroundStyle(Color.hqLabel)
                     if model.busy { ProgressView().controlSize(.small) }
                 }
@@ -146,24 +146,20 @@ struct UsageSections: View {
         }
         if model.refreshFailed {
             Section {
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     Text(model.refreshFailedText).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button("Try Again") { model.retry() }.hqBorderedButtonStyle()
                 }
-                .padding(.vertical, 3)
+                .padding(.vertical, dp(4))
                 .accessibilityIdentifier("more-usage.refresh-failed")
             }
         }
         if let usage = model.usage {
             if usage.isEmpty {
                 Section {
-                    ContentUnavailableView {
-                        UnavailableTitle("No Usage Yet", systemImage: "chart.bar")   // [mac] Stress test 2026-10-28 #52
-                    } description: {
-                        Text("Usage shows up after your bots have worked.").hqMacFont(MacType.emptyBodyFont)
-                    }
-                        .padding(.vertical, 24)
+                    HQEmptyStateView(symbol: "chart.bar", title: "No Usage Yet", text: "Usage shows up after your bots have worked.", placement: .inline)
+                        .padding(.vertical, dp(24))
                         .listRowBackground(Color.clear)
                         .hqDesktopBareRow()   // Mac polish 2026-11-06 #104: on the page, not in an empty outlined box
                         .accessibilityIdentifier("more-usage.empty")
@@ -173,8 +169,8 @@ struct UsageSections: View {
                 if !usage.daily.isEmpty {
                     Section {
                         UsageChart(report: usage)
-                            .frame(height: 190)
-                            .padding(.vertical, 8)
+                            .frame(height: dp(190))
+                            .padding(.vertical, dp(8))
                     } header: { HQSectionLabel {
                         Text("Daily Tokens")
                     } }
@@ -182,8 +178,8 @@ struct UsageSections: View {
                 if !usage.models.isEmpty {
                     Section {
                         ForEach(usage.models.prefix(12)) { row in
-                            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                VStack(alignment: .leading, spacing: 3) {
+                            HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
+                                VStack(alignment: .leading, spacing: dp(4)) {
                                     Text(row.id).foregroundStyle(Color.hqLabel).lineLimit(2)
                                     Text([row.sessions.map { UsageFormat.sessions($0) }, row.cost.map { UsageFormat.cost($0) }]
                                         .compactMap { $0 }.joined(separator: " · "))
@@ -192,7 +188,7 @@ struct UsageSections: View {
                                 Spacer(minLength: 8)
                                 Text(UsageFormat.compact(row.tokens)).foregroundStyle(Color.hqLabel2).monospacedDigit()
                             }
-                            .padding(.vertical, 6)
+                            .padding(.vertical, dp(6))
                             .accessibilityElement(children: .combine)
                             .accessibilityLabel("\(row.id), \(UsageFormat.compact(row.tokens)) tokens, \(UsageFormat.sessions(row.sessions))")
                         }
@@ -217,10 +213,10 @@ struct UsageSections: View {
         let items = [("Tokens", UsageFormat.compact(usage.tokens), "tokens"), ("Sessions", usage.sessions.map { UsageFormat.compact($0) } ?? "—", "sessions"),
                      ("Est. Cost", UsageFormat.cost(usage.cost), "cost")]
         // One card, three numbers side by side (stacked at accessibility sizes, where three no longer fit a row).
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 8))
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(12))) : AnyLayout(HStackLayout(spacing: dp(8)))
         layout {
             ForEach(items, id: \.0) { title, value, key in
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(value).font(Font.hq(.title2).weight(.semibold)).foregroundStyle(Color.hqLabel)
                         .lineLimit(1).minimumScaleFactor(0.7).monospacedDigit()
                     Text(title).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
@@ -232,7 +228,7 @@ struct UsageSections: View {
                 .accessibilityIdentifier("more-usage.tile.\(key)")
             }
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, dp(8))
     }
 }
 
@@ -245,7 +241,7 @@ struct UsageChart: View {
         Chart(report.daily) { day in
             BarMark(x: .value("Day", day.date, unit: .day), y: .value("Tokens", day.tokens))
                 .foregroundStyle(Color.hqTint)
-                .cornerRadius(2)
+                .cornerRadius(dp(2))
         }
         .chartYAxis {
             AxisMarks(position: .leading) { value in

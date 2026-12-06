@@ -59,6 +59,23 @@ import UniformTypeIdentifiers
 
     // MARK: Camera
 
+    static var cameraAvailable: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if UserDefaults.standard.bool(forKey: "HQDebugInlineCameraPreview") { return true }
+        #endif
+        return UIImagePickerController.isSourceTypeAvailable(.camera)
+    }
+
+    func pushCamera(in navigation: UINavigationController) {
+        let camera = InlineCameraSheet(
+            onCaptured: { [weak self] image in self?.onPicked?([.camera(image)]) },
+            onOpenFullCamera: { [weak self] in self?.presentFullScreenCamera() },
+            onError: { [weak self] message in self?.onError?(message) },
+            onBack: { [weak navigation] in navigation?.popViewController(animated: true) }
+        )
+        navigation.pushViewController(camera, animated: true)
+    }
+
     func presentCamera() {
         guard UIImagePickerController.isSourceTypeAvailable(.camera) else { return }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
@@ -68,7 +85,7 @@ import UniformTypeIdentifiers
         case .notDetermined:
             // Request camera permission cleanly before opening the inline live viewfinder on iPhone.
             if InlineCameraLogic.shouldUseInlineCamera(isMac: DeviceWord.isMac,
-                                                       isPad: UIDevice.current.userInterfaceIdiom == .pad,
+                                                       isPad: UIDevice.current.userInterfaceIdiom.hqPadLike,
                                                        hasCamera: true) {
                 Task { @MainActor [weak self] in
                     let granted = await AVCaptureDevice.requestAccess(for: .video)
@@ -85,7 +102,7 @@ import UniformTypeIdentifiers
             break
         }
         if InlineCameraLogic.shouldUseInlineCamera(isMac: DeviceWord.isMac,
-                                                   isPad: UIDevice.current.userInterfaceIdiom == .pad,
+                                                   isPad: UIDevice.current.userInterfaceIdiom.hqPadLike,
                                                    hasCamera: true) {
             presentInlineCamera()
         } else {

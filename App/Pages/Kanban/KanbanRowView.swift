@@ -90,11 +90,11 @@ struct KanbanUnassignedAvatar: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         ZStack {
-            shape.fill(Color.hqFill3.opacity(0.45))
-            shape.strokeBorder(Color.hqLabel3.opacity(0.7), style: StrokeStyle(lineWidth: strokeWidth, dash: dash))
+            shape.fill(Color.hqFill3.opacity(0.4))
+            shape.strokeBorder(Color.hqLabel3.opacity(0.68), style: StrokeStyle(lineWidth: strokeWidth, dash: dash))
             Image(systemName: "person.fill")
                 .hqSymbolFont(max(9, (size * 0.44).rounded()), weight: .medium, cap: size * 0.55)
-                .foregroundStyle(Color.hqLabel3.opacity(0.75))
+                .foregroundStyle(Color.hqLabel3.opacity(0.8))
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
@@ -108,7 +108,7 @@ struct KanbanPriorityMark: View {
 
     var body: some View {
         let high = priority >= 3
-        HStack(spacing: 2) {
+        HStack(spacing: dp(2)) {
             Image(systemName: "flag.fill")
                 .imageScale(.small)
             Text("\(priority)")
@@ -116,12 +116,12 @@ struct KanbanPriorityMark: View {
         }
         .font(Font.hq(compact ? .caption2 : .footnote).weight(.semibold))
         .foregroundStyle(high ? Color.hqOrange : Color.hqLabel2)
-        .padding(.horizontal, compact ? 5 : 6)
-        .padding(.vertical, compact ? 1.5 : 2)
+        .padding(.horizontal, compact ? dp(6) : dp(6))
+        .padding(.vertical, compact ? dp(2) : dp(2))
         .background {
             let radius = Theme.isDesktop ? HQShape.desktopRadius(.inline) : 5
             RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(high ? Color.hqOrange.opacity(0.13) : Color.hqFill3.opacity(0.75))
+                .fill(high ? Color.hqOrange.opacity(0.12) : Color.hqFill3.opacity(0.8))
         }
         .fixedSize()
     }
@@ -139,35 +139,35 @@ struct KanbanRowView: View {
     var body: some View {
         HStack(alignment: .top, spacing: Self.faceGap) {
             face.padding(.top, 1)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: dp(4)) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                     Text(row.title.isEmpty ? row.id : row.title)
                         .font(Font.hq(.body).weight(.medium))
-                        .foregroundStyle(row.isDone ? Color.hqLabel.opacity(0.78) : Color.hqLabel)
+                        .foregroundStyle(row.isDone ? Color.hqLabel.opacity(0.8) : Color.hqLabel)
                         .lineSpacing(1.5)
                         .lineLimit(typeSize.isAccessibilitySize ? 6 : 3)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let age = edgeAge {
-                        HStack(spacing: 4) {
+                        HStack(spacing: dp(4)) {
                             if row.isDone {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(Font.hq(.caption2))
-                                    .foregroundStyle(Color.hqGreen.opacity(0.85))
+                                    .foregroundStyle(Color.hqGreen.opacity(0.8))
                             }
                             edgeText(age)
                         }
                         .fixedSize()
                     }
                 }
-                HStack(alignment: .center, spacing: 8) {
+                HStack(alignment: .center, spacing: dp(8)) {
                     meta.frame(maxWidth: .infinity, alignment: .leading)
                     if edged && (row.priority > 0 || edgeComments != nil) {
-                        HStack(spacing: 7) {
+                        HStack(spacing: dp(8)) {
                             if row.priority > 0 {
                                 KanbanPriorityMark(priority: row.priority, compact: true)
                             }
                             if let count = edgeComments {
-                                HStack(spacing: 3) {
+                                HStack(spacing: dp(4)) {
                                     Image(systemName: "bubble.left")
                                         .font(Font.hq(.caption2).weight(.medium))
                                     Text("\(count)").monospacedDigit()
@@ -182,7 +182,7 @@ struct KanbanRowView: View {
                 }
             }
         }
-        .padding(.vertical, Theme.isDesktop ? 13 : 11)   // [compact] iOS look: balanced calm rhythm
+        .padding(.vertical, Theme.isDesktop ? dp(14) : dp(12))   // [compact] iOS look: balanced calm rhythm
         .padding(.horizontal, Self.side)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
@@ -212,11 +212,11 @@ struct KanbanRowView: View {
     /// Bits joined by " · ". The dot stays with the bit before it (a no-break space), so a bit that wraps starts its
     /// line with its own words, never with a dot (verify round 1: "· 2 comments" at XXL).
     private var meta: some View {
-        PagesFlowLayout(spacing: 4, lineSpacing: 3) {
+        PagesFlowLayout(spacing: dp(4), lineSpacing: 3) {
             let bits = flowBits
             ForEach(Array(bits.enumerated()), id: \.offset) { index, bit in
                 let isRunBit = row.isRunning && index > 0 && !bit.alert && bit.edge == nil
-                HStack(alignment: .center, spacing: 3) {
+                HStack(alignment: .center, spacing: dp(4)) {
                     if bit.alert {
                         Image(systemName: "exclamationmark.circle.fill")
                             .font(Font.hq(.caption2))
@@ -224,7 +224,7 @@ struct KanbanRowView: View {
                     } else if isRunBit {
                         Circle()
                             .fill(Color.hqGreen)
-                            .frame(width: 6, height: 6)
+                            .frame(width: dp(6), height: dp(6))
                     }
                     HStack(alignment: .lastTextBaseline, spacing: 0) {
                         Text(bit.text)
@@ -288,12 +288,12 @@ struct KanbanChipView: View {
     var count: Int
     var selected: Bool
     /// [a11y] The pill's height: 36 pt, taller when the text is (`KanbanChipView.height(for:)`).
-    var height: CGFloat = 36
+    var height: CGFloat = dp(36)
 
     /// 36 pt at the standard sizes; at larger text the pill grows with its words (stress round 2: the text stood
     /// taller than the pill at the largest size). The chip row's layout uses the same number.
     static func height(for traits: UITraitCollection) -> CGFloat {
-        max(36, ceil(HQFont.preferred(.subheadline, compatibleWith: traits).lineHeight) + 14)
+        max(36, ceil(HQFont.preferred(.subheadline, compatibleWith: traits).lineHeight) + MacIdiom.pt(14))
     }
 
     var body: some View {
@@ -303,19 +303,19 @@ struct KanbanChipView: View {
         let solid = selected && (Theme.flatPills || Theme.inkIcons != nil)
         let textColor: Color = solid ? Theme.pickedPillInk : selected ? .hqTintText : alert ? .hqRed : empty ? .hqLabel2 : .hqLabel
         let dotColor: Color = solid ? Theme.pickedPillInk : KanbanTone.color(status).opacity(empty ? 0.45 : 1)
-        HStack(spacing: 6) {
+        HStack(spacing: dp(6)) {
             // [theme review] On the solid picked chip the dot takes the chip's own ink (a green dot vanished on a green accent).
-            Circle().fill(dotColor).frame(width: 8, height: 8)
+            Circle().fill(dotColor).frame(width: dp(8), height: dp(8))
             Text(KanbanModel.label(status))
                 .font(Font.hq(.subheadline).weight(empty ? .regular : .semibold))
                 .foregroundStyle(textColor)
             Text("\(count)")
                 .font(Font.hq(.footnote).weight(selected || alert ? .semibold : .medium))
                 .monospacedDigit()
-                .foregroundStyle(solid ? Theme.pickedPillInk.opacity(0.78) : selected ? Color.hqTintText.opacity(0.9) : alert ? Color.hqRed : empty ? Color.hqLabel3 : Color.hqLabel2)
+                .foregroundStyle(solid ? Theme.pickedPillInk.opacity(0.8) : selected ? Color.hqTintText.opacity(0.92) : alert ? Color.hqRed : empty ? Color.hqLabel3 : Color.hqLabel2)
         }
         .lineLimit(1)
-        .padding(.horizontal, 13)
+        .padding(.horizontal, dp(14))
         .frame(height: height)
         .modifier(KanbanChipShape(selected: selected, alert: alert, empty: empty))   // [desktoplook2] outlined in the look
         .accessibilityElement(children: .ignore)
@@ -335,7 +335,7 @@ private struct KanbanChipShape: ViewModifier {
         if Theme.isDesktop {
             let shape = RoundedRectangle(cornerRadius: HQShape.desktopRadius(.control), style: .continuous)
             let fill: Color = selected ? Color(uiColor: HQPalette.cellPressed) : alert ? Color.hqRed.opacity(0.10) : .clear
-            let stroke: Color = selected ? Color.hqTintText : alert ? Color.hqRed.opacity(0.5) : Color.hqStroke.opacity(empty ? 0.65 : 1)
+            let stroke: Color = selected ? Color.hqTintText : alert ? Color.hqRed.opacity(0.56) : Color.hqStroke.opacity(empty ? 0.65 : 1)
             content
                 .background(fill, in: shape)
                 .overlay(shape.strokeBorder(stroke, lineWidth: HQShape.hairline))
@@ -353,13 +353,13 @@ private struct KanbanChipShape: ViewModifier {
                 .contentShape(Capsule())
         } else {
             let fill: Color = selected
-                ? (Theme.inkIcons != nil ? Color.hqTint : Color.hqTint.opacity(0.16))
-                : alert ? Color.hqRed.opacity(0.11)
-                : empty ? Color.hqFill3.opacity(0.58)
+                ? (Theme.inkIcons != nil ? Color.hqTint : Color.hqTint.opacity(0.18))
+                : alert ? Color.hqRed.opacity(0.12)
+                : empty ? Color.hqFill3.opacity(0.56)
                 : Color.hqFill3
             let stroke: Color = selected
-                ? (Theme.inkIcons != nil ? .clear : Color.hqTint.opacity(0.34))
-                : alert ? Color.hqRed.opacity(0.28)
+                ? (Theme.inkIcons != nil ? .clear : Color.hqTint.opacity(0.32))
+                : alert ? Color.hqRed.opacity(0.32)
                 : empty ? .clear
                 : Color(uiColor: HQPalette.cardEdge)
             content
@@ -380,42 +380,24 @@ struct KanbanEmptyView: View {
     var query: String
     var newTask: (() -> Void)?
     /// [mac] Stress test 2026-10-28 #9: the room above, so the state sits where every page's does (40 elsewhere).
-    var top: CGFloat = 40
+    var top: CGFloat = dp(40)
 
     var body: some View {
-        // [mac] Stress test 2026-10-28 #52: the Mac's one empty-state symbol, title and line (MacType).
-        let symbol: CGFloat = HQFont.scaled(34)
-        VStack(spacing: 8) {
-            Image(uiImage: PagesTabIcons.kanban)
-                .renderingMode(.template)
-                .resizable()
-                .frame(width: symbol, height: symbol)
-                .foregroundStyle(Color.hqLabel3)
-                .padding(.bottom, 4)
-            // [mac] Stress test 2026-10-31: the Mac's fonts in place of the phone's, not after them (a Text's own font
-            // wins over one set around it, so the iOS look's title stayed Headline, smaller than every other state's).
-            Text(title)
-                .font(DeviceWord.isMac ? MacType.emptyTitleFont : Font.hq(.headline))
-                .foregroundStyle(Color.hqLabel)
-                .multilineTextAlignment(.center)
-            Text(help)
-                .font(DeviceWord.isMac ? MacType.emptyBodyFont : Font.hq(.subheadline))
-                .foregroundStyle(Color.hqLabel2)
-                .lineSpacing(2)
-                .multilineTextAlignment(.center)
+        // [design-study step 2] The one empty state (`HQEmptyStateView`), with the board's own picture for its symbol.
+        HQEmptyStateView(symbol: nil, title: title, text: help, placement: .inline) {
             if let newTask, query.isEmpty {
                 Button("New Task…", action: newTask)
                     .hqEmptyActionButtonStyle(glass: true)   // [mac] Stress test 2026-10-28 #55 (round 6): the plain push button on the Mac
-                    .padding(.top, 10)
                     .accessibilityIdentifier("kanban.empty.new")
             }
         }
+        .picture(PagesTabIcons.kanban)
         .frame(maxWidth: DeviceWord.isMac ? MacInset.emptyMeasure : 320)
         .hqPictureBacking()   // [backdrop-cards]
         .frame(maxWidth: .infinity)
         .padding(.top, top)
-        .padding(.bottom, 40)
-        .padding(.horizontal, 24)
+        .padding(.bottom, dp(40))
+        .padding(.horizontal, dp(24))
     }
 
     private var title: String {
@@ -441,12 +423,12 @@ struct KanbanStatusView: View {
         if let error {
             let shape = RoundedRectangle(cornerRadius: HQShape.radius(18, .card), style: .continuous)
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: dp(12)) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(Font.hq(.body))
                         .foregroundStyle(Color.hqOrange)
                         .padding(.top, 1)
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: dp(4)) {
                         Text("Couldn’t Load the Board")
                             .font(Font.hq(.subheadline).weight(.semibold))
                             .foregroundStyle(Color.hqLabel)
@@ -459,12 +441,12 @@ struct KanbanStatusView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .padding(.vertical, 14)
-                .padding(.horizontal, 16)
+                .padding(.vertical, dp(14))
+                .padding(.horizontal, dp(16))
                 // [Mac AAA 2026-11-16] A whole-pixel line (a Divider drew blurry at the Mac's scale).
-                SettingsHairline().padding(.leading, 16)   // iPhone: its Divider
+                SettingsHairline().padding(.leading, dp(16))   // iPhone: its Divider
                 Button(action: retry) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: dp(6)) {
                         if retrying {
                             ProgressView().controlSize(.small)
                         } else {
@@ -475,8 +457,8 @@ struct KanbanStatusView: View {
                             .font(Font.hq(.subheadline).weight(.semibold))
                     }
                     .foregroundStyle(Color.hqTintText)
-                    .padding(.vertical, 12)
-                    .padding(.horizontal, 16)
+                    .padding(.vertical, dp(12))
+                    .padding(.horizontal, dp(16))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
@@ -485,13 +467,13 @@ struct KanbanStatusView: View {
             }
             .background(shape.fill(Theme.isDesktop ? Color.hqGroupedCard : Color(uiColor: HQPalette.card)))
             .overlay(shape.strokeBorder(Color(uiColor: Theme.isDesktop ? UIColor(Color.hqStroke) : HQPalette.cardEdge), lineWidth: HQShape.hairline))
-            .frame(maxWidth: DeviceWord.isMac ? 480 : .infinity)
+            .frame(maxWidth: DeviceWord.isMac ? dp(480) : .infinity)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, ListGutter.side)
-            .padding(.top, DeviceWord.isMac ? 28 : 8)
-            .padding(.bottom, 20)
+            .padding(.top, DeviceWord.isMac ? dp(28) : 8)
+            .padding(.bottom, dp(20))
         } else {
-            HStack(spacing: 10) {
+            HStack(spacing: dp(10)) {
                 ProgressView()
                 Text("Loading…")
                     .font(Font.hq(.subheadline))
@@ -499,7 +481,7 @@ struct KanbanStatusView: View {
             }
             .hqPictureBacking(capsule: true)   // [backdrop-cards]
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 40)
+            .padding(.vertical, dp(40))
         }
     }
 }

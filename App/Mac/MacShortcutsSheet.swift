@@ -28,14 +28,8 @@ import UIKit
                 return (element as? UIKeyCommand).map { [$0] } ?? []
             }
         }
-        let menus: [(String, [UIMenuElement])] = [
-            ("Hermes HQ", [KeyCommands.settingsItem()]),
-            ("File", KeyCommands.fileItems()),
-            ("Edit", KeyCommands.editItems()),
-            ("View", KeyCommands.viewItems()),
-            ("Chat", ChatMenuBar.menu().children),
-            ("Help", KeyCommands.helpItems()),
-        ]
+        // [one-table] The menus as `KeyCommands.table` lists them; Window is drawn apart (`window`), with its footer.
+        let menus = KeyCommands.table().filter { $0.menu != "Window" }
         var out: [Section] = []
         var place: [Selector: (section: Int, row: Int)] = [:]   // a command's row, for its second keys
         for (title, elements) in menus {
@@ -87,27 +81,8 @@ import UIKit
         return Section(title: "Window", rows: rows, footer: footer)
     }
 
-    /// A key as the menu bar draws it: ⌃⌥⇧⌘ then the key ("⇧⌘F", "⌘↩", "⎋").
-    static func keyName(_ input: String, _ flags: UIKeyModifierFlags) -> String {
-        var out = ""
-        if flags.contains(.control) { out += "⌃" }
-        if flags.contains(.alternate) { out += "⌥" }
-        if flags.contains(.shift) { out += "⇧" }
-        if flags.contains(.command) { out += "⌘" }
-        switch input {
-        case "\r": out += "↩"
-        case "\t": out += "⇥"
-        case " ": out += "Space"
-        case UIKeyCommand.inputEscape: out += "⎋"
-        case UIKeyCommand.inputDelete: out += "⌫"
-        case UIKeyCommand.inputUpArrow: out += "↑"
-        case UIKeyCommand.inputDownArrow: out += "↓"
-        case UIKeyCommand.inputLeftArrow: out += "←"
-        case UIKeyCommand.inputRightArrow: out += "→"
-        default: out += input.uppercased()
-        }
-        return out
-    }
+    /// A key as the menu bar draws it (`KeyCommands.keyName`, the one table's).
+    static func keyName(_ input: String, _ flags: UIKeyModifierFlags) -> String { KeyCommands.keyName(input, flags) }
 
     /// A key as `keyName` draws it, in words for VoiceOver ("⇧⌘F" → "Shift Command F").
     static func spokenKey(_ drawn: String) -> String {
@@ -182,13 +157,7 @@ private final class KeyShortcutsList: UITableViewController {
     override func tableView(_ tableView: UITableView, willDisplayHeaderView view: UIView, forSection section: Int) {
         guard let header = view as? UITableViewHeaderFooterView else { return }
         let title = sections[section].title
-        var content = UIListContentConfiguration.header().hqScaled()
-        if Theme.isDesktop {
-            content.attributedText = NSAttributedString(string: title.uppercased(), attributes: DesktopLayout.labelAttributes())
-        } else {
-            content.text = title
-        }
-        header.contentConfiguration = content.hqMacSectionHeader()
+        header.contentConfiguration = HQSectionHeaderStyle.content(title)   // [design-study step 2] the one section header
         header.accessibilityLabel = title
     }
 

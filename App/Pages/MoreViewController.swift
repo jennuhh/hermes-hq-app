@@ -11,6 +11,11 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
     private var dataSource: UICollectionViewDiffableDataSource<String, String>!
     /// [morepages] More search behind the bar's magnifier (docs/spec/3x-morepages.md §18): App/Pages/More/MoreSearchUI.swift.
     private var searchUI: MoreSearchUI?
+    private var notificationTokens: [NSObjectProtocol] = []
+
+    isolated deinit {
+        notificationTokens.forEach(NotificationCenter.default.removeObserver)
+    }
     /// ⌘F on More, and ⌘K (Open Quickly) from anywhere: the bar's search opened with the caret in it.
     func openSearchFromKeyboard() { searchUI?.capsule?.openSearch() }
     /// [mac] Open Quickly's finder and opener (`MacOpenQuickly`): More's own search, so a result opens as it does here.
@@ -25,7 +30,7 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     /// [soft-cards] Over the first group's rows on Soft Cards.
-    private static let firstTop: CGFloat = 22
+    private static let firstTop: CGFloat = MacIdiom.pt(22)
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -55,6 +60,13 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
                 let gap = MoreMetrics.sectionGap
                 section.contentInsets.top = min(section.contentInsets.top, gap / 2)
                 section.contentInsets.bottom = min(section.contentInsets.bottom, gap / 2)
+            }
+            if MacIdiom.on {
+                // [mac-idiom] The grouped cards' side margin as the iPad idiom drew it: 16 pt, 12.3 on the screen (exact,
+                // as half a point more wrapped the gateway card's facts). The Mac idiom's own stood each card 4 pt in.
+                section.contentInsetsReference = .none
+                section.contentInsets.leading = environment.container.effectiveContentInsets.leading + 16 * MacIdiom.design
+                section.contentInsets.trailing = environment.container.effectiveContentInsets.trailing + 16 * MacIdiom.design
             }
             // Owner 2026-11-09: the website and GitHub buttons under the last group.
             if let self, index == self.current.count - 1 {
@@ -133,12 +145,7 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
 
     /// A group's name as More draws it.
     static func headerContent(_ text: String?) -> UIContentConfiguration {
-        var content = UIListContentConfiguration.header().hqScaled()
-        content.text = text
-        if Theme.isDesktop, let text = content.text {   // [desktoplook2] the desktop's label
-            content.attributedText = NSAttributedString(string: text.uppercased(), attributes: DesktopLayout.labelAttributes())
-        }
-        return content.hqMacSectionHeader()   // [mac] Stress test 2026-10-28 #52
+        HQSectionHeaderStyle.content(text)   // [design-study step 2] the one section header
     }
 
     /// A row's tile (or glyph), title and status as More draws them in the current skin.
@@ -151,7 +158,7 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
         let side = HQFont.scaled(29)
         content.image = Self.tile(row, side: side)
         content.imageProperties.maximumSize = CGSize(width: side, height: side)
-        content.imageToTextPadding = 14
+        content.imageToTextPadding = dp(14)
         content.directionalLayoutMargins.top = MoreMetrics.rowPad      // [compact] as tall as a Settings row
         content.directionalLayoutMargins.bottom = MoreMetrics.rowPad
         if Theme.inkIcons == .plain {   // [paper-icons] the glyph alone in the theme's text, in the tile's column
@@ -161,10 +168,10 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
         }
         if Theme.isDesktop {   // [desktoplook2] the desktop's small monochrome glyph, no coloured tile (css:157-162)
             content.image = Self.glyph(row)
-            content.imageProperties.maximumSize = CGSize(width: 20, height: 20)
-            content.imageProperties.reservedLayoutSize = CGSize(width: 20, height: 20)
+            content.imageProperties.maximumSize = CGSize(width: dp(20), height: dp(20))
+            content.imageProperties.reservedLayoutSize = CGSize(width: dp(20), height: dp(20))
             content.imageProperties.tintColor = HQPalette.label2
-            content.imageToTextPadding = 12
+            content.imageToTextPadding = dp(12)
             content.textProperties.font = HQFont.preferred(.callout)
         }
         if DeviceWord.isMac {
@@ -204,7 +211,7 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
     /// The rest of `viewDidLoad`: what reloads the list, the search, and [mac] the bar's hairline.
     private func installObservers() {
         // [capabilities] issue counts change while More is on screen: reconfigure in place (no scroll jump).
-        NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
+        notificationTokens.append(NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {                       // [desktoplook2] rows, glyphs and the outline follow the look
                 guard let self else { return }
                 self.reload()
@@ -213,13 +220,13 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
                 self.updateEdgeLine()   // [mac] Stress test 2026-10-28 round 6
                 #endif
             }
-        }
-        NotificationCenter.default.addObserver(forName: ServerIssues.didChange, object: nil, queue: .main) { [weak self] _ in
+        })
+        notificationTokens.append(NotificationCenter.default.addObserver(forName: ServerIssues.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reload() }
-        }
-        NotificationCenter.default.addObserver(forName: AddOnReminder.didChange, object: nil, queue: .main) { [weak self] _ in
+        })
+        notificationTokens.append(NotificationCenter.default.addObserver(forName: AddOnReminder.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reload() }   // [addon-reminder] Settings' badge
-        }
+        })
         reload()
         searchUI = MoreSearchUI(host: self, sections: sections)   // [morepages] §18
         #if targetEnvironment(macCatalyst)
@@ -389,7 +396,7 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
     static func glyph(_ row: MoreRow, configuration: UIImage.SymbolConfiguration? = nil) -> UIImage? {
         // [more-bots] The Bots tab's drawn head is solid for the system bar and the tile: here its outline, as its own bars draw it.
         if let image = row.image { return (TabIcons.redrawn(image, pointSize: 15) ?? image).withRenderingMode(.alwaysTemplate) }
-        let config = configuration ?? UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)
+        let config = configuration ?? UIImage.SymbolConfiguration(pointSize: MacIdiom.half(15), weight: .regular)
         return row.symbol.flatMap { symbol in
             if symbol.hasSuffix(".fill"), let outline = UIImage(systemName: String(symbol.dropLast(".fill".count)), withConfiguration: config) {
                 return outline
@@ -483,7 +490,7 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
         // [mac] Round 7: kept, so closing the page puts the list back (`unrevealOnMac`).
         let start = collectionView.contentOffset
         if afterReveal.map({ abs($0.y - start.y) >= 0.5 }) ?? true { beforeReveal = start }
-        collectionView.scrollRectToVisible(frame.insetBy(dx: 0, dy: -12), animated: false)
+        collectionView.scrollRectToVisible(frame.insetBy(dx: 0, dy: -dp(12)), animated: false)
         afterReveal = collectionView.contentOffset
     }
 }
@@ -511,7 +518,7 @@ final class MoreLinksFooter: UICollectionReusableView {
     ]
 
     private let stack = UIStackView()
-    private let buttons = links.map { _ in UIButton(type: .system) }
+    private let buttons = links.map { _ in UIButton(type: .system).hqPad() }
     /// [backdrop-ink] Owner 2026-11-15 (More on a night sky, Soft Cards): "Look at … link pills at bottom." The two
     /// buttons stand on the page itself, not on a card: iOS's grey capsule with label 2 on it was dark on the dark
     /// picture. While the page's picture shows with Soft Cards on, each stands on a soft capsule of the cards' own
@@ -523,12 +530,12 @@ final class MoreLinksFooter: UICollectionReusableView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         stack.axis = .horizontal
-        stack.spacing = 10
+        stack.spacing = dp(10)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 20),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -40),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: dp(20)),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(40)),
             stack.centerXAnchor.constraint(equalTo: centerXAnchor),
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: layoutMarginsGuide.leadingAnchor),
         ])
@@ -602,7 +609,7 @@ final class MoreLinksFooter: UICollectionReusableView {
             var config = soft ? UIButton.Configuration.plain() : UIButton.Configuration.gray()
             config.cornerStyle = .capsule
             config.imagePadding = 6
-            config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+            config.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(12), bottom: dp(6), trailing: dp(12))
             let font = HQFont.preferred(.footnote)
             // [Mac AAA 2026-11-16] The glyph from the words' own font: the system's footnote style is the iPhone's size,
             // so on the Mac (text a step larger) the globe and </> came out about two-thirds of the words' height.
@@ -641,6 +648,6 @@ final class MoreLinksFooter: UICollectionReusableView {
 
 /// [compact] The More list's spacing in the iOS look (owner 2026-10-17: things too tall).
 enum MoreMetrics {
-    static let sectionGap: CGFloat = 20
-    static let rowPad: CGFloat = 8
+    static let sectionGap: CGFloat = MacIdiom.pt(20)
+    static let rowPad: CGFloat = MacIdiom.pt(8)
 }

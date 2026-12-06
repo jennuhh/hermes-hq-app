@@ -200,12 +200,12 @@ final class GoalTeamHost: UIHostingController<HQScaledRoot<GoalTeamView>> {
 struct GoalTeamView: View {
     @Bindable var model: GoalTeamModel
     var onHeight: (CGFloat) -> Void = { _ in }
-    @ScaledMetric(relativeTo: .body) private var faceSize: CGFloat = 28
+    @ScaledMetric(relativeTo: .body) private var faceSize: CGFloat = dp(28)
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                     Text("Bots")
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.hqLabel2)
@@ -217,15 +217,15 @@ struct GoalTeamView: View {
                     if DeviceWord.isMac {
                         Button { model.done() } label: {
                             Image(systemName: "xmark").font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel2)
-                                .frame(width: 24, height: 24).contentShape(Rectangle())
+                                .frame(width: dp(24), height: dp(24)).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .hqIconLabel("Close")
                         .accessibilityIdentifier("sheet.close")
                     }
                 }
-                .padding(.top, 16)
-                .padding(.bottom, 6)
+                .padding(.top, dp(16))
+                .padding(.bottom, dp(6))
 
                 ForEach(model.bots, id: \.id) { bot in row(bot) }
 
@@ -233,28 +233,28 @@ struct GoalTeamView: View {
                     .font(Font.hq(.footnote))
                     .foregroundStyle(Color.hqLabel2)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 10)
+                    .padding(.top, dp(10))
                     .accessibilityIdentifier("goal.team.note")
 
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     if model.pick.lead != nil { reviewMenu }
                     Spacer(minLength: 8)
                     Button { model.done() } label: {
                         Text("Done")
                             .font(Font.hq(.subheadline).weight(.semibold))
                             .foregroundStyle(Color.hqOnTint)
-                            .padding(.horizontal, 18)
-                            .frame(minHeight: 36)
+                            .padding(.horizontal, dp(20))
+                            .frame(minHeight: dp(36))
                             .background(Capsule().fill(Color.hqTint))
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("goal.team.done")
                 }
-                .padding(.top, 12)
-                .padding(.bottom, 14)
+                .padding(.top, dp(12))
+                .padding(.bottom, dp(14))
             }
-            .padding(.leading, 18)
+            .padding(.leading, dp(20))
             .padding(.trailing, 18 + ScrollBarLane.listTrailing)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
@@ -266,9 +266,9 @@ struct GoalTeamView: View {
     private func row(_ bot: (id: String, name: String, head: JSONValue?)) -> some View {
         let on = model.pick.has(bot.id)
         let leads = model.pick.lead == bot.id
-        return HStack(spacing: 10) {
+        return HStack(spacing: dp(10)) {
             Button { model.toggle(bot.id) } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: dp(10)) {
                     Image(systemName: on ? "checkmark.circle.fill" : "circle")
                         .font(Font.hq(.title3))
                         .foregroundStyle(on ? Color.hqTint : Color.hqLabel3)
@@ -281,7 +281,7 @@ struct GoalTeamView: View {
                             .accessibilityIdentifier("goal.team.leads.\(bot.id)")
                     }
                 }
-                .frame(minHeight: 44)
+                .frame(minHeight: dp(44))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -297,8 +297,8 @@ struct GoalTeamView: View {
                     Text("Make Lead")
                         .font(Font.hq(.footnote).weight(.medium))
                         .foregroundStyle(Color.hqTintText)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 30)
+                        .padding(.horizontal, dp(10))
+                        .frame(minHeight: dp(30))
                         .background(Capsule().fill(Color.hqFill3))
                         .contentShape(Capsule())
                 }

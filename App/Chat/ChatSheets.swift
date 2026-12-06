@@ -84,7 +84,7 @@ final class ChatBlocksViewController: UIViewController {
         scroll.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll)
         stack.axis = .vertical
-        stack.spacing = 8
+        stack.spacing = dp(8)
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -92,8 +92,8 @@ final class ChatBlocksViewController: UIViewController {
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 8),
-            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: dp(8)),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -dp(24)),
         ])
         // [glass-design] In the iOS look the blocks take the grouped cards' edges (the view's margins: Chat Info's,
         // Models' rows), so every sheet's cards line up; the Desktop Look keeps its 16 pt.
@@ -107,8 +107,8 @@ final class ChatBlocksViewController: UIViewController {
             #else
             let sides: UILayoutGuide = scroll.frameLayoutGuide
             #endif
-            stack.leadingAnchor.constraint(equalTo: sides.leadingAnchor, constant: 16).isActive = true
-            stack.trailingAnchor.constraint(equalTo: sides.trailingAnchor, constant: -16).isActive = true
+            stack.leadingAnchor.constraint(equalTo: sides.leadingAnchor, constant: dp(16)).isActive = true
+            stack.trailingAnchor.constraint(equalTo: sides.trailingAnchor, constant: -dp(16)).isActive = true
         }
         if let heading, !heading.isEmpty {
             let title = UILabel()
@@ -131,11 +131,11 @@ final class ChatBlocksViewController: UIViewController {
             words.text = note
             words.accessibilityIdentifier = "sheet.note"
             stack.addArrangedSubview(words)
-            stack.setCustomSpacing(14, after: words)
+            stack.setCustomSpacing(dp(14), after: words)
         }
         if actionsFirst, let row = actionRow() {
             stack.addArrangedSubview(row)
-            stack.setCustomSpacing(18, after: row)
+            stack.setCustomSpacing(dp(20), after: row)
         }
         for block in blocks {
             let label = UILabel()
@@ -144,10 +144,10 @@ final class ChatBlocksViewController: UIViewController {
             label.textColor = ChatPalette.label2
             label.text = block.label
             stack.addArrangedSubview(label)
-            stack.setCustomSpacing(6, after: label)
+            stack.setCustomSpacing(dp(6), after: label)
             let card = ChatCopyBlock(text: block.text, mono: block.mono)
             stack.addArrangedSubview(card)
-            stack.setCustomSpacing(18, after: card)
+            stack.setCustomSpacing(dp(20), after: card)
         }
         if !actionsFirst, let row = actionRow() { stack.addArrangedSubview(row) }
     }
@@ -156,7 +156,7 @@ final class ChatBlocksViewController: UIViewController {
         guard !footer.isEmpty else { return nil }
         let row = UIStackView()
         row.axis = .horizontal
-        row.spacing = 12
+        row.spacing = dp(12)
         row.alignment = .center
         for action in footer {
             // [glass-design] A solid capsule like the cards, not glass on the glass (GlassSheetKit).
@@ -171,7 +171,7 @@ final class ChatBlocksViewController: UIViewController {
             config.image = action.image
             config.imagePadding = 6
             if !GlassSheetKit.designed { config.buttonSize = .medium }
-            let button = UIButton(configuration: config, primaryAction: action)
+            let button = UIButton(configuration: config, primaryAction: action).hqPad()
             button.accessibilityIdentifier = "sheet.\(action.title.lowercased().replacingOccurrences(of: " ", with: "-"))"
             row.addArrangedSubview(button)
         }
@@ -186,7 +186,7 @@ final class ChatBlocksViewController: UIViewController {
         let inner = max(120, width - (GlassSheetKit.designed ? max(margins, 32) : 32))
         let size = stack.systemLayoutSizeFitting(CGSize(width: inner, height: UIView.layoutFittingCompressedSize.height),
                                                  withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
-        return ceil(size.height) + 8 + 24
+        return ceil(size.height) + dp(8) + dp(24)
     }
 }
 
@@ -202,7 +202,7 @@ final class ChatCopyBlock: UIView {
         body.isEditable = false
         body.isScrollEnabled = false
         body.backgroundColor = .clear
-        body.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        body.textContainerInset = UIEdgeInsets(top: dp(12), left: dp(12), bottom: dp(12), right: dp(12))
         body.textContainer.lineFragmentPadding = 0
         let footnote = HQFont.preferred(.footnote)
         body.font = mono ? UIFontMetrics(forTextStyle: .footnote).scaledFont(for: HQFont.mono(ofSize: 13, weight: .regular))
@@ -253,8 +253,8 @@ enum ChatStepSheet {
         if let detail {
             if call.state == .failed { add("Error", detail.errorText) }
             add("Output", detail.stdout ?? detail.detail)
-            add("Error output", detail.stderr)
-            if let code = detail.exitCode { add("Exit code", String(code)) }
+            add("Error Output", detail.stderr)
+            if let code = detail.exitCode { add("Exit Code", String(code)) }
             add("Changes", detail.inlineDiff)
             // Nothing but a summary (a cached copy with no output kept): still say what the step returned.
             if blocks.count <= 1, detail.errorText == nil { add(call.state == .failed ? "Error" : "Output", call.summary) }
@@ -279,12 +279,7 @@ enum ChatErrorDetailsSheet {
         copy = UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { action in
             UIPasteboard.general.string = details
             Haptics.play(.success)
-            if let button = action.sender as? UIButton {
-                var config = button.configuration
-                config?.title = "Copied"
-                config?.image = UIImage(systemName: "checkmark")
-                button.configuration = config
-            }
+            HQToast.copied(over: action.sender as? UIView)   // [toast] the one "Copied"
         }
         let words = ErrorPlainWords.explain(details)
         var actions: [UIAction] = [copy]
@@ -410,7 +405,7 @@ private final class ChatInfoList: UITableViewController {
     }
 
     private func macHeader() -> UIView {
-        let header = UIView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 60))
+        let header = UIView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: dp(60)))
         let face = HeadView(side: 36)
         face.configure(raw: head, profile: profile)
         let title = UILabel()
@@ -429,30 +424,30 @@ private final class ChatInfoList: UITableViewController {
             // [Mac AAA 2026-11-16] In the Chat Info sheet the rows sit inside the sheet's safe area (the table moves its
             // cells' content in by it), so the face did too: it stood 11 pt left of every label under it.
             face.leadingAnchor.constraint(equalTo: inSheet ? header.safeAreaLayoutGuide.leadingAnchor : header.leadingAnchor,
-                                          constant: panel ? InspectorLook.margin : 20),
+                                          constant: panel ? InspectorLook.margin : dp(20)),
             face.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            face.widthAnchor.constraint(equalToConstant: 36),
-            face.heightAnchor.constraint(equalToConstant: 36),
-            title.leadingAnchor.constraint(equalTo: face.trailingAnchor, constant: 12),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -20),
+            face.widthAnchor.constraint(equalToConstant: dp(36)),
+            face.heightAnchor.constraint(equalToConstant: dp(36)),
+            title.leadingAnchor.constraint(equalTo: face.trailingAnchor, constant: dp(12)),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -dp(20)),
             title.centerYAnchor.constraint(equalTo: face.centerYAnchor),
         ])
         return header
     }
 
     private func macFooter() -> UIView {
-        let footer = UIView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 56))
+        let footer = UIView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: dp(56)))
         var config = UIButton.Configuration.hqPush()
         config.title = "Copy Chat Info"
-        let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.copyAll() })
+        let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.copyAll() }).hqPad()
         button.accessibilityIdentifier = "info.copy-all"
         button.translatesAutoresizingMaskIntoConstraints = false
         footer.addSubview(button)
         NSLayoutConstraint.activate([
             panel ? button.leadingAnchor.constraint(equalTo: inSheet ? footer.safeAreaLayoutGuide.leadingAnchor : footer.leadingAnchor,
                                                     constant: InspectorLook.margin)   // [Mac AAA 2026-11-16] the labels' edge
-                : button.trailingAnchor.constraint(equalTo: footer.trailingAnchor, constant: -20),
-            button.topAnchor.constraint(equalTo: footer.topAnchor, constant: panel ? 14 : 4),
+                : button.trailingAnchor.constraint(equalTo: footer.trailingAnchor, constant: -dp(20)),
+            button.topAnchor.constraint(equalTo: footer.topAnchor, constant: panel ? dp(14) : dp(4)),
         ])
         return footer
     }
@@ -460,10 +455,10 @@ private final class ChatInfoList: UITableViewController {
     /// [chatinfo-tidy] Owner 2026-11-10 (design pick 8): the face and the name on one line (a 40 pt face, the name in
     /// Headline beside it), so the rows start at the top of the sheet. The chat's title pill, right above the sheet,
     /// already shows the same face and name at full size.
-    static let phoneFace: CGFloat = 40
+    static let phoneFace: CGFloat = MacIdiom.pt(40)
 
     private func phoneHeader() -> UIView {
-        let header = UIView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 64))
+        let header = UIView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: dp(64)))
         let face = HeadView(side: Self.phoneFace)
         face.configure(raw: head, profile: profile)
         face.translatesAutoresizingMaskIntoConstraints = false
@@ -478,12 +473,12 @@ private final class ChatInfoList: UITableViewController {
         header.addSubview(face)
         header.addSubview(title)
         NSLayoutConstraint.activate([
-            face.leadingAnchor.constraint(equalTo: header.layoutMarginsGuide.leadingAnchor, constant: 4),
+            face.leadingAnchor.constraint(equalTo: header.layoutMarginsGuide.leadingAnchor, constant: dp(4)),
             face.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             face.widthAnchor.constraint(equalToConstant: Self.phoneFace),
             face.heightAnchor.constraint(equalToConstant: Self.phoneFace),
-            title.leadingAnchor.constraint(equalTo: face.trailingAnchor, constant: 12),
-            title.trailingAnchor.constraint(equalTo: header.layoutMarginsGuide.trailingAnchor, constant: -4),
+            title.leadingAnchor.constraint(equalTo: face.trailingAnchor, constant: dp(12)),
+            title.trailingAnchor.constraint(equalTo: header.layoutMarginsGuide.trailingAnchor, constant: -dp(4)),
             title.centerYAnchor.constraint(equalTo: header.centerYAnchor),
         ])
         headerTitle = title
@@ -494,19 +489,28 @@ private final class ChatInfoList: UITableViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         refresh()
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
+        ticker?.invalidate()
+        // [battery] 1 s tick with tolerance (was 0.5 s untoleranced) and skips work while occluded/away.
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, AppVisibility.shared.isVisible else { return }
+                self.refresh()
+            }
+        }
+        timer.tolerance = 0.25
         RunLoop.main.add(timer, forMode: .common)
         ticker = timer
         if commandsTask == nil, let live = source.live, live.offersRunningCommands {
             commandsTask = Task { [weak self] in
                 while !Task.isCancelled {
                     guard let list = await live.runningCommands() else {
-                        try? await Task.sleep(for: .seconds(3))
+                        await PowerPolls.wait(.seconds(5), floor: .zero)
                         continue
                     }
                     self?.show(commands: list)
                     if !live.offersRunningCommands { return }
-                    try? await Task.sleep(for: .seconds(3))
+                    let active = live.isRunning || !list.isEmpty
+                    await PowerPolls.wait(active ? .seconds(3) : .seconds(15), floor: .zero)
                 }
             }
         }
@@ -518,6 +522,11 @@ private final class ChatInfoList: UITableViewController {
         ticker = nil
         commandsTask?.cancel()
         commandsTask = nil
+    }
+
+    isolated deinit {
+        ticker?.invalidate()
+        commandsTask?.cancel()
     }
 
     private func show(commands next: [BackgroundProcess]) {
@@ -603,7 +612,7 @@ private final class ChatInfoList: UITableViewController {
         // [chatinfo-tidy] The name beside the face: the header is as tall as the taller of the two, 12 pt above and below.
         let beside = max(0, width - header.layoutMargins.left - header.layoutMargins.right - 8 - Self.phoneFace - 12)
         let titleHeight = title.sizeThatFits(CGSize(width: beside, height: .greatestFiniteMagnitude)).height
-        let height = ceil(max(Self.phoneFace, titleHeight) + 24)
+        let height = ceil(max(Self.phoneFace, titleHeight) + dp(24))
         guard abs(header.frame.height - height) > 0.5 || abs(header.frame.width - width) > 0.5 else { return }
         header.frame = CGRect(x: 0, y: 0, width: width, height: height)
         tableView.tableHeaderView = header
@@ -624,9 +633,7 @@ private final class ChatInfoList: UITableViewController {
     /// Desktop Look: the header is the look's label (capitals, tracked, small), as every other header in the look.
     override func tableView(_ tableView: UITableView, willDisplayHeaderView view: UIView, forSection section: Int) {
         guard section == commandSection, Theme.isDesktop, let header = view as? UITableViewHeaderFooterView else { return }
-        var content = UIListContentConfiguration.header().hqScaled()
-        content.attributedText = NSAttributedString(string: "Running Commands".uppercased(), attributes: DesktopLayout.labelAttributes())
-        header.contentConfiguration = content
+        header.contentConfiguration = HQSectionHeaderStyle.content("Running Commands")   // [design-study step 2] the one section header
         header.accessibilityLabel = "Running Commands"
     }
 
@@ -796,7 +803,7 @@ private final class ChatInfoList: UITableViewController {
         DebugHooks.recordText(text, as: "info-copy.txt")
 #endif
         Haptics.play(.success)
-        MenusHUD.show("Copied", in: view.window)
+        HQToast.copied(over: view.window)
     }
 
     override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,
@@ -808,7 +815,7 @@ private final class ChatInfoList: UITableViewController {
                 let copy = UIAction(title: "Copy Command", image: UIImage(systemName: "doc.on.doc")) { _ in
                     UIPasteboard.general.string = command.command
                     Haptics.play(.success)
-                    MenusHUD.show("Copied", in: self?.view.window)
+                    HQToast.copied(over: self?.view.window)
                 }
                 let stop = UIAction(title: "Stop Command", image: UIImage(systemName: "stop.circle"), attributes: .destructive) { _ in
                     self?.stop(command)
@@ -868,14 +875,14 @@ private final class ChatInfoNoteCell: UITableViewCell {
         stack.addArrangedSubview(row)
         stack.addArrangedSubview(bar)
         stack.axis = .vertical
-        stack.spacing = 8
+        stack.spacing = dp(8)
         bar.isHidden = true
         stack.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(stack)
         let margins = contentView.layoutMarginsGuide
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
-            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -12),
+            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: dp(12)),
+            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -dp(12)),
             stack.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
         ])
@@ -967,9 +974,9 @@ private final class ChatInfoFormCell: UITableViewCell {
         note.numberOfLines = 0
         column.axis = .vertical
         column.alignment = .fill
-        column.spacing = 2
+        column.spacing = dp(2)
         for view in [value, note, bar] as [UIView] { column.addArrangedSubview(view) }
-        column.setCustomSpacing(6, after: note)
+        column.setCustomSpacing(dp(6), after: note)
         for view in [label, column] as [UIView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(view)
@@ -978,20 +985,20 @@ private final class ChatInfoFormCell: UITableViewCell {
         beside = [
             labelWidth,
             label.firstBaselineAnchor.constraint(equalTo: value.firstBaselineAnchor),
-            label.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -9),
-            column.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 12),
-            column.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 9),
+            label.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -dp(10)),
+            column.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: dp(12)),
+            column.topAnchor.constraint(equalTo: contentView.topAnchor, constant: dp(10)),
         ]
         above = [
             label.trailingAnchor.constraint(lessThanOrEqualTo: margins.trailingAnchor),
-            label.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
+            label.topAnchor.constraint(equalTo: contentView.topAnchor, constant: dp(8)),
             column.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
-            column.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 2),
+            column.topAnchor.constraint(equalTo: label.bottomAnchor, constant: dp(2)),
         ]
         NSLayoutConstraint.activate([
             label.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
             column.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
-            column.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -9),
+            column.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -dp(10)),
         ] + beside)
         isAccessibilityElement = true
     }
@@ -1101,11 +1108,11 @@ private final class ChatInfoBar: UIView {
         super.init(frame: frame)
         backgroundColor = ChatPalette.fill3
         fill.backgroundColor = ChatPalette.tint
-        layer.cornerRadius = 2
+        layer.cornerRadius = dp(2)
         layer.masksToBounds = true
         addSubview(fill)
         isAccessibilityElement = false
-        heightAnchor.constraint(equalToConstant: 4).isActive = true
+        heightAnchor.constraint(equalToConstant: dp(4)).isActive = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }

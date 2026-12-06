@@ -82,6 +82,11 @@ struct ChatRowModel {
         // beyond it (the screen resets the model then; this keeps a late caller from trapping on the range).
         var lo = min(messages.count, max(builtFrom, min(lo, messages.count)))
         let sharedRows = UpdateGroups.Rows(input)
+        // Reach back past zero-row messages (silent/empty/steered-sealed) so the preceding visible message updates its
+        // `joinsBelow`, `tail`, and `spokenTime` to match a full build.
+        for _ in 0..<120 where lo > builtFrom && lo < messages.count && sharedRows.at(lo).isEmpty {
+            lo -= 1
+        }
         if lo < messages.count {
             let helperStart = sharedRows.helpers.widen(lo...lo).lowerBound
             if helperStart < builtFrom {

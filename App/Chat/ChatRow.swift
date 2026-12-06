@@ -236,6 +236,13 @@ nonisolated enum ToolNowRows {
         input.activity.style == .bottom && input.isRunning && m.role == .assistant && input.messages.last?.id == m.id
     }
 
+    /// A step in a few words ("reading package.json"); a message to another bot names it as the roster does
+    /// ("messaging Ivy", not its handle).
+    static func phrase(_ call: ToolCall, bots: [DeliveryMessages.Seat]) -> String {
+        guard call.name == BotDMs.tool, let target = ToolArgs.parse(call.argsText)["target"]?.string else { return ToolNow.phrase(call) }
+        return "messaging " + ToolNow.short(BotDMs.sender(target, roster: bots).name)
+    }
+
     /// The step the row names: the reply's newest step, running or just finished, until the reply writes. A finished
     /// one stays through the thinking after it (owner, 2026-10-27: the row never showed a step; on the phone 60% of
     /// steps ended in under a second and the thinking between them took ~4 s, so it said "is thinking…" nearly always).
@@ -405,7 +412,10 @@ nonisolated enum ChatRowBuilder {
             guard made.at(contextStart).isEmpty else { break }
             contextStart -= 1
         }
-        let contextEnd = min(messages.count, upper + 1)
+        var contextEnd = min(messages.count, upper + 1)
+        for _ in 0..<120 where contextEnd < messages.count && made.at(contextEnd - 1).isEmpty {
+            contextEnd += 1
+        }
         // [updates] Runs of small rows between real rows: one centred line each. The context reaches back to the start of
         // a run it is in, so the row above the range is the one a full build draws there (its line, not nothing).
         let groups = UpdateGroups.plan(input, range: contextStart..<contextEnd, rows: made)
@@ -424,6 +434,8 @@ nonisolated enum ChatRowBuilder {
             scan -= 1
         }
         let today = LocalDay.number(input.now)
+        // [receipts] Answered approvals' lines, by the message each goes under.
+        let receiptsAt = PromptRows.receiptPlaces(input.prompts?.receipts ?? [], messages: messages)
         // [idle] A run that spans day lines draws none inside it; the one over it, when it leads its message, names the
         // run's first and last days.
         var insideRun = Set<Int>()
@@ -460,6 +472,7 @@ nonisolated enum ChatRowBuilder {
                 if group.head == here { rows += UpdateGroups.rows(group, input: input, rows: made) }
             }
             if !input.threads.isEmpty { rows += ThreadRows.rows(under: m, input: input) }   // [threads]
+            if let receipts = receiptsAt[index] { rows += PromptRows.receiptRows(receipts, under: m, scope: input.scope) }   // [receipts]
             owners.append(contentsOf: Array(repeating: index, count: rows.count - before))
         }
         // Waiting capsule: the turn runs and nothing of the reply is visible yet. [questions] Not while the turn waits on
@@ -539,11 +552,7 @@ nonisolated enum ChatRowBuilder {
         // [thinking] The bot by name, not the model (owner, 2026-10-27: "Waiting for <model>" said nothing useful).
         // [toolnow] The newest step, in a few words ("Ivy is reading package.json…"), else "is thinking…" (before the first).
         let call = ToolNowRows.latest(input.messages.last)
-        let step = call.map { call in
-            // A message to another bot names it as the roster does ("messaging Ivy", not its handle).
-            guard call.name == BotDMs.tool, let target = ToolArgs.parse(call.argsText)["target"]?.string else { return ToolNow.phrase(call) }
-            return "messaging " + ToolNow.short(BotDMs.sender(target, roster: input.bots).name)
-        }
+        let step = call.map { ToolNowRows.phrase($0, bots: input.bots) }
         let label = ActivityRows.waitingLabel("\(input.speakerName) is \(step ?? "thinking")…", input: input)   // [activity] §8.2
         // No face on it (owner, 2026-10-27): the typing dots and the words only.
         var row = WaitingRow(label: label, since: TurnClock.start(turn))
@@ -1399,16 +1408,21 @@ nonisolated enum ChatRowBuilder {
             guard case .bubble(var bubble) = rows[r].kind, let mi = position[rows[r].messageId] else { continue }
             let message = messages[mi]
             // Joins with the row above / below: an adjacent bubble on the same side in the same message or run.
-            if r > 0, case .bubble(let above) = rows[r - 1].kind, above.mine == bubble.mine,
-               let ai = position[rows[r - 1].messageId], ai == mi || (ai == mi - 1 && joins(messages[ai], message)) {
-                bubble.joinsAbove = true
+            // Adjacent visible rows in `rows` already skip zero-row messages (silent turns, hidden steps, sealed empty
+            // replies around steers), so we don't require consecutive raw message indices.
+            var sameSpeakerAbove = false
+            if r > 0, case .bubble(let above) = rows[r - 1].kind, above.mine == bubble.mine {
+                if above.sender?.key == bubble.sender?.key { sameSpeakerAbove = true }
+                if let ai = position[rows[r - 1].messageId], ai == mi || joins(messages[ai], message) {
+                    bubble.joinsAbove = true
+                }
             }
             if r + 1 < rows.count, case .bubble(let below) = rows[r + 1].kind, below.mine == bubble.mine,
-               let bi = position[rows[r + 1].messageId], bi == mi || (bi == mi + 1 && joins(message, messages[bi])) {
+               let bi = position[rows[r + 1].messageId], bi == mi || joins(message, messages[bi]) {
                 bubble.joinsBelow = true
             }
             // Tail and time: the last bubble of the run's last message.
-            let nextJoins = mi + 1 < messages.count && joins(message, messages[mi + 1])
+            let nextJoins = bubble.joinsBelow
             // [threads] A thread hung under this message ends the run: what follows it stands apart.
             let cutBelow = r + 1 < rows.count && ThreadRows.isThread(rows[r + 1])
             let isRunEnd = !nextJoins || cutBelow
@@ -1426,7 +1440,10 @@ nonisolated enum ChatRowBuilder {
                 bubble.bylineSender = bubble.byline == nil ? nil : ownFace
             }
             rows[r].kind = .bubble(bubble)
-            rows[r].gapAbove = bubble.joinsAbove ? ChatMetrics.runGap : ChatMetrics.turnGap
+            // Any two directly adjacent bubbles from the same speaker (with no header, reaction, or chrome between
+            // them) share one even gap instead of jumping between `runGap` and `turnGap` across 5-minute boundaries or
+            // zero-row messages.
+            rows[r].gapAbove = sameSpeakerAbove ? ChatMetrics.runGap : ChatMetrics.turnGap
             // [chat-refine] Straight under the other side's bubble: the change of speaker's own gap.
             if r > 0, case .bubble(let above) = rows[r - 1].kind, above.mine != bubble.mine { rows[r].gapAbove = ChatMetrics.speakerGap }
             var hasher = Hasher()
@@ -1501,6 +1518,7 @@ nonisolated enum ChatRowBuilder {
             case .draft(let d): return d.isQuietFolded
             case .ask(let a): return a.isQuietFolded
             case .settled(let s): return s.isQuietFolded
+            case .receipt: return true   // [receipts]
             default: return false
             }
         case .activity(.tasksAdded(let t)):

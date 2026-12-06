@@ -96,7 +96,8 @@ import WebKit
         #if targetEnvironment(macCatalyst)
         4
         #else
-        3
+        if PowerState.shared.saving { return 1 }
+        return UIDevice.current.userInterfaceIdiom == .phone ? 2 : 3
         #endif
     }
 
@@ -121,6 +122,8 @@ import WebKit
     private var freshReadAt: [String: Int] = [:]
     /// Reusable off-screen WebView workers.
     private var workers: [SnapshotWorker] = []
+    /// [battery] Releases idle off-screen snapshot WebViews 20 s after the queue drains so WebContent processes don't stay alive.
+    private var idleDropTask: Task<Void, Never>?
     private var generations: [MediaContext: Int] = [:]
     private var waiting: [String: [(SnapshotResult) -> Void]] = [:]
     private var waitingMeta: [String: (themeKey: String, cancelOnModeChange: Bool)] = [:]
@@ -143,21 +146,50 @@ import WebKit
         contentCache.totalCostLimit = 64 << 20
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.dropWarmWebs() }
+            MainActor.assumeIsolated {
+                self?.dropWarmWebs()
+                self?.trimMetadata()
+            }
         }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.dropWarmWebs() }
+        }
+        center.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if AppVisibility.shared.isOccludedOrAway { self?.dropWarmWebs() }
+            }
         }
         center.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.cancelStaleThemeRequests() }
         }
     }
 
+    private func trimMetadata() {
+        let cap = 512
+        if fileHashes.count > cap { fileHashes.removeAll(keepingCapacity: true) }
+        if freshReadAt.count > cap { freshReadAt.removeAll(keepingCapacity: true) }
+        if heads.count > cap { heads.removeAll(keepingCapacity: true) }
+        if gone.count > cap { gone.removeAll(keepingCapacity: true) }
+        if generations.count > cap { generations.removeAll(keepingCapacity: true) }
+    }
+
     private func dropWarmWebs() {
+        idleDropTask?.cancel()
+        idleDropTask = nil
         for worker in workers where worker.busy { worker.dropWhenIdle = true }
         let idle = workers.filter { !$0.busy }
         workers.removeAll { !$0.busy }
         for worker in idle { worker.teardown() }
+    }
+
+    private func scheduleIdleDropIfDone() {
+        guard queue.isEmpty, !workers.contains(where: \.busy), !workers.isEmpty else { return }
+        idleDropTask?.cancel()
+        idleDropTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20), tolerance: .seconds(4))
+            guard !Task.isCancelled, let self, self.queue.isEmpty, !self.workers.contains(where: \.busy) else { return }
+            self.dropWarmWebs()
+        }
     }
 
     private func storeCache(_ image: UIImage, forKey key: String, in target: NSCache<NSString, UIImage>) {
@@ -200,6 +232,26 @@ import WebKit
     /// [tiles-v2] Last SHA-256 content hash seen for `path` in `context`.
     func lastHash(path: String, context: MediaContext) -> String? {
         fileHashes[Self.headKey(path, context)]
+    }
+
+    /// [battery] Fetches the page file once per generation and hashes it off `@MainActor` so callers like
+    /// `TileWidgetWriter` can skip off-screen `WKWebView` rendering entirely when HTML bytes are unchanged.
+    func freshenAndHash(path: String, name: String, context: MediaContext) async -> String? {
+        let hk = Self.headKey(path, context)
+        let rk = Self.readKey(path, context)
+        let gen = generations[context] ?? 0
+        let url: URL?
+        if freshReadAt[rk] == gen, let local = Self.cachedLocalFile(path: path, name: name, context: context) {
+            url = local
+        } else {
+            let readResult = await Self.read(path: path, name: name, context: context, headKey: hk, into: self)
+            if readResult.fromNetwork { freshReadAt[rk] = gen }
+            url = readResult.url
+        }
+        guard let url else { return nil }
+        let hash = await Task.detached(priority: .utility) { Self.contentHash(of: url) }.value
+        if let hash { fileHashes[hk] = hash }
+        return hash
     }
 
     /// A chat's turn ended: its pages may have changed.
@@ -398,7 +450,8 @@ import WebKit
             if readResult.fromNetwork { self.freshReadAt[rk] = gen }
             // [tiles-v2] Content-hash gating: if the exact HTML bytes were already rendered at this look + shape,
             // return immediately without touching WebKit.
-            let hash = Self.contentHash(of: url)
+            let hash = await Task.detached(priority: .utility) { Self.contentHash(of: url) }.value
+            guard self.waiting[k] != nil else { return }
             if let hash { self.fileHashes[hk] = hash }
             let contentKey = hash.map { "\($0)|\(theme)|\(shape.key)" }
             if let contentKey, let hit = self.contentCache.object(forKey: contentKey as NSString) {
@@ -482,6 +535,8 @@ import WebKit
     }
 
     private func drainQueue() {
+        idleDropTask?.cancel()
+        idleDropTask = nil
         while let jobIndex = nextJobIndex(), let worker = worker(for: queue[jobIndex]) {
             let job = queue.remove(at: jobIndex)
             worker.busy = true
@@ -506,6 +561,7 @@ import WebKit
                 self.drainQueue()
             }
         }
+        scheduleIdleDropIfDone()
     }
 
     fileprivate static let readyScript = """
@@ -532,6 +588,8 @@ import WebKit
         private var readySignal: CheckedContinuation<Void, Never>?
         private var pageSignaledReady = false
         private var drawCount = 0
+        private var activeNavigation: WKNavigation?
+        private var currentFile: URL?
 
         init(dark: Bool, themeKey: String, prelude: String) {
             self.dark = dark
@@ -571,6 +629,8 @@ import WebKit
             readySignal?.resume()
             readySignal = nil
             web.stopLoading()
+            web.pauseAllMediaPlayback()
+            web.loadHTMLString("", baseURL: nil)
             web.removeFromSuperview()
             web.configuration.userContentController.removeAllScriptMessageHandlers()
         }
@@ -591,16 +651,23 @@ import WebKit
                                size: CGSize(width: (shape.size.width / zoom).rounded(), height: (shape.size.height / zoom).rounded()))
             if web.superview !== window { window.addSubview(web) }
             defer {
-                // Keep the warm web view attached only while drawing so an idle window has no off-screen web views.
+                // [battery] Unload the snapshotted document immediately so its JS timers, CSS animations, and media stop
+                // burning CPU in WebContent while the warm worker sits idle in the pool.
+                activeNavigation = nil
+                currentFile = nil
+                web.stopLoading()
+                web.pauseAllMediaPlayback()
+                web.loadHTMLString("", baseURL: nil)
                 web.removeFromSuperview()
             }
             drawCount += 1
             let thisDraw = drawCount
             pageSignaledReady = false
             readySignal = nil
+            currentFile = url.standardizedFileURL
             let ok = await withCheckedContinuation { continuation in
                 loaded = continuation
-                web.loadPageFile(url)
+                activeNavigation = web.loadPageFile(url)
                 // [tiles] A page that never finishes loading (a picture or script from a server that never answers) is
                 // given up on, so the line of pictures behind it keeps moving.
                 Task { [weak self] in
@@ -761,11 +828,22 @@ import WebKit
             loaded = nil
         }
 
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finishLoad(true) }
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finishLoad(false) }
-        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finishLoad(false) }
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard navigation === activeNavigation else { return }
+            finishLoad(true)
+        }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            guard navigation === activeNavigation else { return }
+            finishLoad(false)
+        }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            guard navigation === activeNavigation else { return }
+            finishLoad(false)
+        }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            activeNavigation = nil
+            currentFile = nil
             onTerminate?(self)
             finishLoad(false)
             finishReady()
@@ -773,8 +851,15 @@ import WebKit
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-            // Only the page itself: nothing it does while being pictured leaves it.
-            decisionHandler(action.request.url?.isFileURL == true || action.targetFrame?.isMainFrame == false ? .allow : .cancel)
+            guard let url = action.request.url else { decisionHandler(.cancel); return }
+            // Allow the idle blank unload when no snapshot navigation is active.
+            if activeNavigation == nil, url.absoluteString == "about:blank" { decisionHandler(.allow); return }
+            // Only the exact page file itself (and its #anchors) may load on main frame; subframes require public HTTPS.
+            if url.isFileURL, let target = currentFile, url.standardizedFileURL.path == target.path {
+                decisionHandler(.allow)
+                return
+            }
+            decisionHandler(action.targetFrame?.isMainFrame == false && PublicHostPolicy.publicHTTPS(url) ? .allow : .cancel)
         }
     }
 }
@@ -799,15 +884,15 @@ extension WKWebView {
     /// Loads a page's local file, reading it as UTF-8 when it says nothing of its encoding. WebKit reads a local file
     /// that declares no charset as Latin-1, so a bot's "·" or "—" showed as "Â·" / "â€”" in tiles and opened pages.
     /// Every page file the app shows (tile pictures, live tiles, the opened page, an HTML preview) loads here.
-    func loadPageFile(_ file: URL) {
+    @discardableResult
+    func loadPageFile(_ file: URL) -> WKNavigation? {
         let folder = file.deletingLastPathComponent()
         if let data = PageEncoding.utf8Undeclared(file) {
             // The file's own address stays its base: its pictures and scripts beside it load, and the page's link guard
             // still sees the page itself.
-            load(data, mimeType: "text/html", characterEncodingName: "UTF-8", baseURL: file)
-            return
+            return load(data, mimeType: "text/html", characterEncodingName: "UTF-8", baseURL: file)
         }
-        loadFileURL(file, allowingReadAccessTo: folder)
+        return loadFileURL(file, allowingReadAccessTo: folder)
     }
 }
 

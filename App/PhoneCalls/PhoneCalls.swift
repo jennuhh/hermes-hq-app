@@ -54,7 +54,7 @@ struct PhoneSettingsView: View {
         return PhoneConnectionResolver.nonCallControlWarning(selectedNumber: selectedNumber, connectionID: connection, apps: apps)
     }
     private var statusWords: String {
-        guard let setup else { return "Not connected" }
+        guard let setup else { return "Not Connected" }
         if savedConnectionInvalid { return "Connected, choose or create a Voice API connection" }
         return setup.ready ? "Ready" : "Connected, choose a number and assistant"
     }
@@ -84,23 +84,23 @@ struct PhoneSettingsView: View {
             if let notice { Section { Text(notice).foregroundStyle(Color.hqLabel2).accessibilityIdentifier("phone.settings.notice") } }
             if setup == nil {
                 Section {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: dp(6)) {
                         Text("1. In portal.samplehost.com, add credit and buy an active phone number.")
                         Text("2. Create an API key under Keys & Credentials and paste it above.")
                         Text("3. Hermes HQ sets up your Voice API connection and AI Assistant right here — then start calls from any chat via ⋯ › Phone Call or by asking your bot to call.")
                     }
                     .font(Font.hq(.footnote))
                     .foregroundStyle(Color.hqLabel2)
-                    .padding(.vertical, 2)
+                    .padding(.vertical, dp(2))
                     NavigationLink("Setup & how to use guide") {
                         PhoneGuideView().navigationTitle("Setup & how to use")
                     }
                     .accessibilityIdentifier("phone.settings.guide")
-                } header: { Text("How it works") }
+                } header: { Text("How It Works") }
             }
             if setup != nil {
                 Section {
-                    Picker("From number", selection: $number) {
+                    Picker("From Number", selection: $number) {
                         Text("Select").tag("")
                         ForEach(numbers) { Text($0.phone_number).tag($0.phone_number) }
                     }
@@ -109,7 +109,7 @@ struct PhoneSettingsView: View {
                             for: picked, numbers: numbers, apps: apps, current: connection
                         )
                     }
-                    Picker("Voice connection", selection: $connection) {
+                    Picker("Voice Connection", selection: $connection) {
                         Text("Select").tag("")
                         ForEach(connections) { Text($0.name).tag($0.id) }
                     }
@@ -152,7 +152,7 @@ struct PhoneSettingsView: View {
                                 .foregroundStyle(Color.hqLabel2)
                         }
                         if knownApps.isEmpty {
-                            Button(busy ? "Setting up…" : "Create Voice Connection") { createVoiceConnection() }
+                            Button(busy ? "Setting Up…" : "Create Voice Connection") { createVoiceConnection() }
                                 .disabled(busy)
                                 .accessibilityIdentifier("phone.settings.create-connection")
                         } else if selectedAppNeedsFix || savedConnectionInvalid {
@@ -171,12 +171,12 @@ struct PhoneSettingsView: View {
                     }
                 }
                 Section {
-                    Toggle("Record calls", isOn: $recordCalls).accessibilityIdentifier("phone.settings.record")
+                    Toggle("Record Calls", isOn: $recordCalls).accessibilityIdentifier("phone.settings.record")
                 } footer: {
                     Text("Recording is a setting on the chosen samplehost assistant, and Hermes HQ changes that setting there. When it is on, the assistant mentions in its opening turn that the call is recorded. Recordings stay in your samplehost account.")
                 }
                 Section {
-                    Toggle("Send call results to the chat", isOn: $sendResults).accessibilityIdentifier("phone.settings.results")
+                    Toggle("Send Call Results to the Chat", isOn: $sendResults).accessibilityIdentifier("phone.settings.results")
                 } footer: {
                     Text("When a call ends, Hermes HQ sends what happened (the outcome, questions and answers, and the transcript) into the chat the call was made from, so your agent knows.")
                 }
@@ -192,13 +192,13 @@ struct PhoneSettingsView: View {
                     }
                     .accessibilityIdentifier("phone.settings.guide")
                     if setup?.ready == true && !savedConnectionInvalid {
-                        NavigationLink("Check my setup") { PhoneSetupCheckView(accountID: accountID).navigationTitle("Check my setup") }
+                        NavigationLink("Check My Setup") { PhoneSetupCheckView(accountID: accountID).navigationTitle("Check My Setup") }
                             .accessibilityIdentifier("phone.settings.check")
-                        Button("Optimize assistant for calls") { optimizeAssistant() }.disabled(busy)
+                        Button("Optimize Assistant for Calls") { optimizeAssistant() }.disabled(busy)
                             .accessibilityIdentifier("phone.settings.optimize")
-                        NavigationLink("Call history") { PhoneHistoryView(accountID: accountID).navigationTitle("Call history") }
+                        NavigationLink("Call History") { PhoneHistoryView(accountID: accountID).navigationTitle("Call History") }
                             .accessibilityIdentifier("phone.settings.history")
-                        Button("Clear call history", role: .destructive) { confirmClear = true }
+                        Button("Clear Call History", role: .destructive) { confirmClear = true }
                             .disabled(!controller.calls.contains { !$0.active })
                             .accessibilityIdentifier("phone.settings.clear-history")
                     }
@@ -214,8 +214,8 @@ struct PhoneSettingsView: View {
         .hqGroupedPage()   // [desktoplook] the page follows the skin
         .task { await load() }
         .onDisappear { key = "" }
-        .confirmationDialog("Clear call history?", isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("Clear call history", role: .destructive) { controller.clearHistory() }
+        .confirmationDialog("Clear Call History?", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("Clear Call History", role: .destructive) { controller.clearHistory() }
             Button("Cancel", role: .cancel) { }
         } message: {
             Text("Ended calls and their transcripts leave this device. Nothing changes in samplehost.")

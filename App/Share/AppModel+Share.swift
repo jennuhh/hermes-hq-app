@@ -66,9 +66,10 @@ extension AppModel {
         guard let account, botsLoaded || !bots.isEmpty else { return }
         // [share] With several gateways saved, the sheet's "Send to" names this one (UX study 2026-10-21 #271).
         let gateway = signIn.store.accounts.count > 1 ? settingsHub.currentTitle : nil
-        ShareRosterWriter.shared.schedule(bots: bots, account: account.id, gateway: gateway)
+        let stored = signIn.store.stored(account)
+        ShareRosterWriter.shared.schedule(bots: bots, account: account.id, gateway: gateway, stored: stored)
         // [ask-bot] The Ask Bot shortcut's bots and Bot Chats, in both identities (it runs in the app, not the extension).
-        if let stored = signIn.store.stored(account), stored.hasSession {
+        if let stored, stored.hasSession {
             AskRoster.save(AskRoster.make(bots: bots, stored: stored, limit: Int(AttachmentStaging.maxItemBytes)))
         }
     }

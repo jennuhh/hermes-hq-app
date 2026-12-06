@@ -609,20 +609,20 @@ private struct ProviderListRow: View {
         // edge, so how many models show leads the second line; a provider turned off is grey and says "Off".
         let line = ProviderList.rowLine(row, catalog: catalog, prefs: prefs)
         let name = row.name(prefs)
-        HStack(spacing: 12) {
+        HStack(spacing: dp(12)) {
             Button(action: open) {
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     if let picked {
                         Image(systemName: picked ? "checkmark.circle.fill" : "circle")
                             .font(Font.hq(.title3))
                             .foregroundStyle(picked ? Color.hqTint : Color.hqLabel3)
                             .accessibilityHidden(true)
                     }
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text(name).foregroundStyle(line.off ? Color.hqLabel2 : Color.hqLabel).fixedSize(horizontal: false, vertical: true)
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                             Circle().fill(line.off ? Color.hqLabel3 : line.none ? Color.hqOrange : Color(uiColor: .systemGreen))
-                                .frame(width: 7, height: 7)
+                                .frame(width: dp(7), height: dp(7))
                                 .alignmentGuide(.firstTextBaseline) { d in d[.bottom] - 1 }
                                 .accessibilityHidden(true)
                             // Only the count is orange when there is nothing to pick; what the provider is stays grey.
@@ -694,7 +694,7 @@ private struct ProviderSelectBar: View {
         let anyOn = chosen.contains { !prefs.isOff($0.id) }
         let anyOff = chosen.contains { prefs.isOff($0.id) }
         let all = !rows.isEmpty && chosen.count == rows.count
-        VStack(spacing: 10) {
+        VStack(spacing: dp(10)) {
             HStack(alignment: .firstTextBaseline) {
                 Text(chosen.isEmpty ? "Select Providers" : "\(chosen.count) Selected")
                     .font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel).monospacedDigit()
@@ -708,29 +708,29 @@ private struct ProviderSelectBar: View {
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier("providers.select-all")
             }
-            HStack(spacing: 8) {
+            HStack(spacing: dp(8)) {
                 Button { act(.off) } label: { label("Turn Off") }
                     .hqProminentButtonStyle()
                     .disabled(!anyOn || busy)
                     .accessibilityIdentifier("providers.select-off")
                 Button { act(.on) } label: { label("Turn On") }
-                    .buttonStyle(.bordered)
+                    .hqBorderedButtonStyle(prominent: false)
                     .disabled(!anyOff || busy)
                     .accessibilityIdentifier("providers.select-on")
                 Button(role: .destructive) { act(.remove) } label: { label(busy ? "Removing…" : "Remove…") }
-                    .buttonStyle(.bordered)
+                    .hqBorderedButtonStyle(prominent: false)
                     .disabled(chosen.isEmpty || busy)
                     .accessibilityIdentifier("providers.select-remove")
             }
             .buttonBorderShape(.capsule)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(maxWidth: 520)
-        .hqGlassEffect(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .padding(.horizontal, 12)
-        .padding(.top, 6)
-        .padding(.bottom, 8)
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(12))
+        .frame(maxWidth: dp(520))
+        .hqGlassEffect(in: RoundedRectangle(cornerRadius: dp(24), style: .continuous))
+        .padding(.horizontal, dp(12))
+        .padding(.top, dp(6))
+        .padding(.bottom, dp(8))
         .frame(maxWidth: .infinity)   // no identifier of the bar's own: its controls would all take it
     }
 
@@ -948,7 +948,7 @@ struct ProviderPageView: View {
             // [provider-models] Owner 2026-11-10 (design pick 20): on the iPhone and iPad, Show All and Hide All sit on
             // the Models heading's line (as the list's first row they read as a model); the Mac keeps the row.
             if all.count > 1, DeviceWord.isMac, !off {
-                HStack(spacing: 20) {
+                HStack(spacing: dp(20)) {
                     Button("Show All") { setAll(all, hide: false, row) }
                         .disabled(!anyHidden || model.readOnly)
                         .accessibilityIdentifier("provider-models.show-all")
@@ -977,7 +977,7 @@ struct ProviderPageView: View {
             }
         } header: { HQSectionLabel {
             if all.count > 1, !DeviceWord.isMac, !off {
-                HStack(alignment: .firstTextBaseline, spacing: 16) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(16)) {
                     Text("Models")
                     Spacer(minLength: 8)
                     Button("Show All") { setAll(all, hide: false, row) }
@@ -1011,7 +1011,7 @@ struct ProviderPageView: View {
     private func modelRow(_ id: String, _ row: ManagedProvider) -> some View {
         let hidden = prefs.isHidden(provider: row.id, model: id)
         let added = prefs.extraModels(row.id).contains(id)
-        return HStack(spacing: 12) {
+        return HStack(spacing: dp(12)) {
             Button {
                 ProviderPages.renameModel(id, provider: row, model: model, router: router)
             } label: {
@@ -1019,13 +1019,13 @@ struct ProviderPageView: View {
                 // [provider-models] One line a model: its own id beside its name, in small type, when both fit; else
                 // the id under the name as before.
                 ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                         Text(name(id, row)).foregroundStyle(hidden ? Color.hqLabel2 : Color.hqLabel).lineLimit(1).fixedSize()
                         if !note.isEmpty {
                             Text(note).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(1).fixedSize()
                         }
                     }
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text(name(id, row)).foregroundStyle(hidden ? Color.hqLabel2 : Color.hqLabel)
                             .fixedSize(horizontal: false, vertical: true)
                         if !note.isEmpty {
@@ -1196,7 +1196,7 @@ struct ProviderPageView: View {
                     .hqMacPushButton(leading: true)
                     .accessibilityIdentifier("provider-page.test")
                 if let test {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                         Image(systemName: test.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                             .foregroundStyle(test.ok ? Color.green : Color.hqRed)
                         Text(test.summary).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)

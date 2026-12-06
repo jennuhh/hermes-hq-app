@@ -185,7 +185,7 @@ struct GuidePage<Content: View, Footer: View>: View {
 
     var body: some View {
         FirstRunScroll {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: dp(20)) {
                 Text(heading)
                     .font(Font.hq(.title).weight(.hqBold))
                     .foregroundStyle(Color.hqLabel)
@@ -203,21 +203,21 @@ struct GuidePage<Content: View, Footer: View>: View {
                         .transition(.opacity)
                 }
                 if Footer.self != EmptyView.self, !pinsFooter {
-                    VStack(spacing: 12) { footer }.padding(.top, 8)
+                    VStack(spacing: dp(12)) { footer }.padding(.top, dp(8))
                 }
             }
-            .frame(maxWidth: 440, alignment: .leading)
-            .padding(.horizontal, 24)
+            .frame(maxWidth: dp(440), alignment: .leading)
+            .padding(.horizontal, dp(24))
             .firstRunVerticalPadding(top: 8, bottom: 32, centred: layout?.centred == true)
             .frame(maxWidth: .infinity)
             .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.fade), fades: true), value: error)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if pinsFooter {
-                VStack(spacing: 12) { footer }
-                    .frame(maxWidth: 440)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 12)
+                VStack(spacing: dp(12)) { footer }
+                    .frame(maxWidth: dp(440))
+                    .padding(.horizontal, dp(24))
+                    .padding(.vertical, dp(12))
                     .frame(maxWidth: .infinity)
                     .background(Color.hqPage.ignoresSafeArea(edges: .bottom))
             }
@@ -236,10 +236,10 @@ extension GuidePage where Footer == EmptyView {
 
 struct GuideSteps: View {
     let steps: [String]
-    @ScaledMetric(relativeTo: .body) private var badge: CGFloat = 28
+    @ScaledMetric(relativeTo: .body) private var badge: CGFloat = dp(28)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: dp(20)) {
             ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                 GuideStepRow(number: index + 1, badge: badge) {
                     GuideParagraph(step, color: .hqLabel).accessibilityHidden(true)
@@ -258,7 +258,7 @@ struct GuideStepRow<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
             Text("\(number)")
                 .font(Font.hq(.subheadline).weight(.hqBold))
                 .foregroundStyle(Color.hqOnTint)   // [paper-ink]
@@ -274,9 +274,9 @@ struct GuideStepRow<Content: View>: View {
 struct GuideCard<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) { content }
-            .padding(.vertical, 14)
-            .padding(.horizontal, 16)
+        VStack(alignment: .leading, spacing: dp(12)) { content }
+            .padding(.vertical, dp(14))
+            .padding(.horizontal, dp(16))
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous).fill(Color(uiColor: HQPalette.groupedCard)))
     }
@@ -302,7 +302,7 @@ struct GuideBlock: View {
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
+            .padding(dp(12))
             .background(RoundedRectangle(cornerRadius: HQShape.radius(10, .control), style: .continuous).fill(Color(uiColor: HQPalette.fill3)))
             .accessibilityIdentifier(id ?? "")
     }
@@ -334,12 +334,12 @@ struct GuideDisclosure<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: dp(12)) {
             Button {
                 Haptics.play(.selection)   // a fold, as folds elsewhere
                 HQMotion.withAnimation(.smooth(duration: HQMotion.pane)) { open.toggle() }
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     Text(title).font(Font.hq(.body)).multilineTextAlignment(.leading)
                     Spacer(minLength: 8)
                     Image(systemName: "chevron.right")
@@ -348,7 +348,7 @@ struct GuideDisclosure<Content: View>: View {
                         .accessibilityHidden(true)
                 }
                 .foregroundStyle(Color.hqTint)
-                .frame(minHeight: 44)
+                .frame(minHeight: dp(44))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -375,8 +375,8 @@ struct CommandCard<Extra: View>: View {
         GuideCard {
             if let block { GuideBlock(text: block, id: id + ".command") }
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) { buttons }
-                VStack(spacing: 10) { buttons }
+                HStack(spacing: dp(10)) { buttons }
+                VStack(spacing: dp(10)) { buttons }
             }
             GuideStatusLine(text: feedback.status, id: id + ".status")
             extra
@@ -418,8 +418,8 @@ struct GuideTintedButton: View {
                 .font(Font.hq(.body).weight(.medium))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: fill ? .infinity : nil, minHeight: typeSize.isAccessibilitySize ? 44 : 30)
-                .padding(.horizontal, 4)
+                .frame(maxWidth: fill ? .infinity : nil, minHeight: typeSize.isAccessibilitySize ? dp(44) : dp(30))
+                .padding(.horizontal, dp(4))
         }
         .hqGlassButtonStyle()
         .tint(Color.hqTint)
@@ -433,7 +433,7 @@ struct GuideActionButton: View {
     let id: String
     var prominent = true
     let action: () -> Void
-    @ScaledMetric(relativeTo: .body) private var height: CGFloat = 34
+    @ScaledMetric(relativeTo: .body) private var height: CGFloat = dp(34)
 
     var body: some View {
         let button = Button(action: action) {
@@ -463,10 +463,10 @@ struct GuideTailnetToggle: View {
     var body: some View {
         let isOn = Binding(get: { reach.tailnetOnly }, set: { reach.tailnetOnly = $0 })
         // At the accessibility sizes the switch goes under the words: beside them it pushes the page past the screen.
-        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(10))) : AnyLayout(HStackLayout(spacing: dp(12)))
         GuideCard {
             layout {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(OnboardingCopy.Tailnet.toggleTitle).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                     Text(OnboardingCopy.Tailnet.toggleText).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 }
@@ -493,17 +493,17 @@ struct GuideChoiceRow: View {
     let text: String
     let id: String
     let action: () -> Void
-    @ScaledMetric(relativeTo: .body) private var icon: CGFloat = 36
+    @ScaledMetric(relativeTo: .body) private var icon: CGFloat = dp(36)
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 14) {
+            HStack(spacing: dp(14)) {
                 Image(systemName: symbol)
                     .font(Font.hq(.title2))
                     .foregroundStyle(Color.hqTint)
                     .frame(width: min(icon, 58))
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(title).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                     Text(text).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 }
@@ -512,21 +512,14 @@ struct GuideChoiceRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 SettingsChevron()
             }
-            .padding(.vertical, 14)
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
+            .padding(.vertical, dp(14))
+            .padding(.horizontal, dp(16))
+            .frame(maxWidth: .infinity, minHeight: dp(76), alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(GuideRowStyle())
+        .buttonStyle(HQPressStyle(rest: Color(uiColor: HQPalette.groupedCard), pressedFill: Color(uiColor: HQPalette.cellPressed), radius: HQShape.radius(14, .card)))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(id)
     }
 }
 
-private struct GuideRowStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous)
-                .fill(Color(uiColor: configuration.isPressed ? HQPalette.cellPressed : HQPalette.groupedCard)))
-    }
-}

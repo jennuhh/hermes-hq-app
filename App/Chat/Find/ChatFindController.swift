@@ -216,25 +216,25 @@ final class ChatFindBar: UIView {
     /// drew its ⓧ in the empty focused field whatever `clearButtonMode` said (setting `.never` while empty, round 1,
     /// changed nothing on screen), so the Mac's ⓧ is a right view this bar shows only over words.
     let field: UITextField = UITextField()
-    private let clearButton = UIButton(type: .system)
+    private let clearButton = UIButton(type: .system).hqPad()
     #else
     let field: UITextField = UISearchTextField()
     #endif
     private let countLabel = UILabel()
-    private let previousButton = UIButton(type: .system)
-    private let nextButton = UIButton(type: .system)
-    private let doneButton = UIButton(type: .system)
-    private let earlierButton = UIButton(type: .system)
+    private let previousButton = UIButton(type: .system).hqPad()
+    private let nextButton = UIButton(type: .system).hqPad()
+    private let doneButton = UIButton(type: .system).hqPad()
+    private let earlierButton = UIButton(type: .system).hqPad()
     var onPrevious: (() -> Void)?
     var onNext: (() -> Void)?
     var onDone: (() -> Void)?
     var onEarlier: (() -> Void)?
     /// The bar's height changed (the second line, the Search Earlier row): the transcript's top inset follows.
     var onHeightChange: ((CGFloat) -> Void)?
-    static let height: CGFloat = 48
+    static let height: CGFloat = MacIdiom.pt(48)
     /// The narrowest the field may get beside the controls before they move to their own line.
-    private static let minimumFieldWidth: CGFloat = 88
-    private static let arrowWidth: CGFloat = 44
+    private static let minimumFieldWidth: CGFloat = MacIdiom.pt(88)
+    private static let arrowWidth: CGFloat = MacIdiom.pt(44)
 
     /// Search Earlier Messages: not shown (nothing older, nothing typed), ready, or paging in.
     enum Earlier { case hidden, idle, loading }
@@ -303,7 +303,7 @@ final class ChatFindBar: UIView {
         done.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
             var a = a; a.font = doneFont; return a
         }
-        done.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6)
+        done.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(6), bottom: 0, trailing: dp(6))
         // [mac] Stress test 2026-10-28 #55: Done is the label colour, semibold, in both looks (was blue in one, black in the other).
         if DeviceWord.isMac { done.baseForegroundColor = HQPalette.label }
         doneButton.configuration = done
@@ -320,14 +320,14 @@ final class ChatFindBar: UIView {
         for row in [topRow, controlsRow] {
             row.axis = .horizontal
             row.alignment = .center
-            row.spacing = 4
+            row.spacing = dp(4)
         }
         topRow.addArrangedSubview(field)
         controlsRow.addArrangedSubview(controlsSpacer)
         arrange(stacked: false)
         let column = UIStackView(arrangedSubviews: [topRow, controlsRow, earlierButton])
         column.axis = .vertical
-        column.spacing = 2
+        column.spacing = dp(2)
         column.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(column)
         NSLayoutConstraint.activate([
@@ -335,15 +335,15 @@ final class ChatFindBar: UIView {
             glass.bottomAnchor.constraint(equalTo: bottomAnchor),
             glass.leadingAnchor.constraint(equalTo: leadingAnchor),
             glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            column.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 14),
-            column.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -8),
-            column.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: 4),
-            column.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -4),
-            topRow.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.height - 8),
+            column.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(14)),
+            column.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(8)),
+            column.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: dp(4)),
+            column.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -dp(4)),
+            topRow.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.height - dp(8)),
             previousButton.widthAnchor.constraint(equalToConstant: Self.arrowWidth),
             nextButton.widthAnchor.constraint(equalToConstant: Self.arrowWidth),
-            previousButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 40),
-            nextButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 40),
+            previousButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(40)),
+            nextButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(40)),
             heightAnchor.constraint(greaterThanOrEqualToConstant: Self.height),
         ])
         setCount("", canStep: false)
@@ -371,7 +371,7 @@ final class ChatFindBar: UIView {
         let row = stacked ? controlsRow : topRow
         if stacked { row.insertArrangedSubview(countLabel, at: 0) } else { row.addArrangedSubview(countLabel) }
         for view in controls.dropFirst() { row.addArrangedSubview(view) }
-        row.setCustomSpacing(10, after: countLabel)
+        row.setCustomSpacing(dp(10), after: countLabel)
         row.setCustomSpacing(0, after: previousButton)   // the arrows' 44 pt targets sit side by side
         controlsRow.isHidden = !stacked
     }
@@ -384,7 +384,7 @@ final class ChatFindBar: UIView {
         let font = countLabel.font ?? HQFont.preferred(.footnote)
         let count = ceil(("No Results Yet" as NSString).size(withAttributes: [.font: font]).width)
         let controls = 4 + count + 10 + Self.arrowWidth * 2 + 4 + doneButton.intrinsicContentSize.width
-        return width - 22 - controls < Self.minimumFieldWidth
+        return width - dp(22) - controls < Self.minimumFieldWidth
     }
 
     /// One bar is reused across opens: forget the height it last reported once it leaves, so the next open reports it
@@ -399,13 +399,13 @@ final class ChatFindBar: UIView {
         if wanted != stacked { arrange(stacked: wanted) }
         super.layoutSubviews()
         // A capsule while it is one line; a rounded card once it is taller, so the corners don't cut into the text.
-        let isCapsule = bounds.height <= Self.height + 4
+        let isCapsule = bounds.height <= Self.height + dp(4)
         #if targetEnvironment(macCatalyst)
         layer.cornerRadius = isCapsule ? bounds.height / 2 : 24   // [Mac glass 2026-11-17] the backing in the glass's shape
         #endif
         if isCapsule != capsule {
             capsule = isCapsule
-            glass.cornerConfiguration = isCapsule ? .capsule() : .corners(radius: .fixed(24))
+            glass.cornerConfiguration = isCapsule ? .capsule() : .corners(radius: .fixed(dp(24)))
         }
         if bounds.height > 0, abs(bounds.height - reportedHeight) > 0.5 {
             reportedHeight = bounds.height
@@ -450,7 +450,7 @@ final class ChatFindBar: UIView {
         var clear = UIButton.Configuration.plain()
         clear.image = UIImage(systemName: "xmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote))
         clear.baseForegroundColor = HQPalette.label3
-        clear.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 6)
+        clear.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(4), bottom: 0, trailing: dp(6))
         clearButton.configuration = clear
         clearButton.accessibilityLabel = "Clear Text"
         clearButton.accessibilityIdentifier = "chat.find.clear"
@@ -491,7 +491,7 @@ final class ChatFindBar: UIView {
         }
         config.showsActivityIndicator = state == .loading
         config.imagePadding = 6
-        config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 4, bottom: 6, trailing: 4)
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(4), bottom: dp(6), trailing: dp(4))
         earlierButton.configuration = config
         earlierButton.isEnabled = state == .idle
         let hidden = state == .hidden

@@ -56,7 +56,7 @@ import UIKit
     /// [duo] An iPhone that unfolds gets the iPad's: one pane on the outer screen and on the inner one held upright
     /// (626 pt), two held sideways (890 pt). Folding and unfolding resize the same window, as Stage Manager does.
     static func make(_ tabs: MainTabController, window: UIWindow?) -> UIViewController {
-        guard UIDevice.current.userInterfaceIdiom == .pad || foldable else { return tabs }
+        guard UIDevice.current.userInterfaceIdiom.hqPadLike || foldable else { return tabs }
         return RootSplitController(tabs: tabs, size: window?.bounds.size ?? .zero)
     }
 }

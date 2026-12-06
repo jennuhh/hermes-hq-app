@@ -7,8 +7,8 @@ import UIKit
 final class MacSidebarHeader: UIView {
     static let totalHeight: CGFloat = MacGlassShell.topBarHeight
 
-    private let searchButton = HeaderIconButton(symbol: "magnifyingglass", label: "Search", tip: "Search or jump to… (⌘K)", id: "mac-sidebar.search")
-    private let composeButton = HeaderIconButton(symbol: "square.and.pencil", label: "New Chat", tip: "New Chat (⌘N)", id: "mac-sidebar.compose")
+    private let searchButton = HeaderIconButton(symbol: "magnifyingglass", label: "Search", tip: KeyCommands.tooltip("Search or jump to…", for: KeyCommands.openQuickly), id: "mac-sidebar.search")
+    private let composeButton = HeaderIconButton(symbol: "square.and.pencil", label: "New Chat", tip: KeyCommands.tooltip("New Chat", for: KeyCommands.newChat), id: "mac-sidebar.compose")
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -25,6 +25,8 @@ final class MacSidebarHeader: UIView {
 
         addSubview(searchButton)
         addSubview(composeButton)
+        // [mac-crisp] Follow the window buttons' middle once the NSWindow is found.
+        NotificationCenter.default.addObserver(self, selector: #selector(chromeWindowAttached), name: MacGlassShell.didAttachWindow, object: nil)
 
         let drag = UIPanGestureRecognizer(target: self, action: #selector(handleDrag(_:)))
         drag.delegate = self
@@ -36,13 +38,20 @@ final class MacSidebarHeader: UIView {
         recolor()
     }
 
+    @objc private func chromeWindowAttached() { setNeedsLayout() }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        setNeedsLayout()
+    }
+
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         let topH = MacGlassShell.topBarHeight
-        let btnSize = min(topH - 8, (34 * MacSidebar.chrome).rounded())
-        let midY = topH / 2
+        let btnSize = min(topH - dp(8), (34 * MacSidebar.chrome).rounded())
+        let midY = MacGlassShell.chromeMidY(in: self, height: topH)
         let inset = MacSidebar.inset
 
         let composeX = bounds.width - inset - btnSize
@@ -96,7 +105,7 @@ private final class HeaderIconButton: UIControl {
         MacHover.drawsOwnHover(self)
 
         bg.isUserInteractionEnabled = false
-        bg.layer.cornerRadius = 8
+        bg.layer.cornerRadius = dp(8)
         bg.layer.cornerCurve = .continuous
         addSubview(bg)
 
@@ -132,9 +141,9 @@ private final class HeaderIconButton: UIControl {
         let dark = traitCollection.userInterfaceStyle == .dark
         icon.tintColor = isPointerOver ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.68 : 0.60)
         if isHighlighted {
-            bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.09)
+            bg.backgroundColor = HQPalette.label.withAlphaComponent(dark ? 0.14 : 0.09)
         } else if isPointerOver {
-            bg.backgroundColor = dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.055)
+            bg.backgroundColor = HQPalette.label.withAlphaComponent(dark ? 0.08 : 0.055)
         } else {
             bg.backgroundColor = .clear
         }

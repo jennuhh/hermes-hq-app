@@ -207,12 +207,15 @@ final class JobsStore {
         activatedOnce = true
         // [offline] §6.7: one read on return, never two. Change ticks that arrived while away are the throttle's pass
         // (pump below); otherwise one read, on screen or off (the tab's spinner may be out of date).
+        if returned { startBackstop() }
         if returned, !throttle.dirty { Task { await refresh() } }
         throttle.pump()
     }
 
     func appDidEnterBackground() {
         appActive = false
+        backstopTask?.cancel()
+        backstopTask = nil
         dueTask?.cancel()   // the read on return arms it again
         dueTask = nil
     }
@@ -236,14 +239,16 @@ final class JobsStore {
 
     private func startBackstop() {
         backstopTask?.cancel()
+        backstopTask = nil
+        guard appActive else { return }
         // A run that dies before Hermes marks the job writes no jobs.json, so no `cron.changed` says it ended.
         let gap = Self.backstopGap(changeEvents: changeEvents, runOut: runOut, onScreen: showing > 0, timing: timing)
         backstopTask = Task { [weak self] in
             while !Task.isCancelled {
                 // [offline] §6.9: stretched in Low Power Mode or when the phone is hot; re-armed on a power change.
                 await PowerPolls.wait(gap, floor: .zero)
-                guard !Task.isCancelled, let self else { return }
-                if self.appActive { await self.refresh(background: true) }
+                guard !Task.isCancelled, let self, self.appActive else { return }
+                await self.refresh(background: true)
             }
         }
     }

@@ -128,6 +128,15 @@ nonisolated struct BrowserScope: Sendable, Hashable {
         }
     }
 
+    /// The browser Watch Browser opens: a browser matching this chat's sessions if one is listed, else the bot's own
+    /// browser (newest use first). A bot keeps one standing Chrome shared across its chats, so opening Watch Browser
+    /// from a project chat or side chat that hasn't browsed yet (or after another chat used Chrome) still shows the
+    /// bot's browser instead of waiting forever on "Opening …'s Browser".
+    func viewerRow(in rows: [BrowserRow]) -> BrowserRow? {
+        if let matched = row(in: rows) { return matched }
+        return rows.sorted { $0.agentAt > $1.agentAt }.first { $0.profile == profile }
+    }
+
     /// The browser a chat's card speaks for: one this chat is driving now. The owner 2026-11-15: a bot browsing for
     /// its Bot Chat showed "Browsing…" on every chat of that bot. A bot has one Chrome, and the plugin's `session_ids`
     /// keeps the last sixteen chats that ever used it, so matching that history lit the card in every chat that had
@@ -586,8 +595,10 @@ nonisolated enum BrowserHealth {
 /// said site-a.example, a scheduled job's tab, while Watch Browser showed site-b.example).
 /// 3.9.0 (owner 2026-11-14) adds Browser Use Cloud: Bot Info › Browser's "In the Cloud" section needs it.
 /// 3.10.0 (owner 2026-11-14) adds "Use for All Bots": Settings › Browser Use Cloud's switch needs it.
+/// 3.13.1 (2026-11-27) adds hosted check (3.11.0), ordered drag samples (3.12.0), opt-in on-demand Chrome (3.13.0),
+/// and cleaner manual checkout fallback alongside hermes-hq-push 0.9.89's browser_ask_user alert (3.13.1).
 nonisolated enum BrowserAddOn {
-    static let wantedVersion = "3.10.0"
+    static let wantedVersion = "3.13.1"
 
     /// Why an installed browser add-on needs the update.
     enum Need: String, Codable, Sendable, Equatable {
@@ -611,14 +622,16 @@ nonisolated enum BrowserAddOn {
         String((health["version"]?.string ?? "").trimmingCharacters(in: .whitespaces).prefix(40))
     }
 
-    /// The update is on (the sheet's last step): this version or newer, installed, nothing missing and no drift.
-    static func isOn(_ health: JSONValue) -> Bool {
-        PushPolicy.versionAtLeast(version(health), wantedVersion) && health["installed"]?.bool == true
+    /// The update is on (the sheet's last step): `target` or newer, installed, nothing missing and no drift.
+    static func isOn(_ health: JSONValue, target: String = wantedVersion) -> Bool {
+        PushPolicy.versionAtLeast(version(health), target) && health["installed"]?.bool == true
             && (health["drift"]?.array ?? []).isEmpty
     }
 
-    /// Hermes restarted onto the new add-on: its /health answers at `wantedVersion` or newer.
-    static func restarted(_ health: JSONValue) -> Bool { PushPolicy.versionAtLeast(version(health), wantedVersion) }
+    /// Hermes restarted onto the new add-on: its /health answers at `target` or newer.
+    static func restarted(_ health: JSONValue, target: String = wantedVersion) -> Bool {
+        PushPolicy.versionAtLeast(version(health), target)
+    }
 }
 
 /// A bot's own Chrome as `/bots` lists it (plugin 3.3+).

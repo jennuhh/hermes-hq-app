@@ -111,7 +111,7 @@ struct TalkMenusTests {
     @Test func theIntroSaysTalkGoesOnInTheBackground() {
         let intro = TalkIntroSheet.rows(.intro, name: "Ivy", app: "Hermes HQ", sendOnRelease: true)
         #expect(intro.count == 4)
-        #expect(intro[3] == .init(symbol: "iphone", title: "Keeps going in the background",
+        #expect(intro[3] == .init(symbol: "iphone", title: "Keeps Going in the Background",
                                   body: "Lock your iPhone or switch apps and the conversation carries on. Quitting Hermes HQ ends it."))
         let info = TalkIntroSheet.rows(.info, name: "Ivy", app: "Hermes HQ", sendOnRelease: true)
         #expect(info.last?.body.hasPrefix("A call, Siri or 2 minutes of silence pauses the conversation.") == true)

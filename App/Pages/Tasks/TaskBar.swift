@@ -16,20 +16,20 @@ struct TaskBarView: View {
     /// Look or Paper, whose bar is already a solid box (`hqGlassEffect`).
     @ViewBuilder private var macBacking: some View {
         if DeviceWord.isMac, !Theme.isDesktop, !Theme.solidChrome {
-            RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(uiColor: ChatPalette.page))
+            RoundedRectangle(cornerRadius: dp(18), style: .continuous).fill(Color(uiColor: ChatPalette.page))
         }
     }
 
     var body: some View {
         let color = TodoSheetView.statusColor(task.status)
-        HStack(alignment: .center, spacing: 10) {
+        HStack(alignment: .center, spacing: dp(10)) {
             if task.isDone {
                 Image(systemName: "checkmark.circle.fill").font(Font.hq(.subheadline)).foregroundStyle(color)
                     .accessibilityHidden(true)
                 Text(Self.completed(task)).font(Font.hq(.subheadline)).foregroundStyle(color).lineLimit(1)
                     .accessibilityIdentifier("task.bar.completed")
             } else {
-                Circle().fill(task.status == "open" ? Color.hqLabel3 : color).frame(width: 8, height: 8).accessibilityHidden(true)
+                Circle().fill(task.status == "open" ? Color.hqLabel3 : color).frame(width: dp(8), height: dp(8)).accessibilityHidden(true)
                 Text(line)
                     .font(Font.hq(.subheadline))
                     .foregroundStyle(Color.hqLabel)
@@ -40,13 +40,13 @@ struct TaskBarView: View {
             Image(systemName: "chevron.down").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel3)
                 .accessibilityHidden(true)
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .frame(minHeight: 44)
+        .padding(.horizontal, dp(14)).padding(.vertical, dp(10))
+        .frame(minHeight: dp(44))
         .contentShape(Rectangle())
         .onTapGesture { model.untuck() }
-        .hqGlassEffect(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .hqGlassEffect(in: RoundedRectangle(cornerRadius: dp(18), style: .continuous))
         .background { macBacking }
-        .padding(.horizontal, 8).padding(.vertical, 6)
+        .padding(.horizontal, dp(8)).padding(.vertical, dp(6))
         // Only while it is the bar on show: the brief it replaced fades out beside it and still reports its own height.
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if model.tucked { model.onLeadHeight?($0) } }
         .accessibilityElement(children: .combine)

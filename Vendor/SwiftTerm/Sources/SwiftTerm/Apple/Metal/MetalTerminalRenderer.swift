@@ -1012,8 +1012,8 @@ final class MetalCursorBlinkController {
             redrawState.resetCursorBlink()
             let redrawState = redrawState
             let lifetime = lifetime
-            timer = Timer.scheduledTimer(withTimeInterval: interval,
-                                         repeats: true) { timer in
+            let newTimer = Timer.scheduledTimer(withTimeInterval: interval,
+                                                repeats: true) { timer in
                 guard lifetime.isActive else {
                     timer.invalidate()
                     return
@@ -1021,6 +1021,8 @@ final class MetalCursorBlinkController {
                 redrawState.toggleCursorBlink()
                 redrawState.requestRedraw()
             }
+            newTimer.tolerance = 0.1
+            timer = newTimer
         } else {
             shutdown()
         }

@@ -215,6 +215,11 @@ extension ChatViewController {
     /// Your answer goes into the chat as a message of yours; keeps scroll position calm when answering an inline card
     /// above the fold (so multi-ask streams or expanded stale folds never yank the reader away).
     private func answerAsk(_ card: AskCardRow, _ text: String) {
+        let live = AskCards.answersByRow(session.messages, queued: askQueuedTexts)
+        if let existing = live[card.rowId], existing.delivery != .failed {
+            rebuildMessage(card.messageId)
+            return
+        }
         let shouldHold = !isScrolledToBottom
         if shouldHold { holdRowIfNeeded(card.rowId) }
         sendFromCard(text, display: text, scrollToBottom: !shouldHold)

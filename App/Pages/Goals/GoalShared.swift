@@ -52,20 +52,20 @@ struct GoalProgressBar: View {
         GeometryReader { box in
             let width = box.size.width
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.hqFill3).frame(height: 6)
+                Capsule().fill(Color.hqFill3).frame(height: dp(6))
                 if let fraction, fraction > 0 {
-                    Capsule().fill(color.ink).frame(width: max(6, width * fraction), height: 6)
+                    Capsule().fill(color.ink).frame(width: max(6, width * fraction), height: dp(6))
                 }
                 if let even {
                     Rectangle()
                         .fill(Color.hqLabel)
-                        .frame(width: 2, height: 14)
+                        .frame(width: dp(2), height: dp(14))
                         .offset(x: min(max(0, width * even - 1), width - 2))
                 }
             }
-            .frame(height: 14)
+            .frame(height: dp(14))
         }
-        .frame(height: 14)
+        .frame(height: dp(14))
         .accessibilityHidden(true)
     }
 }
@@ -227,14 +227,14 @@ struct GoalTeamFaces: View {
             ForEach(Array(team.prefix(3).enumerated()), id: \.element) { index, bot in
                 HeadImage(raw: look.heads[bot], profile: bot, size: size)
                     .frame(width: size, height: size)
-                    .background(Circle().fill(Color.hqGroupedCard).padding(-1.5))
+                    .background(Circle().fill(Color.hqGroupedCard).padding(-dp(2)))
                     .overlay(alignment: .bottomTrailing) {
                         if index == 0 && waits {
                             Circle()
                                 .fill(Color.hqOrange)
                                 .frame(width: size * 0.4, height: size * 0.4)
-                                .background(Circle().fill(Color.hqGroupedCard).padding(-1.5))
-                                .offset(x: 2, y: 2)
+                                .background(Circle().fill(Color.hqGroupedCard).padding(-dp(2)))
+                                .offset(x: dp(2), y: 2)
                                 .accessibilityIdentifier("goal.card.waits")
                         }
                     }

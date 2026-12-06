@@ -49,7 +49,7 @@ nonisolated struct Skin: Sendable, Hashable, Identifiable {
     /// Whether this skin uses the system monospace typeface (`SF Mono`) for UI text in both looks.
     var usesMonospacedUI: Bool { sansFamily == Self.monospacedFamily }
 
-    /// One palette only (Midnight, Ember, Mono, Slate, Cyberpunk): Light and Dark draw the same.
+    /// One palette only (Midnight, Ember, Mono, Slate, Cyberpunk, Lobster): Light and Dark draw the same.
     var hasOneLook: Bool { dark == nil }
     /// The theme card's tag for a one-palette skin: "Dark Only" / "Light Only" (stress test 2026-10-28 #88), nil otherwise.
     var onlyModeTag: String? { hasOneLook ? (light.rendersDark ? "Dark Only" : "Light Only") : nil }
@@ -86,12 +86,13 @@ nonisolated enum SkinCatalog {
         ("codex", "Codex", "Clean white and deep graphite with crisp Codex blue", nil),
         ("notion", "Notion", "Warm editorial ink in light and calm charcoal in dark", nil),
         ("vercel", "Vercel", "Pure white and true OLED black with electric blue", nil),
+        // Light Owl in light (owner 2026-12-02, "a light mode version"), Night Owl in dark.
+        ("night-owl", "Night Owl", "Light Owl paper by day, deep midnight navy by night", nil),
         ("midnight", "Midnight", "Deep blue-violet with cool accents", nil),
         ("ember", "Ember", "Warm crimson and bronze — forge vibes", nil),
         ("mono", "Mono", "Clean grayscale — minimal and focused", nil),
         ("slate", "Slate", "Cool slate blue — focused developer theme", nil),
         ("cyberpunk", "Cyberpunk", "Neon green on black — matrix terminal", Skin.monospacedFamily),
-        ("night-owl", "Night Owl", "Deep midnight navy with cool ice text and mint syntax", nil),
         ("lobster", "Lobster", "Deep slate navy with crisp zinc text and coral red", nil),
         // [mac] Stress test 2026-10-28 #27: on a Mac the same colours are the Mac's own system colours too.
         ("ios", DeviceWord.isMac ? "Apple System" : "iOS System",

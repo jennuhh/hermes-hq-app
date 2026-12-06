@@ -108,17 +108,17 @@ struct SkillPageView: View {
             }
             Section {
                 if let content = page.content {
-                    AttributedTextView(text: content).padding(.vertical, 8)
+                    AttributedTextView(text: content).padding(.vertical, dp(8))
                 } else if let error = page.error {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: dp(8)) {
                         Text("Couldn’t load this skill").font(Font.hq(.headline))
                         Text(error).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                         Button("Try Again") { page.load() }.hqBorderedButtonStyle()
                     }
-                    .padding(.vertical, 12)
+                    .padding(.vertical, dp(12))
                 } else {
-                    HStack(spacing: 8) { ProgressView(); Text("Loading skill…").foregroundStyle(Color.hqLabel2) }
-                        .padding(.vertical, 12)
+                    HStack(spacing: dp(8)) { ProgressView(); Text("Loading skill…").foregroundStyle(Color.hqLabel2) }
+                        .padding(.vertical, dp(12))
                 }
             }
             if page.skill?.provenance == "hub" {
@@ -126,7 +126,7 @@ struct SkillPageView: View {
                     // [macpass-settings2] While the gateway removes it (some seconds) the page says so: a greyed button
                     // alone read as a dead click.
                     if page.model.running.contains(page.name) {
-                        let busy = HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Uninstalling…").foregroundStyle(Color.hqLabel2) }
+                        let busy = HStack(spacing: dp(8)) { ProgressView().controlSize(.small); Text("Uninstalling…").foregroundStyle(Color.hqLabel2) }
                         if DeviceWord.isMac {   // where the push button stood, not in a card of its own
                             busy.listRowBackground(Color.clear).listRowSeparator(.hidden)
                                 .listRowInsets(EdgeInsets(top: 0, leading: MacInset.side, bottom: 0, trailing: 0)).hqDesktopBareRow()

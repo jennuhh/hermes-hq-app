@@ -175,13 +175,13 @@ struct NewBotView: View {
     var body: some View {
         Form {
             Section {
-                VStack(spacing: 12) {
+                VStack(spacing: dp(12)) {
                     Text("A named teammate with its own memory, skills, and chat. It can message your other bots.")
                         .font(Font.hq(.subheadline))
                         .foregroundStyle(Color.hqLabel2)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
-                    HeadImage(head: Head.defaultHead(profile: model.slug.isEmpty ? "new-bot" : model.slug), size: 72)
+                    HeadImage(head: Head.defaultHead(profile: model.slug.isEmpty ? "new-bot" : model.slug), size: dp(72))
                     Text("The bot gets a shape from its name. You can change it once the bot is created.")
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel2)
@@ -189,7 +189,7 @@ struct NewBotView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.bottom, 4)
+                .padding(.bottom, dp(4))
                 .listRowBackground(Color.clear)
             }
             .listSectionSpacing(.compact)

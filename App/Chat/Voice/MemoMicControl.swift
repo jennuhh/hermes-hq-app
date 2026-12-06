@@ -17,6 +17,8 @@ final class MemoMicControl: UIControl {
 
     private let pressedCircle = UIView()
     private let glyph = UIImageView()
+    /// What this control starts (Voice Memo or Dictate), reflected in accessibility labels and hints.
+    var mode: MicButtonMode = .memo { didSet { if mode != oldValue { applyMode() } } }
     /// [composer-expand] Where the composer put it (it keeps the place while a take it began runs).
     var placement: ComposerView.MicPlacement = .field
     /// [composer-expand] In the two-row bar it stands on a 36 pt glass disc like the +'s, the glyph in label.
@@ -24,7 +26,7 @@ final class MemoMicControl: UIControl {
         didSet {
             guard onDisc != oldValue else { return }
             glyph.image = UIImage(systemName: "mic", withConfiguration: onDisc ? ComposerGlassButton.discConfiguration
-                                                                            : UIImage.SymbolConfiguration(pointSize: 20, weight: .regular))
+                                                                            : UIImage.SymbolConfiguration(pointSize: MacIdiom.half(20), weight: .regular))
             disc.isHidden = !onDisc || contentHidden
             applyPressed()
             PointerEffects.outlineDidLayout(self)
@@ -55,18 +57,15 @@ final class MemoMicControl: UIControl {
         pressedCircle.alpha = 0
         addSubview(disc)
         addSubview(pressedCircle)
-        glyph.image = UIImage(systemName: "mic", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .regular))
+        glyph.image = UIImage(systemName: "mic", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(20), weight: .regular))
         glyph.tintColor = ChatPalette.composerGlyph
         glyph.contentMode = .center
         glyph.isUserInteractionEnabled = false
         addSubview(glyph)
         isAccessibilityElement = true
         accessibilityTraits = .button
-        accessibilityLabel = "Record Voice Memo"
-        // [macpass-chat] A mouse is clicked and held, then released: no "tap" or "let go" on the Mac.
-        accessibilityHint = DeviceWord.isMac ? "Click and hold to record, release to send. Or click to record hands-free."
-                                             : "Hold to record, let go to send. Or tap to record hands-free."
         accessibilityIdentifier = "composer.mic"
+        applyMode()
         isExclusiveTouch = true
         #if targetEnvironment(macCatalyst)
         MacHover.surface(self, shape: .button, above: disc)
@@ -78,7 +77,7 @@ final class MemoMicControl: UIControl {
             if self.onDisc {
                 return PointerEffects.Outline(rect: self.disc.frame, radius: self.disc.frame.height / 2)
             }
-            let side = min(30, min(box.width, box.height))
+            let side = min(dp(30), min(box.width, box.height))
             let rect = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
             return PointerEffects.Outline(rect: rect, radius: HQShape.radius(side / 2, .control))
         }
@@ -88,12 +87,26 @@ final class MemoMicControl: UIControl {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        pressedCircle.frame = bounds.insetBy(dx: 4, dy: 4)
+        pressedCircle.frame = bounds.insetBy(dx: dp(4), dy: dp(4))
         pressedCircle.layer.cornerRadius = pressedCircle.bounds.width / 2
         disc.bounds = CGRect(origin: .zero, size: pressedCircle.frame.size)   // (the press scales it: no frame)
         disc.center = CGPoint(x: pressedCircle.frame.midX, y: pressedCircle.frame.midY)
         glyph.frame = bounds
         PointerEffects.outlineDidLayout(self)
+    }
+
+    private func applyMode() {
+        switch mode {
+        case .memo:
+            accessibilityLabel = "Record Voice Memo"
+            // [macpass-chat] A mouse is clicked and held, then released: no "tap" or "let go" on the Mac.
+            accessibilityHint = DeviceWord.isMac ? "Click and hold to record, release to send. Or click to record hands-free."
+                                                 : "Hold to record, let go to send. Or tap to record hands-free."
+        case .dictate:
+            accessibilityLabel = "Dictate"
+            accessibilityHint = DeviceWord.isMac ? "Click and hold to dictate, release to send. Or click to dictate hands-free."
+                                                 : "Hold to dictate, let go to send. Or tap to dictate hands-free."
+        }
     }
 
     private func applyPressed() {

@@ -263,4 +263,31 @@ import Testing
         #expect(Set(CapabilitiesTab.allCases.map(\.symbol)).count == 4)
         #expect(CapabilitiesHubView.footer.contains("Each bot has its own"))
     }
+
+    @Test func oauthProbeOnlyNeedsSignInWhenUnauthenticated() {
+        // Real Hermes `mcp.servers.test` sets `oauth_needed: true` on every `auth: oauth` server even after sign-in.
+        let signedIn = McpProbe.read(.object([
+            "ok": .bool(true),
+            "tools": .array([.object(["name": .string("get_account"), "description": .string("Read account")])]),
+            "oauth_needed": .bool(true),
+            "oauth_tokens_present": .bool(true),
+        ]))
+        #expect(signedIn.ok && signedIn.oauthNeeded && signedIn.oauthTokensPresent == true)
+        #expect(!signedIn.needsSignIn)
+
+        let missing = McpProbe.read(.object([
+            "ok": .bool(false),
+            "error": .string("OAuth authentication required — no token found."),
+            "tools": .array([]),
+            "oauth_needed": .bool(true),
+            "oauth_tokens_present": .bool(false),
+        ]))
+        #expect(missing.needsSignIn)
+
+        let legacyMissing = McpProbe.read(.object([
+            "ok": .bool(false),
+            "oauth_needed": .bool(true),
+        ]))
+        #expect(legacyMissing.needsSignIn)
+    }
 }

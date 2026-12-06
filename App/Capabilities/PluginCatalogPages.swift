@@ -91,7 +91,7 @@ struct PluginFindSection: View {
                 let matches = PluginCatalogEntry.search(entries, query)
                 Section {
                     if matches.isEmpty {
-                        Text("No plugin in the Hermes catalog matches “\(query)”.").foregroundStyle(Color.hqLabel2).padding(.vertical, 4)
+                        Text("No plugin in the Hermes catalog matches “\(query)”.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(4))
                             .accessibilityIdentifier("plugins.find.none")
                     }
                     ForEach(matches.prefix(8)) { entry in
@@ -109,7 +109,7 @@ struct PluginFindSection: View {
         } else if let error = catalog.error {
             Section {
                 Text(error).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 2)
+                    .padding(.vertical, dp(2))
                 Button("Try Again") { Task { await catalog.load(force: true) } }
                     .accessibilityIdentifier("plugins.find.retry")
             } header: { HQSectionLabel { Text("Find Plugins") } }
@@ -135,15 +135,15 @@ struct PluginCatalogRow: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 ConnectorSymbolTile(name: entry.name, symbol: entry.category.symbol, size: 34)
                 // [plugin-rows] Owner 2026-11-10 (design pick 6): the maker and the stars share the name's line (the
                 // maker after the name, the stars or "Installed" at the trailing edge), so the row is the name and
                 // its two lines of summary with no third line of small print, and it has no arrow: the whole row is
                 // the button, as on Jobs and Bots. At the accessibility text sizes the byline keeps its own line.
                 let edged = !typeSize.isAccessibilitySize
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(2)) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                         Text(entry.title).font(Font.hq(.body).weight(SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)   // [mac] regular on the Mac, as Skills' names (Mac polish #95)
                             .lineLimit(edged ? 1 : nil).layoutPriority(2)
                         if let tier = entry.tierWord { PluginTierBadge(words: tier).layoutPriority(1) }
@@ -181,7 +181,7 @@ struct PluginCatalogRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if chevron && !edged { SettingsChevron() }
             }
-            .padding(.vertical, 3)
+            .padding(.vertical, dp(4))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -209,13 +209,13 @@ struct PluginTierBadge: View {
     private var color: Color { certified ? .green : Color.hqTint }
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: dp(2)) {
             if certified { Image(systemName: "checkmark.seal.fill").accessibilityHidden(true) }
             Text(words)
         }
         .font(Font.hq(.caption2).weight(.semibold)).foregroundStyle(color)
-        .padding(.horizontal, 6).padding(.vertical, 1)
-        .background(color.opacity(0.14), in: Capsule())
+        .padding(.horizontal, dp(6)).padding(.vertical, 1)
+        .background(color.opacity(0.12), in: Capsule())
         .fixedSize()
     }
 }
@@ -417,11 +417,11 @@ struct PluginCatalogEntryView: View {
             if let banner = page.banner {   // [marketplace] the listing's picture leads, as on the website
                 Section {
                     Image(uiImage: banner).resizable().scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: 240)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .frame(maxWidth: .infinity, maxHeight: dp(240))
+                        .clipShape(RoundedRectangle(cornerRadius: dp(10)))
                         .accessibilityLabel("Picture of \(entry.title)")
                 }
-                .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
+                .listRowInsets(EdgeInsets(top: dp(8), leading: dp(8), bottom: dp(8), trailing: dp(8)))
             }
             header
             installSection
@@ -443,7 +443,7 @@ struct PluginCatalogEntryView: View {
                 Section {
                     Text(PluginCatalogEntry.styled(disclosure)).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
-                        .padding(.vertical, 3)
+                        .padding(.vertical, dp(4))
                         .accessibilityIdentifier("plugin-catalog.shares")
                 } header: { HQSectionLabel { Text("What It Shares") } } footer: { HQSectionFooter {
                     Text(entry.fromHQ ? "As Hermes HQ, who made it, describes it." : "From the plugin’s catalog listing, which Nous checks.")
@@ -483,15 +483,15 @@ struct PluginCatalogEntryView: View {
 
     private var header: some View {
         Section {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: dp(10)) {
+                HStack(alignment: .center, spacing: dp(14)) {
                     ConnectorSymbolTile(name: entry.name, symbol: entry.category.symbol, size: 56)
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: dp(6)) {
                         Text(entry.title).font(Font.hq(.title3).weight(.hqBold)).foregroundStyle(Color.hqLabel)
                             .fixedSize(horizontal: false, vertical: true)
                         ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 6) { badge; kindText }
-                            VStack(alignment: .leading, spacing: 4) { badge; kindText }
+                            HStack(spacing: dp(6)) { badge; kindText }
+                            VStack(alignment: .leading, spacing: dp(4)) { badge; kindText }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -512,7 +512,7 @@ struct PluginCatalogEntryView: View {
                     }
                 }
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, dp(6))
         }
     }
 
@@ -534,7 +534,7 @@ struct PluginCatalogEntryView: View {
             Section { MarketplaceInstallTo(model: page.parent).disabled(page.installing) }
         }
         Section {
-            VStack(spacing: 10) {
+            VStack(spacing: dp(10)) {
                 if let installed = page.installed {
                     Label("Installed for \(page.parent.botName)", systemImage: "checkmark.circle.fill")
                         .font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqGreen)
@@ -543,7 +543,7 @@ struct PluginCatalogEntryView: View {
                         // [plugin-pages] A plugin that adds a page opens it first; Plugins is still a tap away.
                         Button { PluginPagesSection.open(shown, model: page.parent, router: router) } label: {
                             Text("Open \(shown.label)").font(Font.hq(.body).weight(.semibold))
-                                .frame(maxWidth: .infinity, minHeight: 34)
+                                .frame(maxWidth: .infinity, minHeight: dp(34))
                         }
                         .hqGlassProminentButtonStyle()
                         .accessibilityIdentifier("plugin-catalog.open-page")
@@ -555,19 +555,19 @@ struct PluginCatalogEntryView: View {
                         .accessibilityIdentifier("plugin-catalog.open")
                     } else {
                         Button { page.openInstalled(router: router) } label: {
-                            Text("Open in Plugins").font(Font.hq(.body).weight(.semibold)).frame(maxWidth: .infinity, minHeight: 34)
+                            Text("Open in Plugins").font(Font.hq(.body).weight(.semibold)).frame(maxWidth: .infinity, minHeight: dp(34))
                         }
                         .hqBorderedButtonStyle()
                         .accessibilityIdentifier("plugin-catalog.open")
                     }
                 } else {
                     Button { page.install(router: router) } label: {
-                        HStack(spacing: 8) {
+                        HStack(spacing: dp(8)) {
                             if page.installing { ProgressView().tint(Color.hqOnTint) }
                             Text(page.installing ? "Installing…" : "Install for \(page.parent.botName)")
                                 .font(Font.hq(.body).weight(.semibold))
                         }
-                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .frame(maxWidth: .infinity, minHeight: dp(34))
                     }
                     .hqGlassProminentButtonStyle()
                     .disabled(!page.canInstall)
@@ -580,7 +580,7 @@ struct PluginCatalogEntryView: View {
                 }
                 MarketplaceCommand(command: entry.installCommand)   // [marketplace]
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, dp(4))
             .listRowBackground(Color.clear)
         }
     }
@@ -643,11 +643,11 @@ struct PluginCatalogEntryView: View {
     }
 
     private func detail(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             Text(label).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
             Text(value).foregroundStyle(Color.hqLabel).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, dp(4))
         .accessibilityElement(children: .combine)
     }
 

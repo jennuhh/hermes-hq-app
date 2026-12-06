@@ -40,7 +40,7 @@ import WebKit
 
     /// The picture's shape, the tile's own (a page is drawn in the window its tile shows).
     static func shape(_ size: CGSize) -> PageSnapshots.Shape {
-        .frame(width: size.width, height: size.height, zoom: max(1, HQFont.scale))
+        .frame(width: size.width, height: size.height, zoom: max(MacIdiom.design, HQFont.scale))
     }
 }
 
@@ -76,7 +76,7 @@ nonisolated enum FavoriteTileSize {
             return CGSize(width: whole, height: rows * unit + (rows - 1) * gap)
         }
         let colW = max(0, floor((whole - CGFloat(cols - 1) * gap) / CGFloat(cols)))
-        let unitH = cols <= 2 ? colW : min(colW, floor(220 * max(1, scale)))
+        let unitH = cols <= 2 ? colW : min(colW, floor(220 * max(MacIdiom.design, scale)))
         let cSpan = CGFloat(size.colSpan(in: cols))
         let rSpan = CGFloat(size.rowSpan)
         let w = cSpan == CGFloat(cols) ? whole : cSpan * colW + (cSpan - 1) * gap
@@ -177,7 +177,7 @@ struct DashboardTilePreview: View {
         let raw = FavoriteTileSize.picture(width: width > 0 ? width : 360, side: 0, gap: HQFont.scaled(12),
                                            size: tile.effectiveSize, stacked: stacked, scale: HQFont.scale)
         // Cap preview height so Large / Vertical stay comfortable inside the Set Up form.
-        let scaleDown = raw.height > 260 ? 260 / raw.height : 1
+        let scaleDown = raw.height > dp(260) ? dp(260) / raw.height : 1
         let size = CGSize(width: floor(raw.width * scaleDown), height: floor(raw.height * scaleDown))
         let height = FavoriteTileSize.height(picture: size, names: ArtifactPins.showsNames, nameHeight: PinTileView.nameHeight)
         let kept = pictures?.source.pin(tile.pin)

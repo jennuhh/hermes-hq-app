@@ -26,6 +26,7 @@ enum MemoRecorderStyle {
         pulse.autoreverses = true
         pulse.repeatCount = .infinity
         pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        pulse.preferredFrameRateRange = HQMotion.pulseFrameRate
         layer.add(pulse, forKey: "pulse")
     }
 
@@ -34,7 +35,7 @@ enum MemoRecorderStyle {
         config.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: .regular))
         config.baseForegroundColor = color
         config.contentInsets = .zero
-        let button = UIButton(configuration: config)
+        let button = UIButton(configuration: config).hqPad()
         button.accessibilityLabel = label
         button.accessibilityIdentifier = id
         return button
@@ -66,7 +67,7 @@ final class MemoHoldRow: UIView {
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         dot.backgroundColor = ChatPalette.alertRed
-        dot.layer.cornerRadius = 5
+        dot.layer.cornerRadius = dp(6)
         addSubview(dot)
         timer.font = MemoRecorderStyle.timerFont(cap: 22, base: .headline)
         timer.textColor = ChatPalette.label
@@ -88,7 +89,7 @@ final class MemoHoldRow: UIView {
         slide.addArrangedSubview(chevron)
         slide.addArrangedSubview(slideLabel)
         slide.axis = .horizontal
-        slide.spacing = 4
+        slide.spacing = dp(4)
         slide.alignment = .center
         slideRoom.clipsToBounds = true
         slideRoom.addSubview(slide)
@@ -137,11 +138,11 @@ final class MemoHoldRow: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let midY = bounds.height / 2
-        dot.frame = CGRect(x: 16, y: midY - 5, width: 10, height: 10)
-        let timerW = timerWidth ?? ceil(timer.sizeThatFits(CGSize(width: 200, height: bounds.height)).width)
+        dot.frame = CGRect(x: dp(16), y: midY - dp(5), width: dp(10), height: dp(10))
+        let timerW = timerWidth ?? ceil(timer.sizeThatFits(CGSize(width: dp(200), height: bounds.height)).width)
         timerWidth = timerW
-        timer.frame = CGRect(x: dot.frame.maxX + 8, y: 0, width: timerW, height: bounds.height)
-        let left = timer.frame.maxX + 8
+        timer.frame = CGRect(x: dot.frame.maxX + dp(8), y: 0, width: timerW, height: bounds.height)
+        let left = timer.frame.maxX + dp(8)
         let right = max(left, circleReachX - 12)
         slideRoom.frame = CGRect(x: left, y: 0, width: right - left, height: bounds.height)
         let fit = slideFitWidth ?? slide.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
@@ -159,8 +160,8 @@ final class MemoHoldRow: UIView {
 /// them smoothly and the newest bar follows the live level (fast attack, slower fall); under Reduce Motion they step
 /// once per 100 ms from the controller's levels, as before.
 final class MemoLiveWave: UIView {
-    static let barWidth: CGFloat = 3
-    static let pitch: CGFloat = 5
+    static let barWidth: CGFloat = MacIdiom.half(3)
+    static let pitch: CGFloat = MacIdiom.half(5)
     /// Seconds per bar.
     private static let step: CFTimeInterval = 0.1
 
@@ -225,7 +226,7 @@ final class MemoLiveWave: UIView {
             lastFrame = CACurrentMediaTime()
             lastPush = lastFrame
             let link = CADisplayLink(target: WeakLinkTarget(self), selector: #selector(WeakLinkTarget.tick))   // motion-ok: the voice's own level, checked against Reduce Motion in `moving`
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 30)
             link.add(to: .main, forMode: .common)
             self.link = link
         } else if !moving, let link {
@@ -280,7 +281,7 @@ final class MemoLiveWave: UIView {
     private func draw(newest: CGFloat?, older: [CGFloat], slide: CGFloat) {
         let w = bounds.width, h = bounds.height
         guard w > 0, h > 0 else { return }
-        let minH: CGFloat = 3
+        let minH: CGFloat = dp(3)
         let path = CGMutablePath()
         let hot = CGMutablePath()
         var heights: [Int] = []
@@ -380,7 +381,7 @@ final class MemoLockedRow: UIView {
         pill.layer.cornerCurve = .continuous
         addSubview(pill)
         dot.backgroundColor = ChatPalette.alertRed
-        dot.layer.cornerRadius = 4
+        dot.layer.cornerRadius = dp(4)
         // A small lit orb, not a flat dot.
         dot.layer.shadowColor = ChatPalette.alertRed.resolvedColor(with: traitCollection).cgColor
         dot.layer.shadowOpacity = 0.9
@@ -393,7 +394,7 @@ final class MemoLockedRow: UIView {
         pill.addSubview(timer)
         pill.addSubview(live)
         playDisc.backgroundColor = ChatPalette.tint
-        playDisc.layer.cornerRadius = 16
+        playDisc.layer.cornerRadius = dp(16)
         playDisc.isUserInteractionEnabled = false
         play.addSubview(playDisc)
         playGlyph.contentMode = .center
@@ -427,7 +428,12 @@ final class MemoLockedRow: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil && !reviewing { MemoRecorderStyle.pulse(dot.layer) }
+        if window == nil {
+            stopReviewLink()
+            dot.layer.removeAnimation(forKey: "pulse")
+        } else if !reviewing {
+            MemoRecorderStyle.pulse(dot.layer)
+        }
     }
 
     /// VoiceOver: the pill's status ("Recording, 0:04"), read when focused, never announced (a spoken time would end up
@@ -474,7 +480,7 @@ final class MemoLockedRow: UIView {
         let player = MemoPlayer.shared
         let playing = player.state(of: file.path) == .playing
         playGlyph.image = UIImage(systemName: playing ? "pause.fill" : "play.fill",
-                                  withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .bold))
+                                  withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(14), weight: .bold))
         play.accessibilityLabel = playing ? "Pause Voice Memo" : "Play Voice Memo"   // as the bubble and the draft chip say
         // Up to 40 bars (spec §3.5.4), as many as the pill has room for: the waveform never runs under the time.
         let bars = reviewBars
@@ -490,15 +496,16 @@ final class MemoLockedRow: UIView {
         trash.isEnabled = !ending
         trash.alpha = ending ? 0.4 : 1
         reviewFile = file
-        if playing && window != nil { startReviewLink() } else { stopReviewLink() }
+        if playing && window != nil && AppVisibility.shared.isVisible { startReviewLink() } else { stopReviewLink() }
         accessibilityLabel = "Voice memo to review"
         accessibilityElements = [trash, play, status]
         setNeedsLayout()
     }
 
     private func startReviewLink() {
-        guard reviewLink == nil else { return }
-        let link = CADisplayLink(target: self, selector: #selector(reviewTick))   // motion-ok: a readout (playback position), not a move
+        guard reviewLink == nil, AppVisibility.shared.isVisible else { return }
+        let proxy = HQDisplayLinkProxy(owner: self) { row, _ in row.reviewTick() }
+        let link = CADisplayLink(target: proxy, selector: #selector(HQDisplayLinkProxy.tick(_:)))   // motion-ok: a readout (playback position), not a move
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 30)
         link.add(to: .main, forMode: .common)
         reviewLink = link
@@ -509,8 +516,8 @@ final class MemoLockedRow: UIView {
         reviewLink = nil
     }
 
-    @objc private func reviewTick() {
-        guard reviewing, let reviewFile, window != nil else { stopReviewLink(); return }
+    private func reviewTick() {
+        guard reviewing, let reviewFile, window != nil, AppVisibility.shared.isVisible else { stopReviewLink(); return }
         showReview(file: reviewFile, ending: false)
     }
 
@@ -522,35 +529,35 @@ final class MemoLockedRow: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let h = bounds.height
-        trash.frame = CGRect(x: 0, y: (h - 44) / 2, width: 44, height: 44)
+        trash.frame = CGRect(x: 0, y: (h - 44) / 2, width: dp(44), height: dp(44))
         let trailing: CGFloat = reviewing ? 6 : 44
-        stop.frame = CGRect(x: bounds.width - 44, y: (h - 44) / 2, width: 44, height: 44)
+        stop.frame = CGRect(x: bounds.width - dp(44), y: (h - 44) / 2, width: dp(44), height: dp(44))
         let pillH = max(36, min(h - 4, 36))
         let pillX = trash.frame.maxX
         let pillW = max(0, bounds.width - trailing - pillX - (reviewing ? 0 : 0))
         pill.frame = CGRect(x: pillX, y: (h - pillH) / 2, width: pillW, height: pillH)
         pill.layer.cornerRadius = pillH / 2
         let mid = pillH / 2
-        let timerW = ceil(timer.sizeThatFits(CGSize(width: 200, height: pillH)).width)
+        let timerW = ceil(timer.sizeThatFits(CGSize(width: dp(200), height: pillH)).width)
         if reviewing {
-            play.frame = CGRect(x: 0, y: mid - 22, width: 44, height: 44)
-            playDisc.frame = CGRect(x: 6, y: 6, width: 32, height: 32)
+            play.frame = CGRect(x: 0, y: mid - 22, width: dp(44), height: dp(44))
+            playDisc.frame = CGRect(x: dp(6), y: dp(6), width: dp(32), height: dp(32))
             playGlyph.frame = play.bounds
             timer.frame = CGRect(x: pillW - 12 - timerW, y: 0, width: timerW, height: pillH)
-            let waveX = play.frame.maxX + 2
-            let waveW = max(0, timer.frame.minX - 8 - waveX)
+            let waveX = play.frame.maxX + dp(2)
+            let waveW = max(0, timer.frame.minX - dp(8) - waveX)
             // 2 pt bars on a 4 pt pitch: n bars need 4n − 2 pt.
             let fit = max(1, min(40, Int((waveW + 2) / 4)))
-            reviewWave.frame = CGRect(x: waveX, y: mid - 12, width: min(waveW, CGFloat(fit * 4 - 2)), height: 24)
+            reviewWave.frame = CGRect(x: waveX, y: mid - 12, width: min(waveW, CGFloat(fit * 4 - 2)), height: dp(24))
             if fit != reviewBars {
                 reviewBars = fit
                 if let reviewFile { showReview(file: reviewFile, ending: !trash.isEnabled) }
             }
             status.frame = CGRect(x: waveX, y: 0, width: max(0, timer.frame.maxX - waveX), height: pillH)
         } else {
-            dot.frame = CGRect(x: 12, y: mid - 4, width: 8, height: 8)
-            timer.frame = CGRect(x: dot.frame.maxX + 8, y: 0, width: timerW, height: pillH)
-            let waveX = timer.frame.maxX + 8
+            dot.frame = CGRect(x: dp(12), y: mid - 4, width: dp(8), height: dp(8))
+            timer.frame = CGRect(x: dot.frame.maxX + dp(8), y: 0, width: timerW, height: pillH)
+            let waveX = timer.frame.maxX + dp(8)
             // Taller than the old pill's 24 pt now nothing frames it: the field's height less 3 pt each side.
             let waveH = max(24, min(34, h - 6))
             live.frame = CGRect(x: waveX, y: mid - waveH / 2, width: max(0, pillW - 6 - waveX), height: waveH)
@@ -607,7 +614,7 @@ final class MemoRecorderOverlay: UIView {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
-        halo.bounds = CGRect(x: 0, y: 0, width: 120, height: 120)
+        halo.bounds = CGRect(x: 0, y: 0, width: dp(120), height: dp(120))
         haloGlow.type = .radial
         haloGlow.startPoint = CGPoint(x: 0.5, y: 0.5)
         haloGlow.endPoint = CGPoint(x: 1, y: 1)
@@ -619,31 +626,31 @@ final class MemoRecorderOverlay: UIView {
         applyGlowColors()
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: MemoRecorderOverlay, _) in view.applyGlowColors() }
         circle.backgroundColor = ChatPalette.alertRed
-        circle.bounds = CGRect(x: 0, y: 0, width: 64, height: 64)
-        circle.layer.cornerRadius = 32
+        circle.bounds = CGRect(x: 0, y: 0, width: dp(64), height: dp(64))
+        circle.layer.cornerRadius = dp(32)
         circle.layer.shadowColor = ChatPalette.alertRed.resolvedColor(with: traitCollection).cgColor
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: MemoRecorderOverlay, _) in
             view.circle.layer.shadowColor = ChatPalette.alertRed.resolvedColor(with: view.traitCollection).cgColor
         }
         circle.layer.shadowOpacity = 0.35
         circle.layer.shadowRadius = 6
-        circle.layer.shadowOffset = CGSize(width: 0, height: 4)
+        circle.layer.shadowOffset = CGSize(width: 0, height: dp(4))
         addSubview(circle)
-        micGlyph.image = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 26, weight: .regular))
+        micGlyph.image = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(26), weight: .regular))
         micGlyph.tintColor = .white
         micGlyph.contentMode = .center
         micGlyph.frame = circle.bounds
         circle.addSubview(micGlyph)
-        lock.bounds = CGRect(x: 0, y: 0, width: 36, height: 80)
+        lock.bounds = CGRect(x: 0, y: 0, width: dp(36), height: dp(80))
         // The lock sits under the circle (the circle rises over it on its way to locking).
         insertSubview(lock, at: 0)
         lockGlyph.contentMode = .center
-        chevron.image = UIImage(systemName: "chevron.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+        chevron.image = UIImage(systemName: "chevron.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(11), weight: .semibold))
         chevron.contentMode = .center
         lock.contentView.addSubview(lockGlyph)
         lock.contentView.addSubview(chevron)
-        lockGlyph.frame = CGRect(x: 0, y: 40 - 3 - 18, width: 36, height: 18)
-        chevron.frame = CGRect(x: 0, y: 40 + 3, width: 36, height: 13)
+        lockGlyph.frame = CGRect(x: 0, y: 40 - 3 - 18, width: dp(36), height: dp(18))
+        chevron.frame = CGRect(x: 0, y: 40 + 3, width: dp(36), height: dp(13))
         alpha = 0
         accessibilityIdentifier = "memo.overlay"
     }
@@ -723,7 +730,7 @@ final class MemoRecorderOverlay: UIView {
 
     private func ripple(strength: CGFloat) {
         let ring = CAShapeLayer()
-        ring.bounds = CGRect(x: 0, y: 0, width: 64, height: 64)
+        ring.bounds = CGRect(x: 0, y: 0, width: dp(64), height: dp(64))
         ring.position = circle.center
         ring.path = UIBezierPath(ovalIn: ring.bounds).cgPath
         ring.fillColor = nil
@@ -752,12 +759,12 @@ final class MemoRecorderOverlay: UIView {
 
     private func applyGlowColors() {
         let red = ChatPalette.alertRed.resolvedColor(with: traitCollection)
-        haloGlow.colors = [red.withAlphaComponent(0.5).cgColor, red.withAlphaComponent(0.24).cgColor,
+        haloGlow.colors = [red.withAlphaComponent(0.56).cgColor, red.withAlphaComponent(0.24).cgColor,
                            red.withAlphaComponent(0.08).cgColor, red.withAlphaComponent(0).cgColor]
     }
 
-    private static let lockOpen = UIImage(systemName: "lock.open", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular))
-    private static let lockClosed = UIImage(systemName: "lock.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular))
+    private static let lockOpen = UIImage(systemName: "lock.open", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(15), weight: .regular))
+    private static let lockClosed = UIImage(systemName: "lock.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(15), weight: .regular))
 
     private func setLockNear(_ near: Bool) {
         guard near != lockNear else { return }

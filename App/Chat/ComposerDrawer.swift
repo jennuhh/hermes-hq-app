@@ -644,7 +644,7 @@ final class ComposerDrawerController: NSObject, UITableViewDataSource, UITableVi
 final class ComposerDrawerPanel: UIView, KeepsKeyboardOnTap {
     let glass: UIVisualEffectView = {
         let view = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
-        view.cornerConfiguration = .corners(radius: .fixed(18))
+        view.cornerConfiguration = .corners(radius: .fixed(dp(18)))
         view.clipsToBounds = true
         return view
     }()
@@ -661,7 +661,7 @@ final class ComposerDrawerPanel: UIView, KeepsKeyboardOnTap {
         // [Mac UI check 2026-11-13] L9: a backing under the glass, so the chat's words don't read through the rows (the
         // Desktop Look's flat box covers it).
         backgroundColor = ChatPalette.popupVeil
-        layer.cornerRadius = 18
+        layer.cornerRadius = dp(18)
         layer.cornerCurve = .continuous
         #endif
         addSubview(glass)
@@ -682,7 +682,7 @@ final class ComposerDrawerPanel: UIView, KeepsKeyboardOnTap {
         glass.contentView.addSubview(table)
         glass.accessibilityContainerType = .list
         glass.accessibilityLabel = "Commands"
-        heightConstraint = heightAnchor.constraint(equalToConstant: 52)
+        heightConstraint = heightAnchor.constraint(equalToConstant: dp(52))
         // Low: the drawer gives way to everything that places the composer (the keyboard-follow constraints are not
         // required), so a tall drawer never pushes the field down (verify: at AX XXXL a 999 height moved it under the keys).
         heightConstraint.priority = UILayoutPriority(200)
@@ -705,7 +705,7 @@ final class ComposerDrawerPanel: UIView, KeepsKeyboardOnTap {
     /// a required limit keeps the field and 44 pt of transcript visible).
     func fitHeight(rows: Int) {
         let content = table.contentSize.height
-        var unit: CGFloat = 52
+        var unit: CGFloat = dp(52)
         if rows > 0, table.numberOfSections > 0 {
             let first = (0..<table.numberOfSections).first { table.numberOfRows(inSection: $0) > 0 }
             if let first { unit = max(DeviceWord.isMac ? 30 : 44, table.rectForRow(at: IndexPath(row: 0, section: first)).height) }
@@ -735,18 +735,13 @@ final class ComposerDrawerHeader: UITableViewHeaderFooterView {
     static let reuse = "drawer.header"
 
     func configure(_ title: String) {
-        var content = UIListContentConfiguration.header().hqScaled()
-        content.text = title
-        content.textProperties.font = HQFont.preferred(.footnote)
-        content.textProperties.color = ChatPalette.label2
-        content.textProperties.transform = .none
-        content.textProperties.adjustsFontForContentSizeCategory = true
-        content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 8, leading: 16, bottom: 2, trailing: 16)
+        var content = HQSectionHeaderStyle.content(title)   // [design-study step 2] the one section header
+        content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(8), leading: dp(16), bottom: dp(2), trailing: dp(16))
         #if targetEnvironment(macCatalyst)
         // [mac-popups] The Mac pop-overs' section names (MacPickHeader): the Desktop Look's tracked capitals.
         if Theme.isDesktop {
             content.attributedText = NSAttributedString(string: title.uppercased(), attributes: DesktopLayout.labelAttributes())
-            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 16, bottom: 4, trailing: 16)
+            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(10), leading: dp(16), bottom: dp(4), trailing: dp(16))
         }
         #endif
         contentConfiguration = content.hqMacSectionHeader()   // [mac] Stress test 2026-10-28 #52
@@ -761,7 +756,7 @@ final class ComposerDrawerCell: UITableViewCell {
     static let reuse = "drawer.row"
     private var marked = false
     private lazy var star: UIButton = {
-        let button = UIButton(type: .system)
+        let button = UIButton(type: .system).hqPad()
         var config = UIButton.Configuration.plain()
         config.contentInsets = .zero
         button.configuration = config
@@ -778,7 +773,7 @@ final class ComposerDrawerCell: UITableViewCell {
             if accessoryView === star { accessoryView = nil }
             return
         }
-        let side: CGFloat = DeviceWord.isMac ? 30 : 44
+        let side: CGFloat = DeviceWord.isMac ? dp(30) : 44
         star.frame = CGRect(x: 0, y: 0, width: side, height: side)
         let font = HQFont.preferred(DeviceWord.isMac ? .subheadline : .body)
         // The colour baked into the image: inside the drawer's glass a tint drew black in the iOS look.
@@ -823,9 +818,9 @@ final class ComposerDrawerCell: UITableViewCell {
         content.secondaryTextProperties.numberOfLines = 2
         content.textToSecondaryTextVerticalPadding = 2
         content.image = head
-        content.imageProperties.maximumSize = CGSize(width: 24, height: 24)
-        content.imageToTextPadding = 10
-        content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16)
+        content.imageProperties.maximumSize = CGSize(width: dp(24), height: dp(24))
+        content.imageToTextPadding = dp(10)
+        content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(10), leading: dp(16), bottom: dp(10), trailing: dp(16))
         #if targetEnvironment(macCatalyst)
         // [mac-popups] One line a row on the Mac, as its pop-overs (MacPickPanel) and a Mac's completion lists: the
         // command, then what it does in grey beside it, cut at the edge. Notes (no command) keep their wrapping line.
@@ -842,7 +837,7 @@ final class ComposerDrawerCell: UITableViewCell {
             content.secondaryText = nil
             content.textProperties.numberOfLines = 1
             content.textProperties.lineBreakMode = .byTruncatingTail
-            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
+            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(6), leading: dp(16), bottom: dp(6), trailing: dp(16))
         }
         #endif
         contentConfiguration = content
@@ -867,12 +862,12 @@ final class ComposerDrawerCell: UITableViewCell {
         #if targetEnvironment(macCatalyst)
         // Keep the inset rounded shape even at rest so MacHover matches the marked row's geometry.
         background.cornerRadius = MacSelection.radius
-        background.backgroundInsets = NSDirectionalEdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6)
+        background.backgroundInsets = NSDirectionalEdgeInsets(top: 1, leading: dp(6), bottom: 1, trailing: dp(6))
         #endif
         if state.isHighlighted || marked {
             background.backgroundColor = ChatPalette.fill3
             background.cornerRadius = HQShape.radius(10, .card)
-            background.backgroundInsets = NSDirectionalEdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6)
+            background.backgroundInsets = NSDirectionalEdgeInsets(top: 1, leading: dp(6), bottom: 1, trailing: dp(6))
             #if targetEnvironment(macCatalyst)
             // [mac-popups] The window's selection, as the pop-overs mark their rows.
             background.backgroundColor = MacSelection.accent
@@ -887,7 +882,7 @@ final class ComposerDrawerCell: UITableViewCell {
         #if targetEnvironment(macCatalyst)
         contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: MacPickPanel.rowHeight).isActive = true   // [mac-popups]
         #else
-        contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
         #endif
     }
 

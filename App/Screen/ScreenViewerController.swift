@@ -72,6 +72,7 @@ final class ScreenViewerController: UIViewController {
     /// [mac] `isIdleTimerDisabled` does nothing on a Mac (round 2 #47): this keeps its display awake instead.
     private var awake: NSObjectProtocol?
     #endif
+    private var windowVisibilityTokens: [NSObjectProtocol] = []
     /// The content ends at the bar while it shows, else at the bottom of the screen.
     private var aboveBar: NSLayoutConstraint?
     private var toBottom: NSLayoutConstraint?
@@ -125,6 +126,13 @@ final class ScreenViewerController: UIViewController {
         debugTimer?.invalidate()
         pathMonitor?.cancel()
         observers.forEach(NotificationCenter.default.removeObserver)
+        windowVisibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        #if targetEnvironment(macCatalyst)
+        if let token = awake {
+            ProcessInfo.processInfo.endActivity(token)
+            awake = nil
+        }
+        #endif
     }
 
     /// Whether this phone is in control right now (other streams ask before interrupting).
@@ -172,7 +180,7 @@ final class ScreenViewerController: UIViewController {
         }
         view.addSubview(keyField)
         let safe = view.safeAreaLayoutGuide
-        let room = content.heightAnchor.constraint(greaterThanOrEqualToConstant: 120)
+        let room = content.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(120))
         room.priority = .defaultHigh
         // The notes and the bar take only what their words and buttons need; the picture gets the rest.
         let slimNotes = notes.heightAnchor.constraint(equalToConstant: 0), slimBar = bar.heightAnchor.constraint(equalToConstant: 0)
@@ -190,9 +198,9 @@ final class ScreenViewerController: UIViewController {
             bar.leadingAnchor.constraint(equalTo: safe.leadingAnchor), bar.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
             bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
             pill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            pill.bottomAnchor.constraint(equalTo: bar.topAnchor, constant: -10),
-            pill.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 16),
-            pill.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -16),
+            pill.bottomAnchor.constraint(equalTo: bar.topAnchor, constant: -dp(10)),
+            pill.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: dp(16)),
+            pill.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -dp(16)),
             room,
         ])
         pill.alpha = 0
@@ -211,8 +219,20 @@ final class ScreenViewerController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         appeared = true
+        windowVisibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        windowVisibilityTokens = AppVisibility.observeWindow(view.window) { [weak self] in
+            self?.onViewChanged(immediately: true)
+        }
         onViewChanged(immediately: true)
         takeKeys()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        appeared = false
+        windowVisibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        windowVisibilityTokens = []
+        onViewChanged(immediately: true)
     }
 
     override func viewDidLayoutSubviews() {
@@ -324,7 +344,9 @@ final class ScreenViewerController: UIViewController {
 
     // MARK: On view (§5.11)
 
-    private var onView: Bool { appeared && appActive && !sheetUp && !gone }
+    private var onView: Bool {
+        appeared && appActive && !sheetUp && !gone && AppVisibility.isWindowVisible(viewIfLoaded?.window)
+    }
 
     private func appChanged(active: Bool, background: Bool) {
         appActive = active
@@ -508,9 +530,11 @@ final class ScreenViewerController: UIViewController {
         let wanted = onView && !page.card.windows
         if wanted, refreshTimer == nil {
             let every: TimeInterval = ScreenPower.slow ? 10 : 5
-            refreshTimer = Timer.scheduledTimer(withTimeInterval: every, repeats: true) { [weak self] _ in
+            let timer = Timer.scheduledTimer(withTimeInterval: every, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.session.refresh() }
             }
+            timer.tolerance = min(1.0, every * 0.2)
+            refreshTimer = timer
         } else if !wanted {
             refreshTimer?.invalidate()
             refreshTimer = nil
@@ -580,7 +604,7 @@ final class ScreenViewerController: UIViewController {
         guard case .missing = session.phase, let command = session.status?.installCommand, !command.isEmpty else { return }
         UIPasteboard.general.string = command
         Haptics.play(.success)
-        showPill("Copied", id: "screen.pill.copied", seconds: 2)
+        HQToast.copied(in: self)   // [toast] the one "Copied"
     }
 
     private func press(_ keysym: UInt32, _ extra: Set<ScreenKeys.Modifier>) {
@@ -715,9 +739,10 @@ final class ScreenViewerController: UIViewController {
         })
     }
 
-    /// The display stays on while a live picture is on view: the iPhone's idle timer, the Mac's display sleep.
+    /// The display stays on while a live picture is on view: reference-counted through `KeepAwake` so it never
+    /// overwrites or sticks `UIApplication.isIdleTimerDisabled` across voice/reply holds, plus Mac display sleep.
     private func keepAwake(_ on: Bool) {
-        UIApplication.shared.isIdleTimerDisabled = on
+        if on { KeepAwake.hold(.screen) } else { KeepAwake.release(.screen) }
         #if targetEnvironment(macCatalyst)
         if on, awake == nil {
             awake = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .userInitiated],
@@ -823,6 +848,8 @@ final class ScreenViewerController: UIViewController {
         debugTimer?.invalidate()
         pathMonitor?.cancel()
         pathMonitor = nil
+        windowVisibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        windowVisibilityTokens = []
         fallback?.setVisible(false)
         keepAwake(false)
         if Self.current === self { Self.current = nil }
@@ -907,8 +934,8 @@ final class ScreenStatePanel: UIView {
     private let body = UILabel()
     private let footnote = UILabel()
     private let code = UITextView()
-    private let primary = UIButton(configuration: .hqProminentGlass())
-    private let secondary = UIButton(configuration: .hqGlass())
+    private let primary = UIButton(configuration: .hqProminentGlass()).hqPad()
+    private let secondary = UIButton(configuration: .hqGlass()).hqPad()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -916,7 +943,7 @@ final class ScreenStatePanel: UIView {
         scroll.alwaysBounceVertical = false
         addSubview(scroll)
         stack.axis = .vertical
-        stack.spacing = 12
+        stack.spacing = dp(12)
         stack.alignment = .fill
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
@@ -929,20 +956,20 @@ final class ScreenStatePanel: UIView {
         // centred, as the Tools pages' error states do. iPhone and iPad keep the page's width less the margins.
         let side: [NSLayoutConstraint]
         if DeviceWord.isMac {
-            let fill = stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -56)
+            let fill = stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -dp(56))
             fill.priority = .defaultHigh
             side = [stack.centerXAnchor.constraint(equalTo: scroll.frameLayoutGuide.centerXAnchor),
-                    stack.widthAnchor.constraint(lessThanOrEqualToConstant: 440), fill,
-                    stack.leadingAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.leadingAnchor, constant: 28)]
+                    stack.widthAnchor.constraint(lessThanOrEqualToConstant: dp(440)), fill,
+                    stack.leadingAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.leadingAnchor, constant: dp(28))]
         } else {
-            side = [stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 28),
-                    stack.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -28)]
+            side = [stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: dp(28)),
+                    stack.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -dp(28))]
         }
         NSLayoutConstraint.activate(side + [
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            stack.topAnchor.constraint(greaterThanOrEqualTo: scroll.contentLayoutGuide.topAnchor, constant: 20),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: scroll.contentLayoutGuide.bottomAnchor, constant: -20),
+            stack.topAnchor.constraint(greaterThanOrEqualTo: scroll.contentLayoutGuide.topAnchor, constant: dp(20)),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: scroll.contentLayoutGuide.bottomAnchor, constant: -dp(20)),
             stack.centerYAnchor.constraint(equalTo: scroll.contentLayoutGuide.centerYAnchor),
             scroll.contentLayoutGuide.heightAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.heightAnchor),
             snug,
@@ -963,18 +990,18 @@ final class ScreenStatePanel: UIView {
         code.backgroundColor = HQPalette.card
         code.layer.cornerRadius = HQShape.radius(12, .card)
         code.layer.cornerCurve = .continuous
-        code.textContainerInset = UIEdgeInsets(top: 12, left: 10, bottom: 12, right: 10)
+        code.textContainerInset = UIEdgeInsets(top: dp(12), left: dp(10), bottom: dp(12), right: dp(10))
         code.accessibilityIdentifier = "screen.command"
         for button in [primary, secondary] {
             button.titleLabel?.adjustsFontForContentSizeCategory = true
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(48)).isActive = true
         }
         primary.addAction(UIAction { [weak self] _ in self?.onPrimary?() }, for: .primaryActionTriggered)
         secondary.addAction(UIAction { [weak self] _ in self?.onSecondary?() }, for: .primaryActionTriggered)
         for view in [spinner, title, body, footnote, code, secondary, primary] as [UIView] { stack.addArrangedSubview(view) }
-        stack.setCustomSpacing(18, after: code)
-        stack.setCustomSpacing(22, after: body)
-        stack.setCustomSpacing(22, after: footnote)
+        stack.setCustomSpacing(dp(20), after: code)
+        stack.setCustomSpacing(dp(24), after: body)
+        stack.setCustomSpacing(dp(24), after: footnote)
         apply()
     }
 
@@ -986,7 +1013,7 @@ final class ScreenStatePanel: UIView {
         backgroundColor = model.overPicture ? .clear : HQPalette.plainPage   // #78
         isUserInteractionEnabled = !model.overPicture
         let text: UIColor = model.overPicture ? .white : HQPalette.label
-        let quiet: UIColor = model.overPicture ? UIColor.white.withAlphaComponent(0.85) : HQPalette.label2
+        let quiet: UIColor = model.overPicture ? UIColor.white.withAlphaComponent(0.8) : HQPalette.label2
         spinner.isHidden = !model.spinner
         spinner.color = model.overPicture ? .white : nil
         if model.spinner { spinner.startAnimating() } else { spinner.stopAnimating() }

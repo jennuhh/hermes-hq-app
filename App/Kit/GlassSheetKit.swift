@@ -28,16 +28,13 @@ import UIKit
 enum GlassSheetKit {
     /// A sheet card's corners: iOS 26's inset-grouped card (measured 26 pt on Choose a Bot), so a hand-made card
     /// (How Voice Works, a prompt's explanation) has the corners of the rows beside it.
-    static let cardRadius: CGFloat = 26
+    static let cardRadius: CGFloat = MacIdiom.pt(26)
     /// Words inside a hand-made card, from its edge (the grouped rows' 16 pt).
-    static let cardPadding: CGFloat = 16
+    static let cardPadding: CGFloat = MacIdiom.pt(16)
     /// An action's least height (a touch target), and its words' inset.
-    static let actionHeight: CGFloat = 44
-    static let actionInsets = NSDirectionalEdgeInsets(top: 11, leading: 20, bottom: 11, trailing: 20)
-    /// The empty state's measures (UIKit and SwiftUI alike).
-    static let emptySymbolSize: CGFloat = 40
-    static let emptySymbolGap: CGFloat = 12, emptyLineGap: CGFloat = 6, emptyButtonGap: CGFloat = 20, emptyButtonsGap: CGFloat = 10
-    static let emptySide: CGFloat = 32
+    static let actionHeight: CGFloat = MacIdiom.pt(44)
+    static let actionInsets = NSDirectionalEdgeInsets(top: dp(12), leading: dp(20), bottom: dp(12), trailing: dp(20))
+    // The empty state's measures moved to `HQEmptyState.Metrics` (one empty state, design study step 2).
 
     /// The pieces of rule 1–4 are drawn: the iOS look off the Mac (the Desktop Look and the Mac keep their own).
     @MainActor static var designed: Bool { !Theme.isDesktop && !DeviceWord.isMac }
@@ -54,31 +51,7 @@ extension UIButton.Configuration {
     /// decline stays a plain red word there, as it was).
     /// `onCard`: the action stands on a solid card (Screen Control's Check Setup), so it is never card-coloured.
     @MainActor static func hqSheetAction(destructive: Bool = false, onCard: Bool = false) -> UIButton.Configuration {
-        if DeviceWord.isMac { return MacPush.configuration(destructive ? .destructive : .plain) }
-        if Theme.isDesktop {
-            guard destructive else { return hqGlass() }
-            var config = UIButton.Configuration.plain()
-            config.baseForegroundColor = ChatPalette.red
-            config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
-                var a = a; a.font = HQFont.preferred(.body); return a
-            }
-            return config
-        }
-        var config = UIButton.Configuration.filled()
-        config.baseBackgroundColor = HQPalette.sheetActionFill(destructive: destructive, onCard: onCard)
-        // Rule 5: on the glass the capsule has the cards' thin edge (nothing on a card or an opaque page).
-        if !onCard { config.background.strokeColor = HQPalette.glassEdge; config.background.strokeWidth = 1 }
-        config.baseForegroundColor = destructive ? HQPalette.red : HQPalette.tintText
-        config.cornerStyle = .capsule
-        config.contentInsets = GlassSheetKit.actionInsets
-        config.imagePadding = 6
-        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)
-        config.titleLineBreakMode = .byWordWrapping
-        let font = GlassSheetKit.actionFont
-        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
-            var a = a; a.font = font; return a
-        }
-        return config
+        hq(destructive ? .destructive : .secondary, size: .large, onCard: onCard)
     }
 }
 
@@ -86,53 +59,13 @@ extension UIButton.Configuration {
     /// [glass-design] The one prominent verb among sheet actions (Screen Control's Enable Control with Hermes): the
     /// accent capsule with its own words, the same size as `hqSheetAction`. The Mac's prominent push button, and the
     /// Desktop Look's prominent glass, as before.
-    @MainActor static func hqSheetProminent() -> UIButton.Configuration {
-        if DeviceWord.isMac { return MacPush.configuration(.prominent) }
-        if Theme.isDesktop { return hqProminentGlass() }
-        var config = hqSheetAction()
-        config.baseBackgroundColor = HQPalette.tint
-        config.baseForegroundColor = HQPalette.onTint
-        config.background.strokeColor = nil
-        return config
-    }
-}
-
-/// [glass-design] `hqSheetAction` in SwiftUI: the same capsule, words and height.
-struct SheetActionButtonStyle: ButtonStyle {
-    var destructive = false
-    var onCard = false
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.hqGlassSheet) private var glass
-
-    /// `HQPalette.sheetActionFill`: the card on the glass, the tint at 12 % on anything opaque.
-    private var fill: Color {
-        if glass && !onCard { return Color(uiColor: HQPalette.sheetCard) }
-        return (destructive ? Color.hqRed : Color.hqTint).opacity(0.12)
-    }
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(Font.hq(.body).weight(.semibold))
-            .foregroundStyle(destructive ? Color.hqRed : Color.hqTintText)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, GlassSheetKit.actionInsets.leading)
-            .padding(.vertical, GlassSheetKit.actionInsets.top)
-            .frame(minHeight: GlassSheetKit.actionHeight)
-            .background(Capsule().fill(fill))
-            .overlay { if glass && !onCard { Capsule().strokeBorder(Color(uiColor: HQPalette.cardEdge), lineWidth: HQShape.hairline) } }
-            .opacity(configuration.isPressed ? 0.6 : enabled ? 1 : 0.45)
-            .contentShape(Capsule())
-    }
+    @MainActor static func hqSheetProminent() -> UIButton.Configuration { hq(.primary, size: .large) }
 }
 
 extension View {
-    /// [glass-design] An action on a sheet's page (New Prompt): `SheetActionButtonStyle`; the Mac's push button and the
+    /// [glass-design] An action on a sheet's page (New Prompt): the button family's large secondary; the Mac's push button and the
     /// Desktop Look's outlined button, as `hqBorderedButtonStyle` drew them.
-    @ViewBuilder func hqSheetActionButtonStyle() -> some View {
-        if DeviceWord.isMac { self.buttonStyle(MacPushButtonStyle()) }
-        else if Theme.isDesktop { self.buttonStyle(DesktopOutlinedButtonStyle()) }
-        else { self.buttonStyle(SheetActionButtonStyle()) }
-    }
+    func hqSheetActionButtonStyle() -> some View { buttonStyle(HQButtonStyle(.secondary, size: .large)) }
 }
 
 // MARK: - Empty states (rules 1 and 4)
@@ -141,38 +74,15 @@ extension PageStates {
     /// [glass-design] A sheet's empty or failed state: symbol, title, a line, and its actions (`hqSheetAction`), in the
     /// measures `SheetEmptyState` uses. On the glass the line is the primary label (`HQPalette.glassInk2`). The Desktop
     /// Look and the Mac get the state they had: `PageStates.empty` with the look's push or outlined buttons.
+    /// [design-study step 2] The one empty state (`HQEmptyState`), on the glass where the sheet is glass.
     @MainActor static func sheetState(symbol: String?, title: String, text: String?, desktopTitleFont: UIFont? = nil,
                                       actions: [UIAction] = []) -> UIContentUnavailableConfiguration {
-        var config: UIContentUnavailableConfiguration
-        if GlassSheetKit.designed {
-            config = UIContentUnavailableConfiguration.empty()
-            config.image = symbol.flatMap { UIImage(systemName: $0) }
-            let symbolFont = UIFontMetrics(forTextStyle: .title1).scaledFont(for: HQFont.system(ofSize: GlassSheetKit.emptySymbolSize))
-            config.imageProperties.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: symbolFont)
-            config.imageProperties.tintColor = HQPalette.label2
-            config.text = title
-            config.textProperties.font = HQFont.preferred(.title3).pagesWeight(.bold)
-            config.textProperties.color = HQPalette.label
-            config.secondaryText = text
-            config.secondaryTextProperties.font = HQFont.preferred(.subheadline)
-            config.secondaryTextProperties.color = HQPalette.glassInk2
-            config.imageToTextPadding = GlassSheetKit.emptySymbolGap
-            config.textToSecondaryTextPadding = GlassSheetKit.emptyLineGap
-            config.textToButtonPadding = GlassSheetKit.emptyButtonGap
-            config.buttonToSecondaryButtonPadding = GlassSheetKit.emptyButtonsGap
-            config.directionalLayoutMargins.leading = GlassSheetKit.emptySide
-            config.directionalLayoutMargins.trailing = GlassSheetKit.emptySide
-        } else {
-            config = UIContentUnavailableConfiguration.empty().hqScaled()
-            config.image = symbol.flatMap { UIImage(systemName: $0) }
-            config.text = title
-            config.secondaryText = text
-            if let desktopTitleFont, !DeviceWord.isMac { config.textProperties.font = desktopTitleFont }
-        }
+        let glass = GlassSheetKit.designed
+        var config = HQEmptyState.configuration(symbol: symbol, title: title, text: text, glass: glass)
+        if !glass, let desktopTitleFont, !DeviceWord.isMac { config.textProperties.font = desktopTitleFont }
         for (index, action) in actions.prefix(2).enumerated() {
-            var button = UIButton.Configuration.hqSheetAction()
             // Off the designed look the second action stays the plain word it was (Show Details).
-            if index == 1, !GlassSheetKit.designed { button = .plain() }
+            var button = index == 1 && !glass ? HQEmptyState.secondaryButton(action.title) : UIButton.Configuration.hqSheetAction()
             button.title = action.title
             if index == 0 {
                 config.button = button
@@ -193,31 +103,10 @@ struct SheetEmptyState<Actions: View>: View {
     var title: String
     var text: String
     @ViewBuilder var actions: () -> Actions
-    @Environment(\.hqGlassSheet) private var glass
-    @ScaledMetric(relativeTo: .title) private var symbolSize = GlassSheetKit.emptySymbolSize
 
     var body: some View {
-        VStack(spacing: 0) {
-            Image(systemName: symbol)
-                .font(Font.hqSystem(size: symbolSize))
-                .foregroundStyle(Color.hqLabel2)
-                .accessibilityHidden(true)
-            Text(title)
-                .font(Font.hq(.title3).bold())
-                .foregroundStyle(Color.hqLabel)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.top, GlassSheetKit.emptySymbolGap)
-            Text(text)
-                .font(Font.hq(.subheadline))
-                .foregroundStyle(glass ? Color.hqLabel : Color.hqLabel2)
-                .padding(.top, GlassSheetKit.emptyLineGap)
-            VStack(spacing: GlassSheetKit.emptyButtonsGap) { actions() }
-                .padding(.top, GlassSheetKit.emptyButtonGap)
-        }
-        .multilineTextAlignment(.center)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, GlassSheetKit.emptySide)
-        .frame(maxWidth: .infinity)
+        HQEmptyStateView(symbol: symbol, title: title, text: text, placement: .inline, actions: actions)
+            .padding(.horizontal, HQEmptyState.Metrics.side)
     }
 }
 
@@ -255,7 +144,7 @@ extension UISearchBar {
                     made.bottomAnchor.constraint(equalTo: field.bottomAnchor),
                 ])
             }
-            setPositionAdjustment(UIOffset(horizontal: SearchFieldCapsule.inset + 4, vertical: 0), for: .search)
+            setPositionAdjustment(UIOffset(horizontal: SearchFieldCapsule.inset + dp(4), vertical: 0), for: .search)
             setPositionAdjustment(UIOffset(horizontal: -SearchFieldCapsule.inset, vertical: 0), for: .clear)
             searchTextPositionAdjustment = UIOffset(horizontal: SearchFieldCapsule.inset, vertical: 0)
             if let words = placeholder {
@@ -276,7 +165,7 @@ extension UISearchBar {
 /// [glass-design] The solid capsule a sheet's search field draws on the glass: the card colour, rounded to its height,
 /// kept `inset` in from the field's ends as the field resizes.
 final class SearchFieldCapsule: UIView {
-    static let inset: CGFloat = 4
+    static let inset: CGFloat = MacIdiom.half(4)
 
     init() {
         super.init(frame: .zero)
@@ -456,7 +345,7 @@ extension UITableViewCell {
             if stroke.path != nil { stroke.path = nil }
             return
         }
-        let visible = list.bounds.insetBy(dx: 0, dy: -400)
+        let visible = list.bounds.insetBy(dx: 0, dy: -dp(400))
         let path = UIBezierPath()
         for section in sections(of: list) where section.card && section.box.intersects(visible) && section.box.height > 1 {
             path.append(Self.outline(section.box.insetBy(dx: 0.5, dy: 0.5), radius: max(0, radius - 0.5)))

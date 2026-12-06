@@ -50,7 +50,6 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
     private var copyItem: UIBarButtonItem!
     private var shareItem: UIBarButtonItem!
     private var moreItem: UIBarButtonItem!
-    private var restore: DispatchWorkItem?
 
     /// Cells by row (0 = header, then the body in the reply's order) and column.
     private var cells: [[TableSheetCell]] = []
@@ -98,11 +97,11 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
     /// Search shows from this many body rows.
     static let searchFrom = 8
 
-    private static let edge: CGFloat = 16
-    private static let padH: CGFloat = 12
-    private static let padV: CGFloat = 11
-    private static let headerPadV: CGFloat = 9
-    private static let sortRoom: CGFloat = 16
+    private static let edge: CGFloat = MacIdiom.pt(16)
+    private static let padH: CGFloat = MacIdiom.pt(12)
+    private static let padV: CGFloat = MacIdiom.pt(11)
+    private static let headerPadV: CGFloat = MacIdiom.pt(9)
+    private static let sortRoom: CGFloat = MacIdiom.pt(16)
 
     init(table: MarkdownTable) {
         self.table = table
@@ -204,8 +203,8 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
             layer.layer.shadowRadius = 6
             layer.layer.shadowOpacity = 0
         }
-        headerLayer.layer.shadowOffset = CGSize(width: 0, height: 2)
-        columnLayer.layer.shadowOffset = CGSize(width: 2, height: 0)
+        headerLayer.layer.shadowOffset = CGSize(width: 0, height: dp(2))
+        columnLayer.layer.shadowOffset = CGSize(width: dp(2), height: 0)
         cornerLayer.layer.shadowOffset = CGSize(width: 1, height: 1)
         headerRule.backgroundColor = ChatPalette.separator
         columnRule.backgroundColor = ChatPalette.separator
@@ -241,7 +240,7 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
             empty.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
             failure.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
             failure.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
-            failure.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
+            failure.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -dp(12)),
         ])
 
         scroll.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
@@ -308,7 +307,7 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
     // MARK: [mac] In the chat's pane
 
     /// The card's margin from the pane's edges and bar.
-    private static let cardMargin: CGFloat = 24
+    private static let cardMargin: CGFloat = MacIdiom.pt(24)
     private var cardWidth: NSLayoutConstraint?
     private var cardHeight: NSLayoutConstraint?
 
@@ -327,7 +326,7 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
         scroll.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
         scroll.layer.borderColor = ChatPalette.separator.resolvedColor(with: traitCollection).cgColor
         scroll.clipsToBounds = true
-        let width = scroll.widthAnchor.constraint(equalToConstant: 400), height = scroll.heightAnchor.constraint(equalToConstant: 300)
+        let width = scroll.widthAnchor.constraint(equalToConstant: dp(400)), height = scroll.heightAnchor.constraint(equalToConstant: dp(300))
         cardWidth = width; cardHeight = height
         NSLayoutConstraint.activate([
             scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: Self.cardMargin * 0.75),
@@ -765,8 +764,7 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
     private func copied(_ text: String, saying words: String) {
         UIPasteboard.general.string = text
         Haptics.play(.success)
-        HQAnnounce.say(words)
-        flashCopied()
+        HQToast.copied(words, in: self)   // [toast] the one "Copied"
     }
 
     private func shareCSV() {
@@ -844,7 +842,7 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
         guard cell.window != nil else { return nil }
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = ChatPalette.page
-        parameters.visiblePath = UIBezierPath(roundedRect: cell.bounds.insetBy(dx: -8, dy: -6), cornerRadius: 8)
+        parameters.visiblePath = UIBezierPath(roundedRect: cell.bounds.insetBy(dx: dp(-8), dy: dp(-6)), cornerRadius: dp(8))
         return UITargetedPreview(view: cell, parameters: parameters)
     }
 
@@ -859,16 +857,7 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
         }
         UIPasteboard.general.string = text
         Haptics.play(.success)
-        HQAnnounce.say(Self.copiedTitle)
-        flashCopied()
-    }
-
-    private func flashCopied() {
-        copyItem.title = Self.copiedTitle
-        restore?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.copyItem.title = Self.copyTitle }
-        restore = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+        HQToast.copied(Self.copiedTitle, in: self)   // [toast] the one "Copied"
     }
 }
 
@@ -906,12 +895,28 @@ final class TableSheetCell: UIView {
         text.frame = CGRect(x: lead, y: 0, width: layout.container.size.width, height: layout.size.height)
         lastLineEnd = layout.lastLineMaxX
         firstLineStart = 0
+        firstLineMinY = 0
+        firstLineHeight = font?.lineHeight ?? 16
+        lastLineMinY = 0
+        lastLineHeight = firstLineHeight
         let glyphs = layout.manager.numberOfGlyphs
-        if glyphs > 0 { firstLineStart = layout.manager.lineFragmentUsedRect(forGlyphAt: 0, effectiveRange: nil).minX }
+        if glyphs > 0 {
+            let firstRect = layout.manager.lineFragmentUsedRect(forGlyphAt: 0, effectiveRange: nil)
+            firstLineStart = firstRect.minX
+            firstLineMinY = firstRect.minY
+            firstLineHeight = firstRect.height
+            let lastRect = layout.manager.lineFragmentUsedRect(forGlyphAt: glyphs - 1, effectiveRange: nil)
+            lastLineMinY = lastRect.minY
+            lastLineHeight = lastRect.height
+        }
         setNeedsLayout()
     }
 
     private var firstLineStart: CGFloat = 0
+    private var firstLineMinY: CGFloat = 0
+    private var firstLineHeight: CGFloat = 16
+    private var lastLineMinY: CGFloat = 0
+    private var lastLineHeight: CGFloat = 16
 
     private var font: UIFont? {
         guard let t = text.textKit?.text, t.length > 0 else { return nil }
@@ -932,11 +937,13 @@ final class TableSheetCell: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard header, let image = chevron.image else { return }
-        let lineHeight = font?.lineHeight ?? 16
-        // After the words; before them when they are pushed in (right-aligned).
-        let x = text.frame.minX > 0 ? text.frame.minX + firstLineStart - 4 - image.size.width
-                                    : min(lastLineEnd + 4, bounds.width - image.size.width)
-        chevron.frame = CGRect(x: max(0, x), y: (lineHeight - image.size.height) / 2,
+        // After the last line's words; before the first line when pushed in (right-aligned).
+        let leadingSide = text.frame.minX > 0
+        let x = leadingSide ? text.frame.minX + firstLineStart - 4 - image.size.width
+                            : min(lastLineEnd + 4, bounds.width - image.size.width)
+        let lineY = leadingSide ? firstLineMinY : lastLineMinY
+        let lineH = leadingSide ? firstLineHeight : lastLineHeight
+        chevron.frame = CGRect(x: max(0, x), y: lineY + (lineH - image.size.height) / 2,
                                width: image.size.width, height: image.size.height).integral
     }
 
@@ -981,7 +988,7 @@ final class TableSheetRowsView: UIView {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         if let marked, marked < lines.count {
             let start = marked == 0 ? top : lines[marked - 1]
-            ChatPalette.tint.resolvedColor(with: traitCollection).withAlphaComponent(0.14).setFill()
+            ChatPalette.tint.resolvedColor(with: traitCollection).withAlphaComponent(0.12).setFill()
             ctx.fill(CGRect(x: 0, y: start, width: bounds.width, height: lines[marked] - start))
         }
         let hairline = HQShape.pixel(traitCollection.displayScale)

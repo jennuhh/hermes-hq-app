@@ -16,19 +16,19 @@ final class TerminalKeyBar: UIView, UIInputViewAudioFeedback {
     private var ctrl: UIButton?
     private var resetObserver: NSObjectProtocol?
 
-    static let height: CGFloat = 52
+    static let height: CGFloat = MacIdiom.pt(52)
     /// A key's face: the dark keyboard's letter keys (sampled from an iPhone, iOS 27), on the terminal's dark panel.
     static let capColor = UIColor(red: 0.27, green: 0.27, blue: 0.28, alpha: 1)  // solid-ok: a keyboard key, as iOS draws its own
     static let capPressed = UIColor(red: 0.42, green: 0.42, blue: 0.44, alpha: 1)
     static var capRadius: CGFloat { Theme.isDesktop ? DesktopRows.radius : 8.5 }
     /// A key's face is 40 pt of its 44 pt row, as the keyboard's keys sit with a gap above and below.
-    static let capHeight: CGFloat = 40
-    static let gap: CGFloat = 6
-    static let keyWidth: CGFloat = 48
+    static let capHeight: CGFloat = MacIdiom.pt(40)
+    static let gap: CGFloat = MacIdiom.pt(6)
+    static let keyWidth: CGFloat = MacIdiom.pt(48)
 
     init(terminal: TerminalView) {
         self.terminal = terminal
-        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: Self.height))
+        super.init(frame: CGRect(x: 0, y: 0, width: dp(320), height: Self.height))
         autoresizingMask = .flexibleHeight
         backgroundColor = .clear
         // The keyboard under it is dark (the terminal's), in every look.
@@ -102,8 +102,8 @@ final class TerminalKeyBar: UIView, UIInputViewAudioFeedback {
         }
         config.cornerStyle = .fixed
         config.background.cornerRadius = capRadius
-        config.background.backgroundInsets = NSDirectionalEdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0)
-        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 2, bottom: 6, trailing: 2)
+        config.background.backgroundInsets = NSDirectionalEdgeInsets(top: dp(2), leading: 0, bottom: dp(2), trailing: 0)
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(2), bottom: dp(6), trailing: dp(2))
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var attributes = attributes
             // [ui-sizing] monoFace: `mono` multiplies by UI Scale, and at 125 % "ctrl" no longer fit its 48 pt key ("c…").
@@ -122,13 +122,13 @@ final class TerminalKeyBar: UIView, UIInputViewAudioFeedback {
     }
 
     private func key(_ title: String, spoken: String, id: String, _ press: @escaping (TerminalView) -> Void) -> UIButton {
-        let button = UIButton(type: .custom)
+        let button = UIButton(type: .custom).hqPad()
         button.accessibilityLabel = spoken
         button.accessibilityIdentifier = "terminal.key." + id
         button.showsLargeContentViewer = true
         button.largeContentTitle = spoken
         button.addInteraction(UILargeContentViewerInteraction())
-        NSLayoutConstraint.activate([button.heightAnchor.constraint(equalToConstant: 44),
+        NSLayoutConstraint.activate([button.heightAnchor.constraint(equalToConstant: dp(44)),
                                      button.widthAnchor.constraint(equalToConstant: Self.keyWidth)])
         style(button)
         button.configuration?.title = title
@@ -184,9 +184,9 @@ final class TerminalArrowPad: UIControl {
     }
 
     /// One column: a key's width.
-    static let column: CGFloat = 38
+    static let column: CGFloat = MacIdiom.pt(38)
     /// Between the columns, and between ↑ and ↓.
-    static let gap: CGFloat = 4
+    static let gap: CGFloat = MacIdiom.half(4)
     static let width: CGFloat = column * 3 + gap * 2
     private let press: (Direction) -> Void
     private var caps: [Direction: UIView] = [:]
@@ -196,10 +196,10 @@ final class TerminalArrowPad: UIControl {
 
     init(press: @escaping (Direction) -> Void) {
         self.press = press
-        super.init(frame: CGRect(x: 0, y: 0, width: Self.width, height: 44))
+        super.init(frame: CGRect(x: 0, y: 0, width: Self.width, height: dp(44)))
         translatesAutoresizingMaskIntoConstraints = false
         accessibilityIdentifier = "terminal.key.arrows"
-        NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: Self.width), heightAnchor.constraint(equalToConstant: 44)])
+        NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: Self.width), heightAnchor.constraint(equalToConstant: dp(44))])
         let desktop = Theme.isDesktop
         for direction in Direction.allCases {
             let cap = UIView()

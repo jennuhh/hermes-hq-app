@@ -50,6 +50,7 @@ import UIKit
     /// [mac] The Chat menu's Dictate item reads it too.
     static func dictation(for screen: ChatViewController) -> Dictation {
         guard dictate != nil else { return .hidden }
+        if LiveWords.isOn && LiveWords.source == .device && LiveWords.canListen { return .on }
         let chat = screen.voice.talk.chat
         let known = chat.flatMap { VoiceGateway.knownConfig(client: $0.voiceClient, profile: $0.profile.isEmpty ? nil : $0.profile) }
         return known?.sttEnabled == false ? .speechToTextOff : .on

@@ -36,8 +36,8 @@ struct MacDashCard<Trailing: View, Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: dp(12)) {
+            HStack(spacing: dp(10)) {
                 Text(title.uppercased()).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
@@ -49,7 +49,7 @@ struct MacDashCard<Trailing: View, Content: View>: View {
             .frame(minHeight: HQFont.scaled(26))
             content()
         }
-        .padding(18)
+        .padding(dp(20))
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(Color(uiColor: HQPalette.card), in: RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous).strokeBorder(Color(uiColor: MacDash.edge)) }
@@ -71,12 +71,12 @@ struct MacDashTile: View {
     var noteColor: Color = .hqLabel2
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: dp(6)) {
             Text(title.uppercased()).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 if let dot {
                     // [Mac AAA 2026-11-16] Centred on the number's capitals: on the baseline it read as a full stop (". Running").
-                    Circle().fill(dot).frame(width: 12, height: 12)
+                    Circle().fill(dot).frame(width: dp(12), height: dp(12))
                         .alignmentGuide(.firstTextBaseline) { $0.height / 2 + HQFont.preferred(.title1).capHeight / 2 }
                         .accessibilityHidden(true)
                 }
@@ -84,7 +84,7 @@ struct MacDashTile: View {
             }
             Text(note ?? " ").font(Font.hq(.footnote)).foregroundStyle(noteColor).lineLimit(1)
         }
-        .padding(18)
+        .padding(dp(20))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(uiColor: HQPalette.card), in: RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: HQShape.radius(14, .card), style: .continuous).strokeBorder(Color(uiColor: MacDash.edge)) }
@@ -98,14 +98,14 @@ struct MacDashPop: View {
     var value: String
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: dp(6)) {
             if let lead { Text(lead).foregroundStyle(Color.hqLabel2) }
             Text(value).foregroundStyle(Color.hqLabel).lineLimit(1)
             Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption2).weight(.semibold)).foregroundStyle(Color.hqLabel2)
-                .padding(.leading, MacPopUpInsets.chevronGap - 6)
+                .padding(.leading, MacPopUpInsets.chevronGap - dp(6))
         }
         .font(Font.hq(.subheadline))
-        .padding(.leading, MacPopUpInsets.leading).padding(.trailing, MacPopUpInsets.trailing).padding(.vertical, 5)   // [popup-room]
+        .padding(.leading, MacPopUpInsets.leading).padding(.trailing, MacPopUpInsets.trailing).padding(.vertical, dp(6))   // [popup-room]
         .background(Color(uiColor: MacPush.fill), in: RoundedRectangle(cornerRadius: MacField.radius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: MacField.radius, style: .continuous).strokeBorder(Color(uiColor: MacPush.stroke)))
         .contentShape(Rectangle())
@@ -120,7 +120,7 @@ struct StatusDashboard: View {
     var failed: String?
 
     /// The page is drawn at 77 % on the Mac: about 740 pt of window.
-    static let wideAt: CGFloat = 960
+    static let wideAt: CGFloat = MacIdiom.pt(960)
 
     init(model: CommandCenterModel, failed: String? = nil) {
         self.model = model
@@ -130,17 +130,17 @@ struct StatusDashboard: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: dp(16)) {
                 headline
                 if let status = model.status { tiles(status) }
-                HStack(alignment: .top, spacing: 16) {
+                HStack(alignment: .top, spacing: dp(16)) {
                     logsCard
-                    VStack(spacing: 16) {
+                    VStack(spacing: dp(16)) {
                         if let status = model.status, !status.platforms.isEmpty { appsCard(status) }
                         if model.status != nil { hermesCard }
                         if !model.readOnly { maintenanceCard }
                     }
-                    .frame(width: 470)
+                    .frame(width: dp(470))
                 }
             }
             // [macpass-tools] Mac full pass 2026-11-14 (round 2): the Tools' one side inset (`MacInset.side`), under the
@@ -148,7 +148,7 @@ struct StatusDashboard: View {
             // stand ~15 px in.
             .padding(.leading, DeviceWord.isMac ? MacInset.side : 24)
             .padding(.trailing, DeviceWord.isMac ? MacInset.side + ScrollBarLane.listTrailing : 24)
-            .padding(.top, MacInset.top(otherwise: 18)).padding(.bottom, 28)
+            .padding(.top, MacInset.top(otherwise: 18)).padding(.bottom, dp(28))
         }
         .background(Color.hqGroupedPage)
         .refreshable { await model.refresh(); await logs.read() }
@@ -156,7 +156,7 @@ struct StatusDashboard: View {
             await logs.read()
             // A dashboard is watched, not pulled: the status and the lines are read again while it is on show.
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(15))
+                await PowerPolls.wait(.seconds(30), floor: .zero)
                 guard !Task.isCancelled, model.online, !model.anyActionBusy else { continue }
                 await model.loadStatus()
                 await logs.read()
@@ -188,9 +188,9 @@ struct StatusDashboard: View {
 
     private var headline: some View {
         let summary = summary
-        return HStack(alignment: .center, spacing: 14) {
+        return HStack(alignment: .center, spacing: dp(14)) {
             Image(systemName: summary.symbol).font(Font.hq(.largeTitle)).foregroundStyle(summary.color).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: dp(2)) {
                 Text(summary.words).font(Font.hq(.title2).weight(.hqBold)).foregroundStyle(Color.hqLabel)
                     .accessibilityAddTraits(.isHeader)
                 if !summary.detail.isEmpty {
@@ -210,7 +210,7 @@ struct StatusDashboard: View {
                 // [macpass-tools] Mac full pass 2026-11-14 (round 3): a finished restart's words stand BESIDE the button,
                 // not in its place; "Gateway Restarted" took the button away until the page was opened again.
                 if !model.restart.isBusy {
-                    if model.restart.phase != .idle { GatewayRestartProgress(run: model.restart).frame(maxWidth: 360, alignment: .trailing) }
+                    if model.restart.phase != .idle { GatewayRestartProgress(run: model.restart).frame(maxWidth: dp(360), alignment: .trailing) }
                     Button("Restart Gateway…") { model.askRestart() }
                         .hqMacBordered().fixedSize()
                         .disabled(!model.canStartAction)
@@ -221,7 +221,7 @@ struct StatusDashboard: View {
                 }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
     }
 
     // MARK: The tiles
@@ -233,7 +233,7 @@ struct StatusDashboard: View {
         let updateNote: (String, Color) = check.map { check in
             check.updateAvailable ? (CommandCenterSystem.updateWords(check), Color.hqTint) : (check.words, Color.hqLabel2)
         } ?? (model.updateChecked ? "Couldn’t check for updates" : "Checking for updates…", Color.hqLabel2)
-        return HStack(spacing: 16) {
+        return HStack(spacing: dp(16)) {
             MacDashTile(title: "Messaging", value: status.gatewayWords,
                         dot: status.gatewayRunning.map { $0 ? .green : Color.hqRed }, note: "The gateway’s chat-app service")
                 .accessibilityIdentifier("command-center.gateway")
@@ -284,25 +284,25 @@ struct StatusDashboard: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             if logs.refreshFailed {
-                                Text(logs.refreshFailedText).font(Font.hq(.footnote)).foregroundStyle(Color.hqOrange).padding(.bottom, 6)
+                                Text(logs.refreshFailedText).font(Font.hq(.footnote)).foregroundStyle(Color.hqOrange).padding(.bottom, dp(6))
                             }
                             ForEach(Array(logs.lines.prefix(120).enumerated()), id: \.offset) { index, line in
                                 logLine(line).accessibilityIdentifier("command-center.logs.line.\(index)")
                             }
                         }
-                        .padding(.top, 12).padding(.bottom, 12)
-                        .padding(.leading, 12).padding(.trailing, 12 + ScrollBarLane.listTrailing)
+                        .padding(.top, dp(12)).padding(.bottom, dp(12))
+                        .padding(.leading, dp(12)).padding(.trailing, 12 + ScrollBarLane.listTrailing)
                     }
-                    .background(Color(uiColor: HQPalette.groupedPage).opacity(0.6), in: RoundedRectangle(cornerRadius: HQShape.radius(8, .card), style: .continuous))
+                    .background(Color(uiColor: HQPalette.groupedPage).opacity(0.56), in: RoundedRectangle(cornerRadius: HQShape.radius(8, .card), style: .continuous))
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 560, maxHeight: 560, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: dp(560), maxHeight: dp(560), alignment: .topLeading)
         }
     }
 
     /// The logs well with no lines: a quiet mark and a sentence (and a button) in its middle.
     private func logsNote<Extra: View>(symbol: String?, _ words: Text, @ViewBuilder extra: () -> Extra = { EmptyView() }) -> some View {
-        VStack(spacing: 10) {
+        VStack(spacing: dp(10)) {
             if let symbol {
                 Image(systemName: symbol).font(Font.hq(.title2)).foregroundStyle(Color.hqLabel3).accessibilityHidden(true)
             } else {
@@ -311,9 +311,9 @@ struct StatusDashboard: View {
             words.font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).multilineTextAlignment(.center)
             extra()
         }
-        .padding(24)
+        .padding(dp(24))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: HQPalette.groupedPage).opacity(0.6), in: RoundedRectangle(cornerRadius: HQShape.radius(8, .card), style: .continuous))
+        .background(Color(uiColor: HQPalette.groupedPage).opacity(0.56), in: RoundedRectangle(cornerRadius: HQShape.radius(8, .card), style: .continuous))
     }
 
     private func logLine(_ line: String) -> some View {
@@ -323,7 +323,7 @@ struct StatusDashboard: View {
             .foregroundStyle(level == .error ? Color.hqRed : (level == .warning ? Color.hqOrange : Color.hqLabel))
             .lineLimit(3)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 3)
+            .padding(.vertical, dp(4))
             .contentShape(Rectangle())
             .contextMenu {
                 Button {
@@ -347,8 +347,8 @@ struct StatusDashboard: View {
                     if index > 0 { HQHairline() }
                     let fix = (platform.isDown || !platform.isUp) && model.canOpenMessaging
                     Button { if fix { model.openMessaging() } } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: dp(4)) {
+                            HStack(spacing: dp(10)) {
                                 Text(platform.name).font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
                                 Spacer(minLength: 8)
                                 MoreStatusLine(text: platform.words, color: platform.isUp ? .green : (platform.isDown ? Color.hqRed : Color.hqLabel2))
@@ -359,7 +359,7 @@ struct StatusDashboard: View {
                                     .multilineTextAlignment(.leading)
                             }
                         }
-                        .padding(.vertical, 9)
+                        .padding(.vertical, dp(10))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -369,7 +369,7 @@ struct StatusDashboard: View {
                     .accessibilityIdentifier("command-center.platform.\(platform.id)")
                 }
                 Text("For the whole gateway, all bots together.").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, dp(8))
             }
         }
     }
@@ -379,12 +379,12 @@ struct StatusDashboard: View {
         let canUpdate = !model.readOnly && check?.updateAvailable == true
         let recheck = (check == nil || check?.couldNotCheck == true) && model.updateChecked
         return MacDashCard(title: "Hermes Update") {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: dp(8)) {
                 if let run = model.updateRun {
                     HermesUpdateRow(run: run).buttonStyle(.plain)
                 } else {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: dp(12)) {
+                        VStack(alignment: .leading, spacing: dp(2)) {
                             Text(check.map(CommandCenterSystem.updateWords) ?? (model.updateChecked ? "Couldn’t Check" : "Checking…"))
                                 .font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
                             Text(model.status?.versionWords ?? "").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
@@ -417,8 +417,8 @@ struct StatusDashboard: View {
             VStack(spacing: 0) {
                 ForEach(Array(MaintenanceAction.allCases.enumerated()), id: \.element.id) { index, action in
                     if index > 0 { HQHairline() }
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: dp(12)) {
+                        VStack(alignment: .leading, spacing: dp(2)) {
                             Text(action.title).font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
                             Text(action.detail).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -434,12 +434,12 @@ struct StatusDashboard: View {
                                 .accessibilityIdentifier("command-center.maintenance.\(action.rawValue)")
                         }
                     }
-                    .padding(.vertical, 9)
+                    .padding(.vertical, dp(10))
                 }
                 if let action = model.maintenanceAction, let words = ActionWords.maintenance(model.maintenance.phase) {
                     HQHairline()
                     Button { model.openMaintenanceOutput() } label: {
-                        HStack(spacing: 8) {
+                        HStack(spacing: dp(8)) {
                             Image(systemName: words.isBusy ? "hourglass" : words.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                                 .foregroundStyle(words.isBusy ? Color.hqLabel2 : words.isError ? Color.hqOrange : Color.green)
                             Text("\(action.outputTitle) Output").font(Font.hq(.body)).foregroundStyle(Color.hqTint)
@@ -447,7 +447,7 @@ struct StatusDashboard: View {
                             Text(words.text).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(1)
                             SettingsChevron()
                         }
-                        .padding(.vertical, 9)
+                        .padding(.vertical, dp(10))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -455,7 +455,7 @@ struct StatusDashboard: View {
                 }
                 Text(model.online ? "These run on \(HostWord.phrase). Nothing is sent anywhere else." : MorePages.offlineFooter)
                     .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, dp(8))
             }
         }
     }

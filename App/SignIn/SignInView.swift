@@ -389,7 +389,7 @@ struct SignInView: View {
         #endif
     }
     @AccessibilityFocusState private var errorSpoken: Bool
-    @ScaledMetric(relativeTo: .body) private var fieldHeight: CGFloat = 50
+    @ScaledMetric(relativeTo: .body) private var fieldHeight: CGFloat = dp(50)
     @Environment(FirstRunLayout.self) private var layout: FirstRunLayout?
 
     var body: some View {
@@ -399,9 +399,9 @@ struct SignInView: View {
         FirstRunScroll {
             VStack(spacing: 0) {
                 header
-                    .padding(.top, centred ? 0 : 48)
-                    .padding(.bottom, 28)
-                VStack(alignment: .leading, spacing: 16) {
+                    .padding(.top, centred ? 0 : dp(48))
+                    .padding(.bottom, dp(28))
+                VStack(alignment: .leading, spacing: dp(16)) {
                     addressField
                     // [Mac AAA 2026-11-16] Not under the red line that says the same about the address (the Mac's
                     // failure at the field): "Can't reach this address" twice, in two colours.
@@ -443,14 +443,14 @@ struct SignInView: View {
                             .font(Font.hq(.footnote))
                             .foregroundStyle(Color.hqLabel2)
                             .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 4)
+                            .padding(.top, dp(4))
                     }
                     if model.ways != nil, !model.accessOpen {
                         // [cf-access] Quiet, and only once there is an address: most gateways have no Access in front.
                         Button(SignInCopy.Access.open) { model.accessOpen = true; focus = .accessId }
                             .font(Font.hq(.subheadline))
                             .foregroundStyle(Color.hqTintText)
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .frame(maxWidth: .infinity, minHeight: dp(44))
                             .disabled(model.busy != nil)
                             .accessibilityIdentifier("sign-in-access-open")
                     }
@@ -459,12 +459,12 @@ struct SignInView: View {
                         Button(OnboardingCopy.needHelp) { focus = nil; help() }
                             .font(Font.hq(.body))
                             .foregroundStyle(Color.hqTint)
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .frame(maxWidth: .infinity, minHeight: dp(44))
                             .disabled(model.busy != nil)
                             .accessibilityIdentifier("sign-in-help")
                     }
                 }
-                .frame(maxWidth: 440)
+                .frame(maxWidth: dp(440))
                 #if targetEnvironment(macCatalyst)
                 // [macpass-settings r2] Tab and Shift-Tab go down and up the form's fields in order. The Mac's own Tab
                 // went from Username back to the address (and selected it, so the password typed next replaced it).
@@ -488,7 +488,7 @@ struct SignInView: View {
                 }
                 #endif
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, dp(24))
             .firstRunVerticalPadding(top: 0, bottom: 32, centred: centred)
             .frame(maxWidth: .infinity)
             .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.move), fades: true), value: model.ways)
@@ -547,8 +547,8 @@ struct SignInView: View {
     }
 
     private var header: some View {
-        VStack(spacing: 10) {
-            WornAppIcon(side: 72)
+        VStack(spacing: dp(10)) {
+            WornAppIcon(side: dp(72))
             Text(model.heading ?? "Hermes HQ")
                 .font(Font.hq(.largeTitle).weight(.hqBold))
                 .foregroundStyle(Color.hqLabel)
@@ -562,14 +562,14 @@ struct SignInView: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.opacity)
-                .frame(maxWidth: 360)
+                .frame(maxWidth: dp(360))
         }
     }
 
     private var addressField: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Hermes address").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(6)) {
+            Text("Hermes Address").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
+            HStack(spacing: dp(8)) {
                 TextField("my-mac.tail1234.ts.net", text: $model.address)
                     .keyboardType(.URL)
                     .textContentType(.URL)
@@ -578,7 +578,7 @@ struct SignInView: View {
                     .submitLabel(model.ways == .nous && model.waysAreCurrent ? .go : .next)
                     .focused($focus, equals: .address)
                     .onSubmit(addressSubmitted)
-                    .accessibilityLabel("Hermes address")
+                    .accessibilityLabel("Hermes Address")
                     .hqFieldValidity(invalid: model.addressInvalid, message: model.error)
                     .accessibilityFocused($spoken, equals: .address)
                     .accessibilityIdentifier("sign-in-address")
@@ -601,15 +601,15 @@ struct SignInView: View {
                 }
             }
             .fieldStyle(height: fieldHeight, invalid: model.addressInvalid)
-            if errorAtField, model.addressInvalid, let error = model.error, !error.isEmpty { errorLine(error).padding(.top, 4) }
+            if errorAtField, model.addressInvalid, let error = model.error, !error.isEmpty { errorLine(error).padding(.top, dp(4)) }
         }
         .disabled(model.busy != nil)
     }
 
     /// [cf-access] The Cloudflare Access service token for this address, right under it (public issue #37).
     private var accessFields: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: dp(12)) {
+            VStack(alignment: .leading, spacing: dp(6)) {
                 Text("\(SignInCopy.Access.title) \(SignInCopy.Access.clientId)").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
                 TextField(SignInCopy.Access.clientId, text: $model.accessId)
                     .textInputAutocapitalization(.never)
@@ -620,7 +620,7 @@ struct SignInView: View {
                     .fieldStyle(height: fieldHeight, invalid: false)
                     .accessibilityIdentifier("sign-in-access-id")
             }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: dp(6)) {
                 Text(SignInCopy.Access.clientSecret).font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
                 SecureField(SignInCopy.Access.clientSecret, text: $model.accessSecret)
                     .textInputAutocapitalization(.never)
@@ -647,7 +647,7 @@ struct SignInView: View {
         return Button(action: { focus = nil; model.ask() }) {
             // The field's own spinner shows the check; the button only says so.
             Text(model.checking ? "Checking…" : "Continue").font(Font.hq(.headline))
-                .frame(maxWidth: .infinity, minHeight: fieldHeight - 16)
+                .frame(maxWidth: .infinity, minHeight: fieldHeight - dp(16))
         }
         .hqGlassProminentButtonStyle()
         .tint(Color.hqTint)
@@ -657,16 +657,16 @@ struct SignInView: View {
     }
 
     @ViewBuilder private func options(_ ways: SignInWays) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: dp(16)) {
             if ways == .nous { nameField }
             if ways.showsNous {
-                VStack(spacing: 4) {
+                VStack(spacing: dp(4)) {
                     Button(action: { focus = nil; model.signInWithNous() }) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: dp(8)) {
                             if model.busy == .nous { ProgressView().tint(Color.hqOnTint) }
                             Text(model.busy == .nous ? "Signing In…" : model.browserTitle).font(Font.hq(.headline))
                         }
-                        .frame(maxWidth: .infinity, minHeight: fieldHeight - 16)
+                        .frame(maxWidth: .infinity, minHeight: fieldHeight - dp(16))
                     }
                     .hqGlassProminentButtonStyle()
                     .tint(Color.hqTint)
@@ -680,23 +680,23 @@ struct SignInView: View {
                 }
             }
             if ways == .both {
-                HStack(spacing: 10) {
+                HStack(spacing: dp(10)) {
                     Rectangle().fill(Color(uiColor: HQPalette.separator)).frame(height: HQShape.line(0.5))
                     Text("or with a password").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).fixedSize()
                     Rectangle().fill(Color(uiColor: HQPalette.separator)).frame(height: HQShape.line(0.5))
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, dp(2))
                 .accessibilityHidden(true)
             }
             if ways.showsPassword {
                 passwordFields
                 nameField
                 Button(action: { focus = nil; model.signInWithPassword() }) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: dp(8)) {
                         if model.busy == .password { ProgressView() }
                         Text(model.busy == .password ? "Signing In…" : "Sign In").font(Font.hq(.headline))
                     }
-                    .frame(maxWidth: .infinity, minHeight: fieldHeight - 16)
+                    .frame(maxWidth: .infinity, minHeight: fieldHeight - dp(16))
                 }
                 .modifier(SignInButtonStyle(prominent: ways == .password))
                 .controlSize(.large)
@@ -708,7 +708,7 @@ struct SignInView: View {
 
     @ViewBuilder private var passwordFields: some View {
         if let webOrigin = model.webFieldsOrigin() {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: dp(6)) {
                 Text("Username & Password").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
                 SignInWebFieldsRepresentable(
                     origin: webOrigin,
@@ -737,8 +737,8 @@ struct SignInView: View {
                 .opacity(model.busy != nil ? 0.5 : 1)
             }
         } else {
-            VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: dp(12)) {
+                VStack(alignment: .leading, spacing: dp(6)) {
                     Text("Username").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
                     TextField("Username", text: $model.username)
                         .textContentType(.username)
@@ -750,7 +750,7 @@ struct SignInView: View {
                         .fieldStyle(height: fieldHeight, invalid: false)
                         .accessibilityIdentifier("sign-in-username")
                 }
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: dp(6)) {
                     Text("Password").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
                     SecureField("Password", text: $model.password)
                         .textContentType(.password)
@@ -762,7 +762,7 @@ struct SignInView: View {
                         .accessibilityFocused($spoken, equals: .password)
                         .accessibilityIdentifier("sign-in-password")
                     if errorAtField, model.passwordInvalid, !model.addressInvalid, let error = model.error, !error.isEmpty {
-                        errorLine(error).padding(.top, 4)
+                        errorLine(error).padding(.top, dp(4))
                     }
                 }
             }
@@ -772,7 +772,7 @@ struct SignInView: View {
 
     /// [onboarding] The optional Name (§5.13; `W:src/main.ts:187`): under Password, or under the address for Nous only.
     private var nameField: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: dp(6)) {
             Text(OnboardingCopy.nameLabel).font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
             // The field keeps its own text: a binding that shortens what was just typed leaves the extra characters on
             // show, so the cap is applied here, a turn later, and the model gets the capped text.
@@ -915,7 +915,7 @@ private extension View {
     func fieldStyle(height: CGFloat, invalid: Bool) -> some View {
         self
             .font(Font.hq(.body))
-            .padding(.horizontal, 14)
+            .padding(.horizontal, dp(14))
             .frame(minHeight: height)
             .background(RoundedRectangle(cornerRadius: HQShape.radius(12, .card), style: .continuous).fill(Color(uiColor: HQPalette.searchFill)))
             .overlay(RoundedRectangle(cornerRadius: HQShape.radius(12, .card), style: .continuous)
@@ -934,7 +934,7 @@ struct NousOtherAccountLink: View {
         Button(action: action) {
             Text(SignInCopy.otherNousAccount)
                 .font(Font.hq(.subheadline))
-                .frame(maxWidth: .infinity, minHeight: 44)   // [ui-sizing] iOS's 44 pt touch (was 36)
+                .frame(maxWidth: .infinity, minHeight: dp(44))   // [ui-sizing] iOS's 44 pt touch (was 36)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)

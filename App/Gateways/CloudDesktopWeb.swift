@@ -150,15 +150,47 @@ final class CloudDesktopWebController: UIViewController, WKNavigationDelegate, W
         title = agentName.isEmpty ? CloudDesktopWeb.title : agentName
     }
 
-    isolated deinit { cancelPendingAnswers() }
+    private var visibilityTokens: [NSObjectProtocol] = []
+
+    isolated deinit {
+        cancelPendingAnswers()
+        visibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        if let web {
+            web.stopLoading()
+            web.pauseAllMediaPlayback()
+            web.setAllMediaPlaybackSuspended(true)
+            web.loadHTMLString("", baseURL: nil)
+        }
+    }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        visibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        visibilityTokens = AppVisibility.observeWindow(view.window) { [weak self] in
+            self?.syncMediaSuspension()
+        }
+        syncMediaSuspension()
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        visibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        visibilityTokens = []
+        web?.pauseAllMediaPlayback()
+        web?.setAllMediaPlaybackSuspended(true)
         if isBeingDismissed || isMovingFromParent || navigationController?.isBeingDismissed == true {
             cancelPendingAnswers()
+            web?.stopLoading()
         }
+    }
+
+    private func syncMediaSuspension() {
+        guard let web else { return }
+        let visible = viewIfLoaded?.window != nil && AppVisibility.isWindowVisible(view.window)
+        web.setAllMediaPlaybackSuspended(!visible)
+        if !visible { web.pauseAllMediaPlayback() }
     }
 
     private func cancelPendingAnswers() {
@@ -203,13 +235,13 @@ final class CloudDesktopWebController: UIViewController, WKNavigationDelegate, W
         messageBody.numberOfLines = 0
         var again = UIButton.Configuration.hqPush()
         again.title = "Try Again"
-        let button = UIButton(configuration: again, primaryAction: UIAction { [weak self] _ in self?.load() })
+        let button = UIButton(configuration: again, primaryAction: UIAction { [weak self] _ in self?.load() }).hqPad()
         button.accessibilityIdentifier = "cloud-desktop.retry"
         message.axis = .vertical
-        message.spacing = 10
+        message.spacing = dp(10)
         message.alignment = .center
         [messageTitle, messageBody, button].forEach(message.addArrangedSubview)
-        message.setCustomSpacing(18, after: messageBody)
+        message.setCustomSpacing(dp(20), after: messageBody)
         message.translatesAutoresizingMaskIntoConstraints = false
         message.isHidden = true
         view.addSubview(message)
@@ -223,8 +255,8 @@ final class CloudDesktopWebController: UIViewController, WKNavigationDelegate, W
             progress.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             progress.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             message.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
-            message.leadingAnchor.constraint(equalTo: view.readableContentGuide.leadingAnchor, constant: 16),
-            message.trailingAnchor.constraint(equalTo: view.readableContentGuide.trailingAnchor, constant: -16),
+            message.leadingAnchor.constraint(equalTo: view.readableContentGuide.leadingAnchor, constant: dp(16)),
+            message.trailingAnchor.constraint(equalTo: view.readableContentGuide.trailingAnchor, constant: -dp(16)),
         ])
 
         observers.append(web.observe(\.estimatedProgress) { [weak self] web, _ in

@@ -56,6 +56,12 @@ settings:
     HQ_DEVICE_FAMILY_universal: "1,2"
     HQ_DEVICE_FAMILY_iphone: "1"
     HQ_DEVICE_FAMILY: $(HQ_DEVICE_FAMILY_$(HQ_DEVICES))
+    # [mac-idiom] The Mac build draws with the Mac idiom ("Optimize Interface for Mac"): UIDeviceFamily 2,6 in
+    # the Catalyst Info.plist, so the window is drawn at 100 % on whole pixels instead of the iPad layout at 77 %.
+    # iPhone and iPad builds are unchanged (their SDKs are iphoneos / iphonesimulator).
+    "HQ_DEVICE_FAMILY[sdk=macosx*]": "2,6"
+    # [mac-size] Apple Silicon only on Mac: halves the main executable, WebRTC, Sparkle, and extensions.
+    "ARCHS[sdk=macosx*]": arm64
   configs:
     Debug:
       HQ_APS_ENVIRONMENT: development
@@ -67,6 +73,20 @@ settings:
       "HQ_SIGNED_OUT_KEY[sdk=macosx*]": $(HQ_SIGNED_OUT_KEY_$(HQ_IDENTITY)).debug
     Release:
       HQ_APS_ENVIRONMENT: production
+      # [mac-size] Optimize Release binaries and asset catalogs for size without sacrificing runtime quality.
+      SWIFT_OPTIMIZATION_LEVEL: -Osize
+      SWIFT_COMPILATION_MODE: wholemodule
+      # Swift ThinLTO hits an LLVM symbolic-relocation bug on iphonesimulator in Xcode 27.2; enable on Mac Catalyst.
+      "SWIFT_LTO[sdk=macosx*]": YES_THIN
+      "LLVM_LTO[sdk=macosx*]": YES_THIN
+      SWIFT_REFLECTION_METADATA_LEVEL: without-names
+      GCC_OPTIMIZATION_LEVEL: s
+      DEAD_CODE_STRIPPING: YES
+      GCC_SYMBOLS_PRIVATE_EXTERN: YES
+      STRIP_INSTALLED_PRODUCT: YES
+      STRIP_STYLE: all
+      ASSETCATALOG_COMPILER_OPTIMIZATION: space
+      OTHER_LDFLAGS: $(inherited) -Wl,-dead_strip_dylibs -Wl,-merge_zero_fill_sections
 packages:
   WallpaperArt:
     path: Packages/WallpaperArt
@@ -87,16 +107,19 @@ packages:
   SwiftMath:
     path: Vendor/SwiftMath
   # [more accurate words] FluidAudio runs NVIDIA's Parakeet speech model on Core ML (docs/spec/3x-live-words.md §2.2).
-  # Pinned: its API moves between releases.
-  FluidAudio:
-    url: https://github.com/FluidInference/FluidAudio.git
-    exactVersion: 0.18.3
+  # Wrapped locally with `traits: []` (ASR/VAD only) so TTS, Diarizer, LuxTtsG2pResources, and the ~59 MB
+  # NemoTextProcessing Rust staticlib stay out of the app.
+  FluidAudioASR:
+    path: Packages/FluidAudioASR
 targets:
   HermesHQNative:
     type: application
     platform: iOS
     sources:
-      - App
+      - path: App
+        excludes:
+          # Build-time input to scripts/licenses.py only; licenses.json is the runtime bundle resource.
+          - Resources/Licenses/extra.json
       - HermesKit
       - Shared
       - ShareKit            # [share] the roster the Share extension reads (docs/spec/3x-share.md)
@@ -108,7 +131,7 @@ targets:
       - package: Markdown
       - package: WallpaperArt   # [backdrop]
       - package: WebRTC     # [gpt-live]
-      - package: FluidAudio # [more accurate words]
+      - package: FluidAudioASR # [more accurate words]
       - package: SwiftTerm  # [terminal]
       - package: SwiftMath  # [transcript] typeset formulas
     settings:
@@ -143,6 +166,9 @@ targets:
         # keeps its name on both (the tests' imports and Info.plist's $(PRODUCT_MODULE_NAME).SceneDelegate).
         "PRODUCT_NAME[sdk=macosx*]": Hermes HQ
         PRODUCT_MODULE_NAME: HermesHQNative
+      configs:
+        Release:
+          LD_EXPORT_SYMBOLS: NO
   # The notification service extension (sealed alerts, bot faces). Embedded only in the original identity
   # (project-original.yml): only that topic gets pushes. Built for the unit tests in both (its logic lives in Shared/).
   # [live] Also carries LiveKit, so a "reply finished" push can try to end the matching Live Activity there and then

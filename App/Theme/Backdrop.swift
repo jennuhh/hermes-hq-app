@@ -446,7 +446,7 @@ nonisolated struct BackdropPicture: Hashable, Sendable {
         if let canvas { return canvas }
         let screen = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }.first
         var size = screen?.nativeBounds.size ?? .zero
-        if size.width <= 0 || size.height <= 0 { size = CGSize(width: 1179, height: 2556) }
+        if size.width <= 0 || size.height <= 0 { size = CGSize(width: dp(1179), height: dp(2556)) }
         let scale = min(1, 2868 / max(size.width, size.height))
         let made = (width: Int((size.width * scale).rounded()), height: Int((size.height * scale).rounded()))
         canvas = made

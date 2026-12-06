@@ -206,7 +206,8 @@ nonisolated enum NewChatShortcutError: Error, LocalizedError, CustomLocalizedStr
 
     /// [quick-actions] A Send a Message tile with Open the Chat on (DECISION I22): the bot's own chat through Open Bot
     /// Chat's opener (`IntentsHost.openBotChat`), then the words sent as typed words are, as New Chat's first message.
-    @discardableResult static func send(_ words: String, inBotChatOf wanted: String) async -> Outcome {
+    @discardableResult static func send(_ words: String, display: String? = nil, queueBehindRunning: Bool = false,
+                                        inBotChatOf wanted: String) async -> Outcome {
         guard let root = await tabs() else { return .noTabs }
         MainTabController.launchRestorePending = false
         root.launchChatWatch = nil
@@ -220,7 +221,9 @@ nonisolated enum NewChatShortcutError: Error, LocalizedError, CustomLocalizedStr
             AppLog.note("intents", "send in bot chat: the chat didn’t open")
             return .noTabs
         }
-        await deliver(words, send: true, root: root) { LiveIntentsChat.botProfile($0) == profile }
+        await deliver(words, display: display, send: true, queueBehindRunning: queueBehindRunning, root: root) {
+            LiveIntentsChat.botProfile($0) == profile
+        }
         return .opened
     }
 
@@ -229,13 +232,17 @@ nonisolated enum NewChatShortcutError: Error, LocalizedError, CustomLocalizedStr
     /// [coding-pr-review] Also the PR card's Ask to Merge: `wanted` picks the chat (the one it opened, by stored id).
     /// Returns whether the chat came up.
     @discardableResult
-    static func deliver(_ words: String, send: Bool, root: MainTabController, wanted: (ChatViewController) -> Bool) async -> Bool {
+    static func deliver(_ words: String, display: String? = nil, send: Bool, queueBehindRunning: Bool = false,
+                        root: MainTabController, wanted: (ChatViewController) -> Bool) async -> Bool {
         for _ in 0..<80 {
             try? await Task.sleep(for: .milliseconds(100))
             guard let chat = root.chatOnShow, wanted(chat), chat.viewIfLoaded?.window != nil,
                   chat.navigationController?.transitionCoordinator == nil else { continue }
             if send {
-                chat.sendFromCard(words, display: words)
+                if queueBehindRunning {
+                    (chat.session as? ChatSendQueueing)?.queuesNextSend = true
+                }
+                chat.sendFromCard(words, display: display ?? words)
                 AppLog.note("intents", "new chat: first message sent (\(words.count) chars)")
             } else {
                 chat.composer.text = words

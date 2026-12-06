@@ -16,6 +16,8 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
     private let ready = Locked<JSONValue?>(nil)
     private let failure = Locked<GatewayFailure?>(nil)
     private let closed = Locked(false)
+    /// Active background-socket holds (Talk, locked voice memo, dictation): `.holdOpen` on 0 → 1, `.releaseHold` on 1 → 0.
+    private let backgroundHolds = Locked(0)
     private let commands: AsyncStream<GatewayConnection.Command>.Continuation
     private let background: BackgroundTaskHolder
     private let pathWatcher: PathWatcher?
@@ -193,6 +195,18 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
         commands.yield(.becameActive)
     }
 
+    /// [battery] Mac Catalyst occlusion / hide / sleep state: relaxes socket heartbeat & offline reconnect cadence.
+    func setMacOccluded(_ occluded: Bool) {
+        guard !closed.value else { return }
+        commands.yield(.setMacOccluded(occluded))
+    }
+
+    /// [battery] Low Power Mode or thermal stress (iOS & Mac): stretches heartbeat & post-ready reconnect backoff.
+    func setPowerSaving(_ saving: Bool) {
+        guard !closed.value else { return }
+        commands.yield(.setPowerSaving(saving))
+    }
+
     /// Begins the UIKit background task at once (when called on the main thread, as from a scene or app delegate), then
     /// gives the socket 25 s before it closes with 1001.
     func appDidEnterBackground() {
@@ -206,11 +220,23 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
     }
 
     /// [talk-background] Let go with the app away: a fresh background task covers the grace the socket now gets.
+    /// Reference-counted so Talk, locked voice memos and dictation never drop each other's hold.
     func holdThroughBackground(_ on: Bool) {
         guard !closed.value else { return }
+        let transition: Bool? = backgroundHolds.mutate { count in
+            if on {
+                count += 1
+                return count == 1 ? true : nil
+            } else {
+                guard count > 0 else { return nil }
+                count -= 1
+                return count == 0 ? false : nil
+            }
+        }
+        guard let transition else { return }
         let holder = background, commands = self.commands
         let apply: @MainActor () -> Void = {
-            guard !on else { commands.yield(.holdOpen); return }
+            guard !transition else { commands.yield(.holdOpen); return }
             let away = UIApplication.shared.applicationState == .background
             commands.yield(.releaseHold(granted: away && holder.begin { commands.yield(.backgroundExpired) }))
         }

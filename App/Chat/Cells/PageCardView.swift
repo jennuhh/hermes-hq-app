@@ -9,14 +9,14 @@ import UIKit
 final class PageCardView: UIControl {
     /// The Mac's reading column is much wider than a phone's: a bigger card there, so the chart reads.
     #if targetEnvironment(macCatalyst)
-    nonisolated static let pictureHeight: CGFloat = 260
-    nonisolated static let widest: CGFloat = 480
+    nonisolated static let pictureHeight: CGFloat = MacIdiom.pt(260)
+    nonisolated static let widest: CGFloat = MacIdiom.pt(480)
     #else
-    nonisolated static let pictureHeight: CGFloat = 200
-    nonisolated static let widest: CGFloat = 340
+    nonisolated static let pictureHeight: CGFloat = MacIdiom.pt(200)
+    nonisolated static let widest: CGFloat = MacIdiom.pt(340)
     #endif
-    nonisolated static let padH: CGFloat = 12
-    nonisolated static let padV: CGFloat = 9
+    nonisolated static let padH: CGFloat = MacIdiom.pt(12)
+    nonisolated static let padV: CGFloat = MacIdiom.pt(9)
 
     nonisolated static func height(style: ChatStyle) -> CGFloat {
         pictureHeight + padV + style.bodyLineHeight + 2 + style.timeLineHeight + padV
@@ -62,7 +62,7 @@ final class PageCardView: UIControl {
         pictureFrame.addSubview(picture)
         openGlyph.contentMode = .center
         openGlyph.tintColor = ChatPalette.label3
-        openGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        openGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: MacIdiom.half(11), weight: .semibold)
         rule.backgroundColor = ChatPalette.separator
         glyph.contentMode = .scaleAspectFit
         glyph.tintColor = ChatPalette.label2
@@ -73,7 +73,7 @@ final class PageCardView: UIControl {
         pinBadge.contentMode = .center
         pinBadge.tintColor = .white
         pinBadge.backgroundColor = ChatPalette.orange
-        pinBadge.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        pinBadge.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: MacIdiom.half(11), weight: .semibold)
         pinBadge.isHidden = true
         for view in [pictureFrame, skeleton, rule, glyph, nameLabel, hintLabel, openGlyph, pinBadge] as [UIView] {
             view.isUserInteractionEnabled = false
@@ -213,7 +213,7 @@ final class PageCardView: UIControl {
         pictureFrame.frame = CGRect(x: 0, y: 0, width: w, height: h)
         // The page's chart (or its top) fitted whole into the card, centred on the page's colour.
         if let image = picture.image, image.size.width > 0, image.size.height > 0 {
-            let inset: CGFloat = 8
+            let inset: CGFloat = dp(8)
             let scale = min((w - 2 * inset) / image.size.width, (h - 2 * inset) / image.size.height)
             let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
             picture.frame = CGRect(x: (w - size.width) / 2, y: (h - size.height) / 2, width: size.width, height: size.height)
@@ -221,18 +221,18 @@ final class PageCardView: UIControl {
             picture.frame = CGRect(x: 0, y: 0, width: w, height: h)
         }
         skeleton.frame = CGRect(x: 0, y: 0, width: w, height: h)
-        pinBadge.frame = CGRect(x: w - 30, y: 8, width: 22, height: 22)
-        pinBadge.layer.cornerRadius = 11
+        pinBadge.frame = CGRect(x: w - 30, y: dp(8), width: dp(22), height: dp(22))
+        pinBadge.layer.cornerRadius = dp(12)
         rule.frame = CGRect(x: 0, y: h, width: w, height: HQShape.pixel(traitCollection.displayScale))
-        let g: CGFloat = 18
+        let g: CGFloat = dp(18)
         let lineH = nameLabel.font?.lineHeight ?? 20
         glyph.frame = CGRect(x: Self.padH, y: h + Self.padV + (lineH - g) / 2, width: g, height: g)
         let textX = glyph.frame.maxX + 8
         let hintH = ceil(hintLabel.font?.lineHeight ?? 16)
-        let open: CGFloat = 22
+        let open: CGFloat = dp(22)
         let textW = w - textX - Self.padH - open - 6
         nameLabel.frame = CGRect(x: textX, y: h + Self.padV, width: textW, height: ceil(lineH))
-        hintLabel.frame = CGRect(x: textX, y: nameLabel.frame.maxY + 2, width: textW, height: hintH)
+        hintLabel.frame = CGRect(x: textX, y: nameLabel.frame.maxY + dp(2), width: textW, height: hintH)
         openGlyph.frame = CGRect(x: w - Self.padH - open, y: h + (bounds.height - h - open) / 2, width: open, height: open)
     }
 

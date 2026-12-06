@@ -39,11 +39,11 @@ struct ConnectorRow: View {
         // with a line under it saying why ("Turned on and off with its plugin."), which read as broken in dark. Its
         // page says which plugin and opens Plugins.
         let switchable = !readOnly && !viaPlugin
-        HStack(spacing: 16) {
+        HStack(spacing: dp(16)) {
             Button(action: open) {
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     CatalogLogo(server: server, entry: entry, size: 34)   // [directory]
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text(title ?? server.name).font(Font.hq(.body).weight(SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)   // [mac] regular on the Mac, as Skills' names (Mac polish #95)
                         ConnectorStatusLine(words: Self.shownWords(server), tone: ConnectorTone.of(server))
                             .accessibilityElement(children: .ignore)
@@ -67,7 +67,7 @@ struct ConnectorRow: View {
                     .accessibilityIdentifier("mcp-switch-\(server.name)")
             }
         }
-        .padding(.vertical, Theme.isDesktop ? 3 : 0) // [compact] iOS look: the list row's own inset only
+        .padding(.vertical, Theme.isDesktop ? dp(4) : 0) // [compact] iOS look: the list row's own inset only
     }
 }
 
@@ -227,7 +227,7 @@ final class ConnectorPageModel {
         let start = ContinuousClock.now
         do {
             let probe = try await store.mcpTest(name, profile: profile)
-            if probe.oauthNeeded {
+            if probe.needsSignIn {
                 needsAuthProbe = true; toolsState = .idle
                 AppLog.trace("connect", "connector \(name) probe: needs auth")
                 return
@@ -584,7 +584,7 @@ struct ConnectorPageView: View {
                         router.push(ConnectorAdvancedController(page: page, router: router))
                     } label: {
                         HStack {
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: dp(4)) {
                                 Text("Advanced").foregroundStyle(Color.hqLabel)
                                 Text("The configuration and logs").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                             }
@@ -606,7 +606,7 @@ struct ConnectorPageView: View {
                     if page.isPlugin, let plugin = server.plugin { Text("Provided by the \(plugin) plugin.") }
                 } }
             } else {
-                Section { Text("This connector is no longer on your gateway.").foregroundStyle(Color.hqLabel2).padding(.vertical, 12) }
+                Section { Text("This connector is no longer on your gateway.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12)) }
             }
         }
         .hqGroupedPage()   // [desktoplook] the page follows the skin
@@ -615,7 +615,7 @@ struct ConnectorPageView: View {
         .hqMacForm(settings: page.parent.settingsPage)   // [macpass-settings2] the list's column, not the pane's width
         .safeAreaInset(edge: .bottom) {
             if page.dirty {
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     Text(page.draftSummary).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel).frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("mcp-tools-summary")
                     Button("Discard") { page.discard() }.hqBorderedButtonStyle().disabled(page.saving)
@@ -623,9 +623,9 @@ struct ConnectorPageView: View {
                     Button(page.saving ? "Saving…" : "Save") { page.save() }.hqProminentButtonStyle().disabled(page.saving)
                         .accessibilityIdentifier("mcp-tools-save")
                 }
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                .hqGlassEffect(in: .rect(cornerRadius: 22))
-                .padding(.horizontal, 12).padding(.bottom, 6)
+                .padding(.horizontal, dp(16)).padding(.vertical, dp(10))
+                .hqGlassEffect(in: .rect(cornerRadius: dp(22)))
+                .padding(.horizontal, dp(12)).padding(.bottom, dp(6))
             }
         }
     }
@@ -652,7 +652,7 @@ struct ConnectorPageView: View {
             Section {
                 if let reason = page.reason {
                     Text(reason).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
-                        .padding(.vertical, 3)
+                        .padding(.vertical, dp(4))
                         .accessibilityIdentifier("connector-page-reason")
                 }
                 if signIn {
@@ -693,23 +693,23 @@ struct ConnectorPageView: View {
     @ViewBuilder private func tools(_ server: McpServer) -> some View {
         Section {
             if !server.enabled {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text("\(page.parent.title(of: server)) is off.").foregroundStyle(Color.hqLabel)
                     Text("Turn it on with the switch above to read the tools it brings.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 }
-                .padding(.vertical, 3)
+                .padding(.vertical, dp(4))
             } else if page.status == .needsAuth {
-                Text("Sign in to \(page.parent.title(of: server)) to read its tools.").foregroundStyle(Color.hqLabel2).padding(.vertical, 3)
+                Text("Sign in to \(page.parent.title(of: server)) to read its tools.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(4))
             } else {
                 switch page.toolsState {
                 case .idle, .reading:
-                    HStack(spacing: 10) { ProgressView(); Text("Reading the tool list").foregroundStyle(Color.hqLabel2) }
+                    HStack(spacing: dp(10)) { ProgressView(); Text("Reading the tool list").foregroundStyle(Color.hqLabel2) }
                 case .failed:
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: dp(8)) {
                         Text("Tool list unavailable.").foregroundStyle(Color.hqLabel2)
                         Button("Try Again") { page.check() }.hqBorderedButtonStyle().accessibilityIdentifier("mcp-tools-retry")
                     }
-                    .padding(.vertical, 3)
+                    .padding(.vertical, dp(4))
                 case .loaded:
                     toolRows
                 }
@@ -749,25 +749,25 @@ struct ConnectorPageView: View {
                 }
             }
             #if targetEnvironment(macCatalyst)
-            PagesFlowLayout(spacing: 8, lineSpacing: 8) {
+            PagesFlowLayout(spacing: dp(8), lineSpacing: 8) {
                 filterChips
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, dp(2))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+            .listRowInsets(EdgeInsets(top: dp(6), leading: dp(16), bottom: dp(6), trailing: dp(16)))
             #else
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     filterChips
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, dp(2))
             }
-            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+            .listRowInsets(EdgeInsets(top: dp(6), leading: dp(16), bottom: dp(6), trailing: dp(16)))
             #endif
         }
         if editable, page.search.isEmpty, page.permissionFilter == nil, !page.tools.isEmpty {
             if levels {
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     Text("All Tools").font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
                     Spacer(minLength: 8)
                     Menu {
@@ -779,13 +779,13 @@ struct ConnectorPageView: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: dp(4)) {
                             Text("Set All")
                             Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption2))
                         }
                         .font(Font.hq(.footnote).weight(.semibold))
                         .foregroundStyle(Color.hqTint)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .padding(.horizontal, dp(10)).padding(.vertical, dp(6))
                         .background(Color.hqTint.opacity(0.12), in: .capsule)
                     }
                     .disabled(page.saving)
@@ -813,8 +813,8 @@ struct ConnectorPageView: View {
         }
         ForEach(page.shownTools) { tool in
             let current = page.permission(for: tool.name)
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: dp(12)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(tool.name).font(Font.hq(.body).monospaced()).foregroundStyle(current == .blocked ? Color.hqLabel2 : Color.hqLabel)
                     if !tool.description.isEmpty {
                         Text(tool.description).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(2)
@@ -854,7 +854,7 @@ struct ConnectorPageView: View {
                     Text("Off").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 }
             }
-            .padding(.vertical, levels ? 4 : 3)
+            .padding(.vertical, levels ? dp(4) : dp(4))
         }
     }
 
@@ -866,7 +866,7 @@ struct ConnectorPageView: View {
             Text(title)
                 .font(Font.hq(.caption).weight(.semibold))
                 .foregroundStyle(active ? Color.hqOnTint : Color.hqLabel2)
-                .padding(.horizontal, 10).padding(.vertical, 5)
+                .padding(.horizontal, dp(10)).padding(.vertical, dp(6))
                 .background(active ? Color.hqTint : Color.hqFill3, in: .capsule)
                 .hqPointerFill(Capsule())
         }
@@ -881,7 +881,7 @@ struct ConnectorPageView: View {
         case .needsApproval: Color.hqOrange
         case .blocked: Color.hqRed
         }
-        return HStack(spacing: 4) {
+        return HStack(spacing: dp(4)) {
             Image(systemName: level.symbol).font(Font.hq(.caption2))
             Text(level.title).font(Font.hq(.caption).weight(.semibold))
             if interactive {
@@ -889,7 +889,7 @@ struct ConnectorPageView: View {
             }
         }
         .foregroundStyle(tint)
-        .padding(.horizontal, 8).padding(.vertical, 3)
-        .background(tint.opacity(0.13), in: .capsule)
+        .padding(.horizontal, dp(8)).padding(.vertical, dp(4))
+        .background(tint.opacity(0.12), in: .capsule)
     }
 }

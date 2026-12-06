@@ -201,7 +201,7 @@ struct NewGoalView: View {
     var body: some View {
         let read = model.read
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 // [goals set-up] The owner typed a whole sentence as their first goal: the field invites one. The lead's plan
                 // can offer a short name for it (and keep the sentence as the why).
                 TextField("What's your goal? Like “Run a 5K”", text: $model.title, axis: .vertical)
@@ -219,7 +219,7 @@ struct NewGoalView: View {
                 if DeviceWord.isMac {
                     Button { model.controller?.dismiss(animated: true) } label: {
                         Image(systemName: "xmark").font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel2)
-                            .frame(width: 24, height: 24).contentShape(Rectangle())
+                            .frame(width: dp(24), height: dp(24)).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(model.saving)
@@ -227,14 +227,14 @@ struct NewGoalView: View {
                     .accessibilityIdentifier("sheet.close")
                 }
             }
-            .padding(.top, 16)
+            .padding(.top, dp(16))
             // What the line was read as, while it differs from what you typed.
             if model.dueNow != nil, !manualOnly, read.title != model.title.trimmingCharacters(in: .whitespaces), !read.title.isEmpty {
                 Text("“\(read.title)”")
                     .font(Font.hq(.footnote))
                     .foregroundStyle(Color.hqLabel2)
                     .lineLimit(1)
-                    .padding(.top, 3)
+                    .padding(.top, dp(4))
                     .accessibilityLabel("Will be named \(read.title)")
                     .accessibilityIdentifier("goals.new.read")
             }
@@ -244,28 +244,28 @@ struct NewGoalView: View {
                 .foregroundStyle(Color.hqLabel)
                 .focused($focus, equals: .why)
                 .accessibilityIdentifier("goals.new.why")
-                .padding(.top, 8)
+                .padding(.top, dp(8))
             if model.offersPlan { whoRow }
             if let failure = model.failure {
                 Text(failure).font(Font.hq(.footnote)).foregroundStyle(Color.hqRed)
-                    .fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+                    .fixedSize(horizontal: false, vertical: true).padding(.top, dp(6))
                     .accessibilityIdentifier("goals.new.failure")
             }
-            HStack(spacing: 8) {
+            HStack(spacing: dp(8)) {
                 ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: dp(8)) {
                         dateChip
                         numberChip
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, dp(2))
                 }
                 .scrollIndicators(.never)
                 QuickAddButton(enabled: model.canAdd, saving: model.saving, identifier: "goals.new.add") { model.add() }
             }
-            .padding(.top, 12)
-            .padding(.bottom, 12)
+            .padding(.top, dp(12))
+            .padding(.bottom, dp(12))
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, dp(20))
         .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
@@ -301,24 +301,24 @@ struct NewGoalView: View {
     /// the lead's name), then Just Me; the row scrolls sideways when they don't fit. Under it, a quiet line says what Add
     /// will do. The owner: you should be asked which bot to add when you make the goal.
     private var whoRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Who's helping?")
+        VStack(alignment: .leading, spacing: dp(6)) {
+            Text("Who's Helping?")
                 .font(Font.hq(.footnote).weight(.semibold))
                 .foregroundStyle(Color.hqLabel2)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("goals.new.who")
             ScrollView(.horizontal) {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     ForEach(model.bots, id: \.id) { bot in botChip(bot) }
                     justMeChip
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, dp(2))
             }
             .scrollIndicators(.never)
-            .hqScrollEdgeFade(width: DeviceWord.isMac ? 16 : 0)
+            .hqScrollEdgeFade(width: DeviceWord.isMac ? dp(16) : 0)
             // Chips that don't fit run to the sheet's edge on iPhone/iPad; on Mac stay inside the sheet margin.
             .contentMargins(.horizontal, DeviceWord.isMac ? 0 : 18, for: .scrollContent)
-            .padding(.horizontal, DeviceWord.isMac ? 0 : -18)
+            .padding(.horizontal, DeviceWord.isMac ? 0 : dp(-20))
             Text(GoalPlanWith.note(model.team, botName: model.name))
                 .font(Font.hq(.footnote))
                 .foregroundStyle(Color.hqLabel2)
@@ -326,17 +326,17 @@ struct NewGoalView: View {
                 .contentTransition(.opacity)
                 .accessibilityIdentifier("goals.new.who.note")
         }
-        .padding(.top, 12)
+        .padding(.top, dp(12))
     }
 
     private func botChip(_ bot: (id: String, name: String, head: JSONValue?)) -> some View {
         let pick = model.pick
         let on = pick.has(bot.id)
         let leads = pick.lead == bot.id
-        return HStack(spacing: 4) {
+        return HStack(spacing: dp(4)) {
             Button { model.toggle(bot.id) } label: {
-                HStack(spacing: 6) {
-                    HeadImage(raw: bot.head, profile: bot.id, size: 22).frame(width: 22, height: 22).accessibilityHidden(true)
+                HStack(spacing: dp(6)) {
+                    HeadImage(raw: bot.head, profile: bot.id, size: dp(22)).frame(width: dp(22), height: dp(22)).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(bot.name).font(Font.hq(.footnote).weight(on && !DeviceWord.isMac ? .semibold : .regular)).lineLimit(1)
                         if leads {
@@ -345,9 +345,9 @@ struct NewGoalView: View {
                         }
                     }
                 }
-                .padding(.leading, 6)
-                .padding(.trailing, on && !leads ? 0 : 12)
-                .frame(minHeight: 36)
+                .padding(.leading, dp(6))
+                .padding(.trailing, on && !leads ? 0 : dp(12))
+                .frame(minHeight: dp(36))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -366,7 +366,7 @@ struct NewGoalView: View {
                 } label: {
                     Image(systemName: "chevron.down")
                         .font(Font.hq(.caption2).weight(.semibold))
-                        .frame(width: 26, height: 36)
+                        .frame(width: dp(26), height: dp(36))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -389,13 +389,13 @@ struct NewGoalView: View {
     private var justMeChip: some View {
         let on = model.team.isEmpty
         return Button { model.justMe() } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: dp(6)) {
                 Image(systemName: "person").font(Font.hq(.footnote)).accessibilityHidden(true)
                 Text(GoalBots.justMe).font(Font.hq(.footnote).weight(on && !DeviceWord.isMac ? .semibold : .regular)).lineLimit(1)
             }
             .foregroundStyle(on ? Color.hqOnTint : Color.hqLabel)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 36)
+            .padding(.horizontal, dp(12))
+            .frame(minHeight: dp(36))
             .background(Capsule().fill(on ? Color.hqTint : Color.hqFill3))
             .contentShape(Capsule())
         }

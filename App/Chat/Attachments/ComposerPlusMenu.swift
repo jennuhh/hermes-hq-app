@@ -45,7 +45,7 @@ import UniformTypeIdentifiers
     /// webcam, which macOS lists as a camera) the system's picker takes the photo, as on a phone. "Take Photo" from a
     /// nearby iPhone (AppKit's Import from iPhone) is an NSResponder service with no UIKit form under Catalyst.
     static func pickers(count: Int, camera: @escaping () -> Void, photos: @escaping () -> Void, files: @escaping () -> Void,
-                        hasCamera: Bool = UIImagePickerController.isSourceTypeAvailable(.camera)) -> UIMenu {
+                        hasCamera: Bool = AttachmentPickerCoordinator.cameraAvailable) -> UIMenu {
         let full = count >= AttachmentStaging.maxPerMessage
         let cameraAction = UIAction(title: "Camera", image: UIImage(systemName: "camera")) { _ in camera() }
         cameraAction.accessibilityIdentifier = "composer.plus.camera"
@@ -90,8 +90,11 @@ import UniformTypeIdentifiers
 /// elements the old popup showed, so providers keep their order, disabled states and submenus (a submenu opens as a
 /// page inside the sheet). The Mac keeps the system menu.
 @MainActor final class ComposerContextSheet: UIHostingController<ComposerContextSheet.Content> {
+    let bridge: Bridge
+
     init(tiles: [UIMenuElement], rows: [UIMenuElement], canAttach: Bool, onPhoto: @escaping (NSItemProvider) -> Void) {
         let bridge = Bridge()
+        self.bridge = bridge
         super.init(rootView: Content(tiles: tiles, rows: rows, canAttach: canAttach, bridge: bridge, onPhoto: onPhoto))
         bridge.controller = self
         modalPresentationStyle = .pageSheet
@@ -133,9 +136,18 @@ import UniformTypeIdentifiers
 
     @MainActor final class Bridge {
         weak var controller: UIViewController?
+        var onCamera: (() -> Void)?
+        weak var cameraTile: UIView?
+        private(set) var fittedHeight: CGFloat = 500
         /// The sheet sizes to its content (up to the large detent), so nothing sits under its bottom edge.
         func fit(_ height: CGFloat) {
-            guard let sheet = controller?.sheetPresentationController, height > 0 else { return }
+            guard height > 0 else { return }
+            fittedHeight = height
+            if let navigation = controller?.navigationController as? ComposerContextNavigation {
+                navigation.fitContext()
+                return
+            }
+            guard let sheet = controller?.sheetPresentationController else { return }
             let fitted = UISheetPresentationController.Detent.custom(identifier: .init("fit")) { ctx in
                 min(height, ctx.maximumDetentValue)
             }
@@ -143,9 +155,13 @@ import UniformTypeIdentifiers
         }
         func perform(_ action: UIAction) {
             guard !action.attributes.contains(.disabled), let controller else { return }
-            // Dismissed first: the action may present its own picker or alert from the chat.
+            if action.accessibilityIdentifier == "composer.plus.camera", let onCamera {
+                onCamera()
+                return
+            }
+            // Other actions keep their existing dismiss-then-present behaviour.
             controller.dismiss(animated: true) {
-                let control = UIButton(type: .system)
+                let control = UIButton(type: .system).hqPad()
                 control.addAction(action, for: .touchUpInside)
                 control.sendActions(for: .touchUpInside)
             }
@@ -183,25 +199,25 @@ import UniformTypeIdentifiers
         }
 
         var body: some View {
-            VStack(spacing: 14) {
-                header.padding(.bottom, 2)
+            VStack(spacing: dp(14)) {
+                header.padding(.bottom, dp(2))
                 if let submenu {
                     card(visible(submenu.children))
                 } else {
                     if let photos {
                         if canAttach {
                             ComposerRecentPhotosView { provider in bridge.select(provider, callback: onPhoto) }
-                                .frame(height: 148)
-                                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                                .frame(height: dp(148))
+                                .clipShape(RoundedRectangle(cornerRadius: dp(28), style: .continuous))
                                 .accessibilityIdentifier("composer.plus.recentPhotos")
                         } else if let note = photos.subtitle {
                             Text(note).font(Font(HQFont.style(.footnote))).foregroundStyle(Color.hqMuted)
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, dp(4))
                         }
                     }
                     let quick = visible(tiles)
                     if !quick.isEmpty {
-                        HStack(spacing: 10) {
+                        HStack(spacing: dp(10)) {
                             ForEach(Array(quick.enumerated()), id: \.offset) { _, element in tile(element) }
                         }
                     }
@@ -211,7 +227,7 @@ import UniformTypeIdentifiers
             }
             .padding(.horizontal, SheetCloseDisc.inset)
             .padding(.top, SheetCloseDisc.inset)
-            .padding(.bottom, 20)
+            .padding(.bottom, dp(20))
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bridge.fit($0) }
             .frame(maxHeight: .infinity, alignment: .top)
             .hqGlassSheetPage()   // [glass-audit] the fitted (half-height) sheet sits on the app's glass
@@ -230,12 +246,12 @@ import UniformTypeIdentifiers
 
         @ViewBuilder private func tile(_ element: UIMenuElement) -> some View {
             let look = Self.tileLook((element as? UIAction)?.accessibilityIdentifier, title: element.title)
-            let face = VStack(spacing: 7) {
+            let face = VStack(spacing: dp(8)) {
                 if let image = element.image {
                     Image(uiImage: image.withRenderingMode(.alwaysTemplate))
                         .font(Font(HQFont.scaled(24, like: .body, cap: 30)))
                         .foregroundStyle(look.ink)
-                        .frame(height: 30)
+                        .frame(height: dp(30))
                 }
                 Text(look.word)
                     .font(Font(HQFont.style(.footnote, weight: .medium, cap: 17)))
@@ -243,18 +259,23 @@ import UniformTypeIdentifiers
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
-            .frame(maxWidth: .infinity, minHeight: 86)
+            .frame(maxWidth: .infinity, minHeight: dp(86))
             .contentShape(Rectangle())
             if let action = element as? UIAction {
                 Button { bridge.perform(action) } label: { face }
-                    .buttonStyle(TileStyle(fill: cardFill))
+                    .buttonStyle(HQPressStyle(rest: cardFill, pressedFill: .hqFill3, radius: dp(24), edge: Content.cardEdge, disabled: 0.40))
                     .disabled(action.attributes.contains(.disabled))
                     .accessibilityLabel(action.title)
                     .accessibilityHint(action.subtitle ?? "")
                     .accessibilityIdentifier(action.accessibilityIdentifier ?? "")
+                    .background {
+                        if action.accessibilityIdentifier == "composer.plus.camera" {
+                            CameraTileAnchor(bridge: bridge).allowsHitTesting(false)
+                        }
+                    }
             } else if let group = element as? UIMenu {
                 Button { withAnimation(HQMotion.reduced ? nil : .snappy) { submenu = group } } label: { face }
-                    .buttonStyle(TileStyle(fill: cardFill))
+                    .buttonStyle(HQPressStyle(rest: cardFill, pressedFill: .hqFill3, radius: dp(24), edge: Content.cardEdge, disabled: 0.40))
                     .accessibilityLabel(group.title)
             }
         }
@@ -298,13 +319,13 @@ import UniformTypeIdentifiers
         private func card(_ items: [UIMenuElement]) -> some View {
             VStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, element in
-                    if index > 0 { Divider().padding(.leading, 62).padding(.trailing, 18) }
+                    if index > 0 { Divider().padding(.leading, dp(62)).padding(.trailing, dp(20)) }
                     rowButton(element)
                 }
             }
-            .background(cardFill, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous)
+            .background(cardFill, in: RoundedRectangle(cornerRadius: dp(28), style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: dp(28), style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: dp(28), style: .continuous)
                 .strokeBorder(Self.cardEdge, lineWidth: HQShape.hairline))
         }
 
@@ -314,7 +335,7 @@ import UniformTypeIdentifiers
                     row(title: action.title, subtitle: action.subtitle, image: action.image,
                         trailing: action.state == .on ? "checkmark" : nil)
                 }
-                .buttonStyle(RowStyle())
+                .buttonStyle(HQPressStyle(pressedFill: .hqFill3, disabled: 0.40))
                 .disabled(action.attributes.contains(.disabled))
                 .foregroundStyle(action.attributes.contains(.destructive) ? Color.hqRed : Color.hqLabel)
                 .accessibilityIdentifier(action.accessibilityIdentifier ?? "")
@@ -322,19 +343,19 @@ import UniformTypeIdentifiers
                 Button { withAnimation(HQMotion.reduced ? nil : .snappy) { submenu = group } } label: {
                     row(title: group.title, subtitle: group.subtitle, image: group.image, trailing: "chevron.right")
                 }
-                .buttonStyle(RowStyle())
+                .buttonStyle(HQPressStyle(pressedFill: .hqFill3, disabled: 0.40))
                 .foregroundStyle(Color.hqLabel)
             }
         }
 
         private func row(title: String, subtitle: String?, image: UIImage?, trailing: String?) -> some View {
-            HStack(spacing: 16) {
+            HStack(spacing: dp(16)) {
                 if let image {
                     Image(uiImage: image.withRenderingMode(.alwaysTemplate))
                         .font(Font(HQFont.scaled(20, like: .body)))
-                        .frame(width: 30)
+                        .frame(width: dp(30))
                 }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: dp(2)) {
                     Text(title).font(Font(HQFont.scaled(19, like: .body)))
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle).font(Font(HQFont.style(.footnote))).foregroundStyle(Color.hqMuted)
@@ -345,31 +366,141 @@ import UniformTypeIdentifiers
                     Image(systemName: trailing).font(Font(HQFont.scaled(15, weight: .semibold, like: .body))).foregroundStyle(Color.hqMuted)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: dp(60), alignment: .leading)
+            .padding(.horizontal, dp(16))
             .contentShape(Rectangle())
         }
 
-        private struct TileStyle: ButtonStyle {
-            let fill: Color
-            @Environment(\.isEnabled) private var enabled
-            func makeBody(configuration: Configuration) -> some View {
-                configuration.label
-                    .opacity(enabled ? 1 : 0.4)
-                    .background(configuration.isPressed ? Color.hqFill3 : fill,
-                                in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .strokeBorder(Content.cardEdge, lineWidth: HQShape.hairline))
-            }
-        }
+    }
+}
 
-        private struct RowStyle: ButtonStyle {
-            @Environment(\.isEnabled) private var enabled
-            func makeBody(configuration: Configuration) -> some View {
-                configuration.label
-                    .opacity(enabled ? 1 : 0.4)
-                    .background(configuration.isPressed ? Color.hqFill3 : .clear)
-            }
+/// One presentation owns both Add context and its iPhone camera. The navigation bar stays hidden:
+/// each page supplies its existing header, with Back replacing the camera's close control.
+@MainActor final class ComposerContextNavigation: UINavigationController, UINavigationControllerDelegate {
+    private let context: ComposerContextSheet
+    private var showingCamera = false
+    private static let contextID = UISheetPresentationController.Detent.Identifier("context-fit")
+    private static let cameraID = UISheetPresentationController.Detent.Identifier("inline-camera-fit")
+
+    init(context: ComposerContextSheet) {
+        self.context = context
+        super.init(rootViewController: context)
+        modalPresentationStyle = .pageSheet
+        setNavigationBarHidden(true, animated: false)
+        delegate = self
+        sheetPresentationController?.prefersGrabberVisible = false
+        fitContext()
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func fitContext() {
+        // Geometry from the outgoing SwiftUI page can arrive during the camera push.
+        guard !showingCamera else { return }
+        resize(camera: false)
+    }
+
+    func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
+        showingCamera = viewController is InlineCameraSheet
+        resize(camera: showingCamera)
+    }
+
+    func navigationController(_ navigationController: UINavigationController,
+                              animationControllerFor operation: UINavigationController.Operation,
+                              from fromVC: UIViewController, to toVC: UIViewController) -> (any UIViewControllerAnimatedTransitioning)? {
+        guard fromVC is InlineCameraSheet || toVC is InlineCameraSheet else { return nil }
+        return CameraTileAnimator(pushing: operation == .push, source: context.bridge.cameraTile,
+                                  reduced: HQMotion.reduced)
+    }
+
+    private func resize(camera: Bool) {
+        guard let sheet = sheetPresentationController else { return }
+        let height = context.bridge.fittedHeight
+        // The embedded camera is a portrait card; the standalone iPad/Mac presentation is unchanged.
+        let cameraHeight = max(InlineCameraSheet.sheetHeight, view.bounds.width * 4 / 3 + dp(96))
+        let changes = {
+            sheet.detents = camera
+                ? [.custom(identifier: Self.cameraID) { min(cameraHeight, $0.maximumDetentValue) }]
+                : [.custom(identifier: Self.contextID) { min(height, $0.maximumDetentValue) }]
+            sheet.selectedDetentIdentifier = camera ? Self.cameraID : Self.contextID
+        }
+        if HQMotion.reduced { UIView.performWithoutAnimation(changes) }
+        else { sheet.animateChanges(changes) }
+        sheet.hqGlassPage()
+    }
+}
+
+/// A UIKit anchor laid out by the actual SwiftUI Camera tile, not a guessed menu rectangle.
+private struct CameraTileAnchor: UIViewRepresentable {
+    let bridge: ComposerContextSheet.Bridge
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        bridge.cameraTile = view
+        return view
+    }
+    func updateUIView(_ uiView: UIView, context: Context) { bridge.cameraTile = uiView }
+}
+
+@MainActor final class CameraTileAnimator: NSObject, UIViewControllerAnimatedTransitioning {
+    let pushing: Bool
+    weak var source: UIView?
+    let reduced: Bool
+
+    init(pushing: Bool, source: UIView?, reduced: Bool) {
+        self.pushing = pushing
+        self.source = source
+        self.reduced = reduced
+    }
+
+    func sourceRect(in container: UIView) -> CGRect? {
+        guard let source, source.bounds.width > 0, source.bounds.height > 0 else { return nil }
+        return source.convert(source.bounds, to: container)
+    }
+
+    func transitionDuration(using transitionContext: (any UIViewControllerContextTransitioning)?) -> TimeInterval {
+        reduced ? 0.18 : 0.36
+    }
+
+    func tileTransform(tile: CGRect, frame: CGRect) -> CGAffineTransform {
+        guard !reduced else { return .identity }
+        return CGAffineTransform(translationX: tile.midX - frame.midX, y: tile.midY - frame.midY)
+            .scaledBy(x: tile.width / max(frame.width, 1), y: tile.height / max(frame.height, 1))
+    }
+
+    func animateTransition(using transitionContext: any UIViewControllerContextTransitioning) {
+        guard let from = transitionContext.viewController(forKey: .from),
+              let to = transitionContext.viewController(forKey: .to) else {
+            transitionContext.completeTransition(false)
+            return
+        }
+        let container = transitionContext.containerView
+        to.view.frame = transitionContext.finalFrame(for: to)
+        if pushing { container.addSubview(to.view) }
+        else { container.insertSubview(to.view, belowSubview: from.view) }
+        to.view.layoutIfNeeded()
+        let camera = pushing ? to.view! : from.view!
+        let menu = pushing ? from.view! : to.view!
+        let final = camera.frame
+        let tile = sourceRect(in: container) ?? final
+        let transform = tileTransform(tile: tile, frame: final)
+        camera.clipsToBounds = true
+        camera.layer.cornerCurve = .continuous
+        camera.layer.cornerRadius = 28
+        if pushing {
+            camera.transform = reduced ? .identity : transform
+            camera.alpha = 0
+        } else { menu.alpha = 0 }
+        UIView.animate(withDuration: transitionDuration(using: transitionContext), delay: 0,
+                       usingSpringWithDamping: reduced ? 1 : 0.88, initialSpringVelocity: 0,
+                       options: [.beginFromCurrentState, .curveEaseInOut]) {
+            camera.transform = self.pushing || self.reduced ? .identity : transform
+            camera.alpha = self.pushing ? 1 : 0
+            menu.alpha = self.pushing ? 0 : 1
+        } completion: { _ in
+            camera.transform = .identity
+            camera.alpha = 1
+            menu.alpha = 1
+            transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
         }
     }
 }
@@ -377,7 +508,7 @@ import UniformTypeIdentifiers
 /// The + button opens the context sheet. [composer-bar]
 /// The composer takes its glass away (a plain glyph on the bar); a press shows the mic's soft circle behind it.
 final class ComposerPlusButton: UIView {
-    let button = UIButton(type: .system)
+    let button = UIButton(type: .system).hqPad()
     private let pressedCircle = ComposerGlassButton.makePressedCircle()
     private let glass: UIVisualEffectView = {
         let effect = UIGlassEffect(style: .regular)
@@ -444,7 +575,7 @@ final class ComposerPlusButton: UIView {
                 let frame = self.button.convert(self.disc.frame, from: self.glass.contentView)
                 return PointerEffects.Outline(rect: frame, radius: frame.height / 2)
             }
-            let side = min(30, min(box.width, box.height))
+            let side = min(dp(30), min(box.width, box.height))
             let rect = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
             return PointerEffects.Outline(rect: rect, radius: HQShape.radius(side / 2, .control))
         }
@@ -470,10 +601,10 @@ final class ComposerPlusButton: UIView {
         super.layoutSubviews()
         glass.frame = bounds
         button.frame = glass.contentView.bounds
-        pressedCircle.frame = glass.contentView.bounds.insetBy(dx: 4, dy: 4)
+        pressedCircle.frame = glass.contentView.bounds.insetBy(dx: dp(4), dy: dp(4))
         pressedCircle.layer.cornerRadius = pressedCircle.bounds.width / 2
         disc.isHidden = !usesDisc
-        let discSide: CGFloat = 36
+        let discSide: CGFloat = dp(36)
         disc.bounds = CGRect(x: 0, y: 0, width: discSide, height: discSide)   // (the press scales it: no frame)
         disc.center = CGPoint(x: bounds.midX, y: bounds.midY)
         PointerEffects.outlineDidLayout(button)
@@ -481,7 +612,7 @@ final class ComposerPlusButton: UIView {
 
     /// A 48 pt hit box around the 44 pt slot.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        bounds.insetBy(dx: -2, dy: -2).contains(point)
+        bounds.insetBy(dx: -dp(2), dy: -dp(2)).contains(point)
     }
 
     var isEnabledForAttaching: Bool {

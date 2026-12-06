@@ -15,7 +15,7 @@ extension SessionsTests {
         return bubble
     }
 
-    @MainActor private func hud(_ app: XCUIApplication) -> XCUIElement { app.descendants(matching: .any)["menus.hud"] }
+    @MainActor private func hud(_ app: XCUIApplication) -> XCUIElement { app.descendants(matching: .any)["toast.copied"] }
 
     @MainActor func test26_OneTapCopiesCodeInAReply() throws {
         fixture("/__fixture/mode", ["prompts": "hold"])

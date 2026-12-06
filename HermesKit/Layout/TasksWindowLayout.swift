@@ -6,16 +6,16 @@ nonisolated enum TasksWindowLayout {
     /// Default window size in screen points (wide enough for the Tasks sidebar + list, or list + detail side-by-side).
     static let defaultSize = CGSize(width: 1040, height: 720)
     /// Smallest size the window can be resized to (UIKit points, compact enough to park beside a chat).
-    static let minimumSize = CGSize(width: 520, height: 500)
+    static let minimumSize = CGSize(width: MacIdiom.pt(520), height: MacIdiom.pt(500))
     /// Smallest valid saved frame (screen points) accepted from UserDefaults.
     static let minimumSavedSize = CGSize(width: 360, height: 320)
 
     /// Minimum total window width (UIKit points) where list and open task/goal detail sit side-by-side.
-    static let splitThreshold: CGFloat = 760
-    static let defaultListWidth: CGFloat = 420
-    static let minListWidth: CGFloat = 340
-    static let maxListWidth: CGFloat = 640
-    static let minDetailWidth: CGFloat = 360
+    static let splitThreshold: CGFloat = MacIdiom.pt(760)
+    static let defaultListWidth: CGFloat = MacIdiom.pt(420)
+    static let minListWidth: CGFloat = MacIdiom.pt(340)
+    static let maxListWidth: CGFloat = MacIdiom.pt(640)
+    static let minDetailWidth: CGFloat = MacIdiom.pt(360)
 
     struct Panes: Equatable {
         var listFrame: CGRect

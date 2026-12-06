@@ -1,3 +1,4 @@
+import SwiftUI
 import UIKit
 
 // One shared ticker drives every braille spinner on screen (docs/spec/1x-activity.md §7.4): frames of the vendor's
@@ -27,17 +28,22 @@ final class GlyphTicker {
         let center = NotificationCenter.default
         #if targetEnvironment(macCatalyst)
         // [mac] Mac polish #84: beside another app the window stays in view when it is not frontmost, and a reply's
-        // spinner stood still while its timer counted. They pause only when the app is hidden or its window minimized.
-        let (resumes, pauses) = (UIApplication.willEnterForegroundNotification, UIApplication.didEnterBackgroundNotification)
+        // spinner stood still while its timer counted. Pause whenever the app is hidden, occluded, minimized, or away.
+        appActive = AppVisibility.shared.isVisible
+        observers.append(center.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.appActive = AppVisibility.shared.isVisible
+                self?.update()
+            }
+        })
         #else
-        let (resumes, pauses) = (UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification)
-        #endif
-        observers.append(center.addObserver(forName: resumes, object: nil, queue: .main) { [weak self] _ in
+        observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.appActive = true; self?.update() }
         })
-        observers.append(center.addObserver(forName: pauses, object: nil, queue: .main) { [weak self] _ in
+        observers.append(center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.appActive = false; self?.update() }
         })
+        #endif
         observers.append(center.addObserver(forName: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -70,6 +76,7 @@ final class GlyphTicker {
                 let t = Timer(timeInterval: style == .braille ? 0.08 : 0.1, repeats: true) { [weak self] _ in
                     MainActor.assumeIsolated { self?.fire(style) }
                 }
+                t.tolerance = 0.015
                 RunLoop.main.add(t, forMode: .common)
                 timers[style] = t
             } else if !wanted, let t = timers[style] {
@@ -117,9 +124,9 @@ final class GlyphSpinner: UILabel {
         didSet { if isHidden != oldValue { GlyphTicker.shared.setNeedsUpdate() } }
     }
 
-    /// In a window, and neither it nor any view above it hidden or fully transparent.
+    /// In a visible window, and neither it nor any view above it hidden or fully transparent.
     var isShowing: Bool {
-        guard window != nil else { return false }
+        guard let window, AppVisibility.isWindowVisible(window) else { return false }
         var view: UIView? = self
         while let v = view {
             if v.isHidden || v.alpha < 0.01 { return false }
@@ -162,25 +169,45 @@ final class ActivityClock {
 
     private var handlers: [ObjectIdentifier: Entry] = [:]
     private var timer: Timer?
+    private var visibilityObserver: NSObjectProtocol?
 
-    init() {}
+    init() {
+        visibilityObserver = NotificationCenter.default.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncTimer(catchUp: true) }
+        }
+    }
+
+    isolated deinit {
+        if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver) }
+        timer?.invalidate()
+    }
 
     var isRunning: Bool { timer != nil }
     var subscriberCount: Int { handlers.count }
 
     func subscribe(_ owner: AnyObject, _ run: @escaping () -> Void) {
         handlers[ObjectIdentifier(owner)] = Entry(owner: owner, run: run)
-        if timer == nil {
-            let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.fire() } }
-            t.tolerance = 0.1
-            RunLoop.main.add(t, forMode: .common)
-            timer = t
-        }
+        syncTimer(catchUp: false)
     }
 
     func unsubscribe(_ owner: AnyObject) {
         handlers[ObjectIdentifier(owner)] = nil
         if handlers.isEmpty { timer?.invalidate(); timer = nil }
+    }
+
+    private func syncTimer(catchUp: Bool) {
+        let shouldRun = !handlers.isEmpty && AppVisibility.shared.isVisible
+        if shouldRun {
+            guard timer == nil else { return }
+            let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.fire() } }
+            t.tolerance = 0.2
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
+            if catchUp { fire() }
+        } else {
+            timer?.invalidate()
+            timer = nil
+        }
     }
 
     func fireForTesting() { fire() }
@@ -204,7 +231,9 @@ final class ActivityClock {
 /// one pass taking (200 + band + 200·tan 15°) / 200 s with a 100 ms rest after it, its edges on the package's 17-stop
 /// sine falloff. Light: the band fades the text to a fifth of its alpha (`alpha * 0.2`). Dark: it lights the text up
 /// (`l ≥ 0.8, alpha + 0.4`, drawn as the primary label over the text's own shape). Every shimmer runs on one clock, so
-/// a cell laid out again doesn't restart its pass. Off under Reduce Motion (the desktop has no gate; iOS asks for one).
+/// a cell laid out again doesn't restart its pass. [skeleton] It is the placeholders' clock (`HQSkeleton.period`): a
+/// working line and the skeletons under it shine in step. Off under Reduce Motion and while saving power
+/// (`HQMotion.decorativeStill`; the desktop has no gate).
 enum Shimmer {
     private static let name = "shimmer"
     private static let speed: CGFloat = 200, track: CGFloat = 200, rest: CFTimeInterval = 0.1
@@ -223,7 +252,7 @@ enum Shimmer {
     static func set(_ on: Bool, on view: UIView, font: UIFont? = nil, contentToken: Int? = nil) {
         let dark = view.traitCollection.userInterfaceStyle == .dark
         let glow = view.layer.sublayers?.first { $0.name == name }
-        guard on, !HQMotion.reduced, view.bounds.width > 0, view.bounds.height > 0 else {
+        guard on, !HQMotion.decorativeStill, AppVisibility.shared.isVisible, view.bounds.width > 0, view.bounds.height > 0 else {
             if view.layer.mask?.name == name { view.layer.mask = nil }
             glow?.removeFromSuperlayer()
             return
@@ -280,17 +309,19 @@ enum Shimmer {
         layer.transform = CATransform3DMakeAffineTransform(CGAffineTransform(a: 1, b: 0, c: -lean, d: 1, tx: 0, ty: 0))
         let from = -slack - spread - reach - slack, to = -slack
         layer.position = CGPoint(x: from, y: size.height / 2)
-        let pass = CFTimeInterval((track + spread + track * lean) / speed)
+        // The pass, inside the one clock's period (it rests for what is left of it).
+        let pass = min(CFTimeInterval((track + spread + track * lean) / speed), HQSkeleton.period - rest)
         let move = CABasicAnimation(keyPath: "position.x")   // motion-ok: off under Reduce Motion (`set`'s guard)
         move.fromValue = from
         move.toValue = to
         move.duration = pass
         let lap = CAAnimationGroup()
         lap.animations = [move]
-        lap.duration = pass + rest
+        lap.duration = HQSkeleton.period
         lap.repeatCount = .infinity
-        lap.timeOffset = fmod(CACurrentMediaTime(), pass + rest)
+        lap.timeOffset = fmod(CACurrentMediaTime(), HQSkeleton.period)
         lap.isRemovedOnCompletion = false
+        lap.preferredFrameRateRange = HQMotion.pulseFrameRate
         layer.add(lap, forKey: name)
         return layer
     }
@@ -310,5 +341,90 @@ enum Shimmer {
         return UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { ctx in
             view.layer.render(in: ctx.cgContext)
         }.cgImage
+    }
+}
+
+/// SwiftUI bridge to `Shimmer`: renders quiet secondary text with a GPU-clocked luminous sweep (`--sand-shimmer`)
+/// while active, pausing automatically when off-screen, in Reduce Motion, or when the app is inactive.
+struct SandShimmerText: UIViewRepresentable {
+    var text: String
+    var style: UIFont.TextStyle = .footnote
+    var active = true
+
+    func makeUIView(context: Context) -> SandShimmerLabel { SandShimmerLabel() }
+
+    func updateUIView(_ label: SandShimmerLabel, context: Context) {
+        let _ = Theme.touch()
+        label.configure(text: text, style: style, active: active)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: SandShimmerLabel, context: Context) -> CGSize? {
+        let maxW = proposal.width ?? .greatestFiniteMagnitude
+        let fit = uiView.sizeThatFits(CGSize(width: maxW, height: .greatestFiniteMagnitude))
+        return CGSize(width: min(fit.width.rounded(.up), maxW), height: fit.height.rounded(.up))
+    }
+}
+
+final class SandShimmerLabel: UILabel {
+    private var shimmerActive = true
+    private var style: UIFont.TextStyle = .footnote
+    private var observers: [NSObjectProtocol] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        numberOfLines = 1
+        lineBreakMode = .byTruncatingTail
+        setContentHuggingPriority(.required, for: .vertical)
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .vertical)
+        let center = NotificationCenter.default
+        for name in [HQAccessibility.didChange, AppVisibility.didChange, UIApplication.willEnterForegroundNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncShimmer() }
+            })
+        }
+        registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance + [ThemeGenerationTrait.self, UITraitPreferredContentSizeCategory.self]) { (self: SandShimmerLabel, _) in
+            self.applyStyle()
+            self.syncShimmer()
+        }
+        applyStyle()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    isolated deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+
+    func configure(text: String, style: UIFont.TextStyle, active: Bool) {
+        let changed = self.text != text || self.style != style || self.shimmerActive != active
+        self.text = text
+        self.style = style
+        self.shimmerActive = active
+        if changed {
+            applyStyle()
+            invalidateIntrinsicContentSize()
+        }
+        syncShimmer()
+    }
+
+    private func applyStyle() {
+        let base = HQFont.preferred(style, compatibleWith: traitCollection)
+        let descriptor = base.fontDescriptor.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.medium]])
+        font = UIFont(descriptor: descriptor, size: base.pointSize)
+        textColor = HQPalette.label2.resolvedColor(with: traitCollection)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        syncShimmer()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        syncShimmer()
+    }
+
+    private func syncShimmer() {
+        let on = shimmerActive && window != nil && !isHidden && AppVisibility.shared.isVisible
+        Shimmer.set(on, on: self, font: font, contentToken: (text ?? "").hashValue)
     }
 }

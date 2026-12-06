@@ -90,7 +90,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
     /// [live-update-pill] Tappable glass pill shown when the bot rewrites this open page from chat/background;
     /// tapping loads the new file while preserving the current scroll position (`keptScroll`).
     private let updatePill = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
-    private let updateButton = UIButton(type: .system)
+    private let updateButton = UIButton(type: .system).hqPad()
     private(set) var pendingUpdateURL: URL?
     private var checkingUpdate = false
     private var lastIntent = Date.distantPast
@@ -144,7 +144,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         // (`SheetStyle.macPage`, the size a note's sheet takes too), 960 wide at most, as tall as the window allows, the
         // same every time; `macFit` below keeps it with the window as the window is resized.
         #if targetEnvironment(macCatalyst)
-        SheetStyle.macPage(sheet, width: 960, from: vc)
+        SheetStyle.macPage(sheet, width: dp(960), from: vc)
         #else
         SheetStyle.widen(sheet, to: 960, from: vc)
         #endif
@@ -185,8 +185,8 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
     /// The page's size in a window this size: `SheetStyle.macPage`'s (960 wide at most, 80 a side; as tall as the
     /// window allows, never past it), so a resize keeps the size it opened at.
     private static func macFit(_ window: CGSize) -> CGSize {
-        CGSize(width: max(620, min(960, window.width - 160)),
-               height: min(window.height - 80, max(480, min(window.height - 180, 1100))))
+        CGSize(width: max(620, min(960, window.width - dp(160))),
+               height: min(window.height - dp(80), max(480, min(window.height - dp(180), 1100))))
     }
 
     /// [tiles] Mac pass 2026-11-14: the size was worked out once, when the page opened, so a page opened in a small
@@ -308,9 +308,12 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         super.init(nibName: nil, bundle: nil)
     }
 
-    deinit {
+    isolated deinit {
         statusClock?.cancel()
         sourceLoadTask?.cancel()
+        webView?.stopLoading()
+        webView?.pauseAllMediaPlayback()
+        webView?.configuration.userContentController.removeAllScriptMessageHandlers()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -340,18 +343,49 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
     /// on every tile opened (Mac pass 2026-11-14, measured: paint about 1 s after the click). Mac only: the iPhone
     /// opens pages full screen, one at a time.
     private static var spare: WKWebView?
+    private static var spareEvictTask: Task<Void, Never>?
+    private static var spareObserversInstalled = false
+
+    /// [battery] Release the idle prewarmed WebView (on occlusion, memory warning, or after 30 s unused).
+    static func dropSpare() {
+        spareEvictTask?.cancel()
+        spareEvictTask = nil
+        guard let web = spare else { return }
+        spare = nil
+        web.stopLoading()
+        web.pauseAllMediaPlayback()
+        web.configuration.userContentController.removeAllScriptMessageHandlers()
+    }
 
     static func prewarm(traits: UITraitCollection) {
         #if targetEnvironment(macCatalyst)
-        guard spare == nil else { return }
+        guard spare == nil, AppVisibility.shared.isVisible else { return }
+        if !spareObserversInstalled {
+            spareObserversInstalled = true
+            let center = NotificationCenter.default
+            center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { dropSpare() }
+            }
+            center.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { if AppVisibility.shared.isOccludedOrAway { dropSpare() } }
+            }
+        }
         let web = makeWebView(traits: traits)
         web.loadHTMLString("<!doctype html><html></html>", baseURL: nil)
         spare = web
+        spareEvictTask?.cancel()
+        spareEvictTask = Task {
+            try? await Task.sleep(for: .seconds(30), tolerance: .seconds(5))
+            guard !Task.isCancelled else { return }
+            dropSpare()
+        }
         #endif
     }
 
     /// The ready web view (nil when there is none), its sends handed to `handler`.
     private static func takeSpare(traits: UITraitCollection, handler: WKScriptMessageHandler?) -> WKWebView? {
+        spareEvictTask?.cancel()
+        spareEvictTask = nil
         guard let web = spare else { return nil }
         spare = nil
         if traits.userInterfaceStyle != .unspecified { web.overrideUserInterfaceStyle = traits.userInterfaceStyle }
@@ -360,8 +394,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         content.addUserScript(WKUserScript(source: prelude(traits, talks: handler != nil), injectionTime: .atDocumentStart,
                                            forMainFrameOnly: true))
         if let handler { content.add(WeakHandler(handler), name: "hermes") }
-        // The next one, once this sheet has opened.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { prewarm(traits: traits) }
+        // [battery] Don't automatically spawn another idle spare WebContent process on open — Tiles prewarms on demand.
         return web
     }
 
@@ -395,7 +428,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
             skeleton.bottomAnchor.constraint(equalTo: webBox.bottomAnchor),
             skeleton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             { let c = skeleton.widthAnchor.constraint(equalTo: view.widthAnchor); c.priority = .defaultHigh; return c }(),
-            skeleton.widthAnchor.constraint(lessThanOrEqualToConstant: 860),
+            skeleton.widthAnchor.constraint(lessThanOrEqualToConstant: dp(860)),
             webBox.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             webBox.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
             webBox.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -427,12 +460,12 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         view.addSubview(statusBar)
 
         var pillConfig = UIButton.Configuration.plain()
-        pillConfig.title = "New updates available"
+        pillConfig.title = "New Updates Available"
         pillConfig.image = UIImage(systemName: "arrow.clockwise")
         pillConfig.imagePadding = 6
         pillConfig.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
         pillConfig.baseForegroundColor = HQPalette.label
-        pillConfig.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14)
+        pillConfig.contentInsets = NSDirectionalEdgeInsets(top: dp(8), leading: dp(14), bottom: dp(8), trailing: dp(14))
         pillConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
             var out = attrs
             out.font = HQFont.style(.footnote, weight: .semibold)
@@ -440,7 +473,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         }
         updateButton.configuration = pillConfig
         updateButton.translatesAutoresizingMaskIntoConstraints = false
-        updateButton.accessibilityLabel = "New updates available"
+        updateButton.accessibilityLabel = "New Updates Available"
         updateButton.accessibilityHint = "Reloads the page at your current scroll position"
         updateButton.accessibilityIdentifier = "page.updatePill"
         updateButton.addAction(UIAction { [weak self] _ in self?.applyPendingUpdate() }, for: .primaryActionTriggered)
@@ -452,20 +485,20 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
 
         NSLayoutConstraint.activate([
             statusBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            statusBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
-            statusBar.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -32),
-            status.leadingAnchor.constraint(equalTo: statusBar.contentView.leadingAnchor, constant: 14),
-            status.trailingAnchor.constraint(equalTo: statusBar.contentView.trailingAnchor, constant: -14),
-            status.topAnchor.constraint(equalTo: statusBar.contentView.topAnchor, constant: 8),
-            status.bottomAnchor.constraint(equalTo: statusBar.contentView.bottomAnchor, constant: -8),
+            statusBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -dp(12)),
+            statusBar.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -dp(32)),
+            status.leadingAnchor.constraint(equalTo: statusBar.contentView.leadingAnchor, constant: dp(14)),
+            status.trailingAnchor.constraint(equalTo: statusBar.contentView.trailingAnchor, constant: -dp(14)),
+            status.topAnchor.constraint(equalTo: statusBar.contentView.topAnchor, constant: dp(8)),
+            status.bottomAnchor.constraint(equalTo: statusBar.contentView.bottomAnchor, constant: -dp(8)),
             updatePill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            updatePill.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
-            updatePill.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -32),
+            updatePill.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: dp(10)),
+            updatePill.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -dp(32)),
             updateButton.leadingAnchor.constraint(equalTo: updatePill.contentView.leadingAnchor),
             updateButton.trailingAnchor.constraint(equalTo: updatePill.contentView.trailingAnchor),
             updateButton.topAnchor.constraint(equalTo: updatePill.contentView.topAnchor),
             updateButton.bottomAnchor.constraint(equalTo: updatePill.contentView.bottomAnchor),
-            updateButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
+            updateButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(36)),
         ])
 
         // [page-refine] The bar, as Grok Bot's page has it: Comment by itself, the rest (Find, Reload, Share…) under
@@ -513,7 +546,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
             statusClock = Task { [weak self] in
                 while !Task.isCancelled {
                     self?.readStatus()
-                    try? await Task.sleep(for: .seconds(60))
+                    await PowerPolls.wait(.seconds(60), floor: .zero)
                 }
             }
         } else {
@@ -537,7 +570,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         // Preview | Source in the bar, as a Mac window's choice is (`ArtifactTextViewController`); the Desktop Look
         // keeps it under ⋯ (the system's control draws neither half chosen there).
         if !Theme.isDesktop {
-            let modes = UISegmentedControl(items: ["Preview", "Source"])
+            let modes = HQSegmentedControl(items: ["Preview", "Source"])
             modes.selectedSegmentIndex = 0
             modes.addAction(UIAction { [weak self, weak modes] _ in
                 guard let self, let modes else { return }
@@ -717,7 +750,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
                 self.updatePill.transform = .identity
             }
         }
-        HQAnnounce.say("New updates available")
+        HQAnnounce.say("New Updates Available")
     }
 
     /// Whether the live-update pill is currently visible (tests).
@@ -781,10 +814,10 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
     /// glass is shaded black 35 %, as the chat's pills were (thinking-row backing, round 3).
     private func shadeStatusBar() {
         let effect = UIGlassEffect(style: .regular)
-        if traitCollection.userInterfaceStyle == .dark { effect.tintColor = UIColor.black.withAlphaComponent(0.35) }
+        if traitCollection.userInterfaceStyle == .dark { effect.tintColor = UIColor.black.withAlphaComponent(0.32) }
         statusBar.effect = effect
         let pillEffect = UIGlassEffect(style: .regular)
-        if traitCollection.userInterfaceStyle == .dark { pillEffect.tintColor = UIColor.black.withAlphaComponent(0.35) }
+        if traitCollection.userInterfaceStyle == .dark { pillEffect.tintColor = UIColor.black.withAlphaComponent(0.32) }
         updatePill.effect = pillEffect
     }
 
@@ -887,7 +920,8 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         commentItem?.isEnabled = !on
         sourceView?.isHidden = !on
         webBox.isHidden = on
-        if on { skeleton.vanish(animated: false) }
+        webView?.setAllMediaPlaybackSuspended(on)
+        if on { webView?.pauseAllMediaPlayback(); skeleton.vanish(animated: false) }
         AppLog.trace("chatui", "html page shows its \(on ? "source" : "preview")")
     }
 
@@ -899,7 +933,7 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         text.textColor = HQPalette.label
         text.overrideUserInterfaceStyle = pageInk
         text.isFindInteractionEnabled = true
-        text.textContainerInset = UIEdgeInsets(top: 14, left: 14, bottom: 24, right: 14)
+        text.textContainerInset = UIEdgeInsets(top: dp(14), left: dp(14), bottom: dp(24), right: dp(14))
         text.accessibilityIdentifier = "html.page.source"
         text.isHidden = true
         text.translatesAutoresizingMaskIntoConstraints = false
@@ -1104,6 +1138,13 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
     }
     #endif
 
+    /// True when a `window.hermes.send(...)` prompt attempts to spoof internal card-approval or system wire markers.
+    nonisolated static func isForbiddenPrompt(_ prompt: String) -> Bool {
+        let lower = prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower.hasPrefix("[hermes hq ") || lower.hasPrefix("[system:") || lower.hasPrefix("[system]")
+            || lower.hasPrefix("[system note:") || lower.hasPrefix("[runtime note:")
+    }
+
     // MARK: Talk-back
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -1118,6 +1159,11 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         }
         guard talks else { ack(false, "undelivered"); return }
         guard !prompt.isEmpty else { ack(false, "empty"); return }
+        // Refuse internal card-approval and system wire prefixes so a page can never forge approvals or system notes.
+        if Self.isForbiddenPrompt(prompt) {
+            ack(false, "refused")
+            return
+        }
         // Rejected, never cut: a sliced payload reaches the bot as garbage while the page thinks it sent.
         guard prompt.count <= Self.maxIntentLength else { ack(false, "too_long"); return }
         guard Date().timeIntervalSince(lastIntent) >= Self.intentGap else { ack(false, "throttled"); return }
@@ -1145,9 +1191,12 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }
         // The page itself (and its own #anchors) loads here; any other address opens outside it.
-        if url.isFileURL, url.path == file?.path { decisionHandler(.allow); return }
+        if url.isFileURL, let target = file, url.standardizedFileURL.path == target.standardizedFileURL.path {
+            decisionHandler(.allow)
+            return
+        }
         if action.navigationType == .linkActivated { LinkOpener.open(url, from: self) }
-        decisionHandler(action.targetFrame?.isMainFrame == false && !url.isFileURL ? .allow : .cancel)
+        decisionHandler(action.targetFrame?.isMainFrame == false && PublicHostPolicy.publicHTTPS(url) ? .allow : .cancel)
     }
 
     /// The bands above and below the page's window take the page's own background (a grey tile page in a white sheet).
@@ -1268,7 +1317,11 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         let color = dynamic.resolvedColor(with: traits)
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         color.getRed(&r, green: &g, blue: &b, alpha: &a)
-        return "rgba(\(Int(r * 255)),\(Int(g * 255)),\(Int(b * 255)),\(String(format: "%.3f", a)))"
+        let cr = Int((min(1, max(0, r)) * 255).rounded())
+        let cg = Int((min(1, max(0, g)) * 255).rounded())
+        let cb = Int((min(1, max(0, b)) * 255).rounded())
+        let ca = min(1, max(0, a))
+        return "rgba(\(cr),\(cg),\(cb),\(String(format: "%.3f", ca)))"
     }
 
     /// The CSS variables and baseline element defaults injected into the page's `<style id="__hq-theme">`.
@@ -1358,8 +1411,8 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         var re=/prefers-color-scheme|getComputedStyle|--foreground|--card|--accent|--muted-foreground|--border/;\
         for(var i=0;i<document.scripts.length;i++){if(re.test(document.scripts[i].textContent||''))return true}\
         return false};\
-        document.addEventListener('DOMContentLoaded',function(){fit();scheme();new MutationObserver(fit).observe(document.body,\
-        {subtree:true,childList:true,attributes:true,attributeFilter:['width','height']})});})();
+        document.addEventListener('DOMContentLoaded',function(){fit();if(document.body){scheme();new MutationObserver(fit).observe(document.body,\
+        {subtree:true,childList:true,attributes:true,attributeFilter:['width','height']})}});})();
         """ + PageLegibility.script(traits)   // after `scheme`, so it reads the inks that left
     }
 }
@@ -1386,9 +1439,9 @@ final class PageLinkGuard: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }
-        if url.isFileURL, url.path == file.path { decisionHandler(.allow); return }
+        if url.isFileURL, url.standardizedFileURL.path == file.standardizedFileURL.path { decisionHandler(.allow); return }
         if action.navigationType == .linkActivated, let host { LinkOpener.open(url, from: host) }
-        decisionHandler(action.targetFrame?.isMainFrame == false && !url.isFileURL ? .allow : .cancel)
+        decisionHandler(action.targetFrame?.isMainFrame == false && PublicHostPolicy.publicHTTPS(url) ? .allow : .cancel)
     }
 }
 

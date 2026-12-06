@@ -28,7 +28,7 @@ extension ChatViewController {
         let copy = UIAction(title: "Copy Path", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
             UIPasteboard.general.string = path
             Haptics.play(.success)
-            MenusHUD.show("Copied", in: self?.view)
+            HQToast.copied(over: self?.view)
         }
         let pin = pinAction(path: path, name: ref.attachment.name, kind: .file)
         // [mac-audit] Owner 2026-11-02 (Mac audit J1): Save As… on the Mac, as a file card's.

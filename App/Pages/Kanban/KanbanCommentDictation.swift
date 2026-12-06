@@ -228,13 +228,13 @@ struct KanbanDictationRowView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: dp(6)) {
             if let heard = dictation.heard {
                 liveWordsPreview(heard)
             }
             if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: dp(8)) {
+                    HStack(spacing: dp(8)) {
                         cancelButton
                         statusView
                         Spacer(minLength: 4)
@@ -247,7 +247,7 @@ struct KanbanDictationRowView: View {
                     }
                 }
             } else {
-                HStack(spacing: panel ? 6 : 8) {
+                HStack(spacing: panel ? dp(6) : dp(8)) {
                     cancelButton
                     statusView
                     Spacer(minLength: 4)
@@ -309,7 +309,7 @@ struct KanbanDictationRowView: View {
             Image(systemName: "xmark")
                 .hqSymbolFont(panel ? 12 : 14, weight: .semibold, cap: 22)
                 .foregroundStyle(Color.hqLabel2)
-                .frame(minWidth: panel ? 28 : 36, minHeight: panel ? 28 : 36)
+                .frame(minWidth: panel ? dp(28) : dp(36), minHeight: panel ? dp(28) : dp(36))
                 .contentShape(Rectangle())
         }
         .hqPointerFill(Circle())
@@ -318,16 +318,16 @@ struct KanbanDictationRowView: View {
     }
 
     private var statusView: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: dp(6)) {
             if transcribing {
                 ProgressView()
                     .controlSize(.small)
-                    .frame(width: 18, height: 18)
+                    .frame(width: dp(18), height: dp(18))
             } else {
                 Image(systemName: "mic.fill")
                     .hqSymbolFont(panel ? 12 : 14, weight: .semibold, cap: 20)
                     .foregroundStyle(Color.hqTint)
-                    .frame(width: 18, height: 18)
+                    .frame(width: dp(18), height: dp(18))
             }
             Text(titleText)
                 .font(Font.hq(.subheadline).weight(.semibold))
@@ -341,7 +341,7 @@ struct KanbanDictationRowView: View {
                     .lineLimit(1)
                 if !typeSize.isAccessibilitySize {
                     KanbanDictationBars(level: dictation.level)
-                        .padding(.leading, 2)
+                        .padding(.leading, dp(2))
                 }
             }
         }
@@ -358,8 +358,8 @@ struct KanbanDictationRowView: View {
             Text("Done")
                 .font(Font.hq(.subheadline).weight(.semibold))
                 .foregroundStyle(Color.hqTint)
-                .padding(.horizontal, panel ? 8 : 10)
-                .frame(minHeight: panel ? 28 : 36)
+                .padding(.horizontal, panel ? dp(8) : dp(10))
+                .frame(minHeight: panel ? dp(28) : dp(36))
                 .contentShape(shape)
         }
         .hqPointerFill(shape)
@@ -372,12 +372,12 @@ private struct KanbanDictationBars: View {
     var level: Double
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: dp(4)) {
             ForEach(Array(DictationBars.weights.enumerated()), id: \.offset) { _, weight in
                 let height = max(3, DictationBars.height * CGFloat(DictationBars.share(weight: weight, level: level)))
                 Capsule()
                     .fill(Color.hqTint)
-                    .frame(width: 3, height: height)
+                    .frame(width: dp(3), height: height)
             }
         }
         .frame(height: DictationBars.height)
@@ -393,7 +393,6 @@ struct KanbanDictationNoticeView: View {
     var notice: MemoNotice
     var onAction: (MemoNotice.Action) -> Void
     var onDismiss: () -> Void
-    @State private var copied = false
 
     private var toneColor: Color {
         switch notice.tone {
@@ -420,8 +419,8 @@ struct KanbanDictationNoticeView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(6)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 Image(systemName: symbolName)
                     .foregroundStyle(toneColor)
                 Text(notice.title)
@@ -435,7 +434,7 @@ struct KanbanDictationNoticeView: View {
                     Image(systemName: "xmark")
                         .hqSymbolFont(12, weight: .semibold, cap: 20)
                         .foregroundStyle(Color.hqLabel2)
-                        .frame(minWidth: 28, minHeight: 28)
+                        .frame(minWidth: dp(28), minHeight: dp(28))
                         .contentShape(Rectangle())
                 }
                 .hqPointerFill(Circle())
@@ -455,7 +454,7 @@ struct KanbanDictationNoticeView: View {
                     .textSelection(.enabled)
             }
             if notice.actionTitle != nil || showsCopy {
-                HStack(spacing: 14) {
+                HStack(spacing: dp(14)) {
                     if let action = notice.action, let title = notice.actionTitle {
                         Button(title) {
                             onAction(action)
@@ -465,21 +464,20 @@ struct KanbanDictationNoticeView: View {
                         .accessibilityIdentifier("kanban.task.dictation.notice.action")
                     }
                     if showsCopy {
-                        Button(copied ? "Copied" : "Copy Details") {
+                        Button("Copy Details") {
                             VoiceClipboard.copy(copyText)
                             Haptics.play(.success)
-                            copied = true
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                            HQToast.copied()   // [toast] the one "Copied"
                         }
                         .font(Font.hq(.subheadline))
                         .foregroundStyle(Color.hqTint)
                         .accessibilityIdentifier("kanban.task.dictation.notice.copy")
                     }
                 }
-                .padding(.top, 2)
+                .padding(.top, dp(2))
             }
         }
-        .padding(12)
+        .padding(dp(12))
         .frame(maxWidth: .infinity, alignment: .leading)
         .kanbanTaskCard(tint: toneColor)
         .accessibilityElement(children: .contain)

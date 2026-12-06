@@ -7,7 +7,7 @@ struct ManualSetupView: View {
     let go: (OnboardingStep) -> Void
     @State private var feedback: GuideFeedback
     @State private var links: GuideLinkOpener
-    @ScaledMetric(relativeTo: .body) private var badge: CGFloat = 28
+    @ScaledMetric(relativeTo: .body) private var badge: CGFloat = dp(28)
 
     init(actions: GuideActions, go: @escaping (OnboardingStep) -> Void) {
         self.go = go
@@ -20,7 +20,7 @@ struct ManualSetupView: View {
         GuidePage(id: "onboarding.manual", heading: copy.heading, error: links.error) {
             GuideParagraph(copy.lead) { links.open($0) }
                 .accessibilityIdentifier("onboarding.manual.admin-link")
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: dp(8)) {
                 GuideTintedButton(title: copy.copyAll, id: "onboarding.manual.copy-all") { feedback.copy() }
                 GuideStatusLine(text: feedback.status, id: "onboarding.manual.status")
             }
@@ -51,7 +51,7 @@ struct ManualSetupView: View {
 
     private func section<Content: View>(_ number: Int, _ title: String, @ViewBuilder content: () -> Content) -> some View {
         GuideStepRow(number: number, badge: badge) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: dp(10)) {
                 Text(title).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel("\(number). \(title)")
@@ -65,7 +65,7 @@ struct ManualSetupView: View {
         Button(title) { links.open(address) }
             .font(Font.hq(.subheadline))
             .foregroundStyle(Color.hqTint)
-            .frame(minHeight: 44, alignment: .leading)
+            .frame(minHeight: dp(44), alignment: .leading)
             .accessibilityAddTraits(.isLink)
             .accessibilityIdentifier(id)
     }

@@ -1,8 +1,8 @@
 // [sidebar-type] Owner 2026-11-14: "the font size and weights that we use in some places, even on the, like, the
 // sidebar are wrong and are part of what makes me feel like the app is not polished enough." Every text size, weight
 // and row height of the Mac sidebar in one table, so the scheme the owner picks is a one-line change (`shipping`).
-// Sizes are in the sidebar's own points before UI Scale (`MacSidebar.font` multiplies by it); the Mac draws this app
-// at 77 %, so 19.5 here is 15 pt on the screen, 17 is 13, 14.25 is 11.
+// Sizes are in design points before UI Scale (`MacSidebar.font` multiplies by it; `MacIdiom`: × 0.77 on the screen),
+// so 19.5 here is 15 pt on the screen, 17 is 13, 14.25 is 11.
 // `current`: the look as it shipped through Mac 986 (15 pt rows, semibold when chosen, counts 12.3, times 11.2).
 // `native`: Finder's, Mail's and Notes' sidebar (13 pt regular rows whose weight never changes when chosen, the
 // selection carries it; 11 pt semibold secondary headings; counts, times and the gateway's name one 11 pt regular
@@ -58,12 +58,12 @@ struct SidebarType {
     var botRowCompact: CGFloat
 
     static let current = SidebarType(
-        row: 19.5, rowCompact: 18, markedWeight: .semibold, chatTitle: 17, chatTitleCompact: 15.5,
+        row: 19.5, rowCompact: 18, markedWeight: .medium, chatTitle: 17, chatTitleCompact: 15.5,
         search: 17, shortcut: 14.5, heading: 14.5,
         count: 16, time: 14.5, status: 14.5, gatewayName: 14.5, gatewaySecondary: false, hint: 15,
         more: 15.5, moreWeight: .medium,
         railPlace: 13.5, railHead: 14.5, railPlaceLeast: 13.5 * 0.8, railHeadLeast: 14.5 * 0.85,
-        icon: 18, face: 34, faceCompact: 28, placeRow: 37, placeRowCompact: 32, botRow: 43.5, botRowCompact: 38)
+        icon: 18, face: 34, faceCompact: 28, placeRow: 41, placeRowCompact: 34, botRow: 47, botRowCompact: 40)
 
     /// 13 pt rows are 17 here, 11 pt small words 14.25, the named rail 14 (10.8 pt) and never under 13.65 (10.5 pt).
     /// Rows stay 37 (28.5 pt on the screen; with the 2 pt gap a whole 30 px, `MacSidebar.openRowHeight`), the bots'

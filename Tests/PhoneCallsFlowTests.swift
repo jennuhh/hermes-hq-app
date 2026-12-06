@@ -202,7 +202,7 @@ extension PhoneCallsTests {
         calls.now = { clock }
         try await calls.place(sessionID: "s1", to: "+12125550142", purpose: "Ask")
         await calls.refresh(Self.callID)
-        XCTAssertEqual(calls.calls.first?.statusText, "On the call")
+        XCTAssertEqual(calls.calls.first?.statusText, "On the Call")
         script.alive = false
         await calls.refresh(Self.callID)
         XCTAssertEqual(calls.calls.first?.statusText, "Ended", "the log hasn't caught up")
@@ -216,8 +216,8 @@ extension PhoneCallsTests {
     }
 
     @MainActor func testBusyAndNoAnswerFromTheLog() async throws {
-        for (cause, title) in [("user_busy", "Busy"), ("timeout", "No answer"), ("call_rejected", "Declined"),
-                               ("unallocated_number", "Couldn't connect: that number doesn't exist")] {
+        for (cause, title) in [("user_busy", "Busy"), ("timeout", "No Answer"), ("call_rejected", "Declined"),
+                               ("unallocated_number", "Couldn't Connect: that number doesn't exist")] {
             let script = Script()
             script.alive = false
             script.messages = []
@@ -245,14 +245,14 @@ extension PhoneCallsTests {
         let calls = try controller()
         try await calls.place(sessionID: "s1", to: "+12125550142", purpose: "Ask")
         await calls.refresh(Self.callID)
-        XCTAssertEqual(calls.calls.first?.statusText, "Voicemail answered")
+        XCTAssertEqual(calls.calls.first?.statusText, "Voicemail Answered")
         script.alive = false
         script.duration = 23
         script.events = Self.events(answered: true, ring: 1, talk: 23, machine: true)
         await calls.refresh(Self.callID)
         let call = try XCTUnwrap(calls.calls.first)
         XCTAssertEqual(call.outcome, .voicemail)
-        XCTAssertEqual(call.statusText, "Went to voicemail · 23s")
+        XCTAssertEqual(call.statusText, "Went to Voicemail · 23s")
         XCTAssertEqual(call.straightToVoicemailNote,
                        "Voicemail picked up in 1 second, so the phone probably never rang. That is the other phone or its carrier (Do Not Disturb or a Focus, Silence Unknown Callers, a spam filter), not your samplehost setup.")
         XCTAssertEqual(call.lines.first?.text, "Hi, this is an AI assistant calling with a quick request.", "no emotion tag")

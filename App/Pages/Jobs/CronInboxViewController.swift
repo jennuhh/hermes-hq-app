@@ -48,7 +48,7 @@ struct CronInboxView: View {
 
             if let error = store.loadError, store.items.isEmpty {
                 Section {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: dp(6)) {
                         Text("Couldn’t Load Inbox")
                             .font(Font.hq(.headline))
                             .foregroundStyle(Color.hqLabel)
@@ -56,11 +56,11 @@ struct CronInboxView: View {
                             .font(Font.hq(.footnote))
                             .foregroundStyle(Color.hqLabel2)
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, dp(6))
                 }
             } else if visible.isEmpty {
                 Section {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: dp(6)) {
                         Text(filter == .unread ? "All Caught Up" : "No Inbox Deliveries Yet")
                             .font(Font.hq(.headline))
                             .foregroundStyle(Color.hqLabel)
@@ -70,7 +70,7 @@ struct CronInboxView: View {
                             .font(Font.hq(.footnote))
                             .foregroundStyle(Color.hqLabel2)
                     }
-                    .padding(.vertical, 8)
+                    .padding(.vertical, dp(8))
                 }
             } else {
                 Section {
@@ -126,15 +126,15 @@ private struct CronInboxRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: dp(10)) {
             Circle()
                 .fill(item.unread ? Color.hqTint : Color.clear)
-                .frame(width: 8, height: 8)
-                .padding(.top, 6)
+                .frame(width: dp(8), height: dp(8))
+                .padding(.top, dp(6))
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: dp(4)) {
+                HStack(spacing: dp(6)) {
                     Text(item.jobName)
                         .font(Font.hq(.body).weight(item.unread ? .semibold : .regular))
                         .foregroundStyle(Color.hqLabel)
@@ -143,9 +143,9 @@ private struct CronInboxRow: View {
                         Text("Running")
                             .font(Font.hq(.caption2).weight(.semibold))
                             .foregroundStyle(Color.hqTint)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background(Capsule().fill(Color.hqTint.opacity(0.14)))
+                            .padding(.horizontal, dp(6))
+                            .padding(.vertical, dp(2))
+                            .background(Capsule().fill(Color.hqTint.opacity(0.12)))
                     }
                     Spacer(minLength: 4)
                     if !timeLabel.isEmpty {
@@ -163,7 +163,7 @@ private struct CronInboxRow: View {
                 }
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, dp(4))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.jobName)\(item.unread ? ", unread" : "")\(item.running ? ", running" : "")\(item.preview.isEmpty ? "" : ", \(item.preview)")")
     }

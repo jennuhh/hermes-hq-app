@@ -16,7 +16,8 @@ import Foundation
 import Synchronization
 
 nonisolated enum RunawayJudge {
-    static let interval: TimeInterval = 1
+    /// [battery] 2 s check cadence (with 500 ms leeway) only while the main RunLoop is active; disarmed while idle.
+    static let interval: TimeInterval = 2
     /// How long the main thread has been silent before its memory is judged.
     static let stuck: TimeInterval = 30
     /// How much the footprint grew since the main thread stopped answering.
@@ -34,6 +35,8 @@ nonisolated enum RunawayJudge {
 nonisolated final class RunawayGuard: Sendable {
     private struct State {
         var timer: DispatchSourceTimer?
+        var timerArmed = false
+        var mainBusy = true
         var askedAt: Date?
         var fromMB = 0
         var lastTick: Date?
@@ -53,25 +56,101 @@ nonisolated final class RunawayGuard: Sendable {
 
     /// Whether it stopped the app (tests).
     var fired: Bool { state.withLock { $0.fired } }
+    var isTimerArmed: Bool { state.withLock { $0.timerArmed } }
+
+    @MainActor private static var runLoopObservers: [CFRunLoopObserver] = []
+    @MainActor private static var visibilityObserver: NSObjectProtocol?
 
     /// Once, on the main thread, at launch. The Mac only: elsewhere the system's memory limit ends a runaway app.
+    /// [battery] Uses main-RunLoop observers to disarm the timer while the main thread is asleep (0 idle wakeups and
+    /// 0 `task_info` syscalls while idle), and pauses completely while the user is away (screen lock/sleep).
     @MainActor static func install() {
         #if targetEnvironment(macCatalyst)
         MainStack.install()
         mainThread = pthread_self()
-        shared.start()
+        installRunLoopObservers()
+        if visibilityObserver == nil {
+            visibilityObserver = NotificationCenter.default.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    if AppVisibility.shared.isUserAway { shared.stopWatching() } else { shared.start() }
+                }
+            }
+        }
+        if !AppVisibility.shared.isUserAway { shared.start() }
         #endif
+    }
+
+    @MainActor private static func installRunLoopObservers() {
+        guard runLoopObservers.isEmpty else { return }
+        let runLoop = CFRunLoopGetMain()
+        let wakeActivities: CFRunLoopActivity = [.afterWaiting, .beforeTimers, .beforeSources]
+        if let wake = CFRunLoopObserverCreateWithHandler(nil, wakeActivities.rawValue, true, 0, { _, _ in
+            RunawayGuard.shared.noteMainActive()
+        }) {
+            CFRunLoopAddObserver(runLoop, wake, .commonModes)
+            runLoopObservers.append(wake)
+        }
+        if let sleep = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, CFIndex.max, { _, _ in
+            RunawayGuard.shared.noteMainIdle()
+        }) {
+            CFRunLoopAddObserver(runLoop, sleep, .commonModes)
+            runLoopObservers.append(sleep)
+        }
+    }
+
+    func noteMainActive() {
+        state.withLock { s in
+            s.mainBusy = true
+            guard let timer = s.timer, !s.timerArmed, !s.fired else { return }
+            s.timerArmed = true
+            s.lastTick = nil
+            timer.schedule(deadline: .now() + RunawayJudge.interval, repeating: RunawayJudge.interval, leeway: .milliseconds(500))
+        }
+    }
+
+    func noteMainIdle() {
+        state.withLock { s in s.mainBusy = false }
     }
 
     func start() {
         state.withLock { s in
-            guard s.timer == nil else { return }
+            guard s.timer == nil, !s.fired else { return }
             let timer = DispatchSource.makeTimerSource(queue: queue)
-            timer.schedule(deadline: .now() + RunawayJudge.interval, repeating: RunawayJudge.interval, leeway: .milliseconds(200))
-            timer.setEventHandler { [weak self] in self?.tick() }
+            timer.schedule(deadline: .now() + RunawayJudge.interval, repeating: RunawayJudge.interval, leeway: .milliseconds(500))
+            timer.setEventHandler { [weak self] in self?.timerTick() }
             s.timer = timer
+            s.timerArmed = true
+            s.mainBusy = true
+            s.askedAt = nil
+            s.lastTick = nil
             timer.resume()
         }
+    }
+
+    func stopWatching() {
+        state.withLock { s in
+            s.timer?.cancel()
+            s.timer = nil
+            s.timerArmed = false
+            s.askedAt = nil
+            s.lastTick = nil
+        }
+    }
+
+    private func timerTick() {
+        let shouldTick = state.withLock { s -> Bool in
+            if s.askedAt == nil && !s.mainBusy {
+                if s.timerArmed {
+                    s.timer?.schedule(deadline: .distantFuture)
+                    s.timerArmed = false
+                    s.lastTick = nil
+                }
+                return false
+            }
+            return true
+        }
+        guard shouldTick else { return }
+        tick()
     }
 
     /// One turn of the timer (also what the tests drive): ask when nothing is asked, else judge the wait.

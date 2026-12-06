@@ -55,7 +55,7 @@ nonisolated struct LightspeedScript {
     /// Seconds from the hit until the cruise.
     static let hitLength: CGFloat = 0.6
     /// The page may flash again only after this long, and only once the knob has been back under the last level.
-    static let flashRest: CGFloat = 1.5
+    static let flashRest: CGFloat = MacIdiom.half(1.5)
 
     private(set) var state = LightspeedState()
     private var clock: CGFloat = 0

@@ -14,6 +14,13 @@ let package = Package(
     platforms: [.iOS(.v16), .macOS(.v13), .macCatalyst(.v16)],
     products: [.library(name: "SwiftMath", targets: ["SwiftMath"])],
     targets: [
-        .target(name: "SwiftMath", path: "Sources/SwiftMath", resources: [.copy("mathFonts.bundle")]),
+        .target(
+            name: "SwiftMath",
+            path: "Sources/SwiftMath",
+            resources: [.copy("mathFonts.bundle")],
+            swiftSettings: [
+                .unsafeFlags(["-Osize"], .when(configuration: .release)),
+            ]
+        ),
     ]
 )

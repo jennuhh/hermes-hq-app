@@ -132,7 +132,7 @@ import UIKit
 
     private func makeSubtitleButton() -> UIButton {
         var config = UIButton.Configuration.plain()
-        config.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0)
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(2), leading: 0, bottom: dp(2), trailing: 0)
         let chevronConfig: UIImage.SymbolConfiguration = DeviceWord.isMac
             ? MacGlyph.accessory(weight: .semibold)
             : UIImage.SymbolConfiguration(textStyle: .caption2, scale: .small).applying(UIImage.SymbolConfiguration(weight: .semibold))
@@ -143,7 +143,7 @@ import UIKit
         // [mac-audit] Owner 2026-11-02: one line, cut at the end; a long computer name ("alex’s Mac Studio") wrapped
         // onto two clipped lines under the title.
         config.titleLineBreakMode = .byTruncatingTail
-        let button = TallTouchButton(configuration: config)
+        let button = TallTouchButton(configuration: config).hqPad()
         button.showsMenuAsPrimaryAction = true
         button.menu = UIMenu(title: "Gateways", children: [UIDeferredMenuElement.uncached { [weak self] completion in
             completion(self.map { $0.menu([]).children } ?? [])
@@ -275,7 +275,7 @@ import UIKit
 /// ends a few points under the subtitle and a touch below it would land on the list. The bar's own views around the
 /// subtitle are exactly its size, so `TallTouchNavigationBar` hands it the touches above it.
 final class TallTouchButton: UIButton {
-    nonisolated static let minimumTouchHeight: CGFloat = 44
+    nonisolated static let minimumTouchHeight: CGFloat = MacIdiom.pt(44)
     /// The buttons on screen, for the bar to find.
     fileprivate static let live = NSHashTable<TallTouchButton>.weakObjects()
 

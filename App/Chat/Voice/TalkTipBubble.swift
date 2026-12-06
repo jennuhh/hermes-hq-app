@@ -15,7 +15,7 @@ final class TalkTipBubble: UIView {
 
     private let glass: UIVisualEffectView = {
         let view = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
-        view.cornerConfiguration = .corners(radius: .fixed(22))
+        view.cornerConfiguration = .corners(radius: .fixed(dp(22)))
         return view
     }()
     /// Glyph, words, Close in a row; at accessibility sizes glyph and Close on the top line, the words under them at
@@ -38,9 +38,9 @@ final class TalkTipBubble: UIView {
         glyph = UIImageView(image: UIImage(systemName: tip == .talk ? "waveform" : "mic",
                                            withConfiguration: UIImage.SymbolConfiguration(textStyle: .title3)))
         var config = UIButton.Configuration.plain()
-        config.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
+        config.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(13), weight: .semibold))
         config.baseForegroundColor = ChatPalette.label2
-        close = UIButton(configuration: config)
+        close = UIButton(configuration: config).hqPad()
         super.init(frame: .zero)
         close.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .primaryActionTriggered)
         accessibilityIdentifier = "memo.tip"
@@ -64,10 +64,10 @@ final class TalkTipBubble: UIView {
         words.addArrangedSubview(title)
         words.addArrangedSubview(message)
         words.axis = .vertical
-        words.spacing = 2
+        words.spacing = dp(2)
         close.accessibilityLabel = tip == .talk ? "Close Talk tip" : "Close tip"
         close.accessibilityIdentifier = "memo.tip.close"
-        close.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        close.widthAnchor.constraint(equalToConstant: dp(44)).isActive = true
         spoken = "\(title.text ?? ""). \(message.text ?? "")"
         if DeviceWord.isMac {
             // [mac] Stress test 2026-10-28 #12 / #69: the card took up to five lines (a quarter of the chat) with the
@@ -81,14 +81,14 @@ final class TalkTipBubble: UIView {
             close.heightAnchor.constraint(equalToConstant: line).isActive = true
             row.alignment = .top
         } else {
-            close.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            close.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
             row.alignment = .center
         }
         gap.setContentHuggingPriority(.defaultLow, for: .horizontal)
         row.axis = .horizontal
-        row.spacing = 10
+        row.spacing = dp(10)
         outer.axis = .vertical
-        outer.spacing = 2
+        outer.spacing = dp(2)
         outer.addArrangedSubview(row)
         outer.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(outer)
@@ -99,8 +99,8 @@ final class TalkTipBubble: UIView {
         NSLayoutConstraint.activate([
             outer.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: Self.pad),   // a wrapping row: 12 pt above and below
             bottom,
-            outer.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 14),
-            outer.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -4),
+            outer.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(14)),
+            outer.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(4)),
         ])
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (bubble: TalkTipBubble, _) in bubble.arrange() }
         // [bar-over-picture] The card stands over the same bright stretch of picture as the message bar: its glass
@@ -163,7 +163,7 @@ final class TalkTipBubble: UIView {
         let category = traitCollection.preferredContentSizeCategory
         if let measured, measured.width == width, measured.limit == limit, measured.category == category { return measured.height }
         func measure() -> CGFloat {
-            let size = outer.systemLayoutSizeFitting(CGSize(width: max(1, width - 18), height: UIView.layoutFittingCompressedSize.height),
+            let size = outer.systemLayoutSizeFitting(CGSize(width: max(1, width - dp(18)), height: UIView.layoutFittingCompressedSize.height),
                                                      withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
             return ceil(size.height) + 2 * Self.pad
         }

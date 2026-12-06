@@ -47,7 +47,7 @@ struct ContextWindowView: View {
                 } header: { HQSectionLabel {
                     Text(modelName.map { "\(SettingsWords.possessive(whose)) Default Model, \($0)" } ?? "\(SettingsWords.possessive(whose)) Default Model")
                 } } footer: { HQSectionFooter {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: dp(6)) {
                         if let problem { Text(problem).foregroundStyle(Color.hqRed).accessibilityIdentifier("context-window.problem") }
                         else if let caution = ContextWindow.caution(current, own: own) {
                             Text(caution).foregroundStyle(Color.hqOrange).accessibilityIdentifier("context-window.caution")
@@ -87,7 +87,7 @@ struct ContextWindowView: View {
     private var gridded: Bool { !DeviceWord.isMac && !typeSize.isAccessibilitySize && !sizes.isEmpty }
 
     private var sizeGrid: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: dp(8)), count: 3), spacing: dp(8)) {
             ForEach(sizes, id: \.self) { size in
                 let selected = current == size
                 Button {
@@ -98,11 +98,11 @@ struct ContextWindowView: View {
                         .font(Font.hq(.callout).weight(.semibold))
                         .monospacedDigit()
                         .foregroundStyle(selected ? Color.hqTintText : Color.hqLabel)
-                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .frame(maxWidth: .infinity, minHeight: dp(40))
                         .background(RoundedRectangle(cornerRadius: HQShape.radius(12, .card), style: .continuous)
-                            .fill(selected ? Color.hqTint.opacity(0.16) : Color.hqFill3))
+                            .fill(selected ? Color.hqTint.opacity(0.18) : Color.hqFill3))
                         .overlay(RoundedRectangle(cornerRadius: HQShape.radius(12, .card), style: .continuous)
-                            .strokeBorder(selected ? Color.hqTint : Color.clear, lineWidth: 1.5))
+                            .strokeBorder(selected ? Color.hqTint : Color.clear, lineWidth: dp(1.5)))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -112,7 +112,7 @@ struct ContextWindowView: View {
                 .accessibilityIdentifier("context-window.\(size)")
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
     }
 
     /// One size: on the Mac a radio leads it, elsewhere a ✓ ends it (as every Settings choice list).
@@ -123,7 +123,7 @@ struct ContextWindowView: View {
         } label: {
             HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : 12) {
                 HQRadioMark(selected: selected)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(title).foregroundStyle(Color.hqLabel)
                         .font(Font.hq(.body))
                     if let detail {

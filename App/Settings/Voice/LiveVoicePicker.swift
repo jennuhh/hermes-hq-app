@@ -17,6 +17,19 @@ import UIKit
     private(set) var playing: String?
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private var holds = false
+    @ObservationIgnored private var backgroundObserver: NSObjectProtocol?
+
+    override init() {
+        super.init()
+        backgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stop() }
+        }
+    }
+
+    isolated deinit {
+        if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
+        stop()
+    }
 
     static func tag(_ engine: TalkEngine, _ id: String) -> String { "\(engine.rawValue)/\(id)" }
 
@@ -33,19 +46,24 @@ import UIKit
         let tag = Self.tag(engine, id)
         playing = tag
         Task {
-            do { try await AudioSessionCoordinator.shared.acquire(.speech) } catch {
+            let grant: Int
+            do { grant = try await AudioSessionCoordinator.shared.acquire(.speech) } catch {
                 if playing == tag { playing = nil }
                 return
             }
             // Another tap while the session was coming up.
-            guard playing == tag else { AudioSessionCoordinator.shared.release(.speech); return }
+            guard playing == tag else { AudioSessionCoordinator.shared.releaseAbandoned(.speech, grant: grant); return }
             holds = true
             do {
                 let made = try AVAudioPlayer(contentsOf: url)
                 made.delegate = self
                 player = made
-                made.play()
-                AppLog.trace("voice", "voice sample playing: \(tag)")
+                if made.play() {
+                    AppLog.trace("voice", "voice sample playing: \(tag)")
+                } else {
+                    AppLog.note("voice", "voice sample failed to start playback: \(tag)")
+                    stop()
+                }
             } catch {
                 AppLog.note("voice", "voice sample failed: \(AppLog.scrub(String(describing: error)))")
                 stop()
@@ -67,6 +85,14 @@ import UIKit
         let finished = ObjectIdentifier(player)
         Task { @MainActor in
             guard let current = self.player, ObjectIdentifier(current) == finished else { return }
+            self.stop()
+        }
+    }
+
+    nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) {
+        let failed = ObjectIdentifier(player)
+        Task { @MainActor in
+            guard let current = self.player, ObjectIdentifier(current) == failed else { return }
             self.stop()
         }
     }
@@ -147,7 +173,7 @@ struct LiveVoiceRow: View {
             } label: {
                 HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : 16) {
                     HQRadioMark(selected: selected)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text(voice.name).foregroundStyle(Color.hqLabel)
                         Text(voice.feel).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     }
@@ -165,10 +191,10 @@ struct LiveVoiceRow: View {
                 samples.toggle(engine, voice.id)
             } label: {
                 Image(systemName: isPlaying ? "stop.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 26))   // a11y-font-ok: a glyph sized to its fixed 44 pt button
+                    .font(.system(size: dp(26)))   // a11y-font-ok: a glyph sized to its fixed 44 pt button
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(Color.hqTint)
-                    .frame(width: 44, height: 44)
+                    .frame(width: dp(44), height: dp(44))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

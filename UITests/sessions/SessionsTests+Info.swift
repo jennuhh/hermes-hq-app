@@ -509,8 +509,8 @@ extension SessionsTests {
         let copyAll = app.cells["info.copy-all"]
         XCTAssertTrue(copyAll.waitForExistence(timeout: 4))
         copyAll.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["menus.hud"].waitForExistence(timeout: 4), "the HUD")
-        XCTAssertEqual(app.descendants(matching: .any)["menus.hud"].label, "Copied")
+        XCTAssertTrue(app.descendants(matching: .any)["toast.copied"].waitForExistence(timeout: 4), "the toast")
+        XCTAssertEqual(app.descendants(matching: .any)["toast.copied"].label, "Copied")
         shot(app, "F6-copied")
         let copied = try XCTUnwrap(textOut("info-copy.txt"), "what went to the pasteboard")
         let lines = copied.components(separatedBy: "\n")

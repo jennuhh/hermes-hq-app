@@ -68,23 +68,36 @@ final class GatewaySwitcherModel {
 
     // MARK: Schedule (`installGatewaySwitcher`)
 
-    /// 4 s after launch, then every 3 minutes while the app is active (× 3 in Low Power Mode or when hot).
-    /// On the Mac, where the app often stays open behind other windows for > 24 h, inactive ticks also keep saved Nous
-    /// sessions from hitting Portal's 24 h idle refresh-token expiry.
+    /// 4 s after launch, then every 3 minutes while the app is active and multiple gateways exist (× 3 in Low Power Mode
+    /// or unfocused). When inactive or on a single gateway, sleeps until the 4 h Nous keepalive window (or stops with 0
+    /// wakeups when no Nous accounts exist — avoiding 20 Keychain IPC calls/hr while idle on Mac).
     func start() {
         guard schedule == nil else { return }
         schedule = Task { [weak self] in
-            try? await Task.sleep(for: Self.firstCheck)
+            try? await Task.sleep(for: Self.firstCheck, tolerance: .seconds(1))
             while !Task.isCancelled {
                 guard let self else { return }
                 if self.active, self.isShown {
                     await self.check(force: false)
+                    await PowerPolls.wait(.seconds(Self.every), floor: .zero)   // [offline] §6.9: one rule for every poll
                 } else {
                     #if targetEnvironment(macCatalyst)
-                    await NousSessionKeepAlive.refreshDue(vault: self.store.vault)
+                    let hasNous = self.store.accounts.contains { $0.kind == .nous }
+                    if hasNous {
+                        await NousSessionKeepAlive.refreshDue(vault: self.store.vault)
+                        // Sleep directly to the 4 h keepalive interval instead of waking every 3 min.
+                        let wait = Duration.seconds(NousSessionKeepAlive.defaultInterval)
+                        try? await Task.sleep(for: wait, tolerance: .seconds(600))
+                    } else {
+                        // Single non-Nous gateway or inactive with no Nous accounts: stop loop until active/accounts change.
+                        self.schedule = nil
+                        return
+                    }
+                    #else
+                    self.schedule = nil
+                    return
                     #endif
                 }
-                await PowerPolls.wait(.seconds(Self.every), floor: .zero)   // [offline] §6.9: one rule for every poll
             }
         }
     }
@@ -96,10 +109,20 @@ final class GatewaySwitcherModel {
 
     func appDidBecomeActive() {
         active = true
+        if schedule == nil, isShown { start() }
         checkSoon(force: false)
     }
 
-    func appDidEnterBackground() { active = false }
+    func appDidEnterBackground() {
+        active = false
+        // Re-arm onto the long/idle schedule immediately instead of waiting out the 3 min active timer.
+        if schedule != nil {
+            schedule?.cancel(); schedule = nil
+            #if targetEnvironment(macCatalyst)
+            if store.accounts.contains(where: { $0.kind == .nous }) { start() }
+            #endif
+        }
+    }
 
     /// On return to the app and when the title menu opens: a check unless the last one ended under 30 s ago. The menu
     /// (`force`) also asks the gateways that are waiting out a backoff.
@@ -119,6 +142,7 @@ final class GatewaySwitcherModel {
         unreachable = unreachable.filter { ids.contains($0) }
         misses = misses.filter { ids.contains($0.key) }
         nextTry = nextTry.filter { ids.contains($0.key) }
+        if schedule == nil && (isShown || store.accounts.contains(where: { $0.kind == .nous })) { start() }
         onChange?()
     }
 

@@ -38,7 +38,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
     var onDockedClose: (() -> Void)?
     private var poppingOut = false
     private let addressRow = UIStackView()
-    private let dockedTabsButton = UIButton(type: .system)
+    private let dockedTabsButton = UIButton(type: .system).hqPad()
     /// [presence] "Ask Hermes to Install It" was tapped: the button reads "Asking…" and takes no second tap.
     private var asking = false
     private var emptyProblemText: String?
@@ -89,7 +89,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
     private let emptyIcon = UIImageView(image: UIImage(systemName: "safari"))
     private let emptyTitle = UILabel()
     private let emptyBody = UILabel()
-    private let emptyButton = UIButton(configuration: .hqPush())   // [mac] Stress test 2026-10-28 #55 (round 6): the Mac push button; the iPhone keeps glass
+    private let emptyButton = UIButton(configuration: .hqPush()).hqPad()   // [mac] Stress test 2026-10-28 #55 (round 6): the Mac push button; the iPhone keeps glass
     /// [presence] Why "Ask Hermes to Install It" could not ask, under the button.
     private let emptyProblem = UILabel()
     private var emptyAction: (() -> Void)?
@@ -223,6 +223,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
 
     isolated deinit {
         observers.forEach(NotificationCenter.default.removeObserver)
+        windowVisibilityTokens.forEach(NotificationCenter.default.removeObserver)
         ownPoll?.cancel()
         checkTask?.cancel()
         session?.stop()
@@ -288,7 +289,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
         address.accessibilityIdentifier = "browser.address"
 
         var tabsCfg = UIButton.Configuration.plain()
-        tabsCfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
+        tabsCfg.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(6), bottom: dp(4), trailing: dp(6))
         dockedTabsButton.configuration = tabsCfg
         dockedTabsButton.tintColor = HQPalette.label2
         dockedTabsButton.showsMenuAsPrimaryAction = true
@@ -299,7 +300,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
 
         addressRow.axis = .horizontal
         addressRow.alignment = .center
-        addressRow.spacing = 8
+        addressRow.spacing = dp(8)
         addressRow.translatesAutoresizingMaskIntoConstraints = false
         addressRow.addArrangedSubview(address)
         addressRow.addArrangedSubview(dockedTabsButton)
@@ -323,7 +324,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
         askBody.numberOfLines = 0
         let askStack = UIStackView(arrangedSubviews: [askTitle, askBody])
         askStack.axis = .vertical
-        askStack.spacing = 2
+        askStack.spacing = dp(2)
         askStack.translatesAutoresizingMaskIntoConstraints = false
         askCard.addSubview(stripe)
         askCard.addSubview(askStack)
@@ -332,25 +333,13 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
         askCard.clipsToBounds = true
         view.addSubview(askCard)
 
-        empty.axis = .vertical
         empty.alignment = .center
-        empty.spacing = 8
         empty.translatesAutoresizingMaskIntoConstraints = false
-        // [mac] Stress test 2026-10-31: the Mac's one empty-state title and symbol (`MacType`); this page alone drew a
-        // Headline title and a 40 pt symbol.
-        emptyIcon.preferredSymbolConfiguration = DeviceWord.isMac ? MacType.emptySymbol
-            : UIImage.SymbolConfiguration(pointSize: 40, weight: .regular)
-        emptyIcon.tintColor = HQPalette.label2
-        emptyTitle.font = DeviceWord.isMac ? MacType.emptyTitle : HQFont.preferred(.headline)
-        emptyTitle.adjustsFontForContentSizeCategory = true
-        emptyTitle.textAlignment = .center
-        emptyTitle.numberOfLines = 0
+        // [design-study step 2] The one empty state's symbol, title, line and gaps (`HQEmptyState`).
+        HQEmptyState.styleSymbol(emptyIcon, symbol: "safari")
+        HQEmptyState.styleTitle(emptyTitle)
         emptyTitle.accessibilityIdentifier = "browser.empty.title"
-        emptyBody.font = DeviceWord.isMac ? MacType.emptyBody : HQFont.preferred(.subheadline)
-        emptyBody.adjustsFontForContentSizeCategory = true
-        emptyBody.textColor = HQPalette.label2
-        emptyBody.textAlignment = .center
-        emptyBody.numberOfLines = 0
+        HQEmptyState.styleText(emptyBody)
         emptyButton.addAction(UIAction { [weak self] _ in self?.emptyAction?() }, for: .primaryActionTriggered)
         emptyButton.accessibilityIdentifier = "browser.empty.action"
         emptyProblem.font = HQFont.preferred(.footnote)
@@ -361,8 +350,9 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
         emptyProblem.isHidden = true
         emptyProblem.accessibilityIdentifier = "browser.empty.problem"
         for item in [emptySpinner, emptyIcon, emptyTitle, emptyBody, emptyButton, emptyProblem] as [UIView] { empty.addArrangedSubview(item) }
-        empty.setCustomSpacing(16, after: emptyBody)
-        empty.setCustomSpacing(12, after: emptyButton)
+        HQEmptyState.styleStack(empty, symbol: emptyIcon)
+        empty.setCustomSpacing(HQEmptyState.Metrics.buttonGap, after: emptyBody)
+        empty.setCustomSpacing(dp(12), after: emptyButton)
         view.addSubview(empty)
 
         let blankTitle = UILabel()
@@ -378,7 +368,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
         blankBody.tag = 1
         blankNote.axis = .vertical
         blankNote.alignment = .center
-        blankNote.spacing = 6
+        blankNote.spacing = dp(6)
         blankNote.addArrangedSubview(blankTitle)
         blankNote.addArrangedSubview(blankBody)
         blankNote.isUserInteractionEnabled = false
@@ -396,7 +386,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
 
         bar.axis = .horizontal
         bar.alignment = .center
-        bar.spacing = 8
+        bar.spacing = dp(8)
         bar.translatesAutoresizingMaskIntoConstraints = false
         // [a11y] Icons capped at a bar's size show their name in the large content viewer (the Screen bar's way).
         bar.addInteraction(UILargeContentViewerInteraction())
@@ -426,13 +416,13 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
         let safe = view.safeAreaLayoutGuide
         // [macpass-tools] Mac full pass 2026-11-14: 8 pt put Take Control 6 px over the window's foot on the Mac (drawn at
         // 77 %); it keeps the room the page's other edges have.
-        let foot: CGFloat = DeviceWord.isMac ? 16 : 8
+        let foot: CGFloat = DeviceWord.isMac ? dp(16) : 8
         let barBottom = bar.bottomAnchor.constraint(equalTo: guide.topAnchor, constant: -foot)
         barBottom.priority = .defaultHigh
         #if targetEnvironment(macCatalyst)
         // [mac] Stress test 2026-10-28 #78: centred on the stage (under the address field's room) the notice sat below
         // the middle of the pane; it goes a little above the middle of the page instead.
-        let emptyMiddle = empty.centerYAnchor.constraint(equalTo: safe.centerYAnchor, constant: -40)
+        let emptyMiddle = empty.centerYAnchor.constraint(equalTo: safe.centerYAnchor, constant: -dp(40))
         #else
         let emptyMiddle = empty.centerYAnchor.constraint(equalTo: stage.centerYAnchor)
         #endif
@@ -443,51 +433,51 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
             addressRow.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: sidePad),
             addressRow.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -sidePad),
             address.heightAnchor.constraint(greaterThanOrEqualToConstant: isDocked ? 34 : 38),
-            askCard.topAnchor.constraint(equalTo: addressRow.bottomAnchor, constant: 8),
+            askCard.topAnchor.constraint(equalTo: addressRow.bottomAnchor, constant: dp(8)),
             askCard.leadingAnchor.constraint(equalTo: addressRow.leadingAnchor),
             askCard.trailingAnchor.constraint(equalTo: addressRow.trailingAnchor),
             stripe.leadingAnchor.constraint(equalTo: askCard.leadingAnchor),
             stripe.topAnchor.constraint(equalTo: askCard.topAnchor),
             stripe.bottomAnchor.constraint(equalTo: askCard.bottomAnchor),
-            stripe.widthAnchor.constraint(equalToConstant: 4),
-            askStack.leadingAnchor.constraint(equalTo: stripe.trailingAnchor, constant: 12),
-            askStack.trailingAnchor.constraint(equalTo: askCard.trailingAnchor, constant: -12),
-            askStack.topAnchor.constraint(equalTo: askCard.topAnchor, constant: 12),
-            askStack.bottomAnchor.constraint(equalTo: askCard.bottomAnchor, constant: -12),
-            stage.topAnchor.constraint(equalTo: askCard.bottomAnchor, constant: 8),
+            stripe.widthAnchor.constraint(equalToConstant: dp(4)),
+            askStack.leadingAnchor.constraint(equalTo: stripe.trailingAnchor, constant: dp(12)),
+            askStack.trailingAnchor.constraint(equalTo: askCard.trailingAnchor, constant: -dp(12)),
+            askStack.topAnchor.constraint(equalTo: askCard.topAnchor, constant: dp(12)),
+            askStack.bottomAnchor.constraint(equalTo: askCard.bottomAnchor, constant: -dp(12)),
+            stage.topAnchor.constraint(equalTo: askCard.bottomAnchor, constant: dp(8)),
             stage.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             stage.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            stage.bottomAnchor.constraint(equalTo: caption.topAnchor, constant: -8),
-            caption.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 24),
-            caption.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -24),
-            caption.bottomAnchor.constraint(equalTo: bar.topAnchor, constant: -8),
+            stage.bottomAnchor.constraint(equalTo: caption.topAnchor, constant: -dp(8)),
+            caption.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: dp(24)),
+            caption.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -dp(24)),
+            caption.bottomAnchor.constraint(equalTo: bar.topAnchor, constant: -dp(8)),
             bar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            bar.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 16),
-            bar.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -16),
+            bar.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: dp(16)),
+            bar.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -dp(16)),
             bar.bottomAnchor.constraint(lessThanOrEqualTo: safe.bottomAnchor, constant: -foot),
             barBottom,
             empty.centerXAnchor.constraint(equalTo: stage.centerXAnchor),
             emptyMiddle,
-            empty.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 32),
-            empty.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -32),
+            empty.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: dp(32)),
+            empty.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -dp(32)),
             blankNote.centerXAnchor.constraint(equalTo: stage.centerXAnchor),
             blankNote.centerYAnchor.constraint(equalTo: stage.centerYAnchor),
-            blankNote.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 32),
-            blankNote.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -32),
-            notice.topAnchor.constraint(equalTo: stage.topAnchor, constant: 12),
+            blankNote.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: dp(32)),
+            blankNote.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -dp(32)),
+            notice.topAnchor.constraint(equalTo: stage.topAnchor, constant: dp(12)),
             notice.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            notice.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -32),
-            hint.bottomAnchor.constraint(equalTo: stage.bottomAnchor, constant: -12),
+            notice.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -dp(32)),
+            hint.bottomAnchor.constraint(equalTo: stage.bottomAnchor, constant: -dp(12)),
             hint.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            hint.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -32),
+            hint.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -dp(32)),
         ])
         #if targetEnvironment(macCatalyst)
         // [mac] #78: over a pane the notice's line ran about 890 pt wide; a readable measure.
-        empty.widthAnchor.constraint(lessThanOrEqualToConstant: 480).isActive = true
+        empty.widthAnchor.constraint(lessThanOrEqualToConstant: dp(480)).isActive = true
         #endif
         askHidden = askCard.heightAnchor.constraint(equalToConstant: 0)
         askHidden?.isActive = true
-        barFull = bar.widthAnchor.constraint(equalTo: safe.widthAnchor, constant: -32)
+        barFull = bar.widthAnchor.constraint(equalTo: safe.widthAnchor, constant: -dp(32))
 
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -509,15 +499,22 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
     private var askHidden: NSLayoutConstraint?
     /// [a11y] At accessibility text sizes, while in control: the bar spans the margins so Give Back is a full-width row.
     private var barFull: NSLayoutConstraint?
+    private var windowVisibilityTokens: [NSObjectProtocol] = []
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        windowVisibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        windowVisibilityTokens = AppVisibility.observeWindow(view.window) { [weak self] in
+            self?.updateShown()
+        }
         updateShown()
         takeKeys()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        windowVisibilityTokens.forEach(NotificationCenter.default.removeObserver)
+        windowVisibilityTokens = []
         updateShown()
         flushLastPage()
     }
@@ -528,11 +525,13 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
         if session?.mine == true, Int(view.safeAreaLayoutGuide.layoutFrame.width) != Int(barWidth) { render() }
     }
 
-    private var isShown: Bool { appActive && view.window != nil && !isBeingDismissed }
+    private var isShown: Bool { appActive && view.window != nil && !isBeingDismissed && AppVisibility.isWindowVisible(view.window) }
 
     #if DEBUG
     /// Tests: the setup page ("checking", "ready", "missing", "update", "failed(…)").
     var debugSetup: String { "\(setup)" }
+    /// Tests: the browser row id the viewer is watching, or nil while no watch session is open.
+    var debugWatchingRowId: String? { session?.rowId }
     /// [browser-update] Screenshots: the next viewer shows the "Is Off" page without reading /health.
     static var debugOff = false
     #endif
@@ -647,7 +646,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
         updateOwnPoll()
     }
 
-    private var row: BrowserRow? { scope.row(in: service.activity.rows) }
+    private var row: BrowserRow? { scope.viewerRow(in: service.activity.rows) }
 
     private func rowsChanged() {
         let row = self.row
@@ -675,12 +674,16 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
         if !wanted { ownPoll?.cancel(); ownPoll = nil; return }
         guard ownPoll == nil else { return }
         ownPoll = Task { [weak self] in
+            var step = 0
             while !Task.isCancelled {
                 guard let self else { return }
+                let previous = self.own
                 if let found = try? await self.service.ownBrowser(profile: self.scope.profile) { self.own = .some(found) }
                 else if self.own == nil { self.own = .some(nil) }
+                if self.own != previous { step = 0 } else { step = min(step + 1, 3) }
                 self.render()
-                await PowerPolls.wait(.seconds(4), floor: .zero)          // [offline] §6.9
+                let waitSeconds: Double = [4, 8, 15, 30][step]
+                await PowerPolls.wait(.seconds(waitSeconds), floor: .zero)          // [offline] §6.9
             }
         }
     }
@@ -936,7 +939,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
             let icons = UIStackView()
             icons.axis = .horizontal
             icons.alignment = .center
-            icons.spacing = 8
+            icons.spacing = dp(8)
             icons.maximumContentSizeCategory = .accessibilityMedium
             icons.addArrangedSubview(icon("chevron.left", "Back", "browser.back") { [weak self] in self?.session?.input(.nav("back")) })
             icons.addArrangedSubview(icon("chevron.right", "Forward", "browser.forward") { [weak self] in self?.session?.input(.nav("forward")) })
@@ -945,7 +948,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
             keyboard.isSelected = typing
             icons.addArrangedSubview(keyboard)
             icons.addArrangedSubview(clipboardButton())
-            let give = UIButton(configuration: .hqGlass())   // plain glass, as on the Screen bar (3x-screen §5.5): Take Control is the prominent one
+            let give = UIButton(configuration: .hqGlass()).hqPad()   // plain glass, as on the Screen bar (3x-screen §5.5): Take Control is the prominent one
             give.configuration?.title = ControlWords.give
             give.configuration?.titleLineBreakMode = .byWordWrapping
             give.accessibilityIdentifier = "browser.give"
@@ -955,7 +958,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
                 self?.session?.give()
                 AppLog.note("browser", "give back")
             }, for: .primaryActionTriggered)
-            give.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            give.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
             bar.addArrangedSubview(icons)
             bar.addArrangedSubview(give)
             let iconsWidth = icons.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
@@ -982,7 +985,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
             label.textColor = HQPalette.label2
             label.numberOfLines = 0
             bar.addArrangedSubview(label)
-            let cancel = UIButton(configuration: .hqGlass())
+            let cancel = UIButton(configuration: .hqGlass()).hqPad()
             cancel.configuration?.title = "Cancel"
             cancel.accessibilityIdentifier = "browser.cancelTake"
             cancel.addAction(UIAction { [weak self] _ in
@@ -994,7 +997,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
             caption.text = ControlWords.browserOther   // Take Control stays hidden until then
             caption.isHidden = false
         } else {
-            let take = UIButton(configuration: .hqProminentGlass())
+            let take = UIButton(configuration: .hqProminentGlass()).hqPad()
             take.configuration?.title = ControlWords.take
             take.configuration?.buttonSize = .large
             take.accessibilityIdentifier = "browser.take"
@@ -1005,7 +1008,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
                 self?.session?.take()
                 AppLog.note("browser", "take control")
             }, for: .primaryActionTriggered)
-            take.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
+            take.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(220)).isActive = true
             bar.addArrangedSubview(take)
             caption.text = "\(name) pauses its browser while you use it."
             caption.isHidden = false
@@ -1016,14 +1019,14 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
         var config = UIButton.Configuration.hqGlass()
         config.image = UIImage(systemName: symbol)
         config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
-        let button = UIButton(configuration: config)
+        let button = UIButton(configuration: config).hqPad()
         button.accessibilityLabel = label
         button.accessibilityIdentifier = id
         button.showsLargeContentViewer = true
         button.largeContentTitle = label
         button.addAction(UIAction { _ in action() }, for: .primaryActionTriggered)
-        button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        button.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
         return button
     }
 
@@ -1186,7 +1189,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
         }
         UIPasteboard.general.string = text
         Haptics.play(.success)
-        showNotice("Copied", warning: false)
+        HQToast.copied(in: self)   // [toast] the one "Copied"
     }
 
     // MARK: Keyboard
@@ -1510,10 +1513,10 @@ final class BrowserPill: UIVisualEffectView {
         label.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(label)
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
-            label.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
-            label.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
-            label.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
+            label.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: dp(14)),
+            label.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -dp(14)),
+            label.topAnchor.constraint(equalTo: contentView.topAnchor, constant: dp(8)),
+            label.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -dp(8)),
         ])
         isAccessibilityElement = true
         accessibilityTraits = .staticText

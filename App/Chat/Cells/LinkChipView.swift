@@ -8,9 +8,9 @@ import UIKit
 final class LinkChipView: UIControl {
     /// [Mac AAA 2026-11-16] The Mac's 15 pt words (19.5 in the app's points) beside the iPhone's 16 pt icon left the site
     /// icon and the globe a small grey dot: the iPhone's proportion to the title, 18 pt.
-    nonisolated static let iconSize: CGFloat = DeviceWord.isMac ? 18 : 16
-    nonisolated static let padH: CGFloat = 12
-    nonisolated static let padV: CGFloat = 10
+    nonisolated static let iconSize: CGFloat = DeviceWord.isMac ? MacIdiom.pt(18) : 16
+    nonisolated static let padH: CGFloat = MacIdiom.pt(12)
+    nonisolated static let padV: CGFloat = MacIdiom.pt(10)
 
     nonisolated static func height(style: ChatStyle) -> CGFloat {
         padV + style.bodyLineHeight + 2 + style.timeLineHeight + padV
@@ -30,7 +30,7 @@ final class LinkChipView: UIControl {
     override init(frame: CGRect) {
         super.init(frame: frame)
         icon.contentMode = .scaleAspectFit
-        icon.layer.cornerRadius = 4
+        icon.layer.cornerRadius = dp(4)
         icon.layer.cornerCurve = .continuous
         icon.clipsToBounds = true
         icon.tintColor = ChatPalette.label2
@@ -96,7 +96,7 @@ final class LinkChipView: UIControl {
             icon.image = image
             icon.accessibilityIdentifier = "chat.link-chip.icon"
         } else {
-            icon.image = UIImage(systemName: "globe", withConfiguration: UIImage.SymbolConfiguration(pointSize: DeviceWord.isMac ? 15 : 13, weight: .regular))
+            icon.image = UIImage(systemName: "globe", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(DeviceWord.isMac ? 15 : 13), weight: .regular))
             icon.accessibilityIdentifier = "chat.link-chip.globe"
         }
         accessibilityLabel = hostLabel.isHidden ? "Link, \(title)" : "Link, \(title), \(hostLabel.text ?? url.map(LinkPreviewParsing.displayHost) ?? "")"

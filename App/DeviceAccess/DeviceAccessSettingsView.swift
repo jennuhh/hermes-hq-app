@@ -380,14 +380,14 @@ private struct DeviceAccessGatewayRow: View {
     var opens = false
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: dp(8)) {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
+                HStack(spacing: dp(12)) {
                     Text("On Your Gateway").foregroundStyle(Color.hqLabel).lineLimit(1)
                     Spacer(minLength: 12)
                     Text(value).foregroundStyle(Color.hqLabel2).lineLimit(1)
                 }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: dp(2)) {
                     Text("On Your Gateway").foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                     Text(value).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
                 }
@@ -450,7 +450,7 @@ struct DeviceAccessKindView: View {
 
             if denied {
                 Section {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: dp(6)) {
                         Text("\(kind.title) is off for \(AppIdentity.current.displayName) in \(DeviceWord.settingsApp)")
                             .font(Font.hq(.headline))
                             .fixedSize(horizontal: false, vertical: true)
@@ -460,10 +460,10 @@ struct DeviceAccessKindView: View {
                             .fixedSize(horizontal: false, vertical: true)
                         Button("Open \(DeviceWord.settingsApp)") { model.openSettings(kind) }
                             .hqProminentButtonStyle()
-                            .padding(.top, 6)
+                            .padding(.top, dp(6))
                             .accessibilityIdentifier("device-access.open-settings")
                     }
-                    .padding(.vertical, 12)
+                    .padding(.vertical, dp(12))
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("device-access.denied")
                 }
@@ -547,7 +547,7 @@ struct DeviceAccessKindView: View {
         } label: {
             HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : 12) {
                 HQRadioMark(selected: selected)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     // Not `.primary`: inside a list button that resolves to the tint, and the choices read as links.
                     Text(title).foregroundStyle(Color.hqLabel)
                         .font(Font.hq(.body))
@@ -663,12 +663,12 @@ private struct DeviceAccessDraftRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: dp(12)) {
             Image(systemName: draft.kind == "text" ? "message" : "envelope")
                 .font(Font.hq(.body))
                 .foregroundStyle(Color.hqTint)
-                .frame(width: 24)
-            VStack(alignment: .leading, spacing: 3) {
+                .frame(width: dp(24))
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text("To \(draft.to.joined(separator: ", "))")
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
@@ -709,7 +709,7 @@ private struct DeviceAccessRecentRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             Text(entry.summary).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
             Text(line).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
         }

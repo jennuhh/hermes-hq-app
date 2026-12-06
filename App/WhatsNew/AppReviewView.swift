@@ -33,11 +33,11 @@ struct AppReviewView: View {
                     Spacer(minLength: 26)
 
                     laurelHero
-                        .padding(.top, 18)
-                        .padding(.bottom, 18)
+                        .padding(.top, dp(20))
+                        .padding(.bottom, dp(20))
 
-                    VStack(spacing: 10) {
-                        Text("Help us grow")
+                    VStack(spacing: dp(10)) {
+                        Text("Help Us Grow")
                             .font(Font.hq(.largeTitle).weight(.hqBold))
                             .foregroundStyle(Color.hqLabel)
                             .multilineTextAlignment(.center)
@@ -49,18 +49,18 @@ struct AppReviewView: View {
                             .foregroundStyle(Color.hqLabel2)
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: 320)
+                            .frame(maxWidth: dp(320))
                             .accessibilityIdentifier("review.subtitle")
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 22)
+                    .padding(.horizontal, dp(24))
+                    .padding(.bottom, dp(24))
 
                     communityProof
-                        .padding(.bottom, 26)
+                        .padding(.bottom, dp(28))
 
                     if !reviews.isEmpty {
                         ReviewMarquee(reviews: reviews)
-                            .padding(.bottom, 24)
+                            .padding(.bottom, dp(24))
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -72,8 +72,8 @@ struct AppReviewView: View {
         }
         .overlay(alignment: .topTrailing) {
             WhatsNewCloseButton(action: onClose)
-                .padding(.top, 16)
-                .padding(.trailing, 16)
+                .padding(.top, dp(16))
+                .padding(.trailing, dp(16))
         }
         .opacity(appeared || HQMotion.reduced ? 1 : 0)
         .onAppear {
@@ -104,12 +104,12 @@ struct AppReviewView: View {
     }
 
     private var laurelHero: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: dp(10)) {
             Image(systemName: "laurel.leading")
                 .font(Font.hqSystem(size: min(laurelSize, 58), weight: .regular))
                 .foregroundStyle(Color.hqLabel)
 
-            HStack(spacing: 5) {
+            HStack(spacing: dp(6)) {
                 ForEach(0..<5, id: \.self) { _ in
                     Image(systemName: "star.fill")
                         .font(Font.hqSystem(size: min(heroStarSize, 32), weight: .semibold))
@@ -127,9 +127,9 @@ struct AppReviewView: View {
     }
 
     private var communityProof: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: dp(10)) {
             if !typeSize.isAccessibilitySize {
-                HStack(spacing: -10) {
+                HStack(spacing: -dp(10)) {
                     proofBadge(symbol: "sparkles", bg: Color(red: 0.34, green: 0.45, blue: 0.95))
                     proofBadge(symbol: "bolt.fill", bg: Color(red: 0.14, green: 0.68, blue: 0.52))
                     proofBadge(symbol: "bubble.left.fill", bg: Color(red: 0.62, green: 0.38, blue: 0.92))
@@ -143,13 +143,13 @@ struct AppReviewView: View {
                 .foregroundStyle(Color.hqLabel)
                 .accessibilityIdentifier("review.social-proof")
         }
-        .padding(.horizontal, 24)
+        .padding(.horizontal, dp(24))
     }
 
     private func proofBadge(symbol: String, bg: Color) -> some View {
         Circle()
             .fill(bg)
-            .frame(width: 34, height: 34)
+            .frame(width: dp(34), height: dp(34))
             .overlay {
                 Image(systemName: symbol)
                     .hqSymbolFont(14, weight: .semibold, cap: 16)
@@ -157,12 +157,12 @@ struct AppReviewView: View {
             }
             .overlay {
                 Circle()
-                    .strokeBorder(Color.hqPage, lineWidth: 2.5)
+                    .strokeBorder(Color.hqPage, lineWidth: dp(2.5))
             }
     }
 
     private var bottomActions: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: dp(12)) {
             Button {
                 Haptics.play(.light)
                 onSendFeedback()
@@ -170,8 +170,8 @@ struct AppReviewView: View {
                 Text("Not happy? Send feedback")
                     .font(Font.hq(.footnote).weight(.medium))
                     .foregroundStyle(Color.hqLabel2)
-                    .padding(.vertical, 4)
-                    .padding(.horizontal, 8)
+                    .padding(.vertical, dp(4))
+                    .padding(.horizontal, dp(8))
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("review.feedback")
@@ -191,17 +191,17 @@ struct AppReviewView: View {
                     .font(Font.hq(.headline))
                     .foregroundStyle(Color.hqPage)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
+                    .padding(.vertical, dp(16))
                     .background(Color.hqLabel, in: HQPill())
                     .contentShape(HQPill())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier(hasRequestedReview ? "review.write" : "review.continue")
         }
-        .frame(maxWidth: 460)
-        .padding(.horizontal, 24)
-        .padding(.top, 10)
-        .padding(.bottom, 16)
+        .frame(maxWidth: dp(460))
+        .padding(.horizontal, dp(24))
+        .padding(.top, dp(10))
+        .padding(.bottom, dp(16))
         .frame(maxWidth: .infinity)
     }
 }
@@ -216,9 +216,10 @@ private struct ReviewMarquee: View {
     @State private var baseOffset: CGFloat = 0
     @State private var dragDelta: CGFloat = 0
     @State private var isDragging = false
+    @State private var isVisible = AppVisibility.shared.isVisible
 
-    private let cardWidth: CGFloat = 278
-    private let cardSpacing: CGFloat = 14
+    private let cardWidth: CGFloat = dp(278)
+    private let cardSpacing: CGFloat = dp(14)
     private let pointsPerSecond: CGFloat = 24
 
     private var loopWidth: CGFloat {
@@ -238,13 +239,13 @@ private struct ReviewMarquee: View {
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 4)
+                .padding(.horizontal, dp(24))
+                .padding(.vertical, dp(4))
             }
             .scrollTargetBehavior(.viewAligned)
             .accessibilityIdentifier("review.carousel")
         } else {
-            TimelineView(.animation(minimumInterval: nil, paused: isDragging || HQMotion.decorativeStill)) { context in
+            TimelineView(.animation(minimumInterval: 1.0 / 60, paused: isDragging || HQMotion.decorativeStill || !isVisible)) { context in
                 let elapsed = isDragging ? 0 : max(0, context.date.timeIntervalSince(startDate))
                 let raw = baseOffset + CGFloat(elapsed) * pointsPerSecond - dragDelta
                 let normalized = normalizedOffset(raw)
@@ -261,7 +262,7 @@ private struct ReviewMarquee: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 4)
+                .padding(.vertical, dp(4))
                 .overlay(alignment: .leading) {
                     HStack(alignment: .top, spacing: cardSpacing) {
                         ForEach(0..<3, id: \.self) { copy in
@@ -310,6 +311,9 @@ private struct ReviewMarquee: View {
             .onAppear {
                 startDate = Date()
             }
+            .onReceive(NotificationCenter.default.publisher(for: AppVisibility.didChange)) { _ in
+                isVisible = AppVisibility.shared.isVisible
+            }
         }
     }
 
@@ -327,8 +331,8 @@ private struct ReviewQuoteCard: View {
 
     var body: some View {
         let radius = HQShape.radius(18, .card)
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 3) {
+        VStack(alignment: .leading, spacing: dp(10)) {
+            HStack(spacing: dp(4)) {
                 ForEach(0..<max(1, min(5, quote.rating)), id: \.self) { _ in
                     Image(systemName: "star.fill")
                         .hqSymbolFont(12, weight: .semibold, cap: 15)
@@ -350,7 +354,7 @@ private struct ReviewQuoteCard: View {
 
             Spacer(minLength: 4)
 
-            HStack(spacing: 6) {
+            HStack(spacing: dp(6)) {
                 Image(systemName: "person.fill")
                     .hqSymbolFont(11, weight: .medium, cap: 13)
                     .foregroundStyle(Color.hqLabel3)
@@ -369,8 +373,8 @@ private struct ReviewQuoteCard: View {
                     .lineLimit(1)
             }
         }
-        .padding(16)
-        .frame(minWidth: width, maxWidth: width, minHeight: 174, maxHeight: .infinity, alignment: .topLeading)
+        .padding(dp(16))
+        .frame(minWidth: width, maxWidth: width, minHeight: dp(174), maxHeight: .infinity, alignment: .topLeading)
         .background(Color.hqGroupedCard, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: radius, style: .continuous)

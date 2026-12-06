@@ -189,10 +189,10 @@ class ChatBaseCell: UITableViewCell {
             spokenBar = nil
             return
         }
-        let bar = UIView(frame: CGRect(x: 5, y: 2, width: 3, height: max(0, contentView.bounds.height - 4)))
+        let bar = UIView(frame: CGRect(x: dp(5), y: dp(2), width: dp(3), height: max(0, contentView.bounds.height - dp(4))))
         bar.autoresizingMask = [.flexibleHeight]
         bar.backgroundColor = tintColor
-        bar.layer.cornerRadius = 1.5
+        bar.layer.cornerRadius = dp(2)
         bar.isUserInteractionEnabled = false
         bar.accessibilityIdentifier = "chat.spoken-bar"
         bar.isAccessibilityElement = true
@@ -207,6 +207,7 @@ class ChatBaseCell: UITableViewCell {
         pulse.autoreverses = true
         pulse.repeatCount = .infinity
         pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        pulse.preferredFrameRateRange = HQMotion.pulseFrameRate
         bar.layer.add(pulse, forKey: "pulse")
     }
 
@@ -450,7 +451,7 @@ final class BubbleShapeView: UIView {
     /// [tinted-dark] `card`: a dark tinted bubble, which is a soft card and takes Soft Cards' hairline where the skin
     /// draws no line of its own.
     private func drawEdge(contrast: Bool, mine: Bool, card: Bool = false) {
-        let own = contrast ? (mine ? UIColor(white: 0, alpha: 0.3) : ChatPalette.label3).resolvedColor(with: traitCollection) : replyLine
+        let own = contrast ? (mine ? UIColor(white: 0, alpha: 0.32) : ChatPalette.label3).resolvedColor(with: traitCollection) : replyLine
         let cardLine = own == nil && card
         let colour = own ?? (card ? SoftCard.edge.resolvedColor(with: traitCollection) : nil)
         guard let colour else {
@@ -577,11 +578,14 @@ final class BubbleShapeView: UIView {
             }
             return
         }
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let isBot = fill == ChatPalette.botBubble
+        let isUser = fill == ChatPalette.meBubble
         #if targetEnvironment(macCatalyst)
-        // [mac-inside-glass] On the Mac's half-clear card a reply is a frosted card with a lit edge.
-        if fill == ChatPalette.botBubble, traitCollection[MacGlassCanvasTrait.self], MacGlassShell.clearCanvas(traitCollection) {
+        // [mac-inside-glass] On the Mac's canvas, replies take Sand's neutral fill + crisp 1px hairline rim.
+        if isBot, traitCollection[MacGlassCanvasTrait.self], MacGlassShell.clearCanvas(traitCollection) {
             shapeLayer.fillColor = MacGlassShell.replyFrostColor.resolvedColor(with: traitCollection).cgColor
-            shapeLayer.lineWidth = HQShape.hairline
+            shapeLayer.lineWidth = HQShape.pixel(traitCollection.displayScale)
             shapeLayer.strokeColor = MacGlassShell.replyFrostEdge.resolvedColor(with: traitCollection).cgColor
             return
         }
@@ -590,11 +594,21 @@ final class BubbleShapeView: UIView {
         if traitCollection.accessibilityContrast == .high || HQAccessibility.overrides.contrast {
             // Increase Contrast: bubbles gain an edge (spec 06 §1.2).
             shapeLayer.lineWidth = HQShape.hairline
-            shapeLayer.strokeColor = (fill == ChatPalette.meBubble
-                ? UIColor(white: 0, alpha: 0.3) : ChatPalette.label3).resolvedColor(with: traitCollection).cgColor
+            shapeLayer.strokeColor = (isUser
+                ? UIColor(white: 0, alpha: 0.32) : ChatPalette.label3).resolvedColor(with: traitCollection).cgColor
         } else if let line = replyLine {
             shapeLayer.lineWidth = replyLineWidth
             shapeLayer.strokeColor = line.cgColor
+        } else if isUser || isBot {
+            shapeLayer.lineWidth = HQShape.pixel(traitCollection.displayScale)
+            #if targetEnvironment(macCatalyst)
+            let botEdge = MacGlassShell.replyFrostEdge.resolvedColor(with: traitCollection)
+            #else
+            let botEdge = ChatPalette.strokeSecondary.resolvedColor(with: traitCollection)
+            #endif
+            shapeLayer.strokeColor = (isUser
+                ? UIColor(white: 1, alpha: dark ? 0.11 : 0.15)
+                : botEdge).cgColor
         } else {
             shapeLayer.lineWidth = 0
             shapeLayer.strokeColor = nil
@@ -610,9 +624,15 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     #if targetEnvironment(macCatalyst)
     /// [mac] Feel list B: the pointer is over a link in this message, so it is the pointing hand.
     private var pointerOnLink = false
+    private var bubbleHovered = false
     #endif
     fileprivate var blockViewsOnShow: [BlockView] { blockViews.filter { !$0.isHidden } }
     private let timeLabel = UILabel()
+    /// Sand `--sand-ts-peek`: quiet right-rail / hover-reveal timestamp outside clean bubbles.
+    private let peekTimeLabel = UILabel()
+    private var messageTime: String?
+    private var baseBubbleFrame: CGRect = .zero
+    private var peekProgress: CGFloat = 0
     private let showMore = UIControl()
     private let showMoreLabel = UILabel()
     /// [Mac AAA 2026-11-16] "Show More"'s words as drawn, for the Mac's hover (its target spans the bubble's foot).
@@ -683,6 +703,12 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         mediaView.delegateProvider = { [weak self] in self?.delegate as? ChatMediaCellDelegate }
         timeLabel.adjustsFontForContentSizeCategory = false
         bubble.addSubview(timeLabel)
+        peekTimeLabel.adjustsFontForContentSizeCategory = false
+        peekTimeLabel.isUserInteractionEnabled = false
+        peekTimeLabel.isAccessibilityElement = false
+        peekTimeLabel.textAlignment = .right
+        peekTimeLabel.alpha = 0
+        contentView.addSubview(peekTimeLabel)
         showMore.addTarget(self, action: #selector(showMoreTapped), for: .touchUpInside)
         showMore.isHidden = true
         showMore.isAccessibilityElement = false   // the bubble offers it as a custom action
@@ -726,6 +752,7 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         spokenMarkdown = spec.markdown
         spokenSpeaker = spec.speaker
         bubble.frame = b.frame
+        baseBubbleFrame = b.frame
         bubble.alpha = b.dimmed ? 0.6 : 1
         shape.frame = bubble.bounds
         shape.isReply = !b.mine
@@ -769,6 +796,18 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
             }
         }
         let style = ChatStyleCache.shared.style(for: traitCollection.preferredContentSizeCategory)
+        messageTime = !spec.streaming ? spec.time.map(ChatRowBuilder.clock) : nil
+        if let clock = messageTime, b.timeText == nil {
+            peekTimeLabel.isHidden = false
+            peekTimeLabel.attributedText = NSAttributedString(string: clock, attributes: [
+                .font: HQFont.digits(style.time.pointSize, like: .caption2),
+                .foregroundColor: ChatPalette.label3,
+            ])
+            layoutPeekTime()
+        } else {
+            peekTimeLabel.isHidden = true
+            peekTimeLabel.alpha = 0
+        }
         if let time = b.timeText {
             timeLabel.isHidden = false          // [desktoplook] the layout leaves the time out where the look has none
             timeLabel.attributedText = NSAttributedString(string: time, attributes: [
@@ -791,9 +830,9 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
             if HQAccessibility.buttonShapes { showMoreLook[.underlineStyle] = NSUnderlineStyle.single.rawValue }
             showMoreLabel.attributedText = NSAttributedString(string: "Show More", attributes: showMoreLook)
             let lineH = style.timeLineHeight
-            showMoreLabel.frame = CGRect(x: 10, y: frame.height - ChatMetrics.timeBottom - lineH, width: max(0, frame.width - 20), height: lineH)
+            showMoreLabel.frame = CGRect(x: dp(10), y: frame.height - ChatMetrics.timeBottom - lineH, width: max(0, frame.width - dp(20)), height: lineH)
             let wordsW = min(showMoreLabel.frame.width, ceil(showMoreLabel.attributedText?.size().width ?? 0))
-            showMorePlate.frame = CGRect(x: 10 - 6, y: showMoreLabel.frame.minY - 2, width: wordsW + 12, height: lineH + 4)
+            showMorePlate.frame = CGRect(x: 10 - 6, y: showMoreLabel.frame.minY - dp(2), width: wordsW + 12, height: lineH + dp(4))
             showMorePlate.layer.cornerRadius = showMorePlate.frame.height / 2
         } else {
             showMore.isHidden = true
@@ -808,6 +847,9 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         // from before today says its day too ("Yesterday 9:14 AM"), so a message reached by swiping is placed in time.
         bubble.accessibilityValue = spec.pending ? "Sending" : (spec.time ?? spec.spokenTime).map(Self.spokenWhen) ?? b.timeText
         // [transcript] "Message actions" opens the hold menu's items for VoiceOver (docs/spec/3x-transcript.md §9.2, L366).
+        // [perf] Skip walking every attributed block for file links on every streaming frame unless VoiceOver is active;
+        // once the reply settles (`spec.streaming == false`), file actions are populated normally.
+        let files = (spec.streaming && !HQAccessibility.voiceOver) ? [] : fileActions(b)
         bubble.accessibilityCustomActions = (b.showMoreFrame == nil ? [] : [
             UIAccessibilityCustomAction(name: "Show More") { [weak self] _ in self?.showMoreTapped(); return true },
         ]) + (!b.mine && delegate?.chatCellCanReply(rowId: row.id) == true ? [
@@ -816,7 +858,7 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
                 self.delegate?.chatCellReply(rowId: self.rowId)
                 return true
             },
-        ] : []) + fileActions(b) + [messageActionsAction()]
+        ] : []) + files + [messageActionsAction()]
         // [attachments] one element per photo and file, then the words (spec §7.3)
         let controls = blockViews.filter { !$0.isHidden }.flatMap(\.accessibleControls)
         if mediaView.hasContent || !controls.isEmpty {
@@ -974,6 +1016,12 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     override func prepareForReuse() {
         super.prepareForReuse()
         settleReply(animated: false)
+        peekProgress = 0
+        peekTimeLabel.alpha = 0
+        #if targetEnvironment(macCatalyst)
+        bubbleHovered = false
+        #endif
+        for v in blockViews { v.setStreaming(false, key: "") }
         mediaView.prepareForReuse()                                                                // [attachments]
         timeLabel.alpha = 1
         #if targetEnvironment(macCatalyst)
@@ -1110,7 +1158,7 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     /// highlight too: the white read as a grey, stuck selection there (Mac polish #74).
     static func selectionColor(mine: Bool, desktopLook: Bool) -> UIColor {
         // [paper-ink] Your words' own ink at 35 %: white on a tint bubble as before, dark on Paper's light box.
-        mine && !desktopLook ? ChatPalette.meText.withAlphaComponent(0.35) : DesktopFrost.tint(ChatPalette.tint)
+        mine && !desktopLook ? ChatPalette.meText.withAlphaComponent(0.32) : DesktopFrost.tint(ChatPalette.tint)
     }
 
     /// The point (bubble coordinates) is on the message's words.
@@ -1153,8 +1201,8 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     func debugSelect() {
         let pieces = visiblePieces()
         guard let first = pieces.first, let last = pieces.last, let textSelector else { return }
-        let from = first.convert(CGPoint(x: 2, y: 4), to: bubble)
-        let to = last.convert(CGPoint(x: last.bounds.width * 0.6, y: last.bounds.height - 4), to: bubble)
+        let from = first.convert(CGPoint(x: dp(2), y: dp(4)), to: bubble)
+        let to = last.convert(CGPoint(x: last.bounds.width * 0.6, y: last.bounds.height - dp(4)), to: bubble)
         guard textSelector.begin(at: from) else { return }
         textSelector.move(to: to)
         if textSelector.hasSelection { becomeFirstResponder() }
@@ -1192,7 +1240,7 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     /// Past the threshold: letting go begins the reply (the haptic marks each crossing).
     private var replyArmed = false
     private static let replyThreshold: CGFloat = 72
-    private static let replyIconSide: CGFloat = 34
+    private static let replyIconSide: CGFloat = MacIdiom.pt(34)
 
     /// The row slid `dx` (≤ 0) to the left, finger for finger. It shifts the contentView's bounds, not its transform:
     /// the cell re-lays out its contentView's frame on every pass, which wipes out a translation in the transform.
@@ -1477,6 +1525,19 @@ extension ChatBubbleCell: UIPointerInteractionDelegate {
             MacWindow.cursor(inside && hasText(at: point, in: view) != nil ? "IBeamCursor" : "arrowCursor")
         }
         pointerOnLink = onLink
+        if inside != bubbleHovered {
+            bubbleHovered = inside
+            updateHoverTimestamp(show: inside)
+        }
+    }
+
+    private func updateHoverTimestamp(show: Bool) {
+        guard !peekTimeLabel.isHidden, messageTime != nil else { return }
+        layoutPeekTime()
+        let target: CGFloat = show ? 1 : 0
+        HQMotion.ease(HQMotion.micro, snap: false) {
+            self.peekTimeLabel.alpha = target
+        }
     }
 
     func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
@@ -1484,6 +1545,51 @@ extension ChatBubbleCell: UIPointerInteractionDelegate {
     }
 }
 #endif
+
+extension ChatBubbleCell {
+    /// Positions the quiet outside-bubble timestamp pill (Mac hover beside the bubble; iOS right-edge peek rail).
+    fileprivate func layoutPeekTime() {
+        guard !peekTimeLabel.isHidden else { return }
+        let size = peekTimeLabel.sizeThatFits(CGSize(width: 80, height: 24))
+        let h = ceil(size.height)
+        let w = ceil(size.width)
+        let y = (baseBubbleFrame.maxY - h - dp(4)).rounded()
+        #if targetEnvironment(macCatalyst)
+        let gap: CGFloat = 8
+        let x: CGFloat = mine
+            ? max(4, baseBubbleFrame.minX - gap - w)
+            : min(contentView.bounds.width - w - 4, baseBubbleFrame.maxX + gap)
+        peekTimeLabel.textAlignment = mine ? .right : .left
+        peekTimeLabel.frame = CGRect(x: x.rounded(), y: y, width: w, height: h)
+        #else
+        let railTrailing = max(12, ChatMetrics.sideInset - 2)
+        let hiddenX = contentView.bounds.width + 6
+        let shownX = contentView.bounds.width - railTrailing - w
+        let x = hiddenX + (shownX - hiddenX) * peekProgress
+        peekTimeLabel.textAlignment = .right
+        peekTimeLabel.frame = CGRect(x: x.rounded(), y: y, width: w, height: h)
+        #endif
+    }
+
+    /// iOS swipe-to-peek timestamp rail (`--sand-ts-peek`): `0` = hidden at rest, `1` = fully revealed on the right.
+    func setTimestampPeek(_ progress: CGFloat, animated: Bool = false) {
+        let clamped = max(0, min(1, progress))
+        guard abs(clamped - peekProgress) > 0.001 || animated else { return }
+        peekProgress = clamped
+        let apply = {
+            let maxShift = self.peekTimeLabel.isHidden ? 0 : (ceil(self.peekTimeLabel.sizeThatFits(CGSize(width: 80, height: 24)).width) + 12)
+            let shift = self.mine ? -maxShift * clamped : 0
+            self.bubble.frame = self.baseBubbleFrame.offsetBy(dx: shift, dy: 0)
+            self.layoutPeekTime()
+            self.peekTimeLabel.alpha = self.peekTimeLabel.isHidden ? 0 : clamped
+        }
+        if animated {
+            HQMotion.ease(HQMotion.pane, snap: true, changes: apply)
+        } else {
+            apply()
+        }
+    }
+}
 
 // MARK: - Tool run / thought row
 
@@ -1533,7 +1639,7 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         rowButton.layer.addSublayer(caret)
         spinner.isHidden = true
         rowButton.addSubview(spinner)
-        rowButton.layer.cornerRadius = 10
+        rowButton.layer.cornerRadius = dp(10)
         rowButton.layer.cornerCurve = .continuous
         glyph.fillColor = nil
         glyph.lineWidth = 1.6
@@ -1563,9 +1669,9 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
             let box = self.rowButton.bounds
             guard box.width > 0, box.height > 0 else { return nil }
             let contentH = max(self.titleLabel.bounds.height, self.glyph.bounds.height)
-            let h = min(box.height, max(26, ceil(contentH) + 8))
+            let h = min(box.height, max(dp(26), ceil(contentH) + dp(8)))
             let rect = CGRect(x: 0, y: ((box.height - h) / 2).rounded(), width: box.width, height: h)
-            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(8, .control), strong: false)
+            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(dp(8), .control), strong: false)
         }
         rowButton.addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
         #endif
@@ -1584,7 +1690,7 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         addGestureRecognizer(links)
         linkTap = links
         liveDot.backgroundColor = ChatPalette.tint
-        liveDot.layer.cornerRadius = 3.5
+        liveDot.layer.cornerRadius = dp(4)
         liveDot.isHidden = true
         liveDot.isUserInteractionEnabled = false
         rowButton.addSubview(liveDot)
@@ -1667,10 +1773,10 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         metaLabel.textColor = t.metaIsError ? ChatPalette.red : onPill ? ChatPalette.label : ChatPalette.label2
         let metaW = t.meta.map { ceil(($0 as NSString).size(withAttributes: [.font: style.toolMeta]).width) } ?? 0
         let titleX = ChatMetrics.toolRowPadH + g + ChatMetrics.toolGap
-        let metaX = chevron.frame.minX - 8 - metaW
+        let metaX = chevron.frame.minX - dp(8) - metaW
         metaLabel.frame = CGRect(x: metaX, y: 0, width: metaW, height: h)
-        titleLabel.frame = CGRect(x: titleX, y: 0, width: max(0, (t.meta == nil ? chevron.frame.minX - 8 : metaX - 8) - titleX), height: h)
-        spinner.frame = glyph.frame.insetBy(dx: -2, dy: -2)
+        titleLabel.frame = CGRect(x: titleX, y: 0, width: max(0, (t.meta == nil ? chevron.frame.minX - dp(8) : metaX - 8) - titleX), height: h)
+        spinner.frame = glyph.frame.insetBy(dx: -dp(2), dy: -dp(2))
         rowButton.accessibilityLabel = (t.spokenTitle ?? t.title) + (t.meta.map { ", " + $0 } ?? "")
         // A run of one opens its step sheet; longer runs open in place.
         rowButton.accessibilityValue = t.single ? nil : (t.expanded ? "Expanded" : "Collapsed")
@@ -1685,7 +1791,7 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         }
         // [backdrop] A capsule as tall as the words (as a day's or a notice's), centred in the row's 40 pt press area. A
         // press shades it (`pressDown`), not the taller row.
-        let pillH = min(h, ceil(max(style.tool.lineHeight, g)) + 8)
+        let pillH = min(h, ceil(max(style.tool.lineHeight, g)) + MacIdiom.pt(8))
         placeBacking(rowButton.frame.insetBy(dx: 0, dy: ((h - pillH) / 2).rounded()), radius: pillH / 2)
         setLive(t.live)
 
@@ -1845,7 +1951,7 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     private func link(at gr: UIGestureRecognizer) -> URL? {
         guard !card.isHidden, !thoughtText.isHidden else { return nil }
         let p = gr.location(in: thoughtText)
-        return thoughtText.bounds.insetBy(dx: -6, dy: -6).contains(p) ? thoughtText.link(at: p) : nil
+        return thoughtText.bounds.insetBy(dx: -dp(6), dy: -dp(6)).contains(p) ? thoughtText.link(at: p) : nil
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -1973,9 +2079,9 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         liveDot.isHidden = !still
         if still {
             let d: CGFloat = 7
-            let end = (metaLabel.text?.isEmpty == false ? metaLabel.frame.minX : chevron.frame.minX) - 8
+            let end = (metaLabel.text?.isEmpty == false ? metaLabel.frame.minX : chevron.frame.minX) - dp(8)
             liveDot.frame = CGRect(x: end - d, y: ((rowButton.bounds.height - d) / 2).rounded(), width: d, height: d)
-            titleLabel.frame.size.width = max(0, min(titleLabel.frame.width, liveDot.frame.minX - 8 - titleLabel.frame.minX))
+            titleLabel.frame.size.width = max(0, min(titleLabel.frame.width, liveDot.frame.minX - dp(8) - titleLabel.frame.minX))
         }
     }
 
@@ -2061,7 +2167,7 @@ final class ChatLineCell: ChatBaseCell {
 
     private func link(at gr: UIGestureRecognizer) -> URL? {
         let p = gr.location(in: text)
-        return text.bounds.insetBy(dx: -6, dy: -6).contains(p) ? text.link(at: p) : nil
+        return text.bounds.insetBy(dx: -dp(6), dy: -dp(6)).contains(p) ? text.link(at: p) : nil
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -2095,7 +2201,7 @@ final class ChatLineCell: ChatBaseCell {
         text.frame = l.frame
         text.set(layout: l.text)
         text.alpha = 1
-        placeBacking(Self.wordsFrame(l).insetBy(dx: -8, dy: -3), radius: 12)
+        placeBacking(Self.wordsFrame(l).insetBy(dx: -dp(8), dy: -dp(3)), radius: 12)
         text.traitOverrides[PillInkTrait.self] = showsBacking   // [backdrop] its grey words in strong ink on the pill
         accessibilityLabel = l.text.text.string
         accessibilityCustomActions = linkActions(l.text.text)
@@ -2115,7 +2221,7 @@ final class ChatLineCell: ChatBaseCell {
             tap.isHidden = false
             tap.frame = frame
             tapPlate.isHidden = false
-            tapPlate.frame = Self.wordsFrame(l).insetBy(dx: -8, dy: -3)
+            tapPlate.frame = Self.wordsFrame(l).insetBy(dx: -dp(8), dy: -dp(3))
             tapPlate.layer.cornerRadius = tapPlate.frame.height / 2
             accessibilityTraits = .button
             accessibilityHint = "Checks whether \(HostWord.phrase) got this message"
@@ -2210,7 +2316,7 @@ final class RetryCapsule: UIControl {
 
     private func recolor() {
         let accent = ChatPalette.tint.resolvedColor(with: traitCollection)
-        border.strokeColor = accent.withAlphaComponent(0.35).cgColor
+        border.strokeColor = accent.withAlphaComponent(0.32).cgColor
         glyph.tintColor = accent
         label.textColor = accent
     }
@@ -2227,10 +2333,10 @@ final class ChatErrorCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     private let glyph = CAShapeLayer()
     private let title = TextDrawView()
     private let reason = TextDrawView()
-    private let closeButton = UIButton(type: .system)
-    private let detailsButton = UIButton(type: .system)
+    private let closeButton = UIButton(type: .system).hqPad()
+    private let detailsButton = UIButton(type: .system).hqPad()
     /// The primary recovery (spec 06 §5.6.1): a capsule of tint 16 % over the cell colour, tint text, a 14 pt glyph.
-    private let retryButton = UIButton(type: .system)
+    private let retryButton = UIButton(type: .system).hqPad()
     private var copyText = ""
 
     /// Tint at 16 % over the error card's fill so the Retry capsule always stands out on the card.
@@ -2257,27 +2363,27 @@ final class ChatErrorCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         card.addSubview(title)
         card.addSubview(reason)
         var close = UIButton.Configuration.plain()
-        close.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold))
+        close.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(14), weight: .semibold))
         close.baseForegroundColor = ChatPalette.tintText
         closeButton.configuration = close
         closeButton.accessibilityLabel = "Close"
         closeButton.addTarget(self, action: #selector(dismissTapped), for: .touchUpInside)
         card.addSubview(closeButton)
         var details = UIButton.Configuration.plain()
-        details.image = UIImage(systemName: "info.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .regular))
+        details.image = UIImage(systemName: "info.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(14), weight: .regular))
         details.imagePadding = 6
         details.baseForegroundColor = ChatPalette.tintText
-        details.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
+        details.contentInsets = NSDirectionalEdgeInsets(top: dp(10), leading: dp(12), bottom: dp(10), trailing: dp(12))
         details.titleLineBreakMode = .byTruncatingTail
         detailsButton.configuration = details
         detailsButton.addTarget(self, action: #selector(detailsTapped), for: .touchUpInside)
         detailsButton.accessibilityIdentifier = "chat.error-details"
         card.addSubview(detailsButton)
         var retry = UIButton.Configuration.plain()
-        retry.image = UIImage(systemName: "arrow.clockwise", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold))
+        retry.image = UIImage(systemName: "arrow.clockwise", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(14), weight: .semibold))
         retry.imagePadding = 6
         retry.baseForegroundColor = ChatPalette.tintText
-        retry.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
+        retry.contentInsets = NSDirectionalEdgeInsets(top: dp(10), leading: dp(12), bottom: dp(10), trailing: dp(12))
         retry.background.backgroundColor = ChatErrorCell.retryFill
         retry.cornerStyle = .capsule
         retry.titleLineBreakMode = .byTruncatingTail
@@ -2390,6 +2496,7 @@ final class ChatWaitingCell: ChatBaseCell {
     private var room: CGFloat = 0
     private var since = Date()
     private var timer: Timer?
+    private var visibilityObserver: NSObjectProtocol?
     /// [groups] A room's typing row: the label as it is, the member's face in the face column.
     private var plain = false
     private var face: HeadView?
@@ -2405,7 +2512,7 @@ final class ChatWaitingCell: ChatBaseCell {
         contentView.addSubview(capsule)
         for dot in dots {
             dot.backgroundColor = ChatPalette.label2
-            dot.layer.cornerRadius = 3
+            dot.layer.cornerRadius = dp(4)
             capsule.addSubview(dot)
         }
         label.textColor = ChatPalette.label2
@@ -2420,6 +2527,37 @@ final class ChatWaitingCell: ChatBaseCell {
         #if targetEnvironment(macCatalyst)
         contentView.addInteraction(stepsTip)
         #endif
+        visibilityObserver = NotificationCenter.default.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncRunning() }
+        }
+    }
+
+    isolated deinit {
+        if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver) }
+        timer?.invalidate()
+    }
+
+    override var isHidden: Bool {
+        didSet {
+            if isHidden != oldValue { syncRunning() }
+        }
+    }
+
+    /// Whether the elapsed-time repeating timer is currently running (tests).
+    var isTimerRunning: Bool { timer != nil }
+
+    /// Stops timers, dot animations, and shimmer when the cell leaves the screen, is hidden inside a thread row, or
+    /// is returned to the reuse pool.
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        for dot in dots { dot.layer.removeAnimation(forKey: "typing") }
+        Shimmer.set(false, on: label)
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        stop()
     }
 
     #if targetEnvironment(macCatalyst)
@@ -2505,7 +2643,7 @@ final class ChatWaitingCell: ChatBaseCell {
         }
         accessibilityIdentifier = plain ? "chat.typing" : "chat.waiting"
         tick(force: true)
-        animate()
+        syncRunning()
     }
 
     /// `turnStatusCopy(label, elapsed)`: what VoiceOver hears.
@@ -2533,18 +2671,18 @@ final class ChatWaitingCell: ChatBaseCell {
         let time = plain ? "" : Self.elapsed(seconds)
         // [toolnow] A long step's words end in "…" before the timer, which always shows whole (owner, 2026-10-28: the
         // step ran under the timer and off the row).
-        let reserve: CGFloat = time.isEmpty ? 0 : ceil((time as NSString).size(withAttributes: [.font: timerLabel.font as Any]).width) + 5
+        let reserve: CGFloat = time.isEmpty ? 0 : ceil((time as NSString).size(withAttributes: [.font: timerLabel.font as Any]).width) + dp(5)
         if label.text != text || force || (time.isEmpty != (timerLabel.text ?? "").isEmpty) {
             label.text = text
             let natural = ceil(label.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: label.frame.height)).width)
             label.frame.size.width = max(0, min(room - reserve, natural))
-            Shimmer.set(true, on: label, contentToken: text.hashValue)                      // the desktop's waiting hint shimmers (V:thread/status.tsx:55)
+            Shimmer.set(window != nil && !isHidden && AppVisibility.shared.isVisible, on: label, contentToken: text.hashValue)                      // the desktop's waiting hint shimmers (V:thread/status.tsx:55)
         }
         if timerLabel.text != time || force {
             timerLabel.text = time
             timerLabel.sizeToFit()
         }
-        timerLabel.frame.origin = CGPoint(x: label.frame.maxX + 5, y: (label.frame.midY - timerLabel.frame.height / 2).rounded())
+        timerLabel.frame.origin = CGPoint(x: label.frame.maxX + dp(5), y: (label.frame.midY - timerLabel.frame.height / 2).rounded())
         let show = !time.isEmpty
         var widened = false
         if show != timerShown || force {
@@ -2575,7 +2713,7 @@ final class ChatWaitingCell: ChatBaseCell {
     private func placePill(force: Bool) {
         let lead = (botFace.flatMap { $0.isHidden ? nil : $0.frame.minX } ?? capsule.frame.minX) - Self.pillInset
         let trail = (timerShown ? timerLabel.frame.maxX : label.frame.maxX) + Self.pillTrail
-        let h = max(capsule.frame.height, ceil(label.font.lineHeight)) + 2 * Self.pillInset
+        let h = max(capsule.frame.height, ceil(label.font.lineHeight)) + MacIdiom.pt(2) * Self.pillInset
         let rect = CGRect(x: lead, y: (capsule.frame.midY - h / 2).rounded(), width: trail - lead, height: h)
         guard force || rect != pillRect else { return }
         pillRect = rect
@@ -2586,19 +2724,30 @@ final class ChatWaitingCell: ChatBaseCell {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        timer?.invalidate()
-        timer = nil
-        guard window != nil else { return }
+        syncRunning()
+    }
+
+    private func syncRunning() {
+        guard window != nil, !isHidden, AppVisibility.shared.isVisible else {
+            stop()
+            return
+        }
         animate()
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
-        timer.tolerance = 0.2
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        if !waitLabel.isEmpty {
+            Shimmer.set(true, on: label, contentToken: (label.text ?? waitLabel).hashValue)
+        }
+        if timer == nil {
+            let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
+            timer.tolerance = 0.25
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
+            tick(force: false)
+        }
     }
 
     /// The dots brighten in turn on one shared clock, so a re-used cell doesn't restart the wave.
     private func animate() {
-        guard !HQMotion.reduced else {
+        guard !HQMotion.reduced, AppVisibility.shared.isVisible else {
             for dot in dots { dot.layer.removeAnimation(forKey: "typing"); dot.alpha = 0.6 }
             return
         }
@@ -2614,6 +2763,7 @@ final class ChatWaitingCell: ChatBaseCell {
             wave.repeatCount = .infinity
             wave.timeOffset = fmod(CACurrentMediaTime() - Double(index) * 0.2 + period, period)
             wave.isRemovedOnCompletion = false
+            wave.preferredFrameRateRange = HQMotion.pulseFrameRate
             dot.layer.add(wave, forKey: "typing")
         }
     }
@@ -2627,12 +2777,12 @@ final class ChatWaitingCell: ChatBaseCell {
 /// Read Aloud · Regenerate · More (docs/spec/3x-talk.md §7.1).
 final class ChatActionsCell: ChatBaseCell {
     static let reuse = "actions"
-    private let readButton = UIButton(type: .custom)
+    private let readButton = UIButton(type: .custom).hqPad()
     private let readSpinner = UIActivityIndicatorView(style: .medium)
     private var readState: ReadAloudCenter.Button?
-    private let copyButton = UIButton(type: .custom)
-    private let regenerateButton = UIButton(type: .custom)
-    private let moreButton = UIButton(type: .custom)
+    private let copyButton = UIButton(type: .custom).hqPad()
+    private let regenerateButton = UIButton(type: .custom).hqPad()
+    private let moreButton = UIButton(type: .custom).hqPad()
     private var copyText = ""
     private var restore: DispatchWorkItem?
     /// [transcript] How long the turn took, at the trailing edge (docs/spec/3x-transcript.md §6.6).
@@ -2650,7 +2800,7 @@ final class ChatActionsCell: ChatBaseCell {
         contentView.addSubview(durationLabel)
         for (button, label, id) in [(copyButton, "Copy", "chat.copy-reply"), (readButton, "Read Aloud", "chat.read-reply"),
                                     (regenerateButton, "Regenerate", "chat.regenerate-reply"), (moreButton, "More", "chat.reply-more")] {
-            button.layer.cornerRadius = 22
+            button.layer.cornerRadius = dp(22)
             button.tintColor = ChatPalette.label2
             button.accessibilityLabel = label
             button.accessibilityIdentifier = id
@@ -2714,6 +2864,7 @@ final class ChatActionsCell: ChatBaseCell {
             pulse.duration = 0.7
             pulse.autoreverses = true
             pulse.repeatCount = .infinity
+            pulse.preferredFrameRateRange = HQMotion.pulseFrameRate
             readButton.layer.add(pulse, forKey: "pulse")
         }
     }
@@ -2724,7 +2875,7 @@ final class ChatActionsCell: ChatBaseCell {
         // [ui-sizing 2026-11-09] × UI Scale too (iPhone and iPad): at 150 % they stayed 17 pt under 25 pt words.
         let scaled = UIFontMetrics(forTextStyle: .body).scaledValue(for: 17, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
             * HQFont.glyphScale
-        return min(26, max(17, scaled.rounded()))
+        return min(dp(26), max(dp(17), scaled.rounded()))
     }
 
     private func glyph(_ name: String) -> UIImage? {
@@ -2743,8 +2894,8 @@ final class ChatActionsCell: ChatBaseCell {
         // [talk] Read Aloud takes the second place; the others move one 48 pt step along.
         readState = nil
         readButton.setImage(nil, for: .normal)
-        readButton.frame = a.copyFrame.offsetBy(dx: 48, dy: 0)
-        readSpinner.center = CGPoint(x: 22, y: 22)
+        readButton.frame = a.copyFrame.offsetBy(dx: dp(48), dy: 0)
+        readSpinner.center = CGPoint(x: dp(22), y: dp(22))
         refreshReadAloud()
         let step: CGFloat = readButton.isHidden ? 0 : 48
         regenerateButton.setImage(glyph("arrow.clockwise"), for: .normal)   // [a11y] at the current text size
@@ -2752,14 +2903,14 @@ final class ChatActionsCell: ChatBaseCell {
         // MENUS: Regenerate and More beside Copy, when the chat offers them.
         let regenerate = delegate?.chatCellOffersRegenerate ?? false
         regenerateButton.isHidden = !regenerate
-        regenerateButton.frame = a.copyFrame.offsetBy(dx: 48 + step, dy: 0)
+        regenerateButton.frame = a.copyFrame.offsetBy(dx: dp(48) + step, dy: 0)
         let more = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
             guard let self, let menu = self.delegate?.chatCellReplyMore(rowId: self.rowId, source: self.moreButton) else { completion([]); return }
             completion(menu.children)
         }])
         moreButton.menu = more
         moreButton.isHidden = !regenerate
-        moreButton.frame = a.copyFrame.offsetBy(dx: (regenerate ? 96 : 48) + step, dy: 0)
+        moreButton.frame = a.copyFrame.offsetBy(dx: (regenerate ? dp(96) : dp(48)) + step, dy: 0)
         // [transcript] The duration mark.
         buttonsMaxX = (regenerate ? moreButton.frame : readButton.isHidden ? copyButton.frame : readButton.frame).maxX
         buttonsMidY = a.copyFrame.midY
@@ -2777,9 +2928,9 @@ final class ChatActionsCell: ChatBaseCell {
     /// At the trailing edge, level with the buttons; left out when the row is too narrow for the buttons and the mark.
     private func placeDuration() {
         guard let text = durationLabel.text, !text.isEmpty else { durationLabel.isHidden = true; return }
-        let size = durationLabel.sizeThatFits(CGSize(width: 200, height: 44))
+        let size = durationLabel.sizeThatFits(CGSize(width: dp(200), height: dp(44)))
         let column = bounds.width - 2 * ReadableColumn.fit(pane: bounds.width).margin   // [m9/ipad] the readable column
-        let x = column - ChatMetrics.sideInset - 6 - size.width
+        let x = column - ChatMetrics.sideInset - dp(6) - size.width
         durationLabel.isHidden = x < buttonsMaxX + 12
         durationLabel.frame = CGRect(x: x, y: buttonsMidY - size.height / 2, width: size.width, height: size.height).integral
     }
@@ -2794,11 +2945,12 @@ final class ChatActionsCell: ChatBaseCell {
     @objc private func copyTapped() {
         UIPasteboard.general.string = copyText
         Haptics.play(.success)
-        setGlyph("checkmark")
+        HQToast.copied(over: self)   // [toast] the one "Copied" (the button's check stays as its own answer)
+        copyButton.hqBlurMorph { [weak self] in self?.setGlyph("checkmark") }
         copyButton.accessibilityLabel = "Copied"
         restore?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            self?.setGlyph("doc.on.doc")
+            self?.copyButton.hqBlurMorph { [weak self] in self?.setGlyph("doc.on.doc") }
             self?.copyButton.accessibilityLabel = "Copy"
         }
         restore = work
@@ -2806,14 +2958,13 @@ final class ChatActionsCell: ChatBaseCell {
     }
 }
 
-/// One tap on code copies it: the pasteboard, a success tap, "Copied" in the HUD and, on a card, its check.
+/// One tap on code copies it: the pasteboard, a success tap, the "Copied" toast and, on a card, its check.
 enum ChatTapCopy {
     static func copy(_ text: String, from block: BlockView) {
         UIPasteboard.general.string = text
         Haptics.play(.success)
         block.showCopied()
-        MenusHUD.show("Copied", in: block.window)
-        _ = HQAnnounce.say("Copied")
+        HQToast.copied(over: block)
     }
 }
 
@@ -2881,10 +3032,17 @@ nonisolated enum GlassBubbles {
         return RGBA(unit: Double(r), Double(g), Double(b), Double(a))
     }
 
-    /// The outline's corners in screen terms (`BubbleShape`): glass has no tail, so all four are Theme › Bubble Corners.
+    /// The outline's corners in screen terms (`BubbleShape`): outer corners match Theme › Bubble Corners, and
+    /// consecutive grouped messages tighten their shared speaking-side corners to Sand's `6 pt`.
     static func corners(_ key: BubbleShape.Key) -> (topLeft: CGFloat, topRight: CGFloat, bottomLeft: CGFloat, bottomRight: CGFloat) {
         let round = min(ChatMetrics.bubbleRadius, min(key.width, key.height) / 2)
-        return (round, round, round, round)
+        guard round >= 12, key.joinsAbove || key.joinsBelow else { return (round, round, round, round) }
+        let inner = min(6, round)
+        let tl = (!key.mine && key.joinsAbove) ? inner : round
+        let tr = (key.mine && key.joinsAbove) ? inner : round
+        let bl = (!key.mine && key.joinsBelow) ? inner : round
+        let br = (key.mine && key.joinsBelow) ? inner : round
+        return (tl, tr, bl, br)
     }
 
     // MARK: [reply-backing] Tall bubbles
@@ -2898,7 +3056,7 @@ nonisolated enum GlassBubbles {
 
     /// How far past the screen's edges a tall bubble's glass reaches: a row that moves before the next realign (a cell
     /// laid out after the table) still has its glass under it, and the cut stays off screen.
-    static let sliceMargin: CGFloat = 64
+    static let sliceMargin: CGFloat = MacIdiom.pt(64)
 
     /// The part of a bubble its glass covers, in the bubble's terms, and whether it is cut off at the top or bottom.
     struct Slice: Equatable {

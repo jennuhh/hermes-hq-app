@@ -17,10 +17,10 @@ import UIKit
 @MainActor enum BackdropCards {
     static let kind = "hqn.backdropCard"
     /// From the page's edges to the card, and from the card to the next section's.
-    static let side: CGFloat = 10
-    static let gap: CGFloat = 10
+    static let side: CGFloat = MacIdiom.pt(10)
+    static let gap: CGFloat = MacIdiom.pt(10)
     /// Room inside the card above its first row and below its last.
-    static let pad: CGFloat = 6
+    static let pad: CGFloat = MacIdiom.pt(6)
 
     /// [backdrop-cards] Owner 2026-11-12: on Bots the pinned faces' card floated above the bots' rows ("these two
     /// sections should be connected"). A section joined to the one above or below has no corners, room or gap on that
@@ -69,7 +69,7 @@ import UIKit
     /// `perWhole` for each whole of UI Scale past 100 % (less under it). A card's ends stay even at every UI Scale: the
     /// words grow with it inside a title's or a row's fixed room, so the room over a title is tuned by this (measured
     /// at 85, 100 and 115 % on a one-colour picture, build/tools/measure.py).
-    static func grown(_ perWhole: CGFloat) -> CGFloat { perWhole * (HQFont.scale - 1) }
+    static func grown(_ perWhole: CGFloat) -> CGFloat { perWhole * (HQFont.scale - MacIdiom.design) }   // [mac-idiom] 100 % is × 0.77 on the Mac idiom
 
     /// The same for a room that follows the words' size whatever made them bigger: UI Scale and the iPhone's own
     /// text size together (Sessions' captions, a fixed 24 pt tall, behave alike under both).
@@ -216,7 +216,7 @@ class BackdropCardLayout: UICollectionViewCompositionalLayout {
 
     private func place() {
         guard let list = collectionView, list.window != nil else { return }
-        let near = CGRect(x: 0, y: list.bounds.minY - 800, width: max(1, list.bounds.width), height: list.bounds.height + 1600)
+        let near = CGRect(x: 0, y: list.bounds.minY - dp(800), width: max(1, list.bounds.width), height: list.bounds.height + dp(1600))
         let frames = runs(among: pieces(in: near)).map(\.frame).sorted { $0.minY < $1.minY }
         while placed.count < frames.count {
             let card = SoftCardSurface()
@@ -339,8 +339,8 @@ private final class SidewaysClip: NSObject {
     @MainActor private func fit(_ strip: UIScrollView) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        mask.frame = CGRect(x: strip.bounds.minX + sides.left, y: strip.bounds.minY - 40,
-                            width: max(0, strip.bounds.width - sides.left - sides.right), height: strip.bounds.height + 80)
+        mask.frame = CGRect(x: strip.bounds.minX + sides.left, y: strip.bounds.minY - dp(40),
+                            width: max(0, strip.bounds.width - sides.left - sides.right), height: strip.bounds.height + dp(80))
         CATransaction.commit()
     }
 }
@@ -465,7 +465,7 @@ class BackdropCardView: UICollectionReusableView {
     /// card's `rim` past its rows on each side of it.
     static let sectionSpacing: CGFloat = BackdropCards.gap + 2 * rim
     /// How far a card reaches past its section's rows.
-    static let rim: CGFloat = 6
+    static let rim: CGFloat = MacIdiom.pt(6)
 
     private init(list: UIScrollView, loose: Set<String>, ink: @escaping () -> UIUserInterfaceStyle, shows: @escaping () -> Bool) {
         self.list = list
@@ -586,7 +586,7 @@ class BackdropCardView: UICollectionReusableView {
         }
         inkList(list, style: on || !shows() || Theme.isDesktop ? .unspecified : ink())
         coverBar()
-        let boxes = on ? sections(of: list, near: list.bounds.insetBy(dx: 0, dy: -600)) : []
+        let boxes = on ? sections(of: list, near: list.bounds.insetBy(dx: 0, dy: -dp(600))) : []
         while plates.count < boxes.count {
             let plate = SoftCardSurface()
             plate.layer.zPosition = -100
@@ -598,7 +598,7 @@ class BackdropCardView: UICollectionReusableView {
         let picture = (list as? UITableView)?.backgroundView
         let edges = Self.edges(of: boxes.map { ($0.first, $0.last) }, noteExtra: noteExtra)
         lift(on ? edges.first?.top : nil, in: list)
-        foot(on ? edges.last?.bottom : nil, in: list, read: list.bounds.maxY + 600)
+        foot(on ? edges.last?.bottom : nil, in: list, read: list.bounds.maxY + dp(600))
         for (index, plate) in plates.enumerated() {
             guard index < boxes.count else { plate.isHidden = true; continue }
             let section = boxes[index]
@@ -836,10 +836,10 @@ class BackdropCardView: UICollectionReusableView {
         return sections.indices.map { (top: sections[$0].first.1 - reach[$0].top, bottom: sections[$0].last.1 + reach[$0].bottom) }
     }
     /// How much further one end of a card may stand from its words than the other.
-    static let lean: CGFloat = 1.5
+    static let lean: CGFloat = MacIdiom.half(1.5)
 
     /// How far past the screen a card is drawn, so a fast scroll never shows its cut end before the next `update`.
-    static let drawnPast: CGFloat = 160
+    static let drawnPast: CGFloat = MacIdiom.pt(160)
 
     /// The part of a card from `top` to `bottom` (in the list) that is drawn while the list shows `visible`, and the
     /// sides cut off there. A tester, 2026-11-18 (More › Files, a long folder, Solid soft cards on Ember): "That theme
@@ -903,8 +903,8 @@ private struct BackdropLineBacking: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if Backdrop.app.cards && Backdrop.app.shows {
             content
-                .padding(.horizontal, capsule ? 12 : 16)
-                .padding(.vertical, capsule ? 5 : 14)
+                .padding(.horizontal, capsule ? dp(12) : dp(16))
+                .padding(.vertical, capsule ? dp(5) : dp(14))
                 .background(SoftCardBackground(capsule: capsule))
         } else {
             content
@@ -1010,7 +1010,7 @@ final class BackdropStateView: UIView, UIContentView {
         let box = Self.content(in: state, to: self)
         guard !box.isNull, box.width > 1 else { card.isHidden = true; return }
         card.isHidden = false
-        card.frame = box.insetBy(dx: -20, dy: -16).intersection(bounds.insetBy(dx: BackdropCards.side, dy: 0))
+        card.frame = box.insetBy(dx: -dp(20), dy: -dp(16)).intersection(bounds.insetBy(dx: BackdropCards.side, dy: 0))
     }
 
     /// Where the state's picture, words and buttons are.

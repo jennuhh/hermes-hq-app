@@ -92,8 +92,8 @@ struct ThemeSettingsView: View {
                 // (phone-ui-desktop.css:139-148). Not a List: iOS's grouped cards keep their own round corners.
                 ScrollView {
                     // UX #118: no "Theme" label over the grid, under a bar already titled Theme.
-                    VStack(alignment: .leading, spacing: 22) {
-                        VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: dp(24)) {
+                        VStack(alignment: .leading, spacing: dp(8)) {
                             grid(state)
                             gridFooter(state).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                         }
@@ -102,8 +102,8 @@ struct ThemeSettingsView: View {
                     // [mac] Stress test 2026-10-28 round 6: the Mac form's readable width and inset (`hqMacForm`), as on
                     // every other Settings page; the grid spanned the whole pane.
                     .padding(.horizontal, DeviceWord.isMac ? 0 : HQShape.gutter(16))
-                    .padding(.top, DeviceWord.isMac ? 0 : 16)
-                    .padding(.bottom, 16)
+                    .padding(.top, DeviceWord.isMac ? 0 : dp(16))
+                    .padding(.bottom, dp(16))
                 }
                 .hqMacForm(settings: true)
                 .font(Font.hq(.body))
@@ -113,7 +113,7 @@ struct ThemeSettingsView: View {
                 List { Group {
                     Section {
                         grid(state)
-                            .padding(.bottom, 4)
+                            .padding(.bottom, dp(4))
                             .listRowInsets(EdgeInsets())
                             .listRowBackground(Color.clear)
                             .hqDesktopBareRow()
@@ -159,7 +159,7 @@ struct ThemeSettingsView: View {
     }
 
     private func gridFooter(_ state: ThemeState) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: dp(6)) {
             Text(Self.gridNote)
             if state.skin.hasOneLook {
                 Text("\(state.skin.label) has one look, so Light and Dark draw the same.")
@@ -250,7 +250,7 @@ struct ChatBubblesSettingsView: View {
 
             // [mac] The Mac keeps its own message box: no Text Box choice there.
             if !ThemeState.textBoxIsFixed {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: dp(10)) {
                     Text("Text Box").foregroundStyle(Color.hqLabel).fixedSize()   // [ui-sizing] whole beside its segments
                     HQSegmentedPicker("Text Box", options: [("Hermes", DesktopComposer.box), ("Liquid Glass", DesktopComposer.glass)],
                                       selection: Binding(get: { state.desktopComposer }, set: { next in
@@ -273,7 +273,7 @@ struct ChatBubblesSettingsView: View {
     /// replies straight on the page.
     @ViewBuilder private func replyBubblesRow(_ state: ThemeState, disabledNote: String?) -> some View {
         let forcedPlain = disabledNote != nil
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             Toggle("Reply Bubbles", isOn: Binding(get: { !forcedPlain && !state.plainReplies }, set: { setPlainReplies(!$0) }))
                 .foregroundStyle(Color.hqLabel)
                 .tint(Color.hqTint)
@@ -345,7 +345,7 @@ struct ChatBubblesSettingsView: View {
             }
             .hqRowPadding(4)
         } footer: { HQSectionFooter {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(Self.shortNote).accessibilityIdentifier("theme.messageColourNote")
                 if reduceTransparency {
                     Text("With Reduce Transparency on, messages stay solid.")
@@ -386,7 +386,7 @@ struct ChatBubblesSettingsView: View {
             theme.setBubbleStyle(next)
             AppLog.trace("settings", "bubble style \(next.rawValue)")
         }
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: dp(10)) {
             if GlassBubbles.offered {
                 HStack(alignment: .firstTextBaseline) {
                     Text("Style").foregroundStyle(Color.hqLabel)
@@ -411,7 +411,7 @@ struct ChatBubblesSettingsView: View {
                     Haptics.play(.selection)
                     openChatBackground()
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: dp(8)) {
                         Text("Add a Chat Background for \(style.title)")
                             .font(Font.hq(.footnote).weight(.medium))
                             .foregroundStyle(Color.hqTintText)
@@ -420,10 +420,10 @@ struct ChatBubblesSettingsView: View {
                             .font(Font.hq(.caption).weight(.semibold))
                             .foregroundStyle(Color.hqTintText)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(Color.hqFill3, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .padding(.horizontal, dp(12))
+                    .padding(.vertical, dp(10))
+                    .background(Color.hqFill3, in: RoundedRectangle(cornerRadius: dp(10), style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: dp(10), style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("theme.tintedNeedsBackground")
@@ -454,7 +454,7 @@ private struct BubbleCornersRow: View {
 
     var body: some View {
         let points = Int((draft ?? Double(stored)).rounded())
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: dp(10)) {
             // [tinted-bubbles] On the Chat Background where there is one: the styles are told apart on it.
             if let composer {
                 DesktopCornersPreview(radius: CGFloat(points), composer: composer, boxedReply: !plainReply)
@@ -464,7 +464,7 @@ private struct BubbleCornersRow: View {
                                          plainReply: plainReply, previewBotFace: messageColour == .botFace)
                 }
             }
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 Text("Corners").foregroundStyle(Color.hqLabel)
                 Spacer(minLength: 8)
                 Text("\(points) pt").monospacedDigit().foregroundStyle(Color.hqLabel2)
@@ -480,7 +480,7 @@ private struct BubbleCornersRow: View {
                     .accessibilityIdentifier("theme.bubbleCornersReset")
                 }
             }
-            VStack(spacing: 2) {
+            VStack(spacing: dp(2)) {
                 Slider(value: Binding(get: { draft ?? Double(stored) }, set: { value in
                     if Int(value.rounded()) != points { Haptics.play(.selection) }
                     draft = value
@@ -511,7 +511,7 @@ private struct BubbleCornersRow: View {
                         if tick != Self.ticks.last { Spacer(minLength: 0) }
                     }
                 }
-                .padding(.horizontal, 26)
+                .padding(.horizontal, dp(28))
                 .accessibilityHidden(true)
             }
         }
@@ -564,8 +564,8 @@ private struct ChatGroundPanel<Content: View>: View {
         let traits = UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
         if let image = Backdrop.chats.drawn != nil ? Backdrop.chats.image(for: traits) : nil {
             content(size == .zero ? nil : ChatGround(size: size))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 10)
+                .padding(.horizontal, dp(10))
+                .padding(.vertical, dp(10))
                 .frame(maxWidth: .infinity)
                 .background {
                     ZStack {
@@ -581,7 +581,7 @@ private struct ChatGroundPanel<Content: View>: View {
                 }
                 .coordinateSpace(.named(ChatGround.space))
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-                .clipShape(.rect(cornerRadius: 12))
+                .clipShape(.rect(cornerRadius: dp(12)))
                 .onReceive(NotificationCenter.default.publisher(for: Backdrop.pictureReady)) { _ in ready &+= 1 }
         } else {
             content(nil)
@@ -625,28 +625,28 @@ struct BubbleCornersPreview: View {
     var body: some View {
         VStack(spacing: ChatMetrics.turnGap) {
             if previewBotFace {
-                HStack(spacing: 6) {
-                    HeadImage(head: Self.sampleHead, size: 18)
+                HStack(spacing: dp(6)) {
+                    HeadImage(head: Self.sampleHead, size: dp(18))
                     Text("Previewing Otto’s face color")
                         .font(Font.hq(.caption))
                         .foregroundStyle(Color.hqLabel2)
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
+                .padding(.horizontal, dp(10))
+                .padding(.vertical, dp(4))
                 .background(Color.hqFill3, in: Capsule())
                 .frame(maxWidth: .infinity, alignment: .center)
             }
             bubble("Your report is ready. It’s in Files, and I can send it to Ivy too.", time: "2:45 PM", mine: false)
             bubble("Thanks!", time: "2:46 PM", mine: true)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
         .accessibilityHidden(true)
     }
 
     @ViewBuilder
     private func bubble(_ text: String, time: String, mine: Bool, joinsAbove: Bool = false, joinsBelow: Bool = false) -> some View {
         if plainReply && !mine {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(text)
                     .font(Font.hq(.body))
                     .foregroundStyle(Color.hqLabel)
@@ -669,7 +669,7 @@ struct BubbleCornersPreview: View {
         let me = meColors
         let colour = mine ? me.fill : Color.hqBotBubble
         let ink = mine ? me.ink : Color.hqLabel
-        let timeInk = mine ? me.ink.opacity(0.76) : Color.hqLabel2
+        let timeInk = mine ? me.ink.opacity(0.8) : Color.hqLabel2
         let uiBubble = mine ? me.uiFill : ChatPalette.botBubble
         let uiInk = mine ? me.uiInk : ChatPalette.label
         let increased = contrast == .increased, overPicture = ground != nil
@@ -736,19 +736,19 @@ private struct DesktopCornersPreview: View {
     var boxedReply = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: ChatMetrics.turnGap + 6) {
+        VStack(alignment: .leading, spacing: ChatMetrics.turnGap + dp(6)) {
             replyPreview
             Text("Thanks!")
                 .font(Font.hq(.body))
                 .foregroundStyle(Color.hqMeText)
                 .padding(.horizontal, ChatMetrics.bubblePadH)
                 .padding(.vertical, ChatMetrics.bubblePadV)
-                .background(Color.hqMeBubble, in: box(height: 36))
-                .overlay(box(height: 36).strokeBorder(Color(uiColor: ChatPalette.meBorder), lineWidth: HQShape.hairline))
+                .background(Color.hqMeBubble, in: box(height: dp(36)))
+                .overlay(box(height: dp(36)).strokeBorder(Color(uiColor: ChatPalette.meBorder), lineWidth: HQShape.hairline))
                 .frame(maxWidth: .infinity, alignment: .trailing)
             textBox
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
         .accessibilityHidden(true)
     }
 
@@ -762,7 +762,7 @@ private struct DesktopCornersPreview: View {
                 .padding(.horizontal, ChatMetrics.bubblePadH)
                 .padding(.vertical, ChatMetrics.bubblePadV)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.hqBotBubble.opacity(0.5), in: shape)
+                .background(Color.hqBotBubble.opacity(0.56), in: shape)
                 .overlay(shape.strokeBorder(Color.hqLabel.opacity(0.12), lineWidth: HQShape.hairline))
         } else {
             text.frame(maxWidth: .infinity, alignment: .leading)
@@ -776,30 +776,30 @@ private struct DesktopCornersPreview: View {
         case .glass:
             // Two rows, as the iOS look's bar: the words across the top, + and the circle below.
             let shape = RoundedRectangle(cornerRadius: min(26, radius + 4))
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Message").font(Font.hq(.body)).foregroundStyle(Color.hqLabel2).padding(.horizontal, 16).padding(.top, 12)
+            VStack(alignment: .leading, spacing: dp(4)) {
+                Text("Message").font(Font.hq(.body)).foregroundStyle(Color.hqLabel2).padding(.horizontal, dp(16)).padding(.top, dp(12))
                 HStack {
-                    Image(systemName: "plus").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.hqLabel)   // a11y-font-ok: a small picture of the bar, its glyphs drawn at the bar's own sizes
-                        .frame(width: 36, height: 36).hqComposerGlass(in: Circle())
+                    Image(systemName: "plus").font(.system(size: dp(15), weight: .semibold)).foregroundStyle(Color.hqLabel)   // a11y-font-ok: a small picture of the bar, its glyphs drawn at the bar's own sizes
+                        .frame(width: dp(36), height: dp(36)).hqComposerGlass(in: Circle())
                     Spacer()
-                    Image(systemName: "waveform").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.hqOnTint)   // a11y-font-ok: as above
-                        .frame(width: 36, height: 36).hqComposerGlass(tint: Color.hqTint.opacity(0.7), in: Circle())
+                    Image(systemName: "waveform").font(.system(size: dp(15), weight: .semibold)).foregroundStyle(Color.hqOnTint)   // a11y-font-ok: as above
+                        .frame(width: dp(36), height: dp(36)).hqComposerGlass(tint: Color.hqTint.opacity(0.68), in: Circle())
                 }
-                .padding(8)
+                .padding(dp(8))
             }
             .hqComposerGlass(in: shape)
         case .box:
-            HStack(spacing: 10) {
-                Image(systemName: "plus").font(.system(size: 14)).foregroundStyle(Color.hqLabel2)   // a11y-font-ok: a small picture of the box
+            HStack(spacing: dp(10)) {
+                Image(systemName: "plus").font(.system(size: dp(14))).foregroundStyle(Color.hqLabel2)   // a11y-font-ok: a small picture of the box
                 Text("Message").font(Font.hq(.body)).foregroundStyle(Color.hqLabel2)
                 Spacer()
-                Circle().fill(Color.hqLabel).frame(width: 28, height: 28)
-                    .overlay(Image(systemName: "waveform").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.hqPage))   // a11y-font-ok: as above
+                Circle().fill(Color.hqLabel).frame(width: dp(28), height: dp(28))
+                    .overlay(Image(systemName: "waveform").font(.system(size: dp(11), weight: .semibold)).foregroundStyle(Color.hqPage))   // a11y-font-ok: as above
             }
-            .padding(.horizontal, 12)
-            .frame(height: 46)
-            .background(Color(uiColor: ChatPalette.editor), in: box(height: 46))
-            .overlay(box(height: 46).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
+            .padding(.horizontal, dp(12))
+            .frame(height: dp(46))
+            .background(Color(uiColor: ChatPalette.editor), in: box(height: dp(46)))
+            .overlay(box(height: dp(46)).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
         }
     }
 }
@@ -838,12 +838,12 @@ private struct DesktopGroup<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             // [mac] Mac polish #94: the form's row inset and one-row height, as every other Settings page's boxes (this
             // one was 11 pt shorter, its words 6 pt further left), and the note under the words, not the box's edge.
             VStack(alignment: .leading, spacing: 0) { content }
                 .padding(.horizontal, DeviceWord.isMac ? MacInset.side : 14)
-                .padding(.vertical, 12)
+                .padding(.vertical, dp(12))
                 .frame(maxWidth: .infinity, minHeight: DeviceWord.isMac ? MacForm.settingsRowHeight : nil, alignment: .leading)
                 .background(Color.hqPage, in: RoundedRectangle(cornerRadius: DesktopRows.radius))
                 .overlay(RoundedRectangle(cornerRadius: DesktopRows.radius).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
@@ -853,51 +853,6 @@ private struct DesktopGroup<Content: View>: View {
                     .padding(.horizontal, DeviceWord.isMac ? MacInset.side : 0)
             }
         }
-    }
-}
-
-/// UI Scale's five presets as the desktop's outlined segments: one bordered box, the chosen one filled with the
-/// accent (phone-ui-desktop.css segmented control). One element per preset, the chosen one marked selected.
-struct ScaleSegments: View {
-    var selected: Int
-    var pick: (Int) -> Void
-
-    var body: some View {
-        let radius = min(DesktopRows.radius, 18)
-        HStack(spacing: 0) {
-            ForEach(Array(ThemeState.scalePresets.enumerated()), id: \.element) { index, percent in
-                let on = percent == selected
-                let last = index == ThemeState.scalePresets.count - 1
-                Button { pick(percent) } label: {
-                    Text("\(percent)%")
-                        .font(Font.hq(.footnote).weight(on && !DeviceWord.isMac ? .semibold : .regular))   // [type] Mac: the fill shows the choice
-                        .foregroundStyle(on ? Color.hqOnTint : Color.hqLabel)
-                        // [mac] No shrinking to fit on the Mac (a candidate in the Mac 479 layout-loop crash: a label that may
-                        // scale measures differently pass to pass); the Mac's segments are wide enough at every UI Scale.
-                        .lineLimit(1).minimumScaleFactor(DeviceWord.isMac ? 1 : 0.7)
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                        // The fill's own corners (the box isn't clipped: a clip would cut the taller hit area below).
-                        .background(on ? Color.hqTint : Color.clear,
-                                    in: UnevenRoundedRectangle(topLeadingRadius: index == 0 ? radius : 0, bottomLeadingRadius: index == 0 ? radius : 0,
-                                                               bottomTrailingRadius: last ? radius : 0, topTrailingRadius: last ? radius : 0))
-                        // UX #160: drawn 36 pt tall, touched over 44 pt.
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.vertical, -4)
-                .accessibilityLabel("\(percent)%")
-                .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
-                .accessibilityIdentifier("theme.uiScale.\(percent)")
-                if index < ThemeState.scalePresets.count - 1 {
-                    HQHairline(axis: .vertical, color: .hqStroke, length: 36)
-                }
-            }
-        }
-        .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("UI Scale")   // UX #160: VoiceOver names the group on entering it
-        .accessibilityIdentifier("theme.uiScale")
     }
 }
 
@@ -917,7 +872,7 @@ struct SkinGrid: View {
         // same size twice) in this page's List a moment after a theme change. A lazy grid sizes by the cards it has made
         // so far; in a List row that height can differ from pass to pass. A dozen cards gain nothing from laziness.
         let count = oneColumn ? 1 : 2
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: dp(20)) {
             group(title: "Adaptive (Light & Dark)", skins: adaptive, count: count)
             if !darkOnly.isEmpty {
                 group(title: "Dark Only", skins: darkOnly, count: count)
@@ -930,12 +885,12 @@ struct SkinGrid: View {
     }
 
     private func group(title: String, skins: [Skin], count: Int) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: dp(10)) {
             Text(title.uppercased())
                 .font(Font.hq(.caption).weight(.semibold))
                 .tracking(0.6)
                 .foregroundStyle(Color.hqLabel2)
-                .padding(.horizontal, 4)
+                .padding(.horizontal, dp(4))
                 .accessibilityAddTraits(.isHeader)
             Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 12) {
                 ForEach(Array(stride(from: 0, to: skins.count, by: count)), id: \.self) { start in
@@ -981,7 +936,7 @@ private struct SkinCard: View {
         let tokens = resolved.tokens(dark: dark)
         let previewRadius: CGFloat = desktop ? HQShape.radius(10, .control) : 10
         return Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: dp(8)) {
                 Group {
                     // Split Light|Dark preview for adaptive skins and bold accent bar on every device (ported from Mac).
                     if skin.onlyModeTag == nil {
@@ -995,16 +950,16 @@ private struct SkinCard: View {
                         SkinPreview(tokens: tokens, radius: previewRadius, accentBar: true)
                     }
                 }
-                .frame(height: desktop ? 64 : 56)
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                .frame(height: desktop ? dp(64) : dp(56))
+                HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                     // [page-tabs] The name whole: beside its tag while both fit, else the tag under it ("Cyberp…" in
                     // the iOS look, "Cyberpun / k" in the Desktop Look).
                     ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                             name.fixedSize()
                             modeTag
                         }
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: dp(4)) {
                             name
                             modeTag
                         }
@@ -1018,9 +973,9 @@ private struct SkinCard: View {
                 Text(skin.description).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     .lineLimit(3).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             }
-            .padding(12)
+            .padding(dp(12))
             // [compact] iOS look 124 pt (was 150): no empty band under the shorter descriptions.
-            .frame(maxWidth: .infinity, minHeight: desktop ? 150 : 124, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: desktop ? dp(150) : dp(124), alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(desktop ? Color.hqPage : Color(uiColor: HQPalette.card)))
             .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .strokeBorder(isSelected ? Color.hqTintText : Color.hqStroke, lineWidth: isSelected ? 2 : HQShape.hairline))
@@ -1049,7 +1004,7 @@ private struct SkinModeTag: View {
 
     var body: some View {
         // Filled capsule with moon/sun glyph on both Mac and mobile.
-        HStack(spacing: 4) {
+        HStack(spacing: dp(4)) {
             Image(systemName: text.hasPrefix("Dark") ? "moon.fill" : "sun.max.fill").imageScale(.small)
             Text(compactText)
         }
@@ -1059,8 +1014,8 @@ private struct SkinModeTag: View {
         .foregroundStyle(Color.hqLabel)
         .lineLimit(1)
         .fixedSize()
-        .padding(.horizontal, 7)
-        .padding(.vertical, 2)
+        .padding(.horizontal, dp(8))
+        .padding(.vertical, dp(2))
         .background(Capsule().fill(Color.hqFill3))
     }
 }
@@ -1078,25 +1033,25 @@ private struct SkinPreview: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             colour(tokens.page)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: dp(6)) {
+                HStack(spacing: dp(6)) {
                     if accentBar {
-                        RoundedRectangle(cornerRadius: 3).fill(colour(tokens.tint)).frame(minWidth: 14, maxWidth: 30, minHeight: 12, maxHeight: 12)
-                        Capsule().fill(colour(tokens.label)).frame(minWidth: 10, maxWidth: 54, minHeight: 6, maxHeight: 6)
+                        RoundedRectangle(cornerRadius: dp(4)).fill(colour(tokens.tint)).frame(minWidth: dp(14), maxWidth: dp(30), minHeight: dp(12), maxHeight: dp(12))
+                        Capsule().fill(colour(tokens.label)).frame(minWidth: dp(10), maxWidth: dp(54), minHeight: dp(6), maxHeight: dp(6))
                     } else {
-                    Circle().fill(colour(tokens.tint)).frame(width: 12, height: 12)
-                    Capsule().fill(colour(tokens.label)).frame(width: 54, height: 6)
+                    Circle().fill(colour(tokens.tint)).frame(width: dp(12), height: dp(12))
+                    Capsule().fill(colour(tokens.label)).frame(width: dp(54), height: dp(6))
                     }
                     Spacer(minLength: 0)
-                    RoundedRectangle(cornerRadius: 3).fill(colour(tokens.meBubble))
-                        .frame(minWidth: accentBar ? 12 : 34, maxWidth: 34, minHeight: 12, maxHeight: 12)
-                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(colour(tokens.meBorder), lineWidth: HQShape.hairline))
+                    RoundedRectangle(cornerRadius: dp(4)).fill(colour(tokens.meBubble))
+                        .frame(minWidth: accentBar ? dp(12) : dp(34), maxWidth: dp(34), minHeight: dp(12), maxHeight: dp(12))
+                        .overlay(RoundedRectangle(cornerRadius: dp(4)).strokeBorder(colour(tokens.meBorder), lineWidth: HQShape.hairline))
                 }
-                Capsule().fill(colour(tokens.label2)).frame(minWidth: accentBar ? 20 : 84, maxWidth: 84, minHeight: 5, maxHeight: 5)
-                RoundedRectangle(cornerRadius: 3).fill(colour(tokens.groupedCard.over(tokens.page)))
-                    .frame(height: 14)
+                Capsule().fill(colour(tokens.label2)).frame(minWidth: accentBar ? dp(20) : dp(84), maxWidth: dp(84), minHeight: dp(5), maxHeight: dp(5))
+                RoundedRectangle(cornerRadius: dp(4)).fill(colour(tokens.groupedCard.over(tokens.page)))
+                    .frame(height: dp(14))
             }
-            .padding(10)
+            .padding(dp(10))
         }
         .clipShape(RoundedRectangle(cornerRadius: radius))
         .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(colour(tokens.separator), lineWidth: HQShape.hairline))
@@ -1183,6 +1138,7 @@ final class DesktopThemeInstallerModel {
         copied = confirmed
         copyFailed = !confirmed
         Haptics.play(confirmed ? .success : .error)
+        if confirmed { HQToast.copied() }   // [toast] the one "Copied"; the note under it stays
         #if DEBUG
         DebugHooks.recordText(DesktopThemeInstall.link, as: "theme-link.txt")
         #endif
@@ -1197,7 +1153,7 @@ struct DesktopThemeRows: View {
     /// [macpass-settings] The iOS look pulls a row in by the capsule's 44 pt touch target. The Mac draws its own push
     /// button there (`hqRowActionButtonStyle`), which has no such target, so pulling in left Copy Link touching the
     /// card's bottom edge.
-    static var buttonOverhang: CGFloat { DeviceWord.isMac ? 0 : RowActionButtonStyle.targetOverhang }
+    static var buttonOverhang: CGFloat { DeviceWord.isMac ? 0 : HQButtonMetrics.targetOverhang }
     /// At the accessibility text sizes a title and its button no longer fit side by side (stress round 2: the title
     /// broke inside words and "Added" wrapped): the button goes under the title, as the skin grid goes to one column.
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -1206,16 +1162,16 @@ struct DesktopThemeRows: View {
     @ViewBuilder private func titled<Title: View, Trailing: View>(@ViewBuilder _ title: () -> Title,
                                                                  @ViewBuilder trailing: () -> Trailing) -> some View {
         if typeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 10) { title(); trailing() }
+            VStack(alignment: .leading, spacing: dp(10)) { title(); trailing() }
         } else {
-            HStack(alignment: .center, spacing: 12) { title(); trailing() }
+            HStack(alignment: .center, spacing: dp(12)) { title(); trailing() }
         }
     }
 
     var body: some View {
         let targets = model.fileReady ? model.targets : []
         Group {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: dp(8)) {
                 titled {
                     Text("Hermes HQ Themes for Desktop").font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1228,11 +1184,11 @@ struct DesktopThemeRows: View {
                     .accessibilityIdentifier("theme.desktop.description")
                 if targets.count == 1 { note(targets[0]) }
             }
-            .padding(.vertical, Theme.isDesktop ? 8 : 2)   // [compact] iOS look: the List row pads it already
+            .padding(.vertical, Theme.isDesktop ? dp(8) : dp(2))   // [compact] iOS look: the List row pads it already
 
             if targets.count > 1 {
                 ForEach(targets) { row in
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: dp(6)) {
                         titled {
                             Text("\(Text(row.title).foregroundStyle(Color.hqLabel))\(Text(row.isCurrent ? " · In Use" : "").foregroundStyle(Color.hqLabel2))")
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1242,14 +1198,14 @@ struct DesktopThemeRows: View {
                         }
                         note(row)
                     }
-                    .frame(minHeight: Theme.isDesktop ? 44 : 0)
+                    .frame(minHeight: Theme.isDesktop ? dp(44) : 0)
                     // [compact] iOS look: the capsule's 44 pt touch target reaches into the List row's own padding
                     // instead of adding to it (owner 2026-10-17: a one-line computer row was ~80 pt tall).
-                    .padding(.vertical, Theme.isDesktop ? 6 : -Self.buttonOverhang)
+                    .padding(.vertical, Theme.isDesktop ? dp(6) : -Self.buttonOverhang)
                 }
             }
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: dp(10)) {
                 if model.copyFailed {
                     Text(DesktopThemeInstall.copyFailedNote).font(Font.hq(.footnote)).foregroundStyle(Color.hqRed)
                         .textSelection(.enabled)
@@ -1259,14 +1215,14 @@ struct DesktopThemeRows: View {
                         .accessibilityIdentifier("theme.desktop.elsewhere")
                 }
                 Button { model.copyLink() } label: {
-                    Text(model.copied ? "Copied" : "Copy Link").frame(minHeight: Self.buttonLabelHeight)
+                    Text("Copy Link").frame(minHeight: Self.buttonLabelHeight)
                 }
                     .hqRowActionButtonStyle()
-                    .accessibilityLabel(model.copied ? "Copied" : "Copy Install from Git Link")
+                    .accessibilityLabel("Copy Install from Git Link")
                     .accessibilityIdentifier("theme.desktop.copyLink")
                     .padding(.vertical, Theme.isDesktop ? 0 : -Self.buttonOverhang)
             }
-            .padding(.vertical, Theme.isDesktop ? 8 : 2)
+            .padding(.vertical, Theme.isDesktop ? dp(8) : dp(2))
         }
     }
 
@@ -1275,7 +1231,7 @@ struct DesktopThemeRows: View {
         let button = Button {
             model.add(row)
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: dp(6)) {
                 if phase == .adding { ProgressView().controlSize(.small) }
                 Text(phase == .adding ? "Adding…" : phase == .added ? "Added" : "Add").lineLimit(1).fixedSize()
             }

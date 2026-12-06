@@ -347,9 +347,9 @@ final class ThreadStore {
         availabilityProbes[scope] = Task { [weak self, weak parent] in
             let checkServer = reason == .runningReply
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(5))
+                await PowerPolls.wait(.seconds(5), floor: .zero)
                 guard let self, let parent, !Task.isCancelled, self.busyThreads[scope] != nil else { break }
-                guard parent.observing else { continue }
+                guard parent.observing else { break }
                 if !parent.externalWorking { parent.checkExternalWork("busy thread watch") }
                 let idle = await parent.probeMainAvailability(checkServerRunning: checkServer)
                 guard !Task.isCancelled, self.busyThreads[scope] != nil else { break }

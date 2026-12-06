@@ -24,15 +24,15 @@ public sealed class ThemeAndGlassParityTests
         string[] expected =
         [
             "nous", "paper", "github", "catppuccin", "everforest", "solarized", "rose-pine", "nous-alt",
-            "codex", "notion", "vercel",
-            "midnight", "ember", "mono", "slate", "cyberpunk", "night-owl", "lobster",
+            "codex", "notion", "vercel", "night-owl",
+            "midnight", "ember", "mono", "slate", "cyberpunk", "lobster",
             "ios", "pastel-prism",
         ];
         Assert.Equal(20, SkinCatalog.All.Count);
         Assert.Equal(expected, SkinCatalog.All.Select(s => s.Id));
 
-        // 7 dark-only one-look skins (5 original + night-owl + lobster).
-        Assert.Equal(["midnight", "ember", "mono", "slate", "cyberpunk", "night-owl", "lobster"],
+        // 6 dark-only one-look skins (5 original + lobster); Night Owl has Light Owl for light.
+        Assert.Equal(["midnight", "ember", "mono", "slate", "cyberpunk", "lobster"],
             SkinCatalog.All.Where(s => s.HasOneLook).Select(s => s.Id));
 
         // 5 new skins metadata & seeds.
@@ -56,9 +56,12 @@ public sealed class ThemeAndGlassParityTests
 
         var nightOwl = SkinCatalog.Find("night-owl")!;
         Assert.Equal("Night Owl", nightOwl.Label);
-        Assert.True(nightOwl.HasOneLook);
-        Assert.Equal("Dark Only", nightOwl.OnlyModeTag);
-        Assert.Equal(Rgba.Hex(0x011627), nightOwl.Light.Background);
+        Assert.False(nightOwl.HasOneLook);
+        Assert.Null(nightOwl.OnlyModeTag);
+        Assert.Equal(Rgba.Hex(0xFBFBFB), nightOwl.Light.Background);
+        Assert.Equal(Rgba.Hex(0x436FCB), nightOwl.Light.Brand);
+        Assert.Equal(Rgba.Hex(0x011627), nightOwl.Dark!.Background);
+        Assert.Equal(Rgba.Hex(0x82AAFF), nightOwl.Dark!.Brand);
 
         var lobster = SkinCatalog.Find("lobster")!;
         Assert.Equal("Lobster", lobster.Label);

@@ -53,6 +53,8 @@ import UIKit
     var transcribe: @MainActor (any DictationSource, DictationTake) async -> Result<String, VoiceFailure> = { source, take in
         await VoiceGateway.transcribe(client: source.voiceClient, file: take.url, mime: take.mime, profile: source.profile.isEmpty ? nil : source.profile)
     }
+    /// Whether on-device Live Words is already ready to listen without calling gateway STT.
+    var canListenLocally: @MainActor () -> Bool = { LiveWords.isOn && LiveWords.source == .device && LiveWords.canListen }
     var holdsLeases = true
     /// [live words] What hears a take as it's recorded, and whether the microphone is tapped for it (as for memos).
     /// nil: `LiveWords.listen`, with the gateway behind it when Words From is Hermes.
@@ -73,8 +75,13 @@ import UIKit
         let owner: AnyObject?
         let recorder: any DictationCapturing
         let onNotice: (@MainActor (MemoNotice) -> Void)?
+        let onSend: (@MainActor (String) -> Void)?
+        let onLimit: (@MainActor () -> Void)?
         let deliver: @MainActor (String) -> Void
         var phase = Phase.starting
+        var wantsSend = false
+        var skippedConfigCheck = false
+        var heldBackground = false
         var limit = Double(TalkConfig().maxRecordingSeconds)
         var startedAt: TimeInterval?
         /// The length when recording stopped.
@@ -90,11 +97,14 @@ import UIKit
         var mic: LiveWordsMic?
 
         init(source: any DictationSource, owner: AnyObject?, recorder: any DictationCapturing,
-             onNotice: (@MainActor (MemoNotice) -> Void)?, deliver: @escaping @MainActor (String) -> Void) {
+             onNotice: (@MainActor (MemoNotice) -> Void)?, onSend: (@MainActor (String) -> Void)?,
+             onLimit: (@MainActor () -> Void)?, deliver: @escaping @MainActor (String) -> Void) {
             self.source = source
             self.owner = owner
             self.recorder = recorder
             self.onNotice = onNotice
+            self.onSend = onSend
+            self.onLimit = onLimit
             self.deliver = deliver
         }
     }
@@ -110,6 +120,9 @@ import UIKit
     private(set) var words = LiveWordsText()
     /// Dictations whose words came from this device, not the gateway (tests read them).
     private(set) var heardHere = 0
+    /// One level per 100 ms of the take (for the live waveform), newest last; the newest 600 are kept.
+    private(set) var levels: [Double] = []
+    private var levelSamples = 0
 
     init() {
         let center = NotificationCenter.default
@@ -199,11 +212,15 @@ import UIKit
 
     // MARK: Asking
 
-    /// "Dictate with Hermes". `deliver` gets the words (trimmed, never empty) when they arrive. `owner`: what they are
-    /// typed into, nil for the chat's composer ([question-dictate] the question card and Kanban comments pass their own
-    /// host). `onNotice`: non-chat surfaces handle failure/warning cards themselves; nil posts through `self.onNotice`.
+    /// "Dictate with Hermes" or the composer mic in Dictate mode. `deliver` gets the words (trimmed, never empty) when
+    /// stopped for editing; `onSend` (when provided and `send()` is called) gets them to send right away. `owner`: what
+    /// they are typed into, nil for the chat's composer ([question-dictate] the question card and Kanban comments pass
+    /// their own host). `onNotice`: non-chat surfaces handle failure/warning cards themselves; nil posts through
+    /// `self.onNotice`.
     func start(in source: any DictationSource, for owner: AnyObject? = nil,
                onNotice: (@MainActor (MemoNotice) -> Void)? = nil,
+               onSend: (@MainActor (String) -> Void)? = nil,
+               onLimit: (@MainActor () -> Void)? = nil,
                deliver: @escaping @MainActor (String) -> Void) {
         guard take == nil else { return }
         guard isOnScreen() else {
@@ -211,7 +228,9 @@ import UIKit
             AppLog.note("talk", "dictation \(AppLog.tag(source.memoScope)) refused: app not on screen")
             return
         }
-        let take = Take(source: source, owner: owner, recorder: makeRecorder(), onNotice: onNotice, deliver: deliver)
+        levels = []
+        levelSamples = 0
+        let take = Take(source: source, owner: owner, recorder: makeRecorder(), onNotice: onNotice, onSend: onSend, onLimit: onLimit, deliver: deliver)
         self.take = take
         started += 1
         KeepAwake.hold(.dictation)
@@ -228,13 +247,22 @@ import UIKit
     }
 
     private func begin(_ take: Take) async {
-        let config = await loadConfig(take.source)
-        guard self.take === take else { return }
-        guard config.sttEnabled else {
-            fail(take, Self.speechToTextOff, why: "Speech to Text is off")
-            return
+        // When on-device Live Words is already ready, start recording right away without blocking on gateway config
+        // or requiring gateway Speech to Text to be enabled. If local hears nothing, `finish` checks gateway STT then.
+        if canListenLocally() {
+            take.skippedConfigCheck = true
+            let profile = take.source.profile.isEmpty ? nil : take.source.profile
+            let known = VoiceGateway.knownConfig(client: take.source.voiceClient, profile: profile)
+            take.limit = Double((known ?? TalkConfig()).maxRecordingSeconds)
+        } else {
+            let config = await loadConfig(take.source)
+            guard self.take === take else { return }
+            guard config.sttEnabled else {
+                fail(take, Self.speechToTextOff, why: "Speech to Text is off")
+                return
+            }
+            take.limit = Double(config.maxRecordingSeconds)
         }
-        take.limit = Double(config.maxRecordingSeconds)
         do {
             // The microphone prompt, then the audio session. A conversation that holds it ends first (§2.4).
             try await take.recorder.begin()
@@ -258,8 +286,10 @@ import UIKit
         }
         take.phase = .recording
         take.startedAt = now()
+        take.heldBackground = true
+        take.source.voiceClient.holdThroughBackground(true)
         startWords(take)   // [live words]
-        if holdsLeases {
+        if holdsLeases && !take.skippedConfigCheck {
             take.leased = true
             VoiceGateway.lease(client: take.source.voiceClient, kind: .stt, lease: .voiceInput, active: true, profile: take.source.profile.isEmpty ? nil : take.source.profile)
         }
@@ -270,13 +300,19 @@ import UIKit
         publish()
     }
 
-    /// Stop on the circle, Done on the row, or the limit: the words are fetched.
-    func done() {
+    /// Stop on the row (■), Done, or the limit: finishes recording and delivers the words to the field to edit.
+    func done() { stopAndFinish(wantsSend: false) }
+
+    /// Primary Send (↑) or Send on Release: finishes recording, settles/transcribes the words, and sends them right away.
+    func send() { stopAndFinish(wantsSend: true) }
+
+    private func stopAndFinish(wantsSend: Bool) {
         guard let take else { return }
         switch take.phase {
         case .starting:
             cancel(why: "stopped before it started")
         case .recording:
+            take.wantsSend = wantsSend
             take.phase = .transcribing
             take.stoppedAt = now()
             stopMic(take)   // [live words] nothing said after Stop belongs to it
@@ -326,6 +362,14 @@ import UIKit
                 fail(take, Self.recordingFailed("Nothing was recorded."), why: "nothing was recorded")
                 return
             }
+            if take.skippedConfigCheck {
+                let config = await loadConfig(take.source)
+                guard self.take === take else { return }
+                guard config.sttEnabled else {
+                    fail(take, Self.speechToTextOff, why: "Speech to Text is off")
+                    return
+                }
+            }
             VoiceEvents.note("dictation: transcribing \(Int(recorded.seconds.rounded())) s\(heard == nil ? "" : " (this device heard no words)")")
             AppLog.trace("talk", "dictation \(AppLog.tag(take.source.memoScope)) transcribing \(Int(recorded.seconds.rounded()))s")
             result = await transcribe(take.source, recorded)
@@ -342,6 +386,12 @@ import UIKit
                 AppLog.trace("talk", "dictation \(AppLog.tag(scope: scope)): no speech detected")
                 if haptics { Haptics.play(.warning) }
                 postNotice(for: take, Self.noSpeech)
+            } else if take.wantsSend, let onSend = take.onSend {
+                VoiceEvents.note("dictation: \(trimmed.count) characters sent")
+                AppLog.trace("talk", "dictation \(AppLog.tag(scope: scope)): \(trimmed.count) characters sent")
+                delivered += 1
+                lastWords = trimmed
+                onSend(trimmed)
             } else {
                 VoiceEvents.note("dictation: \(trimmed.count) characters typed")
                 AppLog.trace("talk", "dictation \(AppLog.tag(scope: scope)): \(trimmed.count) characters typed")
@@ -394,13 +444,28 @@ import UIKit
         }
     }
 
-    /// A call, Siri, or the audio services reset: a take still starting or recording is thrown away (§8).
-    /// One that is Transcribing has finished with the microphone, so it goes on and delivers its words when they return.
+    /// A call, Siri, or the audio services reset: one that is Transcribing has finished with the microphone and goes on;
+    /// one that is recording with Live Words already heard puts those words safely into the field (never sending);
+    /// otherwise it cancels cleanly without a card.
     private func cancelRecording(why: String) {
         if let take, take.phase == .transcribing {
             VoiceEvents.note("dictation kept: \(why) after it finished recording")
             AppLog.trace("talk", "dictation \(AppLog.tag(take.source.memoScope)) kept: \(AppLog.scrub(why)) while transcribing")
             return
+        }
+        if let take, take.phase == .recording {
+            let heard = words.whole.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !heard.isEmpty {
+                VoiceEvents.note("dictation interrupted (\(why)): keeping \(heard.count) heard characters")
+                AppLog.trace("talk", "dictation \(AppLog.tag(take.source.memoScope)) interrupted (\(AppLog.scrub(why))): keeping \(heard.count) heard characters")
+                take.recorder.cancel()
+                close(take)
+                delivered += 1
+                heardHere += 1
+                lastWords = heard
+                take.deliver(heard)
+                return
+            }
         }
         cancel(why: why)
     }
@@ -426,12 +491,18 @@ import UIKit
         if let custom = take.onNotice { custom(notice) } else { onNotice(take.source.memoScope, notice) }
     }
 
-    /// Always at the end: the lease, the screen lock, the ticker and the take's file.
+    /// Always at the end: the lease, the background socket hold, the screen lock, the ticker and the take's file.
     private func close(_ take: Take) {
         guard self.take === take else { return }
         self.take = nil
         stopTicker()
+        levels = []
+        levelSamples = 0
         dropWords(take)   // [live words]
+        if take.heldBackground {
+            take.heldBackground = false
+            take.source.voiceClient.holdThroughBackground(false)
+        }
         if take.leased { VoiceGateway.lease(client: take.source.voiceClient, kind: .stt, lease: .voiceInput, active: false, profile: take.source.profile.isEmpty ? nil : take.source.profile) }
         KeepAwake.release(.dictation)
         if let file = take.file { TalkCaptureCore.discard(file) }
@@ -509,12 +580,20 @@ import UIKit
 
     private func tick() {
         guard let take, take.phase == .recording else { return }
-        if elapsed >= take.limit {
+        let seconds = elapsed
+        if seconds >= take.limit {
             VoiceEvents.note("dictation: reached the \(Int(take.limit)) s limit")
-            done()
+            if let onLimit = take.onLimit { onLimit() } else { done() }
             return
         }
-        if !take.warned, let left = Self.secondsLeft(elapsed: elapsed, limit: take.limit) {
+        let current = take.recorder.level
+        let want = Int(seconds * 10)
+        if want > levelSamples {
+            levels.append(contentsOf: repeatElement(current, count: min(want - levelSamples, 64)))
+            levelSamples = want
+            if levels.count > 600 { levels.removeFirst(levels.count - 600) }
+        }
+        if !take.warned, let left = Self.secondsLeft(elapsed: seconds, limit: take.limit) {
             take.warned = true
             VoiceEvents.note("dictation: \(left) s before the limit")
             if haptics { Haptics.play(.warning) }
@@ -534,6 +613,8 @@ import UIKit
         delivered = 0
         heardHere = 0
         lastWords = ""
+        levels = []
+        levelSamples = 0
         clockScale = 1
     }
 

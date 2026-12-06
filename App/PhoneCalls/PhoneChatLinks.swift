@@ -137,14 +137,14 @@ nonisolated struct PhoneResultCard: Equatable, Sendable {
     }
 
     var title: String {
-        if outcome == "finished" { return "Call finished" }
+        if outcome == "finished" { return "Call Finished" }
         if outcome.hasPrefix("finished, ") {
             let interval = String(outcome.dropFirst("finished, ".count))
                 .replacingOccurrences(of: #"(?<=m )([0-9])(?=s$)"#, with: "0$1", options: .regularExpression)
-            return "Call finished · " + interval
+            return "Call Finished · " + interval
         }
-        if outcome.hasPrefix("went to voicemail") { return "Went to voicemail" }
-        if outcome.hasPrefix("couldn't connect") { return "Couldn't connect" }
+        if outcome.hasPrefix("went to voicemail") { return "Went to Voicemail" }
+        if outcome.hasPrefix("couldn't connect") { return "Couldn't Connect" }
         return outcome.prefix(1).uppercased() + outcome.dropFirst()
     }
 
@@ -388,7 +388,7 @@ nonisolated struct PhoneProposal: Equatable, Sendable {
 
     /// The glyph a proposal link starts with in a chat, so it reads as an action, not a web page.
     static func glyph(font: UIFont, color: UIColor) -> NSAttributedString {
-        let config = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        let config = UIImage.SymbolConfiguration(pointSize: MacIdiom.half(13), weight: .semibold)
         guard let image = UIImage(systemName: "phone.fill", withConfiguration: config)?.withTintColor(color, renderingMode: .alwaysOriginal)
         else { return NSAttributedString() }
         let attachment = NSTextAttachment(image: image)
@@ -448,7 +448,7 @@ nonisolated struct PhoneProposal: Equatable, Sendable {
         if host.traitCollection.horizontalSizeClass == .compact {
             sheet.modalPresentationStyle = .fullScreen
         } else {
-            sheet.preferredContentSize = CGSize(width: 540, height: 700)
+            sheet.preferredContentSize = CGSize(width: dp(540), height: dp(700))
         }
         sheet.view.accessibilityIdentifier = "phone.sheet"
         host.present(sheet, animated: true)
@@ -466,7 +466,7 @@ nonisolated struct PhoneProposal: Equatable, Sendable {
         }
         let sheet = UIHostingController(rootView: PhoneStoredResultView(result: result))
         if chat.traitCollection.horizontalSizeClass != .compact {
-            sheet.preferredContentSize = CGSize(width: 540, height: 700)
+            sheet.preferredContentSize = CGSize(width: dp(540), height: dp(700))
         }
         chat.present(sheet, animated: true)
     }
@@ -530,12 +530,12 @@ nonisolated enum PhoneAlert: Equatable, Sendable {
         content.threadIdentifier = "hq.phone-call"
         switch alert {
         case let .question(account, session, profile, call, text):
-            content.title = "Phone call"
+            content.title = "Phone Call"
             content.body = "The assistant on your call asks: \(text)"
             content.userInfo = [alertKey: call, "account": account, "session": session, "profile": profile ?? ""]
             content.interruptionLevel = .timeSensitive
         case let .stillGoing(account, session, profile, call):
-            content.title = "Phone call"
+            content.title = "Phone Call"
             content.body = "Your call is still going. Open Hermes HQ to follow it and answer questions."
             content.userInfo = [alertKey: call, "account": account, "session": session, "profile": profile ?? ""]
         }

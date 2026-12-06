@@ -91,7 +91,7 @@ import UIKit
             for cell in list.visibleCells { DesktopCardCorners.fitLater(cell, bare: (cell as? UICollectionViewListCell)?.hqBareRow ?? false) }
         }
         #endif
-        let visible = list.bounds.insetBy(dx: 0, dy: -400)
+        let visible = list.bounds.insetBy(dx: 0, dy: -dp(400))
         var strokeBoxes: [CGRect] = []
         let layout = list.collectionViewLayout
         let sectionCount = list.numberOfSections
@@ -474,7 +474,7 @@ struct DesktopBareRowMarker: UIViewRepresentable {
             objc_setAssociatedObject(table, Self.key, nil, .OBJC_ASSOCIATION_RETAIN)
             return
         }
-        let visible = table.bounds.insetBy(dx: 0, dy: -400)
+        let visible = table.bounds.insetBy(dx: 0, dy: -dp(400))
         var strokeBoxes: [CGRect] = []
         let sectionCount = table.numberOfSections
         strokeBoxes.reserveCapacity(sectionCount)

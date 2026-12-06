@@ -104,8 +104,6 @@ struct MoreErrorState: View {
     /// Map's star), so it doesn't read as an error; a real failure keeps the triangle. Nil: the triangle.
     var unavailableSymbol: String? = nil
     var retry: () -> Void
-    @State private var copied = false
-    @State private var copiedTask: Task<Void, Never>?
 
     var body: some View {
         if reason == MoreWire.olderHermes {
@@ -120,39 +118,24 @@ struct MoreErrorState: View {
     }
 
     private var failure: some View {
-        ContentUnavailableView {
-            UnavailableTitle(title, systemImage: "exclamationmark.triangle")
-        } description: {
-            Text(reason).hqMacFont(MacType.emptyBodyFont)   // [mac] Stress test 2026-10-28 #52
-                // [macpass r4 tools] The reason ran edge to edge of a wide page (12 pt from the sidebar at 900 wide):
-                // a readable measure, as the title above it.
-                .frame(maxWidth: 440)
-        } actions: {
+        // [design-study step 2] The one empty state (`HQEmptyStateView`).
+        HQEmptyStateView(symbol: "exclamationmark.triangle", title: title, text: reason, background: Color.hqGroupedPage) {
             Button("Try Again", action: retry)
                 .hqEmptyActionButtonStyle()   // [mac] Stress test 2026-10-28 #55 (round 6): the plain push button on the Mac
                 .buttonBorderShape(.capsule)
                 .accessibilityIdentifier("more.page.retry")
-            Button(copied ? "Copied" : "Copy Details") {
+            Button("Copy Details") {
                 UIPasteboard.general.string = "\(title)\n\(PageStates.scrubbed(reason))"
                 PagesHaptics.success()
-                HQAnnounce.say("Copied")
-                // "Copied" for two seconds, then the button's own name again.
-                copied = true
-                copiedTask?.cancel()
-                copiedTask = Task {
-                    try? await Task.sleep(for: .seconds(2))
-                    if !Task.isCancelled { copied = false }
-                }
+                HQToast.copied()   // [toast] the one "Copied"
             }
             .hqMacPushOnly()   // [mac] Stress test 2026-10-28 #55 (round 6): a push button beside Try Again, not a link
         }
-        .hqMacEmptyPlacement()   // [mac] Stress test 2026-10-28 #9
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.hqGroupedPage)
         .accessibilityIdentifier("more.page.error")
     }
 }
 
+/// [design-study step 2] A More page's empty state: the one empty state (`HQEmptyStateView`) on the grouped page.
 struct MoreEmptyState<Actions: View>: View {
     var symbol: String
     var title: String
@@ -160,17 +143,8 @@ struct MoreEmptyState<Actions: View>: View {
     @ViewBuilder var actions: () -> Actions
 
     var body: some View {
-        ContentUnavailableView {
-            UnavailableTitle(title, systemImage: symbol)
-        } description: {
-            Text(text).hqMacFont(MacType.emptyBodyFont)   // [mac] Stress test 2026-10-28 #52
-        } actions: {
-            actions()
-        }
-        .hqMacEmptyPlacement()   // [mac] Stress test 2026-10-28 #9
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.hqGroupedPage)
-        .accessibilityIdentifier("more.page.empty")
+        HQEmptyStateView(symbol: symbol, title: title, text: text, background: Color.hqGroupedPage, actions: actions)
+            .accessibilityIdentifier("more.page.empty")
     }
 }
 
@@ -194,47 +168,6 @@ struct MoreStateUnderPicker<State: View>: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.hqGroupedPage)
-    }
-}
-
-/// A ContentUnavailableView title that wraps: the plain `Label(title, systemImage:)` keeps one line and cuts the
-/// words off at accessibility sizes ("No Skills I…", UX study #99).
-struct UnavailableTitle: View {
-    let title: String
-    let systemImage: String
-    /// [mac] Stress test 2026-10-28 round 8: the symbol drawn over the title in the label itself. Prompts' state, a
-    /// row in a short sheet's List, showed no symbol (the system's state leaves its icon out when it judges the room
-    /// short), unlike every other state.
-    var stacked = false
-
-    init(_ title: String, systemImage: String, stacked: Bool = false) {
-        self.title = title
-        self.systemImage = systemImage
-        self.stacked = stacked
-    }
-
-    var body: some View {
-        if stacked {
-            VStack(spacing: 12) {
-                Image(systemName: systemImage)
-                    .hqMacFont(MacType.emptySymbolFont)
-                    .foregroundStyle(Color.hqLabel2)
-                    .accessibilityHidden(true)
-                Text(title).lineLimit(nil).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                    .hqMacFont(MacType.emptyTitleFont)
-            }
-        } else {
-            label
-        }
-    }
-
-    private var label: some View {
-        Label {
-            Text(title).lineLimit(nil).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                .hqMacFont(MacType.emptyTitleFont)   // [mac] Stress test 2026-10-28 #52: one empty-state title and symbol
-        } icon: {
-            Image(systemName: systemImage).hqMacFont(MacType.emptySymbolFont)
-        }
     }
 }
 
@@ -262,7 +195,7 @@ struct MoreBotPicker: View {
     /// card. On the Mac every kind is the form's one row height (`MacForm.rowHeight`) with the list's own row insets;
     /// the card has the list's card corners.
     static var macHeight: CGFloat { MacForm.rowHeight }
-    static let macCardRadius: CGFloat = 20
+    static let macCardRadius: CGFloat = MacIdiom.pt(20)
 
     var body: some View {
         if DeviceWord.isMac {
@@ -279,7 +212,7 @@ struct MoreBotPicker: View {
         // bordered pop-up in the form's control column, mid-row; Files' label took the table cell's smaller font. Now
         // every kind is the label in body text and the bordered pop-up (`MacPopUp`) at the trailing edge, the same
         // inset from the row's edge.
-        let line = HStack(spacing: 12) {
+        let line = HStack(spacing: dp(12)) {
             label
             Spacer(minLength: 8)
             MacPopUp(label: title, selection: $selection, options: bots.map(\.id)) { id in
@@ -309,26 +242,26 @@ struct MoreBotPicker: View {
     }
 
     /// [mac] Stress test 2026-10-28 round 8: the card's and the table row's sides, a List row's own inset.
-    static let macSide: CGFloat = 20
+    static let macSide: CGFloat = MacIdiom.pt(20)
 
     @ViewBuilder private var phoneBody: some View {
         if row {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 label
                 Spacer(minLength: 8)
                 picker.labelsHidden()
             }
             .accessibilityElement(children: .contain)
         } else if card {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 label
                 Spacer(minLength: 8)
                 picker.labelsHidden()
             }
-            .padding(.leading, 16)
-            .padding(.trailing, 6)
-            .padding(.vertical, 6)
-            .frame(minHeight: 52)
+            .padding(.leading, dp(16))
+            .padding(.trailing, dp(6))
+            .padding(.vertical, dp(6))
+            .frame(minHeight: dp(52))
             // A List row's own card (hqGroupedCard is the page's grey in light, so the card vanished: UX study #94);
             // in the Desktop Look the flat outlined box its lists draw.
             .background(Theme.isDesktop ? Color.hqPage : Color(uiColor: HQPalette.card),
@@ -359,9 +292,9 @@ struct MoreBotPicker: View {
     }
 
     private var label: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: dp(12)) {
             if let bot = bots.first(where: { $0.id == selection }) {
-                HeadImage(raw: bot.head, profile: bot.id, size: 28)
+                HeadImage(raw: bot.head, profile: bot.id, size: dp(28))
             }
             Text(title).foregroundStyle(Color.hqLabel)
         }
@@ -390,10 +323,10 @@ struct MoreStatusLine: View {
     var color: Color
     /// UX study #12: Bot Info's dot (a Caption 2 circle.fill, growing with the text but never past 14 pt; the Desktop
     /// Look's fixed Caption 2), so the dots match across pages.
-    @ScaledMetric(relativeTo: .caption2) private var dotPoint: CGFloat = 11
+    @ScaledMetric(relativeTo: .caption2) private var dotPoint: CGFloat = dp(11)
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
             Image(systemName: "circle.fill")
                 .font(Theme.isDesktop ? Font.hq(.caption2) : Font.system(size: min(dotPoint, 14)))
                 .foregroundStyle(color)

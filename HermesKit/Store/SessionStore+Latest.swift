@@ -64,7 +64,18 @@ nonisolated enum SessionLatestRules {
             guard let role = row["role"]?.string, role == "user" || role == "assistant" else { continue }
             if let kind = row["display_kind"]?.string, kind == "scheduled_wake" || kind == "loop_wakeup" { continue }
             // The words the chat shows: a compaction carrier's `content` is Hermes's whole summary.
-            var raw = words(row["display_content"]?.string != nil ? row["display_content"] : row["content"])
+            var source = row["display_content"]?.string != nil ? row["display_content"] : row["content"]
+            if role == "user", let s = source {
+                if row["display_content"] == nil,
+                   let typedAsk = row["display_metadata"]?.looseObject?["typed_ask"]?.string {
+                    source = Hydration.applyingTypedAsk(s, typedAsk: typedAsk)
+                }
+                if case .array(let items)? = source {
+                    source = .array(Hydration.strippingTurnContext(fromParts: items))
+                }
+            }
+            var raw = words(source)
+            if role == "user" { raw = Hydration.strippingTurnContext(raw) }
             if role == "user", TimelineNotes.isTaskSnapshot(raw) || TimelineNotes.isScheduledWake(raw) { continue }
             // [restated] Your request restated after a compaction repeats one already in the chat.
             if role == "user", let restated = TimelineNotes.restatedRequest(raw) { raw = restated.before }

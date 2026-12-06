@@ -376,7 +376,7 @@ struct BillingPageView: View {
 
     private func usageBar(_ title: String, _ bar: JSONValue) -> some View {
         let fraction = min(1, max(0, bar["fill_fraction"]?.double ?? 0))
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: dp(6)) {
             HStack {
                 Text(title).foregroundStyle(Color.hqLabel)
                 Spacer()
@@ -438,7 +438,7 @@ struct SessionsSettingsView: View {
                             TextField("30", text: $days)
                                 .keyboardType(.numberPad)
                                 .multilineTextAlignment(.trailing)
-                                .frame(maxWidth: 70)
+                                .frame(maxWidth: dp(70))
                                 .focused($focused)
                                 .onSubmit(commitDays)
                                 .numberPadDone(commitDays)   // [diagnostics] on the field, so only the number pad carries it
@@ -517,8 +517,8 @@ struct DefaultProjectFolderField: View {
 
     var body: some View {
         MacFormRow(label: "Folder") {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: dp(4)) {
+                HStack(spacing: dp(6)) {
                     TextField("Folder", text: $text, prompt: MacField.prompt("/Users/you/Projects/app"))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()

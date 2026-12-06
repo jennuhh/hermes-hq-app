@@ -82,12 +82,10 @@ struct SaveFailureSection: View {
     /// The card's scroll id and accessibility identifier: a page showing two cards gives the second its own.
     var anchor = SaveFailureSection.anchor
     @State private var showDetail = false
-    @State private var copied = false
-    @State private var copiedTask: Task<Void, Never>?
 
     var body: some View {
         Section {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: dp(6)) {
                 Label("Couldn’t Save Your Change", systemImage: "exclamationmark.triangle.fill")
                     .font(Font.hq(.headline))
                     .foregroundStyle(Color.hqRed)
@@ -101,22 +99,15 @@ struct SaveFailureSection: View {
                         .foregroundStyle(Color.hqLabel2)
                         .textSelection(.enabled)
                 }
-                HStack(spacing: 18) {
+                HStack(spacing: dp(20)) {
                     if detail != nil, !showDetail {
                         Button("Details") { showDetail = true }
                     }
-                    Button(copied ? "Copied" : "Copy") {
+                    Button("Copy") {
                         UIPasteboard.general.string = ["Couldn’t save your change", text, detail ?? ""].filter { !$0.isEmpty }
                             .joined(separator: "\n")
                         Haptics.play(.success)
-                        HQAnnounce.say("Copied")
-                        // "Copied" for two seconds, then "Copy" again.
-                        copied = true
-                        copiedTask?.cancel()
-                        copiedTask = Task {
-                            try? await Task.sleep(for: .seconds(2))
-                            if !Task.isCancelled { copied = false }
-                        }
+                        HQToast.copied()   // [toast] the one "Copied"
                     }
                     Spacer()
                     Button("Dismiss", action: dismiss).foregroundStyle(Color.hqLabel2)
@@ -127,9 +118,9 @@ struct SaveFailureSection: View {
                     }
                 }
                 .buttonStyle(.borderless)
-                .padding(.top, 4)
+                .padding(.top, dp(4))
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, dp(6))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(anchor)
             .id(anchor)
@@ -193,7 +184,7 @@ struct LoadFailureSection: View {
 
     var body: some View {
         Section {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: dp(8)) {
                 Text(title).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                 Text(text).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
                 Button("Try Again", action: retry)
@@ -201,7 +192,7 @@ struct LoadFailureSection: View {
                     .fontWeight(.semibold)
                     .accessibilityIdentifier("settings.load-retry")
             }
-            .padding(.vertical, 8)
+            .padding(.vertical, dp(8))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("settings.load-failure")
         }
@@ -214,11 +205,11 @@ struct LoadingSection: View {
 
     var body: some View {
         Section {
-            HStack(spacing: 10) {
+            HStack(spacing: dp(10)) {
                 ProgressView()
                 Text(text).foregroundStyle(Color.hqLabel2)
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, dp(6))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("settings.loading")
         }
@@ -258,7 +249,7 @@ struct ValueRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .center, spacing: dp(12)) {
                 if let systemImage {
                     // [mac] Stress test 2026-10-28 #58: the icon column every Settings row uses (Mixture of Agents'
                     // wide glyph sat off it). Owner 2026-11-01: on the iPhone too, the root's tiles, not blue glyphs.
@@ -313,7 +304,7 @@ struct SwitchRow: View {
 
     var body: some View {
         Toggle(isOn: $isOn) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: dp(2)) {
                 Text(title).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                 if let subtitle {
                     Text(subtitle).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)

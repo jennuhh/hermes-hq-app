@@ -29,7 +29,7 @@ public sealed record SkinOwnLookPair(SkinOwnLook Light, SkinOwnLook Dark)
 public sealed record Skin(string Id, string Label, string Description, string? SansFamily, SkinSeeds Light, SkinSeeds? Dark,
     SkinOwnLookPair? OwnLook = null)
 {
-    /// One palette only (Midnight, Ember, Mono, Slate, Cyberpunk): Light and Dark draw the same.
+    /// One palette only (Midnight, Ember, Mono, Slate, Cyberpunk, Lobster): Light and Dark draw the same.
     public bool HasOneLook => Dark == null;
 
     /// The theme card's tag for a one-palette skin: "Dark Only" / "Light Only", null otherwise.
@@ -66,12 +66,13 @@ public static partial class SkinCatalog
         ("codex", "Codex", "Clean white and deep graphite with crisp Codex blue", null),
         ("notion", "Notion", "Warm editorial ink in light and calm charcoal in dark", null),
         ("vercel", "Vercel", "Pure white and true OLED black with electric blue", null),
+        // Light Owl in light, Night Owl in dark (the Mac's, 2026-12-02).
+        ("night-owl", "Night Owl", "Light Owl paper by day, deep midnight navy by night", null),
         ("midnight", "Midnight", "Deep blue-violet with cool accents", null),
         ("ember", "Ember", "Warm crimson and bronze — forge vibes", null),
         ("mono", "Mono", "Clean grayscale — minimal and focused", null),
         ("slate", "Slate", "Cool slate blue — focused developer theme", null),
         ("cyberpunk", "Cyberpunk", "Neon green on black — matrix terminal", "Courier New"),
-        ("night-owl", "Night Owl", "Deep midnight navy with cool ice text and mint syntax", null),
         ("lobster", "Lobster", "Deep slate navy with crisp zinc text and coral red", null),
         ("ios", "Apple System", "Apple’s system colors, true black in dark, system blue", null),
         ("pastel-prism", "Pastel Prism", "Pastel ombré and Liquid Glass — blush, lavender, mint, baby blue, peach & buttercream", null),

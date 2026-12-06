@@ -26,6 +26,7 @@ internal sealed class DesktopPresence
     private ViewingChat? _reported;
     private bool _sending;
     private bool _again;
+    private int _generation;
     private DateTimeOffset _httpAbsentUntil = DateTimeOffset.MinValue;
     private DateTimeOffset _wsAbsentUntil = DateTimeOffset.MinValue;
     private DateTimeOffset _allUnsupportedUntil = DateTimeOffset.MinValue;
@@ -62,6 +63,7 @@ internal sealed class DesktopPresence
 
     public void Reset()
     {
+        Interlocked.Increment(ref _generation);
         _timer?.Stop();
         _reported = null;
         _httpAbsentUntil = DateTimeOffset.MinValue;
@@ -72,6 +74,7 @@ internal sealed class DesktopPresence
 
     public void StopForQuit()
     {
+        Interlocked.Increment(ref _generation);
         _timer?.Stop();
         _timer = null;
         var hadReport = _reported != null;
@@ -106,28 +109,31 @@ internal sealed class DesktopPresence
         }
 
         _sending = true;
-        _ = RunStepAsync(client, step, openChat);
+        var gen = Volatile.Read(ref _generation);
+        _ = RunStepAsync(client, step, openChat, gen);
     }
 
-    private async Task RunStepAsync(HermesClient client, ViewingStep step, ViewingChat? fallbackChat)
+    private async Task RunStepAsync(HermesClient client, ViewingStep step, ViewingChat? fallbackChat, int gen)
     {
         try
         {
             if (step.Kind == ViewingStepKind.Report && step.Chat is { } chat)
             {
-                var ok = await SendReportAsync(client, chat).ConfigureAwait(false);
+                var ok = await SendReportAsync(client, chat, gen).ConfigureAwait(false);
                 // If an older hermes-hq-push refused wildcard '*', remember for an hour and retry with open chat if any.
-                if (!ok && chat == ViewingRules.AllChatsTarget && DateTimeOffset.UtcNow < _allUnsupportedUntil && fallbackChat != null)
+                if (!ok && Volatile.Read(ref _generation) == gen && chat == ViewingRules.AllChatsTarget && DateTimeOffset.UtcNow < _allUnsupportedUntil && fallbackChat != null)
                 {
                     chat = fallbackChat;
-                    ok = await SendReportAsync(client, chat).ConfigureAwait(false);
+                    ok = await SendReportAsync(client, chat, gen).ConfigureAwait(false);
                 }
-                _reported = ok ? chat : null;
+                if (Volatile.Read(ref _generation) == gen)
+                    _reported = ok ? chat : null;
             }
             else if (step.Kind == ViewingStepKind.Clear)
             {
-                await SendClearAsync(client).ConfigureAwait(false);
-                _reported = null;
+                await SendClearAsync(client, gen).ConfigureAwait(false);
+                if (Volatile.Read(ref _generation) == gen)
+                    _reported = null;
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -144,7 +150,7 @@ internal sealed class DesktopPresence
         }
     }
 
-    private async Task<bool> SendReportAsync(HermesClient client, ViewingChat chat)
+    private async Task<bool> SendReportAsync(HermesClient client, ViewingChat chat, int gen)
     {
         if (DateTimeOffset.UtcNow >= _wsAbsentUntil)
         {
@@ -155,16 +161,16 @@ internal sealed class DesktopPresence
                 ["profile"] = chat.Profile,
                 ["ttl"] = ViewingRules.WsTtlSeconds,
             };
-            var wsResult = await TrySendWsAsync(client, payload).ConfigureAwait(false);
+            var wsResult = await TrySendWsAsync(client, payload, gen).ConfigureAwait(false);
             if (wsResult == WsResult.Ok) return true;
-            if (wsResult == WsResult.InvalidWildcard)
+            if (wsResult == WsResult.InvalidWildcard && Volatile.Read(ref _generation) == gen)
             {
                 _allUnsupportedUntil = DateTimeOffset.UtcNow.AddHours(1);
                 return false;
             }
         }
 
-        if (DateTimeOffset.UtcNow < _httpAbsentUntil) return false;
+        if (Volatile.Read(ref _generation) != gen || DateTimeOffset.UtcNow < _httpAbsentUntil) return false;
         try
         {
             var body = new JsonObject
@@ -178,20 +184,23 @@ internal sealed class DesktopPresence
                 ViewingRules.ViewingRoute(_deviceId),
                 body: body,
                 timeout: TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-            if (ans.Status is 404 or 405 or 501)
-                _httpAbsentUntil = DateTimeOffset.UtcNow.AddHours(1);
-            else if (ans.Status == 400 && chat == ViewingRules.AllChatsTarget)
-                _allUnsupportedUntil = DateTimeOffset.UtcNow.AddHours(1);
+            if (Volatile.Read(ref _generation) == gen)
+            {
+                if (ans.Status is 404 or 405 or 501)
+                    _httpAbsentUntil = DateTimeOffset.UtcNow.AddHours(1);
+                else if (ans.Status == 400 && chat == ViewingRules.AllChatsTarget)
+                    _allUnsupportedUntil = DateTimeOffset.UtcNow.AddHours(1);
+            }
             return ans.Ok;
         }
         catch (GatewayException ex) when (ex.Status is 404 or 405 or 501)
         {
-            _httpAbsentUntil = DateTimeOffset.UtcNow.AddHours(1);
+            if (Volatile.Read(ref _generation) == gen) _httpAbsentUntil = DateTimeOffset.UtcNow.AddHours(1);
             return false;
         }
         catch (GatewayException ex) when (ex.Status == 400 && chat == ViewingRules.AllChatsTarget)
         {
-            _allUnsupportedUntil = DateTimeOffset.UtcNow.AddHours(1);
+            if (Volatile.Read(ref _generation) == gen) _allUnsupportedUntil = DateTimeOffset.UtcNow.AddHours(1);
             return false;
         }
         catch (Exception)
@@ -200,12 +209,12 @@ internal sealed class DesktopPresence
         }
     }
 
-    private async Task SendClearAsync(HermesClient client)
+    private async Task SendClearAsync(HermesClient client, int gen)
     {
         if (_ws is { State: WebSocketState.Open })
         {
             var payload = new JsonObject { ["active"] = false };
-            var wsResult = await TrySendWsAsync(client, payload).ConfigureAwait(false);
+            var wsResult = await TrySendWsAsync(client, payload, gen).ConfigureAwait(false);
             await CloseSocketAsync().ConfigureAwait(false);
             if (wsResult == WsResult.Ok) return;
         }
@@ -227,30 +236,39 @@ internal sealed class DesktopPresence
 
     private enum WsResult { Ok, Unavailable, InvalidWildcard }
 
-    private async Task<WsResult> TrySendWsAsync(HermesClient client, JsonObject payload)
+    private async Task<WsResult> TrySendWsAsync(HermesClient client, JsonObject payload, int gen)
     {
-        var uri = ViewingRules.ViewingSocketUri(client.Session.Address.Base, _deviceId);
-        if (uri == null) return WsResult.Unavailable;
+        var baseUri = ViewingRules.ViewingSocketUri(client.Session.Address.Base, _deviceId, client.Session.Address.BasePath);
+        if (baseUri == null) return WsResult.Unavailable;
 
         await _wsLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (_ws == null || _ws.State != WebSocketState.Open || _wsUri != uri)
+            if (Volatile.Read(ref _generation) != gen) return WsResult.Unavailable;
+            if (_ws == null || _ws.State != WebSocketState.Open || _wsUri != baseUri)
             {
                 await DisposeSocketLockedAsync().ConfigureAwait(false);
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                string? ticket = null;
+                try { ticket = await client.Session.MintTicketAsync(TimeSpan.FromSeconds(5), cts.Token).ConfigureAwait(false); }
+                catch (Exception) { }
+                if (Volatile.Read(ref _generation) != gen) return WsResult.Unavailable;
+                var connectUri = ViewingRules.ViewingSocketUri(client.Session.Address.Base, _deviceId, client.Session.Address.BasePath, ticket);
+                if (connectUri == null) return WsResult.Unavailable;
+
                 var ws = new ClientWebSocket();
                 ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(25);
-                if (client.Session.CookieHeader(uri) is { Length: > 0 } cookie)
+                if (client.Session.CookieHeader(connectUri) is { Length: > 0 } cookie)
                     ws.Options.SetRequestHeader("Cookie", cookie);
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 try
                 {
-                    await ws.ConnectAsync(uri, cts.Token).ConfigureAwait(false);
+                    await ws.ConnectAsync(connectUri, cts.Token).ConfigureAwait(false);
                 }
                 catch (WebSocketException)
                 {
                     ws.Dispose();
-                    _wsAbsentUntil = DateTimeOffset.UtcNow.AddHours(1);
+                    if (Volatile.Read(ref _generation) == gen)
+                        _wsAbsentUntil = DateTimeOffset.UtcNow.AddHours(1);
                     return WsResult.Unavailable;
                 }
                 catch (Exception)
@@ -259,7 +277,7 @@ internal sealed class DesktopPresence
                     return WsResult.Unavailable;
                 }
                 _ws = ws;
-                _wsUri = uri;
+                _wsUri = baseUri;
             }
 
             var bytes = Encoding.UTF8.GetBytes(payload.ToJsonString());

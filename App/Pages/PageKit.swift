@@ -22,7 +22,7 @@ extension HQPalette {
     /// [Mac AAA 2026-11-16] `Color.hqHeadCount` for UIKit heads (Kanban's columns, Artifacts' Unavailable).
     @MainActor static func headCount(phone: UIColor = HQPalette.label2) -> UIColor {
         guard DeviceWord.isMac else { return phone }
-        return HQAccessibility.increaseContrast ? label2 : label2.withAlphaComponent(0.75)
+        return HQAccessibility.increaseContrast ? label2 : label2.withAlphaComponent(0.8)
     }
 }
 
@@ -191,176 +191,45 @@ enum PagesHaptics {
 
 // MARK: - HUD, Undo pill, notice
 
-/// A short result out of sight ("Run Started", "Copied"): a glass capsule centred above the tab bar, 1.5 s.
-final class PagesHUD: UIView {
-    private let glass: UIVisualEffectView = {
-        let view = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
-        view.cornerConfiguration = .capsule()
-        return view
-    }()
-    private let stack = UIStackView()
-    private let label = UILabel()
-    private var hideWork: DispatchWorkItem?
-
-    private let detailLabel = UILabel()
-
-    private init(text: String, detail: String?, symbol: String?) {
-        super.init(frame: .zero)
-        accessibilityIdentifier = "pages.hud"
-        addSubview(glass)
-        glass.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .horizontal
-        stack.spacing = 8
-        stack.alignment = .center
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        glass.contentView.addSubview(stack)
-        if let symbol {
-            let image = UIImageView(image: UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(textStyle: .subheadline, scale: .medium)))
-            image.tintColor = HQPalette.label
-            image.contentMode = .center
-            image.setContentHuggingPriority(.required, for: .horizontal)
-            image.setContentCompressionResistancePriority(.required, for: .horizontal)
-            stack.addArrangedSubview(image)
-        }
-        label.text = text
-        label.font = HQFont.preferred(.subheadline).pagesWeight(.semibold)
-        label.adjustsFontForContentSizeCategory = true
-        label.textColor = HQPalette.label
-        label.numberOfLines = 2
-        if let detail {
-            // A hint under the result (the archive pill: "Archived tasks are on the desktop board.").
-            detailLabel.text = detail
-            detailLabel.font = HQFont.preferred(.footnote)
-            detailLabel.adjustsFontForContentSizeCategory = true
-            detailLabel.textColor = HQPalette.label2
-            detailLabel.numberOfLines = 0
-            let words = UIStackView(arrangedSubviews: [label, detailLabel])
-            words.axis = .vertical
-            words.spacing = 1
-            words.alignment = .leading
-            stack.addArrangedSubview(words)
-        } else {
-            stack.addArrangedSubview(label)
-        }
-        // UX study #152: a notice with an action (Undo, Cancel) is the Undo pill (`UndoPill`), not this HUD.
-        NSLayoutConstraint.activate([
-            glass.topAnchor.constraint(equalTo: topAnchor), glass.bottomAnchor.constraint(equalTo: bottomAnchor),
-            glass.leadingAnchor.constraint(equalTo: leadingAnchor), glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: 10),
-            stack.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -10),
-            stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -18),
-        ])
-        isAccessibilityElement = true
-        accessibilityLabel = detail.map { "\(text). \($0)" } ?? text
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    private static weak var current: PagesHUD?
-
-    /// Shows a HUD over `controller`'s tab bar controller (or its window).
+/// A short result out of sight ("Run Started"): the app's one toast (`HQToast`) over the tab bar, a thin forwarder
+/// kept for its callers. `lift`: points more above the foot (a sheet's own button row, which it would sit on).
+enum PagesHUD {
     @discardableResult
-    /// `lift`: points more above the foot (a sheet's own button row, which it would sit on).
     static func show(_ text: String, detail: String? = nil, symbol: String? = nil, from controller: UIViewController,
-                     duration: TimeInterval? = nil, lift: CGFloat = 0) -> PagesHUD? {
-        // A tab bar controller passed itself (an action's result host, `JobActions.resultHost`) hosts it directly.
-        let tabs = (controller as? UITabBarController) ?? controller.tabBarController
-        guard let host = tabs?.view ?? controller.view.window ?? controller.view else { return nil }
-        current?.dismiss(animated: false)
-        let hud = PagesHUD(text: text, detail: detail, symbol: symbol)
-        hud.translatesAutoresizingMaskIntoConstraints = false
-        hud.alpha = 0
-        host.addSubview(hud)
-        // [jobs] The bar the HUD sits over must share the host's view tree. With Desktop Look on, the system tab bar is
-        // hidden (it is not under `host` then: a constraint to it stopped the app) and the docked bar stands in for it.
-        let docked = host.subviews.last { $0 is DesktopTabBar && !$0.isHidden }
-        let tabBar = docked ?? tabs.flatMap { tabs -> UIView? in
-            let bar = tabs.tabBar
-            return !tabs.isTabBarHidden && !bar.isHidden && bar.isDescendant(of: host) ? bar : nil
-        }
-        let bottom = tabBar.map { hud.bottomAnchor.constraint(equalTo: $0.topAnchor, constant: -12) }
-            ?? hud.bottomAnchor.constraint(equalTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -16 - lift)
-        NSLayoutConstraint.activate([
-            hud.centerXAnchor.constraint(equalTo: host.centerXAnchor), bottom,
-            hud.leadingAnchor.constraint(greaterThanOrEqualTo: host.leadingAnchor, constant: 24),
-        ])
-        if detail != nil { hud.glass.cornerConfiguration = .uniformCorners(radius: .fixed(22)) }   // two lines: a rounded card
-        current = hud
-        UIView.animate(withDuration: HQMotion.fade) { hud.alpha = 1 }   // motion-ok: opacity only
-        HQAnnounce.say(detail.map { "\(text). \($0)" } ?? text)
-        var shown = duration ?? 1.5
-        #if DEBUG
-        // UI tests (`-HQPagesHUDSeconds 6`): a HUD outlasts the runner's wait for the app to settle after a tap.
-        let longer = UserDefaults.standard.double(forKey: "HQPagesHUDSeconds")
-        if longer > 0 { shown = max(shown, longer) }
-        #endif
-        let work = DispatchWorkItem { [weak hud] in hud?.dismiss() }
-        hud.hideWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + shown, execute: work)
-        return hud
-    }
-
-    func dismiss(animated: Bool = true) {
-        hideWork?.cancel()
-        guard animated else { removeFromSuperview(); return }
-        UIView.animate(withDuration: HQMotion.pane, animations: { self.alpha = 0 }, completion: { _ in self.removeFromSuperview() })   // motion-ok: opacity only
+                     duration: TimeInterval? = nil, lift: CGFloat = 0) -> HQToast? {
+        HQToast.show(text, symbol: symbol, detail: detail, duration: duration.map { .seconds($0) } ?? .auto, in: controller,
+                     lift: lift, identifier: "pages.hud")
     }
 }
 
-/// A one-line notice under the bar ("Couldn't refresh. Showing what was saved."), 3 s, native glass.
+/// A notice about the page ("Couldn't refresh. Showing what was saved."): the app's one toast, over the screen `view`
+/// belongs to. A long one stays long enough to read (the toast's clock).
 @MainActor
 final class PageNoticeHost {
-    private let toast = ChatNoticeToast()
     private weak var view: UIView?
 
     init(in view: UIView) {
         self.view = view
-        toast.translatesAutoresizingMaskIntoConstraints = false
-        toast.accessibilityIdentifier = "pages.notice"
-        view.addSubview(toast)
-        NSLayoutConstraint.activate([
-            toast.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-            toast.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            toast.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 24),
-        ])
     }
 
-    func show(_ text: String, seconds: TimeInterval = 3) {
-        view?.bringSubviewToFront(toast)
-        // Verify round 2: the can't-reach words are three lines; two cut them off mid-sentence. The whole reason shows,
-        // and a long one stays long enough to read.
-        toast.show(text, duration: text.count > 80 ? max(seconds, 5) : seconds, spinner: false, lines: 0)
+    func show(_ text: String, seconds: TimeInterval? = nil) {
+        HQToast.show(text, duration: seconds.map { .seconds(max($0, HQToast.seconds(for: text, action: false))) } ?? .auto,
+                     over: view, identifier: "pages.notice")
     }
 
-    /// [task-ideas] With a move ("Added … · Show"): tappable, held while touched, as the chat's notices with an action.
+    /// [task-ideas] With a move ("Added … · Show"): tappable, held while touched, as every toast with an action.
     func show(_ text: String, seconds: TimeInterval = 5, action: (title: String, handler: () -> Void)) {
-        view?.bringSubviewToFront(toast)
-        toast.show(text, duration: max(seconds, 5), spinner: false, action: action, lines: 0)
+        HQToast.show(text, action: (action.title, action.handler), duration: .seconds(max(seconds, 5)), over: view,
+                     identifier: "pages.notice")
     }
 }
 
 // MARK: - States
 
 enum PageStates {
-    /// Load failed with nothing cached: the reason in words, Try Again and Copy Details.
+    /// Load failed with nothing cached: the reason in words, Try Again and Copy Details (`HQEmptyState.error`).
     static func error(title: String, reason: String, retry: @escaping () -> Void) -> UIContentUnavailableConfiguration {
-        var config = UIContentUnavailableConfiguration.empty().hqScaled()
-        config.image = UIImage(systemName: "exclamationmark.triangle")
-        config.text = title
-        config.secondaryText = reason
-        var button = UIButton.Configuration.hqMacPush(or: .hqFilled(), capsule: true)   // [mac] Stress test 2026-10-28 #55 (round 6)
-        button.title = "Try Again"
-        config.button = button
-        config.buttonProperties.primaryAction = UIAction { _ in retry() }
-        var copy = UIButton.Configuration.hqMacPush(or: .plain())   // [mac] Stress test 2026-10-28 #55 (round 6): a push button, not a link
-        copy.title = "Copy Details"
-        config.secondaryButton = copy
-        config.secondaryButtonProperties.primaryAction = UIAction { _ in
-            UIPasteboard.general.string = "\(title)\n\(scrubbed(reason))"
-            PagesHaptics.success()
-        }
-        return config
+        HQEmptyState.error(title: title, reason: reason, retry: retry)
     }
 
     /// Details never carry a token or cookie.
@@ -370,22 +239,16 @@ enum PageStates {
         return RX.c(#"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"#).replace(pairs, with: "Bearer …")
     }
 
-    /// `titleFont`: nil keeps the preset's own title style; pass one to match a lighter empty state elsewhere
-    /// (item 10: the Commands sheet's title read larger and heavier than Capabilities' "No Skills Installed").
+    /// [design-study step 2] The one empty state (`HQEmptyState.configuration`). `titleFont`: a lighter title for a
+    /// sheet that asks for one (item 10: Commands beside Capabilities).
     static func empty(symbol: String, title: String, text: String, titleFont: UIFont? = nil) -> UIContentUnavailableConfiguration {
-        var config = UIContentUnavailableConfiguration.empty().hqScaled()
-        config.image = UIImage(systemName: symbol)
-        config.text = title
-        config.secondaryText = text
+        var config = HQEmptyState.configuration(symbol: symbol, title: title, text: text)
         if let titleFont { config.textProperties.font = titleFont }
         return config
     }
 
     static func searchMiss(_ words: String, text: String = "Check the spelling, or try another word.") -> UIContentUnavailableConfiguration {
-        var config = UIContentUnavailableConfiguration.search().hqScaled()
-        config.text = "No Results for “\(words)”"
-        config.secondaryText = text
-        return config
+        HQEmptyState.search(words, text: text)
     }
 }
 
@@ -393,35 +256,18 @@ enum PageStates {
 /// (MoreSkeleton's line). `update` on every reload: while loading it arms once; otherwise it resets.
 @MainActor
 final class SlowLoadClock {
-    private var timer: Timer?
-    private(set) var slow = false
+    private lazy var delay = HQDelayedShow(after: RosterStateCopy.slowAfter, onShow: { [weak self] in
+        HQAnnounce.say(RosterStateCopy.slowPage)
+        self?.onSlow?()
+    })
+    var slow: Bool { delay.isShown }
     /// The 15 s have passed: the list redraws with the slow line.
     var onSlow: (() -> Void)?
 
-    func update(loading: Bool) {
-        guard loading else { restart(); return }
-        guard timer == nil, !slow else { return }
-        let timer = Timer(timeInterval: RosterStateCopy.slowAfter, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.timer = nil
-                self.slow = true
-                HQAnnounce.say(RosterStateCopy.slowPage)
-                self.onSlow?()
-            }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
-    }
+    func update(loading: Bool) { delay.update(waiting: loading) }
 
     /// Try Again (or the read ended): the line goes and the 15 s start over.
-    func restart() {
-        timer?.invalidate()
-        timer = nil
-        slow = false
-    }
-
-    isolated deinit { timer?.invalidate() }
+    func restart() { delay.reset() }
 }
 
 /// UX study #206: the slow line over a shortened skeleton, with Try Again (MoreSkeleton's, and the Jobs list's).
@@ -430,7 +276,7 @@ struct PageSlowNote: View {
     var identifier = "more.page.slow"
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: dp(10)) {
             Text(RosterStateCopy.slowPage)
                 .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -443,47 +289,34 @@ struct PageSlowNote: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .hqPictureBacking()   // [backdrop-cards]
         .padding(.horizontal, Backdrop.app.cards && Backdrop.app.shows ? BackdropCards.side : ListGutter.side)   // [backdrop-cards] as wide as a card
-        .padding(.vertical, 12)
+        .padding(.vertical, dp(12))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(identifier)
     }
 }
 
-/// Skeleton rows shaped like the page's rows (title bar + shorter subtitle bar; a leading tile on Artifacts).
+/// Skeleton rows shaped like the page's rows (title bar + shorter subtitle bar; a leading tile on Artifacts), drawn
+/// with the one placeholder (`HQSkeleton`) and its light, which every row shows in step.
 struct PageSkeletonRow: View {
     var tile: Bool = false
-    @State private var dim = false
 
-    /// [settings] The decorative pulse: off under Reduce Motion and while the phone saves power.
-    private func pulse() {
-        if HQMotion.decorativeStill {
-            var still = Transaction(); still.disablesAnimations = true
-            withTransaction(still) { dim = false }
-        } else if !dim {
-            withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { dim = true }   // motion-ok: decorativeStill above
-        }
-    }
     var body: some View {
-        HStack(spacing: 14) {
-            if tile { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.hqFill3).frame(width: 36, height: 36) }
+        HStack(spacing: dp(14)) {
+            if tile { HQSkeletonBar(width: dp(36), height: dp(36), radius: HQSkeleton.blockRadius) }
             GeometryReader { geo in
-                VStack(alignment: .leading, spacing: 6) {
-                    RoundedRectangle(cornerRadius: 6).fill(Color.hqFill3).frame(width: geo.size.width * 0.55, height: 15)
-                    RoundedRectangle(cornerRadius: 6).fill(Color.hqFill3).frame(width: geo.size.width * 0.8, height: 12)
+                VStack(alignment: .leading, spacing: dp(6)) {
+                    HQSkeletonBar(width: geo.size.width * 0.55, height: dp(15))
+                    HQSkeletonBar(width: geo.size.width * 0.8, height: dp(12))
                 }
                 .frame(maxHeight: .infinity)
             }
         }
         // [ui-sizing 2026-11-09] 52 pt, as the Tasks and Jobs rows it stands in for (and Artifacts' with its tile): at
         // 68 the page jumped as the rows came in.
-        .frame(height: tile ? 36 : 33)
-        .padding(.vertical, 10)
+        .frame(height: tile ? dp(36) : dp(33))
+        .padding(.vertical, dp(10))
         .padding(.horizontal, ListGutter.side)
-        .opacity(dim ? 0.45 : 1)
-        .onAppear { pulse() }
-        // [settings] Saving power stops the pulse; it starts again when saving ends (3x-settings §3).
-        .onReceive(NotificationCenter.default.publisher(for: PowerState.changed)) { _ in pulse() }
-        .accessibilityHidden(true)
+        .hqSkeletonShine()
     }
 }
 
@@ -495,7 +328,7 @@ struct RowMoreButton<Items: View>: View {
         Menu(content: items) {
             Image(systemName: "ellipsis")
                 .hqSymbolFont(20, weight: .semibold, cap: 28)
-                .frame(width: 44, height: 44)
+                .frame(width: dp(44), height: dp(44))
                 .contentShape(Circle())
         }
         .foregroundStyle(Color.hqLabel2)
@@ -512,10 +345,10 @@ struct HeaderMoreButton<Items: View>: View {
     var identifier: String
     /// The glyph at the default text size; it grows with the text up to `cap`, so it never crowds the name.
     var glyph: CGFloat = 15
-    var cap: CGFloat = 22
+    var cap: CGFloat = dp(22)
     /// The touch's width: 44 pt; the Mac's project header takes a pointer's smaller frame.
-    var width: CGFloat = 44
-    var height: CGFloat = 44
+    var width: CGFloat = dp(44)
+    var height: CGFloat = dp(44)
     var above: CGFloat = 0
     @ViewBuilder var items: () -> Items
 

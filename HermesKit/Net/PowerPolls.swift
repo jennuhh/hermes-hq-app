@@ -13,8 +13,31 @@ import UIKit   // [diagnostics] only for the became-active notification's name
 
     /// Tests and the DEBUG launch argument `-HQDebugPowerSaving YES|NO` set this; nil reads the phone.
     var override: Bool? { didSet { if oldValue != override { publish() } } }
+    /// Tests may override thermal state independently to exercise `.fair` early-throttle paths.
+    var thermalOverride: ProcessInfo.ThermalState?
     private(set) var saving = false
+
+    /// Low Power Mode, or a phone that is already warming up (`.fair`, `.serious`, or `.critical`).
+    /// Used by frame-rate caps and streaming layout throttles to step down gently before `.serious` thermal throttling.
+    var isWarmOrSaving: Bool {
+        if let thermalOverride { return saving || Self.warmOrSaving(lowPower: false, thermal: thermalOverride) }
+        if let override { return override }
+        guard !observers.isEmpty else { return false }
+        return saving || ProcessInfo.processInfo.thermalState == .fair
+    }
     private var observers: [NSObjectProtocol] = []
+    private var listeners: [UUID: @MainActor () -> Void] = [:]
+
+    @discardableResult
+    func addListener(_ block: @escaping @MainActor () -> Void) -> UUID {
+        let id = UUID()
+        listeners[id] = block
+        return id
+    }
+
+    func removeListener(_ id: UUID) {
+        listeners.removeValue(forKey: id)
+    }
 
     /// `shared` follows the phone. Any other instance is a test's own: it changes only through `override`, so a test
     /// never slows a poll some other test is timing.
@@ -40,6 +63,11 @@ import UIKit   // [diagnostics] only for the became-active notification's name
     /// [diagnostics] The rule itself: Low Power Mode, or a phone that is hot (serious or critical).
     nonisolated static func saving(lowPower: Bool, thermal: ProcessInfo.ThermalState) -> Bool {
         lowPower || thermal == .serious || thermal == .critical
+    }
+
+    /// Low Power Mode, or any elevated thermal state (`.fair`, `.serious`, `.critical`).
+    nonisolated static func warmOrSaving(lowPower: Bool, thermal: ProcessInfo.ThermalState) -> Bool {
+        saving(lowPower: lowPower, thermal: thermal) || thermal == .fair
     }
 
     /// [diagnostics] What the `power` log event carries: both readings, in the web shell's words.
@@ -70,6 +98,7 @@ import UIKit   // [diagnostics] only for the became-active notification's name
         let now = override ?? (observers.isEmpty ? false : Self.read())
         guard now != saving else { return }
         saving = now
+        for block in listeners.values { block() }
         NotificationCenter.default.post(name: Self.changed, object: self)
     }
 }
@@ -86,6 +115,19 @@ nonisolated enum PowerPolls {
         guard saving else { return floored }
         let stretched = floored * saverFactor
         return cap.map { max(floored, min($0, stretched)) } ?? stretched
+    }
+
+    /// Coalescing tolerance for a timer/sleep wait of `seconds` (0 for sub-second test/animation waits; 20% capped at
+    /// 10 s for real waits so macOS can coalesce wakeups and engage App Nap).
+    static func tolerance(for seconds: TimeInterval) -> TimeInterval {
+        guard seconds >= 1 else { return 0 }
+        return min(10, seconds * 0.2)
+    }
+
+    static func tolerance(for duration: Duration) -> Duration {
+        let seconds = Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+        let t = tolerance(for: seconds)
+        return t > 0 ? .seconds(t) : .zero
     }
 
     /// The pure schedule behind `loop`: when the next run is due, and whether a power change makes it due now.
@@ -106,20 +148,27 @@ nonisolated enum PowerPolls {
         }
     }
 
-    /// Runs `work` every period while the returned task lives: sleeps one period, runs, repeats. A power change
-    /// re-arms it with the new period, and leaving saver runs at once when the slower schedule left it overdue.
+    /// Runs `work` every period while the returned task lives: sleeps one period, runs, repeats. A power or visibility
+    /// change re-arms it with the new period; while occluded/hidden/away on Mac it suspends with zero wakeups.
     @MainActor static func loop(every base: Duration, floor: Duration = PowerPolls.floor, cap: Duration? = nil,
-                                power: PowerState = .shared, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
-        Task { @MainActor in
+                                power: PowerState = .shared, visibility: AppVisibility? = nil,
+                                _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let vis = visibility ?? (power === PowerState.shared ? AppVisibility.shared : nil)
+        return Task { @MainActor in
             var schedule = Schedule(base: base, floor: floor, cap: cap, lastRun: ProcessInfo.processInfo.systemUptime)
             while !Task.isCancelled {
-                let wait = schedule.wait(now: ProcessInfo.processInfo.systemUptime, saving: power.saving)
+                if let vis, vis.isOccludedOrAway {
+                    await Self.waitUntilVisible(vis)
+                    if Task.isCancelled { return }
+                }
+                let effectiveSaving = power.saving || (vis?.isUnfocusedVisible ?? false)
+                let wait = schedule.wait(now: ProcessInfo.processInfo.systemUptime, saving: effectiveSaving)
                 if wait > 0 {
-                    // Sleep the wait, or until the power state changes (then the wait is worked out again).
-                    let changed = await Self.sleep(seconds: wait, power: power)
+                    let changed = await Self.sleep(seconds: wait, power: power, visibility: vis)
                     if Task.isCancelled { return }
                     if changed { continue }
                 }
+                if let vis, vis.isOccludedOrAway { continue }
                 schedule.lastRun = ProcessInfo.processInfo.systemUptime
                 await work()
             }
@@ -127,27 +176,59 @@ nonisolated enum PowerPolls {
     }
 
     /// One period of a poll that exists because something is on screen, for loops that keep their own shape: sleeps
-    /// `period(base)`, and a power change re-arms the wait from when it began (entering saver stretches it; leaving
-    /// saver with the poll overdue returns at once). Returns early when the task is cancelled.
+    /// `period(base)`, stretching while saving power or unfocused on Mac, and suspending completely while occluded,
+    /// hidden, or away. Returns early when the task is cancelled.
     @MainActor static func wait(_ base: Duration, floor: Duration = PowerPolls.floor, cap: Duration? = nil,
-                                power: PowerState = .shared) async {
+                                power: PowerState = .shared, visibility: AppVisibility? = nil) async {
+        let vis = visibility ?? (power === PowerState.shared ? AppVisibility.shared : nil)
         let schedule = Schedule(base: base, floor: floor, cap: cap, lastRun: ProcessInfo.processInfo.systemUptime)
         while !Task.isCancelled {
-            let wait = schedule.wait(now: ProcessInfo.processInfo.systemUptime, saving: power.saving)
+            if let vis, vis.isOccludedOrAway {
+                await Self.waitUntilVisible(vis)
+                if Task.isCancelled { return }
+            }
+            let effectiveSaving = power.saving || (vis?.isUnfocusedVisible ?? false)
+            let wait = schedule.wait(now: ProcessInfo.processInfo.systemUptime, saving: effectiveSaving)
             if wait <= 0 { return }
-            if await !Self.sleep(seconds: wait, power: power) { return }
+            if await !Self.sleep(seconds: wait, power: power, visibility: vis) {
+                if let vis, vis.isOccludedOrAway { continue }
+                return
+            }
         }
     }
 
-    /// Sleeps `seconds`; returns true when a power change cut it short.
-    @MainActor private static func sleep(seconds: TimeInterval, power: PowerState) async -> Bool {
+    /// Suspends with zero timer wakeups until `visibility.isVisible` becomes true or the task is cancelled.
+    @MainActor static func waitUntilVisible(_ visibility: AppVisibility = .shared) async {
+        guard visibility.isOccludedOrAway, !Task.isCancelled else { return }
         let woke = PowerWake()
-        let observer = NotificationCenter.default.addObserver(forName: PowerState.changed, object: power, queue: .main) { _ in
-            MainActor.assumeIsolated { woke.fire() }
+        let token = visibility.addListener {
+            if visibility.isVisible { woke.fire() }
         }
-        defer { NotificationCenter.default.removeObserver(observer) }
+        defer { visibility.removeListener(token) }
+        if visibility.isVisible { return }
+        _ = await withTaskCancellationHandler {
+            await woke.wait()
+        } onCancel: {
+            Task { @MainActor in woke.finish() }
+        }
+    }
+
+    /// Sleeps `seconds` (with coalescing tolerance); returns true when a power or visibility change cut it short.
+    @MainActor private static func sleep(seconds: TimeInterval, power: PowerState, visibility: AppVisibility?) async -> Bool {
+        let woke = PowerWake()
+        let powerToken = power.addListener { woke.fire() }
+        let visToken = visibility?.addListener { woke.fire() }
+        defer {
+            power.removeListener(powerToken)
+            if let visToken { visibility?.removeListener(visToken) }
+        }
+        let tol = tolerance(for: seconds)
         let sleeper = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(seconds))
+            if tol > 0 {
+                try? await Task.sleep(for: .seconds(seconds), tolerance: .seconds(tol))
+            } else {
+                try? await Task.sleep(for: .seconds(seconds))
+            }
             woke.finish()
         }
         defer { sleeper.cancel() }

@@ -77,7 +77,7 @@ struct GoalUpdateView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 Text("Update")
                     .font(Font.hq(.subheadline).weight(.semibold))
                     .foregroundStyle(Color.hqLabel2)
@@ -86,15 +86,15 @@ struct GoalUpdateView: View {
                 if DeviceWord.isMac {
                     Button(action: close) {
                         Image(systemName: "xmark").font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel2)
-                            .frame(width: 24, height: 24).contentShape(Rectangle())
+                            .frame(width: dp(24), height: dp(24)).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .hqIconLabel("Close")
                     .accessibilityIdentifier("sheet.close")
                 }
             }
-            .padding(.top, 16)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            .padding(.top, dp(16))
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 if model.measure.unit == "$" { Text("$").font(Font.hq(.title2).weight(.semibold)).foregroundStyle(Color.hqLabel2) }
                 TextField("Now", text: $model.text)
                     .keyboardType(.decimalPad)
@@ -103,7 +103,7 @@ struct GoalUpdateView: View {
                     .focused($focused)
                     .submitLabel(.done)
                     .onSubmit(commit)
-                    .accessibilityLabel("Where it stands now")
+                    .accessibilityLabel("Where It Stands Now")
                     .accessibilityIdentifier("goal.update.field")
                 if !model.measure.unit.isEmpty, model.measure.unit != "$" {
                     Text(model.measure.unit).font(Font.hq(.body)).foregroundStyle(Color.hqLabel2).lineLimit(1)
@@ -111,16 +111,16 @@ struct GoalUpdateView: View {
                 QuickAddButton(enabled: model.value != nil, saving: false, identifier: "goal.update.save", label: "Update", action: commit)
                     .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + HQFont.preferred(.title2).capHeight / 2 }
             }
-            .padding(.top, 6)
+            .padding(.top, dp(6))
             Text(wasLine)
                 .font(Font.hq(.footnote))
                 .foregroundStyle(Color.hqLabel2)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 4)
-                .padding(.bottom, 14)
+                .padding(.top, dp(4))
+                .padding(.bottom, dp(14))
                 .accessibilityIdentifier("goal.update.was")
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, dp(20))
         .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
@@ -218,7 +218,7 @@ struct GoalNumberView: View {
     }
 
     private func field(_ label: String, text: Binding<String>, prompt: String, field: Field, id: String, numeric: Bool) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: dp(12)) {
             Text(label).foregroundStyle(Color.hqLabel)
             TextField(label, text: text, prompt: Text(prompt))
                 .multilineTextAlignment(.trailing)
@@ -383,8 +383,8 @@ struct GoalEditView: View {
         let goal = model.goal
         Form {
             Section {
-                HStack(spacing: 10) {
-                    GoalMark(color: goal?.tint ?? .blue).font(Font.hq(.body)).frame(width: 24)
+                HStack(spacing: dp(10)) {
+                    GoalMark(color: goal?.tint ?? .blue).font(Font.hq(.body)).frame(width: dp(24))
                     TextField("Goal", text: $model.name)
                         .focused($naming)
                         .submitLabel(.done)
@@ -447,11 +447,11 @@ struct GoalTeamRows: View {
         Section {
             let who = GoalBots.whoLine(goal, botName: model.botName) ?? GoalBots.justMe
             Button { model.openTeam() } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     Text("Bots").foregroundStyle(Color.hqLabel)
                     Spacer(minLength: 8)
                     ForEach(goal.team.prefix(3), id: \.self) { face in
-                        HeadImage(raw: model.bots.first { $0.id == face }?.head, profile: face, size: 20).frame(width: 20, height: 20).accessibilityHidden(true)
+                        HeadImage(raw: model.bots.first { $0.id == face }?.head, profile: face, size: dp(20)).frame(width: dp(20), height: dp(20)).accessibilityHidden(true)
                     }
                     Text(goal.team.isEmpty ? "Add Bots" : who)
                         .foregroundStyle(goal.team.isEmpty ? Color.hqTintText : Color.hqLabel2).lineLimit(1)
@@ -518,11 +518,11 @@ struct GoalTeamRows: View {
     }
 
     private func row(_ label: String, value: String, face: String?) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: dp(8)) {
             Text(label).foregroundStyle(Color.hqLabel)
             Spacer(minLength: 8)
             if let face {
-                HeadImage(raw: model.bots.first { $0.id == face }?.head, profile: face, size: 20).frame(width: 20, height: 20).accessibilityHidden(true)
+                HeadImage(raw: model.bots.first { $0.id == face }?.head, profile: face, size: dp(20)).frame(width: dp(20), height: dp(20)).accessibilityHidden(true)
             }
             Text(value).foregroundStyle(Color.hqLabel2).lineLimit(1)
             Image(systemName: "chevron.right").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel3).accessibilityHidden(true)

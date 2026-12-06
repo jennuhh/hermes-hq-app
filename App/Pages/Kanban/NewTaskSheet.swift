@@ -202,7 +202,7 @@ struct NewTaskView: View {
                                 if !selected { PagesHaptics.selection() }
                                 model.who = name
                             } label: {
-                                VStack(spacing: 6) {
+                                VStack(spacing: dp(6)) {
                                     Group {
                                         if name.isEmpty {
                                             KanbanUnassignedAvatar(
@@ -216,7 +216,7 @@ struct NewTaskView: View {
                                         }
                                     }
                                     .frame(width: HQFont.scaled(44), height: HQFont.scaled(44))
-                                    .padding(3)
+                                    .padding(dp(4))
                                     Text(name.isEmpty ? "No One Yet" : model.botName(name))
                                         .font(Font.hq(.caption).weight(selected ? .semibold : .regular))
                                         .foregroundStyle(selected ? Color.hqTintText : Color.hqLabel2)
@@ -224,11 +224,11 @@ struct NewTaskView: View {
                                         .multilineTextAlignment(.center)
                                 }
                                 .frame(width: HQFont.scaled(76))   // [ui-sizing] × UI Scale, as its caption: names broke mid-word at 150 %
-                                .padding(.vertical, 6)
+                                .padding(.vertical, dp(6))
                                 // The chosen one sits on a soft tinted card, head and name together: a ring drawn
                                 // around the head was a rounded square that fit square heads and not round ones.
-                                .background(tileShape.fill(selected ? Color.hqTint.opacity(0.14) : .clear))
-                                .overlay(tileShape.strokeBorder(selected ? Color.hqTint.opacity(0.42) : .clear, lineWidth: HQShape.hairline))
+                                .background(tileShape.fill(selected ? Color.hqTint.opacity(0.12) : .clear))
+                                .overlay(tileShape.strokeBorder(selected ? Color.hqTint.opacity(0.4) : .clear, lineWidth: HQShape.hairline))
                                 .hqPointerFill(tileShape, on: !selected)
                                 // Mac pass 2026-11-14: the whole tile takes the click. A head is a UIKit view that takes
                                 // no touches, so a click on the face (not its name) went past the button to the form's
@@ -241,7 +241,7 @@ struct NewTaskView: View {
                             .accessibilityIdentifier(name.isEmpty ? "kanban.new.nobody" : "kanban.new.who.\(name)")
                         }
                 }
-                .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+                .listRowInsets(EdgeInsets(top: 0, leading: dp(8), bottom: 0, trailing: dp(8)))
             } header: { HQSectionLabel { Text("Who Does It") } } footer: { HQSectionFooter {
                 if model.who.isEmpty { Text("The task waits until you assign it.") }
             } }
@@ -254,7 +254,7 @@ struct NewTaskView: View {
                 DisclosureGroup("More Options", isExpanded: $model.more) {
                     // The task sheet's priority choices (a bare "0" field gave no hint which way goes first), and a
                     // line under each option saying what it does. Other Number… keeps any priority settable.
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: dp(4)) {
                         Menu {
                             Picker("Priority", selection: Binding(get: { model.priority }, set: { PagesHaptics.selection(); model.priority = $0 })) {
                                 ForEach(Array(Set([0, 1, 2, 3, 5, 10, model.priority])).sorted(), id: \.self) { value in
@@ -264,7 +264,7 @@ struct NewTaskView: View {
                             Button("Other Number…") { model.askPriority() }
                         } label: {
                             LabeledContent("Priority") {
-                                HStack(spacing: 5) {
+                                HStack(spacing: dp(6)) {
                                     if model.priority > 0 {
                                         Image(systemName: "flag.fill")
                                             .font(Font.hq(.caption))
@@ -281,8 +281,8 @@ struct NewTaskView: View {
                         .accessibilityIdentifier("kanban.new.priority")
                         Text("Higher goes first.").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     }
-                    .padding(.vertical, 2)
-                    VStack(alignment: .leading, spacing: 4) {
+                    .padding(.vertical, dp(2))
+                    VStack(alignment: .leading, spacing: dp(4)) {
                         LabeledContent("Skills") {
                             TextField("translation, github", text: $model.skills)
                                 .textInputAutocapitalization(.never)
@@ -292,17 +292,17 @@ struct NewTaskView: View {
                         Text("Skills the bot loads for this task, separated by commas.")
                             .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     }
-                    .padding(.vertical, 2)
-                    VStack(alignment: .leading, spacing: 4) {
+                    .padding(.vertical, dp(2))
+                    VStack(alignment: .leading, spacing: dp(4)) {
                         Toggle("Goal Mode", isOn: Binding(get: { model.goal }, set: { PagesHaptics.selection(); model.goal = $0 }))
                         Text("The bot keeps working until a judge agrees the task is done.")
                             .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, dp(2))
                     Text("The task uses this board’s workspace and the bot’s own model. Change those on the desktop board.")
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.top, 2)
+                        .padding(.top, dp(2))
                 }
             }
         }
@@ -320,13 +320,13 @@ private struct WhoStrip<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         if DeviceWord.isMac {
-            PagesFlowLayout(spacing: 4, lineSpacing: 4) { content }
-                .padding(.vertical, 6)
+            PagesFlowLayout(spacing: dp(4), lineSpacing: 4) { content }
+                .padding(.vertical, dp(6))
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 4) { content }
-                    .padding(.vertical, 6)
+                HStack(alignment: .top, spacing: dp(4)) { content }
+                    .padding(.vertical, dp(6))
             }
         }
     }

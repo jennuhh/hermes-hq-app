@@ -78,8 +78,6 @@ enum FailureAlert {
 struct FailureDetailsView: View {
     var title: String
     var text: String
-    @State private var copied = false
-    @State private var copiedTask: Task<Void, Never>?
 
     var body: some View {
         List {
@@ -87,22 +85,15 @@ struct FailureDetailsView: View {
                 Text(text)
                     .font(Font.hq(.body).monospaced())
                     .textSelection(.enabled)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, dp(12))
             } header: { HQSectionLabel {
                 Text(title)
             } }
             Section {
-                Button(copied ? "Copied" : "Copy") {
+                Button("Copy") {
                     UIPasteboard.general.string = text
                     Haptics.play(.success)
-                    HQAnnounce.say("Copied")
-                    copied = true
-                    // "Copied" for two seconds, then "Copy" again (as Diagnostics' Copy).
-                    copiedTask?.cancel()
-                    copiedTask = Task {
-                        try? await Task.sleep(for: .seconds(2))
-                        if !Task.isCancelled { copied = false }
-                    }
+                    HQToast.copied()   // [toast] the one "Copied"
                 }
             }
         }

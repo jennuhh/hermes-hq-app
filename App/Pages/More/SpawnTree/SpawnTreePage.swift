@@ -45,6 +45,8 @@ final class SpawnTreeModel {
     private(set) var now = Date().timeIntervalSince1970
 
     @ObservationIgnored var interval: Duration = .seconds(3)
+    /// [battery] Slower backstop when no subagents are active (`subagent.*` events still wake immediately).
+    @ObservationIgnored var idleInterval: Duration = .seconds(15)
     @ObservationIgnored var errorInterval: Duration = .seconds(10)
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var events: Task<Void, Never>?
@@ -70,11 +72,17 @@ final class SpawnTreeModel {
         guard observers.isEmpty else { return }
         let center = NotificationCenter.default
         #if targetEnvironment(macCatalyst)
-        // [mac] Mac polish #84: in view beside another app it keeps refreshing; hidden or minimized it stops.
-        let (resumes, pauses) = (UIApplication.willEnterForegroundNotification, UIApplication.didEnterBackgroundNotification)
+        // [battery] Mac polish #84 + occlusion: visible beside another app keeps refreshing (3× slower via PowerPolls);
+        // occluded, hidden, minimized, or asleep pauses cleanly.
+        observers = [
+            center.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    if AppVisibility.shared.isVisible { self?.start() } else { self?.stop() }
+                }
+            },
+        ]
         #else
         let (resumes, pauses) = (UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification)
-        #endif
         observers = [
             center.addObserver(forName: resumes, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.start() }
@@ -83,6 +91,7 @@ final class SpawnTreeModel {
                 MainActor.assumeIsolated { self?.stop() }
             },
         ]
+        #endif
     }
 
     func disappear() {
@@ -92,13 +101,14 @@ final class SpawnTreeModel {
     }
 
     private func start() {
-        guard loop == nil, UIApplication.shared.applicationState != .background else { return }
+        guard loop == nil, UIApplication.shared.applicationState != .background, AppVisibility.shared.isVisible else { return }
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
                 await self.read()
-                // [perf] Stretched in Low Power Mode or when the phone is hot, like every other page poll.
-                await PowerPolls.wait(self.lastFailed ? self.errorInterval : self.interval, floor: .zero)
+                // [perf] Stretched in Low Power Mode, unfocused, or idle (when no active subagents are running).
+                let wait = self.lastFailed ? self.errorInterval : (self.tree.active > 0 ? self.interval : max(self.interval, self.idleInterval))
+                await PowerPolls.wait(wait, floor: .zero)
             }
         }
         let client = context.client
@@ -177,10 +187,12 @@ final class SpawnTreeModel {
         var sessions: [String: SpawnTree.Session] = [:]
         for session in context.services.sessions { sessions[session.id] = SpawnTree.Session(profile: session.profile, title: session.title) }
         let built = SpawnTree.build(answers: good, sessions: sessions)
-        now = Date().timeIntervalSince1970
         if built != tree {
             AppLog.trace("pages", "spawn tree read: \(good.count) of \(profiles.count) bots, \(built.total) subagents, \(built.active) active")
+            now = Date().timeIntervalSince1970
             tree = built
+        } else if built.active > 0 {
+            now = Date().timeIntervalSince1970
         }
         load = .ready
     }
@@ -242,27 +254,27 @@ struct SpawnTreeView: View {
             Section {
                 if model.refreshFailed {
                     Text("Couldn’t refresh. Showing the last list.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                        .padding(.vertical, 3)
+                        .padding(.vertical, dp(4))
                         .accessibilityIdentifier("spawn-tree.refresh-failed")
                 }
                 Text(model.tree.header)
                     .font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
                     .accessibilityIdentifier("spawn-tree.header")
                 if model.tree.paused {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                         Image(systemName: "pause.circle.fill").foregroundStyle(Color.hqOrange).accessibilityHidden(true)
                         Text("New subagents are paused on this gateway.").foregroundStyle(Color.hqLabel)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, dp(6))
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("spawn-tree.paused")
                 }
             }
             if model.tree.isEmpty {
                 Section {
-                    Text("No live subagents.").foregroundStyle(Color.hqLabel2).padding(.vertical, 6)
+                    Text("No live subagents.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(6))
                 }
             }
             ForEach(model.tree.bots) { bot in
@@ -283,8 +295,8 @@ struct SpawnTreeView: View {
                         }
                     }
                 } header: { HQSectionLabel {
-                    HStack(spacing: 8) {
-                        HeadImage(raw: model.head(bot.id), profile: bot.id, size: 22)
+                    HStack(spacing: dp(8)) {
+                        HeadImage(raw: model.head(bot.id), profile: bot.id, size: dp(22))
                         Text(model.botName(bot.id))
                     }
                     .accessibilityElement(children: .combine)
@@ -300,7 +312,7 @@ struct SpawnTreeView: View {
 
     /// The chat a group of subagents belongs to, with the chevron its subagents' rows draw when it can be opened.
     private func chatTitle(_ chat: SpawnTree.Chat, opens: Bool) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
             Image(systemName: "bubble.left").accessibilityHidden(true)
             Text(chat.title).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
             if opens {
@@ -322,7 +334,7 @@ struct SpawnRow: View {
     var opens: Bool
     var open: () -> Void
     /// The glyph's column grows with the text size, so a large checkmark never runs into the goal.
-    @ScaledMetric(relativeTo: .body) private var glyphWidth: CGFloat = 20
+    @ScaledMetric(relativeTo: .body) private var glyphWidth: CGFloat = dp(20)
 
     var body: some View {
         if opens {
@@ -341,9 +353,9 @@ struct SpawnRow: View {
     }
 
     private var content: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: dp(10)) {
             glyph.frame(width: glyphWidth, height: glyphWidth).padding(.top, 1).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: dp(4)) {
                 Text(row.record.goal ?? "Subagent").foregroundStyle(Color.hqLabel).lineLimit(2)
                     .multilineTextAlignment(.leading)
                 Text(SpawnTree.detail(row.record, now: now))
@@ -353,10 +365,10 @@ struct SpawnRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if opens {
                 SettingsChevron()
-                    .padding(.top, 3).accessibilityHidden(true)
+                    .padding(.top, dp(4)).accessibilityHidden(true)
             }
         }
-        .padding(.vertical, 12)
+        .padding(.vertical, dp(12))
         .contentShape(Rectangle())
     }
 

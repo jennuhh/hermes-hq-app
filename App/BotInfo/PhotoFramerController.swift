@@ -56,7 +56,7 @@ final class PhotoFramerController: UIViewController, UIGestureRecognizerDelegate
         let navigation = UINavigationController(rootViewController: framer)
         #if targetEnvironment(macCatalyst)
         navigation.modalPresentationStyle = .formSheet
-        navigation.preferredContentSize = CGSize(width: 560, height: 640)
+        navigation.preferredContentSize = CGSize(width: dp(560), height: dp(640))
         #else
         navigation.modalPresentationStyle = .fullScreen
         #endif
@@ -116,7 +116,7 @@ final class PhotoFramerController: UIViewController, UIGestureRecognizerDelegate
 
         for (glyph, size) in [(smallGlyph, 16.0), (largeGlyph, 24.0)] {
             glyph.image = UIImage(systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: .regular))
-            glyph.tintColor = UIColor.white.withAlphaComponent(0.75)
+            glyph.tintColor = UIColor.white.withAlphaComponent(0.8)
             glyph.contentMode = .center
             glyph.isAccessibilityElement = false
             zoomRow.addSubview(glyph)
@@ -174,15 +174,15 @@ final class PhotoFramerController: UIViewController, UIGestureRecognizerDelegate
         let bounds = view.bounds
         let safe = view.safeAreaInsets
         let rowWidth = max(120, min(bounds.width - safe.left - safe.right - 32, 420))
-        let rowHeight: CGFloat = 44
-        zoomRow.frame = CGRect(x: (bounds.width - rowWidth) / 2, y: bounds.height - safe.bottom - 4 - rowHeight, width: rowWidth, height: rowHeight)
-        smallGlyph.frame = CGRect(x: 0, y: 0, width: 28, height: rowHeight)
-        largeGlyph.frame = CGRect(x: rowWidth - 36, y: 0, width: 36, height: rowHeight)
-        slider.frame = CGRect(x: 28 + 8, y: 0, width: max(40, rowWidth - 28 - 36 - 16), height: rowHeight)
+        let rowHeight: CGFloat = dp(44)
+        zoomRow.frame = CGRect(x: (bounds.width - rowWidth) / 2, y: bounds.height - safe.bottom - dp(4) - rowHeight, width: rowWidth, height: rowHeight)
+        smallGlyph.frame = CGRect(x: 0, y: 0, width: dp(28), height: rowHeight)
+        largeGlyph.frame = CGRect(x: rowWidth - 36, y: 0, width: dp(36), height: rowHeight)
+        slider.frame = CGRect(x: 28 + 8, y: 0, width: max(40, rowWidth - dp(28) - dp(36) - dp(16)), height: rowHeight)
 
         let stageTop = safe.top
-        stage.frame = CGRect(x: 0, y: stageTop, width: bounds.width, height: max(1, zoomRow.frame.minY - 14 - stageTop))
-        let side = max(1, min(stage.bounds.width - 32, stage.bounds.height - 32, 420))
+        stage.frame = CGRect(x: 0, y: stageTop, width: bounds.width, height: max(1, zoomRow.frame.minY - dp(14) - stageTop))
+        let side = max(1, min(stage.bounds.width - dp(32), stage.bounds.height - dp(32), 420))
         canvas.frame = CGRect(x: (stage.bounds.width - side) / 2, y: (stage.bounds.height - side) / 2, width: side, height: side)
         windowView.frame = stage.bounds
         windowView.hole = canvas.frame
@@ -449,9 +449,9 @@ private final class FramerWindowView: UIView {
         super.init(frame: frame)
         isAccessibilityElement = false
         dim.fillRule = .evenOdd
-        dim.fillColor = UIColor.black.withAlphaComponent(0.6).cgColor
+        dim.fillColor = UIColor.black.withAlphaComponent(0.56).cgColor
         line.fillColor = nil
-        line.strokeColor = UIColor.white.withAlphaComponent(0.55).cgColor
+        line.strokeColor = UIColor.white.withAlphaComponent(0.56).cgColor
         for shape in [dim, line] {
             shape.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "lineWidth": NSNull()]
             layer.addSublayer(shape)

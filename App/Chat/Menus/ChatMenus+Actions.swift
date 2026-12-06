@@ -11,7 +11,12 @@ import UIKit
     func chatArchived(_ chat: any ChatSessionModel)
     /// After Undo on the "Archived" pill: the Sessions list takes the row back.
     func chatUnarchived(_ chat: any ChatSessionModel)
+    /// After the gateway took the delete: the lists forget the chat.
     func chatDeleted(_ chat: any ChatSessionModel)
+    /// [undo-delete] Delete Chat with Undo: the lists drop the row now, before the delete is sent (`DeferredDelete`)…
+    func chatDeleteStarted(_ chat: any ChatSessionModel)
+    /// …and take it back on Undo, or when the delete failed.
+    func chatDeleteUndone(_ chat: any ChatSessionModel)
     /// Opens a chat Branch made, in place of `screen` (Back returns to the list it came from).
     func openBranch(_ result: ChatBranchResult, of chat: any ChatSessionModel, replacing screen: UIViewController)
     /// `/new`: a new chat with `chat`'s bot (as Bots › New Chat starts one), in place of `screen`, `draft` in its field.
@@ -25,6 +30,8 @@ import UIKit
 }
 
 extension ChatMenuHosting {
+    func chatDeleteStarted(_ chat: any ChatSessionModel) {}
+    func chatDeleteUndone(_ chat: any ChatSessionModel) {}
     func botInfo(for chat: any ChatSessionModel, over screen: UIViewController) -> (name: String, open: () -> Void)? { nil }
     func contextWindow(for chat: any ChatSessionModel, over screen: UIViewController) -> (() -> Void)? { nil }
 }
@@ -89,7 +96,7 @@ extension ChatMenus {
         case .branch: branch(fromMessage: nil)
         case .export: exportChat(actions)
         case .archive: archive(actions, archived: !state.archived)
-        case .delete: confirmDelete(actions)
+        case .delete: delete(actions)
         default: break
         }
     }
@@ -219,44 +226,34 @@ extension ChatMenus {
         }
     }
 
-    /// Delete Chat: an action sheet first (S:phone-chat-menu.tsx `confirmDelete`).
-    private func confirmDelete(_ actions: ChatSessionMoreActions) {
-        guard let screen, !actionInFlight else { return }
-        let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sheet = UIAlertController(title: "Delete “\(title.isEmpty ? "Untitled Chat" : title)”?",
-                                      message: "This chat and its messages are deleted from \(HostWord.phrase). This can’t be undone.",
-                                      preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: "Delete Chat", style: .destructive) { [weak self] _ in self?.delete(actions) })
-        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        sheet.popoverPresentationController?.sourceItem = screen.moreBarItem
-        sheet.view.accessibilityIdentifier = "chat.delete.confirm"
-        MenusSheet.top(screen)?.present(sheet, animated: true)
-    }
-
+    /// [undo-delete] Delete Chat asks nothing (owner 2026-12-05, Grok Bot design study; it used to ask in an action
+    /// sheet): the chat closes, its row leaves the lists, and "Chat Deleted · Undo" shows over the list for about 8 s.
+    /// The delete (a running reply stopped, then `DELETE`) is sent only when the toast ends without Undo
+    /// (`DeferredDelete`); a failure puts the row back and says why. Quitting while the toast shows deletes nothing.
     private func delete(_ actions: ChatSessionMoreActions) {
         guard !actionInFlight else { return }
-        actionInFlight = true
-        let began = ContinuousClock.now
-        screen?.showNotice("Deleting…", duration: nil, spinner: true)
-        Task { [weak self] in
+        let list = screen?.tabBarController ?? screen?.navigationController
+        let chat = session, host = self.host, owner = menuState().owner, scope = logScope
+        Haptics.play(.selection)
+        DeferredDelete.run(in: list, hide: { [weak self] in
+            host?.chatDeleteStarted(chat)
+            self?.leave()
+        }, restore: { [weak host] in
+            host?.chatDeleteUndone(chat)
+        }, commit: { [weak host] in
+            let began = ContinuousClock.now
             do {
                 try await actions.deleteChat()
-                guard let self else { return }
-                self.actionInFlight = false
-                self.screen?.hideNotice()
-                Haptics.play(.success)
-                AppLog.trace("chatui", "delete chat \(AppLog.tag(self.logScope)) succeeded (\(AppLog.ms(since: began)) ms)")
-                self.host?.chatDeleted(self.session)
-                self.leave()
             } catch {
-                guard let self else { return }
-                self.actionInFlight = false
-                self.screen?.hideNotice()
-                Haptics.play(.error)
-                AppLog.note("chatui", "delete chat \(AppLog.tag(self.logScope)) failed (\(AppLog.ms(since: began)) ms)")
-                self.failure(title: "Couldn’t Delete Chat", reason: SessionActionText.plain(MenusError.text(error), owner: self.menuState().owner)) { [weak self] in self?.delete(actions) }
+                AppLog.note("chatui", "delete chat \(AppLog.tag(scope)) failed (\(AppLog.ms(since: began)) ms)")
+                throw error
             }
-        }
+            AppLog.trace("chatui", "delete chat \(AppLog.tag(scope)) succeeded (\(AppLog.ms(since: began)) ms)")
+            host?.chatDeleted(chat)
+        }, failed: { [weak list] error in
+            FailureAlert.present(title: "Couldn’t Delete Chat", reason: SessionActionText.plain(MenusError.text(error), owner: owner),
+                                 from: list)
+        })
     }
 
     /// Back to the list the chat was opened from.
@@ -408,7 +405,8 @@ extension ChatMenus {
         guard let screen, let message = session.messages.first(where: { $0.id == messageId }) else { return }
         screen.cancelQueueEdit()  // [composer] a queued message's edit gives way (its draft comes back first)
         screen.replyQuote = nil   // Edit takes the banner from a reply
-        let original = ChatTranscript.messageText(message)
+        let rawOriginal = ChatTranscript.messageText(message)
+        let original = RosterPreview.cardBubbleWords(rawOriginal) ?? rawOriginal
         let draft = screen.composer.text
         let banner = ComposerEditBanner(removesLater: hasLaterMessages(after: messageId))
         banner.onCancel = { [weak self, weak screen] in
@@ -632,7 +630,7 @@ final class ComposerEditBanner: UIView, ComposerFieldWatching {
             config.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote, scale: .medium))
             config.baseForegroundColor = ChatPalette.label2
         }
-        let cancel = UIButton(configuration: config)
+        let cancel = UIButton(configuration: config).hqPad()
         cancel.accessibilityLabel = cancelLabel
         cancel.accessibilityIdentifier = "\(identifier).cancel"
         cancel.addAction(UIAction { [weak self] _ in
@@ -655,13 +653,13 @@ final class ComposerEditBanner: UIView, ComposerFieldWatching {
                 out.font = .menusFont(.footnote, weight: .semibold)
                 return out
             }
-            let save = UIButton(configuration: saveConfig)
+            let save = UIButton(configuration: saveConfig).hqPad()
             save.accessibilityIdentifier = "\(identifier).save"
             save.addAction(UIAction { [weak self] _ in self?.onSave?() }, for: .primaryActionTriggered)
             save.setContentHuggingPriority(.required, for: .horizontal)
             save.setContentCompressionResistancePriority(.required, for: .horizontal)
-            save.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-            save.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            save.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
+            save.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
             saveButton = save
             buttons.append(save)
         }
@@ -671,7 +669,7 @@ final class ComposerEditBanner: UIView, ComposerFieldWatching {
         let row = UIStackView(arrangedSubviews: [icon, words] + buttons)
         row.axis = .horizontal
         row.alignment = .center
-        row.spacing = 6
+        row.spacing = dp(6)
         // What the row's other parts take: its 14 + 4 pt insets, the icon, each button (at least 44 wide) and the gaps.
         usedWidth = { [unowned icon] in
             18 + icon.intrinsicContentSize.width + buttons.reduce(0) { $0 + max(44, $1.intrinsicContentSize.width) } + 6 * CGFloat(buttons.count + 1)
@@ -683,14 +681,14 @@ final class ComposerEditBanner: UIView, ComposerFieldWatching {
             glass.bottomAnchor.constraint(equalTo: bottomAnchor),
             glass.leadingAnchor.constraint(equalTo: leadingAnchor),
             glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 14),
-            row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -4),
+            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: dp(14)),
+            row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -dp(4)),
             row.centerYAnchor.constraint(equalTo: glass.contentView.centerYAnchor),
             // The words keep 6 pt from the capsule's edges; the ✕ is a full 44 × 44 target.
-            words.topAnchor.constraint(greaterThanOrEqualTo: glass.contentView.topAnchor, constant: 6),
-            words.bottomAnchor.constraint(lessThanOrEqualTo: glass.contentView.bottomAnchor, constant: -6),
-            cancel.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            cancel.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            words.topAnchor.constraint(greaterThanOrEqualTo: glass.contentView.topAnchor, constant: dp(6)),
+            words.bottomAnchor.constraint(lessThanOrEqualTo: glass.contentView.bottomAnchor, constant: -dp(6)),
+            cancel.widthAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
+            cancel.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
             cancel.topAnchor.constraint(greaterThanOrEqualTo: glass.contentView.topAnchor),
             cancel.bottomAnchor.constraint(lessThanOrEqualTo: glass.contentView.bottomAnchor),
         ])
@@ -720,8 +718,8 @@ final class ComposerEditBanner: UIView, ComposerFieldWatching {
         let isCapsule = bounds.height <= 48
         if isCapsule != capsule {
             capsule = isCapsule
-            glass.cornerConfiguration = isCapsule ? .capsule() : .corners(radius: .fixed(22))
-            veil.cornerConfiguration = isCapsule ? .capsule() : .corners(radius: .fixed(21))
+            glass.cornerConfiguration = isCapsule ? .capsule() : .corners(radius: .fixed(dp(22)))
+            veil.cornerConfiguration = isCapsule ? .capsule() : .corners(radius: .fixed(dp(22)))
         }
     }
 }

@@ -45,7 +45,7 @@ struct MacHermesUpdateView: View {
                     .foregroundStyle(Color.hqLabel)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(14)
+                    .padding(dp(14))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .macUpdateCard()
                     .accessibilityIdentifier("hermes-update.command")
@@ -181,7 +181,7 @@ struct MacAddOnUpdateView: View {
             }
         } middle: {
             if update.showsChanges {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: dp(8)) {
                     Text(update.setUp ? "What’s Included" : "What’s Changing")
                         .font(Font.hq(.footnote).weight(.semibold))
                         .foregroundStyle(Color.hqLabel2)
@@ -189,7 +189,7 @@ struct MacAddOnUpdateView: View {
                 }
             }
             if update.showsSteps {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: dp(8)) {
                     MacUpdateStepsCard(items: update.steps, id: "addon-update.steps") { step, below in
                         MacUpdateStepRow(mark: Self.mark(step.state), title: step.title, detail: Self.detail(step),
                                          below: below, idPrefix: "addon-update", stepID: step.id.rawValue)
@@ -301,9 +301,9 @@ private struct MacAddOnChangesCard: View {
     private var hiddenCount: Int { max(0, item.lines.count - Self.previewLimit) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: dp(8)) {
             HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: dp(2)) {
                     Text(item.title)
                         .font(Font.hq(.body).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
@@ -323,7 +323,7 @@ private struct MacAddOnChangesCard: View {
             }
             .accessibilityElement(children: .combine)
             if item.loading && item.lines.isEmpty {
-                HStack(spacing: 8) {
+                HStack(spacing: dp(8)) {
                     ProgressView().controlSize(.small)
                     Text("Checking what’s new…")
                         .font(Font.hq(.subheadline))
@@ -339,7 +339,7 @@ private struct MacAddOnChangesCard: View {
                     .accessibilityIdentifier("addon-update.fallback")
             } else {
                 ForEach(shownLines, id: \.version) { change in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                         Text(change.version)
                             .font(Font.hq(.caption).weight(.semibold))
                             .monospacedDigit()
@@ -347,7 +347,7 @@ private struct MacAddOnChangesCard: View {
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                             // [Mac AAA 2026-11-16] Room for "0.9.40": one column across the cards.
-                            .frame(minWidth: 52, alignment: .leading)
+                            .frame(minWidth: dp(52), alignment: .leading)
                         Text(change.line)
                             .font(Font.hq(.subheadline))
                             .foregroundStyle(Color.hqLabel)
@@ -366,12 +366,12 @@ private struct MacAddOnChangesCard: View {
                             .foregroundStyle(Color.hqTint)
                     }
                     .buttonStyle(.plain)
-                    .padding(.top, 2)
+                    .padding(.top, dp(2))
                     .accessibilityIdentifier("addon-update.more-changes")
                 }
             }
         }
-        .padding(14)
+        .padding(dp(14))
         .frame(maxWidth: .infinity, alignment: .leading)
         .macUpdateCard()
     }

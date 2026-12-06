@@ -1100,7 +1100,7 @@ struct PushRegistrarRegressionTests {
         "namedSites": true, "deviceAccess": true, "deviceAccessKinds": true, "liveSteps": true,
         "liveEnds": true, "liveQuick": true, "terminal": true, "tasks": true, "draftCards": true,
         "pluginUpdates": true, "task_fields": true, "draftCardsShown": true, "pluginUpdatesChecked": true,
-        "goal_pages": true, "pluginVersion": "0.9.58", "delivery": "Relay",
+        "goal_pages": true, "pluginVersion": "0.9.94", "delivery": "Relay",
     ]
 
     @MainActor @Test func transientOfflineAndServerErrorsKeepRetryTrueWithoutTenMinuteLockout() async {

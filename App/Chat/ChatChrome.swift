@@ -66,8 +66,8 @@ final class JumpButton: UIView {
     var preferredWidth: CGFloat {
         guard mode.isCapsule else { return ChatMetrics.jumpSize }
         // [desktop-frost] The look's flat capsule around the words; off the look, the glass capsule.
-        if desktop { return max(ChatMetrics.jumpSize, ceil(flatLabel.intrinsicContentSize.width) + 24) }
-        return ceil(approvalLabel.intrinsicContentSize.width) + 32
+        if desktop { return max(ChatMetrics.jumpSize, ceil(flatLabel.intrinsicContentSize.width) + dp(24)) }
+        return ceil(approvalLabel.intrinsicContentSize.width) + dp(32)
     }
 
     // [desktop-frost] The Desktop Look's jump (owner, build 321): a small flat round button where the iOS look's sits,
@@ -75,7 +75,7 @@ final class JumpButton: UIView {
     // a light blur (no Liquid Glass), a down arrow. An approval waiting out of sight widens it into a flat capsule of the
     // same fill with an accent border and "Approval needed" in the accent (no glass, no count). Look off: the glass
     // circle.
-    static let desktopDiameter: CGFloat = 36
+    static let desktopDiameter: CGFloat = MacIdiom.pt(36)
     /// The tap area (the whole button) holding the circle.
     private let flat = UIView()
     private let circle = DesktopFrostView()
@@ -97,7 +97,7 @@ final class JumpButton: UIView {
             circle.layer.borderWidth = accent ? 1.5 : HQShape.hairline
             circle.layer.borderColor = (accent ? ChatPalette.tint : ChatPalette.strokeSecondary).resolvedColor(with: traitCollection).cgColor
             flatArrow.image = UIImage(systemName: "arrow.down",
-                                      withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
+                                      withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(15), weight: .semibold))
             flatArrow.tintColor = accent ? ChatPalette.tint : ChatPalette.label2
             flatArrow.isHidden = accent
             flatLabel.isHidden = !accent
@@ -148,7 +148,7 @@ final class JumpButton: UIView {
         }
         addSubview(glass)
         // An 18 pt down arrow (spec 06 §4.4).
-        chevron.image = UIImage(systemName: "arrow.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold))
+        chevron.image = UIImage(systemName: "arrow.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(18), weight: .semibold))
         chevron.tintColor = ChatPalette.label2
         chevron.contentMode = .center
         glass.contentView.addSubview(chevron)
@@ -170,7 +170,7 @@ final class JumpButton: UIView {
         countLabel.textColor = ChatPalette.onTint
         countLabel.backgroundColor = ChatPalette.tint
         countLabel.textAlignment = .center
-        countLabel.layer.cornerRadius = 9
+        countLabel.layer.cornerRadius = dp(10)
         countLabel.layer.masksToBounds = true
         countLabel.isHidden = true
         addSubview(countLabel)
@@ -220,12 +220,12 @@ final class JumpButton: UIView {
             circle.frame = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - d) / 2, width: w, height: d)
             circle.layer.cornerRadius = d / 2
             flatArrow.frame = circle.bounds
-            flatLabel.frame = circle.bounds.insetBy(dx: 8, dy: 0)
+            flatLabel.frame = circle.bounds.insetBy(dx: dp(8), dy: 0)
         }
         chevron.frame = glass.contentView.bounds
         approvalLabel.frame = glass.contentView.bounds
         // [a11y] The count's text grows with the text size (to 18 pt), so its pill grows with it.
-        let h = max(18, ceil(countLabel.font.lineHeight) + 2)
+        let h = max(18, ceil(countLabel.font.lineHeight) + MacIdiom.pt(2))
         let w = max(h, countLabel.intrinsicContentSize.width + 10)
         countLabel.frame = CGRect(x: (bounds.width - w) / 2, y: -h / 2, width: w, height: h)
         countLabel.layer.cornerRadius = h / 2
@@ -240,7 +240,7 @@ final class JumpButton: UIView {
     /// The desktop's `thread-jump-in` / `-out` (V:styles.css:2498): it arrives from 0.3 rem lower at 1.1× and settles
     /// to 1 over 200 ms on cubic-bezier(0.22, 1, 0.36, 1); it leaves 0.3 rem lower at 0.9× over 180 ms ease-in, always
     /// shrinking the way it travels. Reduce Motion: a 120 ms linear fade either way.
-    private static let drop: CGFloat = 4.8
+    private static let drop: CGFloat = MacIdiom.half(4.8)
     private static func away(_ scale: CGFloat) -> CGAffineTransform { CGAffineTransform(translationX: 0, y: drop).scaledBy(x: scale, y: scale) }
 
     func setShown(_ shown: Bool, animated: Bool = true) {
@@ -306,7 +306,7 @@ final class ChatTitleView: UIView {
         let effect = UIGlassEffect(style: .regular)
         effect.isInteractive = true
         let view = UIVisualEffectView(effect: effect)
-        view.cornerConfiguration = .corners(radius: .fixed(14))
+        view.cornerConfiguration = .corners(radius: .fixed(dp(14)))
         return view
     }()
     private let nameLabel = UILabel()
@@ -422,7 +422,7 @@ final class ChatTitleView: UIView {
         }
     }
     private let menuButton: UIButton = {
-        let button = UIButton(type: .custom)
+        let button = UIButton(type: .custom).hqPad()
         button.showsMenuAsPrimaryAction = true
         button.isHidden = true
         button.isAccessibilityElement = false
@@ -462,7 +462,7 @@ final class ChatTitleView: UIView {
         if let pr = pullRequest {
             let image = SessionPRGlyph.image(pr.state).withTintColor(SessionPRGlyph.color(pr.state).resolvedColor(with: traitCollection), renderingMode: .alwaysOriginal)
             let mark = NSTextAttachment(image: image)
-            let side = ceil(font.capHeight + 2)
+            let side = ceil(font.capHeight + dp(2))
             mark.bounds = CGRect(x: 0, y: -1, width: side, height: side)
             name.insert(NSAttributedString(string: " "), at: 0)
             name.insert(NSAttributedString(attachment: mark), at: 0)
@@ -500,8 +500,18 @@ final class ChatTitleView: UIView {
             guard let self else { return nil }
             let box = self.bounds
             guard box.width > 0, box.height > 0 else { return nil }
-            return PointerEffects.Outline(rect: box, radius: HQShape.radius(6, .control), strong: false)
+            return PointerEffects.Outline(rect: box, radius: HQShape.radius(MacIdiom.on ? 10 : 6, .control), strong: false)
         }
+        #if targetEnvironment(macCatalyst)
+        islandChevron.image = UIImage(systemName: "chevron.right",
+                                      withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold))
+        islandChevron.tintColor = ChatPalette.label3
+        islandChevron.contentMode = .center
+        islandChevron.alpha = 0
+        islandChevron.isUserInteractionEnabled = false
+        glass.contentView.addSubview(islandChevron)
+        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(handleIslandHover(_:))))
+        #endif
         layer.addSublayer(rule)
         updateFont()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ChatTitleView, _) in
@@ -532,17 +542,44 @@ final class ChatTitleView: UIView {
     /// The UI Scale percent alone on the Mac (`MacSidebar.chrome`); 1 elsewhere.
     static var macChrome: CGFloat {
         #if targetEnvironment(macCatalyst)
-        CGFloat(ThemeTable.current.state.uiScalePercent) / 100
+        MacGlyph.chromeScale   // [mac-idiom] in design points
         #else
         1
         #endif
     }
-    private var faceSide: CGFloat { min((34 * Self.macChrome).rounded(), Self.rowHeight - 4) }
+    private var faceSide: CGFloat {
+        #if targetEnvironment(macCatalyst)
+        min((28 * Self.macChrome).rounded(), Self.rowHeight - dp(6))
+        #else
+        min((34 * Self.macChrome).rounded(), Self.rowHeight - dp(4))
+        #endif
+    }
     private var desktopFaceSide: CGFloat { (22 * Self.macChrome).rounded() }
+    #if targetEnvironment(macCatalyst)
+    private let islandChevron = UIImageView()
+    private var islandHovered = false
+    @objc private func handleIslandHover(_ recognizer: UIHoverGestureRecognizer) {
+        let inside = recognizer.state == .began || recognizer.state == .changed
+        guard inside != islandHovered else { return }
+        islandHovered = inside
+        let showChevron = inside && !Theme.isDesktop && menu == nil
+        let targetAlpha: CGFloat = showChevron ? 1 : 0
+        let targetShift: CGAffineTransform = showChevron ? .identity : CGAffineTransform(translationX: -4, y: 0)
+        if HQMotion.reduced {
+            islandChevron.alpha = targetAlpha
+            islandChevron.transform = .identity
+        } else {
+            UIView.animate(withDuration: 0.14, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+                self.islandChevron.alpha = targetAlpha
+                self.islandChevron.transform = targetShift
+            }
+        }
+    }
+    #endif
 
     private func updateFont() {
         // [Mac AAA 2026-11-16] The caps grow with UI Scale on the Mac (22 and 18 at 100 %), or the name stopped at 22.
-        let grow = max(1, Self.macChrome)
+        let grow = max(MacIdiom.design, Self.macChrome)
         var size = min(HQFont.preferred(.headline, compatibleWith: traitCollection).pointSize, 22 * grow)
         // [ui-sizing 2026-11-09] The footnote as UIKit sizes it (Dynamic Type and UI Scale once, capped at 18). It was
         // scaled for UI Scale a second time, and with the name over it the pair outgrew the 44 pt glass from about
@@ -580,16 +617,17 @@ final class ChatTitleView: UIView {
 
     override var intrinsicContentSize: CGSize {
         if Theme.isDesktop {   // [desktoplook2] 10 pt each side, a 22 pt face 7 pt before the name
-            let accessoryW: CGFloat = showsAccessory ? desktopFaceSide + 7 : 0
+            let accessoryW: CGFloat = showsAccessory ? desktopFaceSide + dp(7) : 0
             var nameW = ceil(nameLabel.intrinsicContentSize.width)
             if hasSubtitle { nameW = max(nameW, ceil(subtitleLabel.intrinsicContentSize.width)) }
             return CGSize(width: min(maxWidth, 10 + accessoryW + nameW + 10), height: Self.rowHeight)
         }
-        let accessoryW: CGFloat = showsAccessory ? faceSide + 10 : 0
-        let pad: CGFloat = showsAccessory ? 5 : 14
+        let accessoryW: CGFloat = showsAccessory ? faceSide + (MacIdiom.on ? 8 : dp(10)) : 0
+        let pad: CGFloat = showsAccessory ? (MacIdiom.on ? 6 : 5) : 14
+        let trailingPad: CGFloat = MacIdiom.on ? 18 : 14
         var nameW = ceil(nameLabel.intrinsicContentSize.width)
         if hasSubtitle { nameW = max(nameW, ceil(subtitleLabel.intrinsicContentSize.width)) }
-        return CGSize(width: min(maxWidth, pad + accessoryW + nameW + 14), height: Self.rowHeight)
+        return CGSize(width: min(maxWidth, pad + accessoryW + nameW + trailingPad), height: Self.rowHeight)
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize { intrinsicContentSize }
@@ -606,14 +644,15 @@ final class ChatTitleView: UIView {
         nameLabel.textAlignment = alignment
         subtitleLabel.textAlignment = alignment
         if Theme.isDesktop { layoutDesktop(); return }
-        var x: CGFloat = showsAccessory ? 5 : 14
+        var x: CGFloat = showsAccessory ? (MacIdiom.on ? 6 : 5) : 14
         accessory?.isHidden = !showsAccessory
         if let accessory, showsAccessory {
             let side = faceSide
             accessory.frame = CGRect(x: x, y: (bounds.height - side) / 2, width: side, height: side)
-            x += side + 10
+            x += side + (MacIdiom.on ? 8 : dp(10))
         }
-        let width = max(0, bounds.width - x - 14)
+        let trailingPad: CGFloat = MacIdiom.on ? 18 : 14
+        let width = max(0, bounds.width - x - trailingPad)
         if hasSubtitle, let nameFont = nameLabel.font, let subFont = subtitleLabel.font {
             // Name over the bot's name, centred as a pair in the 44 pt glass.
             let nameH = ceil(nameFont.lineHeight), subH = ceil(subFont.lineHeight)
@@ -623,6 +662,11 @@ final class ChatTitleView: UIView {
         } else {
             nameLabel.frame = CGRect(x: x, y: 0, width: width, height: bounds.height)
         }
+        #if targetEnvironment(macCatalyst)
+        let chevSize: CGFloat = 12
+        islandChevron.frame = CGRect(x: bounds.width - chevSize - 4, y: (bounds.height - chevSize) / 2, width: chevSize, height: chevSize)
+        islandChevron.isHidden = Theme.isDesktop || menu != nil
+        #endif
     }
 
     // MARK: [desktoplook2] The desktop's open tab (phone-ui-desktop.css:230-236): no box, the name in tracked
@@ -641,10 +685,9 @@ final class ChatTitleView: UIView {
             glass.backgroundColor = .clear
             glass.layer.borderWidth = 0
             rule.backgroundColor = HQPalette.tintText.resolvedColor(with: traitCollection).cgColor
-            let size = 13 * HQFont.dynamicRatio(traitCollection) * HQFont.scale
-            let font = HQFont.system(ofSize: 13 * HQFont.dynamicRatio(traitCollection), weight: .semibold)
-            nameLabel.attributedText = nameText(title.uppercased(),
-                                                attributes: [.font: font, .foregroundColor: ChatPalette.label, .kern: size * 0.06])
+            let font = HQFont.system(ofSize: 13.5 * HQFont.dynamicRatio(traitCollection), weight: .semibold)
+            nameLabel.attributedText = nameText(title,
+                                                attributes: [.font: font, .foregroundColor: ChatPalette.label])
             desktopDrawn = true
         } else if desktopDrawn {
             desktopDrawn = false
@@ -665,12 +708,12 @@ final class ChatTitleView: UIView {
     }
 
     private func layoutDesktop() {
-        var x: CGFloat = 10
+        var x: CGFloat = dp(10)
         accessory?.isHidden = !showsAccessory
         if let accessory, showsAccessory {
             let side = desktopFaceSide
             accessory.frame = CGRect(x: x, y: (bounds.height - side) / 2, width: side, height: side)
-            x += side + 7
+            x += side + dp(7)
         }
         let width = max(0, bounds.width - x - 10)
         if hasSubtitle, let nameFont = nameLabel.font, let subFont = subtitleLabel.font {
@@ -683,7 +726,7 @@ final class ChatTitleView: UIView {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        rule.frame = CGRect(x: 0, y: bounds.height - 2, width: bounds.width, height: 2)
+        rule.frame = CGRect(x: 0, y: bounds.height - dp(2), width: bounds.width, height: dp(2))
         CATransaction.commit()
     }
 
@@ -731,7 +774,7 @@ final class ChatStatusPill: UIView {
     private var dotSize: CGFloat { Self.mac ? 4 : 3 }
     private var dotStep: CGFloat { Self.mac ? 6 : 5 }
     /// The gap after the dots: the activity pill's glyph-to-words gap as it reads (its glyph carries 2 pt of its own).
-    private let dotsGap: CGFloat = 6
+    private let dotsGap: CGFloat = dp(6)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -746,7 +789,7 @@ final class ChatStatusPill: UIView {
         glass.contentView.addSubview(label)
         for _ in 0..<3 {
             let d = UIView()
-            d.layer.cornerRadius = 1.5
+            d.layer.cornerRadius = dp(2)
             glass.contentView.addSubview(d)
             dots.append(d)
         }
@@ -757,6 +800,28 @@ final class ChatStatusPill: UIView {
         updateFont()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ChatStatusPill, _) in view.updateFont() }
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        visibilityObserver = NotificationCenter.default.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncDots() }
+        }
+    }
+
+    private var visibilityObserver: NSObjectProtocol?
+
+    isolated deinit {
+        if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver) }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        syncDots()
+    }
+
+    private func syncDots() {
+        if text != nil, dots.first?.isHidden == false, window != nil, AppVisibility.shared.isVisible {
+            animateDots()
+        } else {
+            stopDots()
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -778,7 +843,7 @@ final class ChatStatusPill: UIView {
 
     /// The pill is 22 pt tall: a tap a little above or below it still lands (44 pt in all).
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        bounds.insetBy(dx: -4, dy: -11).contains(point)
+        bounds.insetBy(dx: -dp(4), dy: -dp(11)).contains(point)
     }
 
     private func updateFont() {
@@ -835,7 +900,7 @@ final class ChatStatusPill: UIView {
         }
         let w = min(most, Self.pad + dotsW + ceil(label.intrinsicContentSize.width) + Self.pad)
         let tall: CGFloat = Self.mac ? ChatMetrics.statusLineHeight : 22
-        return CGSize(width: w, height: max(tall, ceil(label.font.lineHeight) + 4))
+        return CGSize(width: w, height: max(tall, ceil(label.font.lineHeight) + MacIdiom.pt(4)))
     }
 
     override func layoutSubviews() {
@@ -855,7 +920,7 @@ final class ChatStatusPill: UIView {
     }
 
     private func animateDots() {
-        guard !HQMotion.reduced else { return }
+        guard !HQMotion.reduced, AppVisibility.shared.isVisible else { return }
         let now = CACurrentMediaTime()
         for (i, d) in dots.enumerated() where d.layer.animation(forKey: "dot") == nil {
             let a = CAKeyframeAnimation(keyPath: "opacity")
@@ -865,15 +930,19 @@ final class ChatStatusPill: UIView {
             a.repeatCount = .infinity
             a.beginTime = now + Double(i) * 0.2
             a.fillMode = .backwards
+            a.preferredFrameRateRange = HQMotion.pulseFrameRate
             d.layer.add(a, forKey: "dot")
         }
     }
 }
 
-/// A one-line notice under the title ("Couldn't stop — Hermes finished the reply.", a refused send's reason): a small
-/// glass capsule that fades in, stays 3 s and fades out. VoiceOver reads it as an announcement. [questions] It can carry
-/// one action ("Reconnect" on the offline answers, spec 1x §4.7): it then takes touches and stays 5 s on the Undo
-/// pill's clock — at least 8 s at accessibility text sizes, held while a finger rests on it or VoiceOver focus is inside.
+/// A one-line notice under the title ("Couldn't stop — Hermes finished the reply.", a refused send's reason): the
+/// app's toast (`HQToast`) in the chat's own place under its status line (owner 2026-11-15: it takes the status line's
+/// place, and steps down under the words when they show). It wears the toast's look (`HQToastLook`) and keeps its
+/// clock (`HQToast.seconds`): 2-5 s by its words, at least 4 s with an action, 8 s at accessibility text sizes.
+/// VoiceOver reads it as an announcement. [questions] It can carry one action ("Reconnect" on the offline answers, spec
+/// 1x §4.7): it then takes touches, held while a finger rests on it or VoiceOver focus is inside. It also holds the
+/// chat's working notices ("Switching to …", with a spinner) until they are replaced.
 final class ChatNoticeToast: UIView {
     private let glass: UIVisualEffectView = {
         let view = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
@@ -881,7 +950,7 @@ final class ChatNoticeToast: UIView {
         return view
     }()
     private let label = UILabel()
-    private let actionButton = NoticeActionButton(type: .system)
+    private let actionButton = NoticeActionButton(type: .system).hqPad()
     private var action: (() -> Void)?
     private var hideWork: DispatchWorkItem?
     /// [a11y] An actionable notice's clock (the Undo pill's rules); nil for a plain notice's fixed time.
@@ -910,16 +979,17 @@ final class ChatNoticeToast: UIView {
         #endif
         addSubview(glass)
         glass.translatesAutoresizingMaskIntoConstraints = false
-        label.font = DeviceWord.isMac ? HQFont.face(ofSize: min(HQFont.preferred(.subheadline).pointSize, 22)) : HQFont.preferred(.footnote)
+        // [Mac AAA 2026-11-17] The Mac keeps the status line's words (its sibling there); elsewhere the toast's.
+        label.font = DeviceWord.isMac ? HQFont.face(ofSize: min(HQFont.preferred(.subheadline).pointSize, 22)) : HQToastLook.font
         label.adjustsFontForContentSizeCategory = true
         label.textColor = ChatPalette.label
         label.numberOfLines = 2
         label.textAlignment = .center
         var config = UIButton.Configuration.plain()
-        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 0)
+        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(10), bottom: 0, trailing: 0)
         config.baseForegroundColor = ChatPalette.tintText
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
-            var a = a; a.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: HQFont.system(ofSize: 13, weight: .semibold)); return a
+            var a = a; a.font = HQToastLook.actionFont; return a
         }
         actionButton.configuration = config
         actionButton.isHidden = true
@@ -932,7 +1002,7 @@ final class ChatNoticeToast: UIView {
         let row = UIStackView(arrangedSubviews: [spinner, label, actionButton])
         row.axis = .horizontal
         row.alignment = .center
-        row.spacing = 6
+        row.spacing = dp(6)
         row.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(row)
         NSLayoutConstraint.activate([
@@ -940,11 +1010,11 @@ final class ChatNoticeToast: UIView {
             glass.bottomAnchor.constraint(equalTo: bottomAnchor),
             glass.leadingAnchor.constraint(equalTo: leadingAnchor),
             glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: 8),
-            row.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -8),
-            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 14),
-            row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -14),
-            actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 32),   // touches 44 pt tall (NoticeActionButton)
+            row.topAnchor.constraint(equalTo: glass.contentView.topAnchor, constant: HQToastLook.vertical),
+            row.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor, constant: -HQToastLook.vertical),
+            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: HQToastLook.side),
+            row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -HQToastLook.side),
+            actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(32)),   // touches 44 pt tall (NoticeActionButton)
         ])
         accessibilityIdentifier = "chat.notice"
         // [a11y] A resting finger holds an actionable notice; so does VoiceOver focus on it or its button.
@@ -971,10 +1041,10 @@ final class ChatNoticeToast: UIView {
     }
     #endif
 
-    /// [questions] With an action ("Reconnect"): 5 s and tappable (8 s at accessibility sizes, held while touched or
-    /// VoiceOver-focused); otherwise 3 s (8 s at accessibility sizes).
+    /// [questions] With an action ("Reconnect"): tappable, held while touched or VoiceOver-focused. How long: the
+    /// toast's one clock (`HQToast.seconds`; 8 s at accessibility sizes).
     func show(_ text: String, action: (title: String, handler: () -> Void)? = nil) {
-        show(text, duration: action == nil ? 3 : 5, spinner: false, action: action)
+        show(text, duration: HQToast.seconds(for: text, action: action != nil), spinner: false, action: action)
     }
 
     /// Settings stream: `seconds: nil` keeps the notice until it is tapped (New Bot without a model provider: the user
@@ -997,7 +1067,7 @@ final class ChatNoticeToast: UIView {
         actionButton.isHidden = action == nil
         // A wrapping label beside an action has no width of its own: it wraps at the widest the capsule may be (the
         // screen less 48 pt, its 28 pt of padding and the action), never squeezed to a word ("Using the i…").
-        let room = (superview?.bounds.width ?? window?.bounds.width ?? bounds.width) - 48 - 28   // the view's own room (an iPad pane)
+        let room = (superview?.bounds.width ?? window?.bounds.width ?? bounds.width) - dp(48) - 2 * HQToastLook.side   // the view's own room (an iPad pane)
         label.preferredMaxLayoutWidth = max(80, room - (action == nil ? 0 : 6 + max(64, actionButton.intrinsicContentSize.width)))
         label.invalidateIntrinsicContentSize()
         let sticky = dismissOnTap && action == nil
@@ -1112,7 +1182,7 @@ extension ChatNoticeToast: UIGestureRecognizerDelegate {
 private final class NoticeActionButton: UIButton {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         let dy = max(0, (44 - bounds.height) / 2)
-        return bounds.insetBy(dx: -6, dy: -dy).contains(point)
+        return bounds.insetBy(dx: -dp(6), dy: -dy).contains(point)
     }
 }
 
@@ -1228,7 +1298,7 @@ final class ChatEdgeStandIn: UIView {
         wash.colors = solid
             ? [page.cgColor, page.cgColor, page.withAlphaComponent(0).cgColor]
             : keeps ? [page.withAlphaComponent(0.5 * veil).cgColor, page.withAlphaComponent(0.25 * veil).cgColor, page.withAlphaComponent(0).cgColor]
-            : [page.withAlphaComponent(0.92).cgColor, page.withAlphaComponent(0.6).cgColor, page.withAlphaComponent(0).cgColor]
+            : [page.withAlphaComponent(0.92).cgColor, page.withAlphaComponent(0.56).cgColor, page.withAlphaComponent(0).cgColor]
         placeStops()
         #if DEBUG
         accessibilityValue = solid ? "opaque=1" : "opaque=0"
@@ -1253,7 +1323,7 @@ final class ChatEdgeStandIn: UIView {
     /// bar's pills to nothing at its foot (held whole to the foot it read as a solid band, owner 2026-11-17). Reduce
     /// Transparency keeps the solid band, run out over its last `keptRun` points. During a push it keeps the
     /// proportions that match the system's edge it hands over to.
-    private static let keptRun: CGFloat = 26
+    private static let keptRun: CGFloat = MacIdiom.pt(26)
     private func placeStops() {
         guard !hard else { return }
         let solid = HQAccessibility.reduceTransparency

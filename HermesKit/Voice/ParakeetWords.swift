@@ -16,7 +16,7 @@
 // an error) leaves Apple's engine, and past that the gateway (`LiveWords`). Never logs the words.
 
 import CoreML
-import FluidAudio
+import FluidAudioASR
 import Foundation
 import Network
 import Synchronization
@@ -71,6 +71,12 @@ nonisolated protocol ParakeetHearing: Sendable {
     /// Serializes model loads and cache removals so rapid off/on toggles never run two Core ML loads at once.
     private static var loadTask: Task<Void, Never>?
     private static var deleteTask: Task<Void, Never>?
+    /// [battery] Unload the 470 MB Core ML model after idle inactivity (both iOS and Mac) or window occlusion (Mac).
+    private static var idleUnloadTask: Task<Void, Never>?
+    private static var visibilityObserver: NSObjectProtocol?
+    private static var activeListeners = 0
+    nonisolated static let idleUnloadDelay: Duration = .seconds(300)
+    nonisolated static let macIdleUnloadDelay: Duration = idleUnloadDelay
 
     /// Whether a chat opening should load the model: the mic was used lately, and memory wasn't just short.
     nonisolated static func loadsOnOpen(lastUsed: Date?, letGo: Date?, now: Date = Date()) -> Bool {
@@ -123,7 +129,15 @@ nonisolated protocol ParakeetHearing: Sendable {
         guard isOn, readiness == .unknown || readiness == .waitingForWiFi else { return }
         let opened = ask == .chatOpened
         if opened {
+            #if targetEnvironment(macCatalyst)
+            // [battery] On Mac Catalyst, load lazily when the user actually triggers voice rather than preloading
+            // a ~800 MB Core ML model into ANE/GPU memory on every chat open.
+            return
+            #else
+            // Skip eager chat-open preload under Low Power Mode or thermal stress; an explicit voice tap still loads it.
+            guard !PowerState.shared.saving else { return }
             guard loadsOnOpen(lastUsed: UserDefaults.standard.object(forKey: usedKey) as? Date, letGo: letGoAt) else { return }
+            #endif
         }
         #if targetEnvironment(simulator)
         let hasDebugLoader: Bool
@@ -174,6 +188,10 @@ nonisolated protocol ParakeetHearing: Sendable {
                 let after = MemoryFootprint.sample()
                 AppLog.note("voice", "more accurate words loaded in \(Int(Date().timeIntervalSince(started))) s (\(opened ? "chat opened" : "in use")\(here ? "" : ", downloaded")): app \(before.map(String.init) ?? "?") → \(after.map { String($0.mb) } ?? "?") MB")
                 set(.ready)
+                #if targetEnvironment(macCatalyst)
+                ensureMacVisibilityObserver()
+                #endif
+                scheduleIdleUnload()
             } catch {
                 guard isOn, !Task.isCancelled, generation == loadGeneration else { return }
                 set(.unavailable("model didn’t load (\((error as NSError).domain) \((error as NSError).code))"))
@@ -217,7 +235,48 @@ nonisolated protocol ParakeetHearing: Sendable {
             prepare(.use)   // not here yet (never asked for, or let go): this take gets Apple's engine, the next the model
             return nil
         }
-        return ParakeetLiveWords(hearing: hearing, onText: onText)
+        activeListeners += 1
+        idleUnloadTask?.cancel()
+        idleUnloadTask = nil
+        return ParakeetLiveWords(hearing: hearing, onText: onText, onDone: {
+            Task { @MainActor in
+                activeListeners = max(0, activeListeners - 1)
+                scheduleIdleUnload()
+            }
+        })
+    }
+
+    #if targetEnvironment(macCatalyst)
+    private static func ensureMacVisibilityObserver() {
+        guard visibilityObserver == nil else { return }
+        visibilityObserver = NotificationCenter.default.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if AppVisibility.shared.isOccludedOrAway, activeListeners == 0 {
+                    unloadIdle(reason: "mac occluded")
+                }
+            }
+        }
+    }
+    #endif
+
+    private static func scheduleIdleUnload() {
+        idleUnloadTask?.cancel()
+        guard hearing != nil, readiness == .ready, activeListeners == 0 else { idleUnloadTask = nil; return }
+        idleUnloadTask = Task {
+            try? await Task.sleep(for: idleUnloadDelay, tolerance: .seconds(30))
+            guard !Task.isCancelled, activeListeners == 0 else { return }
+            unloadIdle(reason: "idle")
+        }
+    }
+
+    private static func unloadIdle(reason: String) {
+        idleUnloadTask?.cancel()
+        idleUnloadTask = nil
+        guard hearing != nil, readiness == .ready else { return }
+        hearing = nil
+        loadGeneration += 1
+        AppLog.note("voice", "more accurate words let go (\(reason))")
+        set(.unknown)
     }
 
     /// The switch: off lets the model go and deletes its download; on gets it again.
@@ -313,6 +372,9 @@ nonisolated protocol ParakeetHearing: Sendable {
         loadTask?.cancel()
         loadTask = nil
         deleteTask = nil
+        idleUnloadTask?.cancel()
+        idleUnloadTask = nil
+        activeListeners = 0
         debugLoader = nil
         debugModelsExist = nil
         debugMeteredNetwork = nil
@@ -381,11 +443,17 @@ nonisolated enum ParakeetCut {
 
 /// One take heard by the model, again and again as it grows (the header says how).
 nonisolated final class ParakeetLiveWords: LiveWordsListening, @unchecked Sendable {
+    /// Minimum RMS amplitude for newly arrived audio to trigger an intermediate `.peek` Core ML inference pass.
+    /// Silent stretches skip redundant `.peek` passes over up to 14 s of audio while `finish()` still runs `.last`.
+    static let silenceRMSFloor: Float = 0.004
+
     private struct State {
         /// The sound not settled yet.
         var samples: [Float] = []
         /// How much of `samples` the last pass heard.
         var heard = 0
+        /// True when any newly fed chunk since the last `.peek` exceeded `silenceRMSFloor`.
+        var heardSignalSincePeek = false
         var text = LiveWordsText()
         var closed = false, cancelled = false, failed = false
     }
@@ -397,21 +465,49 @@ nonisolated final class ParakeetLiveWords: LiveWordsListening, @unchecked Sendab
     private let state = Mutex(State())
     private let hearing: any ParakeetHearing
     private let onText: @MainActor (LiveWordsText) -> Void
+    private let onDone: (@Sendable () -> Void)?
+    private let wake: AsyncStream<Void>.Continuation
     private let work = Mutex<Task<Void, Never>?>(nil)
 
-    init(hearing: any ParakeetHearing, onText: @escaping @MainActor (LiveWordsText) -> Void) {
+    init(hearing: any ParakeetHearing, onText: @escaping @MainActor (LiveWordsText) -> Void, onDone: (@Sendable () -> Void)? = nil) {
         self.hearing = hearing
         self.onText = onText
-        work.withLock { $0 = Task.detached(priority: .userInitiated) { [self] in await run() } }
+        self.onDone = onDone
+        let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        self.wake = continuation
+        work.withLock { $0 = Task.detached(priority: .userInitiated) { [self] in
+            defer {
+                continuation.finish()
+                self.onDone?()
+            }
+            await run(wakes: stream)
+        } }
     }
 
     func feed(_ samples: UnsafeBufferPointer<Int16>) {
         guard !samples.isEmpty else { return }
-        state.withLock { s in
-            guard !s.closed, !s.failed else { return }
+        var sumSquares: Float = 0
+        for sample in samples {
+            let f = Float(sample) / 32_768
+            sumSquares += f * f
+        }
+        let rms = sqrt(sumSquares / Float(samples.count))
+        let hasSignal = rms >= Self.silenceRMSFloor
+        let shouldWake = state.withLock { s -> Bool in
+            guard !s.closed, !s.failed else { return false }
             s.samples.reserveCapacity(s.samples.count + samples.count)
             for sample in samples { s.samples.append(Float(sample) / 32_768) }
+            if hasSignal { s.heardSignalSincePeek = true }
+            if s.samples.count > ParakeetCut.limit { return true }
+            guard s.samples.count >= ParakeetCut.least, s.samples.count - s.heard >= ParakeetCut.step else { return false }
+            if !s.heardSignalSincePeek {
+                // Skip redundant intermediate Core ML `.peek` over pure silence; `.settle` and final `.last` still run.
+                s.heard = s.samples.count
+                return false
+            }
+            return true
         }
+        if shouldWake { wake.yield(()) }
     }
 
     func finish() async -> String {
@@ -419,6 +515,7 @@ nonisolated final class ParakeetLiveWords: LiveWordsListening, @unchecked Sendab
             defer { s.closed = true }
             return s.closed
         }
+        wake.yield(())
         let so: @Sendable () -> String = { [self] in state.withLock { $0.failed ? "" : $0.text.whole } }
         guard !already else { return so() }
         let work = self.work.withLock { $0 }
@@ -433,22 +530,30 @@ nonisolated final class ParakeetLiveWords: LiveWordsListening, @unchecked Sendab
             s.closed = true
             s.cancelled = true
         }
+        wake.finish()
     }
 
     private func next() -> Pass? {
         state.withLock { s -> Pass? in
-            if s.samples.count > ParakeetCut.limit { return .settle(s.samples) }
+            if s.samples.count > ParakeetCut.limit {
+                s.heardSignalSincePeek = false
+                return .settle(s.samples)
+            }
             if s.closed { return .last(s.samples) }
             guard s.samples.count >= ParakeetCut.least, s.samples.count - s.heard >= ParakeetCut.step else { return nil }
             s.heard = s.samples.count
+            guard s.heardSignalSincePeek else { return nil }
+            s.heardSignalSincePeek = false
             return .peek(s.samples)
         }
     }
 
-    private func run() async {
+    private func run(wakes: AsyncStream<Void>) async {
+        var iterator = wakes.makeAsyncIterator()
         while !state.withLock({ $0.cancelled || $0.failed }) {
             guard let pass = next() else {
-                try? await Task.sleep(for: .milliseconds(100))
+                // Event-driven sleep until new audio crosses the pass threshold, finish(), or cancel().
+                guard await iterator.next() != nil else { return }
                 continue
             }
             switch pass {

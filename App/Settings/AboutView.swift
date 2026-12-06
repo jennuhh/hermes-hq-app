@@ -84,7 +84,7 @@ struct AboutView: View {
                 }
                 // [mac] Stress test 2026-10-28 round 8: the form's one row height (this one-line switch row was 67 pt
                 // against Diagnostics' 53).
-                .padding(.vertical, DeviceWord.isMac ? 0 : 4)
+                .padding(.vertical, DeviceWord.isMac ? 0 : dp(4))
                 .hqMacFormRowHeight()
                 .accessibilityIdentifier("about.perf-log")
                 .revealRow("about.perf-log", revealed)
@@ -95,14 +95,14 @@ struct AboutView: View {
                     detailed = on
                     AppLog.setDetailed(on)
                 })) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: dp(2)) {
                         Text("Detailed Logging").foregroundStyle(Color.hqLabel)
                         Text("Every request, reply step and send, in this \(DeviceWord.name)’s log, so problems can be traced afterwards.")
                             .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .padding(.vertical, DeviceWord.isMac ? 0 : 4)
+                .padding(.vertical, DeviceWord.isMac ? 0 : dp(4))
                 .hqMacFormRowHeight(multiline: true)   // [mac] Stress test 2026-10-28 round 8
                 .accessibilityIdentifier("about.detailed-log")
                 .revealRow("about.detailed-log", revealed)
@@ -110,7 +110,7 @@ struct AboutView: View {
                     if DeviceWord.isMac {
                         // [mac] Stress test 2026-10-28 #51 (review): a push button with its help under it, not a row
                         // drawn as a link.
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: dp(4)) {
                             Button(marked ? "Marked" : SettingsSearch.markLabel, action: markMoment)
                                 .hqMacBordered()   // [mac] Stress test 2026-10-28 #55 (round 6): the Mac push button
                                 .accessibilityIdentifier("about.mark")
@@ -125,7 +125,7 @@ struct AboutView: View {
                         .revealRow("about.mark", revealed)
                     } else {
                         Button(action: markMoment) {
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: dp(2)) {
                                 Text(marked ? "Marked" : SettingsSearch.markLabel).foregroundStyle(Color.hqTint)
                                 Text("Flags this moment in the log on \(HostWord.phrase).").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                             }
@@ -190,7 +190,7 @@ struct LinkRow: View {
             }
             // [mac] Stress test 2026-10-28 round 7: the form's one row height on the Mac (the 4 pt made Support and
             // Privacy Policy about 52 px against Version's 45).
-            .padding(.vertical, DeviceWord.isMac ? 0 : 4)
+            .padding(.vertical, DeviceWord.isMac ? 0 : dp(4))
         }
         .hqMacFormRowHeight()   // [mac] Stress test 2026-10-28 round 8
         .accessibilityHint(hint)
@@ -223,8 +223,8 @@ struct LicensesView: View {
                         Button {
                             router.push(notice.name, LicenseTextView(notice: notice))
                         } label: {
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: dp(12)) {
+                                VStack(alignment: .leading, spacing: dp(2)) {
                                     Text(notice.name).font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
                                     if !notice.meta.isEmpty {
                                         Text(notice.meta).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
@@ -239,10 +239,10 @@ struct LicensesView: View {
                         .accessibilityIdentifier("license-row-\(notice.name)")
                     }
                 } else if failed {
-                    Text(LicenseNotices.failure).foregroundStyle(Color.hqLabel2).padding(.vertical, 12)
+                    Text(LicenseNotices.failure).foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12))
                         .accessibilityIdentifier("licenses.failed")
                 } else {
-                    HStack(spacing: 12) {
+                    HStack(spacing: dp(12)) {
                         ProgressView()
                         Text("Loading…").foregroundStyle(Color.hqLabel2)
                     }
@@ -253,7 +253,7 @@ struct LicensesView: View {
                     .font(Font.hq(.subheadline))
                     .foregroundStyle(Color.hqLabel2)
                     .textCase(nil)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, dp(8))
                     .accessibilityIdentifier("licenses.intro")
             } }
         }.hqMacSettingsRowInsets() }
@@ -275,7 +275,7 @@ struct LicenseTextView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: dp(12)) {
                 if !notice.meta.isEmpty {
                     Text(notice.meta).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
                 }
@@ -286,8 +286,8 @@ struct LicenseTextView: View {
                     .accessibilityIdentifier("license.text")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, DeviceWord.isMac ? 0 : 20)
-            .padding(.vertical, 16)
+            .padding(.horizontal, DeviceWord.isMac ? 0 : dp(20))
+            .padding(.vertical, dp(16))
         }
         // [macpass-settings2] On the Mac the text ran the whole pane (~760 pt lines, from the sidebar's edge) while the
         // list it opened from is the centred readable column: the same column now.

@@ -94,7 +94,7 @@ nonisolated enum ChatPalette {
     static let elevated = ThemedColor.make(\.elevated)
     /// [Mac UI check 2026-11-13] L2, L9: the backing under a pop-up's glass on the Mac (Commands, Models, the slash
     /// drawer): the elevated menu surface at 94 %, so the popover lifts cleanly off the page behind it.
-    static let popupVeil = UIColor { @Sendable traits in elevated.resolvedColor(with: traits).withAlphaComponent(0.94) }
+    static let popupVeil = UIColor { @Sendable traits in elevated.resolvedColor(with: traits).withAlphaComponent(0.92) }
     static let sidebar = ThemedColor.make(\.sidebar)
     static let strokePrimary = ThemedColor.make(\.strokePrimary)
     static let strokeSecondary = ThemedColor.make(\.strokeSecondary)
@@ -112,33 +112,32 @@ nonisolated enum ChatMetrics {
     /// The transcript's side gutter. [breathing-room] 24 on the Mac (`MacCanvas.readingLeading`): 16 was 12 pt on its
     /// screen, and the messages and the message box sat nearly on the chat's edge.
     static let sideInset: CGFloat = DeviceWord.isMac ? MacCanvas.readingLeading : 16
-    /// 12 pt unless Theme › Bubble Corners says otherwise; joined corners are the same. [desktop-corners] The Desktop
-    /// Look's own Corners there (4 pt, the desktop's, unless another was picked).
-    static var bubbleRadius: CGFloat { CGFloat(ThemeTable.bubbleCorners) }
-    /// 8 pt padding + the 1 pt (transparent) border, top and bottom. [mac] 11: ~8.5 on the screen at 77 %.
-    static let bubblePadV: CGFloat = DeviceWord.isMac ? 11 : 9
-    /// 14 pt padding + 1 pt border at the sides. [mac] 18: ~14 on the screen at 77 %.
-    static let bubblePadH: CGFloat = DeviceWord.isMac ? 18 : 15
-    /// [mac] 728 (560 on the screen, Grok Bot's bubbles) in its 1280 column (`ReadableColumn`).
-    static let userMaxWidth: CGFloat = DeviceWord.isMac ? 728 : 320
-    /// [mac] A reply stops at the old readable column's text width while the column itself is Grok Bot's 960 pt.
-    static let replyMaxWidth: CGFloat = DeviceWord.isMac ? 728 : .greatestFiniteMagnitude
+    /// Sand 18 pt pill bubbles by default on iOS and Mac (respecting any explicit Theme › Bubble Corners pick);
+    /// Desktop Look keeps its sharp 4 pt radius.
+    static var bubbleRadius: CGFloat { dp(CGFloat(ThemeTable.bubbleCorners)) }
+    /// Sand prose bubble padding (7×12 pt on Mac, 8×14 pt on iOS for sleek pill proportions).
+    static let bubblePadV: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 7 : 9) : 8
+    /// Sand horizontal bubble padding (12 pt on Mac, 14 pt on iOS).
+    static let bubblePadH: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 12 : 16) : 14
+    /// [mac] 560 pt max bubble width on Mac (exact Sand `min(80%, 560px)`).
+    static let userMaxWidth: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 560 : 728) : 320
+    /// [mac] Replies cap at 560 pt inside the centered 960 pt transcript column.
+    static let replyMaxWidth: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 560 : 728) : .greatestFiniteMagnitude
     static let userMaxFraction: CGFloat = 0.8
     /// Bubbled replies in the iOS look stop at 88% of the column (~60 pt trailing margin / ~81% of screen width on
     /// iPhone), leaving conversational breathing room on the opposite edge while Hermes Look, plain replies, and wide
     /// tables keep the full column.
     static let replyMaxFraction: CGFloat = 0.88
-    static let runGap: CGFloat = 2
-    static let turnGap: CGFloat = 6
-    /// [calm-chat] Clear breathing room between speakers (including across cards and user replies) so turns separate
-    /// visually beside the 2 pt run gap and 6 pt same-turn gap.
-    static let speakerGap: CGFloat = DeviceWord.isMac ? 18 : 14
+    static let runGap: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 3 : 4) : 3
+    static let turnGap: CGFloat = MacIdiom.on ? 6 : MacIdiom.pt(6)
+    /// [calm-chat] Clear breathing room between speakers (Sand `--cursor-spacing-3`: 12–14 pt).
+    static let speakerGap: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 14 : 18) : 14
     static let runSeconds: TimeInterval = 300
     static let dayGapSeconds: TimeInterval = 1800
     /// Time inside a bubble: 12 pt from the trailing edge, 7 pt from the bottom.
-    static let timeTrailing: CGFloat = 12
-    static let timeBottom: CGFloat = 7
-    static let timeReserveGap: CGFloat = 12
+    static let timeTrailing: CGFloat = dp(12)
+    static let timeBottom: CGFloat = dp(7)
+    static let timeReserveGap: CGFloat = dp(12)
     /// The radius of a bubble's bottom-trailing corner, where its time sits (`BubbleShape`'s corners): all four corners
     /// match Theme › Bubble Corners equally (no tail).
     static func timeCorner(mine: Bool, joinsBelow: Bool, tail: Bool) -> CGFloat {
@@ -156,7 +155,7 @@ nonisolated enum ChatMetrics {
             let u = r - a - q, v = r - b - q
             return u > 0 && v > 0 ? r - q - (u * u + v * v).squareRoot() : min(a, b)
         }
-        let standard = CGFloat(ThemeState.defaultBubbleCorners)
+        let standard: CGFloat = 12
         let want = gap(standard)
         guard r > standard, gap(r) < want else { return 0 }
         // Moving in by d leaves (u - d, v - d) to the curve's centre, which may be at most `reach` away.
@@ -169,38 +168,38 @@ nonisolated enum ChatMetrics {
         timeShift(corner: timeCorner(mine: mine, joinsBelow: joinsBelow, tail: tail))
     }
     static var codeRadius: CGFloat { HQShape.radius(10, .card) }   // [desktoplook]
-    static let codeStrip: CGFloat = 40
-    static let codePadH: CGFloat = 12
-    static let codePadV: CGFloat = 10
+    static let codeStrip: CGFloat = MacIdiom.pt(40)
+    static let codePadH: CGFloat = MacIdiom.pt(12)
+    static let codePadV: CGFloat = MacIdiom.pt(10)
     /// [Mac UI check 2026-11-13] V9: 52 left a long one-line box's faded end against the copy glyph; 64 clears it.
-    static let codeCompactTrailing: CGFloat = 64
-    static let codeCompactMinHeight: CGFloat = 44
-    static let tableCellPadH: CGFloat = 10
+    static let codeCompactTrailing: CGFloat = MacIdiom.pt(64)
+    static let codeCompactMinHeight: CGFloat = MacIdiom.pt(44)
+    static let tableCellPadH: CGFloat = MacIdiom.pt(10)
     /// [transcript] A narrow table's card is at least this wide (its footer's Expand at the largest text).
-    static let tableStripMinWidth: CGFloat = 132
+    static let tableStripMinWidth: CGFloat = MacIdiom.pt(132)
     /// [transcript] The table card's footer (row count and Expand) under the grid: a caption line and 8 pt above and
     /// below it, at least 36 pt.
-    static func tableFooter(_ style: ChatStyle) -> CGFloat { max(36, ceil(style.codeLabel.lineHeight) + 16) }
-    static let tableCellPadV: CGFloat = 6
+    static func tableFooter(_ style: ChatStyle) -> CGFloat { max(MacIdiom.pt(36), ceil(style.codeLabel.lineHeight) + MacIdiom.pt(16)) }
+    static let tableCellPadV: CGFloat = MacIdiom.pt(6)
     /// [transcript] The widest column a table card still lays right or centred: 14 of its letters' heights, room for
     /// any figure at any text size. A wider one is prose (`TextLayout.tableGrid`).
     static func tableAlignedMaxWidth(_ style: ChatStyle) -> CGFloat { style.table.pointSize * 14 }
-    static let ruleSpace: CGFloat = 12
+    static let ruleSpace: CGFloat = MacIdiom.pt(12)
     /// A code card's code area clamps at 120 pt; a 28 pt fade and a toggle cover its bottom (spec 06 §2.6).
-    static let codeClamp: CGFloat = 120
-    static let codeFade: CGFloat = 28
+    static let codeClamp: CGFloat = MacIdiom.pt(120)
+    static let codeFade: CGFloat = dp(28)
     /// Your long message clamps at 10 lines, then "Show More" (spec 06 §2.1).
     static let userClampLines = 10
     // Tool rows (spec 06 §3.1)
-    static let toolGlyph: CGFloat = 18
-    static let toolChevron: CGFloat = 14
-    static let toolRowMin: CGFloat = 40
-    static let toolRowPadV: CGFloat = 8
-    static let toolRowPadH: CGFloat = 2
-    static let toolGap: CGFloat = 8
+    static let toolGlyph: CGFloat = MacIdiom.pt(18)
+    static let toolChevron: CGFloat = MacIdiom.pt(14)
+    static let toolRowMin: CGFloat = MacIdiom.pt(40)
+    static let toolRowPadV: CGFloat = MacIdiom.pt(8)
+    static let toolRowPadH: CGFloat = MacIdiom.half(2)
+    static let toolGap: CGFloat = MacIdiom.pt(8)
     static var insetCardRadius: CGFloat { HQShape.radius(14, .card) }   // [desktoplook]
-    static let stepMinHeight: CGFloat = 44
-    static let stepPadV: CGFloat = 10
+    static let stepMinHeight: CGFloat = MacIdiom.pt(44)
+    static let stepPadV: CGFloat = MacIdiom.pt(10)
     // Composer (spec 06 §4.3)
     /// [mac] Grok Bot's 44 pt composer on the screen at 77 %: 51 in the Desktop Look (its box adds 3 above and below),
     /// 54 in the iOS look (its glass reaches 1 pt further).
@@ -210,7 +209,7 @@ nonisolated enum ChatMetrics {
     /// Desktop Look's glass bar is the iOS look's.
     static var control: CGFloat {
         guard DeviceWord.isMac else { return ThemeTable.current.state.boxComposer ? 40 : 44 }
-        return ThemeTable.current.state.boxComposer ? 51 : 54
+        return MacIdiom.pt(ThemeTable.current.state.boxComposer ? 51 : 54)
     }
     // [desktoplook] UX study #200: keyboard down, the Desktop Look's box (drawn 4 pt outside the row) meets the
     // message column's 16 pt gutter; the standard look keeps 26 (owner 2026-11-16 tried 16 and kept 26).
@@ -219,37 +218,37 @@ nonisolated enum ChatMetrics {
     // [breathing-room] On the Mac both follow the column. Each look draws its field about 4 pt outside the row (the
     // Desktop Look's one box, the iOS look's capsule), so the row sits 4 pt inside the column and the edge lands on it.
     @MainActor static var composerSideDown: CGFloat {
-        DeviceWord.isMac ? sideInset + 4 : Theme.boxComposer ? 20 : 26
+        DeviceWord.isMac ? sideInset + MacIdiom.pt(4) : Theme.boxComposer ? 20 : 26
     }
     // [desktoplook] Over the keys the Desktop Look's box (drawn 4 pt outside the row, 3 pt below it) lines up with the
     // keyboard's keys, 7 pt in, and keeps 11 pt clear of the keyboard's round top (owner 2026-10-20: the box sat on the
     // curve and its corners clashed with the keyboard's).
     @MainActor static var composerSideUp: CGFloat { Theme.boxComposer ? 11 : 8 }
-    /// [mac] 21: Grok Bot's composer sits 16 pt above the window's foot.
-    static let composerBottomDown: CGFloat = DeviceWord.isMac ? 21 : 29
+    /// [mac] Exact Sand 16 pt margin above the window's foot.
+    static let composerBottomDown: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 16 : 21) : 29
     @MainActor static var composerBottomUp: CGFloat { Theme.boxComposer ? 14 : 8 }
-    static let composerGap: CGFloat = 6
-    /// [mac] The same near-capsule on the Mac's taller field.
-    static var fieldRadius: CGFloat { HQShape.radius(DeviceWord.isMac ? 25 : 18, .field) }   // [desktoplook]
-    static let fieldPadH: CGFloat = 14
+    static let composerGap: CGFloat = MacIdiom.on ? 6 : MacIdiom.pt(6)
+    /// [mac] Exact Sand 18 pt composer radius.
+    static var fieldRadius: CGFloat { HQShape.radius(DeviceWord.isMac ? (MacIdiom.on ? 18 : 24) : 18, .field) }   // [desktoplook]
+    static let fieldPadH: CGFloat = MacIdiom.pt(14)
     static let fieldMaxLines = 6
-    static let glassSpacing: CGFloat = 6
+    static let glassSpacing: CGFloat = MacIdiom.pt(6)
     // Jump button (spec 06 §4.4)
-    static let jumpSize: CGFloat = 44
-    static let jumpTrailing: CGFloat = 16
-    static let jumpAboveComposer: CGFloat = 16
+    static let jumpSize: CGFloat = MacIdiom.pt(44)
+    static let jumpTrailing: CGFloat = MacIdiom.pt(16)
+    static let jumpAboveComposer: CGFloat = MacIdiom.pt(16)
     /// [Mac AAA 2026-11-17] On the Mac, what floats over the message box (the activity pill or its card, the arrow, a
     /// reply or edit banner) stands this far clear of the box's line, as the Commands panel and the / list do.
-    static let macFloatGap: CGFloat = 8
+    static let macFloatGap: CGFloat = MacIdiom.pt(8)
     /// Space between the newest row and the composer's top when the chat is at rest.
-    static let composerContentGap: CGFloat = DeviceWord.isMac ? 32 : 8
+    static let composerContentGap: CGFloat = DeviceWord.isMac ? MacIdiom.pt(32) : 8
     /// Transcript top: 12 pt below the bar plus the status line's reserved height.
-    static let transcriptTopGap: CGFloat = 12
+    static let transcriptTopGap: CGFloat = MacIdiom.pt(12)
     /// Extra room between a shown status pill and an empty chat's intro (24 pt in all with `transcriptTopGap`).
-    static let introBelowStatus: CGFloat = 12
+    static let introBelowStatus: CGFloat = MacIdiom.pt(12)
     /// [Mac AAA 2026-11-17] 34 on the Mac: the status capsule is the activity pill's sibling there (its glass height),
     /// and the transcript starts under it, so no line of the conversation rests behind it (owner: "sized weird").
-    static let statusLineHeight: CGFloat = DeviceWord.isMac ? 34 : 22
+    static let statusLineHeight: CGFloat = DeviceWord.isMac ? MacIdiom.pt(34) : 22
     /// The status pill's top from the bar's foot: tucked 4 pt under the iOS look's glass bar; [desktoplook] 4 pt below
     /// the Desktop Look's solid bar (Mac polish #78: tucked under it, "Waking up…" lost its top outline).
     /// [Mac AAA 2026-11-17] On the Mac in both looks: the iOS look's bar there is a band ending on a line, and a notice

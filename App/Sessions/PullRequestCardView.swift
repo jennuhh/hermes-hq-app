@@ -91,16 +91,16 @@ struct PullRequestCardView: View {
                 .listRowBackground(Color.clear)
                 // The words start where the section labels under them do, and clear of the cell's rounded corner
                 // (at 4 pt the corner cut the first letter of the last line).
-                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 8, trailing: 20))
+                .listRowInsets(EdgeInsets(top: dp(4), leading: dp(20), bottom: dp(8), trailing: dp(20)))
                 .hqDesktopBareRow()
             if let notice = card.unknownNotice {
                 Section {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: dp(8)) {
                         Text(notice)
                             .font(Font.hq(.subheadline))
                             .foregroundStyle(Color.hqLabel2)
                             .accessibilityIdentifier("prcard.unknownNotice")
-                        HStack(spacing: 16) {
+                        HStack(spacing: dp(16)) {
                             if model.canRefresh {
                                 Button("Try Again") { model.refresh(manual: true) }
                                     .font(Font.hq(.subheadline).weight(.semibold))
@@ -116,12 +116,12 @@ struct PullRequestCardView: View {
                             }
                         }
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, dp(2))
                 }
             }
             if let error = model.error, card.unknownNotice == nil {
                 Section {
-                    HStack(spacing: 10) {
+                    HStack(spacing: dp(10)) {
                         Image(systemName: "exclamationmark.triangle")
                             .foregroundStyle(Color.hqOrange)
                             .accessibilityHidden(true)
@@ -206,7 +206,7 @@ struct PullRequestCardView: View {
                 Section {
                     ForEach(Array(others.enumerated()), id: \.offset) { place, other in
                         Button { onOther(other.focus) } label: {
-                            HStack(spacing: 10) {
+                            HStack(spacing: dp(10)) {
                                 PullRequestGlyph(state: other.state, size: 16)
                                 Text(other.label).foregroundStyle(Color.hqLabel).lineLimit(1)
                                 Spacer(minLength: 8)
@@ -260,7 +260,7 @@ struct PullRequestCardView: View {
     }
 
     private func pinnedActionBar(_ primary: PinnedPrimaryAction, card: PullRequestCard) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: dp(10)) {
             switch primary {
             case .merge(let words, let isReady):
                 Button {
@@ -270,7 +270,7 @@ struct PullRequestCardView: View {
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .foregroundStyle(isReady ? Color.white : Color.hqOnTint)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
+                        .padding(.vertical, dp(12))
                         .background(isReady ? Color.hqGreen : Color.hqTint, in: RoundedRectangle(cornerRadius: HQShape.radius(12, .control), style: .continuous))
                         .contentShape(Rectangle())
                 }
@@ -284,7 +284,7 @@ struct PullRequestCardView: View {
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.white)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
+                        .padding(.vertical, dp(12))
                         .background(Color.hqRed, in: RoundedRectangle(cornerRadius: HQShape.radius(12, .control), style: .continuous))
                         .contentShape(Rectangle())
                 }
@@ -296,8 +296,8 @@ struct PullRequestCardView: View {
                     Text("Open Chat")
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
+                        .padding(.horizontal, dp(14))
+                        .padding(.vertical, dp(12))
                         .background(Color.hqGroupedCard, in: RoundedRectangle(cornerRadius: HQShape.radius(12, .control), style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: HQShape.radius(12, .control), style: .continuous).strokeBorder(Color.hqStroke, lineWidth: 0.75))
                         .contentShape(Rectangle())
@@ -306,16 +306,16 @@ struct PullRequestCardView: View {
                 .accessibilityIdentifier("prcard.openChat")
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .padding(.bottom, 14)
+        .padding(.horizontal, dp(16))
+        .padding(.top, dp(10))
+        .padding(.bottom, dp(14))
         .background(.ultraThinMaterial)
         .overlay(alignment: .top) { Divider() }
     }
 
     /// The Checks row: its mark as on the row (red only when failing), its words; with runs, a chevron to them.
     @ViewBuilder private func checksRow(_ checks: PullRequestCard.ChecksRow) -> some View {
-        let line = HStack(spacing: 10) {
+        let line = HStack(spacing: dp(10)) {
             PullRequestCheckMark(state: checks.state)
                 .frame(width: HQFont.scaled(14))
             Text(checks.words)
@@ -343,8 +343,8 @@ struct PullRequestCardView: View {
     /// One file: its name in monospace, its folder quiet under it (or what stands in for its diff), "+96 −8" trailing;
     /// a patch pushes the diff.
     @ViewBuilder private func fileRow(_ file: PullRequestCard.FileRow) -> some View {
-        let line = HStack(alignment: .firstTextBaseline, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
+        let line = HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+            VStack(alignment: .leading, spacing: dp(2)) {
                 Text(verbatim: file.name)
                     .font(Font.hq(.subheadline).monospaced())
                     .foregroundStyle(Color.hqLabel)
@@ -391,8 +391,8 @@ struct PullRequestCardView: View {
 
     /// The state line, the name and the place, on the page (no card), as the board draws them.
     private func head(_ card: PullRequestCard) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: dp(4)) {
+            HStack(spacing: dp(6)) {
                 PullRequestGlyph(state: card.markState, size: 16)
                 Text(card.stateWords)
                     .font(Font.hq(.subheadline).weight(.semibold))

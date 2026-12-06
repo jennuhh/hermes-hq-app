@@ -16,8 +16,8 @@ struct GoalPlainView: View {
     /// [goals step 2] A row's words and what stands at its end ("48 days left", Update, a milestone's date): side by side,
     /// and at the accessibility sizes one under the other, so neither is cut ("By W…") or squeezed to a letter a line.
     private var rowLine: AnyLayout {
-        typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                                     : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
+        typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(2)))
+                                     : AnyLayout(HStackLayout(alignment: .center, spacing: dp(8)))
     }
     enum Field: Hashable { case title, why, task, milestone }
 
@@ -26,7 +26,7 @@ struct GoalPlainView: View {
             if let goal = model.goal {
                 content(goal)
             } else {
-                HStack(spacing: 8) { ProgressView(); Text("Loading…").foregroundStyle(Color.hqLabel2) }
+                HStack(spacing: dp(8)) { ProgressView(); Text("Loading…").foregroundStyle(Color.hqLabel2) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -36,10 +36,10 @@ struct GoalPlainView: View {
                 Text(notice)
                     .font(Font.hq(.footnote))
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .padding(.horizontal, dp(14)).padding(.vertical, dp(8))
                     .hqGlassEffect(in: .capsule)
-                    .padding(.top, 6)
-                    .padding(.horizontal, 24)
+                    .padding(.top, dp(6))
+                    .padding(.horizontal, dp(24))
                     .transition(.opacity)
                     .accessibilityIdentifier("goal.notice")
             }
@@ -101,7 +101,7 @@ struct GoalPlainView: View {
     @ViewBuilder private func botOffers(_ goal: Goal) -> some View {
         let offers = model.gone ? [] : model.offers
         if !offers.isEmpty {
-            VStack(spacing: 8) {
+            VStack(spacing: dp(8)) {
                 ForEach(offers, id: \.id) { offer in
                     GoalOfferCard(model: model.offerCard(offer), enabled: !model.readOnly,
                                   tap: { model.answerOffer(offer, $0) },
@@ -109,9 +109,9 @@ struct GoalPlainView: View {
                                   more: { model.showWholeOffer(offer) })
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 4)
+            .padding(.horizontal, dp(16))
+            .padding(.top, dp(8))
+            .padding(.bottom, dp(4))
             .transition(.opacity)
         }
     }
@@ -122,9 +122,9 @@ struct GoalPlainView: View {
             TaskCloseOfferCard(line: GoalBots.looksDoneText(offer, goal: goal, botName: model.botName), enabled: !model.readOnly,
                                yes: GoalBots.looksDoneYes(offer), no: "Not Yet", identifier: "goal.looks-done",
                                done: { model.answerLooksDone(true) }, keep: { model.answerLooksDone(false) })
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 4)
+                .padding(.horizontal, dp(16))
+                .padding(.top, dp(8))
+                .padding(.bottom, dp(4))
                 .transition(.opacity)
         }
     }
@@ -161,13 +161,13 @@ struct GoalPlainView: View {
                     Image(systemName: "person").foregroundStyle(Color.hqLabel2)
                 } text: {
                     rowLine {
-                        HStack(spacing: 6) {
+                        HStack(spacing: dp(6)) {
                             if let lead = goal.lead {
-                                HeadImage(raw: model.head(lead), profile: lead, size: 20).frame(width: 20, height: 20).accessibilityHidden(true)
+                                HeadImage(raw: model.head(lead), profile: lead, size: dp(20)).frame(width: dp(20), height: dp(20)).accessibilityHidden(true)
                             }
                             Text(line).foregroundStyle(Color.hqLabel).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                             ForEach(goal.lead == nil ? Array(goal.helpers.dropFirst()) : goal.helpers, id: \.self) { helper in
-                                HeadImage(raw: model.head(helper), profile: helper, size: 20).frame(width: 20, height: 20).accessibilityHidden(true)
+                                HeadImage(raw: model.head(helper), profile: helper, size: dp(20)).frame(width: dp(20), height: dp(20)).accessibilityHidden(true)
                             }
                         }
                         if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
@@ -193,10 +193,10 @@ struct GoalPlainView: View {
     @ViewBuilder private func standsCard(_ goal: Goal) -> some View {
         if model.store.goalBotsSupported, let stands = goal.stands, !stands.text.isEmpty {
             let by = stands.by ?? goal.lead
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: dp(6)) {
+                HStack(spacing: dp(6)) {
                     if let by {
-                        HeadImage(raw: model.head(by), profile: by, size: 16).frame(width: 16, height: 16).accessibilityHidden(true)
+                        HeadImage(raw: model.head(by), profile: by, size: dp(16)).frame(width: dp(16), height: dp(16)).accessibilityHidden(true)
                     }
                     (Text(model.botName(by)).fontWeight(.semibold).foregroundStyle(Color.hqLabel)
                      + Text(GoalBots.standsWhen(stands, now: Date()).map { " · \($0)" } ?? "").foregroundStyle(Color.hqLabel2))
@@ -205,7 +205,7 @@ struct GoalPlainView: View {
                     Spacer(minLength: 8)
                     if model.offersGoalPage {
                         Button { model.openGoalPage() } label: {
-                            HStack(spacing: 4) {
+                            HStack(spacing: dp(4)) {
                                 if model.pageLoading { ProgressView().controlSize(.mini) }
                                 Text("Page ›")
                             }
@@ -213,7 +213,7 @@ struct GoalPlainView: View {
                         .font(Font.hq(.footnote).weight(.semibold))
                         .foregroundStyle(Color.hqTintText)
                         .buttonStyle(.plain)
-                        .frame(minHeight: 30)
+                        .frame(minHeight: dp(30))
                         .contentShape(Rectangle().inset(by: -8))
                         .accessibilityLabel("Goal Page")
                         .accessibilityHint("Opens the goal's whole page")
@@ -232,12 +232,12 @@ struct GoalPlainView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(12)
+            .padding(dp(12))
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(TaskCardBackground())
-            .padding(.horizontal, 12)
-            .padding(.top, 6)
-            .padding(.bottom, 4)
+            .padding(.horizontal, dp(12))
+            .padding(.top, dp(6))
+            .padding(.bottom, dp(4))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("goal.stands")
         }
@@ -250,9 +250,9 @@ struct GoalPlainView: View {
             GoalStallCard(stall: stall, question: GoalViews.stallQuestion(stall, now: Date()), enabled: !model.readOnly,
                           smaller: { model.smallerStep(stall) }, pause: { model.setStatus(.paused) },
                           letGo: { model.setStatus(.letGo) }, keep: { model.keepGoing() })
-                .padding(.horizontal, 12)
-                .padding(.top, 6)
-                .padding(.bottom, 4)
+                .padding(.horizontal, dp(12))
+                .padding(.top, dp(6))
+                .padding(.bottom, dp(4))
                 .transition(.opacity)
         }
     }
@@ -264,9 +264,9 @@ struct GoalPlainView: View {
         if !model.gone, let offer = model.offer(goal) {
             TaskCloseOfferCard(line: offer.text, enabled: !model.readOnly, yes: offer.yes, no: "Not Yet", identifier: "goal.offer",
                                done: { model.answer(offer, yes: true) }, keep: { model.answer(offer, yes: false) })
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 4)
+                .padding(.horizontal, dp(16))
+                .padding(.top, dp(8))
+                .padding(.bottom, dp(4))
                 .transition(.opacity)
         }
     }
@@ -274,7 +274,7 @@ struct GoalPlainView: View {
     /// The ring and the name. A tap on the name writes.
     private func titleRow(_ goal: Goal, tasks: [TodoTask]) -> some View {
         let fraction = GoalViews.fraction(goal, tasks: tasks)
-        return TaskGridRow(last: true, minHeight: 46) {
+        return TaskGridRow(last: true, minHeight: dp(46)) {
             GoalRing(fraction: fraction, color: goal.tint, size: min(ringSize, 34), quiet: goal.state == .paused || goal.state == .letGo)
         } text: {
             if model.editingTitle {
@@ -286,7 +286,7 @@ struct GoalPlainView: View {
                     .onSubmit { model.saveTitle() }
                     .onAppear { focus = .title }
                     .onChange(of: focus) { old, new in if old == .title, new != .title { model.saveTitle() } }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, dp(4))
                     .accessibilityIdentifier("goal.title.field")
             } else {
                 Text(goal.title.isEmpty ? "Untitled Goal" : goal.title)
@@ -294,7 +294,7 @@ struct GoalPlainView: View {
                     .foregroundStyle(goal.state == .active ? Color.hqLabel : Color.hqLabel2)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 4)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, dp(4))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture { model.editTitle() }
@@ -325,7 +325,7 @@ struct GoalPlainView: View {
                             .font(Font.hq(.footnote).weight(.medium))
                             .foregroundStyle(Color.hqTintText)
                             .buttonStyle(.plain)
-                            .frame(minHeight: 32)
+                            .frame(minHeight: dp(32))
                             .contentShape(Rectangle().inset(by: -8))
                             .disabled(model.readOnly)
                             .accessibilityIdentifier("goal.resume")
@@ -364,7 +364,7 @@ struct GoalPlainView: View {
                             .foregroundStyle(Color.hqLabel2)
                             .lineLimit(1)
                             .buttonStyle(.plain)
-                            .frame(minHeight: 32)
+                            .frame(minHeight: dp(32))
                             .contentShape(Rectangle().inset(by: -8))
                             .disabled(model.gone || model.readOnly)
                             .accessibilityLabel("Read by \(model.botName(measure.source.bot)): \(source)")
@@ -375,7 +375,7 @@ struct GoalPlainView: View {
                             .font(Font.hq(.footnote))
                             .foregroundStyle(Color.hqLabel2)
                             .buttonStyle(.plain)
-                            .frame(minHeight: 32)
+                            .frame(minHeight: dp(32))
                             .contentShape(Rectangle().inset(by: -8))
                             .disabled(model.gone || model.readOnly)
                             .accessibilityLabel("Update the Number")
@@ -407,7 +407,7 @@ struct GoalPlainView: View {
                                 .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                         }
                     }
-                    .padding(.vertical, typeSize.isAccessibilitySize ? 6 : 0)
+                    .padding(.vertical, typeSize.isAccessibilitySize ? dp(6) : 0)
                 }
             }
             .buttonStyle(.plain)
@@ -424,20 +424,20 @@ struct GoalPlainView: View {
                 Image(systemName: "text.alignleft").foregroundStyle(Color.hqLabel2)
             } text: {
                 if model.editingWhy {
-                    TextField("Why it matters", text: $model.whyDraft, axis: .vertical)
+                    TextField("Why It Matters", text: $model.whyDraft, axis: .vertical)
                         .lineLimit(1...6)
                         .focused($focus, equals: .why)
                         .submitLabel(.done)
                         .onSubmit { model.saveWhy() }
                         .onAppear { focus = .why }
                         .onChange(of: focus) { old, new in if old == .why, new != .why { model.saveWhy() } }
-                        .padding(.vertical, 8)
+                        .padding(.vertical, dp(8))
                         .accessibilityIdentifier("goal.why.field")
                 } else {
                     Text(goal.why)
                         .foregroundStyle(Color.hqLabel)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, dp(8))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                         .onTapGesture { model.editWhy() }
@@ -457,7 +457,7 @@ struct GoalPlainView: View {
         let even = goal.state == .active ? GoalViews.evenPace(goal, now: now) : nil
         let pace = GoalViews.pace(goal, tasks: tasks, now: now)
         let line = GoalViews.barLine(goal, tasks: tasks, now: now)
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: dp(6)) {
             GoalProgressBar(fraction: fraction, even: even, color: goal.state == .active || goal.state == .achieved ? goal.tint : .gray)
             barWords(line, pace: pace)
                 .font(Font.hq(.footnote))
@@ -465,8 +465,8 @@ struct GoalPlainView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, TaskGrid.edge)
-        .padding(.top, 10)
-        .padding(.bottom, 6)
+        .padding(.top, dp(10))
+        .padding(.bottom, dp(6))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(line)
         .accessibilityIdentifier("goal.bar")
@@ -499,13 +499,13 @@ struct GoalPlainView: View {
                     }
                 }
                 .padding(.horizontal, TaskGrid.edge)
-                .padding(.vertical, 2)
+                .padding(.vertical, dp(2))
             }
         }
     }
 
     private func quietLine(number: Bool, date: Bool, why: Bool, steps: Bool) -> some View {
-        HStack(spacing: 18) {
+        HStack(spacing: dp(20)) {
             if number { quiet("+ Number", id: "goal.number.add") { model.editNumber() } }
             if date { quiet("+ Date", id: "goal.date.add") { model.pickDate() } }
             if why { quiet("+ Why", id: "goal.why.add") { model.editWhy() } }
@@ -523,7 +523,7 @@ struct GoalPlainView: View {
                 .font(Font.hq(.footnote))
                 .foregroundStyle(Color.hqLabel2)
                 .lineLimit(1)
-                .frame(minHeight: 32)
+                .frame(minHeight: dp(32))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -540,22 +540,22 @@ struct GoalPlainView: View {
         if model.showsPlanAsk, let lead = goal.lead, !model.addingMilestone {
             let words = GoalPlanAsk.buttonWords(model.botName(lead))
             TaskBand()
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: dp(10)) {
                 if GoalViews.barLine(goal, tasks: model.tasks, now: Date()) != "No plan yet" {
-                    Text("No plan yet")
+                    Text("No Plan Yet")
                         .font(Font.hq(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.hqLabel2)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("goal.no-plan")
                 }
                 Button { model.askForPlan() } label: {
-                    HStack(spacing: 8) {
-                        HeadImage(raw: model.head(lead), profile: lead, size: 20).frame(width: 20, height: 20).accessibilityHidden(true)
+                    HStack(spacing: dp(8)) {
+                        HeadImage(raw: model.head(lead), profile: lead, size: dp(20)).frame(width: dp(20), height: dp(20)).accessibilityHidden(true)
                         Text(words).font(Font.hq(.subheadline).weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                     }
                     .foregroundStyle(Color.hqOnTint)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 40)
+                    .padding(.horizontal, dp(14))
+                    .frame(minHeight: dp(40))
                     .background(Capsule().fill(Color.hqTint))
                     .contentShape(Capsule())
                 }
@@ -566,7 +566,7 @@ struct GoalPlainView: View {
                 .accessibilityIdentifier("goal.ask-plan")
             }
             .padding(.horizontal, TaskGrid.edge)
-            .padding(.vertical, 12)
+            .padding(.vertical, dp(12))
             .frame(maxWidth: .infinity, alignment: .leading)
             .transition(.opacity)
         }
@@ -599,7 +599,7 @@ struct GoalPlainView: View {
             Image(systemName: "plus")
                 .font(Font.hq(.callout))
                 .foregroundStyle(Color.hqLabel2)
-                .frame(minWidth: 32, minHeight: 32)
+                .frame(minWidth: dp(32), minHeight: dp(32))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -646,8 +646,8 @@ struct GoalPlainView: View {
             .accessibilityLabel(milestone.done ? "Mark \(milestone.title) Not Done" : "Mark \(milestone.title) Done")
             .accessibilityIdentifier("goal.milestone.box.\(milestone.title)")
         } text: {
-            (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                                          : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))) {
+            (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(2)))
+                                          : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: dp(8)))) {
                 Text(milestone.title)
                     .font(Font.hq(.callout).weight(milestone.done ? .regular : .semibold))
                     .foregroundStyle(milestone.done ? Color.hqLabel3 : Color.hqLabel)
@@ -661,7 +661,7 @@ struct GoalPlainView: View {
                         .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
                 }
             }
-            .padding(.vertical, 8)
+            .padding(.vertical, dp(8))
         }
         .onTapGesture { model.toggleOpen(milestone, in: goal) }
         .accessibilityElement(children: .ignore)
@@ -716,7 +716,7 @@ struct GoalPlainView: View {
         return TodoRowView(row: row, toggle: { model.toggleTask(task.id) }, open: { model.openTask(task.id) })
             .padding(.leading, indent)
             .overlay(alignment: .bottom) {
-                TaskPlainHairline().padding(.leading, indent + 54).padding(.trailing, TaskGrid.edge)
+                TaskPlainHairline().padding(.leading, indent + dp(54)).padding(.trailing, TaskGrid.edge)
             }
             .contentShape(Rectangle())
             .onTapGesture { model.openTask(task.id) }
@@ -754,7 +754,7 @@ struct GoalPlainView: View {
                 TaskGridRow(last: last) {
                     Image(systemName: "circle").font(Font.hq(.title3).weight(.light)).foregroundStyle(Color.hqLabel3)
                 } text: {
-                    TextField("Add a task", text: $model.newTask)
+                    TextField("Add a Task", text: $model.newTask)
                         .focused($focus, equals: .task)
                         .submitLabel(.done)
                         .onSubmit { model.addTask(); focus = .task }
@@ -772,7 +772,7 @@ struct GoalPlainView: View {
                     TaskGridRow(last: last) {
                         Image(systemName: "plus").foregroundStyle(Color.hqTintText)
                     } text: {
-                        Text("Add a task").foregroundStyle(Color.hqTintText)
+                        Text("Add a Task").foregroundStyle(Color.hqTintText)
                     }
                 }
                 .buttonStyle(.plain)

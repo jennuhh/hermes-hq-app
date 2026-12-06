@@ -17,9 +17,9 @@ final class TalkVisualView: UIView {
         var dot: CGFloat
         var dotGap: CGFloat
         var glyph: CGFloat
-        static let dock = Style(size: CGSize(width: 44, height: 32), barWidth: 4, barGap: 4, full: 28, dot: 7, dotGap: 6, glyph: 22)
-        static let field = Style(size: CGSize(width: 28, height: 24), barWidth: 3, barGap: 2.5, full: 20, dot: 5, dotGap: 4, glyph: 16)
-        static let indicator = Style(size: CGSize(width: 16, height: 12), barWidth: 2, barGap: 1.5, full: 12, dot: 3, dotGap: 2, glyph: 10)
+        static let dock = Style(size: CGSize(width: dp(44), height: dp(32)), barWidth: 4, barGap: 4, full: 28, dot: 7, dotGap: 6, glyph: 22)
+        static let field = Style(size: CGSize(width: dp(28), height: dp(24)), barWidth: 3, barGap: 2.5, full: 20, dot: 5, dotGap: 4, glyph: 16)
+        static let indicator = Style(size: CGSize(width: dp(16), height: dp(12)), barWidth: 2, barGap: 1.5, full: 12, dot: 3, dotGap: 2, glyph: 10)
     }
 
     static let size = Style.dock.size
@@ -67,7 +67,12 @@ final class TalkVisualView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { apply(animated: false) }     // layer animations do not survive leaving the window
+        if window != nil {
+            apply(animated: false)     // layer animations do not survive leaving the window
+        } else {
+            for dot in dots { dot.removeAnimation(forKey: "pulse") }
+            spinner.stopAnimating()
+        }
     }
 
     func set(_ mode: Mode) {
@@ -144,14 +149,15 @@ final class TalkVisualView: UIView {
         for (index, dot) in dots.enumerated() {
             dot.removeAnimation(forKey: "pulse")
             dot.opacity = 0.9
-            // Still under Reduce Motion (§6.1).
-            guard mode == .dots, !HQMotion.reduced else { continue }
+            // Still under Reduce Motion (§6.1), or while detached / hidden / backgrounded.
+            guard mode == .dots, !HQMotion.reduced, window != nil, !isHidden, AppVisibility.shared.isVisible else { continue }
             let pulse = CAKeyframeAnimation(keyPath: "opacity")
             pulse.values = [0.3, 1, 0.3, 0.3]
             pulse.keyTimes = [0, 0.25, 0.5, 1]
             pulse.duration = 1.2
             pulse.beginTime = CACurrentMediaTime() + Double(index) * 0.2
             pulse.repeatCount = .infinity
+            pulse.preferredFrameRateRange = HQMotion.pulseFrameRate
             dot.add(pulse, forKey: "pulse")
         }
         setNeedsLayout()

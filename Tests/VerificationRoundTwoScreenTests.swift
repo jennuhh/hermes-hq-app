@@ -130,7 +130,7 @@ struct VerificationRoundTwoScreenTests {
         detail.stderr = "warning: shallow"
         detail.exitCode = 0
         let blocks = ChatStepSheet.blocks(call: call, detail: detail)
-        #expect(blocks.map(\.label) == ["Command", "Output", "Error output", "Exit code"])
+        #expect(blocks.map(\.label) == ["Command", "Output", "Error Output", "Exit Code"])
         #expect(blocks[1].text.split(separator: "\n").count == 4)
         let edit = ToolCall(id: "t2", name: "patch", title: "Edited notes.md", argsText: "{\"path\":\"notes.md\"}",
                             summary: "{", state: .done, durationSeconds: nil)

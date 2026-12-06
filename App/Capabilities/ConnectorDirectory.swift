@@ -124,14 +124,14 @@ struct ConnectorsSections: View {
                          : "No connectors yet. Add one below.")
                         .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.vertical, 4)
+                        .padding(.vertical, dp(4))
                         .accessibilityIdentifier("connectors.none")
                 } header: { HQSectionLabel { Text("Connected") } }
             }
         } else if let error = model.serversError {
             LoadErrorSection(title: "Couldn’t Load Connectors", reason: error) { Task { await model.reloadServers() } }
         } else if !model.isConnected {
-            Section { Text("Waiting for your gateway…").foregroundStyle(Color.hqLabel2).padding(.vertical, 12) }
+            Section { Text("Waiting for your gateway…").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12)) }
         } else {
             Section { ForEach(0..<3, id: \.self) { _ in SkeletonLine() } } header: { HQSectionLabel { Text("Connected") } }
         }
@@ -143,22 +143,22 @@ struct ConnectorsSections: View {
         let columns = typeSize.isAccessibilitySize ? 2 : typeSize >= .xLarge ? 3 : 4
         if model.catalog == nil, model.isConnected {
             Section {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 12) {
-                    ForEach(0..<8, id: \.self) { _ in RoundedRectangle(cornerRadius: 12).fill(Color.hqFill3).frame(height: 70).accessibilityHidden(true) }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: dp(8)), count: columns), spacing: dp(12)) {
+                    ForEach(0..<8, id: \.self) { _ in RoundedRectangle(cornerRadius: dp(12)).fill(Color.hqFill3).frame(height: dp(70)).accessibilityHidden(true) }
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, dp(6))
             } header: { HQSectionLabel { Text("Popular") } }
         } else if !model.catalogPopular.isEmpty {
             Section {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: columns), spacing: 12) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: dp(8), alignment: .top), count: columns), spacing: dp(12)) {
                     ForEach(model.catalogPopular) { entry in
                         Button { open(entry) } label: {
-                            VStack(spacing: 6) {
+                            VStack(spacing: dp(6)) {
                                 CatalogLogo(entry: entry, size: 44)
                                 Text(entry.title).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel).multilineTextAlignment(.center)
                                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                             }
-                            .frame(maxWidth: .infinity, minHeight: 70)
+                            .frame(maxWidth: .infinity, minHeight: dp(70))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -166,7 +166,7 @@ struct ConnectorsSections: View {
                         .accessibilityIdentifier("catalog-tile-\(entry.name)")
                     }
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, dp(6))
                 let all = model.catalogAvailable.count
                 if all > model.catalogPopular.count {
                     Button { router.push(CatalogBrowseController(model: model, router: router)) } label: {
@@ -189,7 +189,7 @@ struct ConnectorsSections: View {
         if model.catalog != nil, !all.isEmpty {
             Section {
                 if shown.isEmpty {
-                    Text("No app matches “\(query)”.").foregroundStyle(Color.hqLabel2).padding(.vertical, 4)
+                    Text("No app matches “\(query)”.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(4))
                 }
                 ForEach(shown) { entry in
                     CatalogRow(entry: entry) { open(entry) }
@@ -228,16 +228,16 @@ struct ConnectorWayRow: View {
     var symbol: String
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: dp(12)) {
             ConnectorSymbolTile(name: title, symbol: symbol, size: 34)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: dp(2)) {
                 Text(title).font(Font.hq(.body).weight(SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)   // [mac] regular on the Mac, as Skills' names (Mac polish #95)
                 Text(detail).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             SettingsChevron()
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, dp(4))
         .contentShape(Rectangle())
     }
 }
@@ -280,11 +280,11 @@ struct CatalogRow: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 12) {
+            HStack(spacing: dp(12)) {
                 CatalogLogo(entry: entry, size: 34)
                 // [connectors-ux] the names semibold as every other row on Connectors, and the description without the
                 // name it often repeats ("GitLab: issues, …")
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: dp(2)) {
                     Text(entry.title).font(Font.hq(.body).weight(SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)   // [mac] regular on the Mac, as Skills' names (Mac polish #95)
                     let words = entry.shortDescription
                     if !words.isEmpty {
@@ -294,7 +294,7 @@ struct CatalogRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 SettingsChevron()
             }
-            .padding(.vertical, 3)
+            .padding(.vertical, dp(4))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -346,7 +346,7 @@ struct CatalogBrowseView: View {
             Section {
                 if shown.isEmpty {
                     Text(all.isEmpty ? "Every app here is installed for \(model.botName)." : "No app matches “\(state.query)”.")
-                        .foregroundStyle(Color.hqLabel2).padding(.vertical, 4)
+                        .foregroundStyle(Color.hqLabel2).padding(.vertical, dp(4))
                 }
                 ForEach(shown) { entry in
                     CatalogRow(entry: entry) { router.push(CatalogAppController(model: model, entry: entry, router: router)) }
@@ -371,12 +371,7 @@ struct CatalogBrowseView: View {
     static let shared = CatalogLogoStore()
     private let cache = NSCache<NSString, UIImage>()
     private var misses: Set<String> = []
-    private let diskDirectory: URL? = {
-        guard let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-        let dir = root.appendingPathComponent("CatalogLogos", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }()
+    private let diskDirectory: URL?
     /// A key no source gave a definite answer for (offline, a timeout) is not asked again before this time, so a row
     /// scrolled back into view while offline does not send its requests again.
     private var retryAfter: [String: Date] = [:]
@@ -386,6 +381,30 @@ struct CatalogBrowseView: View {
     private var placeholderTask: Task<Data?, Never>?
     private var placeholderFailedAt: Date?
     private let session: URLSession
+    private let checksPublicDNS: Bool
+    private static let maxMemoEntries = 512
+
+    /// Redirect delegate that enforces `PublicHostPolicy.allowed` and blocks HTTP downgrades on logo fetches.
+    private final class PublicRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            guard let next = request.url, PublicHostPolicy.publicHTTPS(next) else {
+                completionHandler(nil)
+                return
+            }
+            Task {
+                guard await PublicHostPolicy.allowed(next) else {
+                    completionHandler(nil)
+                    return
+                }
+                var clean = request
+                clean.httpShouldHandleCookies = false
+                clean.setValue(nil, forHTTPHeaderField: "Cookie")
+                clean.setValue(nil, forHTTPHeaderField: "Authorization")
+                completionHandler(clean)
+            }
+        }
+    }
 
     /// What one logo request came back with: a picture, a definite answer that is not one (another status, not an
     /// image), or no answer at all (offline, a timeout, a cancelled row), which is tried again next time.
@@ -393,18 +412,29 @@ struct CatalogBrowseView: View {
 
     init(session: URLSession? = nil) {
         cache.countLimit = 160
+        self.checksPublicDNS = (session == nil)
+        if session == nil, let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            let dir = root.appendingPathComponent("CatalogLogos", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            self.diskDirectory = dir
+        } else {
+            self.diskDirectory = nil
+        }
         self.session = session ?? {
             let config = URLSessionConfiguration.ephemeral
             config.timeoutIntervalForRequest = 10
             config.httpCookieStorage = nil
-            return URLSession(configuration: config)
+            config.httpShouldSetCookies = false
+            config.urlCredentialStorage = nil
+            return URLSession(configuration: config, delegate: PublicRedirectDelegate(), delegateQueue: nil)
         }()
     }
 
     private func diskURL(for key: String) -> URL? {
         guard let diskDirectory else { return nil }
         let safe = key.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? String($0) : "_" }.joined()
-        return diskDirectory.appendingPathComponent(String(safe.prefix(96)) + ".png")
+        let digest = MediaStore.hash(key).prefix(12)
+        return diskDirectory.appendingPathComponent("\(String(safe.prefix(64)))-\(digest).png")
     }
 
     /// Synchronous lookup (memory cache, then disk cache) so scrolled chat rows paint cached brand logos on frame 0.
@@ -481,7 +511,13 @@ struct CatalogBrowseView: View {
         }
         // A cancelled row (scrolled away mid-read) starts no wait: it loads when it comes back.
         if !Task.isCancelled {
-            if definite { misses.insert(key) } else { retryAfter[key] = Date().addingTimeInterval(retryGap) }
+            if definite {
+                if misses.count >= Self.maxMemoEntries { misses.removeAll(keepingCapacity: true) }
+                misses.insert(key)
+            } else {
+                if retryAfter.count >= Self.maxMemoEntries { retryAfter.removeAll(keepingCapacity: true) }
+                retryAfter[key] = Date().addingTimeInterval(retryGap)
+            }
         }
         return nil
     }
@@ -499,7 +535,11 @@ struct CatalogBrowseView: View {
     }
 
     func fetch(_ url: URL) async -> Fetched {
-        guard let (data, response) = try? await session.data(from: url), let http = response as? HTTPURLResponse else { return .failed }
+        guard PublicHostPolicy.publicHTTPS(url) else { return .answered }
+        if checksPublicDNS, !(await PublicHostPolicy.allowed(url)) { return .answered }
+        var req = URLRequest(url: url)
+        req.httpShouldHandleCookies = false
+        guard let (data, response) = try? await session.data(for: req), let http = response as? HTTPURLResponse else { return .failed }
         if http.statusCode >= 500 || http.statusCode == 429 { return .failed }
         let type = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
         guard http.statusCode == 200, data.count <= 256 * 1024, type.hasPrefix("image/") else { return .answered }
@@ -713,7 +753,7 @@ struct CatalogAppView: View {
     private var keysSection: some View {
         Section {
             ForEach(entry.requiredEnv, id: \.name) { key in
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(key.prompt).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                         .fixedSize(horizontal: false, vertical: true)
                     let value = Binding(get: { page.values[key.name] ?? "" }, set: { page.values[key.name] = $0 })
@@ -731,7 +771,7 @@ struct CatalogAppView: View {
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("catalog-key-\(key.name)")
                 }
-                .padding(.vertical, 3)
+                .padding(.vertical, dp(4))
             }
         } header: { HQSectionLabel { Text(entry.requiredEnv.count == 1 ? "Key" : "Keys") } } footer: { HQSectionFooter {
             Text("Saved in \(page.parent.botName)’s settings on \(HostWord.phrase), never on this \(DeviceWord.name).")
@@ -740,14 +780,14 @@ struct CatalogAppView: View {
 
     private var installSection: some View {
         Section {
-            VStack(spacing: 10) {
+            VStack(spacing: dp(10)) {
                 Button { page.install(router: router) } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: dp(8)) {
                         if page.installing { ProgressView().tint(Color.hqOnTint) }
                         Text(page.installing ? (entry.needsBuild ? "Installing… (this can take a few minutes)" : "Installing…") : "Install for \(page.parent.botName)")
                             .font(Font.hq(.body).weight(.semibold))
                     }
-                    .frame(maxWidth: .infinity, minHeight: 34)
+                    .frame(maxWidth: .infinity, minHeight: dp(34))
                 }
                 .hqGlassProminentButtonStyle()
                 .disabled(!page.canInstall)
@@ -762,7 +802,7 @@ struct CatalogAppView: View {
                         .foregroundStyle(Color.hqLabel2).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, dp(4))
             .listRowBackground(Color.clear)
         }
     }
@@ -796,11 +836,11 @@ struct CatalogAppView: View {
     }
 
     private func detail(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             Text(label).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
             Text(value).foregroundStyle(Color.hqLabel).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, dp(4))
         .accessibilityElement(children: .combine)
     }
 }

@@ -85,7 +85,7 @@ private struct TaskViewsBand: View {
         }
         .overlay {
             if quiet {
-                Capsule().strokeBorder(Color.hqLabel2, lineWidth: 1.5)
+                Capsule().strokeBorder(Color.hqLabel2, lineWidth: dp(1.5))
                     .frame(height: HQFont.scaled(34))   // the pill's own height (`SessionPill`), not its 44 pt touch
                     .allowsHitTesting(false)
             }
@@ -102,7 +102,7 @@ private struct TaskViewsBand: View {
             Image(systemName: "plus")
                 .font(Font.hq(Theme.isDesktop ? .caption : .footnote).weight(.semibold))
                 .foregroundStyle(Color.hqLabel2)
-                .padding(.trailing, -8)
+                .padding(.trailing, -dp(8))
         }
     }
 
@@ -126,21 +126,21 @@ private struct TaskViewsBand: View {
         let keys = model.pills.map(\.id)
         let available = rowWidth - 2 * gutter
         let whole = TaskViewsFit.fit(keys: keys, picked: model.picked.key, widths: widths,
-                                     newList: model.editsLists ? "+" : nil, available: available, spacing: 8)
+                                     newList: model.editsLists ? "+" : nil, available: available, spacing: dp(8))
         // Owner 2026-11-22 ("What's a better way to do it?"): too narrow for them all, the other views become their
         // icons (the name under the pointer), still one click each; the picked view keeps its name and count. Only a
         // row too narrow even for the icons puts the last of them under "N More".
         var icons = widths
         for key in keys where key != model.picked.key { icons[key] = widths["icon." + key] }
         let iconFit = TaskViewsFit.fit(keys: keys, picked: model.picked.key, widths: icons,
-                                       newList: model.editsLists ? "+" : nil, available: available, spacing: 8)
+                                       newList: model.editsLists ? "+" : nil, available: available, spacing: dp(8))
         let fit = !whole.more ? whole : !iconFit.more ? iconFit
             : TaskViewsFit.fit(keys: keys, picked: model.picked.key, widths: icons, newList: nil, available: available,
-                               spacing: 8, forceMore: true)
+                               spacing: dp(8), forceMore: true)
         let shown = model.pills.filter { fit.shown.contains($0.id) }
         let rest = model.pills.filter { !fit.shown.contains($0.id) }
         let compact = whole.more
-        return HStack(spacing: 8) {
+        return HStack(spacing: dp(8)) {
             ForEach(shown) { pill in
                 if compact && pill.view != model.picked { iconPill(pill) } else { pillView(pill) }
             }
@@ -153,14 +153,14 @@ private struct TaskViewsBand: View {
         }
         .padding(.horizontal, gutter)
         .padding(.top, DesktopRows.underBar)
-        .padding(.bottom, Theme.isDesktop ? 2 : 4)
+        .padding(.bottom, Theme.isDesktop ? dp(2) : dp(4))
         .frame(maxWidth: .infinity, alignment: .leading)
         .hqPickGlassRow()
         .hqFlatPicks()   // [Mac UI check 2026-11-13] no glass to carry the picked pill's blue onto its neighbours
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
         // Every pill measured off screen, at its own size, so the row knows what fits before it draws.
         .background(alignment: .topLeading) {
-            HStack(spacing: 8) {
+            HStack(spacing: dp(8)) {
                 ForEach(model.pills) { pill in
                     pillView(pill).fixedSize().measured(pill.id, into: $widths)
                     iconPill(pill).fixedSize().measured("icon." + pill.id, into: $widths)
@@ -188,8 +188,8 @@ private struct TaskViewsBand: View {
             Image(systemName: Self.symbol(pill))
                 .font(Font.hq(Theme.isDesktop ? .caption : .footnote).weight(.medium))
                 .foregroundStyle(Color.hqLabel2)
-                .frame(minWidth: 14)
-                .padding(.trailing, -8)
+                .frame(minWidth: dp(14))
+                .padding(.trailing, -dp(8))
         }
         .help(pill.count.flatMap { $0 > 0 ? "\(pill.title) (\($0))" : nil } ?? pill.title)
         .contextMenu { menu(for: pill) }
@@ -224,7 +224,7 @@ private struct TaskViewsBand: View {
         } label: {
             // Owner 2026-11-22 ("Is the … the best way to make someone think they should click for the rest?"): "…" is
             // the bar's own actions button; "3 More ⌄" says views are hidden, how many, and that it opens a menu.
-            HStack(spacing: 4) {
+            HStack(spacing: dp(4)) {
                 Text(rest.isEmpty ? "9 More" : "\(rest.count) More")
                     .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(.medium))
                     .monospacedDigit()
@@ -233,8 +233,8 @@ private struct TaskViewsBand: View {
                     .font(Font.hq(.caption2).weight(.semibold))
                     .foregroundStyle(Color.hqLabel2)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
+            .padding(.horizontal, dp(12))
+            .padding(.vertical, dp(4))
             .frame(minHeight: SessionPill<EmptyView>.height)
             .background {
                 if Theme.isDesktop {
@@ -242,7 +242,7 @@ private struct TaskViewsBand: View {
                 }
             }
             .hqPickGlass(false, in: Capsule(), prominent: true, still: false)
-            .frame(minHeight: 44)
+            .frame(minHeight: dp(44))
             .contentShape(Rectangle())
         }
         .menuStyle(.button)
@@ -257,16 +257,16 @@ private struct TaskViewsBand: View {
     private var scrollingRail: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
-                HStack(spacing: 8) { pills }
+                HStack(spacing: dp(8)) { pills }
                 .padding(.horizontal, Theme.isDesktop ? DesktopRows.gutter : 16)
                 .padding(.top, DesktopRows.underBar)
-                .padding(.bottom, Theme.isDesktop ? 2 : 4)
+                .padding(.bottom, Theme.isDesktop ? dp(2) : dp(4))
                 .hqPickGlassRow()
             }
             // [rail-scroller] Owner 2026-11-18 (Mac screenshot): `.hidden` still shows the scroller with a mouse
             // attached, a grey bar over the pills. `.never` hides it there too; a trackpad swipe still scrolls.
             .scrollIndicators(.never)
-            .hqScrollEdgeFade(width: 20, preservesGlass: true)
+            .hqScrollEdgeFade(width: dp(20), preservesGlass: true)
             // Only as far as it takes to show the picked pill whole (no anchor): centring it slid the whole row
             // sideways on every tap, even with every pill already in view (owner 2026-11-12: "it's glitching").
             .onAppear { proxy.scrollTo(model.picked.key) }

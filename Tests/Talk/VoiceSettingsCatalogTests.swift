@@ -129,6 +129,11 @@ struct VoiceSettingsCatalogTests {
         for key in VoiceSettingsCatalog.section.keys { #expect(ConfigCopy.labels[key] != nil, "\(key)") }
         #expect(VoiceSettingsCatalog.memoNote(sendOnRelease: true).contains("let go to send"))
         #expect(VoiceSettingsCatalog.memoNote(sendOnRelease: false).contains("play it back before you send"))
+        #expect(VoiceSettingsCatalog.micButtonChoice(.memo) == "Voice Memo")
+        #expect(VoiceSettingsCatalog.micButtonChoice(.dictate) == "Dictate")
+        #expect(VoiceSettingsCatalog.micNote(mode: .dictate, sendOnRelease: true).contains("let go to send"))
+        #expect(VoiceSettingsCatalog.micNote(mode: .dictate, sendOnRelease: false).contains("edit your words"))
+        #expect(VoiceSettingsCatalog.sendOnReleaseHint(mode: .dictate).contains("message box"))
     }
 
     @Test func theProviderListsAlsoTakeWhatTheGatewayAdds() {
@@ -150,7 +155,8 @@ struct VoiceSettingsCatalogTests {
         func entry(_ label: String) -> SettingsSearchEntry? { found.first { $0.label == label } }
         #expect(try #require(entry("Read Replies Aloud")).target == .page("voice.speech"))
         #expect(try #require(entry("Voice Diagnostics")).target == .page("voice.conversation"))
-        #expect(try #require(entry("Send Memo on Release")).target == .page("voice.conversation"))
+        #expect(try #require(entry("Mic Button")).target == .page("voice.conversation"))
+        #expect(try #require(entry("Send on Release")).target == .page("voice.conversation"))
         #expect(try #require(entry("How Voice Works")).target == .page("voice.conversation"))
         #expect(try #require(entry("Voice")).target == .root("config:voice"))
         #expect(try #require(entry("Speech to Text")).target == .page("voice.transcription"))
@@ -159,9 +165,12 @@ struct VoiceSettingsCatalogTests {
     }
 
     @Test func nothingSaysTheOldName() {
-        var words: [String] = [VoiceSettingsCatalog.conversationNote, VoiceSettingsCatalog.howHint, VoiceSettingsCatalog.sendOnReleaseHint,
+        var words: [String] = [VoiceSettingsCatalog.conversationNote, VoiceSettingsCatalog.howHint,
+                               VoiceSettingsCatalog.micButtonTitle, VoiceSettingsCatalog.micButtonChoice(.memo), VoiceSettingsCatalog.micButtonChoice(.dictate),
+                               VoiceSettingsCatalog.sendOnReleaseTitle, VoiceSettingsCatalog.sendOnReleaseHint(mode: .memo), VoiceSettingsCatalog.sendOnReleaseHint(mode: .dictate),
                                VoiceSettingsCatalog.diagnosticsHint, VoiceSettingsCatalog.readRepliesHint,
-                               VoiceSettingsCatalog.memoNote(sendOnRelease: true), VoiceSettingsCatalog.memoNote(sendOnRelease: false)]
+                               VoiceSettingsCatalog.memoNote(sendOnRelease: true), VoiceSettingsCatalog.memoNote(sendOnRelease: false),
+                               VoiceSettingsCatalog.micNote(mode: .dictate, sendOnRelease: true), VoiceSettingsCatalog.micNote(mode: .dictate, sendOnRelease: false)]
         words += VoiceSettingsCatalog.labels.values
         words += VoiceSettingsCatalog.descriptions.values
         words += VoiceSettingsCatalog.providerLabels.values

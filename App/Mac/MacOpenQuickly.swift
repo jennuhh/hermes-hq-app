@@ -32,6 +32,9 @@ import UIKit
     /// is taken out in viewDidLoad.
     private let table = UITableView(frame: .zero, style: .grouped)
     private var groups: [MoreSearch.Group] = []
+    /// [one-table] The menu bar's commands as they stood when the panel opened (named and dimmed by `validate`),
+    /// found by name as the other results are, each with its key.
+    private let commands: [(menu: String, command: UIKeyCommand)]
     private var queryTerms: [String] = []
     private var marked = IndexPath(row: 0, section: 0)
     private var tableHeight: NSLayoutConstraint!
@@ -44,7 +47,9 @@ import UIKit
     private var topFromWindow: NSLayoutConstraint?
     private var lastShadowBounds: CGRect = .zero
     private var lastShadowRadius: CGFloat = -1
-    private static func topRoom(_ height: CGFloat) -> CGFloat { max(72, (height * 0.1).rounded()) }
+    /// [mac-crisp] 2026-12-04: the window's tab bar and a chat's chip row made the bars taller, and at 72 pt the field
+    /// sat over the chat's title, cutting its model line in half. 156 clears the title and the chip row.
+    private static func topRoom(_ height: CGFloat) -> CGFloat { max(156, (height * 0.1).rounded()) }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
@@ -81,12 +86,14 @@ import UIKit
             guard shown.closing else { shown.field.becomeFirstResponder(); return }
             shown.dismiss(animated: false)   // [mac-feel] fading out after Esc: gone now, a fresh panel takes its place
         }
-        let panel = MacOpenQuickly(search: search, ownTab: ownTab, showMore: showMore)
+        let panel = MacOpenQuickly(search: search, ownTab: ownTab, showMore: showMore, commands: commandList())
         shown = panel
         host.hqShowPanel(panel)
     }
 
-    private init(search: MoreSearchUI, ownTab: @escaping (MoreSearch.Kind, MoreSearch.Item) -> Bool, showMore: @escaping () -> Void) {
+    private init(search: MoreSearchUI, ownTab: @escaping (MoreSearch.Kind, MoreSearch.Item) -> Bool, showMore: @escaping () -> Void,
+                 commands: [(menu: String, command: UIKeyCommand)]) {
+        self.commands = commands
         self.search = search
         self.ownTab = ownTab
         self.showMore = showMore
@@ -106,8 +113,8 @@ import UIKit
 
         panel.layer.cornerCurve = .continuous
         panel.layer.shadowColor = UIColor.black.cgColor
-        panel.layer.shadowRadius = 24
-        panel.layer.shadowOffset = CGSize(width: 0, height: 10)
+        panel.layer.shadowRadius = dp(24)
+        panel.layer.shadowOffset = CGSize(width: 0, height: dp(10))
         panel.translatesAutoresizingMaskIntoConstraints = false
         glassBack.isUserInteractionEnabled = false
         glassBack.cornerConfiguration = .corners(radius: .fixed(Self.glassRadius))
@@ -125,7 +132,7 @@ import UIKit
 
         // The field in its own box, ringed in the accent while it has the caret (both looks).
         fieldBox.layer.cornerCurve = .continuous
-        fieldBox.layer.borderWidth = 2
+        fieldBox.layer.borderWidth = HQShape.line(2)
         fieldBox.translatesAutoresizingMaskIntoConstraints = false
         panel.addSubview(fieldBox)
         glass.tintColor = HQPalette.label2
@@ -177,7 +184,7 @@ import UIKit
         panel.addSubview(table)
 
         tableHeight = table.heightAnchor.constraint(equalToConstant: 0)
-        let width = panel.widthAnchor.constraint(equalToConstant: 640)
+        let width = panel.widthAnchor.constraint(equalToConstant: dp(640))
         width.priority = .defaultHigh
         // [mac] Stress test 2026-10-28 round 6: the panel was already centred on the window, but 90 pt under the top it
         // sat level with More's gateway card, its field beside the card, and read as a popover hung off the list
@@ -188,29 +195,29 @@ import UIKit
         NSLayoutConstraint.activate([
             panel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             top,
-            panel.topAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.topAnchor, constant: 60),
-            panel.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+            panel.topAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.topAnchor, constant: dp(60)),
+            panel.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -dp(16)),
             width,
-            panel.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -80),
+            panel.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -dp(80)),
             glassBack.topAnchor.constraint(equalTo: panel.topAnchor), glassBack.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
             glassBack.leadingAnchor.constraint(equalTo: panel.leadingAnchor), glassBack.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
             veil.topAnchor.constraint(equalTo: panel.topAnchor), veil.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
             veil.leadingAnchor.constraint(equalTo: panel.leadingAnchor), veil.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
-            fieldBox.topAnchor.constraint(equalTo: panel.topAnchor, constant: 12),
-            fieldBox.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 12),
-            fieldBox.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -12),
-            glass.leadingAnchor.constraint(equalTo: fieldBox.leadingAnchor, constant: 12),
+            fieldBox.topAnchor.constraint(equalTo: panel.topAnchor, constant: dp(12)),
+            fieldBox.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: dp(12)),
+            fieldBox.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -dp(12)),
+            glass.leadingAnchor.constraint(equalTo: fieldBox.leadingAnchor, constant: dp(12)),
             glass.centerYAnchor.constraint(equalTo: fieldBox.centerYAnchor),
-            field.leadingAnchor.constraint(equalTo: glass.trailingAnchor, constant: 8),
-            field.trailingAnchor.constraint(equalTo: fieldBox.trailingAnchor, constant: -8),
-            field.topAnchor.constraint(equalTo: fieldBox.topAnchor, constant: 10),
-            field.bottomAnchor.constraint(equalTo: fieldBox.bottomAnchor, constant: -10),
-            table.topAnchor.constraint(equalTo: fieldBox.bottomAnchor, constant: 6),
+            field.leadingAnchor.constraint(equalTo: glass.trailingAnchor, constant: dp(8)),
+            field.trailingAnchor.constraint(equalTo: fieldBox.trailingAnchor, constant: -dp(8)),
+            field.topAnchor.constraint(equalTo: fieldBox.topAnchor, constant: dp(10)),
+            field.bottomAnchor.constraint(equalTo: fieldBox.bottomAnchor, constant: -dp(10)),
+            table.topAnchor.constraint(equalTo: fieldBox.bottomAnchor, constant: dp(6)),
             // [macpass-popups] The rows (and the marked row's box) line up with the field's box, 12 pt in: at 6 pt the
             // blue mark ran 5 px from the panel's rounded edge while the field sat 9 px in.
             table.leadingAnchor.constraint(equalTo: fieldBox.leadingAnchor),
             table.trailingAnchor.constraint(equalTo: fieldBox.trailingAnchor),
-            table.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -6),
+            table.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -dp(6)),
             tableHeight,
         ])
         applyLook()
@@ -242,7 +249,7 @@ import UIKit
     }
 
     /// The panel's corners in the iOS look: the field's 8 pt box 12 pt inside it, concentric.
-    private static let glassRadius: CGFloat = 20
+    private static let glassRadius: CGFloat = MacIdiom.pt(20)
 
     /// The iOS look: a glass panel (the system's own shadow and edge) under the page-coloured veil, with the field a
     /// faint well on it. The Desktop
@@ -289,11 +296,11 @@ import UIKit
     // MARK: Results
 
     private func sizeTable() {
-        let topOffset = max(Self.topRoom(view.bounds.height), view.safeAreaInsets.top + 60)
-        let fieldH = max(fieldBox.bounds.height, ceil(HQFont.preferred(.body).lineHeight) + 20)
+        let topOffset = max(Self.topRoom(view.bounds.height), view.safeAreaInsets.top + dp(60))
+        let fieldH = max(fieldBox.bounds.height, ceil(HQFont.preferred(.body).lineHeight) + MacIdiom.pt(20))
         let chrome = topOffset + 12 + fieldH + 6 + 6 + max(view.safeAreaInsets.bottom, 0) + 16
         let room = min(max(view.bounds.height - chrome, 100), 460)
-        tableHeight.constant = groups.isEmpty ? 80 : min(room, table.contentSize.height + 6)
+        tableHeight.constant = groups.isEmpty ? dp(80) : min(room, table.contentSize.height + dp(6))
     }
 
     private func typed(expandingSessions: Bool = false) {
@@ -301,6 +308,7 @@ import UIKit
         queryTerms = MoreSearch.normalize(query).split(separator: " ").map(String.init)
         let previous = marked
         groups = search.distinguishingSessionTimes(in: query.isEmpty ? search.recent() : search.results(for: query, allSessions: expandingSessions))
+        if !query.isEmpty { groups = Self.withCommands(groups, commands: commands, query: query) }   // [one-table]
         let start = MoreSearch.startRow(groups, query: query)   // [Mac AAA 2026-11-16] an exact name first
         marked = IndexPath(row: start.row, section: start.section)
         if expandingSessions, groups.indices.contains(previous.section),
@@ -342,13 +350,7 @@ import UIKit
     func tableView(_ tableView: UITableView, willDisplayHeaderView view: UIView, forSection section: Int) {
         guard let header = view as? UITableViewHeaderFooterView,
               let title = self.tableView(tableView, titleForHeaderInSection: section) else { return }
-        var content = UIListContentConfiguration.header().hqScaled()
-        if Theme.isDesktop {
-            content.attributedText = NSAttributedString(string: title.uppercased(), attributes: DesktopLayout.labelAttributes())
-        } else {
-            content.text = title
-        }
-        header.contentConfiguration = content.hqMacSectionHeader()
+        header.contentConfiguration = HQSectionHeaderStyle.content(title)   // [design-study step 2] the one section header
         header.accessibilityLabel = title
     }
 
@@ -375,9 +377,18 @@ import UIKit
             content.imageProperties.tintColor = HQPalette.tintText
             cell.accessibilityIdentifier = "open-quickly.sessions.show-all"
         }
-        content.imageProperties.maximumSize = CGSize(width: 24, height: 24)
-        content.imageProperties.reservedLayoutSize = CGSize(width: 24, height: 24)
-        content.imageToTextPadding = 12
+        // [one-table] A command's key (and an action's, New Chat's ⌘N) as a keycap at the row's end.
+        let keys = group.rows.indices.contains(indexPath.row) ? group.rows[indexPath.row].keys : nil
+        if let keys {
+            let cap = (cell.accessoryView as? MacKeycap) ?? MacKeycap()
+            cap.keys = keys
+            cell.accessoryView = cap
+        } else {
+            cell.accessoryView = nil
+        }
+        content.imageProperties.maximumSize = CGSize(width: dp(24), height: dp(24))
+        content.imageProperties.reservedLayoutSize = CGSize(width: dp(24), height: dp(24))
+        content.imageToTextPadding = dp(12)
         cell.contentConfiguration = content
         mark(cell, selected: indexPath == marked)
         return cell
@@ -467,6 +478,11 @@ import UIKit
         let kind = groups[marked.section].kind
         let item = groups[marked.section].rows[marked.row]
         AppLog.note("keys", "open quickly: \(kind.rawValue)")
+        if kind == .commands, let index = Int(item.id.dropFirst(Self.commandPrefix.count)), commands.indices.contains(index) {
+            let command = commands[index].command
+            dismiss(animated: false) { Self.run(command) }
+            return
+        }
         dismiss(animated: false) { [search, showMore, ownTab] in   // [mac-feel] at once: Return no longer waits for a fade-out
             if ownTab(kind, item) { return }
             showMore()
@@ -497,6 +513,96 @@ import UIKit
 #endif
 
 #if targetEnvironment(macCatalyst)
+extension MacOpenQuickly {
+    static let commandPrefix = "command-"
+
+    /// [one-table] Owner 2026-12-05 (Grok Bot design study, step 4): the menu bar's commands (`KeyCommands.table`),
+    /// named for this moment by `validate`, the ones it hides or dims left out. Not Open Quickly itself, and not
+    /// Escape's (it names the step it would take with the panel up).
+    static func commandList() -> [(menu: String, command: UIKeyCommand)] {
+        let delegate = UIApplication.shared.delegate as? AppDelegate
+        return KeyCommands.tableCommands().filter { entry in
+            let command = entry.command
+            guard command.action != KeyCommands.openQuickly, command.action != KeyCommands.escape else { return false }
+            delegate?.validate(command)
+            return !command.attributes.contains(.hidden) && !command.attributes.contains(.disabled)
+                && !command.title.trimmingCharacters(in: .whitespaces).isEmpty
+        }
+    }
+
+    /// The results with the commands that match `query` after them ("Commands"), each with its key; an action that
+    /// is also a command (New Chat) shows its key on its own row and is not listed twice.
+    static func withCommands(_ groups: [MoreSearch.Group], commands: [(menu: String, command: UIKeyCommand)],
+                             query: String) -> [MoreSearch.Group] {
+        var out = groups
+        func keys(_ command: UIKeyCommand) -> String? { command.input.map { KeyCommands.keyName($0, command.modifierFlags) } }
+        var shown = Set<String>()
+        for g in out.indices {
+            for r in out[g].rows.indices {
+                let title = MoreSearch.normalize(out[g].rows[r].title)
+                shown.insert(title)
+                guard out[g].kind == .actions, out[g].rows[r].keys == nil,
+                      let match = commands.first(where: { MoreSearch.normalize($0.command.title.replacingOccurrences(of: "…", with: "")) == title })
+                else { continue }
+                out[g].rows[r].keys = keys(match.command)
+            }
+        }
+        let items = commands.enumerated().compactMap { n, entry -> MoreSearch.Item? in
+            let title = entry.command.title
+            guard !shown.contains(MoreSearch.normalize(title.replacingOccurrences(of: "…", with: ""))) else { return nil }
+            return MoreSearch.Item(id: commandPrefix + String(n), title: title, detail: entry.menu,
+                                   keywords: [entry.menu], symbol: "command", keys: keys(entry.command))
+        }
+        let ranked = MoreSearch.rank(items, query: query)
+        if !ranked.isEmpty {
+            out.append(MoreSearch.Group(kind: .commands, rows: Array(ranked.prefix(MoreSearch.limit)), total: ranked.count))
+        }
+        return out
+    }
+
+    /// Runs a command as its menu item would: up the responder chain from the window's first responder, the item
+    /// itself the sender (a tab's number and a Chat menu row ride on its `propertyList`).
+    static func run(_ command: UIKeyCommand) {
+        guard let action = command.action else { return }
+        AppLog.note("keys", "open quickly: command \(NSStringFromSelector(action))")
+        UIApplication.shared.sendAction(action, to: nil, from: command, for: nil)
+    }
+}
+
+/// [one-table] A key drawn as a keycap ("⇧⌘L") at the end of an Open Quickly row: the label-2 ink on a faint fill.
+final class MacKeycap: UILabel {
+    var keys: String = "" {
+        didSet {
+            text = keys
+            accessibilityLabel = KeyShortcutsSheet.spokenKey(keys)
+            sizeToFit()
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        font = HQFont.preferred(.footnote)
+        textColor = HQPalette.label2
+        textAlignment = .center
+        backgroundColor = HQPalette.label.withAlphaComponent(HQAlpha.selected)
+        layer.cornerRadius = HQRadius.chip
+        layer.cornerCurve = .continuous
+        clipsToBounds = true
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (cap: MacKeycap, _) in
+            cap.backgroundColor = HQPalette.label.withAlphaComponent(HQAlpha.selected)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override var intrinsicContentSize: CGSize {
+        let size = super.intrinsicContentSize
+        return CGSize(width: ceil(size.width) + 2 * dp(HQSpace.s6), height: ceil(size.height) + 2 * dp(HQSpace.s2))
+    }
+
+    override func sizeThatFits(_ size: CGSize) -> CGSize { intrinsicContentSize }
+}
+
 extension MacOpenQuickly {
     /// [mac-audit G] Mac audit #15: a chat result opens from Sessions (its row marked there), a bot from Bots, a tab
     /// result shows that tab, each picked as a sidebar click picks it (the right pane follows). False: a page, a
@@ -560,6 +666,8 @@ extension MacOpenQuickly {
             }
         case .actions:
             return runAction(root, item.id, pick: pick)
+        case .commands:
+            return false   // run by the panel itself (`run`)
         }
     }
 

@@ -15,7 +15,7 @@ private final class PointerFillView: UIView {}
 @MainActor enum PointerEffects {
     /// Rows of the screen's lists and its small round controls answer the pointer from now on.
     static func install(in screen: UIViewController) {
-        guard UIDevice.current.userInterfaceIdiom == .pad, let view = screen.viewIfLoaded else { return }
+        guard UIDevice.current.userInterfaceIdiom.hqPadLike, let view = screen.viewIfLoaded else { return }
         walk(view, depth: 6)
     }
 
@@ -146,7 +146,7 @@ private final class PointerFillView: UIView {}
     static func outline(_ view: UIView, _ make: @escaping @MainActor () -> Outline?) {
         objc_setAssociatedObject(view, &outlineKey, OutlineBox(make), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         if let control = view as? UIControl {
-            if UIDevice.current.userInterfaceIdiom == .pad || DeviceWord.isMac { button(control) }
+            if UIDevice.current.userInterfaceIdiom.hqPadLike || DeviceWord.isMac { button(control) }
         } else {
             #if targetEnvironment(macCatalyst)
             MacHover.surface(view, shape: .button)
@@ -203,11 +203,11 @@ private final class PointerFillView: UIView {}
                         radius = config.background.cornerRadius
                     }
                 case .small:
-                    if radius == 0 { radius = config.background.cornerRadius > 0 ? config.background.cornerRadius : 6 }
+                    if radius == 0 { radius = config.background.cornerRadius > 0 ? config.background.cornerRadius : dp(6) }
                 case .medium:
-                    if radius == 0 { radius = config.background.cornerRadius > 0 ? config.background.cornerRadius : 8 }
+                    if radius == 0 { radius = config.background.cornerRadius > 0 ? config.background.cornerRadius : dp(8) }
                 case .large:
-                    if radius == 0 { radius = config.background.cornerRadius > 0 ? config.background.cornerRadius : 12 }
+                    if radius == 0 { radius = config.background.cornerRadius > 0 ? config.background.cornerRadius : dp(12) }
                 case .dynamic:
                     if radius == 0 {
                         if plate is UIVisualEffectView {
@@ -338,7 +338,7 @@ private final class PointerFillView: UIView {}
 
         if let text = titleRect {
             let content = imageRect.map { text.union($0) } ?? text
-            var rect = content.insetBy(dx: -8, dy: -5)
+            var rect = content.insetBy(dx: -dp(8), dy: -dp(5))
             let minH: CGFloat = 26
             if rect.height < minH {
                 rect = CGRect(x: rect.minX, y: content.midY - minH / 2, width: rect.width, height: minH)
@@ -348,7 +348,7 @@ private final class PointerFillView: UIView {}
                 let bottom = min(box.maxY, rect.maxY)
                 if bottom > top { rect = CGRect(x: rect.minX, y: top, width: rect.width, height: bottom - top) }
             }
-            if button.clipsToBounds || box.width >= content.width + 16 {
+            if button.clipsToBounds || box.width >= content.width + dp(16) {
                 let left = max(box.minX, rect.minX)
                 let right = min(box.maxX, rect.maxX)
                 if right > left { rect = CGRect(x: left, y: rect.minY, width: right - left, height: rect.height) }
@@ -454,11 +454,11 @@ private final class ButtonPointer: NSObject, UIPointerInteractionDelegate {
 #if targetEnvironment(macCatalyst)
 /// [mac] The hover the Mac doesn't draw: one fill view per list, moved to the row under the pointer.
 @MainActor final class MacHover: NSObject {
-    /// Faint enough that a row's text and the selected row's own colour read through it, light and dark.
-    static let rowFill = tone(0.05)
+    /// Faint enough that a row's text and the selected row's own colour read through it, light and dark (Sand: 6% ink).
+    static let rowFill = tone(0.06)
     static let buttonFill = tone(0.08)
     /// While the mouse button is down: the same fill, deeper (a row's, a card's; a small button's).
-    static let rowPressFill = tone(0.1)
+    static let rowPressFill = tone(0.10)
     static let buttonPressFill = tone(0.14)
 
     /// [Mac AAA 2026-11-16] Under Increase Contrast a 5 % fill is all but invisible: the fills there are twice as deep.

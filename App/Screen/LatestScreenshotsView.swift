@@ -42,10 +42,10 @@ final class LatestScreenshotsView: UIView, UIScrollViewDelegate {
         NSLayoutConstraint.activate([
             page.leadingAnchor.constraint(equalTo: leadingAnchor), page.trailingAnchor.constraint(equalTo: trailingAnchor),
             page.topAnchor.constraint(equalTo: topAnchor), page.bottomAnchor.constraint(equalTo: bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: page.frameLayoutGuide.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: page.frameLayoutGuide.trailingAnchor, constant: -16),
-            stack.topAnchor.constraint(equalTo: page.contentLayoutGuide.topAnchor, constant: 8),
-            stack.bottomAnchor.constraint(equalTo: page.contentLayoutGuide.bottomAnchor, constant: -24),
+            stack.leadingAnchor.constraint(equalTo: page.frameLayoutGuide.leadingAnchor, constant: dp(16)),
+            stack.trailingAnchor.constraint(equalTo: page.frameLayoutGuide.trailingAnchor, constant: -dp(16)),
+            stack.topAnchor.constraint(equalTo: page.contentLayoutGuide.topAnchor, constant: dp(8)),
+            stack.bottomAnchor.constraint(equalTo: page.contentLayoutGuide.bottomAnchor, constant: -dp(24)),
         ])
 
         heading.font = UIFontMetrics(forTextStyle: .title3).scaledFont(for: HQFont.system(ofSize: 20, weight: .semibold))
@@ -92,7 +92,7 @@ final class LatestScreenshotsView: UIView, UIScrollViewDelegate {
         frameView.addSubview(zoom)
         let empty = UIStackView(arrangedSubviews: [spinner, status])
         empty.axis = .vertical
-        empty.spacing = 10
+        empty.spacing = dp(10)
         empty.alignment = .center
         empty.translatesAutoresizingMaskIntoConstraints = false
         frameView.addSubview(empty)
@@ -108,10 +108,10 @@ final class LatestScreenshotsView: UIView, UIScrollViewDelegate {
             picture.bottomAnchor.constraint(equalTo: zoom.contentLayoutGuide.bottomAnchor),
             picture.widthAnchor.constraint(equalTo: zoom.frameLayoutGuide.widthAnchor),
             picture.heightAnchor.constraint(equalTo: zoom.frameLayoutGuide.heightAnchor),
-            empty.leadingAnchor.constraint(equalTo: frameView.leadingAnchor, constant: 16),
-            empty.trailingAnchor.constraint(equalTo: frameView.trailingAnchor, constant: -16),
-            empty.topAnchor.constraint(greaterThanOrEqualTo: frameView.topAnchor, constant: 14),
-            empty.bottomAnchor.constraint(lessThanOrEqualTo: frameView.bottomAnchor, constant: -14),
+            empty.leadingAnchor.constraint(equalTo: frameView.leadingAnchor, constant: dp(16)),
+            empty.trailingAnchor.constraint(equalTo: frameView.trailingAnchor, constant: -dp(16)),
+            empty.topAnchor.constraint(greaterThanOrEqualTo: frameView.topAnchor, constant: dp(14)),
+            empty.bottomAnchor.constraint(lessThanOrEqualTo: frameView.bottomAnchor, constant: -dp(14)),
             empty.centerYAnchor.constraint(equalTo: frameView.centerYAnchor),
             wide,
         ])
@@ -123,8 +123,8 @@ final class LatestScreenshotsView: UIView, UIScrollViewDelegate {
             stack.addArrangedSubview(view)
         }
         // The same gap under the picture whether or not it has a caption.
-        stack.setCustomSpacing(12, after: frameView)
-        stack.setCustomSpacing(12, after: stack.arrangedSubviews[3])
+        stack.setCustomSpacing(dp(12), after: frameView)
+        stack.setCustomSpacing(dp(12), after: stack.arrangedSubviews[3])
         feed.onChange = { [weak self] in self?.render() }
         feed.onNewShot = { HQAnnounce.say("New screenshot") }
         render()
@@ -135,6 +135,7 @@ final class LatestScreenshotsView: UIView, UIScrollViewDelegate {
     isolated deinit {
         loadTask?.cancel()
         ageTimer?.invalidate()
+        feed.stop()
     }
 
     private func padded(_ label: UILabel, top: CGFloat, bottom: CGFloat) -> UIView {
@@ -160,6 +161,7 @@ final class LatestScreenshotsView: UIView, UIScrollViewDelegate {
         ageTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.renderCaption() }
         }
+        ageTimer?.tolerance = 1.0
     }
 
     private func renderCaption() {

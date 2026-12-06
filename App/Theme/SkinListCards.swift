@@ -92,7 +92,7 @@ import UIKit
     fileprivate static let rowCard = UIColor { @Sendable traits in
         #if targetEnvironment(macCatalyst)
         if traits.userInterfaceStyle == .dark, traits[MacGlassCanvasTrait.self], MacGlassShell.clearCanvas(traits) {
-            return UIColor(white: 1, alpha: 0.075)
+            return UIColor(white: 1, alpha: 0.08)
         }
         #endif
         return HQPalette.card.resolvedColor(with: traits)
@@ -259,56 +259,10 @@ import UIKit
     }
 }
 
-/// [skin-segments] Owner 2026-11-02 (Theme's Themes / Chats / Backgrounds on a coloured skin): "The top tabs are not
-/// themed." A segmented control (the page tabs, SwiftUI's segmented pickers) drew iOS's grey track and pill on the skin's
-/// page. With a skin that paints its own page and the Desktop Look off, the track is the skin's card and the chosen
-/// segment lifted from it as iOS's is (its card in light; in the dark a fifth of the way to the skin's ink, where the
-/// pressed card read as no pill at all), in the skin's ink; otherwise iOS's own. Set as a control joins a window and
-/// again when the theme changes under it.
-@MainActor enum SkinSegments {
-    private static let watchedKey = malloc(1)!
-    private static let trackFill = UIColor { @Sendable traits in
-        let card = HQPalette.card.resolvedColor(with: traits)
-        guard traits.userInterfaceStyle != .dark else { return card }
-        // In light mode, step the track softly toward the skin's ink so the `card`-coloured selected thumb visibly lifts off it.
-        let ink = HQPalette.label.resolvedColor(with: traits)
-        var (r, g, b, a) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0)), (ir, ig, ib, ia) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
-        card.getRed(&r, green: &g, blue: &b, alpha: &a); ink.getRed(&ir, green: &ig, blue: &ib, alpha: &ia)
-        return UIColor(red: r + (ir - r) * 0.08, green: g + (ig - g) * 0.08, blue: b + (ib - b) * 0.08, alpha: 1)
-    }
-    private static let chosenFill = UIColor { @Sendable traits in
-        let card = HQPalette.card.resolvedColor(with: traits)
-        guard traits.userInterfaceStyle == .dark else { return card }
-        let ink = HQPalette.label.resolvedColor(with: traits)
-        var (r, g, b, a) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0)), (ir, ig, ib, ia) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
-        card.getRed(&r, green: &g, blue: &b, alpha: &a); ink.getRed(&ir, green: &ig, blue: &ib, alpha: &ia)
-        return UIColor(red: r + (ir - r) * 0.2, green: g + (ig - g) * 0.2, blue: b + (ib - b) * 0.2, alpha: 1)
-    }
-
-    static func apply(_ control: UISegmentedControl) {
-        if objc_getAssociatedObject(control, watchedKey) == nil {
-            objc_setAssociatedObject(control, watchedKey, true, .OBJC_ASSOCIATION_RETAIN)
-            control.registerForTraitChanges([ThemeGenerationTrait.self]) { (control: UISegmentedControl, _) in apply(control) }
-        }
-        let skinned = SkinListCards.skinned(control.traitCollection)
-        let track: UIColor? = skinned ? trackFill : nil
-        if control.backgroundColor != track { control.backgroundColor = track }
-        let chosen: UIColor? = skinned ? chosenFill : nil
-        if control.selectedSegmentTintColor != chosen { control.selectedSegmentTintColor = chosen }
-        for state in [UIControl.State.normal, .selected] {
-            var attributes = control.titleTextAttributes(for: state) ?? [:]
-            let ink: UIColor? = skinned ? (state == .selected ? HQPalette.label : HQPalette.label2) : nil
-            guard (attributes[.foregroundColor] as? UIColor) != ink else { continue }
-            attributes[.foregroundColor] = ink
-            control.setTitleTextAttributes(attributes, for: state)
-        }
-    }
-}
-
 extension UISegmentedControl {
     @objc dynamic func hqSkinDidMoveToWindow() {
         hqSkinDidMoveToWindow()
-        if window != nil { SkinSegments.apply(self) }
+        if window != nil { HQSegmentStyle.skin(self) }
     }
 }
 

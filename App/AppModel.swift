@@ -66,13 +66,19 @@ final class AppModel: AppServices {
 
     private var statesTask: Task<Void, Never>?
     private var eventsTask: Task<Void, Never>?
+    private var visibilityObserver: NSObjectProtocol?
+    /// [battery] Mac Catalyst occluded/hidden/away state tracked to pause polling & warming without closing the main socket.
+    private var macOccluded = false
+    /// [battery] Fingerprint of bot identity fields so status/loadState flips don't trigger redundant Share/Intents/Sweep work.
+    private var lastBotExportKey: String = ""
+    private var lastBotIdsKey: [String] = []
     /// The chat on screen (between its `start()` and `stopObserving()`).
     weak var focusedChat: LiveChatSession?
     /// [viewing] Says which chat is in front of the person to the add-on (App/Notifications/ViewingBeat.swift).
     lazy var viewingBeat: ViewingBeat = {
         let beat = ViewingBeat()
         beat.chat = { [weak self] in
-            guard let chat = self?.focusedChat, chat.observing, let id = chat.readSessionId else { return nil }
+            guard let chat = self?.focusedChat, chat.observing, !chat.covered, let id = chat.readSessionId else { return nil }
             return ViewingRules.Chat(session: id, profile: chat.profile)
         }
         return beat
@@ -164,7 +170,71 @@ final class AppModel: AppServices {
         offlineHub.model = self                       // [offline]
         // [live words] The bots' names are words every memo, Dictate and Talk take can write as spelled.
         LiveWordsVocabulary.botNames = { [weak self] in self?.bots.map(\.name) ?? [] }
+        #if targetEnvironment(macCatalyst)
+        macOccluded = AppVisibility.shared.isOccludedOrAway
+        visibilityObserver = NotificationCenter.default.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.macVisibilityChanged() }
+        }
+        #endif
+        powerObserver = NotificationCenter.default.addObserver(forName: PowerState.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.client?.setPowerSaving(PowerState.shared.saving)
+            }
+        }
     }
+
+    private var powerObserver: NSObjectProtocol?
+
+    isolated deinit {
+        if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver) }
+        if let powerObserver { NotificationCenter.default.removeObserver(powerObserver) }
+    }
+
+    #if targetEnvironment(macCatalyst)
+    /// [battery] Mac Catalyst never fires `sceneDidEnterBackground` when windows are covered, minimized, hidden (⌘H),
+    /// on another Space, or behind a locked/sleeping display. Pause all stores, warmers, and secondary watchers here
+    /// while keeping the single main WebSocket alive (at a relaxed 45 s heartbeat) so macOS notifications still arrive.
+    private func macVisibilityChanged() {
+        let occluded = AppVisibility.shared.isOccludedOrAway
+        let away = AppVisibility.shared.isUserAway
+        if occluded != macOccluded {
+            macOccluded = occluded
+            client?.setMacOccluded(occluded)
+            if occluded {
+                botStore?.appDidEnterBackground()
+                sessionStore?.appDidEnterBackground()
+                warmer?.appActive = false
+                activityStore?.setAppActive(false)
+                settingsHub.appActive(false)
+                ledgerAppActive = false
+                liveStatus?.setWanted(false)
+                updateListVisibility()
+                viewingBeat.poke()
+                groupsHub.appActive(false)
+            } else {
+                botStore?.appDidBecomeActive()
+                sessionStore?.appDidBecomeActive()
+                warmer?.appActive = true
+                activityStore?.setAppActive(true)
+                settingsHub.appActive(true)
+                ledgerAppActive = true
+                liveStatus?.setWanted(true)
+                updateListVisibility()
+                viewingBeat.poke()
+                groupsHub.appActive(true)
+            }
+        }
+        if away {
+            if let account { AttachmentCenter.existing(account.id)?.flush() }
+            QueueStash.shared.flush()
+            LostSends.shared.flush()
+            DispatchQueue.global(qos: .utility).async {
+                TranscriptCache.shared.flush()
+                RosterDiskWriter.shared.flush()
+            }
+        }
+    }
+    #endif
 
     /// Where both list stores keep their per-account files (`<kind>-<account key>.json`).
     static var listsCacheDirectory: URL {
@@ -583,7 +653,7 @@ final class AppModel: AppServices {
         }
         previewTabs.hasLiveWatchBrowser = { [weak self] screen in
             guard let self, let browser = self.browser else { return false }
-            return self.browserScope(for: screen.session).row(in: browser.activity.rows) != nil
+            return self.browserScope(for: screen.session).viewerRow(in: browser.activity.rows) != nil
         }
         previewTabs.openPasswordsSettings = { [weak self] presenter in
             guard let self else { return }
@@ -704,6 +774,7 @@ final class AppModel: AppServices {
         let activity = ActivityStore(client: client)
         activity.onLiveWorkChange = { [weak self] profile in self?.refreshWorking(profile) }
         activity.start()
+        activity.setAppActive(!macOccluded)
         activityStore = activity
         let ledger = WorkingLedgerWatch(client: client)       // [working-ledger]
         ledger.onChange = { [weak self] in self?.pushRunning() }
@@ -712,9 +783,11 @@ final class AppModel: AppServices {
         let live = LiveStatusWatch(client: client)            // [live-status]
         live.onChange = { [weak self] in self?.liveStatusChanged() }
         liveStatus = live
+        ledgerAppActive = !macOccluded
         updateListVisibility()
         live.setWanted(ledgerAppActive)
         let warmer = ChatWarmer(client: client, account: account)
+        warmer.appActive = !macOccluded
         warmer.isOpen = { [weak self] profile in self?.focusedChat?.profile == profile }
         // [offline] §6.10: the web's order — the chat the next launch reopens first, then bots, then 15 Sessions rows.
         warmer.lastChat = { LaunchChatMemory.shared.recall(account: account.id).map { WarmOrder.LastChat(profile: $0.profile, storedId: $0.botChat ? nil : $0.storedId) } }
@@ -729,6 +802,14 @@ final class AppModel: AppServices {
         updateListVisibility()
         bots.start()
         sessions.start()
+        if PowerState.shared.saving {
+            client.setPowerSaving(true)
+        }
+        if macOccluded {
+            client.setMacOccluded(true)
+            bots.appDidEnterBackground()
+            sessions.appDidEnterBackground()
+        }
 
         let states = client.connectionStates()
         statesTask = Task { [weak self] in
@@ -820,6 +901,8 @@ final class AppModel: AppServices {
         // Verify round 3: chats sending their queue off screen stop (what is left waits in the account's stash).
         awayChats.forEach { $0.abandonAwayDrain() }
         awayChats = []
+        lastBotExportKey = ""
+        lastBotIdsKey = []
         client = nil
         account = nil
         focusedChat = nil
@@ -861,6 +944,7 @@ final class AppModel: AppServices {
         if returned { groupsHub.appActive(true) }     // [groups] late replies are collected
         // [notifications] Back on screen the lists are the badge's truth again; saved answers go; a failed registration retries.
         NotificationHub.shared.becameActive()
+        notificationsReadOnReturn()                   // [784] the chat on screen is read again: its alerts go
         refreshBadge()
         Task { @MainActor in await PushRegistrar.shared.flush() }
         viewingBeat.poke()                            // [viewing] in front again
@@ -872,11 +956,13 @@ final class AppModel: AppServices {
     }
 
     func appDidEnterBackground() {
-        // [diagnostics] §14: the upload on leaving the app has its own named background time, given back when the
-        // upload ends or after 20 s, whichever is first (and by iOS's own expiry before that).
-        let upload = BackgroundTime.begin("Hermes HQ performance log")
-        LogUploader.shared.kick("background", force: true) { Task { @MainActor in upload.end() } }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { upload.end() }
+        // [diagnostics] §14: only claim a background task when performance logging is enabled and actually has bytes
+        // waiting to upload — avoids holding the app awake for up to 20 s on every switch away when nothing is queued.
+        if LogUploader.isEnabled && LogUploader.shared.pendingBytes > 0 {
+            let upload = BackgroundTime.begin("Hermes HQ performance log")
+            LogUploader.shared.kick("background", force: true) { Task { @MainActor in upload.end() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { upload.end() }
+        }
         client?.appDidEnterBackground()
         botStore?.appDidEnterBackground()
         sessionStore?.appDidEnterBackground()
@@ -906,9 +992,10 @@ final class AppModel: AppServices {
     // MARK: - Store and connection changes
 
     private func botsChanged() {
-        sessionStore?.profileDisplayNames = Self.displayNames(bots)
-        sessionStore?.projectBots = Self.projectBots(bots)
-        warmer?.rosterChanged(bots)
+        let currentBots = bots
+        sessionStore?.profileDisplayNames = Self.displayNames(currentBots)
+        sessionStore?.projectBots = Self.projectBots(currentBots)
+        warmer?.rosterChanged(currentBots)
         refreshOpenChatIdentities()
         presence?.botsChanged()                       // [presence] a bot came, went or was renamed: its browser line follows
         groupsHub.rosterChanged()                     // [groups] membership and the mirror ride on the roster
@@ -917,10 +1004,23 @@ final class AppModel: AppServices {
         NotificationCenter.default.post(name: SessionStrip.listChanged, object: nil)   // [session-strip]
         refreshNotificationDirectory()                // [notifications]
         onLaunchListsChange?()                        // [restore]
-        shareRosterChanged()                          // [share]
-        intentsListsChanged()                         // [intents]
+        // [battery] Deduplicate expensive Share/Intents/Sweep side effects when only bot status/loadState changed.
+        let exportKey = (account?.id ?? "") + "|" + currentBots.map {
+            "\($0.id)\u{1f}\($0.name)\u{1f}\($0.head ?? "")\u{1f}\($0.hidden ? 1 : 0)\u{1f}\($0.canonicalSessionId ?? "")"
+        }.joined(separator: "\u{1e}")
+        if exportKey != lastBotExportKey {
+            lastBotExportKey = exportKey
+            shareRosterChanged()                      // [share]
+            intentsListsChanged()                     // [intents]
+        }
+        let idsKey = currentBots.map(\.id)
+        if idsKey != lastBotIdsKey {
+            lastBotIdsKey = idsKey
+            ServerIssueSweep.shared.rosterChanged()
+            ComposioReconciler.shared.rosterChanged()
+        }
         offlineHub.rosterChanged()                    // [offline] §3.2 the launch screen leaves once a list has content; §6.10 warm-ups
-        LiveActivityCenter.shared.botsChanged(bots)   // [live] a turn that ended ends its Lock Screen progress
+        LiveActivityCenter.shared.botsChanged(currentBots)   // [live] a turn that ended ends its Lock Screen progress
         liveSideChatsChanged()                        // [live-chats] a side chat's bot name follows a rename
     }
 
@@ -1012,6 +1112,8 @@ final class AppModel: AppServices {
         offlineHub.connectionChanged(state, failure: client?.lastFailure)   // [offline] §5.1, before the headers read it
         onConnectionChange?()
         settingsHub.notify()                          // settings stream: titles say "Offline · <gateway>"
+        ServerIssueSweep.shared.connectionChanged()   // [battery] reactive sweep without 2 s polling timer
+        ComposioReconciler.shared.connectionChanged() // [battery] reactive reconcile without 2 s polling timer
         if case .signedOut = state, let account {
             // The saved session was refused for good: back to sign-in with the address (and username) filled in. The
             // Keychain entry stays; a new sign-in replaces its session.
@@ -1091,7 +1193,10 @@ final class AppModel: AppServices {
         presence?.handle(event)                       // [presence] screen tools: the row's line and the notice
         BotMoods.shared.handle(event, profile: presenceOwner(ofRuntime: event.sessionId))   // [moods] what its face acts out
         if liveSteps.handle(event, roster: DeliveryRoster.seats) { scheduleStepsPush() }       // [toolnow] the rows' step
-        if event.type == "sessions.changed" { liveStatus?.sessionsChanged() }                   // [live-status]
+        if event.type == "sessions.changed" {
+            liveStatus?.sessionsChanged()
+            workingLedger?.poke()
+        }
         // Settings stream (1x-settings §3.7): a reply finished → the completion cue (web: every message.complete).
         if event.type == "message.complete" { CompletionCue.turnEnded(sessionKey: event.sessionId) }
         // [notifications] A turn of a chat this run opened ended: an alert (or the peek) unless it is the one on screen;
@@ -1326,6 +1431,10 @@ final class AppModel: AppServices {
         chat.onObservingChange = { [weak self, weak chat] observing in
             guard let self, let chat else { return }
             if observing { self.chatCameOnScreen(chat) } else { self.chatLeft(chat) }
+        }
+        chat.onCoveredChange = { [weak self, weak chat] covered in   // [784]
+            guard let self, let chat, self.focusedChat === chat else { return }
+            self.notificationsCovered(chat, covered: covered)
         }
         chat.onOpenSettled = { [weak self, weak chat] fresh in
             guard let self, let chat else { return }
@@ -1600,7 +1709,7 @@ final class AppModel: AppServices {
         let info = { [weak self, weak screen, weak model] in
             guard let self, let screen, let model else { return }
             // [sessions-m9] Session Info: the stored row comes from the Sessions store; Profile reads as the bot's name.
-            PanePopover.hangNext(on: screen.navigationItem.titleView, arrow: .up, from: screen, size: CGSize(width: 340, height: 680), bar: false)   // [ipad-polish] under the title in two panes
+            PanePopover.hangNext(on: screen.navigationItem.titleView, arrow: .up, from: screen, size: CGSize(width: dp(340), height: dp(680)), bar: false)   // [ipad-polish] under the title in two panes
             screen.present(ChatInfoSheet.make(model: model, account: self.account,
                                               modelName: self.botStore?.profile(named: model.profile)?.model,
                                               store: self.sessionStore,

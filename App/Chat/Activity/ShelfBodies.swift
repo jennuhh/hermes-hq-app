@@ -77,9 +77,9 @@ final class TasksBody: UIView, ShelfMeasuredBody {
         addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(14)),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(14)),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(4)),
         ])
     }
 
@@ -122,13 +122,13 @@ final class TaskRowView: UIView {
         NSLayoutConstraint.activate([
             indent,
             glyph.widthAnchor.constraint(equalToConstant: side), glyph.heightAnchor.constraint(equalToConstant: side),
-            glyph.centerYAnchor.constraint(equalTo: title.firstBaselineAnchor, constant: -4),
+            glyph.centerYAnchor.constraint(equalTo: title.firstBaselineAnchor, constant: -dp(4)),
             spinner.centerXAnchor.constraint(equalTo: glyph.centerXAnchor),
             spinner.centerYAnchor.constraint(equalTo: glyph.centerYAnchor),
-            title.leadingAnchor.constraint(equalTo: glyph.trailingAnchor, constant: 10),
+            title.leadingAnchor.constraint(equalTo: glyph.trailingAnchor, constant: dp(10)),
             title.trailingAnchor.constraint(equalTo: trailingAnchor),
-            title.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            title.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
+            title.topAnchor.constraint(equalTo: topAnchor, constant: dp(6)),
+            title.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(6)),
         ])
         isAccessibilityElement = true
     }
@@ -183,30 +183,30 @@ final class GoalBody: UIView, ShelfMeasuredBody {
 
     private let stack = UIStackView()
     private let errorLabel = ShelfText.label(ShelfText.footnote, color: ChatPalette.red)
-    private let errorClose = UIButton(type: .system)
+    private let errorClose = UIButton(type: .system).hqPad()
     private let titleRow = UIStackView()
     private let flag = UIImageView(image: UIImage(systemName: "flag"))
     private let titleLabel = ShelfText.label(ShelfText.subheadline)
     private let reasonLabel = ShelfText.label(ShelfText.footnote, color: ChatPalette.label2)
-    private let detailsButton = UIButton(type: .system)
+    private let detailsButton = UIButton(type: .system).hqPad()
     private let separator = UIView()
     private let criteriaHeader = ShelfText.label(ShelfText.footnoteBold, color: ChatPalette.label2)
-    private let addButton = UIButton(type: .system)
-    private let clearButton = UIButton(type: .system)
+    private let addButton = UIButton(type: .system).hqPad()
+    private let clearButton = UIButton(type: .system).hqPad()
     private let criteria = UIStackView()
     private var busy = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         stack.axis = .vertical
-        stack.spacing = 6
+        stack.spacing = dp(6)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(14)),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(8)),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(8)),
         ])
         // The red failure row with its ✕.
         errorClose.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote)), for: .normal)
@@ -215,9 +215,9 @@ final class GoalBody: UIView, ShelfMeasuredBody {
         errorClose.addAction(UIAction { [weak self] _ in self?.onDismissError?() }, for: .touchUpInside)
         let errorStack = UIStackView(arrangedSubviews: [errorLabel, errorClose])
         errorStack.alignment = .center
-        errorStack.spacing = 8
-        errorClose.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        errorClose.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        errorStack.spacing = dp(8)
+        errorClose.widthAnchor.constraint(equalToConstant: dp(44)).isActive = true
+        errorClose.heightAnchor.constraint(equalToConstant: dp(44)).isActive = true
         errorLabel.accessibilityTraits = .staticText
         stack.addArrangedSubview(errorStack)
         // Title.
@@ -226,7 +226,7 @@ final class GoalBody: UIView, ShelfMeasuredBody {
         flag.setContentHuggingPriority(.required, for: .horizontal)
         titleRow.addArrangedSubview(flag)
         titleRow.addArrangedSubview(titleLabel)
-        titleRow.spacing = 8
+        titleRow.spacing = dp(8)
         titleRow.alignment = .firstBaseline
         stack.addArrangedSubview(titleRow)
         stack.addArrangedSubview(reasonLabel)
@@ -237,7 +237,7 @@ final class GoalBody: UIView, ShelfMeasuredBody {
         details.titleLineBreakMode = .byTruncatingTail
         detailsButton.configuration = details
         detailsButton.contentHorizontalAlignment = .leading
-        detailsButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        detailsButton.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
         detailsButton.addAction(UIAction { [weak self] _ in self?.onDetails?() }, for: .touchUpInside)
         stack.addArrangedSubview(detailsButton)
         separator.backgroundColor = ChatPalette.separator
@@ -250,18 +250,18 @@ final class GoalBody: UIView, ShelfMeasuredBody {
             c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
                 var a = a; a.font = ShelfText.footnote; return a
             }
-            c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6)
+            c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(6), bottom: 0, trailing: dp(6))
             c.titleLineBreakMode = .byTruncatingTail
             button.configuration = c
             button.setContentCompressionResistancePriority(.required, for: .horizontal)
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)).isActive = true
             button.setContentHuggingPriority(.required, for: .horizontal)
         }
         addButton.addAction(UIAction { [weak self] _ in self?.onAddCriterion?() }, for: .touchUpInside)
         clearButton.addAction(UIAction { [weak self] _ in self?.onClearCriteria?() }, for: .touchUpInside)
         let headerRow = UIStackView(arrangedSubviews: [criteriaHeader, addButton, clearButton])
         headerRow.alignment = .center
-        headerRow.spacing = 4
+        headerRow.spacing = dp(4)
         criteriaHeader.numberOfLines = 0
         criteriaHeader.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         criteriaHeader.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -313,13 +313,13 @@ final class GoalBody: UIView, ShelfMeasuredBody {
 final class CriterionRow: UIView {
     let text: String
     var onRemove: (() -> Void)?
-    private let copy = UIButton(type: .system)
-    private let remove = UIButton(type: .system)
+    private let copy = UIButton(type: .system).hqPad()
+    private let remove = UIButton(type: .system).hqPad()
 
     init(text: String) {
         self.text = text
         super.init(frame: .zero)
-        let ring = UIImageView(image: UIImage(systemName: "circle.dashed", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14)))
+        let ring = UIImageView(image: UIImage(systemName: "circle.dashed", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(14))))
         ring.tintColor = ChatPalette.label2
         let label = ShelfText.label(ShelfText.footnote)
         label.text = text
@@ -338,18 +338,18 @@ final class CriterionRow: UIView {
         remove.addAction(UIAction { [weak self] _ in self?.onRemove?() }, for: .touchUpInside)
         for v: UIView in [ring, label, copy, remove] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
             ring.leadingAnchor.constraint(equalTo: leadingAnchor),
-            ring.centerYAnchor.constraint(equalTo: label.firstBaselineAnchor, constant: -4),
-            label.leadingAnchor.constraint(equalTo: ring.trailingAnchor, constant: 10),
-            label.topAnchor.constraint(equalTo: topAnchor, constant: 13),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -13),
-            label.trailingAnchor.constraint(equalTo: copy.leadingAnchor, constant: -16),
-            copy.widthAnchor.constraint(equalToConstant: 44), copy.heightAnchor.constraint(equalToConstant: 44),
+            ring.centerYAnchor.constraint(equalTo: label.firstBaselineAnchor, constant: -dp(4)),
+            label.leadingAnchor.constraint(equalTo: ring.trailingAnchor, constant: dp(10)),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: dp(14)),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(14)),
+            label.trailingAnchor.constraint(equalTo: copy.leadingAnchor, constant: -dp(16)),
+            copy.widthAnchor.constraint(equalToConstant: dp(44)), copy.heightAnchor.constraint(equalToConstant: dp(44)),
             copy.centerYAnchor.constraint(equalTo: centerYAnchor),
             remove.leadingAnchor.constraint(equalTo: copy.trailingAnchor),
             remove.trailingAnchor.constraint(equalTo: trailingAnchor),
-            remove.widthAnchor.constraint(equalToConstant: 44), remove.heightAnchor.constraint(equalToConstant: 44),
+            remove.widthAnchor.constraint(equalToConstant: dp(44)), remove.heightAnchor.constraint(equalToConstant: dp(44)),
             remove.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         label.isAccessibilityElement = true

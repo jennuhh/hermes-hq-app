@@ -383,7 +383,6 @@ struct VoiceDiagnosticsTests {
         let (model, seen) = make()
         #expect(await waitUntil { model.facts.output == "Speaker" })
         model.copy()
-        #expect(model.copied)
         let text = seen.copied.first ?? ""
         let lines = text.components(separatedBy: "\n")
         #expect(lines.first == "\(MemoNotice.appName) voice diagnostics")
@@ -395,7 +394,6 @@ struct VoiceDiagnosticsTests {
         #expect(text.contains("\nRecent audio events:\n"))
         #expect(!text.contains("Test:"), "no test yet")
         #expect(!text.lowercased().contains("dispatch"))
-        #expect(await waitUntil(timeout: .seconds(4)) { !model.copied }, "Copied goes back to Copy report")
         await finish(model)
     }
 }

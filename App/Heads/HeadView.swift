@@ -99,9 +99,9 @@ final class HeadView: UIView {
         }
     }
 
-    /// True only while attached to a window and not inside a hidden pane (e.g. Mac's folded `tabs.view.isHidden`).
+    /// True only while attached to a visible window and not inside a hidden pane (e.g. Mac's folded `tabs.view.isHidden`).
     private var isVisiblyOnScreen: Bool {
-        guard window != nil, !isHidden else { return false }
+        guard let window, !isHidden, AppVisibility.isWindowVisible(window) else { return false }
         var cur = superview
         while let v = cur {
             if v.isHidden { return false }
@@ -920,6 +920,11 @@ final class HeadView: UIView {
                                eyeColor: HeadRenderer.color(layout.eyeColor))
     }
 
+    /// Preferred frame rate for animated bot faces: 60 Hz when cool, 30 Hz when warm or saving power (never 120 Hz).
+    private static var actFrameRate: CAFrameRateRange {
+        PowerState.shared.isWarmOrSaving ? HQMotion.pulseFrameRate : HQMotion.smoothFrameRate
+    }
+
     /// 60 Hz C² quintic keyframe animation on `layer`: starts at exact `u = 0` (`beginLocal`) with zero start jerk and
     /// hands off at `u = 1` matching position, velocity, and acceleration identically to the live track underneath.
     private func addSmoothTransition(_ layer: CALayer, keyPath: String, key: String, beginLocal: CFTimeInterval,
@@ -932,6 +937,7 @@ final class HeadView: UIView {
         anim.beginTime = beginLocal
         anim.fillMode = .backwards
         anim.isRemovedOnCompletion = true
+        anim.preferredFrameRateRange = Self.actFrameRate
         layer.add(anim, forKey: key)
     }
 
@@ -1118,6 +1124,7 @@ final class HeadView: UIView {
             animation.duration = duration
             animation.beginTime = localTime(begin + offset, on: flareMask)
             animation.isRemovedOnCompletion = false
+            animation.preferredFrameRateRange = Self.actFrameRate
             if act.once { animation.fillMode = .forwards } else { animation.repeatCount = .infinity }
         }
         if images.count == 1 {
@@ -1130,6 +1137,7 @@ final class HeadView: UIView {
             faces.duration = period
             faces.beginTime = localTime(begin, on: bodyLayer)
             faces.isRemovedOnCompletion = false
+            faces.preferredFrameRateRange = HQMotion.pulseFrameRate
             if act.once { faces.fillMode = .forwards } else { faces.repeatCount = .infinity }
             bodyLayer.add(faces, forKey: "act")
         }
@@ -1291,6 +1299,7 @@ final class HeadView: UIView {
         animation.duration = period
         animation.beginTime = beginLocal
         animation.isRemovedOnCompletion = false
+        animation.preferredFrameRateRange = Self.actFrameRate
         if once { animation.fillMode = .forwards } else { animation.repeatCount = .infinity }
     }
 
@@ -1476,7 +1485,7 @@ final class HeadView: UIView {
             var out: [CALayer] = lines.enumerated().map { index, line in
                 let count = line.last - line.first + 1
                 let bar = CALayer()
-                bar.backgroundColor = UIColor.white.withAlphaComponent(0.75).cgColor
+                bar.backgroundColor = UIColor.white.withAlphaComponent(0.8).cgColor
                 bar.anchorPoint = CGPoint(x: 0, y: 0.5)
                 bar.frame = CGRect(x: CGFloat(line.first) * pitch, y: CGFloat(line.row) * pitch, width: 0, height: pitch)
                 let start = Double(index) * MatrixAct.lineLength
@@ -1536,7 +1545,7 @@ final class HeadView: UIView {
             let length = MatrixAct.stopLength, travel = 0.35, period = Double(stops.count) * length
             let spot = CAGradientLayer()
             spot.type = .radial
-            spot.colors = [white, UIColor.white.withAlphaComponent(0.6).cgColor, clear]
+            spot.colors = [white, UIColor.white.withAlphaComponent(0.56).cgColor, clear]
             spot.locations = [0, 0.42, 1]
             spot.startPoint = CGPoint(x: 0.5, y: 0.5)
             spot.endPoint = CGPoint(x: 1, y: 1)
@@ -2477,6 +2486,7 @@ final class HeadView: UIView {
             sway.duration = 2.6
             sway.repeatCount = .infinity
             sway.beginTime = now - phase
+            sway.preferredFrameRateRange = HQMotion.pulseFrameRate
             mover.add(sway, forKey: "work")
             guard record.theme == "robot" else { return }
             // The look is in the face's own units, which the robot's visor scales by k.
@@ -2490,6 +2500,7 @@ final class HeadView: UIView {
             look.duration = 2.6
             look.repeatCount = .infinity
             look.beginTime = now - phase
+            look.preferredFrameRateRange = HQMotion.pulseFrameRate
             eyesLayer.add(look, forKey: "look")
         case "pixel":
             // dh-bob: up 24 units and back in two held steps a second.
@@ -2500,6 +2511,7 @@ final class HeadView: UIView {
             bob.duration = 1
             bob.repeatCount = .infinity
             bob.beginTime = now - phase
+            bob.preferredFrameRateRange = HQMotion.pulseFrameRate
             mover.add(bob, forKey: "work")
         default:
             break
@@ -2526,7 +2538,8 @@ final class HeadMotionSettings {
         let names: [Notification.Name] = [UIAccessibility.reduceMotionStatusDidChangeNotification,
                                           .NSProcessInfoPowerStateDidChange,
                                           PowerState.changed,   // [settings] Low Power Mode or heat, through the one service
-                                          UIApplication.willEnterForegroundNotification]
+                                          UIApplication.willEnterForegroundNotification,
+                                          AppVisibility.didChange]
         tokens = names.map { name in
             center.addObserver(forName: name, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { HeadMotionSettings.shared.update() }
@@ -2535,7 +2548,7 @@ final class HeadMotionSettings {
     }
 
     private static func readStill() -> Bool {
-        HQMotion.decorativeStill   // [settings] Reduce Motion, Low Power Mode or a hot phone (3x-settings §3)
+        HQMotion.decorativeStill || AppVisibility.shared.isOccludedOrAway   // [settings] Reduce Motion, Low Power Mode, heat, or hidden/occluded Mac window
     }
 
     /// Adds a view to tell about changes (held weakly; a freed view simply drops out).

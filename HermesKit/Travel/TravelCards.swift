@@ -168,7 +168,6 @@ nonisolated enum TravelCards {
         let flightNum = text(o["flight_number"] ?? o["flightNumber"], 24)
         let depart = text(o["depart_time"] ?? o["departTime"] ?? o["depart"], 40)
         let arrive = text(o["arrive_time"] ?? o["arriveTime"] ?? o["arrive"], 40)
-        let stops = whole(amount(o["stops"]), in: 0...9) ?? 0
         let segments: [Segment] = (o["segments"]?.array ?? []).compactMap { v in
             guard let s = v.object else { return nil }
             let segOrigin = trimmed(s["origin"] ?? s["from"]).uppercased()
@@ -185,6 +184,8 @@ nonisolated enum TravelCards {
                 layover: text(s["layover"], 60)
             )
         }
+        let inferredStops = segments.count >= 2 ? min(9, segments.count - 1) : 0
+        let stops = whole(amount(o["stops"]), in: 0...9) ?? inferredStops
         return Flight(
             id: flightId(airline: airline, origin: origin, destination: dest, depart: depart, url: link),
             airline: cut(airline, 60),
@@ -243,8 +244,12 @@ nonisolated enum TravelCards {
         }
         let lat = coordinate(o["latitude"] ?? o["lat"], limit: 90)
         let lng = coordinate(o["longitude"] ?? o["lng"] ?? o["lon"], limit: 180)
+        let hasCoords = lat != nil && lng != nil && !(lat == 0 && lng == 0)
         let stars = whole(amount(o["stars"]), in: 1...5)   // 7 stars, or 0, is a mistake: no stars shown
-        let rating = amount(o["rating"]).map { min(5, max(0, $0 > 5 ? $0 / 2.0 : $0)) }
+        let rating: Double? = amount(o["rating"]).flatMap { n in
+            guard n > 0, n <= 10 else { return nil }
+            return n > 5 ? n / 2.0 : n
+        }
         let reviews = amount(o["reviews"]).flatMap { $0 >= 0 && $0 < 1e9 ? Int($0) : nil }
         let nightly = fare(o["price_per_night"] ?? o["pricePerNight"] ?? o["price"])
         let total = fare(o["total_price"] ?? o["totalPrice"] ?? o["total"])
@@ -253,8 +258,8 @@ nonisolated enum TravelCards {
             name: cut(name, 140),
             neighborhood: text(o["neighborhood"] ?? o["area"], 80),
             address: text(o["address"], 200),
-            latitude: (lat != nil && lng != nil) ? lat : nil,
-            longitude: (lat != nil && lng != nil) ? lng : nil,
+            latitude: hasCoords ? lat : nil,
+            longitude: hasCoords ? lng : nil,
             stars: stars,
             rating: rating,
             reviews: reviews,
@@ -284,31 +289,72 @@ nonisolated enum TravelCards {
     struct Answers: Equatable, Sendable {
         /// Flight or hotel id → asks already sent in this chat.
         var asked: [String: Set<Ask>] = [:]
+        /// Card key ("<messageId>|<callId>") → asks directed at that card's options (so repeat searches start fresh).
+        var askedByCall: [String: [String: Set<Ask>]] = [:]
+
+        func asked(for cardKey: String, ids: [String]) -> [String: Set<Ask>] {
+            if !cardKey.isEmpty, let scoped = askedByCall[cardKey] {
+                return scoped
+            }
+            var out: [String: Set<Ask>] = [:]
+            for id in ids { if let a = asked[id] { out[id] = a } }
+            return out
+        }
     }
 
     static let lead = "[Hermes HQ travel "
     private static let mark = TRx(#"^\s*\[Hermes HQ travel ([fh]-[0-9a-f]{8}): (book|watch price)\]"#)
 
+    /// Clean departure–arrival string without dangling dashes when either endpoint is omitted.
+    static func timeRange(_ depart: String, _ arrive: String) -> String {
+        switch (depart.isEmpty, arrive.isEmpty) {
+        case (true, true): return ""
+        case (false, true): return depart
+        case (true, false): return arrive
+        case (false, false): return "\(depart) – \(arrive)"
+        }
+    }
+
     static func message(_ ask: Ask, flight: Flight) -> String {
         let header = "[Hermes HQ travel \(flight.id): \(ask.rawValue)]"
-        let desc = "\(flight.airline) \(flight.routeLabel) (\(flight.departTime)–\(flight.arriveTime)) for \(ShoppingCards.price(flight.price, currency: flight.currency))"
+        let times = timeRange(flight.departTime, flight.arriveTime)
+        let timePart = times.isEmpty ? "" : " (\(times))"
+        let fareText = ShoppingCards.price(flight.price, currency: flight.currency, locale: ShoppingCards.messageLocale)
+        let desc = "\(flight.airline) \(flight.routeLabel)\(timePart) for \(fareText)"
         switch ask {
         case .book:
             return "\(header)\nBook this flight for me: \(desc).\n\(flight.url.absoluteString)\nVerify the current fare, bag rules, and seat availability, then stop before final payment and confirm the total with me."
         case .watchPrice:
-            return "\(header)\nWatch the fare on this flight and tell me if it drops below \(ShoppingCards.price(flight.price, currency: flight.currency)): \(desc).\n\(flight.url.absoluteString)"
+            return "\(header)\nWatch the fare on this flight and tell me if it drops below \(fareText): \(desc).\n\(flight.url.absoluteString)"
         }
     }
 
-    static func message(_ ask: Ask, hotel: Hotel) -> String {
+    static func message(_ ask: Ask, hotel: Hotel, trip: Hotels? = nil) -> String {
         let header = "[Hermes HQ travel \(hotel.id): \(ask.rawValue)]"
-        let rate = hotel.pricePerNight.map { " at \(ShoppingCards.price($0, currency: hotel.currency))/night" } ?? ""
+        let rate: String
+        if let nightly = hotel.pricePerNight {
+            rate = " at \(ShoppingCards.price(nightly, currency: hotel.currency, locale: ShoppingCards.messageLocale))/night"
+        } else if let total = hotel.totalPrice {
+            rate = " for \(ShoppingCards.price(total, currency: hotel.currency, locale: ShoppingCards.messageLocale)) total"
+        } else {
+            rate = ""
+        }
+        var tripBits: [String] = []
+        if let trip {
+            let dates = [trip.checkIn, trip.checkOut].filter { !$0.isEmpty }.joined(separator: " – ")
+            if !dates.isEmpty { tripBits.append(dates) }
+            if !trip.guests.isEmpty { tripBits.append(trip.guests) }
+        }
+        if let total = hotel.totalPrice, hotel.pricePerNight != nil {
+            tripBits.append("\(ShoppingCards.price(total, currency: hotel.currency, locale: ShoppingCards.messageLocale)) total")
+        }
+        let context = tripBits.isEmpty ? "" : " (\(tripBits.joined(separator: ", ")))"
         switch ask {
         case .book:
-            return "\(header)\nBook this hotel for me: \(hotel.name)\(rate).\n\(hotel.url.absoluteString)\nVerify room availability, taxes, and cancellation terms, then stop before final payment and confirm the total with me."
+            return "\(header)\nBook this hotel for me: \(hotel.name)\(rate)\(context).\n\(hotel.url.absoluteString)\nVerify room availability, taxes, and cancellation terms, then stop before final payment and confirm the total with me."
         case .watchPrice:
             // The name after a colon, like the other three: the chat bubble says which hotel (`bubbleWords`).
-            return "\(header)\nWatch the nightly rate for this hotel and tell me if it drops: \(hotel.name)\(rate).\n\(hotel.url.absoluteString)"
+            return "\(header)\nWatch the nightly rate for this hotel and tell me if it drops: \(hotel.name)\(rate)\(context).\n\(hotel.url.absoluteString)"
         }
     }
 
@@ -322,13 +368,30 @@ nonisolated enum TravelCards {
 
     static func answers(_ messages: [ChatMessage], queued: [String] = []) -> Answers {
         var out = Answers()
+        var activeCardForOption: [String: String] = [:]
         func scan(_ text: String) {
             if let found = answer(in: text) {
                 out.asked[found.id, default: []].insert(found.ask)
+                if let cardKey = activeCardForOption[found.id] {
+                    out.askedByCall[cardKey, default: [:]][found.id, default: []].insert(found.ask)
+                }
             }
         }
-        for message in messages where message.role == .user {
-            for case .text(let text) in message.parts { scan(text) }
+        for message in messages {
+            if message.role == .assistant {
+                for case .tool(let call) in message.parts where tools.contains(call.name) {
+                    let cardKey = "\(message.id)|\(call.id)"
+                    if call.name == flightsTool, let parsed = flights(call) {
+                        out.askedByCall[cardKey] = [:]
+                        for f in parsed.flights { activeCardForOption[f.id] = cardKey }
+                    } else if call.name == hotelsTool, let parsed = hotels(call) {
+                        out.askedByCall[cardKey] = [:]
+                        for h in parsed.hotels { activeCardForOption[h.id] = cardKey }
+                    }
+                }
+            } else if message.role == .user {
+                for case .text(let text) in message.parts { scan(text) }
+            }
         }
         for text in queued { scan(text) }
         return out
@@ -337,11 +400,16 @@ nonisolated enum TravelCards {
     /// Clean short bubble label for travel card actions.
     static func bubbleWords(_ text: String) -> String? {
         guard let found = answer(in: text) else { return nil }
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
-        let second = lines.count > 1 ? String(lines[1]) : ""
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let bodyLine = lines.dropFirst().first { line in
+            guard !line.isEmpty else { return false }
+            let lower = line.lowercased()
+            return !lower.hasPrefix("https://") && !lower.hasPrefix("http://")
+        } ?? ""
         let prefix = found.ask == .book ? "Book" : "Watch price"
-        if let colon = second.firstIndex(of: ":") {
-            let tail = second[second.index(after: colon)...].trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+        if let colon = bodyLine.firstIndex(of: ":") {
+            let tail = bodyLine[bodyLine.index(after: colon)...].trimmingCharacters(in: CharacterSet(charactersIn: " ."))
             if !tail.isEmpty { return "\(prefix): \(cut(tail, 72))" }
         }
         return prefix
@@ -387,8 +455,7 @@ nonisolated enum TravelCards {
     private static func https(_ text: String) -> URL? {
         guard !text.isEmpty, text.count <= 2048,
               let url = URL(string: text),
-              url.scheme?.lowercased() == "https",
-              let host = url.host, host.contains(".") else { return nil }
+              PublicHostPolicy.publicHTTPS(url) else { return nil }
         return url
     }
 
@@ -432,6 +499,6 @@ nonisolated enum TravelCards {
 
     private static func currency(_ value: JSONValue?) -> String {
         let code = trimmed(value).uppercased()
-        return code.count == 3 && code.allSatisfy(\.isASCII) ? code : "USD"
+        return code.count == 3 && code.unicodeScalars.allSatisfy({ $0.value >= 65 && $0.value <= 90 }) ? code : "USD"
     }
 }

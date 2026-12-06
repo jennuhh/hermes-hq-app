@@ -68,7 +68,7 @@ nonisolated enum SoftCardStyle: String, Sendable, Hashable, CaseIterable {
 
     /// A grouped row on a soft card: nothing of its own (the card is behind it), and the ink at 9 % while pressed.
     static let rowClear = UIColor { @Sendable _ in .clear }
-    static let rowPressed = UIColor { @Sendable traits in HQPalette.label.resolvedColor(with: traits).withAlphaComponent(0.09) }
+    static let rowPressed = UIColor { @Sendable traits in HQPalette.label.resolvedColor(with: traits).withAlphaComponent(0.08) }
     static let edge = UIColor { @Sendable traits in
         HQPalette.label.resolvedColor(with: traits).withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.09 : 0.06)
     }

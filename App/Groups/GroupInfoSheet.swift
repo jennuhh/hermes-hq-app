@@ -293,7 +293,13 @@ final class GroupInfoController: UIHostingController<HQScaledRoot<GroupInfoView>
         refreshOnline()
         model.loadMemberApprovalModes()
         timer?.invalidate()
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refreshOnline() } }
+        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, AppVisibility.shared.isVisible else { return }
+                self.refreshOnline()
+            }
+        }
+        timer.tolerance = 0.5
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -326,8 +332,8 @@ struct GroupInfoView: View {
         let seats = model.seats
         List {
             Section {
-                VStack(spacing: 10) {
-                    GroupAvatar(image: room.image, faces: model.faces, size: 80)
+                VStack(spacing: dp(10)) {
+                    GroupAvatar(image: room.image, faces: model.faces, size: dp(80))
                     Text(room.name)
                         .font(Font.hq(.title2).weight(.semibold))
                         .foregroundStyle(Color.hqLabel)
@@ -339,10 +345,10 @@ struct GroupInfoView: View {
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("group-info.subtitle")
-                    tiles.padding(.top, 6)
+                    tiles.padding(.top, dp(6))
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.bottom, 4)
+                .padding(.bottom, dp(4))
                 .listRowBackground(Color.clear)
             }
             .listSectionSpacing(.compact)
@@ -372,7 +378,7 @@ struct GroupInfoView: View {
                 if room.isHosted {
                     Button { model.roomContext() } label: {
                         HStack {
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: dp(2)) {
                                 Text("Room Context").foregroundStyle(model.online ? Color.hqLabel : Color.hqLabel3)
                                 if let purpose = room.hostedContext?.purpose.trimmingCharacters(in: .whitespacesAndNewlines), !purpose.isEmpty {
                                     Text(purpose)
@@ -401,7 +407,7 @@ struct GroupInfoView: View {
                         let busy = model.savingApprovalProfile.contains(seat.name)
                         if unavailable {
                             HStack {
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: dp(2)) {
                                     Text(seat.display).foregroundStyle(Color.hqLabel)
                                     Text("Applies to all of \(seat.display)’s chats")
                                         .font(Font.hq(.caption))
@@ -427,7 +433,7 @@ struct GroupInfoView: View {
                                 }
                             } label: {
                                 HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
+                                    VStack(alignment: .leading, spacing: dp(2)) {
                                         Text(seat.display).foregroundStyle(Color.hqLabel)
                                         Text("Applies to all of \(seat.display)’s chats")
                                             .font(Font.hq(.caption))
@@ -541,9 +547,9 @@ struct GroupInfoView: View {
         let opens = model.canOpen(seat)
         let line = model.line(for: seat)
         Button { model.open(seat) } label: {
-            HStack(spacing: 12) {
-                HeadImage(raw: seat.head, profile: seat.name, size: 40)
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: dp(12)) {
+                HeadImage(raw: seat.head, profile: seat.name, size: dp(40))
+                VStack(alignment: .leading, spacing: dp(2)) {
                     Text(seat.display).foregroundStyle(Color.hqLabel)
                     if let line {
                         Text(line)
@@ -555,7 +561,7 @@ struct GroupInfoView: View {
                 Spacer(minLength: 0)
                 if opens { chevron }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, dp(4))
             .contentShape(Rectangle())
         }
         .disabled(!opens)
@@ -715,14 +721,14 @@ struct GroupNamePhotoView: View {
                     .foregroundStyle(Color.hqLabel2)
                     .fixedSize(horizontal: false, vertical: true)
                     .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                    .listRowInsets(EdgeInsets(top: 0, leading: dp(4), bottom: 0, trailing: dp(4)))
                     .hqDesktopBareRow()   // [macpass-chat r4] no box round the line in the Desktop Look
             }
             .listSectionSpacing(.compact)
             Section {
-                HStack(spacing: 16) {
-                    GroupAvatar(image: model.image, faces: model.faces, size: 64)
-                    VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: dp(16)) {
+                    GroupAvatar(image: model.image, faces: model.faces, size: dp(64))
+                    VStack(alignment: .leading, spacing: dp(8)) {
                         Button("Choose Photo", action: choose)
                             .hqBorderedButtonStyle()
                             .accessibilityIdentifier("group-settings.choose-photo")
@@ -733,21 +739,21 @@ struct GroupNamePhotoView: View {
                         }
                     }
                 }
-                .padding(.vertical, 12)
+                .padding(.vertical, dp(12))
             } header: { HQSectionLabel {
                 Text("Photo")
             } }
             Section {
-                TextField("Group name", text: $model.name)
+                TextField("Group Name", text: $model.name)
                     .textInputAutocapitalization(.words)
-                    .accessibilityLabel("Group name")
+                    .accessibilityLabel("Group Name")
                     .accessibilityIdentifier("group-settings.name")
                     .onChange(of: model.name) { _, next in
                         if next.count > GroupLimits.nameMax { model.name = String(next.prefix(GroupLimits.nameMax)) }
                         model.problem = nil
                     }
             } header: { HQSectionLabel {
-                Text("Group name")
+                Text("Group Name")
             } } footer: { HQSectionFooter {
                 if let problem = model.problem {
                     Text(problem).foregroundStyle(Color.hqRed).accessibilityIdentifier("group-settings.problem")
@@ -884,7 +890,7 @@ struct GroupContextView: View {
             } }
             Section {
                 TextEditor(text: $model.notes)
-                    .frame(minHeight: 120)
+                    .frame(minHeight: dp(120))
                     .font(Font.hq(.body))
                     .accessibilityIdentifier("group-context.notes")
             } header: { HQSectionLabel {
@@ -1006,7 +1012,7 @@ struct GroupActivityView: View {
             if events.isEmpty {
                 Text("No activity in this turn yet.")
                     .foregroundStyle(Color.hqLabel2)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, dp(6))
                     .accessibilityIdentifier("group-activity.empty")
             } else {
                 ForEach(Array(events.enumerated()), id: \.offset) { index, event in
@@ -1018,21 +1024,21 @@ struct GroupActivityView: View {
                         .font(Font.hq(.footnote))
                         .monospacedDigit()
                         .foregroundStyle(Color.hqLabel2)
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                         Image(systemName: line.symbol)
                             .foregroundStyle(line.red ? Color.hqRed : Color.hqLabel2)
-                            .frame(minWidth: 24)
+                            .frame(minWidth: dp(24))
                             .accessibilityHidden(true)
                         if typeSize.isAccessibilitySize {
                             // The largest text sizes: the time goes under the words, which keep the row's width.
-                            VStack(alignment: .leading, spacing: 4) { words; time }
+                            VStack(alignment: .leading, spacing: dp(4)) { words; time }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         } else {
                             words.frame(maxWidth: .infinity, alignment: .leading)
                             time
                         }
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, dp(6))
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("group-activity.row.\(index)")
                 }

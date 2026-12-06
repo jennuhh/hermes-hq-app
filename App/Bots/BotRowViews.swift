@@ -30,12 +30,12 @@ struct BotAvatar: View {
                 // showed only the orange badge, the ring alone saying it works. Ring off: the working dots while it works.
                 let workingOverProblem = BotList.tileShowsWorkingOverProblem(bot, status: status, ringOn: ringOn)
                 if status == .attention && !workingOverProblem {
-                    AttentionBadge(height: Self.badgeSize(size)).offset(x: 2, y: 2)
+                    AttentionBadge(height: Self.badgeSize(size)).offset(x: dp(2), y: 2)
                 } else if status == .waking {
                     ProgressView().controlSize(.small)
                         .frame(width: Self.badgeSize(size), height: Self.badgeSize(size))
-                        .background(Circle().fill(ring ?? Color.hqPage).padding(-2))
-                        .offset(x: 2, y: 2)
+                        .background(Circle().fill(ring ?? Color.hqPage).padding(-dp(2)))
+                        .offset(x: dp(2), y: 2)
                         .accessibilityHidden(true)
                 } else if status == .needsInput {
                     // A face with no line beside it (a pinned tile, the Mac's sidebar) had no cue that its bot waits
@@ -44,8 +44,8 @@ struct BotAvatar: View {
                 } else {
                     // [presence] The display for "Using its computer", the dots for a running turn or browser use.
                     switch BotList.rowBadge(bot) {
-                    case .working: WorkingBadge(height: Self.badgeSize(size)).offset(x: 2, y: 2)
-                    case .computer: ComputerBadge(height: Self.badgeSize(size)).offset(x: 2, y: 2)
+                    case .working: WorkingBadge(height: Self.badgeSize(size)).offset(x: dp(2), y: 2)
+                    case .computer: ComputerBadge(height: Self.badgeSize(size)).offset(x: dp(2), y: 2)
                     case nil:
                         if presence, bot.unread { PresenceDot(height: Self.presenceSize(size)).offset(x: 1, y: 1) }
                     }
@@ -69,7 +69,7 @@ struct PresenceDot: View {
         Circle()
             .fill(Color.hqLabel)
             .frame(width: height, height: height)
-            .background(Circle().fill(ring ?? Color.hqPage).padding(-2))
+            .background(Circle().fill(ring ?? Color.hqPage).padding(-dp(2)))
             .accessibilityHidden(true)
     }
 }
@@ -82,7 +82,7 @@ struct WaitingBadge: View {
         Circle()
             .fill(Color.hqOrange)
             .frame(width: height, height: height)
-            .background(Circle().fill(ring ?? Color.hqPage).padding(-2))
+            .background(Circle().fill(ring ?? Color.hqPage).padding(-dp(2)))
             .accessibilityHidden(true)
     }
 }
@@ -97,19 +97,23 @@ struct WorkingBadge: View {
     var body: some View {
         let dot = max(2, (height * 0.15).rounded())
         let gap = max(1, (height * 0.1).rounded())
-        Group {
-            if HQMotion.reduced {
-                HStack(spacing: gap) {
-                    ForEach(0..<3, id: \.self) { _ in Circle().fill(Color.hqOnTint).frame(width: dot, height: dot) }
+        // Keep the pure SwiftUI Circle as the layout root and draw the UIKit dot layers in an overlay: a direct
+        // UIViewRepresentable exports a zero firstTextBaseline, which pushes trailing HStacks down inside baseline-
+        // aligned rows such as SessionTitleLine.
+        Circle()
+            .fill(Color.hqTint)
+            .frame(width: height, height: height)
+            .overlay {
+                if HQMotion.reduced {
+                    HStack(spacing: gap) {
+                        ForEach(0..<3, id: \.self) { _ in Circle().fill(Color.hqOnTint).frame(width: dot, height: dot) }
+                    }
+                } else {
+                    WorkingBadgeDotsView(dot: dot, gap: gap)
                 }
-            } else {
-                WorkingBadgeDotsView(dot: dot, gap: gap)
             }
-        }
-        .frame(width: height, height: height)
-        .background(Circle().fill(Color.hqTint))
-        .background(Circle().fill(ring ?? Color.hqPage).padding(-2))
-        .accessibilityHidden(true)
+            .background(Circle().fill(ring ?? Color.hqPage).padding(-dp(2)))
+            .accessibilityHidden(true)
     }
 
     /// The chat's typing wave (`ChatWaitingCell.animate`): 30 % → 100 % over the first quarter, back by half, then rest.
@@ -129,11 +133,15 @@ private struct WorkingBadgeDotsView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> DotsLayerView { DotsLayerView(dot: dot, gap: gap) }
     func updateUIView(_ view: DotsLayerView, context: Context) { view.update(dot: dot, gap: gap) }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: DotsLayerView, context: Context) -> CGSize {
+        proposal.replacingUnspecifiedDimensions(by: CGSize(width: dot * 3 + gap * 2, height: dot))
+    }
 
     final class DotsLayerView: UIView {
         private var dot: CGFloat
         private var gap: CGFloat
         private let dotLayers = [CALayer(), CALayer(), CALayer()]
+        private var visibilityObserver: NSObjectProtocol?
 
         init(dot: CGFloat, gap: CGFloat) {
             self.dot = dot
@@ -148,7 +156,14 @@ private struct WorkingBadgeDotsView: UIViewRepresentable {
             registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (v: DotsLayerView, _) in
                 v.applyColor()
             }
+            visibilityObserver = NotificationCenter.default.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncAnimation() }
+            }
             applyColor()
+        }
+
+        isolated deinit {
+            if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver) }
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -186,7 +201,7 @@ private struct WorkingBadgeDotsView: UIViewRepresentable {
         }
 
         private func syncAnimation() {
-            guard window != nil, !HQMotion.reduced else {
+            guard window != nil, !HQMotion.reduced, AppVisibility.shared.isVisible else {
                 for d in dotLayers { d.removeAnimation(forKey: "wave") }
                 return
             }
@@ -202,6 +217,7 @@ private struct WorkingBadgeDotsView: UIViewRepresentable {
                 anim.duration = 1.2
                 anim.repeatCount = .infinity
                 anim.beginTime = now - cycle + Double(i) * 0.2
+                anim.preferredFrameRateRange = HQMotion.pulseFrameRate
                 d.add(anim, forKey: "wave")
             }
         }
@@ -218,7 +234,7 @@ struct AttentionBadge: View {
             .foregroundStyle(.white)
             .frame(width: height, height: height)
             .background(Circle().fill(Color.hqOrange))
-            .background(Circle().fill(ring ?? Color.hqPage).padding(-2))
+            .background(Circle().fill(ring ?? Color.hqPage).padding(-dp(2)))
             .accessibilityHidden(true)
     }
 }
@@ -234,7 +250,7 @@ struct ComputerBadge: View {
             .foregroundStyle(Color.hqOnTint)   // [paper-ink] the tint's own ink: white on blue, dark on Paper's ivory
             .frame(width: height, height: height)
             .background(Circle().fill(Color.hqTint))
-            .background(Circle().fill(ring ?? Color.hqPage).padding(-2))
+            .background(Circle().fill(ring ?? Color.hqPage).padding(-dp(2)))
             .accessibilityHidden(true)
     }
 }
@@ -299,7 +315,7 @@ struct BotRowView: View {
     var muted = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .subheadline) private var rawPreviewLine: CGFloat = 20
-    @ScaledMetric(relativeTo: .footnote) private var rawGlyph: CGFloat = 13
+    @ScaledMetric(relativeTo: .footnote) private var rawGlyph: CGFloat = dp(13)
     private var previewLine: CGFloat { DeviceWord.isMac ? (rawPreviewLine * MacGlyph.chromeScale).rounded() : rawPreviewLine }
     private var glyph: CGFloat { DeviceWord.isMac ? MacGlyph.accessorySize : rawGlyph }
 
@@ -319,8 +335,8 @@ struct BotRowView: View {
             HStack(alignment: .center, spacing: DesktopRows.gap) {
                 BotAvatar(bot: bot, size: DesktopRows.face)
                 VStack(alignment: .leading, spacing: 1) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+                        HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                             Text(bot.name)
                                 .font(Font.hq(DesktopRows.titleStyle).weight(.semibold))
                                 .foregroundStyle(Color.hqLabel)
@@ -338,7 +354,7 @@ struct BotRowView: View {
                             .fixedSize()
                     }
                     let line = BotList.secondLine(bot)
-                    HStack(alignment: .center, spacing: 5) {
+                    HStack(alignment: .center, spacing: dp(6)) {
                         previewText(line)
                             .font(Font.hq(DesktopRows.previewStyle))
                             .foregroundStyle(line.tone == .tint ? Color.hqTintText : line.tone == .attention ? Color.hqOrange : Color.hqLabel2)
@@ -346,7 +362,7 @@ struct BotRowView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if muted { Image(systemName: "bell.slash.fill").font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel2).accessibilityHidden(true) }
                         if bot.pinned { Image(systemName: "pin.fill").font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel2) }
-                        if BotList.showsUnread(bot) { Circle().fill(muted ? Color.hqLabel3 : Color.hqTint).frame(width: 8, height: 8) }
+                        if BotList.showsUnread(bot) { Circle().fill(muted ? Color.hqLabel3 : Color.hqTint).frame(width: dp(8), height: dp(8)) }
                     }
                 }
             }
@@ -368,14 +384,14 @@ struct BotRowView: View {
         HStack(alignment: large ? .top : .center, spacing: 0) {
             HStack(alignment: large ? .top : .center, spacing: BotRowMetrics.gap) {
                 BotAvatar(bot: bot, size: BotRowMetrics.face)
-                    .padding(.top, large ? 4 : 0)
-                VStack(alignment: .leading, spacing: Density.compact ? 1 : 4) {
+                    .padding(.top, large ? dp(4) : 0)
+                VStack(alignment: .leading, spacing: Density.compact ? dp(1) : dp(4)) {
                     topLine
                     bottomLine
                     // [a11y] At accessibility sizes the pin, bell and unread dot sit on the time's line, so the
                     // preview keeps the row's whole width (stress round 1: it was squeezed into a narrow column).
                     if large {
-                        HStack(alignment: .center, spacing: 8) {
+                        HStack(alignment: .center, spacing: dp(8)) {
                             timeText
                             Spacer(minLength: 0)
                             marks(topPadded: false)
@@ -398,12 +414,13 @@ struct BotRowView: View {
     }
 
     private var topLine: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
+        HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                 Text(bot.name)
                     .font(Font.hq(Density.compact ? .callout : .body).weight(.semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(large ? nil : 1)
+                    .hqTrailingFadeMask(enabled: DeviceWord.isMac && !large)
                 if bot.hidden {
                     Image(systemName: "eye.slash")
                         .font(Font.hqSystem(size: min(glyph, 26)))
@@ -419,7 +436,7 @@ struct BotRowView: View {
         Text(time)
             .font(Font.hq(.caption))
             .monospacedDigit()
-            .foregroundStyle(BotList.showsUnread(bot) ? Color.hqTintText : Color.hqLabel2)
+            .foregroundStyle(BotList.showsUnread(bot) ? Color.hqTintText : (DeviceWord.isMac ? Color.hqLabel3 : Color.hqLabel2))
             .lineLimit(1)
             .fixedSize()
     }
@@ -437,7 +454,7 @@ struct BotRowView: View {
 
     private var bottomLine: some View {
         let line = BotList.secondLine(bot)
-        return HStack(alignment: .top, spacing: 6) {
+        return HStack(alignment: .top, spacing: dp(6)) {
             // [botslist] "Waking up…" has a small spinner before the words (`bot-row.tsx:198`).
             if BotList.rowStatus(bot) == .waking {
                 ProgressView().controlSize(.mini).frame(height: previewLine).accessibilityHidden(true)
@@ -448,6 +465,7 @@ struct BotRowView: View {
                 // [mac] Stress test 2026-10-28: one line in both looks. [toolnow] A step's line too: the row keeps its
                 // height as the steps change.
                 .lineLimit(large ? 3 : DeviceWord.isMac || Density.compact || (bot.step != nil && BotList.rowStatus(bot) == .working) ? 1 : 2)
+                .hqTrailingFadeMask(enabled: DeviceWord.isMac && !large)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if !large { marks(topPadded: true) }
         }
@@ -488,15 +506,15 @@ struct PinnedTileView: View {
     var moves: [BotAccessibilityAction] = []
     /// [compact] 60 pt (was 72): the pinned row was the tallest thing on the Bots tab (owner 2026-10-17: too big).
     static var face: CGFloat { Density.ios(60, 44) }
-    static let gap: CGFloat = 6
+    static let gap: CGFloat = MacIdiom.pt(6)
 
     var body: some View {
-        VStack(spacing: Theme.isDesktop ? 8 : Self.gap) {
+        VStack(spacing: Theme.isDesktop ? dp(8) : Self.gap) {
             // Unread shows once, as the circle beside the name: the face's corner dot made it two (owner, 2026-10-28).
             BotAvatar(bot: bot, size: Theme.isDesktop ? HQFont.scaled(48) : Self.face, tile: true, faceArc: true, presence: false)
                 .modifier(TileHalo(press: press, shape: WorkingArc.faceShape(raw: bot.head, profile: bot.id,
                                                        size: Theme.isDesktop ? HQFont.scaled(48) : Self.face)))
-            HStack(alignment: .top, spacing: 4) {
+            HStack(alignment: .top, spacing: dp(4)) {
                 Text(bot.name)
                     .font(Font.hq(.footnote).weight(.medium))
                     .foregroundStyle(Color.hqLabel)
@@ -506,15 +524,15 @@ struct PinnedTileView: View {
                     Image(systemName: "bell.slash.fill")
                         .font(Font.hq(.caption2))
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.top, 2)
+                        .padding(.top, dp(2))
                         .accessibilityHidden(true)
                 }
                 if BotList.showsUnread(bot) {
-                    Circle().fill(muted ? Color.hqLabel3 : Color.hqTint).frame(width: 10, height: 10).padding(.top, 4)
+                    Circle().fill(muted ? Color.hqLabel3 : Color.hqTint).frame(width: dp(10), height: dp(10)).padding(.top, dp(4))
                 }
             }
         }
-        .padding(4)
+        .padding(dp(4))
         .frame(maxWidth: .infinity, alignment: .top)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
@@ -572,9 +590,9 @@ struct TileHalo: ViewModifier {
     var shape: WorkingArc.Shape = .circle
     /// [mac] Stress test 2026-10-28 round 6: 2 pt further out on the Mac, where the ring is the open chat's mark. On a
     /// dot-matrix face (Inbox) the ring sat about 1 pt from the outer dots; now about 3.
-    static let spread: CGFloat = DeviceWord.isMac ? 7 : 5
+    static let spread: CGFloat = DeviceWord.isMac ? MacIdiom.pt(7) : 5
     /// The ring's width: wide enough to read as the mark, outside the face so nothing fills behind it.
-    static let ring: CGFloat = 2.5
+    static let ring: CGFloat = MacIdiom.half(2.5)
 
     func body(content: Content) -> some View {
         content
@@ -641,6 +659,7 @@ struct BotSectionHeaderView: View {
     /// [botsminimal] A user section's menu items (Rename…, Move Up, Move Down, Delete Section).
     var actions: [Action] = []
     @Environment(\.dynamicTypeSize) private var typeSize   // [groups]
+    @State private var headerHovered = false
 
     /// [botscaret] The count and caret: label-3, faded further so they fall behind the name and the rows.
     private static let softOpacity = 0.6
@@ -652,28 +671,24 @@ struct BotSectionHeaderView: View {
     /// [desktoplook2] The desktop's section label (WORK): tracked capitals, 36 pt, 10 pt above
     /// (phone-ui-desktop.css:277-281).
     private var desktopBody: some View {
-        HStack(spacing: 8) {
-            Text(title)
-                .hqDesktopLabel()
-                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+        HStack(spacing: dp(8)) {
+            HQSectionTitle(title)   // [design-study step 2] the one section header's words
             Spacer(minLength: 0)
             trailing(font: Font.hqSystem(size: HQFont.legibleLiteral(DesktopRows.labelSize * HQFont.dynamicRatio(nil))))
         }
         .padding(.horizontal, DesktopRows.gutter)
-        .frame(minHeight: 36)
-        .padding(.top, 10)
+        .frame(minHeight: dp(36))
+        .padding(.top, dp(10))
         .contentShape(Rectangle())
+        .onHover { headerHovered = $0 }
         .modifier(SectionHeaderAccessibility(label: spokenLabel, collapsed: collapsed, actions: actions))
     }
 
     private var spokenLabel: String { "\(title), \(count) \(count == 1 ? unit.one : unit.many)" }
 
     private var iosBody: some View {
-        HStack(spacing: 8) {
-            Text(title)
-                .font(Font.hq(.subheadline).weight(.semibold))
-                .foregroundStyle(Color.hqLabel2)
-                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+        HStack(spacing: dp(8)) {
+            HQSectionTitle(title)   // [design-study step 2] the one section header's words
             Spacer(minLength: 0)
             trailing(font: Font.hq(.subheadline))
         }
@@ -682,14 +697,17 @@ struct BotSectionHeaderView: View {
         // [soft-cards] On a card the name stands as far under the card's top as the last row's words over its foot:
         // no room above for parting it from the group before (the card's own edge does that).
         .frame(minHeight: BackdropCards.live ? Density.ios(34, 28) : Density.ios(44, 34))   // [density]
-        .padding(.top, BackdropCards.live ? 0 : Density.compact ? 4 : 8)
+        .padding(.top, BackdropCards.live ? 0 : Density.compact ? dp(4) : dp(8))
         .contentShape(Rectangle())
+        .onHover { headerHovered = $0 }
         .modifier(SectionHeaderAccessibility(label: spokenLabel, collapsed: collapsed, actions: actions))
     }
 
     /// [botscaret] "4 ›" while folded, "⌄" while open: one chevron that turns, the count fading in beside it.
+    /// On Mac, open section chevrons stay quiet at rest (`opacity: 0`) and fade in on hover (Sand progressive disclosure).
     private func trailing(font: Font) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        let restOpacity: Double = (DeviceWord.isMac && !collapsed && !headerHovered) ? 0 : Self.softOpacity
+        return HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
             if collapsed {
                 Text("\(count)")
                     .font(font)
@@ -703,9 +721,28 @@ struct BotSectionHeaderView: View {
                 .rotationEffect(.degrees(collapsed ? 0 : 90))
         }
         .foregroundStyle(Color.hqLabel3)
-        .opacity(Self.softOpacity)
-        .animation(HQMotion.swiftUI(.easeInOut(duration: HQMotion.fade)), value: collapsed)
+        .opacity(restOpacity)
+        .animation(HQMotion.sandEase(HQMotion.micro, fades: true), value: headerHovered)
+        .animation(HQMotion.sandEase(HQMotion.fade, fades: true), value: collapsed)
         .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// Sand soft horizontal dissolve mask: overflowing single-line titles/previews fade smoothly at the trailing edge
+    /// instead of abruptly cutting off with a hard ellipsis.
+    @ViewBuilder func hqTrailingFadeMask(width: CGFloat = 18, enabled: Bool) -> some View {
+        if enabled {
+            self.mask {
+                HStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: width)
+                }
+            }
+        } else {
+            self
+        }
     }
 }
 
@@ -731,28 +768,17 @@ private struct SectionHeaderAccessibility: ViewModifier {
 }
 
 /// Cold-load placeholder at the rows' own metrics: a 50 pt circle (a drawn head's shape) and two lines at 40 % and 78 %
-/// width.
+/// width, in the one placeholder (`HQSkeleton`).
 struct BotSkeletonRowView: View {
-    @State private var dim = false
-
-    /// [settings] The decorative pulse: off under Reduce Motion and while the phone saves power.
-    private func pulse() {
-        if HQMotion.decorativeStill {
-            var still = Transaction(); still.disablesAnimations = true
-            withTransaction(still) { dim = false }
-        } else if !dim {
-            withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { dim = true }   // motion-ok: decorativeStill above
-        }
-    }
     var body: some View {
         // [ui-sizing 2026-11-09] The real row's gap and padding (12/10, Compact 10/6): at 14/14 the placeholders stood
         // 4-12 pt taller than the rows that replaced them, so the list jumped as it loaded.
         HStack(spacing: BotRowMetrics.gap) {
-            Circle().fill(Color.hqFill3).frame(width: BotRowMetrics.face, height: BotRowMetrics.face)
+            HQSkeletonCircle(size: BotRowMetrics.face)
             GeometryReader { geo in
-                VStack(alignment: .leading, spacing: 8) {
-                    RoundedRectangle(cornerRadius: 6).fill(Color.hqFill3).frame(width: geo.size.width * 0.4, height: 15)
-                    RoundedRectangle(cornerRadius: 6).fill(Color.hqFill3).frame(width: geo.size.width * 0.78, height: 12)
+                VStack(alignment: .leading, spacing: dp(8)) {
+                    HQSkeletonBar(width: geo.size.width * 0.4, height: dp(15))
+                    HQSkeletonBar(width: geo.size.width * 0.78, height: dp(12))
                 }
                 .frame(maxHeight: .infinity)
             }
@@ -761,10 +787,6 @@ struct BotSkeletonRowView: View {
         .padding(.vertical, BotRowMetrics.padV)
         .padding(.horizontal, BotRowMetrics.leading)
         .frame(minHeight: BotRowMetrics.minHeight)
-        .opacity(dim ? 0.45 : 1)
-        .onAppear { pulse() }
-        // [settings] Saving power stops the pulse; it starts again when saving ends (3x-settings §3).
-        .onReceive(NotificationCenter.default.publisher(for: PowerState.changed)) { _ in pulse() }
-        .accessibilityHidden(true)
+        .hqSkeletonShine()   // [skeleton] the one light, in step with every other placeholder (was a pulse)
     }
 }

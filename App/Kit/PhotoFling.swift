@@ -16,7 +16,7 @@ import UIKit
     }
 
     /// How far a slow drag has to travel to close (points).
-    nonisolated static let distance: CGFloat = 110
+    nonisolated static let distance: CGFloat = MacIdiom.pt(110)
     /// How much of the release speed counts as distance still to come (seconds): a flick at ~750 pt/s closes alone.
     nonisolated static let carry: CGFloat = 0.15
 

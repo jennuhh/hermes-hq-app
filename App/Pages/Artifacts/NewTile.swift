@@ -186,21 +186,21 @@ struct NewTileView: View {
                 #if targetEnvironment(macCatalyst)
                 // [Mac AAA 2026-11-16] A plain mouse's wheel can't turn a sideways strip: with more bots than the sheet
                 // is wide, the last ones were out of reach. On the Mac they wrap onto more lines, as Marketplace's chips.
-                PagesFlowLayout(spacing: 4, lineSpacing: 4) {
+                PagesFlowLayout(spacing: dp(4), lineSpacing: 4) {
                     ForEach(model.bots, id: \.id) { bot in botButton(bot) }
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, dp(6))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 #else
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 4) {
+                    HStack(alignment: .top, spacing: dp(4)) {
                         ForEach(model.bots, id: \.id) { bot in botButton(bot) }
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, dp(6))
                 }
                 #endif
                 }
-                .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+                .listRowInsets(EdgeInsets(top: 0, leading: dp(8), bottom: 0, trailing: dp(8)))
             } header: { HQSectionLabel { Text("Made By") } } footer: { HQSectionFooter {
                 Text("Pick a bot that can reach the data, for example one signed in to your mail or calendar.")
             } }
@@ -214,7 +214,7 @@ struct NewTileView: View {
                             PagesHaptics.selection()
                             model.what = idea.words
                         } label: {
-                            HStack(spacing: 8) {
+                            HStack(spacing: dp(8)) {
                                 Label { Text(idea.words).foregroundStyle(Color.hqLabel) } icon: {
                                     Image(systemName: UIImage(systemName: idea.symbol) != nil ? idea.symbol : "sparkles").foregroundStyle(Color.hqTint)
                                 }
@@ -223,9 +223,9 @@ struct NewTileView: View {
                                     Text("Fit")
                                         .font(Font.hq(.caption2).weight(.semibold))
                                         .foregroundStyle(Color.hqTintText)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Capsule().fill(Color.hqTint.opacity(0.14)))
+                                        .padding(.horizontal, dp(6))
+                                        .padding(.vertical, dp(2))
+                                        .background(Capsule().fill(Color.hqTint.opacity(0.12)))
                                 }
                             }
                         }
@@ -273,16 +273,16 @@ struct NewTileView: View {
 
     /// One bot of Made By: its face and name, the chosen one tinted.
     private func botButton(_ bot: Bot) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: dp(14), style: .continuous)
         return Button {
             if model.bot != bot.id { PagesHaptics.selection() }
             model.bot = bot.id
         } label: {
-            VStack(spacing: 6) {
+            VStack(spacing: dp(6)) {
                 HeadImage(raw: bot.head, profile: bot.id, size: HQFont.scaled(44))
                     .frame(width: HQFont.scaled(44), height: HQFont.scaled(44))
                     .allowsHitTesting(false)
-                    .padding(3)
+                    .padding(dp(4))
                 Text(bot.name)
                     .font(Font.hq(.caption))
                     .foregroundStyle(model.bot == bot.id ? Color.hqTintText : Color.hqLabel2)
@@ -290,8 +290,8 @@ struct NewTileView: View {
                     .multilineTextAlignment(.center)
             }
             .frame(width: HQFont.scaled(76))   // [ui-sizing] × UI Scale, as its caption: names broke mid-word at 150 %
-            .padding(.vertical, 4)
-            .background(shape.fill(model.bot == bot.id ? Color.hqTint.opacity(0.14) : .clear))
+            .padding(.vertical, dp(4))
+            .background(shape.fill(model.bot == bot.id ? Color.hqTint.opacity(0.12) : .clear))
             // The whole card takes the tap: the face is a UIKit view that took it for itself, so
             // only the name chose the bot (owner 2026-11-03).
             .contentShape(shape)
@@ -854,7 +854,7 @@ final class TileMakingCell: UICollectionViewCell {
     private let title = UILabel()
     private let detail = UILabel()
     private let spinner = UIActivityIndicatorView(style: .medium)
-    private let stopButton = UIButton(type: .system)
+    private let stopButton = UIButton(type: .system).hqPad()
     private let chevron = UIImageView(image: UIImage(systemName: "chevron.right"))
     /// [tiles-v2] Stops the running tile creation/change directly from the card.
     var onStop: (() -> Void)?
@@ -872,8 +872,8 @@ final class TileMakingCell: UICollectionViewCell {
         spinner.setContentHuggingPriority(.required, for: .horizontal)
         var stopConfig = UIButton.Configuration.plain()
         stopConfig.image = UIImage(systemName: "stop.circle.fill",
-                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular))
-        stopConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
+                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(18), weight: .regular))
+        stopConfig.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(6), bottom: dp(6), trailing: dp(6))
         stopButton.configuration = stopConfig
         stopButton.accessibilityLabel = "Stop"
         stopButton.accessibilityIdentifier = "tile.making.stop"
@@ -881,13 +881,13 @@ final class TileMakingCell: UICollectionViewCell {
         stopButton.addAction(UIAction { [weak self] _ in self?.onStop?() }, for: .primaryActionTriggered)
         let words = UIStackView(arrangedSubviews: [title, detail])
         words.axis = .vertical
-        words.spacing = 3
+        words.spacing = dp(4)
         let row = UIStackView(arrangedSubviews: [icon, words, spinner, stopButton, chevron])
         row.axis = .horizontal
         row.alignment = .center
-        row.spacing = 12
-        row.setCustomSpacing(4, after: spinner)
-        row.setCustomSpacing(6, after: stopButton)
+        row.spacing = dp(12)
+        row.setCustomSpacing(dp(4), after: spinner)
+        row.setCustomSpacing(dp(6), after: stopButton)
         [card, hoverFill, row].forEach { $0.translatesAutoresizingMaskIntoConstraints = false }
         hoverFill.isUserInteractionEnabled = false
         hoverFill.alpha = 0
@@ -904,19 +904,19 @@ final class TileMakingCell: UICollectionViewCell {
         }
         #endif
         NSLayoutConstraint.activate([
-            card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 4),
-            card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4),
-            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
-            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
+            card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: dp(4)),
+            card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -dp(4)),
+            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: dp(20)),
+            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -dp(20)),
             hoverFill.topAnchor.constraint(equalTo: card.topAnchor),
             hoverFill.bottomAnchor.constraint(equalTo: card.bottomAnchor),
             hoverFill.leadingAnchor.constraint(equalTo: card.leadingAnchor),
             hoverFill.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-            row.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
-            row.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
-            row.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
-            row.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
-            icon.widthAnchor.constraint(equalToConstant: 24),
+            row.topAnchor.constraint(equalTo: card.topAnchor, constant: dp(12)),
+            row.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -dp(12)),
+            row.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: dp(14)),
+            row.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -dp(14)),
+            icon.widthAnchor.constraint(equalToConstant: dp(24)),
         ])
         isAccessibilityElement = true
         accessibilityTraits = .button

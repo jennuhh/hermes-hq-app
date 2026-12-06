@@ -36,6 +36,7 @@ struct QuickActionChoice: Identifiable {
         choice(.tasks, "Tasks List", "live checklist with check-off"),
         choice(.goal, "Goal Progress", "ring, pace, and next step"),
         choice(.needsYou, "Needs You", "approvals, waiting tasks, active bots"),
+        choice(.proactivity, "Proactivity", "check-ins, offered tasks & open items"),
         choice(.approvals, "Approvals & Questions", "one-tap Allow / Deny & answers"),
         choice(.activeRuns, "Active Now", "running bots & helpers"),
         choice(.inlineAsk, "Inline Ask", "ask a bot right on Favorites"),
@@ -135,7 +136,7 @@ struct QuickActionChoice: Identifiable {
             tile.wide = true
         }
         if kind == .needsYou || kind == .botCard || kind == .kanban || kind == .usage || kind == .jobCard
-            || kind == .approvals || kind == .activeRuns || kind == .inlineAsk || kind == .livePeek {
+            || kind == .approvals || kind == .activeRuns || kind == .inlineAsk || kind == .livePeek || kind == .proactivity {
             tile.wide = true
         }
         if kind == .groupChat, let room = (MainTabController.current?.services as? GroupServices)?.groupStore?.rows().first {
@@ -215,13 +216,16 @@ final class QuickActionAddHost: UIHostingController<HQScaledRoot<QuickActionAddV
 
     private let onAdd: (QuickTile) -> Void
     private let pictures: FavoriteTilePictures?
+    private var finished = false
 
     @MainActor required dynamic init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     private func setUp(_ choice: QuickActionChoice) {
+        guard !finished else { return }
         PagesHaptics.selection()
         let setup = QuickActionSetup.page(tile: choice.newTile(), isNew: true, pictures: pictures) { [weak self] tile in
-            guard let self else { return }
+            guard let self, !self.finished else { return }
+            self.finished = true
             PagesHaptics.success()
             self.onAdd(tile)
             let sheet = self.navigationController ?? self
@@ -266,7 +270,7 @@ struct QuickActionAddView: View {
             Section {
                 ForEach(shown) { choice in
                     Button { choose(choice) } label: {
-                        HStack(spacing: 12) {
+                        HStack(spacing: dp(12)) {
                             if let pin = choice.pin {
                                 DashboardTileThumb(pin: pin, pictures: pictures, side: HQFont.scaled(29))
                             } else {
@@ -317,11 +321,12 @@ final class QuickActionDraft {
     let pagesChoices: [(id: String, title: String)]
     let pinChoices: [(id: String, name: String)]
     @ObservationIgnored let pictures: FavoriteTilePictures?
-    @ObservationIgnored let previewLive = FavoritesLiveModel()
+    @ObservationIgnored let previewLive: FavoritesLiveModel
 
-    init(tile: QuickTile, isNew: Bool, pictures: FavoriteTilePictures? = nil) {
+    init(tile: QuickTile, isNew: Bool, pictures: FavoriteTilePictures? = nil, liveModel: FavoritesLiveModel? = nil) {
         var tile = tile
         self.pictures = pictures
+        self.previewLive = liveModel ?? FavoritesLiveModel()
         if tile.known == .dashboardTile, tile.name == tile.pinName,
            let now = pictures?.source.pin(tile.pin).map({ pictures?.source.pins.name($0) ?? $0.name }) {
             tile.name = now
@@ -647,14 +652,14 @@ final class QuickActionDraft {
 }
 
 enum QuickActionSetup {
-    static func page(tile: QuickTile, isNew: Bool, pictures: FavoriteTilePictures? = nil,
+    static func page(tile: QuickTile, isNew: Bool, pictures: FavoriteTilePictures? = nil, liveModel: FavoritesLiveModel? = nil,
                      onSave: @escaping (QuickTile) -> Void) -> UIViewController {
-        QuickActionSetupHost(draft: QuickActionDraft(tile: tile, isNew: isNew, pictures: pictures), onSave: onSave)
+        QuickActionSetupHost(draft: QuickActionDraft(tile: tile, isNew: isNew, pictures: pictures, liveModel: liveModel), onSave: onSave)
     }
 
-    static func sheet(editing tile: QuickTile, pictures: FavoriteTilePictures? = nil,
+    static func sheet(editing tile: QuickTile, pictures: FavoriteTilePictures? = nil, liveModel: FavoritesLiveModel? = nil,
                       onSave: @escaping (QuickTile) -> Void) -> UINavigationController {
-        let host = QuickActionSetupHost(draft: QuickActionDraft(tile: tile, isNew: false, pictures: pictures), onSave: onSave)
+        let host = QuickActionSetupHost(draft: QuickActionDraft(tile: tile, isNew: false, pictures: pictures, liveModel: liveModel), onSave: onSave)
         let navigation = ChatSheet.wrap(host, title: "Edit Action", detents: [.large()])
         host.installCancel()
         SheetEditGuard.install(on: navigation)
@@ -667,6 +672,7 @@ final class QuickActionSetupHost: UIHostingController<HQScaledRoot<QuickActionSe
     let draft: QuickActionDraft
     private let onSave: (QuickTile) -> Void
     private var saveItem: UIBarButtonItem!
+    private var didSave = false
 
     init(draft: QuickActionDraft, onSave: @escaping (QuickTile) -> Void) {
         self.draft = draft
@@ -686,7 +692,7 @@ final class QuickActionSetupHost: UIHostingController<HQScaledRoot<QuickActionSe
     var hasChanges: Bool { !draft.isNew && draft.hasChanges }
 
     override var keyCommands: [UIKeyCommand]? {
-        (super.keyCommands ?? []) + (draft.canSave ? [.save(draft.isNew ? "Add" : "Save", #selector(saveFromKeyboard))] : [])
+        (super.keyCommands ?? []) + (draft.canSave && !didSave ? [.save(draft.isNew ? "Add" : "Save", #selector(saveFromKeyboard))] : [])
     }
     override var canBecomeFirstResponder: Bool { true }
     @objc private func saveFromKeyboard() { save() }
@@ -716,12 +722,14 @@ final class QuickActionSetupHost: UIHostingController<HQScaledRoot<QuickActionSe
     }
 
     private func updateSave() {
-        saveItem.setProminentEnabled(draft.canSave)
+        saveItem.setProminentEnabled(draft.canSave && !didSave)
         if let navigation = navigationController { EditingGuard.refreshLock(navigation) }
     }
 
     private func save() {
-        guard draft.canSave else { return }
+        guard draft.canSave, !didSave else { return }
+        didSave = true
+        saveItem.isEnabled = false
         view.endEditing(true)
         let tile = draft.finished
         if draft.isNew {
@@ -742,7 +750,7 @@ struct QuickActionSetupView: View {
         Form {
             Section {
                 preview
-                    .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                    .listRowInsets(EdgeInsets(top: dp(8), leading: 0, bottom: dp(8), trailing: 0))
                     .listRowBackground(Color.clear)
                     .hqDesktopBareRow()
             }
@@ -757,7 +765,7 @@ struct QuickActionSetupView: View {
             DashboardTilePreview(tile: draft.tile, pictures: draft.pictures, stacked: typeSize >= .accessibility3)
         } else if draft.kind == .section {
             FavoriteSectionHeaderView(title: draft.tile.name, collapsed: false, itemCount: 0, editing: false)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, dp(12))
                 .accessibilityIdentifier("quick.setup.preview")
         } else if let kind = draft.kind, kind.isLiveCard {
             liveCardPreview(kind)
@@ -793,6 +801,21 @@ struct QuickActionSetupView: View {
                 case .activeRuns: FavoriteActiveRunsCard(tile: draft.tile, model: draft.previewLive, size: size, onOpenBot: { _ in })
                 case .inlineAsk: FavoriteInlineAskCard(tile: draft.tile, model: draft.previewLive, size: size, dimmed: false, onOpenChat: { _ in })
                 case .livePeek: FavoriteLivePeekCard(tile: draft.tile, model: draft.previewLive, size: size, onOpenBrowser: { _ in }, onOpenScreen: { _ in })
+                case .proactivity:
+                    FavoriteProactivityCard(
+                        tile: draft.tile,
+                        model: draft.previewLive,
+                        size: size,
+                        dimmed: false,
+                        onOpenProactivity: { _ in },
+                        onOpenSettings: { _ in },
+                        onStartTask: { _, _ in },
+                        onCheckIn: { _ in },
+                        onTurnOn: { _ in }
+                    )
+                    .task(id: draft.bot) {
+                        draft.previewLive.ensureProactivityLoaded(for: draft.tile.bot)
+                    }
                 default: EmptyView()
                 }
             }
@@ -847,10 +870,11 @@ struct QuickActionSetupView: View {
     }
 
     @ViewBuilder private func details(_ kind: QuickTileKind) -> some View {
-        if kind.needsBot || kind == .addTask || kind == .filesFolder || kind == .livePeek {
+        if kind.needsBot || kind == .addTask || kind == .filesFolder || kind == .livePeek || kind == .proactivity {
             Section {
                 Picker("Bot", selection: $draft.bot) {
                     if kind == .livePeek { Text("Any Active Bot").tag("") }
+                    else if kind == .proactivity { Text("Default Bot").tag("") }
                     else if kind == .addTask || kind == .filesFolder { Text("None").tag("") }
                     ForEach(draft.bots, id: \.id) { bot in Text(bot.name).tag(bot.id) }
                 }
@@ -908,7 +932,7 @@ struct QuickActionSetupView: View {
                     .textInputAutocapitalization(.never)
                 if !draft.favoriteCommands.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: dp(8)) {
                             ForEach(draft.favoriteCommands, id: \.self) { cmd in
                                 Button {
                                     PagesHaptics.selection()
@@ -917,14 +941,14 @@ struct QuickActionSetupView: View {
                                     Text(cmd)
                                         .font(Font.hq(.footnote).weight(.medium))
                                         .foregroundStyle(draft.command == cmd ? Color.white : Color.hqLabel)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
+                                        .padding(.horizontal, dp(10))
+                                        .padding(.vertical, dp(6))
                                         .background(Capsule().fill(draft.command == cmd ? Color.hqTint : Color.hqFill3))
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, dp(4))
                     }
                 }
             } header: { HQSectionLabel { Text("Command") } }
@@ -1104,7 +1128,7 @@ struct QuickActionSetupView: View {
     }
 
     @ViewBuilder private func routineStepRow(index: Int, step: QuickRoutineStep) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: dp(6)) {
             HStack {
                 Image(systemName: step.knownKind?.symbol ?? "bolt.fill")
                     .font(Font.hq(.footnote).weight(.semibold))
@@ -1231,7 +1255,7 @@ struct QuickActionSetupView: View {
                 EmptyView()
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, dp(4))
     }
 
     private var look: some View {
@@ -1285,17 +1309,17 @@ struct QuickActionSetupView: View {
     private var iconAndColor: some View {
         Group {
             Section {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: HQFont.scaled(44)), spacing: 8)], spacing: 8) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: HQFont.scaled(44)), spacing: dp(8))], spacing: dp(8)) {
                     ForEach(QuickTileLook.symbols, id: \.self) { symbol in symbolButton(symbol) }
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, dp(6))
             } header: { HQSectionLabel { Text("Icon") } }
             .hqSheetRows()
             Section {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: HQFont.scaled(40)), spacing: 8)], spacing: 8) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: HQFont.scaled(40)), spacing: dp(8))], spacing: dp(8)) {
                     ForEach(QuickTileColor.allCases, id: \.self) { color in colorButton(color) }
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, dp(6))
             } header: { HQSectionLabel { Text("Color") } }
             .hqSheetRows()
         }
@@ -1311,7 +1335,7 @@ struct QuickActionSetupView: View {
                 .font(Font.hq(.title3))
                 .foregroundStyle(chosen ? Color.white : Color.hqLabel)
                 .frame(width: HQFont.scaled(44), height: HQFont.scaled(44))
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous)
                     .fill(chosen ? Color(uiColor: QuickTileLook.color(draft.tile.tint)) : Color.hqFill3))
                 .contentShape(Rectangle())
         }
@@ -1330,8 +1354,8 @@ struct QuickActionSetupView: View {
             Circle()
                 .fill(Color(uiColor: QuickTileLook.color(color)))
                 .frame(width: HQFont.scaled(32), height: HQFont.scaled(32))
-                .padding(3)
-                .overlay { if chosen { Circle().stroke(Color.hqLabel, lineWidth: 2) } }
+                .padding(dp(4))
+                .overlay { if chosen { Circle().stroke(Color.hqLabel, lineWidth: dp(2)) } }
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)

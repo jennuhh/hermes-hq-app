@@ -307,12 +307,12 @@ import UIKit
         return caption.isHidden ? base : base - Self.captionHeight
     }
 
-    private static let captionHeight: CGFloat = 26
+    private static let captionHeight: CGFloat = MacIdiom.pt(26)
 
     func layout() {
         guard let screen, !caption.isHidden else { return }
-        let width = screen.view.bounds.width - 32
-        caption.frame = CGRect(x: 16, y: captionBase - Self.captionHeight + 2, width: max(0, width), height: Self.captionHeight - 6)
+        let width = screen.view.bounds.width - dp(32)
+        caption.frame = CGRect(x: dp(16), y: captionBase - Self.captionHeight + dp(2), width: max(0, width), height: Self.captionHeight - dp(6))
     }
 
     #if DEBUG

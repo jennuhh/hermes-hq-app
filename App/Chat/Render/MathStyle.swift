@@ -8,7 +8,7 @@ import UIKit
 
 nonisolated enum MathStyle {
     /// Room above and below a display formula, on top of the paragraph gap.
-    static let blockGap: CGFloat = 8
+    static let blockGap: CGFloat = MacIdiom.pt(8)
 
     /// A big operator's limit (`MathText.limitBelowOpen`/`limitAboveOpen` … `limitClose`): drawn at this fraction of
     /// the surrounding text's size, with a real baseline offset — not squeezed into tiny Unicode sub/superscript

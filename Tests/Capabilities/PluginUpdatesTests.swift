@@ -569,4 +569,20 @@ import Testing
         update.detail(.check, "Checking 3 of 12 bots…")
         #expect(update.line == "Checking 3 of 12 bots…")
     }
+
+    @Test func ownAddOnPluginPagesRouteToTheirAddOnAndNeverShowCommitSHAs() {
+        #expect(PluginPageModel.requestedAddOn(for: "hermes-hq-push") == .push)
+        #expect(PluginPageModel.requestedAddOn(for: "dispatch-push") == .push)
+        #expect(PluginPageModel.requestedAddOn(for: "hermes-hq-browser") == .browser)
+        #expect(PluginPageModel.requestedAddOn(for: "dispatch-browser") == .browser)
+        #expect(PluginPageModel.requestedAddOn(for: "hermes-hq-proactive") == nil)
+        #expect(PluginPageModel.requestedAddOn(for: "web-clipper") == nil)
+
+        #expect(PluginPageModel.updateButtonVersionLabel(for: Self.plugin("hermes-hq-push", version: "0.9.88", to: "d73b1f2")) == PushPolicy.wantedVersion)
+        #expect(PluginPageModel.updateButtonVersionLabel(for: Self.plugin("hermes-hq-push", version: PushPolicy.wantedVersion, to: "d73b1f2")) == "the Latest Version",
+                "raw commit SHA must never appear in the Update button once at or past wantedVersion")
+        #expect(PluginPageModel.updateButtonVersionLabel(for: Self.plugin("hermes-hq-push", version: "0.9.94", to: "0.9.96")) == "0.9.96")
+        #expect(PluginPageModel.updateButtonVersionLabel(for: Self.plugin("hermes-hq-browser", version: "3.10.0", to: "d73b1f2")) == BrowserAddOn.wantedVersion)
+        #expect(PluginPageModel.updateButtonVersionLabel(for: Self.plugin("hermes-hq-browser", version: BrowserAddOn.wantedVersion, to: "d73b1f2")) == "the Latest Version")
+    }
 }

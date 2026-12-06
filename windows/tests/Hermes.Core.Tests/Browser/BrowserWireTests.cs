@@ -119,6 +119,16 @@ public sealed class BrowserWireTests
         var emptyChatOnly = new BrowserScope("ivy", "Ivy", chatOnly: true);
         Assert.Null(emptyChatOnly.Row(rows));
         Assert.Null(emptyChatOnly.DrivenRow(rows));
+
+        // Watch Browser opened from a project chat or side chat falls back to the bot's standing browser
+        var projectScope = new BrowserScope("ivy", "Ivy", sessionIds: ["project-chat"], chatOnly: true);
+        Assert.Null(projectScope.Row(rows));
+        Assert.Null(projectScope.DrivenRow(rows));
+        Assert.Equal(IdA, projectScope.ViewerRow(rows)?.Id);
+        Assert.Equal(IdA, emptyChatOnly.ViewerRow(rows)?.Id);
+        Assert.Equal(IdB, chatOnlyScope.ViewerRow(rows)?.Id); // prefers this chat's own browser over newer chat-1
+        var otherBotScope = new BrowserScope("wren", "Wren", sessionIds: ["project-chat"], chatOnly: true);
+        Assert.Null(otherBotScope.ViewerRow(rows));
     }
 
     [Fact]
@@ -289,7 +299,7 @@ public sealed class BrowserWireTests
     public void HealthSetupDriftAddOnVersionsAndPopupsOffer()
     {
         var ready = JsonNode.Parse("""
-            {"installed":true,"protocol":3,"version":"3.10.0","hosted":false,
+            {"installed":true,"protocol":3,"version":"3.13.1","hosted":false,
              "features":{"control":true,"choice":true,"cloud":true,"cloud_all":true,"dialogs":true,"hosted":true}}
             """)!;
         Assert.Equal(BrowserSetup.Ready, BrowserHealth.Setup(ready));

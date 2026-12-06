@@ -24,7 +24,7 @@ final class BackgroundTasksBody: UIView, ShelfMeasuredBody {
     var onStop: ((String) -> Void)?
 
     /// The card is wide enough for the list and detail page side by side (same threshold as SubagentsBody).
-    static let wideWidth: CGFloat = 600
+    static let wideWidth: CGFloat = MacIdiom.pt(600)
 
     private let stack = UIStackView()
     private let list = UIStackView()
@@ -50,15 +50,15 @@ final class BackgroundTasksBody: UIView, ShelfMeasuredBody {
         addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(6)),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(6)),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(8)),
         ])
         list.axis = .vertical
-        list.spacing = 2
+        list.spacing = dp(2)
         split.axis = .horizontal
         split.alignment = .top
-        split.spacing = 10
+        split.spacing = dp(10)
         divider.backgroundColor = ChatPalette.separator
         divider.translatesAutoresizingMaskIntoConstraints = false
         let dividerWidth = divider.widthAnchor.constraint(equalToConstant: HQShape.pixel(traitCollection.displayScale))
@@ -220,9 +220,9 @@ final class BackgroundTaskRow: ShelfRowControl {
     private var outputTrailingMore: NSLayoutConstraint!
     private var boxInsets: [NSLayoutConstraint] = []
     private let timer = UILabel()
-    private let chevron = UIImageView(image: SubagentLook.image("chevron.right", size: 12))
+    private let chevron = UIImageView(image: SubagentLook.image("chevron.right", size: dp(12)))
     private var chevronWidth: NSLayoutConstraint!
-    private let more = UIButton(type: .system)
+    private let more = UIButton(type: .system).hqPad()
     private var command: BackgroundProcess?
     private var timing: BackgroundTaskTiming?
     private var picked = false
@@ -234,7 +234,7 @@ final class BackgroundTaskRow: ShelfRowControl {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        layer.cornerRadius = 12
+        layer.cornerRadius = dp(12)
         layer.cornerCurve = .continuous
         title.lineBreakMode = .byTruncatingTail
         title.accessibilityIdentifier = "chat.background.title"
@@ -253,7 +253,7 @@ final class BackgroundTaskRow: ShelfRowControl {
         outputBox.layer.cornerCurve = .continuous
         outputBox.isUserInteractionEnabled = false
         outputStack.axis = .vertical
-        outputStack.spacing = 2
+        outputStack.spacing = dp(2)
         outputStack.isUserInteractionEnabled = false
         outputStack.translatesAutoresizingMaskIntoConstraints = false
         outputStack.addArrangedSubview(earlierOutput)
@@ -285,35 +285,35 @@ final class BackgroundTaskRow: ShelfRowControl {
             addSubview(v)
         }
         spinner.isUserInteractionEnabled = false
-        chevronWidth = chevron.widthAnchor.constraint(equalToConstant: 10)
+        chevronWidth = chevron.widthAnchor.constraint(equalToConstant: dp(10))
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            spinner.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
+            spinner.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(10)),
             spinner.firstBaselineAnchor.constraint(equalTo: title.firstBaselineAnchor),
-            spinner.widthAnchor.constraint(equalToConstant: 16),
-            title.leadingAnchor.constraint(equalTo: spinner.trailingAnchor, constant: 10),
-            title.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            title.trailingAnchor.constraint(equalTo: timer.leadingAnchor, constant: -8),
+            spinner.widthAnchor.constraint(equalToConstant: dp(16)),
+            title.leadingAnchor.constraint(equalTo: spinner.trailingAnchor, constant: dp(10)),
+            title.topAnchor.constraint(equalTo: topAnchor, constant: dp(10)),
+            title.trailingAnchor.constraint(equalTo: timer.leadingAnchor, constant: -dp(8)),
             timer.firstBaselineAnchor.constraint(equalTo: title.firstBaselineAnchor),
-            timer.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -5),
+            timer.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -dp(6)),
             chevron.centerYAnchor.constraint(equalTo: title.firstBaselineAnchor, constant: -ShelfText.footnote.capHeight / 2),
-            chevron.trailingAnchor.constraint(equalTo: more.leadingAnchor, constant: -2),
+            chevron.trailingAnchor.constraint(equalTo: more.leadingAnchor, constant: -dp(2)),
             chevronWidth,
-            more.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
-            more.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            more.widthAnchor.constraint(equalToConstant: 44),
-            more.heightAnchor.constraint(equalToConstant: 44),
+            more.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(2)),
+            more.topAnchor.constraint(equalTo: topAnchor, constant: dp(2)),
+            more.widthAnchor.constraint(equalToConstant: dp(44)),
+            more.heightAnchor.constraint(equalToConstant: dp(44)),
             detail.leadingAnchor.constraint(equalTo: title.leadingAnchor),
-            detail.trailingAnchor.constraint(equalTo: more.leadingAnchor, constant: -4),
-            detail.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2),
+            detail.trailingAnchor.constraint(equalTo: more.leadingAnchor, constant: -dp(4)),
+            detail.topAnchor.constraint(equalTo: title.bottomAnchor, constant: dp(2)),
             outputBox.leadingAnchor.constraint(equalTo: title.leadingAnchor),
-            outputBox.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            outputBox.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(10)),
         ])
-        outputUnderTitle = outputBox.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 5)
-        outputUnderDetail = outputBox.topAnchor.constraint(equalTo: detail.bottomAnchor, constant: 5)
-        outputClearMore = outputBox.topAnchor.constraint(greaterThanOrEqualTo: more.bottomAnchor, constant: 2)
-        outputTrailingEdge = outputBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10)
-        outputTrailingMore = outputBox.trailingAnchor.constraint(equalTo: more.leadingAnchor, constant: -4)
+        outputUnderTitle = outputBox.topAnchor.constraint(equalTo: title.bottomAnchor, constant: dp(6))
+        outputUnderDetail = outputBox.topAnchor.constraint(equalTo: detail.bottomAnchor, constant: dp(6))
+        outputClearMore = outputBox.topAnchor.constraint(greaterThanOrEqualTo: more.bottomAnchor, constant: dp(2))
+        outputTrailingEdge = outputBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(10))
+        outputTrailingMore = outputBox.trailingAnchor.constraint(equalTo: more.leadingAnchor, constant: -dp(4))
         outputUnderTitle.isActive = true
         outputTrailingMore.isActive = true
         accessibilityIdentifier = "chat.background.row"
@@ -361,7 +361,7 @@ final class BackgroundTaskRow: ShelfRowControl {
         boxInsets[3].constant = -vPad
 
         chevron.isHidden = !drillIn
-        chevronWidth.constant = drillIn ? 10 : 0
+        chevronWidth.constant = drillIn ? dp(10) : 0
         spinner.isHidden = stopping
         more.isEnabled = !stopping
 
@@ -419,7 +419,7 @@ final class BackgroundTaskRow: ShelfRowControl {
 
 /// "‹ All Background Tasks" at the top of a job's detail page on the phone.
 final class BackgroundBackRow: ShelfRowControl {
-    private let icon = UIImageView(image: SubagentLook.image("chevron.left", size: 13))
+    private let icon = UIImageView(image: SubagentLook.image("chevron.left", size: dp(13)))
     private let words = ShelfText.label(ShelfText.footnoteBold, color: ChatPalette.tint, lines: 1)
 
     override init(frame: CGRect) {
@@ -433,11 +433,11 @@ final class BackgroundBackRow: ShelfRowControl {
             addSubview(v)
         }
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: dp(44)),
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(10)),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            words.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
-            words.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+            words.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: dp(6)),
+            words.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -dp(10)),
             words.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         isAccessibilityElement = true
@@ -459,9 +459,9 @@ final class BackgroundBackRow: ShelfRowControl {
 /// One job's full page: untruncated headline, status + live timer + Stop, start/freshness/PID metadata,
 /// optional bot context and watch patterns, live multi-line output with Copy & Show All, folder, and full command.
 final class BackgroundTaskDetailView: UIView {
-    let stop = UIButton(type: .custom)
-    let outputToggle = UIButton(type: .system)
-    let commandToggle = UIButton(type: .system)
+    let stop = UIButton(type: .custom).hqPad()
+    let outputToggle = UIButton(type: .system).hqPad()
+    let commandToggle = UIButton(type: .system).hqPad()
 
     private let headline = ShelfText.label(ShelfText.subheadline)
     private let status = ShelfText.label(ShelfText.footnote, lines: ShelfText.isLarge ? 0 : 1)
@@ -471,13 +471,13 @@ final class BackgroundTaskDetailView: UIView {
     private let noteText = ShelfText.label(ShelfText.footnote)
     private let watchSection = UIStackView()
     private let watchText = ShelfText.label(ShelfText.footnote, color: ChatPalette.label2)
-    private let copyOutput = UIButton(type: .system)
+    private let copyOutput = UIButton(type: .system).hqPad()
     private let outputBox = UIView()
     private let outputLabel = ShelfText.label(HQFont.mono(12.5, like: .footnote, cap: 22))
     private let folderSection = UIStackView()
     private let folderLabel = ShelfText.label(HQFont.mono(12.5, like: .footnote, cap: 22), color: ChatPalette.label)
     private let commandSection = UIStackView()
-    private let copyCommand = UIButton(type: .system)
+    private let copyCommand = UIButton(type: .system).hqPad()
     private let commandBox = UIView()
     private let commandLabel = ShelfText.label(HQFont.mono(12.5, like: .footnote, cap: 22))
 
@@ -510,11 +510,11 @@ final class BackgroundTaskDetailView: UIView {
     }
 
     private static func copyButton(_ id: String, label: String) -> UIButton {
-        let b = UIButton(type: .system)
+        let b = UIButton(type: .system).hqPad()
         var c = UIButton.Configuration.plain()
         c.title = "Copy"
         c.baseForegroundColor = ChatPalette.tintText
-        c.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 2)
+        c.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(8), bottom: dp(4), trailing: dp(2))
         c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
             var a = a; a.font = ShelfText.footnoteBold; return a
         }
@@ -529,15 +529,15 @@ final class BackgroundTaskDetailView: UIView {
     private static func box(containing label: UILabel) -> UIView {
         let v = UIView()
         v.backgroundColor = ChatPalette.fill4
-        v.layer.cornerRadius = 10
+        v.layer.cornerRadius = dp(10)
         v.layer.cornerCurve = .continuous
         label.translatesAutoresizingMaskIntoConstraints = false
         v.addSubview(label)
         NSLayoutConstraint.activate([
-            label.topAnchor.constraint(equalTo: v.topAnchor, constant: 10),
-            label.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 12),
-            label.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -12),
-            label.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: -10),
+            label.topAnchor.constraint(equalTo: v.topAnchor, constant: dp(10)),
+            label.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: dp(12)),
+            label.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -dp(12)),
+            label.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: -dp(10)),
         ])
         return v
     }
@@ -546,14 +546,14 @@ final class BackgroundTaskDetailView: UIView {
         super.init(frame: frame)
         let column = UIStackView()
         column.axis = .vertical
-        column.spacing = 6
+        column.spacing = dp(6)
         column.translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
         NSLayoutConstraint.activate([
-            column.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            column.topAnchor.constraint(equalTo: topAnchor, constant: dp(4)),
+            column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(10)),
+            column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(10)),
+            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -dp(4)),
         ])
 
         headline.font = HQFont.face(ofSize: ShelfText.subheadline.pointSize, weight: .semibold)
@@ -568,12 +568,12 @@ final class BackgroundTaskDetailView: UIView {
         var stopLook = UIButton.Configuration.tinted()
         stopLook.baseForegroundColor = ChatPalette.red
         stopLook.baseBackgroundColor = ChatPalette.red
-        stopLook.image = SubagentLook.image("stop.fill", size: 9, weight: .bold)
+        stopLook.image = SubagentLook.image("stop.fill", size: dp(9), weight: .bold)
         stopLook.imagePadding = 5
         stopLook.title = "Stop"
         stopLook.titleLineBreakMode = .byClipping
         stopLook.cornerStyle = .capsule
-        stopLook.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 10, bottom: 5, trailing: 11)
+        stopLook.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(10), bottom: dp(6), trailing: dp(12))
         stopLook.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
             var a = a; a.font = ShelfText.footnoteBold; return a
         }
@@ -584,14 +584,14 @@ final class BackgroundTaskDetailView: UIView {
         stop.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         let statusRow = UIStackView(arrangedSubviews: [status, timer, stop])
-        statusRow.spacing = 8
+        statusRow.spacing = dp(8)
         statusRow.alignment = .center
         meta.accessibilityIdentifier = "chat.background.detail.meta"
 
         column.addArrangedSubview(headline)
         column.addArrangedSubview(statusRow)
         column.addArrangedSubview(meta)
-        column.setCustomSpacing(12, after: meta)
+        column.setCustomSpacing(dp(12), after: meta)
 
         // Output section (first, right under the status/meta header so live output is visible without scrolling).
         copyOutput.configuration = Self.copyButton("chat.background.copy-output", label: "Copy Output").configuration
@@ -602,7 +602,7 @@ final class BackgroundTaskDetailView: UIView {
         copyOutput.addAction(UIAction { [weak self] _ in self?.copyOutputTapped() }, for: .touchUpInside)
         let outputHeaderRow = UIStackView(arrangedSubviews: [Self.header("Output"), copyOutput])
         outputHeaderRow.alignment = .center
-        outputHeaderRow.spacing = 8
+        outputHeaderRow.spacing = dp(8)
 
         outputLabel.lineBreakMode = .byCharWrapping
         outputLabel.accessibilityIdentifier = "chat.background.detail.output"
@@ -620,46 +620,46 @@ final class BackgroundTaskDetailView: UIView {
             toggle.titleLabel?.adjustsFontForContentSizeCategory = true
             toggle.contentHorizontalAlignment = .leading
             toggle.tintColor = ChatPalette.tintText
-            toggle.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true
+            toggle.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(32)).isActive = true
         }
         outputToggle.accessibilityIdentifier = "chat.background.output-toggle"
         let outputSection = UIStackView(arrangedSubviews: [outputHeaderRow, outputBox, outputToggle])
         outputSection.axis = .vertical
-        outputSection.spacing = 4
+        outputSection.spacing = dp(4)
         column.addArrangedSubview(outputSection)
-        column.setCustomSpacing(12, after: outputSection)
+        column.setCustomSpacing(dp(12), after: outputSection)
 
         // Optional watch patterns.
         watchSection.axis = .vertical
-        watchSection.spacing = 4
+        watchSection.spacing = dp(4)
         watchSection.addArrangedSubview(Self.header("Watching"))
         watchSection.addArrangedSubview(watchText)
         column.addArrangedSubview(watchSection)
-        column.setCustomSpacing(12, after: watchSection)
+        column.setCustomSpacing(dp(12), after: watchSection)
 
         // Optional bot context paragraph.
         noteBox.backgroundColor = ChatPalette.fill4
-        noteBox.layer.cornerRadius = 10
+        noteBox.layer.cornerRadius = dp(10)
         noteBox.layer.cornerCurve = .continuous
         noteText.translatesAutoresizingMaskIntoConstraints = false
         noteBox.addSubview(noteText)
         NSLayoutConstraint.activate([
-            noteText.topAnchor.constraint(equalTo: noteBox.topAnchor, constant: 10),
-            noteText.leadingAnchor.constraint(equalTo: noteBox.leadingAnchor, constant: 12),
-            noteText.trailingAnchor.constraint(equalTo: noteBox.trailingAnchor, constant: -12),
-            noteText.bottomAnchor.constraint(equalTo: noteBox.bottomAnchor, constant: -10),
+            noteText.topAnchor.constraint(equalTo: noteBox.topAnchor, constant: dp(10)),
+            noteText.leadingAnchor.constraint(equalTo: noteBox.leadingAnchor, constant: dp(12)),
+            noteText.trailingAnchor.constraint(equalTo: noteBox.trailingAnchor, constant: -dp(12)),
+            noteText.bottomAnchor.constraint(equalTo: noteBox.bottomAnchor, constant: -dp(10)),
         ])
         column.addArrangedSubview(noteBox)
-        column.setCustomSpacing(12, after: noteBox)
+        column.setCustomSpacing(dp(12), after: noteBox)
 
         // Folder section.
         folderLabel.lineBreakMode = .byCharWrapping
         folderSection.axis = .vertical
-        folderSection.spacing = 4
+        folderSection.spacing = dp(4)
         folderSection.addArrangedSubview(Self.header("Folder"))
         folderSection.addArrangedSubview(folderLabel)
         column.addArrangedSubview(folderSection)
-        column.setCustomSpacing(12, after: folderSection)
+        column.setCustomSpacing(dp(12), after: folderSection)
 
         // Command section.
         copyCommand.configuration = Self.copyButton("chat.background.copy-command", label: "Copy Command").configuration
@@ -670,7 +670,7 @@ final class BackgroundTaskDetailView: UIView {
         copyCommand.addAction(UIAction { [weak self] _ in self?.copyCommandTapped() }, for: .touchUpInside)
         let commandHeaderRow = UIStackView(arrangedSubviews: [Self.header("Command"), copyCommand])
         commandHeaderRow.alignment = .center
-        commandHeaderRow.spacing = 8
+        commandHeaderRow.spacing = dp(8)
 
         commandLabel.lineBreakMode = .byCharWrapping
         commandLabel.accessibilityIdentifier = "chat.background.detail.command"
@@ -685,7 +685,7 @@ final class BackgroundTaskDetailView: UIView {
         ])
         commandToggle.accessibilityIdentifier = "chat.background.command-toggle"
         commandSection.axis = .vertical
-        commandSection.spacing = 4
+        commandSection.spacing = dp(4)
         commandSection.addArrangedSubview(commandHeaderRow)
         commandSection.addArrangedSubview(commandBox)
         commandSection.addArrangedSubview(commandToggle)
@@ -705,7 +705,7 @@ final class BackgroundTaskDetailView: UIView {
             let style: UIButton.Configuration.CornerStyle = flat ? .fixed : .capsule
             if c.cornerStyle != style {
                 c.cornerStyle = style
-                c.background.cornerRadius = 4
+                c.background.cornerRadius = dp(4)
                 stop.configuration = c
             }
         }

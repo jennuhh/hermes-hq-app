@@ -10,6 +10,7 @@ import UIKit
 @MainActor final class FakeCapture: MemoCapturing {
     var onEvent: ((MemoCaptureEvent) -> Void)?
     var accountKey: String?
+    var continuesInBackground = false
     var isRecording = false
     var startLatencyMs: Double? = 4
     let file: MemoFile
@@ -171,5 +172,95 @@ struct MemoControllerTests {
         #expect(FileManager.default.fileExists(atPath: file.path))
         #expect(!recorder.isRecording)
     }
+
+    @Test func fixtureRecorderContinuesInBackgroundOnlyWhenAllowed() async throws {
+        try #require(UIApplication.shared.applicationState == .active, "the test host must be in front for the recorder to start")
+        let recorder = MemoRecorder()
+        recorder.fixture = MemoRecorder.Fixture(permission: "granted")
+        recorder.accountKey = MemoPaths.accountKey("recorder-bg-test")
+        _ = VoiceTestStores.base
+        var events: [MemoCaptureEvent] = []
+        recorder.onEvent = { events.append($0) }
+
+        // Hands-free (continuesInBackground = true): app backgrounding keeps recording alive.
+        recorder.continuesInBackground = true
+        let kept = try await recorder.begin()
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(recorder.isRecording, "hands-free memo keeps recording across app switches")
+        _ = try await recorder.end(id: kept.id, action: .cancel)
+        #expect(!recorder.isRecording)
+
+        // Held (continuesInBackground = false): app backgrounding stops natively with .background.
+        events = []
+        recorder.continuesInBackground = false
+        _ = try await recorder.begin()
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        #expect(await waitUntil { !recorder.isRecording })
+        let stoppedBackground = events.contains {
+            if case .stopped(let reason, _, _, _) = $0 { return reason == .background }
+            return false
+        }
+        #expect(stoppedBackground, "held memo still stops on background")
+    }
     #endif
+
+    @Test func lockedMemoContinuesInBackgroundAndHoldsGatewaySocket() async throws {
+        let accountId = "controller-bg-\(UUID().uuidString)"
+        VoiceTestStores.activate(accountId)
+        let file = try VoiceTestStores.recording(accountId, seconds: 3)
+        let capture = FakeCapture(file: file)
+        let controller = MemoController(capture: capture)
+        var holds: [Bool] = []
+        let target = MemoTarget(scope: "acct|ivy|\(UUID().uuidString)", host: nil, session: nil, botName: "Ivy",
+                                accountKey: MemoPaths.accountKey(accountId), holdBackground: { holds.append($0) })
+
+        controller.memoDown(target, width: 402)
+        #expect(await waitUntil { controller.state.phase == .holding })
+        #expect(!capture.continuesInBackground, "a held memo stops on background")
+        #expect(holds.isEmpty)
+
+        // Slide up to lock hands-free: continues recording in background and holds the gateway socket.
+        controller.input(.move(dx: 0, dy: -100))
+        #expect(controller.state.phase == .locked)
+        #expect(capture.continuesInBackground)
+        #expect(holds == [true])
+
+        // Stopping into review releases both background continuation and the socket hold.
+        controller.input(.stop)
+        #expect(await waitUntil { controller.state.phase == .review })
+        #expect(!capture.continuesInBackground)
+        #expect(holds == [true, false])
+
+        controller.reset()
+        #expect(holds == [true, false], "no duplicate release")
+    }
+
+    @Test func micButtonModePersistsNotifiesAndSyncs() {
+        let defaults = UserDefaults.standard
+        let prior = defaults.object(forKey: MicButtonMode.settingKey)
+        let priorDebug = MicButtonMode.debugOverride
+        defer {
+            if let prior { defaults.set(prior, forKey: MicButtonMode.settingKey) } else { defaults.removeObject(forKey: MicButtonMode.settingKey) }
+            MicButtonMode.debugOverride = priorDebug
+        }
+        MicButtonMode.debugOverride = nil
+        defaults.removeObject(forKey: MicButtonMode.settingKey)
+        #expect(MicButtonMode.chosen == .memo, "defaults to Voice Memo")
+
+        var notified = 0
+        let token = NotificationCenter.default.addObserver(forName: MicButtonMode.didChange, object: nil, queue: .main) { _ in
+            notified += 1
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        MicButtonMode.chosen = .dictate
+        #expect(MicButtonMode.chosen == .dictate)
+        #expect(notified == 1)
+        #expect(SyncedSettingKeys.settings.contains(MicButtonMode.settingKey))
+
+        MicButtonMode.chosen = .memo
+        #expect(MicButtonMode.chosen == .memo)
+        #expect(notified == 2)
+    }
 }

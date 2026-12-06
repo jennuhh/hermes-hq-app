@@ -97,6 +97,54 @@ public class PhoneControllerAndSetupTests
     }
 
     [Fact]
+    public async Task LiveCallActionFailuresRollBackOptimisticStateAndSurfaceError()
+    {
+        var now = new DateTimeOffset(2026, 11, 24, 14, 0, 0, TimeSpan.Zero);
+        var api = new FakesamplehostApi();
+        var keys = new MemoryPhoneKeyStore();
+        keys.SaveKey("acct-err", FakeSecret);
+        var ctrl = new PhoneCallController("acct-err", api, keys, new MemoryPhoneHistoryStore(), clock: () => now);
+        ctrl.SaveSetup(new PhoneSetup { FromNumber = "+15550100100", ConnectionId = "conn-1", AssistantId = "asst-1" });
+
+        await ctrl.DialAsync(new PhoneStartIntent("+15550100123", "Check appointment"));
+        api.Status = new samplehostCallStatus("ctrl-1", IsAlive: true, State: "active", AnsweredAt: now.AddSeconds(5));
+        api.ConvId = "conv-1";
+        api.Msgs =
+        [
+            new samplehostMessage("1", "assistant", "Checking now."),
+            new samplehostMessage("2", "assistant", "", ToolCalls: [new samplehostToolCall("tc-err", "ask_owner", """{"question":"Confirm 3 PM?","choices":["Yes","No"]}""")]),
+        ];
+        now = now.AddSeconds(10);
+        await ctrl.RefreshActiveAsync();
+        Assert.Equal("tc-err", ctrl.ActiveCall!.PendingQuestion?.ToolCallId);
+
+        api.FailActions = true;
+        await ctrl.AnswerQuestionAsync("tc-err", "Yes");
+        Assert.Equal("tc-err", ctrl.ActiveCall.PendingQuestion?.ToolCallId);
+        Assert.Empty(ctrl.ActiveCall.QAs);
+        Assert.Equal("deliver failed", ctrl.ActiveCall.Error);
+
+        // Next poll must still show the unanswered question (failed answer did not stay in _localAnswers).
+        now = now.AddSeconds(3);
+        await ctrl.RefreshActiveAsync();
+        Assert.Equal("tc-err", ctrl.ActiveCall!.PendingQuestion?.ToolCallId);
+        Assert.Empty(ctrl.ActiveCall.QAs);
+
+        var lineCountBefore = ctrl.ActiveCall.Lines.Count;
+        await ctrl.TellAssistantAsync("Ask about parking.");
+        Assert.Equal(lineCountBefore, ctrl.ActiveCall.Lines.Count);
+        Assert.Equal("whisper failed", ctrl.ActiveCall.Error);
+
+        await ctrl.ToggleMuteAsync();
+        Assert.False(ctrl.ActiveCall.IsMuted);
+        Assert.Equal("mute failed", ctrl.ActiveCall.Error);
+
+        await ctrl.ToggleHoldAsync();
+        Assert.Equal(PhoneCallState.Connected, ctrl.ActiveCall.State);
+        Assert.Equal("hold failed", ctrl.ActiveCall.Error);
+    }
+
+    [Fact]
     public async Task ControllerEnforcesSafetyStopAndRingTimeout()
     {
         var now = new DateTimeOffset(2026, 11, 24, 14, 0, 0, TimeSpan.Zero);
@@ -188,6 +236,7 @@ public class PhoneControllerAndSetupTests
         public samplehostConversationInsight? Summary { get; set; }
         public string? LastToolAnswer { get; private set; }
         public string? LastOwnerMessage { get; private set; }
+        public bool FailActions { get; set; }
         private bool _matchedRecording;
 
         public Task<IReadOnlyList<samplehostNumber>> PhoneNumbersAsync(string apiKey, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<samplehostNumber>>([]);
@@ -213,16 +262,20 @@ public class PhoneControllerAndSetupTests
         public Task<samplehostConversationInsight?> ConversationSummaryAsync(string apiKey, string conversationId, CancellationToken ct = default) => Task.FromResult(Summary);
         public Task DeliverAnswerAsync(string apiKey, string conversationId, string toolCallId, string answer, CancellationToken ct = default)
         {
+            if (FailActions) throw new InvalidOperationException("deliver failed");
             LastToolAnswer = answer;
             return Task.CompletedTask;
         }
         public Task SendOwnerMessageAsync(string apiKey, string conversationId, string text, CancellationToken ct = default)
         {
+            if (FailActions) throw new InvalidOperationException("whisper failed");
             LastOwnerMessage = text;
             return Task.CompletedTask;
         }
-        public Task SetMuteAsync(string apiKey, string callControlId, bool muted, CancellationToken ct = default) => Task.CompletedTask;
-        public Task SetHoldAsync(string apiKey, string callControlId, bool onHold, CancellationToken ct = default) => Task.CompletedTask;
+        public Task SetMuteAsync(string apiKey, string callControlId, bool muted, CancellationToken ct = default) =>
+            FailActions ? Task.FromException(new InvalidOperationException("mute failed")) : Task.CompletedTask;
+        public Task SetHoldAsync(string apiKey, string callControlId, bool onHold, CancellationToken ct = default) =>
+            FailActions ? Task.FromException(new InvalidOperationException("hold failed")) : Task.CompletedTask;
         public Task HangupAsync(string apiKey, string callControlId, CancellationToken ct = default) => Task.CompletedTask;
         public Task<samplehostCallStatus?> CallStatusAsync(string apiKey, string callControlId, CancellationToken ct = default) => Task.FromResult(Status);
         public Task<IReadOnlyList<PhoneCallEvent>> CallEventsAsync(string apiKey, string callLegId, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<PhoneCallEvent>>([]);

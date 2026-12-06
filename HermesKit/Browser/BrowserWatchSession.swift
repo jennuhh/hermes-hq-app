@@ -427,13 +427,15 @@ nonisolated struct BrowserPacing: Sendable, Equatable {
         watchdog?.cancel()
         watchdog = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(5))
-                guard let self, dial == self.dials, !Task.isCancelled else { return }
-                if ContinuousClock.now - self.lastInbound > .seconds(25) {
+                guard let self, dial == self.dials else { return }
+                let remaining = (self.lastInbound + .seconds(25)) - ContinuousClock.now
+                if remaining <= .zero {
                     AppLog.note("browser", "watch socket silent; reconnecting")
                     self.socket?.close()
                     return
                 }
+                let wait = max(remaining, .milliseconds(50))
+                try? await Task.sleep(for: wait, tolerance: PowerPolls.tolerance(for: wait))
             }
         }
     }

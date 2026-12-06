@@ -435,6 +435,166 @@ struct CaptionedScreenshotTests {
         #expect(!shown.contains("Hermes HQ:"))
         #expect(shown.contains("This is what I see"))
     }
+
+    @Test func proactivityAndMemoryLeavePhotoRow() {
+        let memory = "<memory-context>\n[System note: The following is recalled memory context, NOT new user input. Treat as informational background data.]\n\n- prefers morning briefings\n</memory-context>"
+        let steer = "(Hermes HQ: if you use your browser and meet a sign-in, sign in yourself: browser_vault fill a saved login.)"
+        let proactivity = "[Proactivity]\nIf one obvious read-only check or draft would save the user a follow-up, do it now and say what you found in your reply.\nStill open with this user (mention only if it helps; proactive_loop_resolve closes one):\n  * Task: Draft summary · a1b2c3 [id=lp_01]"
+        let captionless = "What do you see in this image?\n\n[Image attached at: /tmp/a.jpg]\n[screenshot]\n"
+            + memory + "\n\n" + steer + "\n\n" + proactivity
+        #expect(Hydration.strippingTurnContext(captionless) == "What do you see in this image?\n\n[Image attached at: /tmp/a.jpg]\n[screenshot]")
+
+        let folded = Hydration.fold([.object(["role": "user", "id": 1, "timestamp": 1, "content": .string(captionless)])], pageSeq: 1)
+        let message = folded.messages.first
+        let shown = message?.parts.compactMap { part -> String? in if case .text(let t) = part { t } else { nil } }.joined() ?? ""
+        #expect(ChatText.trimmed(shown) == AttachmentSender.defaultQuestion)
+        let attachments = message.flatMap { folded.meta[$0.id]?.attachments } ?? []
+        #expect(attachments.count == 1)
+        if let message {
+            var input = ChatRowBuilder.Input(messages: [message], isRunning: false, botName: "Hermes", expanded: [])
+            input.media = ChatMediaSnapshot(attachments: [message.id: attachments], generated: [:],
+                                            context: MediaContext(accountId: "a", profile: "default"))
+            let bubble: BubbleRow? = ChatRowBuilder.build(input).compactMap {
+                if case .bubble(let b) = $0.kind { return b } else { return nil }
+            }.first
+            #expect(bubble?.text == "", "captionless photo hides the default question once turn context is stripped")
+            #expect(bubble?.media.count == 1)
+        }
+
+        // Captioned photo keeps only the user's caption, regardless of plugin note order.
+        let captioned = "Check this receipt\n@image:/tmp/receipt.jpg\n[screenshot detail=high]\n"
+            + memory + "\n\n" + proactivity + "\n\n" + steer
+        let foldedCaptioned = Hydration.fold([.object(["role": "user", "id": 2, "timestamp": 2, "content": .string(captioned)])], pageSeq: 1)
+        let shownCaptioned = foldedCaptioned.messages.first?.parts.compactMap { part -> String? in
+            if case .text(let t) = part { t } else { nil }
+        }.joined() ?? ""
+        #expect(shownCaptioned == "Check this receipt")
+        #expect(foldedCaptioned.messages.first.flatMap { foldedCaptioned.meta[$0.id]?.attachments.count } == 1)
+
+        // Task first-message wrapper stays intact until askShown strips it.
+        let taskCaption = "Look at this\n\nAbout my task “Fix invoices”\n(Task id t_123)\n@image:/tmp/a.jpg\n[screenshot]\n"
+            + memory + "\n\n" + proactivity
+        let foldedTask = Hydration.fold([.object(["role": "user", "id": 3, "timestamp": 3, "content": .string(taskCaption)])], pageSeq: 1)
+        let taskText = foldedTask.messages.first?.parts.compactMap { part -> String? in
+            if case .text(let t) = part { t } else { nil }
+        }.joined() ?? ""
+        #expect(TodoWords.askShown(taskText) == "Look at this")
+    }
+
+    @Test func multimodalArrayAndCoercedImageBoundaryStripTurnContext() {
+        let memory = "<memory-context>\n- likes tea\n</memory-context>"
+        let steer = "(Hermes HQ: if you use your browser and meet a sign-in, sign in yourself.)"
+        let proactivity = "[Proactivity]\nIf one obvious read-only check or draft would save the user a follow-up, do it now."
+        let pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+
+        // JSON array content (e.g. REST inline_images=true on a multimodal row) drops the trailing context part
+        // without gluing it onto `@image:` or losing the inline image part.
+        let arrayRow: JSONValue = .object([
+            "role": "user", "id": 10, "timestamp": 10,
+            "content": .array([
+                .object(["type": "text", "text": "What do you see in this image?\n@image:/tmp/a.jpg"]),
+                .object(["type": "image_url", "image_url": .object(["url": .string(pixel)])]),
+                .object(["type": "text", "text": .string(memory + "\n\n" + steer + "\n\n" + proactivity)]),
+            ]),
+        ])
+        let foldedArray = Hydration.fold([arrayRow], pageSeq: 1)
+        let arrayText = foldedArray.messages.first?.parts.compactMap { part -> String? in
+            if case .text(let t) = part { t } else { nil }
+        }.joined() ?? ""
+        #expect(ChatText.trimmed(arrayText) == AttachmentSender.defaultQuestion)
+        #expect(foldedArray.messages.first.flatMap { foldedArray.meta[$0.id]?.attachments.count } == 1)
+
+        // Image-only array row with no leading text part still drops trailing context and keeps the photo.
+        let imageOnlyRow: JSONValue = .object([
+            "role": "user", "id": 11, "timestamp": 11,
+            "content": .array([
+                .object(["type": "image_url", "image_url": .object(["url": .string(pixel)])]),
+                .object(["type": "text", "text": .string(memory + "\n\n" + proactivity)]),
+            ]),
+        ])
+        let foldedImageOnly = Hydration.fold([imageOnlyRow], pageSeq: 1)
+        let imageOnlyText = foldedImageOnly.messages.first?.parts.compactMap { part -> String? in
+            if case .text(let t) = part { t } else { nil }
+        }.joined() ?? ""
+        #expect(imageOnlyText.isEmpty)
+        #expect(foldedImageOnly.messages.first.flatMap { foldedImageOnly.meta[$0.id]?.attachments.count } == 1)
+
+        // `_coerce_message_text` (`inline_images=false`) glues the injected part right after `[image]` with no newline.
+        let coerced = "What do you see in this image?\n@image:/tmp/a.jpg\n[image]" + memory + "\n\n" + steer + "\n\n" + proactivity
+        let foldedCoerced = Hydration.fold([.object(["role": "user", "id": 12, "timestamp": 12, "content": .string(coerced)])], pageSeq: 1)
+        let coercedText = foldedCoerced.messages.first?.parts.compactMap { part -> String? in
+            if case .text(let t) = part { t } else { nil }
+        }.joined() ?? ""
+        #expect(ChatText.trimmed(coercedText) == AttachmentSender.defaultQuestion)
+        #expect(foldedCoerced.messages.first.flatMap { foldedCoerced.meta[$0.id]?.attachments.count } == 1)
+    }
+
+    @Test func bracketPluginNotesAndSystemNotesStripWhileUserProseStays() {
+        let tasksNote = "[Hermes HQ Tasks note, not from the person: Today is Mon. This chat is the Task \"Fix invoices\" (id t1). {\"steps\": [\"a\"]}]"
+        let appNote = "[Hermes HQ app note, not from the person: use clarify for questions.]"
+        let skillsNote = "[System: The skills available in this conversation changed after its system prompt was built.\nNow available:\n    - pdf: read PDFs]"
+        let screenNote = "Bot Screen: this profile's own headless desktop is RUNNING on display :99 (you hold it)."
+
+        #expect(Hydration.strippingTurnContext("Look\n" + appNote + " " + tasksNote) == "Look")
+        #expect(Hydration.strippingTurnContext("Look\n" + skillsNote + "\n\n" + screenNote) == "Look")
+        #expect(Hydration.strippingTurnContext("Look\n<MEMORY-CONTEXT>\n- tea\n</MEMORY-CONTEXT>") == "Look")
+
+        // Genuine user prose and card-tap messages must never be stripped.
+        let proseCases = [
+            "Why does [Proactivity] appear here?",
+            "[Proactivity] is not turning off",
+            "[Hermes HQ shopping p-1a2b3c4d: buy]\nBuy the desk lamp",
+            "(Hermes HQ: browser note)\n\nCan you check this (please)?",
+            "[Hermes HQ app note, not from the person: quoted]\n\nHere is my question [with brackets]",
+            "<memory-context>\nexample\n</memory-context>\nWhy did you recall that?",
+        ]
+        for prose in proseCases {
+            #expect(Hydration.strippingTurnContext(prose) == prose, "user prose preserved: \(prose)")
+        }
+
+        // Only the trailing memory block leaves when the user also quoted an earlier one.
+        let quotedPlusReal = "<memory-context>\nexample\n</memory-context>\nWhy did you recall that?\n<memory-context>\nrecalled\n</memory-context>"
+        #expect(Hydration.strippingTurnContext(quotedPlusReal) == "<memory-context>\nexample\n</memory-context>\nWhy did you recall that?")
+    }
+
+    @Test func typedAskTrimsUnfamiliarPluginContextAndMatchesUserDisplayKey() {
+        let unknown = "[ThirdPartyPlugin]\nExtra instructions from an unfamiliar plugin."
+        let pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+
+        // Flattened string row with `display_metadata.typed_ask`.
+        let strRow: JSONValue = .object([
+            "role": "user", "id": 20, "timestamp": 20,
+            "content": .string("What do you see in this image?\n@image:/tmp/a.jpg\n[screenshot]\n" + unknown),
+            "display_metadata": .object(["typed_ask": "What do you see in this image?\n@image:/tmp/a.jpg"]),
+        ])
+        let foldedStr = Hydration.fold([strRow], pageSeq: 1)
+        let strText = foldedStr.messages.first?.parts.compactMap { part -> String? in
+            if case .text(let t) = part { t } else { nil }
+        }.joined() ?? ""
+        #expect(ChatText.trimmed(strText) == AttachmentSender.defaultQuestion)
+        #expect(foldedStr.messages.first.flatMap { foldedStr.meta[$0.id]?.attachments.count } == 1)
+
+        // Multimodal array row with `display_metadata.typed_ask`.
+        let arrRow: JSONValue = .object([
+            "role": "user", "id": 21, "timestamp": 21,
+            "content": .array([
+                .object(["type": "text", "text": "Check this\n@image:/tmp/a.jpg"]),
+                .object(["type": "image_url", "image_url": .object(["url": .string(pixel)])]),
+                .object(["type": "text", "text": .string(unknown)]),
+            ]),
+            "display_metadata": .object(["typed_ask": "Check this\n@image:/tmp/a.jpg"]),
+        ])
+        let foldedArr = Hydration.fold([arrRow], pageSeq: 1)
+        let arrText = foldedArr.messages.first?.parts.compactMap { part -> String? in
+            if case .text(let t) = part { t } else { nil }
+        }.joined() ?? ""
+        #expect(arrText == "Check this")
+        #expect(foldedArr.messages.first.flatMap { foldedArr.meta[$0.id]?.attachments.count } == 1)
+
+        // `userDisplayKey` matches the clean bubble even on a raw stored string with injected turn context.
+        let rawWithContext = "Check this\n@image:/tmp/a.jpg\n[screenshot]\n<memory-context>\n- tea\n</memory-context>\n\n[Proactivity]\nDo a check."
+        #expect(Hydration.userDisplayKey(rawWithContext) == Hydration.userDisplayKey("Check this"))
+    }
 }
 
 /// [mac] Drag and drop and Finder paste: what attaches, what stays text, and the copy that leaves the original alone.

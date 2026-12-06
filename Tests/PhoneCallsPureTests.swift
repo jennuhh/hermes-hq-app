@@ -19,20 +19,20 @@ struct PhoneOutcomeTests {
 
     @Test(arguments: [
         ("finished", answered(), [String](), PhoneOutcome.finished, "Finished · 1m 32s"),
-        ("machine", answered(ring: 1, talk: 23, machine: true), [], .voicemail, "Went to voicemail · 23s"),
-        ("wording", answered(ring: 6, talk: 23), ["Please leave a message after the tone."], .voicemail, "Went to voicemail · 23s"),
-        ("no answer", unanswered("no_answer"), [], .noAnswer, "No answer"),
-        ("timeout", unanswered("timeout"), [], .noAnswer, "No answer"),
-        ("cancel", unanswered("originator_cancel"), [], .noAnswer, "No answer"),
-        ("ring ran out", unanswered("normal_clearing"), [], .noAnswer, "No answer"),
+        ("machine", answered(ring: 1, talk: 23, machine: true), [], .voicemail, "Went to Voicemail · 23s"),
+        ("wording", answered(ring: 6, talk: 23), ["Please leave a message after the tone."], .voicemail, "Went to Voicemail · 23s"),
+        ("no answer", unanswered("no_answer"), [], .noAnswer, "No Answer"),
+        ("timeout", unanswered("timeout"), [], .noAnswer, "No Answer"),
+        ("cancel", unanswered("originator_cancel"), [], .noAnswer, "No Answer"),
+        ("ring ran out", unanswered("normal_clearing"), [], .noAnswer, "No Answer"),
         ("busy", unanswered("user_busy"), [], .busy, "Busy"),
         ("declined", unanswered("call_rejected"), [], .declined, "Declined"),
-        ("unallocated", unanswered("unallocated_number"), [], .noSuchNumber, "Couldn't connect: that number doesn't exist"),
-        ("format", unanswered("invalid_number_format"), [], .noSuchNumber, "Couldn't connect: that number doesn't exist"),
+        ("unallocated", unanswered("unallocated_number"), [], .noSuchNumber, "Couldn't Connect: that number doesn't exist"),
+        ("format", unanswered("invalid_number_format"), [], .noSuchNumber, "Couldn't Connect: that number doesn't exist"),
         ("out of order", unanswered("destination_out_of_order"), [], .couldNotConnect("the other phone is out of service"),
-         "Couldn't connect: the other phone is out of service"),
+         "Couldn't Connect: the other phone is out of service"),
         ("odd cause", unanswered("bearer_capability_not_available"), [], .couldNotConnect("bearer capability not available"),
-         "Couldn't connect: bearer capability not available"),
+         "Couldn't Connect: bearer capability not available"),
     ] as [(String, [PhoneCallEvent], [String], PhoneOutcome, String)])
     func everyOutcomeFromTheLog(name: String, events: [PhoneCallEvent], said: [String], outcome: PhoneOutcome, title: String) {
         let verdict = PhoneVerdict.derive(events: events, status: nil, theirLines: said, ended: true, localEnd: nil, gaveUp: false)
@@ -119,13 +119,13 @@ struct PhoneOutcomeTests {
         var call = PhoneCallRecord(id: "c", sessionID: "s", to: "+12125550142", purpose: "p", placedAt: Self.t0, hangupCommandID: "h")
         #expect(call.statusText == "Ringing…")
         call.state = .live
-        #expect(call.statusText == "On the call")
+        #expect(call.statusText == "On the Call")
         call.voicemail = true
-        #expect(call.statusText == "Voicemail answered")
+        #expect(call.statusText == "Voicemail Answered")
         call.state = .ended
         #expect(call.statusText == "Ended")
         call.outcome = .voicemail; call.duration = 23
-        #expect(call.statusText == "Went to voicemail · 23s")
+        #expect(call.statusText == "Went to Voicemail · 23s")
     }
 
     @Test func eventRowsDecodeTheRealShape() throws {
@@ -613,10 +613,10 @@ struct PhoneSetupCheckTests {
         #expect(phoneChipWords([call("a", .calling)])?.words == "Calling +1 212 555 0142")
         var named = call("a", .calling); named.name = "Corner Bistro"
         #expect(phoneChipWords([named])?.words == "Calling Corner Bistro")
-        #expect(phoneChipWords([call("a", .ended), call("b", .live)], now: Date(timeIntervalSince1970: 92))?.words == "On a call · 1:32")
-        #expect(phoneChipWords([call("a", .ending)])?.words == "Ending the call")
+        #expect(phoneChipWords([call("a", .ended), call("b", .live)], now: Date(timeIntervalSince1970: 92))?.words == "On a Call · 1:32")
+        #expect(phoneChipWords([call("a", .ending)])?.words == "Ending the Call")
         var voicemail = call("a", .live); voicemail.voicemail = true
-        #expect(phoneChipWords([voicemail], now: Date(timeIntervalSince1970: 8))?.words == "Voicemail answered · 0:08")
+        #expect(phoneChipWords([voicemail], now: Date(timeIntervalSince1970: 8))?.words == "Voicemail Answered · 0:08")
         #expect(phoneChipWords([call("a", .live)])?.asking == false)
     }
 
@@ -624,7 +624,7 @@ struct PhoneSetupCheckTests {
         var asking = call("a", .live)
         asking.question = PhoneTranscript.Question(id: "q", text: "Tuesday or Friday?", choices: [])
         let chip = phoneChipWords([asking])
-        #expect(chip?.words == "Call needs you")
+        #expect(chip?.words == "Call Needs You")
         #expect(chip?.asking == true)
     }
 }
@@ -643,13 +643,13 @@ struct PhoneCallPresentationTests {
 
     @Test(arguments: [
         (PhoneOutcome.finished, "Finished · 2m 04s", PhoneMark.success, "The call finished."),
-        (.voicemail, "Went to voicemail", .voicemail, "Voicemail answered the call."),
-        (.noAnswer, "No answer", .missed, "Nobody answered the call."),
+        (.voicemail, "Went to Voicemail", .voicemail, "Voicemail answered the call."),
+        (.noAnswer, "No Answer", .missed, "Nobody answered the call."),
         (.busy, "Busy", .missed, "The other line was busy."),
         (.declined, "Declined", .missed, "The other side declined the call."),
-        (.noSuchNumber, "Couldn't connect", .failed, "The phone number couldn't be reached because it doesn't exist."),
-        (.couldNotConnect("a temporary network problem"), "Couldn't connect", .failed, "The call couldn't connect because of a temporary network problem."),
-        (.couldNotConnect("the other phone is out of service"), "Couldn't connect", .failed, "The other phone is out of service."),
+        (.noSuchNumber, "Couldn't Connect", .failed, "The phone number couldn't be reached because it doesn't exist."),
+        (.couldNotConnect("a temporary network problem"), "Couldn't Connect", .failed, "The call couldn't connect because of a temporary network problem."),
+        (.couldNotConnect("the other phone is out of service"), "Couldn't Connect", .failed, "The other phone is out of service."),
         (.unknown, "Ended", .ended, "The call ended before its outcome could be confirmed."),
     ])
     func heroAndReason(_ outcome: PhoneOutcome, _ title: String, _ mark: PhoneMark, _ reason: String) {
@@ -670,7 +670,7 @@ struct PhoneCallPresentationTests {
         call.ringSeconds = 6
         call.result = .pending
         #expect(PhoneCallPresentation.facts(call, sendsResults: true) == [
-            .init("Rang for", "6s"), .init("Recording", "Off"), .init("Sent to chat", "Waiting for the chat to open")
+            .init("Rang For", "6s"), .init("Recording", "Off"), .init("Sent to Chat", "Waiting for the chat to open")
         ])
         let share = PhoneCallPresentation.share(call, redacting: "KEYTEST")
         #expect(!share.contains("KEYTEST"))
@@ -683,10 +683,10 @@ struct PhoneCallPresentationTests {
         call.result = .off
         call.ringSeconds = 1
         #expect(PhoneCallPresentation.pickup(call) == "picked up in 1 second")
-        #expect(PhoneCallPresentation.facts(call, sendsResults: false).contains(.init("Message left", "No")))
+        #expect(PhoneCallPresentation.facts(call, sendsResults: false).contains(.init("Message Left", "No")))
         call.voicemailChoice = .leaveMessage
         #expect(PhoneCallPresentation.actions(call) == [.again, .transcript, .share])
-        #expect(PhoneCallPresentation.facts(call, sendsResults: false).last == .init("Sent to chat", "Off"))
+        #expect(PhoneCallPresentation.facts(call, sendsResults: false).last == .init("Sent to Chat", "Off"))
     }
 
     @Test func cardFromStoredText() throws {
@@ -695,7 +695,7 @@ struct PhoneCallPresentationTests {
         call.duration = 124
         let stored = PhoneResultMessage(call)
         let card = try #require(PhoneResultCard(stored: stored.text))
-        #expect(card.title == "Call finished · 2m 04s")
+        #expect(card.title == "Call Finished · 2m 04s")
         #expect(card.subtitle == "Corner Bistro booked a table at 7:15.")
         #expect(card.mark == .success)
         #expect(card.localCall(in: []) == nil)

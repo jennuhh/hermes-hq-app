@@ -133,8 +133,8 @@ struct VoiceHintRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .center, spacing: 16) {
-                VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .center, spacing: dp(16)) {
+                VStack(alignment: .leading, spacing: dp(4)) {
                     Text(title).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                     Text(hint).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
                 }
@@ -153,6 +153,7 @@ struct VoiceHintRow: View {
 
 struct VoiceConversationPage: View {
     let router: SettingsRouter
+    @State private var micButtonMode = MicButtonMode.chosen
     @State private var sendOnRelease = MemoController.shared.sendOnRelease
     @State private var engine = TalkController.chosenEngine
     @State private var liveWords = LiveWords.isOn   // [live words]
@@ -175,6 +176,14 @@ struct VoiceConversationPage: View {
     /// [words from Hermes] What the gateway's settings say about its live speech to text (nil: not read yet).
     private var hermesWordsOffered: Bool? {
         GatewayWordsWire.offered(config: router.gatewaySettings?.configStore?.config)
+    }
+
+    private var micButtonBinding: Binding<MicButtonMode> {
+        Binding(get: { micButtonMode }, set: { mode in
+            Haptics.play(.selection)
+            micButtonMode = mode
+            MicButtonMode.chosen = mode
+        })
     }
 
     private var wordsFromBinding: Binding<LiveWordsSource> {
@@ -218,7 +227,7 @@ struct VoiceConversationPage: View {
                     } label: {
                         HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : 16) {   // [mac] Stress test 2026-10-28 #51 (round 6): the radio on the first line, not centred on the hint; round 7: the one radio gap
                             HQRadioMark(selected: shownEngine == choice)   // [mac] Stress test 2026-10-28 #51: a leading radio on the Mac
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: dp(4)) {
                                 Text(VoiceSettingsCatalog.engineTitle(choice)).foregroundStyle(Color.hqLabel)
                                 Text(VoiceSettingsCatalog.engineHint(choice)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -334,7 +343,21 @@ struct VoiceConversationPage: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: WordFixes.changed)) { _ in wordFixes = WordFixes.all.count }
             Section {
-                SwitchRow(title: "Send Memo on Release", subtitle: VoiceSettingsCatalog.sendOnReleaseHint, isOn: Binding(
+                if DeviceWord.isMac {
+                    MacFormRow(label: VoiceSettingsCatalog.micButtonTitle) {
+                        MacPopUp(label: VoiceSettingsCatalog.micButtonTitle, selection: micButtonBinding, options: MicButtonMode.allCases) {
+                            VoiceSettingsCatalog.micButtonChoice($0)
+                        }
+                    }
+                    .accessibilityIdentifier("voice.settings.mic-button")
+                } else {
+                    Picker(VoiceSettingsCatalog.micButtonTitle, selection: micButtonBinding) {
+                        ForEach(MicButtonMode.allCases, id: \.self) { Text(VoiceSettingsCatalog.micButtonChoice($0)).tag($0) }
+                    }
+                    .hqMenuPicker()
+                    .accessibilityIdentifier("voice.settings.mic-button")
+                }
+                SwitchRow(title: VoiceSettingsCatalog.sendOnReleaseTitle, subtitle: VoiceSettingsCatalog.sendOnReleaseHint(mode: micButtonMode), isOn: Binding(
                     get: { sendOnRelease },
                     set: { on in
                         Haptics.play(.selection)
@@ -343,9 +366,9 @@ struct VoiceConversationPage: View {
                     }))
                     .accessibilityIdentifier("voice.settings.send-on-release")
             } header: { HQSectionLabel {
-                Text("Voice Memos")
+                Text("Microphone")
             } } footer: { HQSectionFooter {
-                Text(VoiceSettingsCatalog.memoNote(sendOnRelease: sendOnRelease))
+                Text(VoiceSettingsCatalog.micNote(mode: micButtonMode, sendOnRelease: sendOnRelease))
                     .accessibilityIdentifier("voice.settings.memo-note")
             } }
             Section {
@@ -363,6 +386,9 @@ struct VoiceConversationPage: View {
         .task { await router.gatewaySettings?.configStore?.load() }
         .onReceive(NotificationCenter.default.publisher(for: TalkController.engineChanged)) { _ in
             engine = TalkController.chosenEngine
+        }
+        .onReceive(NotificationCenter.default.publisher(for: MicButtonMode.didChange)) { _ in
+            micButtonMode = MicButtonMode.chosen
         }
         .accessibilityIdentifier("config-page.voice.conversation.list")
     }
@@ -450,7 +476,7 @@ struct VoiceFieldsPage: View {
                     Text("These Text to Speech settings are \(SettingsWords.possessive(botName)) own.")
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.vertical, 2)
+                        .padding(.vertical, dp(2))
                         .accessibilityIdentifier("voice.settings.bot-scope")
                 }
             }
@@ -461,7 +487,7 @@ struct VoiceFieldsPage: View {
                 Section {
                     Text("Connect to your gateway to change these settings.")
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, dp(6))
                         .accessibilityIdentifier("voice.settings.no-gateway")
                 }
             }
@@ -519,11 +545,7 @@ struct VoiceGatewayFields: View {
             // the page has content, and the Voice footer already says where the voice comes from.
             if fields.isEmpty, alone {
                 Section {
-                    ContentUnavailableView {
-                        UnavailableTitle("Nothing to Change", systemImage: "waveform")
-                    } description: {
-                        Text("Hermes has no \(page.title) settings to change.").hqMacFont(MacType.emptyBodyFont)
-                    }
+                    HQEmptyStateView(symbol: "waveform", title: "Nothing to Change", text: "Hermes has no \(page.title) settings to change.", placement: .row)
                     .listRowBackground(Color.clear)
                     // [mac] Stress test 2026-10-28 round 6: the page's empty state as every other, in both looks:
                     // centred a little above the middle with no card (a bordered card near the top in the Desktop
@@ -685,8 +707,8 @@ struct WordFixesPage: View {
         List { Group {
             Section {
                 ForEach(fixes, id: \.heard) { fix in
-                    HStack(alignment: .center, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .center, spacing: dp(12)) {
+                        VStack(alignment: .leading, spacing: dp(4)) {
                             Text(fix.meant).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                             Text(VoiceSettingsCatalog.wordFixHeard(fix.heard)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                                 .fixedSize(horizontal: false, vertical: true)

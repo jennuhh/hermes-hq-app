@@ -62,7 +62,7 @@ extension TextDrawView: TextSelectionSurface {
 
     func isOnSelection(_ point: CGPoint) -> Bool {
         guard let textKit, let selection else { return false }
-        return textKit.rects(for: selection).contains { $0.insetBy(dx: -2, dy: -2).contains(point) }
+        return textKit.rects(for: selection).contains { $0.insetBy(dx: -dp(2), dy: -dp(2)).contains(point) }
     }
 }
 
@@ -332,7 +332,7 @@ final class ChatTextSelector: NSObject, UIGestureRecognizerDelegate {
         guard let host, host.bounds.contains(point) else { return nil }
         for (i, surface) in surfaces().enumerated() where !surface.selectionPieces.isEmpty {
             let q = host.convert(point, to: surface)
-            guard surface.bounds.contains(q), surface.selectionTextBounds.insetBy(dx: -8, dy: -4).contains(q),
+            guard surface.bounds.contains(q), surface.selectionTextBounds.insetBy(dx: -dp(8), dy: -dp(4)).contains(q),
                   let spot = surface.selectionSpot(at: q) else { continue }
             return TextSpot(block: i, piece: spot.piece, offset: spot.offset)
         }

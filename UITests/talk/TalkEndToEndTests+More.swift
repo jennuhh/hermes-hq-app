@@ -25,9 +25,12 @@ extension TalkEndToEndTests {
         openChat(app, "ivy")
         startDictation(app)
         XCTAssertTrue(waitUntil(timeout: 5) { self.dictationStatus(app).hasPrefix("Dictating, 0:0") }, dictationStatus(app))
-        let stop = app.buttons["composer.stop-dictation"]
-        XCTAssertTrue(stop.exists, "the circle is Stop Dictation")
+        let stop = app.buttons["dictation.done"]
+        XCTAssertTrue(stop.exists, "the row shows red Stop (■) to insert words to edit")
         XCTAssertEqual(stop.label, "Stop Dictation")
+        let send = app.buttons["composer.send"]
+        XCTAssertTrue(send.exists, "the primary circle is Send (↑) to finish and send immediately")
+        XCTAssertEqual(send.label, "Send Dictation")
         XCTAssertEqual(probe(app)["dictation"] as? String, "recording")
         XCTAssertEqual(probe(app)["owner"] as? String, "dictation")
         XCTAssertEqual(probe(app)["keepAwake"] as? Int, 1, "dictation keeps the screen awake")
@@ -67,20 +70,19 @@ extension TalkEndToEndTests {
         XCTAssertEqual(probe(app)["keepAwake"] as? Int, 0)
     }
 
-    @MainActor func testE14c_DictationDoneDoesWhatStopDoes() throws {
-        try account.control("/__fixture/voice", ["transcript": "Done sends it for typing"])
+    @MainActor func testE14c_DictationSendSendsImmediately() throws {
+        try account.control("/__fixture/voice", ["transcript": "Send finishes and sends"])
         let app = launch()
         openChat(app, "ivy")
         startDictation(app)
         Thread.sleep(forTimeInterval: 1.5)
-        let done = app.buttons["dictation.done"]
-        XCTAssertTrue(done.exists)
-        XCTAssertEqual(done.label, "Done")
-        done.tap()
-        let field = app.textViews["composer.text"]
-        XCTAssertTrue(waitUntil(timeout: 12) { (field.value as? String) == "Done sends it for typing" }, "\(field.value ?? "nil")")
+        let send = app.buttons["composer.send"]
+        XCTAssertTrue(send.exists)
+        XCTAssertEqual(send.label, "Send Dictation")
+        send.tap()
+        XCTAssertTrue(waitUntil(timeout: 15) { self.prompts().count == 1 }, "Send finishes dictation and sends the prompt")
+        XCTAssertEqual(prompts().first?["text"] as? String, "Send finishes and sends")
         XCTAssertEqual((try voiceState()["transcribes"] as? [Any])?.count, 1)
-        XCTAssertEqual(prompts().count, 0)
     }
 
     @MainActor func testE14d_DictationStopsAtItsLimit() throws {
@@ -105,7 +107,7 @@ extension TalkEndToEndTests {
         openChat(app, "ivy")
         startDictation(app)
         Thread.sleep(forTimeInterval: 1.2)
-        app.buttons["composer.stop-dictation"].tap()
+        app.buttons["dictation.done"].tap()
         let title = app.staticTexts["memo.notice.title"]
         XCTAssertTrue(title.waitForExistence(timeout: 10), "a card above the field says so")
         XCTAssertEqual(title.label, "No Speech Detected")
@@ -122,7 +124,7 @@ extension TalkEndToEndTests {
         openChat(app, "ivy")
         startDictation(app)
         Thread.sleep(forTimeInterval: 1.2)
-        app.buttons["composer.stop-dictation"].tap()
+        app.buttons["dictation.done"].tap()
         let title = app.staticTexts["memo.notice.title"]
         XCTAssertTrue(title.waitForExistence(timeout: 10))
         XCTAssertEqual(title.label, "Voice Transcription Failed")
@@ -153,9 +155,11 @@ extension TalkEndToEndTests {
         XCTAssertTrue(app.buttons["composer.send"].waitForExistence(timeout: 10), "and the circle is Send")
         dictate.tap()
         XCTAssertTrue(app.descendants(matching: .any)["dictation.status"].waitForExistence(timeout: 8), "the dictation row shows")
-        let stop = app.buttons["composer.stop-dictation"]
-        XCTAssertTrue(stop.waitForExistence(timeout: 3), "while it records the circle is Stop Dictation")
-        XCTAssertFalse(app.buttons["composer.send"].exists, "not Send: the words aren't in the field yet")
+        let stop = app.buttons["dictation.done"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 3), "while it records the row has Stop Dictation (■)")
+        let sendWhileDictating = app.buttons["composer.send"]
+        XCTAssertTrue(sendWhileDictating.waitForExistence(timeout: 3), "and the circle is Send Dictation (↑)")
+        XCTAssertEqual(sendWhileDictating.label, "Send Dictation")
         let heard = app.descendants(matching: .any)["voice.words"]
         XCTAssertTrue(waitUntil(timeout: 8) { (heard.value as? String) == words }, "the words show as they're said (\(heard.value ?? "nil"))")
         shot(app, "E14g-dictating-beside-a-picture")
@@ -650,7 +654,7 @@ extension TalkEndToEndTests {
         let copy = app.buttons["voice.diag.copy"]
         for _ in 0..<4 where !(copy.exists && copy.isHittable) { app.swipeUp() }
         copy.tap()
-        XCTAssertTrue(waitUntil(timeout: 3) { copy.label == "Copied" }, copy.label)
+        XCTAssertTrue(app.descendants(matching: .any)["toast.copied"].waitForExistence(timeout: 3), "the Copied toast")
         let report = probe(app)["copied"] as? String ?? ""
         let lines = report.components(separatedBy: "\n")
         XCTAssertTrue(lines.first?.hasSuffix(" voice diagnostics") == true, "the first line names the app (\(lines.first ?? ""))")
@@ -976,7 +980,7 @@ extension TalkEndToEndTests {
         app.buttons["voice.options.dictate"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["dictation.status"].waitForExistence(timeout: 8))
         Thread.sleep(forTimeInterval: 1)
-        XCTAssertTrue(app.buttons["dictation.cancel"].isHittable && app.buttons["composer.stop-dictation"].isHittable)
+        XCTAssertTrue(app.buttons["dictation.cancel"].isHittable && app.buttons["dictation.done"].isHittable && app.buttons["composer.send"].isHittable)
         shot(app, "E23-\(name)-dictating")
         app.buttons["dictation.cancel"].tap()
     }

@@ -1624,13 +1624,9 @@ final class ScreenEndToEndTests: ScreenTestCase {
         XCTAssertTrue(command.exists, "the install command")
         XCTAssertFalse(((command.value as? String) ?? "").isEmpty, "the command is shown")
         shot("screen-missing")
-        let pills = value("pills")
         app.buttons["screen.copy"].tap()
-        // The note stays 2 s: the app's own count is the proof, the words are checked whenever the query is in time.
-        let onScreen = text("screen.pill.copied")
-        XCTAssertTrue(waitUntil(timeout: 8) { self.value("pills") == pills + 1 }, "one note shows: \(debugValue())")
-        XCTAssertEqual(field("lastPill", in: debugValue()), "screen.pill.copied:Copied")
-        if !onScreen.isEmpty { XCTAssertEqual(onScreen, "Copied") }
+        // The app's one "Copied" toast (HQToast.copied).
+        XCTAssertTrue(el("toast.copied").waitForExistence(timeout: 4), "Copied shows")
         // Check Again asks the gateway once more; with the packages still missing the page stays.
         let asked = int(ledger()["status_calls"])
         app.buttons["screen.check-again"].tap()

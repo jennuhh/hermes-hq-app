@@ -147,7 +147,7 @@ struct StarMapDebugElements: View {
                 .accessibilityValue(result)
                 .accessibilityIdentifier("starmap.probe")
                 .allowsHitTesting(false)
-                .offset(x: 2)
+                .offset(x: dp(2))
         }
     }
 
