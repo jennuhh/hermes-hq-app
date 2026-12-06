@@ -58,30 +58,36 @@ nonisolated enum AppBrandResolver {
         "linkedin": RemoteEntry(key: "brand:linkedin", slugs: ["linkedin"], site: "https://linkedin.com", fallback: "person.crop.square"),
     ]
 
+    private static func matchesHost(_ host: String, _ domain: String) -> Bool {
+        var clean = host.lowercased()
+        while clean.hasSuffix(".") { clean.removeLast() }
+        return clean == domain || clean.hasSuffix("." + domain)
+    }
+
     /// Infers a concrete brand key from a link host or sender/account address when the bot wrote a generic app label
-    /// such as "Email" or left `app` empty.
+    /// such as "Email" or left `app` empty. Exact host or subdomain match only (prevents spoofing like `slack.com.evil.com`).
     static func inferredBrand(linkURL: URL? = nil, addressHints: [String] = []) -> String? {
         if let host = linkURL?.host?.lowercased() {
-            if host.contains("mail.google.com") { return "gmail" }
-            if host.contains("calendar.google.com") { return "google calendar" }
-            if host.contains("drive.google.com") { return "google drive" }
-            if host.contains("docs.google.com") { return "google docs" }
-            if host.contains("outlook.office") || host.contains("outlook.live") { return "outlook" }
-            if host.contains("slack.com") { return "slack" }
-            if host.contains("linear.app") { return "linear" }
-            if host.contains("notion.so") || host.contains("notion.site") { return "notion" }
-            if host.contains("github.com") { return "github" }
-            if host.contains("gitlab.com") { return "gitlab" }
-            if host.contains("teams.microsoft.com") { return "microsoft teams" }
-            if host.contains("discord.com") { return "discord" }
-            if host.contains("atlassian.net") { return "jira" }
-            if host.contains("figma.com") { return "figma" }
-            if host.contains("asana.com") { return "asana" }
-            if host.contains("zoom.us") { return "zoom" }
-            if host == "x.com" || host.hasSuffix(".x.com") || host.contains("twitter.com") { return "twitter" }
-            if host.contains("telegram.org") || host == "t.me" { return "telegram" }
-            if host.contains("whatsapp.com") || host == "wa.me" { return "whatsapp" }
-            if host.contains("linkedin.com") { return "linkedin" }
+            if matchesHost(host, "mail.google.com") { return "gmail" }
+            if matchesHost(host, "calendar.google.com") { return "google calendar" }
+            if matchesHost(host, "drive.google.com") { return "google drive" }
+            if matchesHost(host, "docs.google.com") { return "google docs" }
+            if matchesHost(host, "outlook.office.com") || matchesHost(host, "outlook.office365.com") || matchesHost(host, "outlook.live.com") { return "outlook" }
+            if matchesHost(host, "slack.com") { return "slack" }
+            if matchesHost(host, "linear.app") { return "linear" }
+            if matchesHost(host, "notion.so") || matchesHost(host, "notion.site") { return "notion" }
+            if matchesHost(host, "github.com") { return "github" }
+            if matchesHost(host, "gitlab.com") { return "gitlab" }
+            if matchesHost(host, "teams.microsoft.com") { return "microsoft teams" }
+            if matchesHost(host, "discord.com") { return "discord" }
+            if matchesHost(host, "atlassian.net") { return "jira" }
+            if matchesHost(host, "figma.com") { return "figma" }
+            if matchesHost(host, "asana.com") { return "asana" }
+            if matchesHost(host, "zoom.us") { return "zoom" }
+            if matchesHost(host, "x.com") || matchesHost(host, "twitter.com") { return "twitter" }
+            if matchesHost(host, "telegram.org") || matchesHost(host, "t.me") { return "telegram" }
+            if matchesHost(host, "whatsapp.com") || matchesHost(host, "wa.me") { return "whatsapp" }
+            if matchesHost(host, "linkedin.com") { return "linkedin" }
         }
         for raw in addressHints {
             let lower = raw.lowercased()
@@ -146,8 +152,9 @@ nonisolated enum AppBrandResolver {
         if !underscored.isEmpty { slugs.append(underscored) }
         if !compact.isEmpty, compact != underscored { slugs.append(compact) }
         let origin: URL? = linkURL.flatMap { url in
-            guard let scheme = url.scheme, let host = url.host else { return nil }
-            return URL(string: "\(scheme)://\(host)")
+            guard PublicHostPolicy.publicHTTPS(url), let host = url.host else { return nil }
+            let candidate = URL(string: "https://\(host)")
+            return PublicHostPolicy.publicHTTPS(candidate) ? candidate : nil
         }
         return .remote(key: "brand:\(compact.isEmpty ? lookup : compact)", slugs: slugs, site: origin,
                        fallbackSymbol: ConnectorSymbol.of(stripped))

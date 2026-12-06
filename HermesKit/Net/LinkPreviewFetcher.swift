@@ -121,6 +121,10 @@ nonisolated final class LinkLoad: NSObject, URLSessionDataDelegate, @unchecked S
     private var task: URLSessionDataTask?
     private var continuation: CheckedContinuation<LinkFetchResult, Error>?
     private var cancelled = false
+    private var metricsSeen = false
+    private var completed = false
+    private var completionError: Error?
+    private var completedTask: URLSessionTask?
 
     init(limit: Int, truncates: Bool, checksPeer: Bool, admit: @escaping Admit) {
         self.limit = limit; self.truncates = truncates; self.checksPeer = checksPeer; self.admit = admit
@@ -198,23 +202,47 @@ nonisolated final class LinkLoad: NSObject, URLSessionDataDelegate, @unchecked S
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
-        guard checksPeer else { return }
-        for transaction in metrics.transactionMetrics {
-            guard let address = transaction.remoteAddress else { continue }
-            guard let bytes = LinkPreviewFetcher.addressBytes(address), PublicHostPolicy.publicAddress(bytes) else {
-                lock.lock(); if failure == nil { failure = LinkFetchRefused(reason: "peer is not public") }; body = Data(); lock.unlock()
-                return
+        if checksPeer {
+            for transaction in metrics.transactionMetrics {
+                guard let address = transaction.remoteAddress else { continue }
+                guard let bytes = LinkPreviewFetcher.addressBytes(address), PublicHostPolicy.publicAddress(bytes) else {
+                    lock.lock(); if failure == nil { failure = LinkFetchRefused(reason: "peer is not public") }; body = Data(); lock.unlock()
+                    break
+                }
             }
         }
+        lock.lock(); metricsSeen = true; lock.unlock()
+        settle(force: false)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         lock.lock()
+        completed = true
+        completionError = error
+        completedTask = task
+        let needMetrics = checksPeer && !metricsSeen
+        lock.unlock()
+        settle(force: !needMetrics)
+        if needMetrics {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) { [weak self] in self?.settle(force: true) }
+        }
+    }
+
+    private func settle(force: Bool) {
+        lock.lock()
+        guard completed, !checksPeer || metricsSeen || force else { lock.unlock(); return }
         let continuation = self.continuation
         self.continuation = nil
-        let failure = self.failure, cancelled = self.cancelled, body = self.body, truncated = self.truncated
+        var failure = self.failure
+        if failure == nil && checksPeer && !metricsSeen && force && completionError == nil {
+            failure = LinkFetchRefused(reason: "peer metrics unavailable")
+        }
+        let cancelled = self.cancelled, body = self.body, truncated = self.truncated
         let type = self.type, finalURL = self.finalURL
+        let error = self.completionError
+        let task = self.completedTask
         self.body = Data()
+        self.completedTask = nil
         lock.unlock()
         guard let continuation else { return }
         if cancelled { return continuation.resume(throwing: CancellationError()) }
@@ -223,8 +251,8 @@ nonisolated final class LinkLoad: NSObject, URLSessionDataDelegate, @unchecked S
             if let transient = LinkFetchTransient.from(error) { return continuation.resume(throwing: transient) }
             return continuation.resume(throwing: LinkFetchRefused(reason: error.localizedDescription))
         }
-        guard let http = task.response as? HTTPURLResponse, (200..<300).contains(http.statusCode), let finalURL else {
-            return continuation.resume(throwing: LinkFetchRefused(reason: "status \((task.response as? HTTPURLResponse)?.statusCode ?? 0)"))
+        guard let http = task?.response as? HTTPURLResponse, (200..<300).contains(http.statusCode), let finalURL else {
+            return continuation.resume(throwing: LinkFetchRefused(reason: "status \((task?.response as? HTTPURLResponse)?.statusCode ?? 0)"))
         }
         continuation.resume(returning: LinkFetchResult(url: finalURL, type: type, data: body))
     }
@@ -263,16 +291,18 @@ actor LinkPreviews {
     private let retryAfter: Duration
     private var pages: [String: LinkPreview] = [:]
     private var pageOrder: [String] = []
+    static let maxFailed = 512
     private var failed: Set<String> = []
     /// [link-retry] URLs whose read failed for want of a network, and when they may be asked again.
     private var cooling: [String: ContinuousClock.Instant] = [:]
     private var flights: [String: Task<Outcome, Never>] = [:]
     private var icons: [String: Data?] = [:]
+    private var iconFlights: [String: Task<(Data?, Bool), Never>] = [:]
     private var iconOrder: [String] = []
     private var iconBytes = 0
     private var active = 0
     private var waiters: [CheckedContinuation<Void, Never>] = []
-    /// Every URL a read was started for (the tests count them).
+    /// Every URL a read was started for (capped in production; tests count them).
     private(set) var started: [String] = []
     /// DEBUG: answers by URL instead of the network (`-HQNLinkPreviewStub`).
     private var stub: [String: LinkPreview?]?
@@ -301,7 +331,8 @@ actor LinkPreviews {
             if ContinuousClock.now < until { return nil }
             cooling[raw] = nil
         }
-        guard let url = URL(string: raw), stub != nil || PublicHostPolicy.publicHTTPS(url) else { failed.insert(raw); return nil }
+        guard let url = URL(string: raw), stub != nil || PublicHostPolicy.publicHTTPS(url) else { rememberFailed(raw); return nil }
+        if started.count >= Self.maxFailed { started.removeFirst(started.count - Self.maxFailed + 1) }
         started.append(raw)
         let task = Task<Outcome, Never> { await self.load(raw, url) }
         flights[raw] = task
@@ -309,10 +340,15 @@ actor LinkPreviews {
         flights[raw] = nil
         switch outcome {
         case .ok(let result): store(raw, result)
-        case .refused: failed.insert(raw)
+        case .refused: rememberFailed(raw)
         case .transient: cool(raw)
         }
         return outcome.preview
+    }
+
+    private func rememberFailed(_ key: String) {
+        if failed.count >= Self.maxFailed { failed.removeAll(keepingCapacity: true) }
+        failed.insert(key)
     }
 
     private func cool(_ key: String) {
@@ -370,28 +406,40 @@ actor LinkPreviews {
     private func icon(host: String, candidates: [String]) async -> (Data?, transient: Bool) {
         let key = host.lowercased()
         if let known = icons[key] { return (known, false) }
-        var found: Data?
-        var transient = false
-        for candidate in candidates {
-            guard let url = URL(string: candidate), PublicHostPolicy.publicHTTPS(url) else { continue }
-            let result: LinkFetchResult
-            do { result = try await fetcher.image(url) } catch {
-                if error is LinkFetchTransient { transient = true }
-                continue
+        if let inFlight = iconFlights[key] { return await inFlight.value }
+        let fetcher = self.fetcher
+        let task = Task<(Data?, Bool), Never> {
+            var found: Data?
+            var transient = false
+            for candidate in candidates {
+                guard let url = URL(string: candidate), PublicHostPolicy.publicHTTPS(url) else { continue }
+                let result: LinkFetchResult
+                do { result = try await fetcher.image(url) } catch {
+                    if error is LinkFetchTransient { transient = true }
+                    continue
+                }
+                let mime = LinkPreviewParsing.imageMime(result.data, declared: result.type)
+                // No SVG rasteriser in the app: a scalable icon is skipped for the next candidate.
+                guard !mime.isEmpty, mime != "image/svg+xml" else { continue }
+                found = result.data
+                break
             }
-            let mime = LinkPreviewParsing.imageMime(result.data, declared: result.type)
-            // No SVG rasteriser in the app: a scalable icon is skipped for the next candidate.
-            guard !mime.isEmpty, mime != "image/svg+xml" else { continue }
-            found = result.data
-            break
+            return (found, found == nil && transient)
         }
+        iconFlights[key] = task
+        let (found, transient) = await task.value
+        iconFlights[key] = nil
         if found == nil, transient { return (nil, true) }
+        if let prev = icons[key] {
+            iconBytes = max(0, iconBytes - (prev?.count ?? 0))
+            iconOrder.removeAll { $0 == key }
+        }
         icons[key] = found
         iconOrder.append(key)
         iconBytes += found?.count ?? 0
         while iconOrder.count > Self.maxIcons || iconBytes > Self.maxIconBytes, iconOrder.count > 1 {
             let gone = iconOrder.removeFirst()
-            if let data = icons.removeValue(forKey: gone) { iconBytes -= data?.count ?? 0 }
+            if let data = icons.removeValue(forKey: gone) { iconBytes = max(0, iconBytes - (data?.count ?? 0)) }
         }
         return (found, false)
     }

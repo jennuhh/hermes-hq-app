@@ -15,6 +15,8 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
     private let pager = UIScrollView()
     private let dots = UIPageControl()
     private var photos: [ShoppingPhotoView] = []
+    private var resolvedImages: [URL] = []
+    private var photoTask: Task<Void, Never>?
     private var lastPagerWidth: CGFloat = 0
     private var isLayingOutPager = false
     private var submitted = false
@@ -26,6 +28,8 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
         self.onAsk = onAsk
         super.init(nibName: nil, bundle: nil)
     }
+
+    deinit { photoTask?.cancel() }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
@@ -176,14 +180,26 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
 
     private var shownImages: [URL] {
         if !product.images.isEmpty { return product.images }
+        if !resolvedImages.isEmpty { return resolvedImages }
         if let resolved = ProductPhotoResolver.cachedResolved(for: fallbackPages) { return [resolved] }
         return []
     }
 
-    private func addPhotos() {
+    private func addPhotos(at index: Int? = nil) {
         let urls = shownImages
-        // No photo: no box at all; the page starts with the name (the card in the chat shows the placeholder).
-        guard !urls.isEmpty else { return }
+        if urls.isEmpty {
+            // Kick off fallback page resolution if not yet cached, then insert the gallery once discovered.
+            guard photoTask == nil, !fallbackPages.isEmpty else { return }
+            let pages = fallbackPages
+            photoTask = Task { [weak self] in
+                let found = await ProductPhotoResolver.shared.candidates(for: pages)
+                guard let self, !Task.isCancelled, !found.isEmpty, self.photos.isEmpty else { return }
+                self.resolvedImages = found
+                self.addPhotos(at: 0)
+                self.view.setNeedsLayout()
+            }
+            return
+        }
         let box = UIView()
         box.translatesAutoresizingMaskIntoConstraints = false
         box.heightAnchor.constraint(equalToConstant: Self.photoHeight).isActive = true
@@ -224,7 +240,12 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
         }
         box.isAccessibilityElement = urls.count == 1
         box.accessibilityLabel = urls.count == 1 ? "Photo of \(product.title)" : "\(urls.count) photos of \(product.title)"
-        add(box, after: 12)
+        if let index {
+            stack.insertArrangedSubview(box, at: index)
+            stack.setCustomSpacing(12, after: box)
+        } else {
+            add(box, after: 12)
+        }
     }
 
     private var photoArrows: PhotoPagerArrows?
@@ -258,7 +279,7 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
         for (i, photo) in photos.enumerated() {
             photo.frame = CGRect(x: CGFloat(i) * size.width, y: 0, width: size.width, height: size.height)
             let url = i < urls.count ? urls[i] : nil
-            photo.set(images: url.map { [$0] } ?? [], fallbackPages: i == 0 ? fallbackPages : [], maxPoints: max(size.width, size.height))
+            photo.set(images: url.map { [$0] } ?? [], fallbackPages: fallbackPages, maxPoints: max(size.width, size.height))
         }
         pager.contentSize = CGSize(width: size.width * CGFloat(photos.count), height: size.height)
         if widthChanged, photos.indices.contains(dots.currentPage) {
@@ -276,8 +297,7 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
     // MARK: Buy / Notify Me
 
     private func addActions() {
-        if let asked = ShoppingCards.askedText(asks) {
-            // Asked already: a quiet line in the buttons' place (one place per action; the message is in the chat).
+        func statusLine(_ text: String) -> UIView {
             let line = UIStackView()
             line.spacing = dp(6)
             line.alignment = .center
@@ -286,17 +306,30 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
             mark.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: HQFont.style(.subheadline))
             mark.setContentHuggingPriority(.required, for: .horizontal)
             line.addArrangedSubview(mark)
-            line.addArrangedSubview(label(asked, HQFont.style(.subheadline, weight: .semibold), ChatPalette.label2))
+            line.addArrangedSubview(label(text, HQFont.style(.subheadline, weight: .semibold), ChatPalette.label2))
             line.accessibilityIdentifier = "shopping.asked"
-            add(line, after: 18)
-            return
+            return line
         }
-        let main: ShoppingCards.Ask = product.buyable ? .buy : .watchStock
-        add(button(product.buyable ? "Buy" : "Notify Me", ask: main, filled: true), after: 8)
-        if product.buyable, product.price != nil {
-            add(button("Notify Me of a Price Drop", ask: .watchPrice, filled: false), after: 18)
-        } else if let last = stack.arrangedSubviews.last {
-            stack.setCustomSpacing(dp(18), after: last)
+        if product.buyable {
+            if asks.contains(.buy) {
+                add(statusLine("Asked to buy"), after: 18)
+                return
+            }
+            // Watching price never locks out buying: Buy stays available as the primary action.
+            add(button("Buy", ask: .buy, filled: true), after: 8)
+            if asks.contains(.watchPrice) {
+                add(statusLine("Watching price"), after: 18)
+            } else if product.price != nil {
+                add(button("Notify Me of a Price Drop", ask: .watchPrice, filled: false), after: 18)
+            } else if let last = stack.arrangedSubviews.last {
+                stack.setCustomSpacing(dp(18), after: last)
+            }
+        } else {
+            if asks.contains(.watchStock) {
+                add(statusLine("Watching"), after: 18)
+            } else {
+                add(button("Notify Me", ask: .watchStock, filled: true), after: 18)
+            }
         }
     }
 

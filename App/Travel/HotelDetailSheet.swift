@@ -8,6 +8,7 @@ import UIKit
 enum HotelDetailSheet {
     @discardableResult
     static func present(_ hotel: TravelCards.Hotel,
+                        trip: TravelCards.Hotels? = nil,
                         asks: Set<TravelCards.Ask>,
                         bookingLocked: Bool,
                         from vc: UIViewController,
@@ -15,12 +16,14 @@ enum HotelDetailSheet {
         let box = WeakPresenterBox(vc: nil)
         let host = UIHostingController(rootView: HQScaledRoot(HotelDetailView(
             hotel: hotel,
+            trip: trip,
             asks: asks,
             bookingLocked: bookingLocked,
-            onOpenPhotos: { index in
+            onOpenPhotos: { urls, index in
                 guard let hostVC = box.vc else { return }
-                let urls = hotel.images.isEmpty ? ProductPhotoResolver.cachedResolved(for: [hotel.url]).map { [$0] } ?? [] : hotel.images
-                HotelPhotoGalleryController.present(hotelName: hotel.name, urls: urls, index: index, from: hostVC)
+                HotelPhotoGalleryController.present(
+                    hotelName: hotel.name, urls: urls, index: index, fallbackPages: [hotel.url], from: hostVC
+                )
             },
             onAsk: { ask in
                 vc.dismiss(animated: true) { onAsk(ask) }
@@ -49,14 +52,17 @@ enum HotelDetailSheet {
 
 private struct HotelDetailView: View {
     let hotel: TravelCards.Hotel
+    let trip: TravelCards.Hotels?
     let asks: Set<TravelCards.Ask>
     let bookingLocked: Bool
-    let onOpenPhotos: (Int) -> Void
+    let onOpenPhotos: ([URL], Int) -> Void
     let onAsk: (TravelCards.Ask) -> Void
     let onOpenSite: () -> Void
     @State private var copiedAddress = false
     @State private var mapCommand: HotelMapCommand?
     @State private var photoAnchor: Int? = 0
+    @State private var resolvedPhotos: [URL] = []
+    @State private var confirmingSwitch = false
     @State private var submitted = false
 
     private func submit(_ ask: TravelCards.Ask) {
@@ -67,8 +73,15 @@ private struct HotelDetailView: View {
 
     private var shownImages: [URL] {
         if !hotel.images.isEmpty { return hotel.images }
+        if !resolvedPhotos.isEmpty { return resolvedPhotos }
         if let resolved = ProductPhotoResolver.cachedResolved(for: [hotel.url]) { return [resolved] }
         return []
+    }
+
+    private var tripContextText: String {
+        guard let trip else { return "" }
+        let dates = [trip.checkIn, trip.checkOut].filter { !$0.isEmpty }.joined(separator: " – ")
+        return [dates, trip.guests].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     var body: some View {
@@ -87,6 +100,23 @@ private struct HotelDetailView: View {
         }
         .background(Color(uiColor: HQPalette.sheetPage))
         .accessibilityIdentifier("travel.hotel.sheet")
+        .task(id: hotel.id) {
+            guard hotel.images.isEmpty else { return }
+            if let cached = ProductPhotoResolver.cachedResolved(for: [hotel.url]) {
+                resolvedPhotos = [cached]
+                return
+            }
+            let candidates = await ProductPhotoResolver.shared.candidates(for: [hotel.url])
+            if !Task.isCancelled, !candidates.isEmpty {
+                resolvedPhotos = candidates
+            }
+        }
+        .alert("Request this hotel instead?", isPresented: $confirmingSwitch) {
+            Button("Book This Hotel") { submit(.book) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("You already requested booking for another option from this search. Ask Hermes to book \(hotel.name) instead?")
+        }
     }
 
     private var photosStrip: some View {
@@ -101,11 +131,11 @@ private struct HotelDetailView: View {
                 ForEach(Array(images.enumerated()), id: \.offset) { idx, url in
                     Button {
                         Haptics.play(.selection)
-                        onOpenPhotos(idx)
+                        onOpenPhotos(images, idx)
                     } label: {
                         // The photo is a UIKit view: without a shape of its own the button takes no tap on it
                         // (only the "1 / 3" badge did), so the whole picture is the button.
-                        HotelRemotePhoto(url: url, fallbackPages: idx == 0 ? [hotel.url] : [])
+                        HotelRemotePhoto(url: url, fallbackPages: [hotel.url])
                             .allowsHitTesting(false)
                             // One photo spans the sheet's card width; on Mac, multiple photos fit whole pairs cleanly
                             // without slicing a 3rd photo mid-frame, while iOS keeps its 240 pt peeking strip.
@@ -122,8 +152,8 @@ private struct HotelDetailView: View {
                             .contentShape(.rect)
                             .hqPointerFill(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
                             .overlay(alignment: .bottomTrailing) {
-                                if idx == 0 && count > 1 {
-                                    Text("1 / \(count)")
+                                if count > 1 {
+                                    Text("\(idx + 1) / \(count)")
                                         .font(Font.hq(.caption2).weight(.semibold))
                                         .foregroundStyle(.white)
                                         .padding(.horizontal, dp(8)).padding(.vertical, dp(4))
@@ -227,6 +257,11 @@ private struct HotelDetailView: View {
                     }
                 }
             }
+            if !tripContextText.isEmpty {
+                Label(tripContextText, systemImage: "calendar")
+                    .font(Font.hq(.footnote).weight(.medium))
+                    .foregroundStyle(Color.hqLabel2)
+            }
             if !hotel.cancellation.isEmpty || !hotel.breakfast.isEmpty || !hotel.badge.isEmpty {
                 PagesFlowLayout(spacing: dp(8), lineSpacing: 8) {
                     if !hotel.badge.isEmpty { pill(hotel.badge, tint: true) }
@@ -254,9 +289,27 @@ private struct HotelDetailView: View {
     private var mapCard: some View {
         if let lat = hotel.latitude, let lng = hotel.longitude {
             VStack(alignment: .leading, spacing: dp(8)) {
-                Text("LOCATION")
-                    .font(Font.hq(.caption).weight(.semibold))
-                    .foregroundStyle(Color.hqLabel2)
+                HStack {
+                    Text("LOCATION")
+                        .font(Font.hq(.caption).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel2)
+                    Spacer()
+                    Button {
+                        Haptics.play(.selection)
+                        var comps = URLComponents(string: "https://maps.apple.com/")
+                        comps?.queryItems = [
+                            URLQueryItem(name: "ll", value: "\(lat),\(lng)"),
+                            URLQueryItem(name: "q", value: hotel.name),
+                        ]
+                        if let mapURL = comps?.url { UIApplication.shared.open(mapURL) }
+                    } label: {
+                        Label("Open in Maps", systemImage: "map")
+                            .font(Font.hq(.caption).weight(.semibold))
+                            .foregroundStyle(Color.hqTint)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("travel.hotel.openMaps")
+                }
                 ZStack(alignment: .topTrailing) {
                     HotelMapRepresentable(
                         coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng),
@@ -352,7 +405,7 @@ private struct HotelDetailView: View {
         VStack(alignment: .leading, spacing: dp(8)) {
             if !hotel.why.isEmpty {
                 Text("WHY IT FITS").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
-                ForEach(hotel.why, id: \.self) { line in
+                ForEach(Array(hotel.why.enumerated()), id: \.offset) { _, line in
                     Label(line, systemImage: "checkmark.circle.fill")
                         .font(Font.hq(.subheadline))
                         .foregroundStyle(Color.hqLabel)
@@ -360,7 +413,7 @@ private struct HotelDetailView: View {
             }
             if !hotel.caution.isEmpty {
                 Text("THINGS TO NOTE").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqOrange)
-                ForEach(hotel.caution, id: \.self) { line in
+                ForEach(Array(hotel.caution.enumerated()), id: \.offset) { _, line in
                     Label(line, systemImage: "exclamationmark.triangle.fill")
                         .font(Font.hq(.subheadline))
                         .foregroundStyle(Color.hqLabel)
@@ -373,7 +426,8 @@ private struct HotelDetailView: View {
     }
 
     private var actionsSection: some View {
-        VStack(spacing: dp(10)) {
+        let canWatchRate = hotel.pricePerNight != nil || hotel.totalPrice != nil || asks.contains(.watchPrice)
+        return VStack(spacing: dp(10)) {
             if asks.contains(.book) {
                 Label("Booking requested", systemImage: "checkmark.circle.fill")
                     .font(Font.hq(.subheadline).weight(.semibold))
@@ -382,11 +436,30 @@ private struct HotelDetailView: View {
                     .padding(.vertical, dp(12))
                     .background(Color(uiColor: HQPalette.sheetCard), in: .capsule)
                     .accessibilityIdentifier("travel.hotel.booked")
-            } else if !bookingLocked {
+            } else if bookingLocked {
+                VStack(spacing: dp(6)) {
+                    Text("Another hotel from this search was already requested")
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
+                        .multilineTextAlignment(.center)
+                    Button {
+                        confirmingSwitch = true
+                    } label: {
+                        Text("Book This Hotel Instead")
+                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .hqBorderedButtonStyle()
+                    .disabled(submitted)
+                    .accessibilityIdentifier("travel.hotel.bookInstead")
+                }
+            } else {
                 Button {
                     submit(.book)
                 } label: {
-                    let rate = hotel.pricePerNight.map { " · \(ShoppingCards.price($0, currency: hotel.currency))/nt" } ?? ""
+                    let rate = hotel.pricePerNight.map { " · \(ShoppingCards.price($0, currency: hotel.currency))/nt" }
+                        ?? hotel.totalPrice.map { " · \(ShoppingCards.price($0, currency: hotel.currency)) total" }
+                        ?? ""
                     Text("Book Hotel\(rate)")
                         .font(Font.hq(.body).weight(.semibold))
                         .frame(maxWidth: .infinity)
@@ -396,23 +469,25 @@ private struct HotelDetailView: View {
                 .accessibilityIdentifier("travel.hotel.book")
             }
             HStack(spacing: dp(10)) {
-                if asks.contains(.watchPrice) {
-                    Label("Watching rate", systemImage: "bell.fill")
-                        .font(Font.hq(.footnote).weight(.semibold))
-                        .foregroundStyle(Color.hqLabel2)
-                        .frame(maxWidth: .infinity, minHeight: dp(40))
-                        .background(Color(uiColor: HQPalette.sheetCard), in: .capsule)
-                } else {
-                    Button {
-                        submit(.watchPrice)
-                    } label: {
-                        Label("Watch Rate", systemImage: "bell")
-                            .font(Font.hq(.subheadline).weight(.medium))
-                            .frame(maxWidth: .infinity)
+                if canWatchRate {
+                    if asks.contains(.watchPrice) {
+                        Label("Watching rate", systemImage: "bell.fill")
+                            .font(Font.hq(.footnote).weight(.semibold))
+                            .foregroundStyle(Color.hqLabel2)
+                            .frame(maxWidth: .infinity, minHeight: dp(40))
+                            .background(Color(uiColor: HQPalette.sheetCard), in: .capsule)
+                    } else {
+                        Button {
+                            submit(.watchPrice)
+                        } label: {
+                            Label("Watch Rate", systemImage: "bell")
+                                .font(Font.hq(.subheadline).weight(.medium))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .hqBorderedButtonStyle()
+                        .disabled(submitted)
+                        .accessibilityIdentifier("travel.hotel.watch")
                     }
-                    .hqBorderedButtonStyle()
-                    .disabled(submitted)
-                    .accessibilityIdentifier("travel.hotel.watch")
                 }
                 Button {
                     onOpenSite()
@@ -453,12 +528,25 @@ private struct HotelMapRepresentable: UIViewRepresentable {
         pin.coordinate = coordinate
         pin.title = title
         map.addAnnotation(pin)
-        let region = MKCoordinateRegion(center: coordinate, span: MKCoordinateSpan(latitudeDelta: 0.012, longitudeDelta: 0.012))
+        context.coordinator.pin = pin
+        context.coordinator.lastLatitude = coordinate.latitude
+        context.coordinator.lastLongitude = coordinate.longitude
+        let region = map.regionThatFits(MKCoordinateRegion(center: coordinate, span: MKCoordinateSpan(latitudeDelta: 0.012, longitudeDelta: 0.012)))
         map.setRegion(region, animated: false)
         return map
     }
 
     func updateUIView(_ map: MKMapView, context: Context) {
+        if context.coordinator.lastLatitude != coordinate.latitude || context.coordinator.lastLongitude != coordinate.longitude {
+            context.coordinator.lastLatitude = coordinate.latitude
+            context.coordinator.lastLongitude = coordinate.longitude
+            context.coordinator.pin?.coordinate = coordinate
+            context.coordinator.pin?.title = title
+            let region = map.regionThatFits(MKCoordinateRegion(center: coordinate, span: MKCoordinateSpan(latitudeDelta: 0.012, longitudeDelta: 0.012)))
+            map.setRegion(region, animated: false)
+        } else if context.coordinator.pin?.title != title {
+            context.coordinator.pin?.title = title
+        }
         guard let cmd = command, cmd != context.coordinator.lastCommand else { return }
         context.coordinator.lastCommand = cmd
         let animated = !HQMotion.reduced
@@ -467,20 +555,23 @@ private struct HotelMapRepresentable: UIViewRepresentable {
             var region = map.region
             region.span.latitudeDelta = max(0.001, region.span.latitudeDelta * 0.5)
             region.span.longitudeDelta = max(0.001, region.span.longitudeDelta * 0.5)
-            map.setRegion(region, animated: animated)
+            map.setRegion(map.regionThatFits(region), animated: animated)
         case .zoomOut:
             var region = map.region
             region.span.latitudeDelta = min(60, region.span.latitudeDelta * 2.0)
             region.span.longitudeDelta = min(60, region.span.longitudeDelta * 2.0)
-            map.setRegion(region, animated: animated)
+            map.setRegion(map.regionThatFits(region), animated: animated)
         case .recenter:
-            let region = MKCoordinateRegion(center: coordinate, span: MKCoordinateSpan(latitudeDelta: 0.012, longitudeDelta: 0.012))
+            let region = map.regionThatFits(MKCoordinateRegion(center: coordinate, span: MKCoordinateSpan(latitudeDelta: 0.012, longitudeDelta: 0.012)))
             map.setRegion(region, animated: animated)
         }
     }
 
     final class Coordinator {
         var lastCommand: HotelMapCommand?
+        var pin: MKPointAnnotation?
+        var lastLatitude: Double?
+        var lastLongitude: Double?
     }
 }
 
@@ -502,6 +593,7 @@ private struct HotelRemotePhoto: UIViewRepresentable {
 final class HotelPhotoGalleryController: UIViewController, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     private let hotelName: String
     private let urls: [URL]
+    private let fallbackPages: [URL]
     private(set) var index: Int
     private let scroll = UIScrollView()
     private let imageView = ShoppingPhotoView()
@@ -511,9 +603,10 @@ final class HotelPhotoGalleryController: UIViewController, UIScrollViewDelegate,
     private var lastScrollSize: CGSize = .zero
     private var didScrollInitialThumb = false
 
-    init(hotelName: String, urls: [URL], index: Int) {
+    init(hotelName: String, urls: [URL], index: Int, fallbackPages: [URL] = []) {
         self.hotelName = hotelName
         self.urls = urls
+        self.fallbackPages = fallbackPages
         self.index = min(max(0, index), max(0, urls.count - 1))
         super.init(nibName: nil, bundle: nil)
     }
@@ -521,9 +614,9 @@ final class HotelPhotoGalleryController: UIViewController, UIScrollViewDelegate,
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     @discardableResult
-    static func present(hotelName: String, urls: [URL], index: Int, from vc: UIViewController) -> HotelPhotoGalleryController? {
+    static func present(hotelName: String, urls: [URL], index: Int, fallbackPages: [URL] = [], from vc: UIViewController) -> HotelPhotoGalleryController? {
         guard !urls.isEmpty else { return nil }
-        let gallery = HotelPhotoGalleryController(hotelName: hotelName, urls: urls, index: index)
+        let gallery = HotelPhotoGalleryController(hotelName: hotelName, urls: urls, index: index, fallbackPages: fallbackPages)
         let nav = UINavigationController(rootViewController: gallery)
         nav.modalPresentationStyle = .fullScreen
         nav.overrideUserInterfaceStyle = .dark
@@ -577,7 +670,7 @@ final class HotelPhotoGalleryController: UIViewController, UIScrollViewDelegate,
             thumbScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: dp(12)),
             thumbScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -dp(12)),
             thumbScroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -dp(10)),
-            thumbScroll.heightAnchor.constraint(equalToConstant: urls.count > 1 ? 64 : 0),
+            thumbScroll.heightAnchor.constraint(equalToConstant: urls.count > 1 ? dp(64) : 0),
         ])
 
         buildThumbnails()
@@ -676,7 +769,7 @@ final class HotelPhotoGalleryController: UIViewController, UIScrollViewDelegate,
             let thumb = ShoppingPhotoView()
             thumb.frame = btn.bounds
             thumb.isUserInteractionEnabled = false
-            thumb.set(url, maxPoints: 64)
+            thumb.set(images: [url], fallbackPages: fallbackPages, maxPoints: 64)
             btn.addSubview(thumb)
             btn.addAction(UIAction { [weak self] _ in
                 self?.select(index: i)
@@ -686,9 +779,9 @@ final class HotelPhotoGalleryController: UIViewController, UIScrollViewDelegate,
             #endif
             thumbScroll.addSubview(btn)
             thumbButtons.append(btn)
-            x += 64
+            x += dp(64)
         }
-        thumbScroll.contentSize = CGSize(width: max(0, x - 8), height: dp(64))
+        thumbScroll.contentSize = CGSize(width: max(0, x - dp(8)), height: dp(64))
     }
 
     private func step(forward: Bool) {
@@ -706,7 +799,7 @@ final class HotelPhotoGalleryController: UIViewController, UIScrollViewDelegate,
     private func showCurrent() {
         title = hotelName
         navigationItem.subtitle = "\(index + 1) of \(urls.count)"
-        imageView.set(urls[index], maxPoints: 800)
+        imageView.set(images: [urls[index]], fallbackPages: fallbackPages, maxPoints: 800)
         arrows?.update(index: index, count: urls.count, hidden: false)
         for (i, btn) in thumbButtons.enumerated() {
             btn.layer.borderWidth = i == index ? 2.5 : 0

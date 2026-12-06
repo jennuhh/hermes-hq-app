@@ -298,7 +298,9 @@ nonisolated enum UpdateGroups {
             if at(message).contains(where: { if case .prompt = $0.kind { return true } else { return false } }) { return true }
             return m.parts.contains { part in
                 guard case .tool(let call) = part else { return false }
-                return call.name == "clarify" || call.name == AskCards.tool || call.name == DraftCards.tool || call.name == ProactiveDeckCards.tool
+                return call.name == "clarify" || call.name == AskCards.tool || call.name == DraftCards.tool
+                    || call.name == ProactiveDeckCards.tool || ShoppingCards.tools.contains(call.name)
+                    || TravelCards.tools.contains(call.name)
             }
         }
 

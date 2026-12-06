@@ -63,7 +63,8 @@ final class ShoppingPhotoView: UIView {
         imageView.image = nil
         placeholder.isHidden = false
 
-        let maxPixel = Int(ceil(maxPoints * max(2, traitCollection.displayScale)))
+        let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : max(2, UITraitCollection.current.displayScale)
+        let maxPixel = Int(ceil(maxPoints * max(2, scale)))
         var quickCandidates = images
         if let cachedFallback = ProductPhotoResolver.cachedResolved(for: fallbackPages),
            !quickCandidates.contains(cachedFallback) {
@@ -94,16 +95,22 @@ final class ShoppingPhotoView: UIView {
                 if let self, self.requestKey == key { self.task = nil }
                 return
             }
-            let discovered = await ProductPhotoResolver.shared.candidates(for: fallbackPages)
-            for url in discovered where !tried.contains(url) {
+            var seenPages: Set<String> = []
+            for page in fallbackPages {
                 guard !Task.isCancelled else { return }
-                tried.insert(url)
-                if let loaded = try? await MediaLoader.shared.image(Self.attachment(for: url), context: Self.context, maxPixel: maxPixel) {
-                    ProductPhotoResolver.rememberResolved(url, for: fallbackPages)
-                    guard let self, !Task.isCancelled, self.requestKey == key else { return }
-                    self.task = nil
-                    self.show(loaded.image)
-                    return
+                let raw = page.absoluteString
+                guard seenPages.insert(raw).inserted, seenPages.count <= 4 else { continue }
+                let discovered = await ProductPhotoResolver.shared.candidates(for: page)
+                for url in discovered where !tried.contains(url) {
+                    guard !Task.isCancelled else { return }
+                    tried.insert(url)
+                    if let loaded = try? await MediaLoader.shared.image(Self.attachment(for: url), context: Self.context, maxPixel: maxPixel) {
+                        ProductPhotoResolver.rememberResolved(url, for: fallbackPages)
+                        guard let self, !Task.isCancelled, self.requestKey == key else { return }
+                        self.task = nil
+                        self.show(loaded.image)
+                        return
+                    }
                 }
             }
             if let self, self.requestKey == key { self.task = nil }

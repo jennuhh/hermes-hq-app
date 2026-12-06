@@ -494,7 +494,8 @@ final class BlockView: UIView, UIScrollViewDelegate {
         // [attachments] a media block's photos and file rows take the touches (the media view under this one)
         if case .media = placed.block { isUserInteractionEnabled = false } else { isUserInteractionEnabled = true }
         layer.cornerCurve = .continuous
-        clipsToBounds = placed.codeOpen != nil || placed.grid != nil
+        let isMermaid: Bool = if case .mermaid = placed.block { true } else { false }
+        clipsToBounds = placed.codeOpen != nil || placed.grid != nil || isMermaid
         if let g = placed.grid {
             grid.isHidden = false
             grid.frame = CGRect(origin: .zero, size: g.size)

@@ -60,9 +60,17 @@ extension ChatViewController {
         guard card.state == .waiting else { return }
         switch button {
         case .send:
+            guard DraftCards.answers(session.messages, queued: draftQueuedTexts)[card.draft.id] == nil else {
+                rebuildMessage(card.messageId)
+                return
+            }
             Haptics.play(.selection)
             answerDraft(card, DraftCards.sendMessage(card.draft, body: card.body))
         case .skip:
+            guard DraftCards.answers(session.messages, queued: draftQueuedTexts)[card.draft.id] == nil else {
+                rebuildMessage(card.messageId)
+                return
+            }
             Haptics.play(.selection)
             answerDraft(card, DraftCards.skipMessage(card.draft))
         case .edit:

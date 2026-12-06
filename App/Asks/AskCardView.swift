@@ -120,7 +120,7 @@ nonisolated enum AskCardLayout {
         if card.stale && card.answer == nil {
             return makeFolded(card, gap: gap, width: width, category: category)
         }
-        if let answer = card.answer, !card.expanded {
+        if let answer = card.answer, card.delivery != .failed, !card.expanded {
             return makeReceipt(card, answer: answer, gap: gap, width: width, category: category)
         }
         return makeCard(card, top: max(0, gap) + dp(8), width: width, category: category,
@@ -323,7 +323,7 @@ nonisolated enum AskCardLayout {
         var block: ReplyBlock?
         var pickedBand: CGRect?
 
-        if let answer = card.answer {
+        if let answer = card.answer, card.delivery != .failed {
             let status = AskCards.status(a, answer)
             let statusFont = font(.footnote, category, weight: .semibold, cap: 24)
             let m = ceil(min(22, max(15, statusFont.pointSize * 1.15)))
@@ -354,6 +354,19 @@ nonisolated enum AskCardLayout {
             }
             y += padV
         } else {
+            if let failedAnswer = card.answer, card.delivery == .failed {
+                let noteFont = font(.footnote, category, weight: .semibold, cap: 22)
+                let m = ceil(min(20, max(14, noteFont.pointSize * 1.1)))
+                let lineH = ceil(noteFont.lineHeight)
+                let first = max(lineH, m)
+                let msg = "Not sent (\(AskCards.receiptTitle(a, failedAnswer, delivery: .sent))) — tap a choice to retry"
+                y += 10
+                let (st, _) = PromptLayout.clamped(PromptLayout.text(msg, noteFont, ChatPalette.red), width: innerW - m - 6, maxLines: 2)
+                texts.append(PromptPlacedText(text: st, frame: CGRect(x: x + m + 6, y: y + (first - lineH) / 2, width: innerW - m - 6, height: st.size.height)))
+                symbols.append(PromptSymbol(frame: CGRect(x: x, y: y + (first - m) / 2, width: m, height: m), name: "exclamationmark.circle", style: .dim))
+                y += max(first, st.size.height + (first - lineH) / 2)
+                spoken.append(msg)
+            }
             // Hairline-divided full-width action list.
             y += 14
             dividers.append(AskCardGeometry.Divider(frame: CGRect(x: side, y: y, width: cardW, height: 0), fullWidth: true))
@@ -1217,6 +1230,24 @@ final class AskCardView: UIView {
         while choiceControls.count < g.choiceRows.count {
             choiceControls.append(makeChoiceControl(choiceControls.count))
         }
+        // v2 Show All & Edit/Send buttons — create before walking choiceControls so VoiceOver order places them
+        // directly beneath their owning picked choice even on the very first pick.
+        showAll.isHidden = g.showAll == nil
+        showAll.frame = g.showAll ?? .zero
+        showAll.accessibilityLabel = g.showAllTitle
+        PointerEffects.outlineDidLayout(showAll)
+
+        var shownReply = Set<DraftButton>()
+        for (kind, frame) in g.replyButtons {
+            let button = replyButtons[kind] ?? makeReply(kind)
+            button.isHidden = false
+            button.frame = frame
+            button.configuration = replyConfig(kind, font: g.font)
+            button.isEnabled = !g.disabled
+            shownReply.insert(kind)
+        }
+        for (kind, button) in replyButtons where !shownReply.contains(kind) { button.isHidden = true }
+
         for (i, control) in choiceControls.enumerated() {
             guard i < g.choiceRows.count else { control.isHidden = true; continue }
             let spec = g.choiceRows[i]
@@ -1252,24 +1283,9 @@ final class AskCardView: UIView {
                 }
             }
         }
-
-        // v2 Show All & Edit/Send buttons
-        showAll.isHidden = g.showAll == nil
-        showAll.frame = g.showAll ?? .zero
-        showAll.accessibilityLabel = g.showAllTitle
-        PointerEffects.outlineDidLayout(showAll)
-
-        var shownReply = Set<DraftButton>()
-        for (kind, frame) in g.replyButtons {
-            let button = replyButtons[kind] ?? makeReply(kind)
-            button.isHidden = false
-            button.frame = frame
-            button.configuration = replyConfig(kind, font: g.font)
-            button.isEnabled = !g.disabled
-            shownReply.insert(kind)
-            if !ordered.contains(button) { ordered.append(button) }
+        for (kind, _) in g.replyButtons {
+            if let btn = replyButtons[kind], !ordered.contains(btn) { ordered.append(btn) }
         }
-        for (kind, button) in replyButtons where !shownReply.contains(kind) { button.isHidden = true }
 
         // "Something else…" bottom row
         if let frame = g.other {

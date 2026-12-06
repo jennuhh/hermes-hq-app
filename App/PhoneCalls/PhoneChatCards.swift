@@ -56,7 +56,7 @@ nonisolated enum PhoneChatCardLayout {
     }
 
     static func wordsWidth(_ card: PhoneChatCardContent, width: CGFloat, style: ChatStyle) -> CGFloat {
-        let trailing = card.isProposal ? (stacks(card, width: width, style: style) ? 0 : reviewWidth(style) + gap) : 18 + gap
+        let trailing = card.isProposal ? (stacks(card, width: width, style: style) ? 0 : reviewWidth(style) + gap) : dp(18) + gap
         return max(1, width - 2 * inset - icon - gap - trailing)
     }
 
@@ -74,7 +74,7 @@ nonisolated enum PhoneChatCardLayout {
     static func height(for card: PhoneChatCardContent, width: CGFloat, style: ChatStyle) -> CGFloat {
         let (title, detail) = wordHeights(card, width: width, style: style)
         let stacked = stacks(card, width: width, style: style)
-        return 2 * inset + max(icon, title + 3 + detail, card.isProposal && !stacked ? 44 : 0) + (stacked ? 50 : 0)
+        return 2 * inset + max(icon, title + dp(3) + detail, card.isProposal && !stacked ? dp(44) : 0) + (stacked ? dp(50) : 0)
     }
 }
 
@@ -162,18 +162,20 @@ final class PhoneChatCardControl: UIButton {
         let iconSize = PhoneChatCardLayout.icon
         let gap = PhoneChatCardLayout.gap
         let stacked = PhoneChatCardLayout.stacks(card, width: bounds.width, style: style)
-        let middle = (bounds.height - (stacked ? 50 : 0)) / 2
+        let middle = (bounds.height - (stacked ? dp(50) : 0)) / 2
         let x = inset + iconSize + gap
         let width = PhoneChatCardLayout.wordsWidth(card, width: bounds.width, style: style)
         let (title, detail) = PhoneChatCardLayout.wordHeights(card, width: bounds.width, style: style)
-        let y = middle - (title + 3 + detail) / 2
+        let y = middle - (title + dp(3) + detail) / 2
         icon.frame = CGRect(x: inset, y: middle - iconSize / 2, width: iconSize, height: iconSize)
         headlineLabel.frame = CGRect(x: x, y: y, width: width, height: title)
-        detailLabel.frame = CGRect(x: x, y: y + title + 3, width: width, height: detail)
+        detailLabel.frame = CGRect(x: x, y: y + title + dp(3), width: width, height: detail)
         let reviewWidth = PhoneChatCardLayout.reviewWidth(style)
-        review.frame = CGRect(x: bounds.width - inset - reviewWidth, y: stacked ? bounds.height - inset - dp(44) : middle - 22,
-                              width: reviewWidth, height: dp(44))
-        chevron.frame = CGRect(x: bounds.width - inset - dp(18), y: middle - 10, width: dp(18), height: dp(20))
+        let reviewH = dp(44)
+        let chevH = dp(20)
+        review.frame = CGRect(x: bounds.width - inset - reviewWidth, y: stacked ? bounds.height - inset - reviewH : middle - reviewH / 2,
+                              width: reviewWidth, height: reviewH)
+        chevron.frame = CGRect(x: bounds.width - inset - dp(18), y: middle - chevH / 2, width: dp(18), height: chevH)
     }
 }
 
