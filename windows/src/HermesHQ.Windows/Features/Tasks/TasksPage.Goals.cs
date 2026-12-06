@@ -767,19 +767,9 @@ public sealed partial class TasksPage
         }
     }
 
-    private static void OpenGoalChatForPlan(Goal goal, string leadId)
+    private void OpenGoalChatForPlan(Goal goal, string leadId)
     {
-        var prompt = GoalBots.PlanRequest(goal);
-        if (goal.Chat is { } chat)
-        {
-            Navigator.Go(new ChatDestination(chat.Profile, chat.SessionId, TaskChatLinks.GoalSessionTitle(goal), prompt));
-            return;
-        }
-        var bot = PageKit.Bots.FirstOrDefault(b => b.Name == leadId) ?? PageKit.Bots.FirstOrDefault();
-        if (bot == null) return;
-        if (bot.Canonical?.OpenId is { Length: > 0 } cid)
-            Navigator.Go(new ChatDestination(bot.Name, cid, TaskChatLinks.GoalSessionTitle(goal), prompt));
-        else
-            Navigator.Go(new BotChatDestination(bot));
+        if (_store is not { } store) return;
+        _ = TaskChatRouter.OpenGoalChatAsync(goal, store, directDraft: GoalBots.PlanRequest(goal), preferredProfile: leadId, root: XamlRoot);
     }
 }

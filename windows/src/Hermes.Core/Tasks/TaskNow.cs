@@ -1,4 +1,6 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using Hermes.Core.Composer;
 
 namespace Hermes.Core.Tasks;
 
@@ -129,6 +131,30 @@ public static class TaskChatLinks
 
     public static string GoalSessionTitle(Goal goal) => $"Goal: {goal.Shown}";
 
+    /// Unique per-task session title used when creating a dedicated session via `session.create`.
+    public static string UniqueSessionTitle(TodoTask task)
+    {
+        var name = task.Title.Trim();
+        var baseTitle = name.Length == 0 ? "Task" : (name.Length > 70 ? name[..69] + "…" : name);
+        return AppendShortId($"Task: {baseTitle}", task.Id);
+    }
+
+    /// Unique per-goal session title used when creating a dedicated session via `session.create`.
+    public static string UniqueGoalSessionTitle(Goal goal)
+    {
+        var name = goal.Shown.Trim();
+        var baseTitle = name.Length == 0 ? "Goal" : (name.Length > 70 ? name[..69] + "…" : name);
+        return AppendShortId($"Goal: {baseTitle}", goal.Id);
+    }
+
+    private static string AppendShortId(string title, string id)
+    {
+        var clean = id.Trim();
+        if (clean.Length == 0) return title;
+        var prefix = clean.Length > 6 ? clean[..6] : clean;
+        return $"{title} · {prefix}";
+    }
+
     /// Builds a clean draft prompt carrying the task's context into its linked chat.
     public static string OutgoingTaskPrompt(TodoTask task, string? actionNote = null)
     {
@@ -144,5 +170,110 @@ public static class TaskChatLinks
         if (!string.IsNullOrWhiteSpace(goal.Why)) lines.Add("Why: " + goal.Why.Trim());
         if (!string.IsNullOrWhiteSpace(actionNote)) lines.Add(actionNote.Trim());
         return string.Join("\n\n", lines);
+    }
+}
+
+/// Device-local fallback cache mapping `task:<id>` / `goal:<id>` to its dedicated `TodoChat` per account
+/// so reopening a task whose `chat` patch hasn't echoed back from the gateway yet still lands in the same chat.
+public static class TaskChatLinkCache
+{
+    private const string StoreKey = "tasks.chat.links";
+    private static readonly object Gate = new();
+    private static readonly Dictionary<string, Dictionary<string, TodoChat>> ByAccount = new(StringComparer.Ordinal);
+    private static IKeyValueStore? _store;
+    private static bool _loaded;
+
+    public static void ConfigureStore(IKeyValueStore? store)
+    {
+        lock (Gate)
+        {
+            _store = store;
+            ByAccount.Clear();
+            _loaded = false;
+        }
+    }
+
+    public static TodoChat? Get(string accountId, string key)
+    {
+        if (string.IsNullOrWhiteSpace(accountId) || string.IsNullOrWhiteSpace(key)) return null;
+        lock (Gate)
+        {
+            EnsureLoadedLocked();
+            return ByAccount.TryGetValue(accountId, out var map) && map.TryGetValue(key, out var chat) ? chat : null;
+        }
+    }
+
+    public static void Remember(string accountId, string key, TodoChat chat)
+    {
+        if (string.IsNullOrWhiteSpace(accountId) || string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(chat.SessionId)) return;
+        lock (Gate)
+        {
+            EnsureLoadedLocked();
+            if (!ByAccount.TryGetValue(accountId, out var map))
+            {
+                map = new Dictionary<string, TodoChat>(StringComparer.Ordinal);
+                ByAccount[accountId] = map;
+            }
+            map[key] = chat;
+            SaveLocked();
+        }
+    }
+
+    public static void Clear(string accountId, string key)
+    {
+        if (string.IsNullOrWhiteSpace(accountId) || string.IsNullOrWhiteSpace(key)) return;
+        lock (Gate)
+        {
+            EnsureLoadedLocked();
+            if (ByAccount.TryGetValue(accountId, out var map) && map.Remove(key))
+            {
+                if (map.Count == 0) ByAccount.Remove(accountId);
+                SaveLocked();
+            }
+        }
+    }
+
+    private sealed record Entry(string Profile, string SessionId);
+
+    private static void EnsureLoadedLocked()
+    {
+        if (_loaded) return;
+        _loaded = true;
+        var raw = _store?.Get(StoreKey);
+        if (string.IsNullOrWhiteSpace(raw)) return;
+        try
+        {
+            var data = JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, Entry>>>(raw);
+            if (data == null) return;
+            foreach (var (acct, entries) in data)
+            {
+                var map = new Dictionary<string, TodoChat>(StringComparer.Ordinal);
+                foreach (var (k, v) in entries)
+                {
+                    if (!string.IsNullOrWhiteSpace(v.SessionId))
+                        map[k] = new TodoChat(string.IsNullOrWhiteSpace(v.Profile) ? "default" : v.Profile, v.SessionId);
+                }
+                if (map.Count > 0) ByAccount[acct] = map;
+            }
+        }
+        catch (JsonException) { }
+    }
+
+    private static void SaveLocked()
+    {
+        if (_store == null) return;
+        if (ByAccount.Count == 0)
+        {
+            _store.Set(StoreKey, null);
+            return;
+        }
+        var data = ByAccount.ToDictionary(
+            kv => kv.Key,
+            kv => kv.Value.ToDictionary(
+                e => e.Key,
+                e => new Entry(e.Value.Profile, e.Value.SessionId),
+                StringComparer.Ordinal),
+            StringComparer.Ordinal);
+        _store.Set(StoreKey, JsonSerializer.Serialize(data));
     }
 }
