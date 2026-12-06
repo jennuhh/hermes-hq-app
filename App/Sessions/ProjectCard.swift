@@ -67,6 +67,16 @@ enum ProjectCardSlice {
     static var lead: CGFloat { soft ? gutter + BackdropCards.side : gutter }
     /// [projects-tidy] The list's side margin (`ListGutter`: 14 pt on the Mac).
     static var gutter: CGFloat { ListGutter.side }
+    /// Grok Bot / Sand iOS project row metrics: 34 pt rounded tile (`10 pt` squircle), `14 pt` nested card radius,
+    /// `1.5 pt` curved `r = 8 pt` tree branch dropping straight down from the tile's horizontal center.
+    static let grokTileSize: CGFloat = 34
+    static let grokCardRadius: CGFloat = 14
+    static let grokTreeRadius: CGFloat = 8
+    static let grokTreeWidth: CGFloat = 1.5
+    static let grokTreeStemEnd: CGFloat = 15
+    static var grokTreeStroke: Color { Color(uiColor: ChatPalette.strokePrimary).opacity(0.68) }
+    static var grokTreeX: CGFloat { lead + (Density.compact ? face : grokTileSize) / 2 }
+    static var grokNestedAvatarLead: CGFloat { lead + (Density.compact ? face : grokTileSize) / 2 + grokTreeStemEnd + 6 }
     /// The line's centre: the middle of the face column.
     static var lineX: CGFloat { lead + column / 2 }
     static let lineWidth: CGFloat = MacIdiom.half(2)
@@ -133,6 +143,15 @@ enum ProjectCardSlice {
         }
         #endif
         view.fillColor = pressed ? pressedFill : fill
+        background.customView = view
+        return background
+    }
+
+    /// Background slice for a nested live chat cell grouped beneath a collapsed iOS project row (Sand `14 pt` card).
+    static func nestedBackground(last: Bool, _ state: UICellConfigurationState) -> UIBackgroundConfiguration {
+        var background = UIBackgroundConfiguration.clear()
+        let view = ProjectNestedSliceView(slice: last ? .bottom : .middle)
+        view.fillColor = (state.isHighlighted || state.isSelected) ? pressedFill : fill
         background.customView = view
         return background
     }
@@ -237,6 +256,98 @@ final class ProjectCardSliceView: UIView {
             if end > y + clear { path.move(to: CGPoint(x: x, y: y + clear)); path.addLine(to: CGPoint(x: x, y: end)) }
         }
         return path.cgPath
+    }
+}
+
+/// UIKit card slice for a Grok Bot / Sand grouped live-project container (`14 pt` continuous corners, `0.5 pt` hairline rim,
+/// inset `ProjectCard.inset` from list edges so content inside aligns cleanly with uncarded rows).
+final class ProjectNestedSliceView: UIView {
+    var fillColor: UIColor = ProjectCard.fill { didSet { setNeedsLayout() } }
+    var slice: ProjectCardSlice { didSet { if slice != oldValue { setNeedsLayout() } } }
+    private let fillLayer = CAShapeLayer()
+    private let edgeLayer = CAShapeLayer()
+
+    init(slice: ProjectCardSlice) {
+        self.slice = slice
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        clipsToBounds = true
+        layer.addSublayer(fillLayer)
+        layer.addSublayer(edgeLayer)
+        edgeLayer.fillColor = nil
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: ProjectNestedSliceView, _) in
+            view.setNeedsLayout()
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let radius = ProjectCard.grokCardRadius
+        let extend = radius * 2
+        let strokeW = HQShape.pixel(traitCollection.displayScale)
+        var box = bounds.insetBy(dx: ProjectCard.inset, dy: 0)
+        switch slice {
+        case .whole: break
+        case .top: box.size.height += extend
+        case .middle: box.origin.y -= extend; box.size.height += extend * 2
+        case .bottom:
+            box.origin.y -= extend
+            box.size.height += extend - 4
+        }
+        let edgeColor = traitCollection.userInterfaceStyle == .dark ? ChatPalette.strokeTertiary : ChatPalette.strokeSecondary
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fillLayer.path = UIBezierPath(roundedRect: box, cornerRadius: radius).cgPath
+        fillLayer.fillColor = fillColor.resolvedColor(with: traitCollection).cgColor
+        edgeLayer.lineWidth = strokeW
+        edgeLayer.path = UIBezierPath(roundedRect: box.insetBy(dx: strokeW / 2, dy: strokeW / 2), cornerRadius: max(0, radius - strokeW / 2)).cgPath
+        edgeLayer.strokeColor = edgeColor.resolvedColor(with: traitCollection).cgColor
+        CATransaction.commit()
+    }
+}
+
+/// SwiftUI wrapper for `ProjectNestedSliceView` (used on the header top slice of a live-nested project card).
+struct ProjectNestedCardSlice: UIViewRepresentable {
+    var slice: ProjectCardSlice
+    func makeUIView(context: Context) -> ProjectNestedSliceView { ProjectNestedSliceView(slice: slice) }
+    func updateUIView(_ view: ProjectNestedSliceView, context: Context) {
+        let _ = Theme.touch()
+        view.slice = slice
+        view.fillColor = ProjectCard.fill
+        view.setNeedsLayout()
+    }
+}
+
+/// Grok Bot curved SVG-style tree branch (`1.5 pt` stroke, `r = 8 pt` elbow) dropping from the parent project's folder center
+/// into each nested live chat row, continuing straight down when more nested chats follow.
+struct ProjectTreeBranch: View {
+    var x: CGFloat = ProjectCard.grokTreeX
+    var targetY: CGFloat
+    var stemEnd: CGFloat = ProjectCard.grokTreeStemEnd
+    var isLast: Bool
+
+    var body: some View {
+        GeometryReader { geo in
+            let r = min(ProjectCard.grokTreeRadius, max(2, targetY))
+            Path { path in
+                path.move(to: CGPoint(x: x, y: 0))
+                if targetY > r {
+                    path.addLine(to: CGPoint(x: x, y: targetY - r))
+                }
+                path.addQuadCurve(to: CGPoint(x: x + r, y: targetY), control: CGPoint(x: x, y: targetY))
+                path.addLine(to: CGPoint(x: x + stemEnd, y: targetY))
+                if !isLast, geo.size.height > targetY - r {
+                    path.move(to: CGPoint(x: x, y: max(0, targetY - r)))
+                    path.addLine(to: CGPoint(x: x, y: geo.size.height))
+                }
+            }
+            .stroke(ProjectCard.grokTreeStroke,
+                    style: StrokeStyle(lineWidth: ProjectCard.grokTreeWidth, lineCap: .butt, lineJoin: .round))
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -710,6 +821,8 @@ struct ProjectCardHeader: View {
     var over = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
     private var large: Bool { typeSize.isAccessibilitySize }
     private var desk: Bool { Theme.isDesktop && !large }
     private var open: Bool { !summary.collapsed }
@@ -717,6 +830,12 @@ struct ProjectCardHeader: View {
     /// name, a star, a count, a caret, a time and a ⋯). The Mac's row that opens a page is quieter: the folder without
     /// its box, no caret, and a trailing ⋯ under the pointer. A click on the row opens the page.
     private var quiet: Bool { DeviceWord.isMac && opensPage && !large }
+    /// Grok Bot / Sand iOS project row: calm decluttered row (no mid-row caret, no repeated trailing ⋯, cutout corner
+    /// star & working badges, luminous text shimmer, curved tree connectors to live nested chats).
+    private var grokRow: Bool { !DeviceWord.isMac && opensPage && !Theme.isDesktop && !large }
+    /// 2-line Grok Bot rhythm on iOS standard density (collapses cleanly to 1-line when Compact density or Bot Faces off).
+    private var grokTwoLine: Bool { grokRow && !Density.compact && !ProjectCard.slim }
+    private var showsNestedCard: Bool { grokRow && summary.hasNested && !ProjectCard.soft && !carded }
     private var hoverMenu: Bool { quiet && menuSpot }
     /// [projects-tidy] Owner 2026-11-22 ("more left align the projects so that the sessions under them can feel like
     /// they belong to them"): the quiet row's folder stands on the list's edge, where "Projects" starts, in a column
@@ -726,22 +845,37 @@ struct ProjectCardHeader: View {
     /// start closer to the edge.
     static var quietColumn: CGFloat { (ProjectCard.face * 0.8).rounded() }
     // [ui-sizing] Compact's callout, as the chat rows under it.
-    private var nameFont: Font { desk || Density.compact ? Font.hq(.callout).weight(.semibold) : Font.hq(.body).weight(.semibold) }
+    private var nameFont: Font {
+        if grokTwoLine { return Font.hq(.callout).weight(.medium) }
+        if grokRow { return Font.hq(.callout).weight(.medium) }
+        return desk || Density.compact ? Font.hq(.callout).weight(.semibold) : Font.hq(.body).weight(.semibold)
+    }
     /// The header sits on its card: open, or closed with a dragged chat held over it.
     private var carded: Bool { open || dropTarget }
-    private var boxSize: CGFloat { ProjectCard.face }
+    private var boxSize: CGFloat { grokTwoLine ? ProjectCard.grokTileSize : ProjectCard.face }
     /// An open card's folder stands a little lower than a row's face, clear of the card's rounded top.
-    private var topPad: CGFloat { Self.topPad(open: open) }
+    private var topPad: CGFloat {
+        if showsNestedCard { return dp(9) }
+        if grokTwoLine { return dp(7) }
+        return Self.topPad(open: open)
+    }
+    private var bottomPad: CGFloat {
+        if showsNestedCard { return dp(5) }
+        if grokTwoLine { return dp(7) }
+        return ProjectCard.rowPad
+    }
     static func topPad(open: Bool) -> CGFloat { ProjectCard.rowPad + (open ? ProjectCard.cardTop : 0) }
 
     var body: some View {
-        HStack(alignment: large ? .top : .center, spacing: ProjectCard.columnGap) {
+        HStack(alignment: large ? .top : .center, spacing: grokTwoLine ? dp(10) : ProjectCard.columnGap) {
             folder
                 .animation(motion, value: carded)   // motion-ok: nil unless a fold's unfold runs (reload skips it under Reduce Motion)
                 .geometryGroup()   // [project-unfold] its move down is the list's: only what changes inside it animates
-                .frame(width: quiet ? Self.quietColumn : ProjectCard.column, alignment: .leading)
+                .frame(width: grokTwoLine ? boxSize : quiet ? Self.quietColumn : ProjectCard.column, alignment: .leading)
             Group {
-                if DeviceWord.isMac && !large {
+                if grokTwoLine {
+                    grokTwoLineBody
+                } else if DeviceWord.isMac && !large {
                     // [mac] A narrow list: the count goes first, then the time, before the name is cut short (it
                     // read "Pro…" beside "1 › 1:55 PM"). Each choice is measured with the name capped at `keep`, so a
                     // long name in a wide list still truncates with its count and time beside it.
@@ -762,7 +896,7 @@ struct ProjectCardHeader: View {
             .geometryGroup()   // [project-unfold] its move down is the list's: only what changes inside it animates
         }
         .padding(.top, topPad)
-        .padding(.bottom, ProjectCard.rowPad)
+        .padding(.bottom, bottomPad)
         .padding(.leading, ProjectCard.lead)
         .padding(.trailing, ProjectCard.pageTrailing)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -782,18 +916,101 @@ struct ProjectCardHeader: View {
         // [project-unfold] Both always there, faded in and out: only the fade animates (a removed piece faded where it
         // stood while its row moved), the move down is the list's.
         .background(alignment: .topLeading) {
-            // An open card's line leaves the folder for the first chat.
-            // [slim-rail] The bare folder is shorter than its box: the line starts closer under it.
-            ProjectLinePiece(top: topPad + boxSize + ProjectCard.lineClearance - (ProjectCard.slim ? 5 : 0), shown: open, fades: motion != nil)
+            if showsNestedCard {
+                // Seamless vertical tree trunk leaving the bottom of the folder tile into the first nested live chat.
+                GeometryReader { geo in
+                    let x = ProjectCard.grokTreeX
+                    let startY = topPad + boxSize + dp(1.5)
+                    if geo.size.height > startY {
+                        Path { path in
+                            path.move(to: CGPoint(x: x, y: startY))
+                            path.addLine(to: CGPoint(x: x, y: geo.size.height))
+                        }
+                        .stroke(ProjectCard.grokTreeStroke,
+                                style: StrokeStyle(lineWidth: ProjectCard.grokTreeWidth, lineCap: .butt))
+                    }
+                }
+                .accessibilityHidden(true)
+            } else {
+                // An open card's line leaves the folder for the first chat.
+                // [slim-rail] The bare folder is shorter than its box: the line starts closer under it.
+                ProjectLinePiece(top: topPad + boxSize + ProjectCard.lineClearance - (ProjectCard.slim ? 5 : 0), shown: open, fades: motion != nil)
+            }
         }
         .background {
-            // [project-unfold] The top of a card unless a closed row is held as a drop target: closing, a whole card's
-            // rounded foot left notches of page at the chats' straight top on their way in.
-            let slice: ProjectCardSlice = open || !dropTarget ? .top : .whole
-            ProjectCardPiece(slice: slice, shown: carded, fades: motion != nil)
-                .overlay { if dropTarget { ProjectCardFill(slice: slice, highlight: true, fills: false) } }
+            if showsNestedCard {
+                ProjectNestedCardSlice(slice: .top)
+            } else {
+                // [project-unfold] The top of a card unless a closed row is held as a drop target: closing, a whole card's
+                // rounded foot left notches of page at the chats' straight top on their way in.
+                let slice: ProjectCardSlice = open || !dropTarget ? .top : .whole
+                ProjectCardPiece(slice: slice, shown: carded, fades: motion != nil)
+                    .overlay { if dropTarget { ProjectCardFill(slice: slice, highlight: true, fills: false) } }
+            }
         }
         .animation(HQMotion.reduced ? nil : .snappy(duration: 0.2), value: dropTarget)
+    }
+
+    /// Grok Bot / Sand 2-line row body (`sand-agent-item`): steady medium title + right-aligned tabular-nums timestamp
+    /// on line 1, calm secondary count + latest chat (or luminous shimmer when collapsed & working) on line 2.
+    private var grokTwoLineBody: some View {
+        let latest = summary.latestTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let countText = summary.total == 1 ? "1 chat" : "\(summary.total) chats"
+        return VStack(alignment: .leading, spacing: dp(2)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+                Text(title)
+                    .font(nameFont)
+                    .foregroundStyle(dropTarget ? Color.hqTint : Color.hqLabel)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: dp(6))
+                if summary.unread > 0 { ProjectCountBadge(count: summary.unread) }
+                if !summary.time.isEmpty {
+                    Text(summary.time)
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(summary.unread > 0 ? Color.hqTint : Color.hqLabel3)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+            if summary.working && !summary.hasNested && summary.collapsed {
+                let words = latest.isEmpty ? "Working…" : "\(latest) · Working…"
+                SandShimmerText(text: words, style: .footnote)
+                    .accessibilityHidden(true)
+            } else if summary.total == 0 {
+                Text("No chats yet")
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel3)
+                    .lineLimit(1)
+                    .accessibilityHidden(true)
+            } else if summary.hasNested || !summary.collapsed || latest.isEmpty {
+                Text(countText)
+                    .font(Font.hq(.footnote))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.hqLabel3)
+                    .lineLimit(1)
+                    .accessibilityHidden(true)
+            } else {
+                HStack(spacing: dp(4)) {
+                    Text(countText)
+                        .font(Font.hq(.footnote))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.hqLabel3)
+                        .fixedSize()
+                    Text("·")
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel3)
+                        .fixedSize()
+                    Text(latest)
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .accessibilityHidden(true)
+            }
+        }
     }
 
     /// [mac] How much of a project's name a narrow list keeps before it lets the count and then the time go.
@@ -811,7 +1028,7 @@ struct ProjectCardHeader: View {
                     .lineLimit(large ? 3 : 1)
                     .modifier(KeepIdealWidth(cap: DeviceWord.isMac ? keep : .infinity))
                     .layoutPriority(1)
-                if favorite {
+                if favorite && !grokRow {
                     // In the name's font, so the symbol centres on its capitals (on the baseline at a caption's
                     // size it sat low: owner, 2026-11-01), then drawn at about a caption's size.
                     Text(Image(systemName: "star.fill"))
@@ -828,9 +1045,9 @@ struct ProjectCardHeader: View {
                 // number be just a bit softer?": between the time's grey and the caret's (the caret's is too faint for
                 // words), the time's grey under Increase Contrast.
                 if summary.total > 0 && showCount {
-                    Text(summary.total == 1 ? "1 chat" : "\(summary.total) chats")
-                        .font(Font.hq(desk ? .footnote : .subheadline))
-                        .foregroundStyle(Color.hqLabel2.opacity(contrast == .increased ? 1 : 0.75))
+                    Text(grokRow ? "\(summary.total)" : (summary.total == 1 ? "1 chat" : "\(summary.total) chats"))
+                        .font(Font.hq(desk || grokRow ? .footnote : .subheadline))
+                        .foregroundStyle(grokRow ? Color.hqLabel3 : Color.hqLabel2.opacity(contrast == .increased ? 1 : 0.75))
                         .monospacedDigit()
                         .fixedSize()
                         .modifier(ClosedRowOnly(shown: summary.collapsed, anchor: .leading, gap: 6, gapEdge: .leading))
@@ -838,7 +1055,7 @@ struct ProjectCardHeader: View {
                 }
             }
             .layoutPriority(1)
-            if folds && !quiet {
+            if folds && !quiet && !grokRow {
                 Image(systemName: "chevron.down")
                     .font(Font.hq(.caption).weight(.semibold))
                     .foregroundStyle(Color.hqLabel3)
@@ -856,17 +1073,34 @@ struct ProjectCardHeader: View {
         let look = summary.home ? ProjectLook() : summary.look
         let colour = look.color.map { Color(uiColor: SessionsOrganizer.uiColor($0)) }
         let backed = (look.emoji != nil || look.symbol != nil) && colour != nil
+        let tintedTile = grokRow && colour != nil
         let bare = quiet && !carded   // [projects-tidy] no box on the Mac's page (a dragged chat held over it: its card's)
+        let cornerRadius: CGFloat = desk ? dp(6) : grokTwoLine ? dp(10) : dp(8)
+        let dark = colorScheme == .dark
+        let showsWorkingBadge = grokRow && !ProjectCard.slim && summary.working && !summary.hasNested && summary.collapsed
+        let showsFavoriteBadge = grokRow && !ProjectCard.slim && !showsWorkingBadge && favorite
+        let tileFill: Color = {
+            if backed { return (colour ?? .clear).opacity(look.emoji != nil ? 0.32 : 0.20) }
+            if tintedTile, let colour { return colour.opacity(dark ? 0.16 : 0.11) }
+            if grokRow { return Color.hqFill3 }
+            return Color(uiColor: carded && !ProjectCard.soft ? ProjectCard.box : ProjectCard.boxOnPage)
+        }()
+        let tileEdge: Color? = {
+            if tintedTile, let colour { return colour.opacity(dark ? 0.28 : 0.22) }
+            if grokRow { return Color(uiColor: dark ? ChatPalette.strokeTertiary : ChatPalette.strokeSecondary) }
+            return ProjectCard.edge.map { Color(uiColor: $0) }
+        }()
+        let tileStrokeWidth: CGFloat = grokRow ? HQShape.pixel(displayScale) : HQShape.hairline
         return Group {
             if let emoji = look.emoji {
                 Text(emoji).font(.system(size: boxSize * 0.56))     // a11y-font-ok: sized to the face column, as the faces
             } else if let symbol = look.symbol {
                 Image(systemName: symbol)
-                    .font(.system(size: boxSize * 0.50, weight: .semibold))     // a11y-font-ok: sized to the face column, as the faces
+                    .font(.system(size: boxSize * 0.48, weight: .semibold))     // a11y-font-ok: sized to the face column, as the faces
                     .foregroundStyle(colour ?? Color.hqLabel2)
             } else {
                 Image(systemName: summary.home ? "house" : colour != nil ? "folder.fill" : "folder")
-                    .font(.system(size: boxSize * 0.52, weight: .medium))     // a11y-font-ok: sized to the face column, as the faces
+                    .font(.system(size: boxSize * (grokTwoLine ? 0.46 : 0.52), weight: .medium))     // a11y-font-ok: sized to the face column, as the faces
                     .foregroundStyle(colour ?? Color.hqLabel2)
             }
         }
@@ -874,15 +1108,48 @@ struct ProjectCardHeader: View {
             // [projects-tidy] Bare, the glyph starts on the column's leading edge (an emoji or a box stays centred).
             .frame(width: ProjectCard.slim ? ProjectCard.column : bare ? Self.quietColumn : boxSize, height: boxSize,
                    alignment: bare && look.emoji == nil && !backed ? .leading : .center)
-            .background(RoundedRectangle(cornerRadius: desk ? dp(6) : dp(8), style: .continuous)
-                .fill(backed ? (colour ?? .clear).opacity(look.emoji != nil ? 0.32 : 0.20)
-                             : Color(uiColor: carded && !ProjectCard.soft ? ProjectCard.box : ProjectCard.boxOnPage))
+            .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(tileFill)
                 .frame(width: backed && ProjectCard.slim ? boxSize : nil, height: backed && bare ? Self.quietColumn : nil)
                 .opacity((ProjectCard.slim || bare) && !backed ? 0 : 1))
             .overlay {
                 // The Desktop Look's page and card are close in light: its outline keeps the box.
-                if let edge = ProjectCard.edge, !bare || backed {
-                    RoundedRectangle(cornerRadius: desk ? 6 : 8, style: .continuous).strokeBorder(Color(uiColor: edge), lineWidth: HQShape.hairline)
+                if let tileEdge, !bare || backed {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(tileEdge, lineWidth: tileStrokeWidth)
+                        .opacity((ProjectCard.slim || bare) && !backed ? 0 : 1)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if showsWorkingBadge {
+                    Circle()
+                        .frame(width: dp(13), height: dp(13))
+                        .offset(x: dp(3.5), y: dp(3.5))
+                        .blendMode(.destinationOut)
+                } else if showsFavoriteBadge {
+                    Circle()
+                        .frame(width: dp(17), height: dp(17))
+                        .offset(x: dp(4), y: dp(4))
+                        .blendMode(.destinationOut)
+                }
+            }
+            .compositingGroup()
+            .overlay(alignment: .bottomTrailing) {
+                if showsWorkingBadge {
+                    Circle()
+                        .fill(Color.hqGreen)
+                        .frame(width: dp(9), height: dp(9))
+                        .frame(width: dp(13), height: dp(13))
+                        .offset(x: dp(3.5), y: dp(3.5))
+                } else if showsFavoriteBadge {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: dp(7.5), weight: .bold))     // a11y-font-ok, scale-ok: sized to the 14 pt icon corner badge
+                        .foregroundStyle(Color.hqOrange)
+                        .frame(width: dp(14), height: dp(14))
+                        .background(Circle().fill(Color(uiColor: ChatPalette.elevated)))
+                        .overlay(Circle().strokeBorder(Color(uiColor: ChatPalette.strokeSecondary), lineWidth: HQShape.pixel(displayScale)))
+                        .frame(width: dp(17), height: dp(17))
+                        .offset(x: dp(4), y: dp(4))
                 }
             }
             .accessibilityHidden(true)
@@ -891,12 +1158,15 @@ struct ProjectCardHeader: View {
     /// The time at a chat row's size on the far right, so a closed project's reads as Pinned's do (in the tint while
     /// it holds an unread chat, as an unread chat's time), the working dots and unread count before it.
     @ViewBuilder private func trailing(time showTime: Bool) -> some View {
+        let showsMenu = menuSpot && !grokRow
         HStack(spacing: 0) {
-            WorkingDots()
-                .modifier(ClosedRowOnly(shown: summary.collapsed && summary.working, anchor: .trailing,
-                                        gap: summary.unread > 0 ? 8 : 0, gapEdge: .trailing))
+            if !grokRow {
+                WorkingDots()
+                    .modifier(ClosedRowOnly(shown: summary.collapsed && summary.working, anchor: .trailing,
+                                            gap: summary.unread > 0 ? 8 : 0, gapEdge: .trailing))
+            }
             if summary.unread > 0 { ProjectCountBadge(count: summary.unread) }
-            if large && menuSpot {
+            if large && showsMenu {
                 // [header-menus] At the accessibility sizes the ⋯ goes under the time: beside it, the name lost the
                 // little room it has (a row read "1 › 4:04 AM ⋯", no name).
                 VStack(alignment: .trailing, spacing: 0) {
@@ -905,7 +1175,7 @@ struct ProjectCardHeader: View {
                 }
             } else {
                 if showTime { time }
-                if menuSpot { menuSpotView.padding(.leading, dp(8)) }
+                if showsMenu { menuSpotView.padding(.leading, dp(8)) }
             }
         }
     }
@@ -915,7 +1185,7 @@ struct ProjectCardHeader: View {
             Text(summary.time)
                 .font(Font.hq(desk ? .caption2 : DeviceWord.isMac ? .caption : ProjectCard.fresh ? .footnote : .subheadline))   // [card-gutters] as its chats' times
                 // [projects-tidy] The Mac's quiet row: the unread count beside it already says it in the tint.
-                .foregroundStyle(summary.unread > 0 && !quiet ? Color.hqTint : Color.hqLabel2)
+                .foregroundStyle(summary.unread > 0 && !quiet ? Color.hqTint : grokRow ? Color.hqLabel3 : Color.hqLabel2)
                 .monospacedDigit()
                 .lineLimit(1)
                 .fixedSize()   // [ui-sizing] whole: a long project name squeezed it to "Yest…"
