@@ -3095,7 +3095,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             && (session as? LiveChatSession)?.menus.isThread != true
     }
 
-    /// [compact-composer] Keeps the header model subtitle and the + button's YOLO indicator in step with model/style changes.
+    /// [compact-composer] Keeps the + button's YOLO indicator (and Mac's title bar) in step with model/style changes.
     func refreshModelChrome() {
         if let live = session as? LiveChatSession {
             composer.yoloActive = live.modelState.yolo
@@ -3122,18 +3122,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                 parts.append(ModelNames.displayModelName(state.model, provider: state.provider))   // [provider-manager]
             }
             subtitle = parts.isEmpty ? nil : parts.joined(separator: " · ")
-        }
-        #else
-        // [compact-composer] In Compact mode the model pill moves into +, so the header pill quietly shows the active
-        // model (and thinking effort when active) for glanceability without adding chrome to the message pill.
-        if ComposerStyle.isCompact, projectSubtitle == nil, !(session is ChatRoomSurface),
-           let state = (session as? ChatModelControlling)?.modelState, !state.model.isEmpty {
-            var parts = [subtitle].compactMap { $0 }
-            parts.append(ModelNames.displayModelName(state.model, provider: state.provider))
-            if !state.reasoningEffort.isEmpty && state.reasoningEffort != "none" {
-                parts.append(ModelNames.effortLabel(state.reasoningEffort))
-            }
-            subtitle = parts.joined(separator: " · ")
         }
         #endif
         if titleOverride != nil { subtitle = nil }   // [tasks-first] the page's own words stand alone (a task's list)
