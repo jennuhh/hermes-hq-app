@@ -63,6 +63,7 @@ public sealed class JobsListCache
         {
             // A failed read isn't kept: the next caller reads again.
             done.SetException(e);
+            _ = done.Task.Exception; // observe in case only the direct FetchAsync caller awaited it
             throw;
         }
         finally
