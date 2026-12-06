@@ -167,7 +167,7 @@ nonisolated enum ShoppingCards {
     static func product(_ o: [String: JSONValue]) -> Product? {
         let title = trimmed(o["title"]), store = trimmed(o["store"]), link = trimmed(o["url"])
         guard !title.isEmpty, !store.isEmpty, let url = https(link) else { return nil }
-        let price = amount(o["price"])
+        let price = nonNegativeAmount(o["price"])
         var images: [URL] = []
         for value in [o["image"]] + (o["images"]?.array ?? []).map(Optional.some) {
             if let url = https(trimmed(value)), !images.contains(url) { images.append(url) }
@@ -175,7 +175,7 @@ nonisolated enum ShoppingCards {
         let rating = amount(o["rating"]).map { min(5, max(0, $0)) }
         let reviews = amount(o["reviews"]).flatMap { $0 >= 0 && $0 < 1e12 ? Int($0) : nil }
         return Product(id: productId(title: title, store: store, url: link), title: cut(title, 160), store: cut(store, 60), url: url,
-                       price: price, currency: currency(o["currency"]), was: above(amount(o["was"]), price),
+                       price: price, currency: currency(o["currency"]), was: above(nonNegativeAmount(o["was"]), price),
                        images: Array(images.prefix(1 + maxImages)), brand: text(o["brand"], 60), rating: rating, reviews: reviews,
                        badge: text(o["badge"], 24), stock: stock(o["stock"]), delivery: text(o["delivery"], 80),
                        why: strings(o["why"], max: maxWhy, length: 120), caution: strings(o["caution"], max: maxCaution, length: 120),
@@ -187,8 +187,8 @@ nonisolated enum ShoppingCards {
     static func offer(_ o: [String: JSONValue]) -> Offer? {
         let store = trimmed(o["store"])
         guard !store.isEmpty, let url = https(trimmed(o["url"])) else { return nil }
-        let price = amount(o["price"])
-        return Offer(store: cut(store, 60), url: url, price: price, was: above(amount(o["was"]), price), stock: stock(o["stock"]),
+        let price = nonNegativeAmount(o["price"])
+        return Offer(store: cut(store, 60), url: url, price: price, was: above(nonNegativeAmount(o["was"]), price), stock: stock(o["stock"]),
                      delivery: text(o["delivery"], 80))
     }
 
@@ -200,13 +200,13 @@ nonisolated enum ShoppingCards {
 
     static func order(_ o: [String: JSONValue]) -> Order? {
         let store = trimmed(o["store"])
-        guard !store.isEmpty, let total = amount(o["total"]) else { return nil }
+        guard !store.isEmpty, let total = positiveAmount(o["total"]) else { return nil }
         let items: [Item] = (o["items"]?.array ?? []).compactMap { value in
             guard let i = value.object else { return nil }
             let title = trimmed(i["title"])
             guard !title.isEmpty else { return nil }
             let opts = pairs(i["options"], keys: ("name", "value"), max: maxOptions).map { Option(name: $0.0, value: $0.1) }
-            return Item(title: title, detail: text(i["detail"], 120), qty: quantity(i["qty"]), price: amount(i["price"]),
+            return Item(title: title, detail: text(i["detail"], 120), qty: quantity(i["qty"]), price: nonNegativeAmount(i["price"]),
                         image: https(trimmed(i["image"])), url: https(trimmed(i["url"])), options: opts)
         }
         guard !items.isEmpty else { return nil }
@@ -378,6 +378,16 @@ nonisolated enum ShoppingCards {
         return n
     }
 
+    private static func nonNegativeAmount(_ value: JSONValue?) -> Double? {
+        guard let n = amount(value), n >= 0 else { return nil }
+        return n
+    }
+
+    private static func positiveAmount(_ value: JSONValue?) -> Double? {
+        guard let n = amount(value), n > 0 else { return nil }
+        return n
+    }
+
     private static func above(_ was: Double?, _ price: Double?) -> Double? {
         guard let was, let price, was > price else { return nil }
         return was
@@ -389,8 +399,8 @@ nonisolated enum ShoppingCards {
     }
 
     private static func currency(_ value: JSONValue?) -> String {
-        let code = trimmed(value)
-        return code.count == 3 && code.allSatisfy(\.isLetter) ? code : "USD"
+        let code = trimmed(value).uppercased()
+        return code.count == 3 && code.unicodeScalars.allSatisfy({ $0.value >= 65 && $0.value <= 90 }) ? code : "USD"
     }
 
     private static func stock(_ value: JSONValue?) -> Stock {
@@ -398,7 +408,9 @@ nonisolated enum ShoppingCards {
     }
 
     private static func https(_ text: String) -> URL? {
-        guard text.lowercased().hasPrefix("https://"), let url = URL(string: text), url.host?.isEmpty == false else { return nil }
+        guard !text.isEmpty, text.count <= 2048,
+              let url = URL(string: text),
+              PublicHostPolicy.publicHTTPS(url) else { return nil }
         return url
     }
 
@@ -580,38 +592,49 @@ nonisolated enum ShoppingCards {
     struct Answers: Hashable, Sendable {
         /// Product id → what you asked for it.
         var asked: [String: Set<Ask>] = [:]
-        /// Order id → your answer (the newest wins).
+        /// Order id → your latest answer across the chat.
         var orders: [String: OrderAnswer] = [:]
-        /// Order call id → how its card stands.
+        /// Order call id → how its card stands (scoped positionally so re-issued identical orders start waiting).
         var orderStates: [String: OrderState] = [:]
+        /// Pre-parsed catalog products from `show_products` when the transcript also has `order_card` rows.
+        var catalogProducts: [Product] = []
     }
 
     /// Every answer of the chat's messages; `queued`: answers still waiting behind a running reply (they count too:
-    /// they are newer). An order card with no answer is waiting, unless a newer order card follows it (replaced).
+    /// they are newer). Each order answer applies to the most recent matching `order_card` emitted before it so a
+    /// re-issued order with the same total/items starts in `.waiting` instead of inheriting an earlier cancel/pay.
     static func answers(_ messages: [ChatMessage], queued: [String] = []) -> Answers {
         var out = Answers()
-        var orderCalls: [(callId: String, orderId: String)] = []
+        var orderCalls: [(callId: String, orderId: String, answer: OrderAnswer?)] = []
         func read(_ text: String) {
             if let found = productAnswer(in: text) { out.asked[found.id, default: []].insert(found.ask) }
-            if let found = orderAnswer(in: text) { out.orders[found.id] = found.answer }
+            if let found = orderAnswer(in: text) {
+                out.orders[found.id] = found.answer
+                if let idx = orderCalls.lastIndex(where: { $0.orderId == found.id }) {
+                    orderCalls[idx].answer = found.answer
+                }
+            }
         }
         for message in messages {
             for part in message.parts {
                 switch part {
                 case .text(let text) where message.role == .user: read(text)
                 case .tool(let call) where message.role == .assistant && call.name == orderTool:
-                    if let order = order(call) { orderCalls.append((call.id, order.id)) }
+                    if let order = order(call) { orderCalls.append((call.id, order.id, nil)) }
                 default: break
                 }
             }
         }
         queued.forEach(read)
         for (index, card) in orderCalls.enumerated() {
-            switch out.orders[card.orderId] {
+            switch card.answer {
             case .pay: out.orderStates[card.callId] = .approved
             case .cancel: out.orderStates[card.callId] = .cancelled
             case nil: out.orderStates[card.callId] = index < orderCalls.count - 1 ? .replaced : .waiting
             }
+        }
+        if !orderCalls.isEmpty {
+            out.catalogProducts = catalogProducts(in: messages)
         }
         return out
     }

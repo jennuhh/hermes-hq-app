@@ -221,19 +221,22 @@ nonisolated enum ProactiveDeckCards {
         return Deck(intro: said.isEmpty ? defaultIntro : said, tasks: tasks)
     }
 
-    private static let cutHead = try! NSRegularExpression(pattern: #"^\s*\{\s*"ok"\s*:\s*true\s*,"#)
+    private static let cutOk = try! NSRegularExpression(pattern: #""ok"\s*:\s*true\s*[,}]"#)
     private static let cutShown = try! NSRegularExpression(pattern: #""shown"\s*:\s*(\d{1,3})\s*[,}]"#)
 
-    /// A result the history page cut short: its start still says `"ok": true` and how many cards were `shown`. When
-    /// that count is every entry the bot proposed, each proposal was admitted, so the proposals are the deck. With
-    /// fewer shown than proposed there is no telling which were left out, and nothing is drawn.
+    /// A result the history page cut short: its header before `"tasks"` still says `"ok": true` and how many cards
+    /// were `shown` (in any key order, including sorted keys). When that count is every entry the bot proposed, each
+    /// proposal was admitted, so the proposals are the deck. With fewer shown than proposed there is no telling which
+    /// were left out, and nothing is drawn.
     private static func cut(_ text: String, args: [String: JSONValue]) -> Deck? {
-        let whole = NSRange(text.startIndex..., in: text)
-        guard cutHead.firstMatch(in: text, range: whole) != nil,
-              let match = cutShown.firstMatch(in: text, range: whole), let digits = Range(match.range(at: 1), in: text),
-              let shown = Int(text[digits]), shown > 0 else { return nil }
-        // The count is the result's own key, before the cards: never a number quoted inside a card's words.
-        if let cards = text.range(of: "\"tasks\""), cards.lowerBound < digits.lowerBound { return nil }
+        guard text.drop(while: \.isWhitespace).hasPrefix("{") else { return nil }
+        // Only inspect keys appearing before `"tasks"`, never a string quoted inside a card's words.
+        let head = text.range(of: "\"tasks\"").map { String(text[..<$0.lowerBound]) } ?? text
+        let headRange = NSRange(head.startIndex..., in: head)
+        guard cutOk.firstMatch(in: head, range: headRange) != nil,
+              let match = cutShown.firstMatch(in: head, range: headRange),
+              let digits = Range(match.range(at: 1), in: head),
+              let shown = Int(head[digits]), shown > 0 else { return nil }
         let proposals = proposed(args)
         guard args["tasks"]?.array?.count == shown, proposals.count == shown else { return nil }
         let said = prefix(collapse(args["intro"]?.string ?? ""), introLimit)

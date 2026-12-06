@@ -7,7 +7,7 @@ import Foundation
 import Synchronization
 
 nonisolated enum ProductPhotoParsing {
-    private static let scriptLD = TRx(#"<script\b[^>]*type\s*=\s*["']application/ld\+json["'][^>]*>([\s\S]*?)</script>"#, [.caseInsensitive])
+    private static let scriptLD = TRx(#"<script\b[^>]*type\s*=\s*["']application/ld\+json(?:\s*;[^"']*)?["'][^>]*>([\s\S]*?)</script>"#, [.caseInsensitive])
     private static let metaTag = TRx(#"<meta\b[^>]*>"#, [.caseInsensitive])
     private static let linkTag = TRx(#"<link\b[^>]*>"#, [.caseInsensitive])
     private static let baseTag = TRx(#"<base\b[^>]*>"#, [.caseInsensitive])
@@ -29,9 +29,9 @@ nonisolated enum ProductPhotoParsing {
     ]
     private static let metaImageKeys = ["og:image:secure_url", "og:image", "twitter:image", "twitter:image:src"]
 
-    /// True when `url` is obviously not a displayable product/hotel photo (page itself, SVG, favicon, logo, share banner).
+    /// True when `url` is obviously not a displayable product/hotel photo (page itself, non-public host, SVG, favicon, logo, share banner).
     static func isBadPhotoURL(_ url: URL, pageURL: URL? = nil) -> Bool {
-        guard url.scheme?.lowercased() == "https", let host = url.host, host.contains(".") else { return true }
+        guard PublicHostPolicy.publicHTTPS(url) else { return true }
         if let pageURL, normalized(url) == normalized(pageURL) { return true }
         let path = url.path.lowercased()
         let query = url.query ?? ""
@@ -129,6 +129,11 @@ nonisolated enum ProductPhotoParsing {
         }
     }
 
+    private static let skipLDKeys: Set<String> = [
+        "author", "publisher", "review", "reviews", "creator", "brand", "organization",
+        "provider", "seller", "manufacturer", "breadcrumb", "breadcrumblist",
+    ]
+
     private static func walkLD(_ node: Any, primary: inout [String], secondary: inout [String]) {
         if let arr = node as? [Any] {
             for item in arr { walkLD(item, primary: &primary, secondary: &secondary) }
@@ -151,7 +156,8 @@ nonisolated enum ProductPhotoParsing {
             guard let value = dict[key] else { continue }
             if matched { collectLDURLs(value, into: &primary) } else { collectLDURLs(value, into: &secondary) }
         }
-        for value in dict.values {
+        for (key, value) in dict {
+            guard !skipLDKeys.contains(key.lowercased()) else { continue }
             if value is [String: Any] || value is [Any] {
                 walkLD(value, primary: &primary, secondary: &secondary)
             }
@@ -165,6 +171,8 @@ actor ProductPhotoResolver {
     static let maxPages = 64
     static let maxInFlight = 3
     static let maxCooling = 128
+    static let maxFailed = 256
+    static let refusalTTL: Duration = .seconds(300)
 
     private enum Outcome: Sendable {
         case ok([URL])
@@ -178,7 +186,7 @@ actor ProductPhotoResolver {
     private let retryAfter: Duration
     private var pages: [String: [URL]] = [:]
     private var pageOrder: [String] = []
-    private var failed: Set<String> = []
+    private var failed: [String: ContinuousClock.Instant] = [:]
     private var cooling: [String: ContinuousClock.Instant] = [:]
     private var flights: [String: Task<Outcome, Never>] = [:]
     private var active = 0
@@ -215,6 +223,7 @@ actor ProductPhotoResolver {
         var seenImages: Set<URL> = []
         var out: [URL] = []
         for page in pageURLs {
+            if Task.isCancelled { return out }
             let raw = page.absoluteString
             guard !seenPages.contains(raw) else { continue }
             seenPages.insert(raw)
@@ -233,20 +242,23 @@ actor ProductPhotoResolver {
     func candidates(for url: URL) async -> [URL] {
         let raw = url.absoluteString
         if let hit = pages[raw] { touch(raw); return hit }
-        if failed.contains(raw) { return [] }
+        if let until = failed[raw] {
+            if ContinuousClock.now < until { return [] }
+            failed[raw] = nil
+        }
         if let flight = flights[raw] { return await flight.value.urls }
         if let until = cooling[raw] {
             if ContinuousClock.now < until { return [] }
             cooling[raw] = nil
         }
-        guard PublicHostPolicy.publicHTTPS(url) else { failed.insert(raw); return [] }
+        guard PublicHostPolicy.publicHTTPS(url) else { rememberFailed(raw); return [] }
         let task = Task<Outcome, Never> { await self.load(url) }
         flights[raw] = task
         let outcome = await task.value
         flights[raw] = nil
         switch outcome {
         case .ok(let urls): store(raw, urls)
-        case .refused: failed.insert(raw)
+        case .refused: rememberFailed(raw)
         case .transient: cool(raw)
         }
         return outcome.urls
@@ -263,6 +275,13 @@ actor ProductPhotoResolver {
         guard !LinkPreviewParsing.isSignInArrival(result.url) else { return .refused }
         let found = ProductPhotoParsing.photoCandidates(fromHTML: html, pageURL: result.url.absoluteString)
         return found.isEmpty ? .refused : .ok(found)
+    }
+
+    private func rememberFailed(_ key: String) {
+        failed[key] = ContinuousClock.now + Self.refusalTTL
+        while failed.count > Self.maxFailed, let soonest = failed.min(by: { $0.value < $1.value })?.key {
+            failed[soonest] = nil
+        }
     }
 
     private func cool(_ key: String) {
@@ -285,7 +304,7 @@ actor ProductPhotoResolver {
     }
 
     private func enter() async {
-        if active >= Self.maxInFlight { await withCheckedContinuation { waiters.append($0) } }
+        while active >= Self.maxInFlight { await withCheckedContinuation { waiters.append($0) } }
         active += 1
     }
 

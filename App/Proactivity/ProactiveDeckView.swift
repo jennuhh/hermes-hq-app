@@ -189,6 +189,8 @@ nonisolated enum ProactiveDeckLayout {
         switch state {
         case .began, .changed: return .follow
         case .ended:
+            if translationX > swipeDistance && velocityX < -swipeSpeed { return .back }
+            if translationX < -swipeDistance && velocityX > swipeSpeed { return .back }
             if translationX > swipeDistance || velocityX > swipeSpeed { return .start }
             if translationX < -swipeDistance || velocityX < -swipeSpeed { return .hide }
             return .back
@@ -500,13 +502,19 @@ nonisolated enum ProactiveDeckLayout {
 
         // Accessibility
         frontCard.isAccessibilityElement = false
+        introLabel.isAccessibilityElement = !introPill.isHidden
+        countLabel.isAccessibilityElement = !countLabel.isHidden
         titleLabel.isAccessibilityElement = true
         titleLabel.accessibilityLabel = "\(top.title). \(top.pitch)" + (top.source.map { " \($0)." } ?? "")
         pitchLabel.isAccessibilityElement = false
         sourceLabel.isAccessibilityElement = false
         hideButton.accessibilityLabel = "Hide \(top.title)"
         startButton.accessibilityLabel = "Start \(top.title)"
-        accessibilityElements = [titleLabel, hideButton, startButton]
+        var spokenElements: [Any] = []
+        if !introPill.isHidden { spokenElements.append(introLabel) }
+        if !countLabel.isHidden { spokenElements.append(countLabel) }
+        spokenElements.append(contentsOf: [titleLabel, hideButton, startButton])
+        accessibilityElements = spokenElements
     }
 
     private func configureButtons(font: UIFont) {
@@ -718,6 +726,7 @@ nonisolated enum ProactiveDeckLayout {
     func land(_ leaving: Flight, finished: Bool) {
         guard flight == leaving else { return }
         flight = nil
+        animatingOut = false
         guard Self.lands(leaving, finished: finished, on: row), let row,
               let task = row.pendingTasks.first(where: { $0.id == leaving.taskId }) else {
             rest()
@@ -729,6 +738,11 @@ nonisolated enum ProactiveDeckLayout {
             onStart?(row, task)
         } else {
             onHide?(row, task)
+        }
+        // If the handler refused (e.g., view-only room) and left this same card on top, bring it back cleanly
+        // instead of leaving the deck blank with an invisible off-screen front card.
+        if self.row?.rowId == row.rowId && self.row?.pendingTasks.first?.id == leaving.taskId && frontCard.alpha < 0.5 {
+            rest()
         }
     }
 }

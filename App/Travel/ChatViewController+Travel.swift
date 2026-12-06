@@ -28,8 +28,9 @@ extension ChatViewController {
         guard card.flights.flights.indices.contains(index) else { return }
         let flight = card.flights.flights[index]
         let live = TravelCards.answers(session.messages, queued: travelQueuedTexts)
-        let asks = card.asks(flight).union(live.asked[flight.id] ?? [])
-        let bookingLocked = card.bookingInFlight || card.flights.flights.contains { live.asked[$0.id]?.contains(.book) == true }
+        let scoped = live.asked(for: card.cardKey, ids: card.flights.flights.map(\.id))
+        let asks = card.asks(flight).union(scoped[flight.id] ?? [])
+        let bookingLocked = card.bookingInFlight || card.flights.flights.contains { scoped[$0.id]?.contains(.book) == true }
         AppLog.trace("travel", "flight \(AppLog.tag(flight.id)) opened \(logTag)")
         FlightDetailSheet.present(flight, asks: asks, bookingLocked: bookingLocked, from: self) { [weak self] ask in
             self?.travelAskFlight(card, index: index, ask: ask)
@@ -40,10 +41,9 @@ extension ChatViewController {
         guard card.flights.flights.indices.contains(index) else { return }
         let flight = card.flights.flights[index]
         let live = TravelCards.answers(session.messages, queued: travelQueuedTexts)
-        let asks = card.asks(flight).union(live.asked[flight.id] ?? [])
+        let scoped = live.asked(for: card.cardKey, ids: card.flights.flights.map(\.id))
+        let asks = card.asks(flight).union(scoped[flight.id] ?? [])
         guard !asks.contains(ask) else { return }
-        let bookingLocked = card.bookingInFlight || card.flights.flights.contains { live.asked[$0.id]?.contains(.book) == true }
-        if ask == .book && bookingLocked { return }
         AppLog.trace("travel", "flight \(AppLog.tag(flight.id)) \(ask.rawValue) \(logTag)")
         Haptics.play(.selection)
         let text = TravelCards.message(ask, flight: flight)
@@ -55,10 +55,11 @@ extension ChatViewController {
         guard card.hotels.hotels.indices.contains(index) else { return }
         let hotel = card.hotels.hotels[index]
         let live = TravelCards.answers(session.messages, queued: travelQueuedTexts)
-        let asks = card.asks(hotel).union(live.asked[hotel.id] ?? [])
-        let bookingLocked = card.bookingInFlight || card.hotels.hotels.contains { live.asked[$0.id]?.contains(.book) == true }
+        let scoped = live.asked(for: card.cardKey, ids: card.hotels.hotels.map(\.id))
+        let asks = card.asks(hotel).union(scoped[hotel.id] ?? [])
+        let bookingLocked = card.bookingInFlight || card.hotels.hotels.contains { scoped[$0.id]?.contains(.book) == true }
         AppLog.trace("travel", "hotel \(AppLog.tag(hotel.id)) opened \(logTag)")
-        HotelDetailSheet.present(hotel, asks: asks, bookingLocked: bookingLocked, from: self) { [weak self] ask in
+        HotelDetailSheet.present(hotel, trip: card.hotels, asks: asks, bookingLocked: bookingLocked, from: self) { [weak self] ask in
             self?.travelAskHotel(card, index: index, ask: ask)
         }
     }
@@ -67,13 +68,12 @@ extension ChatViewController {
         guard card.hotels.hotels.indices.contains(index) else { return }
         let hotel = card.hotels.hotels[index]
         let live = TravelCards.answers(session.messages, queued: travelQueuedTexts)
-        let asks = card.asks(hotel).union(live.asked[hotel.id] ?? [])
+        let scoped = live.asked(for: card.cardKey, ids: card.hotels.hotels.map(\.id))
+        let asks = card.asks(hotel).union(scoped[hotel.id] ?? [])
         guard !asks.contains(ask) else { return }
-        let bookingLocked = card.bookingInFlight || card.hotels.hotels.contains { live.asked[$0.id]?.contains(.book) == true }
-        if ask == .book && bookingLocked { return }
         AppLog.trace("travel", "hotel \(AppLog.tag(hotel.id)) \(ask.rawValue) \(logTag)")
         Haptics.play(.selection)
-        let text = TravelCards.message(ask, hotel: hotel)
+        let text = TravelCards.message(ask, hotel: hotel, trip: card.hotels)
         sendFromCard(text, display: text)
         rebuildMessage(card.messageId)
     }

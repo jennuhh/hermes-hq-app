@@ -371,12 +371,7 @@ struct CatalogBrowseView: View {
     static let shared = CatalogLogoStore()
     private let cache = NSCache<NSString, UIImage>()
     private var misses: Set<String> = []
-    private let diskDirectory: URL? = {
-        guard let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-        let dir = root.appendingPathComponent("CatalogLogos", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }()
+    private let diskDirectory: URL?
     /// A key no source gave a definite answer for (offline, a timeout) is not asked again before this time, so a row
     /// scrolled back into view while offline does not send its requests again.
     private var retryAfter: [String: Date] = [:]
@@ -386,6 +381,30 @@ struct CatalogBrowseView: View {
     private var placeholderTask: Task<Data?, Never>?
     private var placeholderFailedAt: Date?
     private let session: URLSession
+    private let checksPublicDNS: Bool
+    private static let maxMemoEntries = 512
+
+    /// Redirect delegate that enforces `PublicHostPolicy.allowed` and blocks HTTP downgrades on logo fetches.
+    private final class PublicRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            guard let next = request.url, PublicHostPolicy.publicHTTPS(next) else {
+                completionHandler(nil)
+                return
+            }
+            Task {
+                guard await PublicHostPolicy.allowed(next) else {
+                    completionHandler(nil)
+                    return
+                }
+                var clean = request
+                clean.httpShouldHandleCookies = false
+                clean.setValue(nil, forHTTPHeaderField: "Cookie")
+                clean.setValue(nil, forHTTPHeaderField: "Authorization")
+                completionHandler(clean)
+            }
+        }
+    }
 
     /// What one logo request came back with: a picture, a definite answer that is not one (another status, not an
     /// image), or no answer at all (offline, a timeout, a cancelled row), which is tried again next time.
@@ -393,18 +412,29 @@ struct CatalogBrowseView: View {
 
     init(session: URLSession? = nil) {
         cache.countLimit = 160
+        self.checksPublicDNS = (session == nil)
+        if session == nil, let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            let dir = root.appendingPathComponent("CatalogLogos", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            self.diskDirectory = dir
+        } else {
+            self.diskDirectory = nil
+        }
         self.session = session ?? {
             let config = URLSessionConfiguration.ephemeral
             config.timeoutIntervalForRequest = 10
             config.httpCookieStorage = nil
-            return URLSession(configuration: config)
+            config.httpShouldSetCookies = false
+            config.urlCredentialStorage = nil
+            return URLSession(configuration: config, delegate: PublicRedirectDelegate(), delegateQueue: nil)
         }()
     }
 
     private func diskURL(for key: String) -> URL? {
         guard let diskDirectory else { return nil }
         let safe = key.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? String($0) : "_" }.joined()
-        return diskDirectory.appendingPathComponent(String(safe.prefix(96)) + ".png")
+        let digest = MediaStore.hash(key).prefix(12)
+        return diskDirectory.appendingPathComponent("\(String(safe.prefix(64)))-\(digest).png")
     }
 
     /// Synchronous lookup (memory cache, then disk cache) so scrolled chat rows paint cached brand logos on frame 0.
@@ -481,7 +511,13 @@ struct CatalogBrowseView: View {
         }
         // A cancelled row (scrolled away mid-read) starts no wait: it loads when it comes back.
         if !Task.isCancelled {
-            if definite { misses.insert(key) } else { retryAfter[key] = Date().addingTimeInterval(retryGap) }
+            if definite {
+                if misses.count >= Self.maxMemoEntries { misses.removeAll(keepingCapacity: true) }
+                misses.insert(key)
+            } else {
+                if retryAfter.count >= Self.maxMemoEntries { retryAfter.removeAll(keepingCapacity: true) }
+                retryAfter[key] = Date().addingTimeInterval(retryGap)
+            }
         }
         return nil
     }
@@ -499,7 +535,11 @@ struct CatalogBrowseView: View {
     }
 
     func fetch(_ url: URL) async -> Fetched {
-        guard let (data, response) = try? await session.data(from: url), let http = response as? HTTPURLResponse else { return .failed }
+        guard PublicHostPolicy.publicHTTPS(url) else { return .answered }
+        if checksPublicDNS, !(await PublicHostPolicy.allowed(url)) { return .answered }
+        var req = URLRequest(url: url)
+        req.httpShouldHandleCookies = false
+        guard let (data, response) = try? await session.data(for: req), let http = response as? HTTPURLResponse else { return .failed }
         if http.statusCode >= 500 || http.statusCode == 429 { return .failed }
         let type = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
         guard http.statusCode == 200, data.count <= 256 * 1024, type.hasPrefix("image/") else { return .answered }

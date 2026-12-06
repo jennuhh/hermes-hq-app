@@ -50,7 +50,9 @@ nonisolated extension PromptRows {
         case ShoppingCards.orderTool:
             guard let order = ShoppingCards.order(call) else { return nil }
             let id = "\(message.id)|order\(call.id)"
-            let history = ShoppingCards.catalogProducts(in: input.messages)
+            let history = input.shopping.catalogProducts.isEmpty
+                ? ShoppingCards.catalogProducts(in: input.messages)
+                : input.shopping.catalogProducts
             let card = OrderCardRow(order: order, rowId: id, messageId: message.id,
                                     state: input.shopping.orderStates[call.id] ?? .waiting,
                                     openableItems: ShoppingCards.openableItemIndices(in: order, matching: history))

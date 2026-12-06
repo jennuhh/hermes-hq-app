@@ -119,9 +119,20 @@ nonisolated enum RosterPreview {
     }
 
     private static let note = JSRegex(#"\[\s*(?:system(?: note)?|runtime note|note to self|context|internal)\s*:[^\]]*(?:\]|\z)"#, "i")
+    private static let cardWireTag = JSRegex(#"^\s*\[Hermes HQ\s+[a-z]+(?:\s+[^\]]*)?(?:\]|\z)\s*"#, "i")
     private static let sentinel = JSRegex(#"\[\s*(?:SILENT|CRON_FAILURE|NO_REPLY|SYSTEM)\s*\]"#, "i")
     private static let scheduler = JSRegex(#"\n?#{1,3}\s*Run Context[\s\S]*\z"#, "i")
     private static let silentOnly = JSRegex(#"^\s*\[\s*SILENT\s*\]\s*\z"#, "i")
+
+    /// Human-readable bubble wording for any synthetic rich-card wire answer (`[Hermes HQ ...]`).
+    static func cardBubbleWords(_ raw: String) -> String? {
+        DraftCards.bubbleWords(raw)
+            ?? ShoppingCards.bubbleWords(raw)
+            ?? TravelCards.bubbleWords(raw)
+            ?? AskCards.bubbleWords(raw)
+            ?? ProactiveDeckCards.bubbleWords(raw)
+            ?? ClarifyLate.bubbleWords(raw)
+    }
 
     /// The machine-free text of a preview ("" when nothing human is left); a model switch reads as the chat's marker.
     /// A bare [SILENT] is "" too (UX study #210): the chat hides that line unless it answers your own message, so the
@@ -130,7 +141,9 @@ nonisolated enum RosterPreview {
         let value = raw ?? ""
         if Hydration.isSilenceMarker(value) { return "" }   // a bare NO_REPLY, as the chat hides it
         if modelSwitchCut.test(value) { return rowPreview(value, model: model).trimmingCharacters(in: .whitespacesAndNewlines) }
-        return stripMarkdown(sentinel.replaceAll(note.replaceAll(scheduler.replace(value, ""), " "), " "))
+        if let card = cardBubbleWords(value) { return stripMarkdown(card) }
+        let withoutCardTag = cardWireTag.replace(value, "")
+        return stripMarkdown(sentinel.replaceAll(note.replaceAll(scheduler.replace(withoutCardTag, ""), " "), " "))
     }
 
     /// [botsaid] A message another bot delivered ("Message from agent 'ivy': …").

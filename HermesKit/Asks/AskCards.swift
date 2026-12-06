@@ -253,7 +253,9 @@ nonisolated enum AskCards {
     }
 
     private static func https(_ text: String) -> URL? {
-        guard text.lowercased().hasPrefix("https://"), let url = URL(string: text), url.host?.isEmpty == false else { return nil }
+        guard !text.isEmpty, text.count <= 2048,
+              let url = URL(string: text),
+              PublicHostPolicy.publicHTTPS(url) else { return nil }
         return url
     }
 
@@ -470,7 +472,7 @@ nonisolated enum AskCards {
         case .sent(let n, let line, _):
             // [asks v2] "Yes · Send the reply", or "Yes · Send it with my edits".
             let words = choiceWords(line)
-            let send = text.contains("]\n" + editedLead) ? "Send it with my edits" : "Send the reply"
+            let send = secondLine(text).hasPrefix(editedLead) ? "Send it with my edits" : "Send the reply"
             return (words.isEmpty ? "Choice \(n)" : words) + " · " + send
         }
     }

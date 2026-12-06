@@ -180,8 +180,8 @@ nonisolated enum ImageMarkupRenderer {
 /// The strokes and pins, drawn over the photo. The photo itself sits in an image view under this one (the editor
 /// lays both out the same), so a stroke in progress redraws a few lines, not a 12-megapixel picture, on every move.
 final class ImageMarkupCanvasView: UIView {
-    var image: UIImage { didSet { settled = nil; setNeedsLayout(); setNeedsDisplay() } }
-    var document = ImageMarkupDocument() { didSet { settled = nil; onChange?(); setNeedsDisplay() } }
+    var image: UIImage { didSet { settled = nil; setNeedsLayout(); setNeedsDisplay(); refreshPinAccessibility() } }
+    var document = ImageMarkupDocument() { didSet { settled = nil; onChange?(); setNeedsDisplay(); refreshPinAccessibility() } }
     var tool: ImageMarkupTool = .pen
     var color: ImageMarkupColor = .red
     var onChange: (() -> Void)?
@@ -311,6 +311,44 @@ final class ImageMarkupCanvasView: UIView {
         Haptics.play(.light)
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        refreshPinAccessibility()
+    }
+
+    private func refreshPinAccessibility() {
+        let target = imageRect
+        guard !document.pins.isEmpty, target.width >= 1, target.height >= 1 else {
+            accessibilityElements = nil
+            return
+        }
+        let diameter = max(44, ImageMarkupRenderer.badgeDiameter(forMinSide: min(target.width, target.height)))
+        accessibilityElements = document.pins.map { pin in
+            let el = PinAccessibilityElement(accessibilityContainer: self) { [weak self] in
+                self?.onPinTap?(pin.point, pin)
+                return true
+            }
+            let pt = pin.point.cgPoint(in: target.size)
+            let frame = CGRect(x: target.minX + pt.x - diameter / 2, y: target.minY + pt.y - diameter / 2,
+                               width: diameter, height: diameter)
+            el.accessibilityFrameInContainerSpace = frame
+            el.accessibilityLabel = pin.note.isEmpty ? "Pin \(pin.number)" : "Pin \(pin.number): \(pin.note)"
+            el.accessibilityHint = "Double-tap to edit or remove pin"
+            el.accessibilityTraits = .button
+            el.accessibilityIdentifier = "markup.pin.\(pin.number)"
+            return el
+        }
+    }
+
+    private final class PinAccessibilityElement: UIAccessibilityElement {
+        private let onActivatePin: () -> Bool
+        init(accessibilityContainer container: Any, onActivate: @escaping () -> Bool) {
+            self.onActivatePin = onActivate
+            super.init(accessibilityContainer: container)
+        }
+        override func accessibilityActivate() -> Bool { onActivatePin() }
+    }
+
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         activeStroke = nil
         setNeedsDisplay()
@@ -345,6 +383,9 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
     private var undoItem: UIBarButtonItem!
     private var redoItem: UIBarButtonItem!
     private var clearItem: UIBarButtonItem!
+    /// Unshrunk canvas short side captured while the keyboard is hidden so tapping "Use Markup" while typing a note
+    /// doesn't export pin badges at 2–3× scale.
+    private var restingCanvasMinSide: CGFloat = 0
 
     init(image: UIImage, mode: Mode = .sendToChat, onComplete: @escaping (UIImage, String) -> Void) {
         self.sourceImage = image
@@ -634,9 +675,19 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
         return true
     }
 
-    /// Cancel with marks on the picture asks first: one stray tap shouldn't throw the drawing away.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if !noteField.isFirstResponder {
+            let s = canvas.imageRect.size
+            let side = min(s.width, s.height)
+            if side > 1 { restingCanvasMinSide = side }
+        }
+    }
+
+    /// Cancel with marks or a typed edit note asks first: one stray tap shouldn't throw work away.
     private func cancelTapped() {
-        guard !canvas.document.isEmpty else { dismiss(animated: true); return }
+        let hasNote = !(noteField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard !canvas.document.isEmpty || hasNote else { dismiss(animated: true); return }
         let sheet = UIAlertController(title: nil, message: "Discard your markup?", preferredStyle: .actionSheet)
         sheet.addAction(UIAlertAction(title: "Discard Markup", style: .destructive) { [weak self] _ in self?.dismiss(animated: true) })
         sheet.addAction(UIAlertAction(title: "Keep Editing", style: .cancel))
@@ -646,8 +697,10 @@ final class ImageMarkupController: UIViewController, UITextFieldDelegate {
 
     private func finishMarkup() {
         let shown = canvas.imageRect.size
+        let liveSide = min(shown.width, shown.height)
+        let exportMinSide = restingCanvasMinSide > 1 ? max(restingCanvasMinSide, liveSide) : liveSide
         let composited = ImageMarkupRenderer.composite(image: sourceImage, document: canvas.document,
-                                                       displayMinSide: min(shown.width, shown.height))
+                                                       displayMinSide: exportMinSide)
         let prompt = ImageMarkupPrompt.compose(note: noteField.text ?? "", pins: canvas.document.pins,
                                                hasMarks: !canvas.document.isEmpty)
         Haptics.play(.success)

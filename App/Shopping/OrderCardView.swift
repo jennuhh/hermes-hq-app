@@ -68,17 +68,36 @@ nonisolated enum OrderCardLayout {
         let amountFont = PromptFonts.tabular(.subheadline, category)
         let ink = settled ? ChatPalette.label2 : ChatPalette.label
 
-        /// A line with words at the leading edge and an amount at the trailing edge; the words take one line.
+        /// A line with words at the leading edge and an amount at the trailing edge; stacks the amount below the words
+        /// when accessibility text sizes make them too wide to share a line without colliding.
         func line(_ words: String, _ font: UIFont, _ color: UIColor, amount: String?, amountFont: UIFont, amountColor: UIColor, trailingReserve: CGFloat = 0) {
-            var right: CGFloat = trailingReserve
+            let usableW = max(40, innerW - trailingReserve)
+            let ax = category.isAccessibilityCategory
             if let amount {
                 let a = TextKitLayout(PromptLayout.text(amount, amountFont, amountColor), width: nil)
-                let ax = x + innerW - trailingReserve - a.size.width
-                right = a.size.width + dp(10) + trailingReserve
-                texts.append(PromptPlacedText(text: a, frame: CGRect(x: ax, y: y, width: a.size.width, height: a.size.height)))
+                let availForWords = usableW - a.size.width - dp(10)
+                let naturalWordsW = ceil((words as NSString).size(withAttributes: [.font: font]).width)
+                let canShareLine = availForWords >= dp(72) && (!ax || availForWords >= min(naturalWordsW, usableW * 0.65))
+                if canShareLine {
+                    let axX = x + usableW - a.size.width
+                    let (w, _) = PromptLayout.clamped(PromptLayout.text(words, font, color), width: availForWords, maxLines: 1)
+                    texts.append(PromptPlacedText(text: a, frame: CGRect(x: axX, y: y, width: a.size.width, height: a.size.height)))
+                    texts.append(PromptPlacedText(text: w, frame: CGRect(x: x, y: y, width: availForWords, height: w.size.height)))
+                    y += max(w.size.height, a.size.height, ceil(font.lineHeight))
+                    return
+                }
+                let (w, _) = PromptLayout.clamped(PromptLayout.text(words, font, color), width: usableW, maxLines: 2)
+                texts.append(PromptPlacedText(text: w, frame: CGRect(x: x, y: y, width: usableW, height: w.size.height)))
+                y += max(w.size.height, ceil(font.lineHeight)) + dp(2)
+                let (clampedA, _) = PromptLayout.clamped(PromptLayout.text(amount, amountFont, amountColor), width: usableW, maxLines: 1)
+                let aw = min(usableW, clampedA.size.width)
+                let axX = x + max(0, usableW - aw)
+                texts.append(PromptPlacedText(text: clampedA, frame: CGRect(x: axX, y: y, width: aw, height: clampedA.size.height)))
+                y += max(clampedA.size.height, ceil(amountFont.lineHeight))
+                return
             }
-            let (w, _) = PromptLayout.clamped(PromptLayout.text(words, font, color), width: max(40, innerW - right), maxLines: 1)
-            texts.append(PromptPlacedText(text: w, frame: CGRect(x: x, y: y, width: max(40, innerW - right), height: w.size.height)))
+            let (w, _) = PromptLayout.clamped(PromptLayout.text(words, font, color), width: usableW, maxLines: ax ? 2 : 1)
+            texts.append(PromptPlacedText(text: w, frame: CGRect(x: x, y: y, width: usableW, height: w.size.height)))
             y += max(w.size.height, ceil(font.lineHeight))
         }
 
@@ -92,19 +111,20 @@ nonisolated enum OrderCardLayout {
             line("\(item.qty) × \(item.title)", body, openable && !settled ? ChatPalette.tintText : ink,
                  amount: price, amountFont: amountFont, amountColor: ink, trailingReserve: reserve)
             if !item.detail.isEmpty {
-                let (d, _) = PromptLayout.clamped(PromptLayout.text(item.detail, small, ChatPalette.label2), width: max(40, innerW - reserve), maxLines: 1)
+                let (d, _) = PromptLayout.clamped(PromptLayout.text(item.detail, small, ChatPalette.label2), width: max(40, innerW - reserve), maxLines: category.isAccessibilityCategory ? 2 : 1)
                 texts.append(PromptPlacedText(text: d, frame: CGRect(x: x, y: y, width: max(40, innerW - reserve), height: d.size.height)))
                 y += d.size.height
             }
             if openable {
-                let itemHeight = max(32, y - itemTop)
-                let midY = itemTop + itemHeight / 2
+                let rowHeight = max(dp(36), y - itemTop)
+                let midY = itemTop + rowHeight / 2
                 symbols.append(PromptSymbol(frame: CGRect(x: x + innerW - chevronSide, y: midY - chevronSide / 2, width: chevronSide, height: chevronSide),
                                             name: "chevron.right", style: .quiet))
-                let hitFrame = CGRect(x: x - 6, y: itemTop - dp(3), width: innerW + 12, height: max(36, y - itemTop + dp(6)))
+                let hitFrame = CGRect(x: x - dp(6), y: itemTop, width: innerW + dp(12), height: rowHeight)
                 itemHits.append(OrderCardGeometry.ItemHit(index: index, frame: hitFrame, title: item.title))
+                y = itemTop + rowHeight
             }
-            y += 4
+            y += dp(4)
             spoken.append(["\(item.qty) \(item.title)", item.detail, price ?? ""].filter { !$0.isEmpty }.joined(separator: ", "))
         }
         if !o.charges.isEmpty {

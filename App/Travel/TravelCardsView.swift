@@ -21,7 +21,7 @@ nonisolated struct TravelCardType {
     var chip: UIFont { PromptFonts.font(.footnote, category, weight: .medium, cap: 24) }
     /// Lines a note above the cards may take.
     var noteLines: Int { big ? 4 : 3 }
-    var chipHeight: CGFloat { max(32, Self.line(chip) + 14) }
+    var chipHeight: CGFloat { max(dp(32), Self.line(chip) + dp(14)) }
 
     static func line(_ font: UIFont) -> CGFloat { ceil(font.lineHeight) }
 
@@ -74,7 +74,9 @@ nonisolated struct TravelCardType {
         let font = type.chip
         for (text, frame) in laid.frames {
             let btn = UIButton(type: .system).hqPad()
-            var cfg = UIButton.Configuration.tinted()
+            var cfg = UIButton.Configuration.filled()
+            cfg.baseBackgroundColor = ChatPalette.fill2
+            cfg.baseForegroundColor = ChatPalette.label
             cfg.title = text
             cfg.cornerStyle = .capsule
             cfg.contentInsets = NSDirectionalEdgeInsets(top: dp(6), leading: dp(12), bottom: dp(6), trailing: dp(12))
@@ -104,7 +106,7 @@ nonisolated struct TravelCardType {
 }
 
 /// Interactive card tile control used for flight rows and hotel tiles: dims on iOS press, keeps crisp hover/press fill on Mac.
-private final class TravelCardControl: UIControl {
+private class TravelCardControl: UIControl {
     override init(frame: CGRect) {
         super.init(frame: frame)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (control: TravelCardControl, _) in
@@ -166,8 +168,8 @@ nonisolated enum FlightsCardLayout {
     /// details and the price each on their own line.
     static func rowHeight(_ type: TravelCardType) -> CGFloat {
         let line = TravelCardType.line
-        if type.big { return line(type.title) * 2 + line(type.body) * 2 + line(type.price) + 4 * 3 + 22 }
-        return max(76, line(type.title) + line(type.body) + line(type.small) + 2 * 2 + 22)
+        if type.big { return line(type.title) * 2 + line(type.body) * 2 + line(type.price) + 4 * dp(3) + dp(22) }
+        return max(dp(76), line(type.title) + line(type.body) + line(type.small) + 2 * dp(2) + dp(22))
     }
 
     static func pieces(_ card: FlightsCardRow, width: CGFloat, category: UIContentSizeCategory) -> Pieces {
@@ -177,11 +179,11 @@ nonisolated enum FlightsCardLayout {
         if !f.step.isEmpty { p.step = TravelCardType.line(type.smallStrong) }
         if !f.note.isEmpty { p.note = TravelCardType.height(f.note, type.body, width: width, maxLines: type.noteLines) }
         if !f.relaxedFilters.isEmpty {
-            p.relaxed = TravelCardType.height(relaxedWords(f), type.smallStrong, width: width - dp(20), maxLines: type.noteLines) + 12
+            p.relaxed = TravelCardType.height(relaxedWords(f), type.smallStrong, width: width - dp(20), maxLines: type.noteLines) + dp(12)
         }
         p.rows = card.expanded ? f.flights.count : min(shown, f.flights.count)
         p.row = rowHeight(type)
-        if f.flights.count > shown { p.more = max(30, TravelCardType.line(type.bodyStrong) + 10) }
+        if f.flights.count > shown { p.more = max(dp(30), TravelCardType.line(type.bodyStrong) + dp(10)) }
         if !f.followUps.isEmpty { p.chips = TravelCardType.chipLayout(f.followUps, width: width, type: type).height }
         return p
     }
@@ -198,13 +200,12 @@ nonisolated enum FlightsCardLayout {
             travel: .flights(geo),
             accessibility: "\(f.flights.count) flights"
         )
-        return RowLayout(height: ceil(gap + dp(6) + inner + 8), content: .prompt(layout))
+        return RowLayout(height: ceil(gap + dp(6) + inner + dp(8)), content: .prompt(layout))
     }
 }
 
 final class FlightsCardView: UIView {
     var onOpenFlight: ((Int) -> Void)?
-    var onBookFlight: ((Int) -> Void)?
     var onFollowUp: ((String) -> Void)?
     var onToggle: (() -> Void)?
 
@@ -322,7 +323,13 @@ final class FlightsCardView: UIView {
         control.applyCardChrome(traits: traitCollection)
         control.isAccessibilityElement = true
         control.accessibilityTraits = .button
-        control.accessibilityLabel = "\(flight.airline), \(flight.routeLabel), \(flight.departTime) to \(flight.arriveTime), \(flight.stopsLabel), \(ShoppingCards.price(flight.price, currency: flight.currency))"
+        let times = TravelCards.timeRange(flight.departTime, flight.arriveTime)
+        let spokenParts = [
+            flight.airline, flight.routeLabel, times, flight.stopsLabel,
+            ShoppingCards.price(flight.price, currency: flight.currency),
+            card.asks(flight).contains(.book) ? "Booking requested" : (card.asks(flight).contains(.watchPrice) ? "Watching fare" : ""),
+        ].filter { !$0.isEmpty }
+        control.accessibilityLabel = spokenParts.joined(separator: ", ")
         control.accessibilityIdentifier = "travel.flight.\(index)"
         control.addAction(UIAction { [weak self] _ in
             Haptics.play(.selection)
@@ -344,7 +351,6 @@ final class FlightsCardView: UIView {
             l.setContentHuggingPriority(.defaultLow, for: .horizontal)
             return l
         }
-        let times = "\(flight.departTime) – \(flight.arriveTime)"
         let details = [flight.airline, flight.duration, flight.stopsLabel, flight.fareTier.isEmpty ? flight.cabin : flight.fareTier]
             .filter { !$0.isEmpty }.joined(separator: " · ")
 
@@ -353,10 +359,27 @@ final class FlightsCardView: UIView {
         priceLabel.font = type.price
         priceLabel.textColor = ChatPalette.label
 
+        let wasLabel: UILabel? = flight.was.map { old in
+            let l = UILabel()
+            l.font = type.small
+            l.attributedText = NSAttributedString(string: ShoppingCards.price(old, currency: flight.currency), attributes: [
+                .font: type.small,
+                .foregroundColor: ChatPalette.label2,
+                .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+            ])
+            l.lineBreakMode = .byTruncatingTail
+            l.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+            l.setContentHuggingPriority(.required, for: .horizontal)
+            return l
+        }
+
         let statusLabel = UILabel()
         statusLabel.font = type.badge
         if card.asks(flight).contains(.book) {
             statusLabel.text = "Requested"
+            statusLabel.textColor = ChatPalette.label2
+        } else if card.asks(flight).contains(.watchPrice) {
+            statusLabel.text = "Watching"
             statusLabel.textColor = ChatPalette.label2
         } else if !flight.badge.isEmpty {
             statusLabel.text = flight.badge
@@ -372,13 +395,17 @@ final class FlightsCardView: UIView {
         let rowStack: UIStackView
         if type.big {
             // Accessibility sizes: every fact on a line of its own, the price last.
-            let priceLine = UIStackView(arrangedSubviews: [priceLabel, statusLabel])
+            var priceItems: [UIView] = [priceLabel]
+            if let wasLabel { priceItems.append(wasLabel) }
+            priceItems.append(statusLabel)
+            let priceLine = UIStackView(arrangedSubviews: priceItems)
             priceLine.axis = .horizontal
             priceLine.alignment = .firstBaseline
-            priceLine.spacing = dp(10)
+            priceLine.spacing = dp(8)
             statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let headline = times.isEmpty ? flight.airline : times
             rowStack = UIStackView(arrangedSubviews: [
-                label(times, type.title, ChatPalette.label), label(flight.routeLabel, type.title, ChatPalette.label),
+                label(headline, type.title, ChatPalette.label), label(flight.routeLabel, type.title, ChatPalette.label),
                 label(details, type.body, ChatPalette.label2, lines: 2), priceLine,
             ])
             rowStack.axis = .vertical
@@ -386,17 +413,30 @@ final class FlightsCardView: UIView {
             rowStack.spacing = dp(4)
         } else {
             let bagSummary = [flight.carryOn, flight.refundRule].filter { !$0.isEmpty }.joined(separator: " · ")
+            let topLine = times.isEmpty ? flight.routeLabel : "\(times)  ·  \(flight.routeLabel)"
             let leftStack = UIStackView(arrangedSubviews: [
-                label("\(times)  ·  \(flight.routeLabel)", type.title, ChatPalette.label),
+                label(topLine, type.title, ChatPalette.label),
                 label(details, type.body, ChatPalette.label2),
                 label(bagSummary.isEmpty ? "\(DeviceWord.Tap) for bags, changes & refund rules" : bagSummary, type.small, ChatPalette.label2),
             ])
             leftStack.axis = .vertical
             leftStack.spacing = dp(2)
+            leftStack.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
             priceLabel.textAlignment = .right
             statusLabel.textAlignment = .right
-            statusLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-            let rightStack = UIStackView(arrangedSubviews: [priceLabel, statusLabel])
+            statusLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+            statusLabel.widthAnchor.constraint(lessThanOrEqualToConstant: dp(112)).isActive = true
+            let topRight: UIView
+            if let wasLabel {
+                let priceRow = UIStackView(arrangedSubviews: [wasLabel, priceLabel])
+                priceRow.axis = .horizontal
+                priceRow.alignment = .firstBaseline
+                priceRow.spacing = dp(6)
+                topRight = priceRow
+            } else {
+                topRight = priceLabel
+            }
+            let rightStack = UIStackView(arrangedSubviews: [topRight, statusLabel])
             rightStack.axis = .vertical
             rightStack.spacing = dp(4)
             rightStack.alignment = .trailing
@@ -441,7 +481,7 @@ nonisolated enum HotelsCardLayout {
         var hasSubtitle: Bool = false
         var height: CGFloat {
             let all = [step, meta, note, carousel, chips].filter { $0 > 0 }
-            return all.reduce(0, +) + CGFloat(max(0, all.count - 1)) * 8
+            return all.reduce(0, +) + CGFloat(max(0, all.count - 1)) * dp(8)
         }
     }
 
@@ -457,7 +497,7 @@ nonisolated enum HotelsCardLayout {
     /// Lines a hotel's name may take on its tile.
     static func nameLines(_ type: TravelCardType) -> Int { type.big ? 3 : 2 }
 
-    /// Secondary line on a hotel tile: rating + neighborhood, else address, distance, or star class.
+    /// Secondary line on a hotel tile: rating + neighborhood, else address, distance, star class, cancellation, or breakfast.
     static func subtitle(_ hotel: TravelCards.Hotel) -> String {
         let primary = [
             hotel.rating.map { String(format: "★ %.1f", $0) },
@@ -467,6 +507,8 @@ nonisolated enum HotelsCardLayout {
         if !hotel.address.isEmpty { return hotel.address }
         if !hotel.distance.isEmpty { return hotel.distance }
         if let stars = hotel.stars { return "\(stars)-star" }
+        if !hotel.cancellation.isEmpty { return hotel.cancellation }
+        if !hotel.breakfast.isEmpty { return hotel.breakfast }
         return ""
     }
 
@@ -481,8 +523,8 @@ nonisolated enum HotelsCardLayout {
     static func tileHeight(_ type: TravelCardType, nameLines: Int? = nil, hasSubtitle: Bool = true) -> CGFloat {
         let line = TravelCardType.line
         let lines = nameLines ?? Self.nameLines(type)
-        let subH = hasSubtitle ? line(type.small) + 3 : 0
-        return photoHeight + 8 + line(type.title) * CGFloat(lines) + subH + line(type.bodyStrong) + 3 + 10
+        let subH = hasSubtitle ? line(type.small) + dp(3) : 0
+        return photoHeight + dp(8) + line(type.title) * CGFloat(lines) + subH + line(type.bodyStrong) + dp(3) + dp(10)
     }
 
     static func tileWidth(count: Int, width: CGFloat, type: TravelCardType) -> CGFloat {
@@ -542,7 +584,158 @@ nonisolated enum HotelsCardLayout {
             travel: .hotels(geo),
             accessibility: "\(hModel.hotels.count) hotels"
         )
-        return RowLayout(height: ceil(gap + dp(6) + inner + 8), content: .prompt(layout))
+        return RowLayout(height: ceil(gap + dp(6) + inner + dp(8)), content: .prompt(layout))
+    }
+}
+
+/// Reusable hotel tile so cell rebuilds keep loaded `ShoppingPhotoView` images without flashing or refetching.
+private final class HotelTileView: TravelCardControl {
+    var onTap: (() -> Void)?
+
+    private let photo = ShoppingPhotoView()
+    private let badgePill = UIView()
+    private let badgeLabel = UILabel()
+    private let nameLabel = UILabel()
+    private let subLabel = UILabel()
+    private let priceLabel = UILabel()
+    private let infoStack = UIStackView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        addAction(UIAction { [weak self] _ in
+            Haptics.play(.selection)
+            self?.onTap?()
+        }, for: .touchUpInside)
+
+        photo.translatesAutoresizingMaskIntoConstraints = false
+        photo.isUserInteractionEnabled = false
+        addSubview(photo)
+        #if targetEnvironment(macCatalyst)
+        PointerEffects.surface(self, above: photo)
+        #endif
+
+        badgePill.translatesAutoresizingMaskIntoConstraints = false
+        badgePill.isUserInteractionEnabled = false
+        badgePill.clipsToBounds = true
+        badgePill.layer.cornerCurve = .continuous
+        badgeLabel.translatesAutoresizingMaskIntoConstraints = false
+        badgeLabel.lineBreakMode = .byTruncatingTail
+        badgeLabel.numberOfLines = 1
+        badgePill.addSubview(badgeLabel)
+        addSubview(badgePill)
+
+        nameLabel.lineBreakMode = .byTruncatingTail
+        subLabel.lineBreakMode = .byTruncatingTail
+        subLabel.numberOfLines = 1
+        priceLabel.lineBreakMode = .byTruncatingTail
+        priceLabel.numberOfLines = 1
+
+        infoStack.axis = .vertical
+        infoStack.spacing = dp(4)
+        infoStack.translatesAutoresizingMaskIntoConstraints = false
+        infoStack.isUserInteractionEnabled = false
+        infoStack.addArrangedSubview(nameLabel)
+        infoStack.addArrangedSubview(subLabel)
+        infoStack.addArrangedSubview(priceLabel)
+        addSubview(infoStack)
+
+        NSLayoutConstraint.activate([
+            photo.topAnchor.constraint(equalTo: topAnchor),
+            photo.leadingAnchor.constraint(equalTo: leadingAnchor),
+            photo.trailingAnchor.constraint(equalTo: trailingAnchor),
+            photo.heightAnchor.constraint(equalToConstant: HotelsCardLayout.photoHeight),
+
+            badgePill.topAnchor.constraint(equalTo: photo.topAnchor, constant: dp(6)),
+            badgePill.leadingAnchor.constraint(equalTo: photo.leadingAnchor, constant: dp(6)),
+            badgePill.trailingAnchor.constraint(lessThanOrEqualTo: photo.trailingAnchor, constant: -dp(6)),
+            badgeLabel.topAnchor.constraint(equalTo: badgePill.topAnchor, constant: dp(4)),
+            badgeLabel.bottomAnchor.constraint(equalTo: badgePill.bottomAnchor, constant: -dp(4)),
+            badgeLabel.leadingAnchor.constraint(equalTo: badgePill.leadingAnchor, constant: dp(8)),
+            badgeLabel.trailingAnchor.constraint(equalTo: badgePill.trailingAnchor, constant: -dp(8)),
+
+            infoStack.topAnchor.constraint(equalTo: photo.bottomAnchor, constant: dp(8)),
+            infoStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(10)),
+            infoStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(10)),
+            infoStack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -dp(8)),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func reset() {
+        photo.reset()
+    }
+
+    func configure(_ hotel: TravelCards.Hotel, index: Int, width: CGFloat, nameLines: Int,
+                   asked: Set<TravelCards.Ask>, type: TravelCardType, traits: UITraitCollection) {
+        applyCardChrome(traits: traits)
+        let priceWords: String
+        if let nightly = hotel.pricePerNight {
+            priceWords = ShoppingCards.price(nightly, currency: hotel.currency) + " per night"
+        } else if let total = hotel.totalPrice {
+            priceWords = ShoppingCards.price(total, currency: hotel.currency) + " total"
+        } else {
+            priceWords = ""
+        }
+        let stateWords = asked.contains(.book) ? "Booking requested" : (asked.contains(.watchPrice) ? "Watching rate" : "")
+        accessibilityLabel = [hotel.name, hotel.badge, hotel.neighborhood, priceWords, stateWords]
+            .filter { !$0.isEmpty }.joined(separator: ", ")
+        accessibilityIdentifier = "travel.hotel.\(index)"
+
+        photo.set(images: hotel.images, fallbackPages: [hotel.url], maxPoints: max(width, 220))
+
+        badgePill.isHidden = hotel.badge.isEmpty
+        if !hotel.badge.isEmpty {
+            badgeLabel.font = type.badge
+            badgeLabel.text = hotel.badge
+            badgeLabel.textColor = ChatPalette.onTint
+            badgePill.backgroundColor = ChatPalette.tint
+            badgePill.layer.cornerRadius = (ceil(type.badge.lineHeight) + dp(6)) / 2
+        } else {
+            badgeLabel.text = nil
+        }
+
+        nameLabel.text = hotel.name
+        nameLabel.font = type.title
+        nameLabel.textColor = ChatPalette.label
+        nameLabel.numberOfLines = nameLines
+
+        let subText = HotelsCardLayout.subtitle(hotel)
+        subLabel.text = subText
+        subLabel.font = type.small
+        subLabel.textColor = ChatPalette.label2
+        subLabel.isHidden = subText.isEmpty
+
+        priceLabel.font = type.bodyStrong
+        let line = NSMutableAttributedString()
+        let tintAttrs: [NSAttributedString.Key: Any] = [.font: type.bodyStrong, .foregroundColor: ChatPalette.tintText]
+        let mutedAttrs: [NSAttributedString.Key: Any] = [.font: type.small, .foregroundColor: ChatPalette.label2]
+        if let nightly = hotel.pricePerNight {
+            line.append(NSAttributedString(string: "\(ShoppingCards.price(nightly, currency: hotel.currency))/nt", attributes: tintAttrs))
+            if let was = hotel.was {
+                line.append(NSAttributedString(string: " ", attributes: mutedAttrs))
+                line.append(NSAttributedString(string: ShoppingCards.price(was, currency: hotel.currency), attributes: [
+                    .font: type.small,
+                    .foregroundColor: ChatPalette.label2,
+                    .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                ]))
+            }
+        } else if let total = hotel.totalPrice {
+            line.append(NSAttributedString(string: "\(ShoppingCards.price(total, currency: hotel.currency)) total", attributes: tintAttrs))
+        } else {
+            line.append(NSAttributedString(string: hotel.hasCoordinates ? "View map & details" : "View details", attributes: tintAttrs))
+        }
+        if asked.contains(.book) {
+            line.append(NSAttributedString(string: " · Requested", attributes: mutedAttrs))
+        } else if asked.contains(.watchPrice) {
+            line.append(NSAttributedString(string: " · Watching", attributes: mutedAttrs))
+        } else if (hotel.pricePerNight != nil || hotel.totalPrice != nil) && hotel.hasCoordinates {
+            line.append(NSAttributedString(string: " · Map", attributes: tintAttrs))
+        }
+        priceLabel.attributedText = line
     }
 }
 
@@ -551,7 +744,7 @@ final class HotelsCardView: UIView, UIScrollViewDelegate {
     var onFollowUp: ((String) -> Void)?
 
     private var managedSubviews: [UIView] = []
-    private var tileControls: [TravelCardControl] = []
+    private var tileControls: [HotelTileView] = []
     private let carousel = UIScrollView()
     private var arrows: ChatCarouselArrows?
     private var carouselMetrics: ChatCarouselMetrics?
@@ -582,7 +775,7 @@ final class HotelsCardView: UIView, UIScrollViewDelegate {
     func reset() {
         for view in managedSubviews { view.removeFromSuperview() }
         managedSubviews.removeAll()
-        for tile in tileControls { tile.removeFromSuperview() }
+        for tile in tileControls { tile.reset(); tile.removeFromSuperview() }
         tileControls.removeAll()
         carouselMetrics = nil
         arrows?.hide()
@@ -608,8 +801,6 @@ final class HotelsCardView: UIView, UIScrollViewDelegate {
 
         for view in managedSubviews { view.removeFromSuperview() }
         managedSubviews.removeAll()
-        for tile in tileControls { tile.removeFromSuperview() }
-        tileControls.removeAll()
 
         let model = card.hotels
         let type = TravelCardType(category: g.category)
@@ -657,22 +848,34 @@ final class HotelsCardView: UIView, UIScrollViewDelegate {
         let stripFrame = CGRect(x: metrics.stripX, y: y, width: metrics.stripWidth, height: p.carousel)
         carousel.frame = stripFrame
         carousel.alwaysBounceHorizontal = metrics.isScrollable
+
+        while tileControls.count < model.hotels.count {
+            let tile = HotelTileView()
+            carousel.addSubview(tile)
+            tileControls.append(tile)
+        }
+        while tileControls.count > model.hotels.count {
+            let extra = tileControls.removeLast()
+            extra.reset()
+            extra.removeFromSuperview()
+        }
         for (idx, hotel) in model.hotels.enumerated() {
-            let tile = makeHotelTile(hotel, index: idx, width: metrics.tileWidth, nameLines: p.nameLines, asked: card.asks(hotel), type: type)
+            let tile = tileControls[idx]
+            tile.onTap = { [weak self] in self?.onOpenHotel?(idx) }
             tile.frame = CGRect(
                 x: metrics.contentInset + CGFloat(idx) * metrics.stride,
                 y: 0,
                 width: metrics.tileWidth,
                 height: p.carousel
             )
-            carousel.addSubview(tile)
-            tileControls.append(tile)
+            tile.configure(hotel, index: idx, width: metrics.tileWidth, nameLines: p.nameLines,
+                           asked: card.asks(hotel), type: type, traits: traitCollection)
         }
         carousel.contentSize = CGSize(width: metrics.contentWidth, height: p.carousel)
         let savedX = Self.offsets[card.rowId] ?? (sameRow ? carousel.contentOffset.x : 0)
         carousel.contentOffset = CGPoint(x: metrics.snappedOffset(for: savedX), y: 0)
         arrows?.configure(scrollView: carousel, stripFrame: stripFrame, yCenter: HotelsCardLayout.photoHeight / 2, metrics: metrics)
-        y += p.carousel + 8
+        y += p.carousel + dp(8)
 
         if p.chips > 0 {
             let chips = TravelCardType.chips(model.followUps, width: g.width, type: type) { [weak self] text in self?.onFollowUp?(text) }
@@ -698,75 +901,5 @@ final class HotelsCardView: UIView, UIScrollViewDelegate {
         if abs(snapped - scrollView.contentOffset.x) > 0.5 {
             scrollView.setContentOffset(CGPoint(x: snapped, y: 0), animated: !HQMotion.reduced)
         }
-    }
-
-    private func makeHotelTile(_ hotel: TravelCards.Hotel, index: Int, width: CGFloat, nameLines: Int, asked: Set<TravelCards.Ask>, type: TravelCardType) -> TravelCardControl {
-        let tile = TravelCardControl()
-        tile.applyCardChrome(traits: traitCollection)
-        tile.clipsToBounds = true
-        tile.isAccessibilityElement = true
-        tile.accessibilityTraits = .button
-        let priceWords = hotel.pricePerNight.map { ShoppingCards.price($0, currency: hotel.currency) + " per night" } ?? ""
-        tile.accessibilityLabel = [hotel.name, hotel.neighborhood, priceWords].filter { !$0.isEmpty }.joined(separator: ", ")
-        tile.accessibilityIdentifier = "travel.hotel.\(index)"
-        tile.addAction(UIAction { [weak self] _ in
-            Haptics.play(.selection)
-            self?.onOpenHotel?(index)
-        }, for: .touchUpInside)
-
-        let photo = ShoppingPhotoView()
-        photo.translatesAutoresizingMaskIntoConstraints = false
-        photo.isUserInteractionEnabled = false
-        photo.set(images: hotel.images, fallbackPages: [hotel.url], maxPoints: max(width, 220))
-        tile.addSubview(photo)
-        #if targetEnvironment(macCatalyst)
-        PointerEffects.surface(tile, above: photo)
-        #endif
-
-        let nameLabel = UILabel()
-        nameLabel.text = hotel.name
-        nameLabel.font = type.title
-        nameLabel.textColor = ChatPalette.label
-        nameLabel.numberOfLines = nameLines
-        nameLabel.lineBreakMode = .byTruncatingTail
-
-        let subText = HotelsCardLayout.subtitle(hotel)
-        let subLabel = UILabel()
-        subLabel.text = subText
-        subLabel.font = type.small
-        subLabel.textColor = ChatPalette.label2
-        subLabel.lineBreakMode = .byTruncatingTail
-        subLabel.isHidden = subText.isEmpty
-
-        let priceLabel = UILabel()
-        if let nightly = hotel.pricePerNight {
-            priceLabel.text = "\(ShoppingCards.price(nightly, currency: hotel.currency))/nt"
-                + (asked.contains(.book) ? " · Requested" : (hotel.hasCoordinates ? " · Map" : ""))
-        } else {
-            priceLabel.text = hotel.hasCoordinates ? "View Map & Details" : "View Details"
-        }
-        priceLabel.font = type.bodyStrong
-        priceLabel.textColor = ChatPalette.tintText
-        priceLabel.lineBreakMode = .byTruncatingTail
-
-        let infoStack = UIStackView(arrangedSubviews: [nameLabel, subLabel, priceLabel])
-        infoStack.axis = .vertical
-        infoStack.spacing = dp(4)
-        infoStack.translatesAutoresizingMaskIntoConstraints = false
-        infoStack.isUserInteractionEnabled = false
-        tile.addSubview(infoStack)
-
-        NSLayoutConstraint.activate([
-            photo.topAnchor.constraint(equalTo: tile.topAnchor),
-            photo.leadingAnchor.constraint(equalTo: tile.leadingAnchor),
-            photo.trailingAnchor.constraint(equalTo: tile.trailingAnchor),
-            photo.heightAnchor.constraint(equalToConstant: HotelsCardLayout.photoHeight),
-
-            infoStack.topAnchor.constraint(equalTo: photo.bottomAnchor, constant: dp(8)),
-            infoStack.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: dp(10)),
-            infoStack.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -dp(10)),
-            infoStack.bottomAnchor.constraint(lessThanOrEqualTo: tile.bottomAnchor, constant: -dp(8)),
-        ])
-        return tile
     }
 }

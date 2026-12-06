@@ -12,15 +12,15 @@ final class MermaidCardView: UIView, UIContextMenuInteractionDelegate {
     private let titleLabel = UILabel()
     private let copyButton = UIButton(type: .system).hqPad()
     private let expandButton = UIButton(type: .system).hqPad()
+    private let scrollView = UIScrollView()
     private let imageView = UIImageView()
     private let tapControl = UIControl()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         clipsToBounds = true
-        layer.cornerRadius = ChatMetrics.codeRadius
-        layer.cornerCurve = .continuous
-        backgroundColor = ChatPalette.codeFill
+        // The enclosing BlockView owns the concentric corner radius, fill, and border.
+        backgroundColor = .clear
 
         addSubview(header)
         titleLabel.font = HQFont.scaled(12, weight: .semibold, like: .caption1, cap: 20)
@@ -49,16 +49,26 @@ final class MermaidCardView: UIView, UIContextMenuInteractionDelegate {
         }, for: .primaryActionTriggered)
         header.addSubview(expandButton)
 
+        scrollView.showsHorizontalScrollIndicator = true
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.alwaysBounceHorizontal = false
+        scrollView.alwaysBounceVertical = false
+        scrollView.canCancelContentTouches = true
+        #if targetEnvironment(macCatalyst)
+        scrollView.delaysContentTouches = false
+        #endif
+        addSubview(scrollView)
+
         imageView.contentMode = .scaleAspectFit
         imageView.isUserInteractionEnabled = false
-        addSubview(imageView)
+        scrollView.addSubview(imageView)
 
         tapControl.isAccessibilityElement = true
         tapControl.accessibilityTraits = .button
         tapControl.accessibilityIdentifier = "mermaid.card"
         tapControl.addTarget(self, action: #selector(cardTapped), for: .touchUpInside)
         tapControl.addInteraction(UIContextMenuInteraction(delegate: self))
-        addSubview(tapControl)
+        scrollView.addSubview(tapControl)
 
         #if targetEnvironment(macCatalyst)
         PointerEffects.button(copyButton)
@@ -73,7 +83,7 @@ final class MermaidCardView: UIView, UIContextMenuInteractionDelegate {
         expandButton.toolTip = "Expand Diagram"
         #endif
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: MermaidCardView, _) in
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitAccessibilityContrast.self]) { (view: MermaidCardView, _) in
             view.redraw()
         }
     }
@@ -81,24 +91,32 @@ final class MermaidCardView: UIView, UIContextMenuInteractionDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     func configure(_ diagram: MermaidDiagram, size: CGSize) {
+        let sameDiagram = self.diagram?.source == diagram.source
         self.diagram = diagram
         titleLabel.text = "Mermaid · \(diagram.kindLabel)"
         tapControl.accessibilityLabel = "Open \(diagram.kindLabel)"
         let w = size.width
         let h = size.height
         header.frame = CGRect(x: 0, y: 0, width: w, height: Self.headerHeight)
-        expandButton.frame = CGRect(x: w - 38, y: 0, width: dp(34), height: Self.headerHeight)
-        copyButton.frame = CGRect(x: w - 74, y: 0, width: dp(34), height: Self.headerHeight)
-        titleLabel.frame = CGRect(x: dp(12), y: 0, width: max(40, w - 90), height: Self.headerHeight)
-        let imgFrame = CGRect(x: dp(8), y: Self.headerHeight, width: max(40, w - 16), height: max(40, h - Self.headerHeight - dp(8)))
-        imageView.frame = imgFrame
-        tapControl.frame = imgFrame
+        expandButton.frame = CGRect(x: w - dp(38), y: 0, width: dp(34), height: Self.headerHeight)
+        copyButton.frame = CGRect(x: w - dp(74), y: 0, width: dp(34), height: Self.headerHeight)
+        titleLabel.frame = CGRect(x: dp(12), y: 0, width: max(40, w - dp(90)), height: Self.headerHeight)
+        let viewport = CGRect(x: dp(8), y: Self.headerHeight, width: max(40, w - dp(16)), height: max(40, h - Self.headerHeight - dp(8)))
+        scrollView.frame = viewport
+        let sized = MermaidRenderer.inlineCanvasSize(for: diagram, maxWidth: viewport.width)
+        let canvasSize = CGSize(width: max(viewport.width, sized.canvas.width), height: viewport.height)
+        imageView.frame = CGRect(origin: .zero, size: canvasSize)
+        tapControl.frame = imageView.frame
+        scrollView.contentSize = canvasSize
+        scrollView.isScrollEnabled = canvasSize.width > viewport.width + 1
+        if !sameDiagram { scrollView.contentOffset = .zero }
         redraw()
     }
 
     func reset() {
         diagram = nil
         imageView.image = nil
+        scrollView.contentOffset = .zero
     }
 
     private func redraw() {

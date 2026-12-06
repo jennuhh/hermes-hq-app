@@ -18,12 +18,15 @@ nonisolated enum RemoteImagePolicy {
 
     /// The URL itself may be fetched (scheme, host name and literal checks; DNS comes after).
     static func isAllowedURL(_ url: URL) -> Bool {
-        guard url.scheme?.lowercased() == "https", let host = url.host(percentEncoded: false)?.lowercased(), !host.isEmpty else { return false }
-        let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
+              let host = url.host(percentEncoded: false)?.lowercased(), !host.isEmpty else { return false }
+        var bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        while bare.hasSuffix(".") { bare.removeLast() }
+        if bare.isEmpty || bare.hasPrefix(".") || bare.contains("..") { return false }
         if bare == "localhost" || bare.hasSuffix(".localhost") || bare.hasSuffix(".local") || bare.hasSuffix(".ts.net")
             || bare.hasSuffix(".internal") || bare.hasSuffix(".lan") || bare.hasSuffix(".home.arpa") { return false }
         if isIPLiteral(bare) { return isPublicAddress(bare) }
-        return bare.contains(".")
+        return PublicHostPolicy.publicHTTPS(url)
     }
 
     static func isIPLiteral(_ text: String) -> Bool {
@@ -31,43 +34,24 @@ nonisolated enum RemoteImagePolicy {
         return inet_pton(AF_INET, text, &v4) == 1 || inet_pton(AF_INET6, text, &v6) == 1
     }
 
-    /// Public unicast only: no loopback, RFC 1918, link-local, CGNAT 100.64/10 (Tailscale), multicast, ULA fc00::/7
-    /// (Tailscale's fd7a:115c:a1e0::/48 included), ::1, unspecified, or IPv4-mapped forms of those.
+    /// Public unicast only: delegates to `PublicHostPolicy.publicAddress` so IPv4-mapped, IPv4-compatible, NAT64,
+    /// 6to4, discard-only, ULA, CGNAT/Tailscale, link-local, loopback and reserved ranges stay unified.
+    /// Rejects leading-zero IPv4 octets (e.g. `0177.0.0.1`), which Darwin `inet_pton` parses as decimal `177.0.0.1`
+    /// while DNS/URLSession resolves as octal loopback `127.0.0.1`.
     static func isPublicAddress(_ text: String) -> Bool {
-        var v4 = in_addr()
-        if inet_pton(AF_INET, text, &v4) == 1 {
-            let b = withUnsafeBytes(of: v4.s_addr) { Array($0) }
-            return isPublicV4(b)
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        if parts.count == 4, parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy({ $0.isASCII && $0.isNumber }) }) {
+            let octets = parts.compactMap { $0.count <= 3 && !($0.count > 1 && $0.hasPrefix("0")) ? UInt8($0) : nil }
+            guard octets.count == 4 else { return false }
+            return PublicHostPolicy.publicAddress(octets)
         }
         var v6 = in6_addr()
-        if inet_pton(AF_INET6, text, &v6) == 1 {
+        let bare = text.split(separator: "%").first.map(String.init) ?? text
+        if inet_pton(AF_INET6, bare, &v6) == 1 {
             let b = withUnsafeBytes(of: v6) { Array($0) }
-            if b.allSatisfy({ $0 == 0 }) { return false }                                   // ::
-            if b[0..<15].allSatisfy({ $0 == 0 }) && b[15] == 1 { return false }             // ::1
-            if b[0..<10].allSatisfy({ $0 == 0 }) && b[10] == 0xFF && b[11] == 0xFF { return isPublicV4(Array(b[12..<16])) }
-            if b[0] & 0xFE == 0xFC { return false }                                          // fc00::/7
-            if b[0] == 0xFE && b[1] & 0xC0 == 0x80 { return false }                          // fe80::/10
-            if b[0] == 0xFF { return false }                                                 // multicast
-            if b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0D && b[3] == 0xB8 { return false } // documentation
-            return true
+            return PublicHostPolicy.publicAddress(b)
         }
         return false
-    }
-
-    private static func isPublicV4(_ b: [UInt8]) -> Bool {
-        guard b.count == 4 else { return false }
-        switch (b[0], b[1]) {
-        case (0, _), (10, _), (127, _): return false
-        case (100, 64...127): return false          // CGNAT, Tailscale
-        case (169, 254): return false
-        case (172, 16...31): return false
-        case (192, 168): return false
-        case (192, 0) where b[2] == 0 || b[2] == 2: return false
-        case (198, 18...19): return false
-        case (198, 51) where b[2] == 100: return false
-        case (203, 0) where b[2] == 113: return false
-        default: return b[0] < 224                    // multicast and reserved above
-        }
     }
 
     /// Every address `host` resolves to (blocking; call off the main thread).
@@ -176,20 +160,25 @@ nonisolated final class RemoteImageFetcher: NSObject, URLSessionDownloadDelegate
 
     private final class Job: @unchecked Sendable {
         let target: URL
+        /// Unique sibling staging path moved onto `target` only after DNS-rebinding metrics and ImageIO checks pass.
+        let staging: URL
         var redirects = 0
         var tooLarge = false
         var notImage = false
         var refused = false
         /// A redirect's host lookup timed out: a failure that retries, not a refusal.
         var timedOut = false
-        var moved = false
+        var staged = false
         var continuation: CheckedContinuation<URL, Error>?
         /// The task's metrics arrived (the addresses it connected to were checked).
         var metricsSeen = false
         /// The task finished (`didCompleteWithError`): its error, settled once the metrics are in too.
         var completed = false
         var error: (any Error)?
-        init(target: URL) { self.target = target }
+        init(target: URL) {
+            self.target = target
+            self.staging = target.deletingLastPathComponent().appendingPathComponent(".dl-\(UUID().uuidString)")
+        }
     }
 
     private let lock = NSLock()
@@ -224,17 +213,25 @@ nonisolated final class RemoteImageFetcher: NSObject, URLSessionDownloadDelegate
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         guard let job = job(task), let next = request.url else { return completionHandler(nil) }
-        job.redirects += 1
-        if job.redirects > RemoteImagePolicy.maxRedirects {
-            job.refused = true
+        let tooMany: Bool = lock.withLock {
+            job.redirects += 1
+            if job.redirects > RemoteImagePolicy.maxRedirects {
+                job.refused = true
+                return true
+            }
+            return false
+        }
+        if tooMany {
             completionHandler(nil)
             task.cancel()
             return
         }
         // [perf] Checked on a GCD thread: a slow lookup here would hold the session's serial delegate queue (every image's callbacks).
-        RemoteImagePolicy.check(next) { admitted in
+        RemoteImagePolicy.check(next) { [weak self] admitted in
             guard admitted == true else {
-                if admitted == nil { job.timedOut = true } else { job.refused = true }
+                self?.lock.withLock {
+                    if admitted == nil { job.timedOut = true } else { job.refused = true }
+                }
                 completionHandler(nil)
                 task.cancel()
                 return
@@ -258,12 +255,12 @@ nonisolated final class RemoteImageFetcher: NSObject, URLSessionDownloadDelegate
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard let job = job(downloadTask) else { return }
         if let response = downloadTask.response as? HTTPURLResponse, !Self.isAcceptableMIME(response.mimeType) {
-            job.notImage = true
+            lock.withLock { job.notImage = true }
             downloadTask.cancel()
             return
         }
         if totalBytesWritten > RemoteImagePolicy.maxBytes || totalBytesExpectedToWrite > RemoteImagePolicy.maxBytes {
-            job.tooLarge = true
+            lock.withLock { job.tooLarge = true }
             downloadTask.cancel()
         }
     }
@@ -272,10 +269,14 @@ nonisolated final class RemoteImageFetcher: NSObject, URLSessionDownloadDelegate
         guard let job = job(downloadTask) else { return }
         let response = downloadTask.response as? HTTPURLResponse
         guard let response, (200..<300).contains(response.statusCode) else { return }
-        guard Self.isAcceptableMIME(response.mimeType) else { job.notImage = true; return }
-        try? FileManager.default.createDirectory(at: job.target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? FileManager.default.removeItem(at: job.target)
-        job.moved = (try? FileManager.default.moveItem(at: location, to: job.target)) != nil
+        guard Self.isAcceptableMIME(response.mimeType) else {
+            lock.withLock { job.notImage = true }
+            return
+        }
+        try? FileManager.default.createDirectory(at: job.staging.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: job.staging)
+        let moved = (try? FileManager.default.moveItem(at: location, to: job.staging)) != nil
+        lock.withLock { job.staged = moved }
     }
 
     /// The addresses the task really connected to: any that isn't public refuses the answer (DNS rebinding).
@@ -301,11 +302,11 @@ nonisolated final class RemoteImageFetcher: NSObject, URLSessionDownloadDelegate
         }
         lock.unlock()
         settle(task)
-        // Metrics normally come first; should they never come, settle on what is known.
+        // Metrics normally come first; if they never arrive, fail closed rather than bypassing peer validation.
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) { [weak self] in self?.settle(task, force: true) }
     }
 
-    /// Resumes the caller once the task finished and its addresses were checked (or `force`: they never came).
+    /// Resumes the caller once the task finished and its addresses were checked (or `force`: metrics never came → fail closed).
     private func settle(_ task: URLSessionTask, force: Bool = false) {
         lock.lock()
         guard let job = jobs[ObjectIdentifier(task)], job.completed, job.metricsSeen || force else { lock.unlock(); return }
@@ -313,29 +314,49 @@ nonisolated final class RemoteImageFetcher: NSObject, URLSessionDownloadDelegate
         let continuation = job.continuation
         job.continuation = nil
         let error = job.error
+        let refused = job.refused || (force && !job.metricsSeen && error == nil)
+        let notImage = job.notImage
+        let tooLarge = job.tooLarge
+        let timedOut = job.timedOut
+        let staged = job.staged
+        let staging = job.staging
+        let target = job.target
         lock.unlock()
-        guard let continuation else { return }
-        if job.refused {
-            try? FileManager.default.removeItem(at: job.target)
+        guard let continuation else {
+            try? FileManager.default.removeItem(at: staging)
+            return
+        }
+        func cleanup() { try? FileManager.default.removeItem(at: staging) }
+        if refused {
+            cleanup()
             return continuation.resume(throwing: RemoteImageError.refused)
         }
-        if job.notImage { return continuation.resume(throwing: RemoteImageError.notImage) }
-        if job.tooLarge { return continuation.resume(throwing: RemoteImageError.tooLarge) }
-        if job.timedOut { return continuation.resume(throwing: RemoteImageError.failed) }
+        if notImage { cleanup(); return continuation.resume(throwing: RemoteImageError.notImage) }
+        if tooLarge { cleanup(); return continuation.resume(throwing: RemoteImageError.tooLarge) }
+        if timedOut { cleanup(); return continuation.resume(throwing: RemoteImageError.failed) }
         if let error {
+            cleanup()
             if (error as? URLError)?.code == .cancelled { return continuation.resume(throwing: CancellationError()) }
             return continuation.resume(throwing: RemoteImageError.failed)
         }
-        guard job.moved else { return continuation.resume(throwing: RemoteImageError.failed) }
+        guard staged else { cleanup(); return continuation.resume(throwing: RemoteImageError.failed) }
         // Must decode as a real raster image (also rejects HTML/SVG sent with octet-stream) and stay ≤ 100 megapixels.
-        guard let (w, h) = PhotoNormalizer.pixelSize(of: job.target), w > 0, h > 0 else {
-            try? FileManager.default.removeItem(at: job.target)
+        guard let (w, h) = PhotoNormalizer.pixelSize(of: staging), w > 0, h > 0 else {
+            cleanup()
             return continuation.resume(throwing: RemoteImageError.notImage)
         }
         if w * h > RemoteImagePolicy.maxPixels {
-            try? FileManager.default.removeItem(at: job.target)
+            cleanup()
             return continuation.resume(throwing: RemoteImageError.tooLarge)
         }
-        continuation.resume(returning: job.target)
+        do {
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(at: target)
+            try FileManager.default.moveItem(at: staging, to: target)
+        } catch {
+            cleanup()
+            return continuation.resume(throwing: RemoteImageError.failed)
+        }
+        continuation.resume(returning: target)
     }
 }

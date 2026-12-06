@@ -1138,6 +1138,13 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
     }
     #endif
 
+    /// True when a `window.hermes.send(...)` prompt attempts to spoof internal card-approval or system wire markers.
+    nonisolated static func isForbiddenPrompt(_ prompt: String) -> Bool {
+        let lower = prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower.hasPrefix("[hermes hq ") || lower.hasPrefix("[system:") || lower.hasPrefix("[system]")
+            || lower.hasPrefix("[system note:") || lower.hasPrefix("[runtime note:")
+    }
+
     // MARK: Talk-back
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -1152,6 +1159,11 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         }
         guard talks else { ack(false, "undelivered"); return }
         guard !prompt.isEmpty else { ack(false, "empty"); return }
+        // Refuse internal card-approval and system wire prefixes so a page can never forge approvals or system notes.
+        if Self.isForbiddenPrompt(prompt) {
+            ack(false, "refused")
+            return
+        }
         // Rejected, never cut: a sliced payload reaches the bot as garbage while the page thinks it sent.
         guard prompt.count <= Self.maxIntentLength else { ack(false, "too_long"); return }
         guard Date().timeIntervalSince(lastIntent) >= Self.intentGap else { ack(false, "throttled"); return }
@@ -1179,9 +1191,12 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }
         // The page itself (and its own #anchors) loads here; any other address opens outside it.
-        if url.isFileURL, url.path == file?.path { decisionHandler(.allow); return }
+        if url.isFileURL, let target = file, url.standardizedFileURL.path == target.standardizedFileURL.path {
+            decisionHandler(.allow)
+            return
+        }
         if action.navigationType == .linkActivated { LinkOpener.open(url, from: self) }
-        decisionHandler(action.targetFrame?.isMainFrame == false && !url.isFileURL ? .allow : .cancel)
+        decisionHandler(action.targetFrame?.isMainFrame == false && PublicHostPolicy.publicHTTPS(url) ? .allow : .cancel)
     }
 
     /// The bands above and below the page's window take the page's own background (a grey tile page in a white sheet).
@@ -1302,7 +1317,11 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         let color = dynamic.resolvedColor(with: traits)
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         color.getRed(&r, green: &g, blue: &b, alpha: &a)
-        return "rgba(\(Int(r * 255)),\(Int(g * 255)),\(Int(b * 255)),\(String(format: "%.3f", a)))"
+        let cr = Int((min(1, max(0, r)) * 255).rounded())
+        let cg = Int((min(1, max(0, g)) * 255).rounded())
+        let cb = Int((min(1, max(0, b)) * 255).rounded())
+        let ca = min(1, max(0, a))
+        return "rgba(\(cr),\(cg),\(cb),\(String(format: "%.3f", ca)))"
     }
 
     /// The CSS variables and baseline element defaults injected into the page's `<style id="__hq-theme">`.
@@ -1392,8 +1411,8 @@ final class HTMLPageSheet: UIViewController, WKNavigationDelegate, WKScriptMessa
         var re=/prefers-color-scheme|getComputedStyle|--foreground|--card|--accent|--muted-foreground|--border/;\
         for(var i=0;i<document.scripts.length;i++){if(re.test(document.scripts[i].textContent||''))return true}\
         return false};\
-        document.addEventListener('DOMContentLoaded',function(){fit();scheme();new MutationObserver(fit).observe(document.body,\
-        {subtree:true,childList:true,attributes:true,attributeFilter:['width','height']})});})();
+        document.addEventListener('DOMContentLoaded',function(){fit();if(document.body){scheme();new MutationObserver(fit).observe(document.body,\
+        {subtree:true,childList:true,attributes:true,attributeFilter:['width','height']})}});})();
         """ + PageLegibility.script(traits)   // after `scheme`, so it reads the inks that left
     }
 }
@@ -1420,9 +1439,9 @@ final class PageLinkGuard: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }
-        if url.isFileURL, url.path == file.path { decisionHandler(.allow); return }
+        if url.isFileURL, url.standardizedFileURL.path == file.standardizedFileURL.path { decisionHandler(.allow); return }
         if action.navigationType == .linkActivated, let host { LinkOpener.open(url, from: host) }
-        decisionHandler(action.targetFrame?.isMainFrame == false && !url.isFileURL ? .allow : .cancel)
+        decisionHandler(action.targetFrame?.isMainFrame == false && PublicHostPolicy.publicHTTPS(url) ? .allow : .cancel)
     }
 }
 

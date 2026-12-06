@@ -206,9 +206,29 @@ nonisolated enum MathText {
         var formulas: [Span.Taken]
     }
 
+    /// CommonMark §4.5 code-fence opener: a backtick fence's info string cannot contain another backtick,
+    /// so a single-line triple-backtick inline code span (```` ```inline``` ````) does not open a fenced block.
+    static func opensCodeFence(_ trimmedLine: String) -> String? {
+        if trimmedLine.hasPrefix("```") {
+            let fence = String(trimmedLine.prefix(while: { $0 == "`" }))
+            return trimmedLine.dropFirst(fence.count).contains("`") ? nil : fence
+        }
+        if trimmedLine.hasPrefix("~~~") {
+            return String(trimmedLine.prefix(while: { $0 == "~" }))
+        }
+        return nil
+    }
+
     static func extract(_ text: String) -> Extracted {
-        guard text.contains("$") || text.contains("\\(") || text.contains("\\[") || text.contains("\\begin{") else {
-            return Extracted(text: text, formulas: [])
+        // Strip untrusted private-use sentinel scalars so hostile input can never spoof formula placeholders.
+        let cleanText: String
+        if text.contains(inlineOpen) || text.contains(close) || text.contains(blockOpen) {
+            cleanText = String(text.filter { $0 != inlineOpen && $0 != close && $0 != blockOpen })
+        } else {
+            cleanText = text
+        }
+        guard cleanText.contains("$") || cleanText.contains("\\(") || cleanText.contains("\\[") || cleanText.contains("\\begin{") else {
+            return Extracted(text: cleanText, formulas: [])
         }
         var formulas: [Span.Taken] = []
         var out = ""
@@ -220,7 +240,7 @@ nonisolated enum MathText {
             out += takeFormulas(prose, into: &formulas)
             prose = ""
         }
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = cleanText.split(separator: "\n", omittingEmptySubsequences: false)
         for (n, raw) in lines.enumerated() {
             let line = raw.trimmingCharacters(in: .whitespaces)
             let piece = String(raw) + (n < lines.count - 1 ? "\n" : "")
@@ -229,9 +249,9 @@ nonisolated enum MathText {
                 if line.hasPrefix(f) && line.trimmingCharacters(in: CharacterSet(charactersIn: String(f.first!))).isEmpty { fence = nil }
                 continue
             }
-            if line.hasPrefix("```") || line.hasPrefix("~~~") {
+            if let opened = opensCodeFence(line) {
                 flushProse()
-                fence = String(line.prefix(while: { $0 == line.first }))
+                fence = opened
                 out += piece
                 continue
             }
@@ -376,11 +396,11 @@ nonisolated enum MathText {
     ]
     private static let superscripts: [Character: Character] = [
         "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",
-        "+": "⁺", "-": "⁻", "=": "⁼", "(": "⁽", ")": "⁾", "n": "ⁿ", "i": "ⁱ",
+        "+": "⁺", "-": "⁻", "−": "⁻", "=": "⁼", "(": "⁽", ")": "⁾", "n": "ⁿ", "i": "ⁱ",
     ]
     private static let subscripts: [Character: Character] = [
         "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄", "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉",
-        "+": "₊", "-": "₋", "=": "₌", "(": "₍", ")": "₎", "n": "ₙ", "i": "ᵢ",
+        "+": "₊", "-": "₋", "−": "₋", "=": "₌", "(": "₍", ")": "₎", "n": "ₙ", "i": "ᵢ",
     ]
 
     /// Names TeX sets upright (`\\sin`, `\\lim`, …); any other run of letters is variables, set italic (`MathStyle`).

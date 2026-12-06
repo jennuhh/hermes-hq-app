@@ -56,9 +56,9 @@ nonisolated struct AskCardRow: Sendable, Hashable {
     var stale = false
 
     /// Unanswered and still active (used by the offscreen waiting-ask jumper).
-    var waiting: Bool { answer == nil && !stale }
-    /// Unanswered and eligible for interactive choice / "Something else…" taps (including an opened stale fold).
-    var answerable: Bool { answer == nil }
+    var waiting: Bool { (answer == nil || delivery == .failed) && !stale }
+    /// Unanswered (or failed to send) and eligible for interactive choice / "Something else…" taps.
+    var answerable: Bool { answer == nil || delivery == .failed }
     var isQuietFolded: Bool { stale && answer == nil && !expanded }
 }
 
@@ -77,8 +77,9 @@ nonisolated extension PromptRows {
         }()
         let answer = resolved?.answer
         let delivery = resolved?.delivery ?? .sent
+        let canAnswer = answer == nil || delivery == .failed
         let stale = answer == nil && (input.asks.stale ?? AskCards.staleRowIds(input.messages)).contains(id)
-        let isAnswering = answer == nil && (input.asks.answering == id || input.asks.answering == ask.id)
+        let isAnswering = canAnswer && (input.asks.answering == id || input.asks.answering == ask.id)
         var card = AskCardRow(
             ask: ask,
             rowId: id,
@@ -91,7 +92,7 @@ nonisolated extension PromptRows {
             replyExpanded: input.expanded.contains(AskRowsInput.replyExpandKey(id)),
             stale: stale
         )
-        if answer == nil, let index = input.asks.picked[id] ?? input.asks.picked[ask.id],
+        if canAnswer, let index = input.asks.picked[id] ?? input.asks.picked[ask.id],
            let own = AskCards.reply(ask, index: index) {
             card.picked = index
             card.reply = input.asks.edits[AskRowsInput.editKey(id, index)]
