@@ -266,7 +266,7 @@ public sealed class SignInForm : UserControl
         SignIn.Probe probe;
         try { probe = await AppState.SignIn.ProbeAsync(GatewayAddress.FromTyped(text), _windowStop); }
         catch (OperationCanceledException) when (_windowStop.IsCancellationRequested) { return; }
-        catch (GatewayException) { probe = SignIn.Probe.Unknown; }
+        catch (Exception) { probe = SignIn.Probe.Unknown; }
         if (_windowStop.IsCancellationRequested || _asked != text) return; // a newer ask owns the spinner
         if (_address.Text.Trim() != text) { _asked = ""; return; }
         SetChecking(false);

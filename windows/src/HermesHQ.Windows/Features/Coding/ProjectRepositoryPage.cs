@@ -162,8 +162,14 @@ public sealed partial class ProjectRepositoryPage : Page
         // Folder section (`Folder` free-type + `here` choices + collapsible `elsewhere` choices)
         _body.Children.Add(Header("Folder"));
         var folderCard = new StackPanel { Spacing = 8 };
+        Button? saveBtn = null;
         var pathBox = new TextBox { Text = _folder, PlaceholderText = "/Users/you/Projects/app" };
-        pathBox.TextChanged += (_, _) => { _folder = pathBox.Text; _error = null; };
+        pathBox.TextChanged += (_, _) =>
+        {
+            _folder = pathBox.Text;
+            _error = null;
+            if (saveBtn != null) saveBtn.IsEnabled = !_saving && !string.IsNullOrWhiteSpace(_folder);
+        };
         AutomationProperties.SetAutomationId(pathBox, "coding.repo.path");
         folderCard.Children.Add(pathBox);
 
@@ -265,7 +271,7 @@ public sealed partial class ProjectRepositoryPage : Page
 
         // Actions
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 8, 0, 0) };
-        var saveBtn = Push(existing != null ? "Update Link" : "Link Repository", () => _ = SaveAsync(), accent: true);
+        saveBtn = Push(existing != null ? "Update Link" : "Link Repository", () => _ = SaveAsync(), accent: true);
         saveBtn.IsEnabled = !_saving && !string.IsNullOrWhiteSpace(_folder);
         AutomationProperties.SetAutomationId(saveBtn, "coding.repo.save");
         actions.Children.Add(saveBtn);

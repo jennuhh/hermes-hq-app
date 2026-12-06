@@ -68,8 +68,15 @@ internal sealed class ListScreen : Screen
 
     public async void AddConnector()
     {
-        if (await AddConnectorDialog.ShowAsync(Model) is { } name && Model.Servers?.FirstOrDefault(s => s.Name == name) is { } server)
-            Push(new ConnectorScreen(Model, server));
+        try
+        {
+            if (await AddConnectorDialog.ShowAsync(Model) is { } name && Model.Servers?.FirstOrDefault(s => s.Name == name) is { } server)
+                Push(new ConnectorScreen(Model, server));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Services.AppLog.Note("capabilities", $"add connector failed: {ex.GetType().Name}");
+        }
     }
 
     public override void Build(StackPanel page)

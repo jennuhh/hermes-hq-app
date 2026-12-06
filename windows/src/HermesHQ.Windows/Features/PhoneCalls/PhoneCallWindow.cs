@@ -89,9 +89,9 @@ public sealed class PhoneCallWindow : Window
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.Children.Add(bar);
 
-        var scroller = new ScrollViewer { Content = _body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        Grid.SetRow(scroller, 1);
-        _root.Children.Add(scroller);
+        _scroller = new ScrollViewer { Content = _body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        Grid.SetRow(_scroller, 1);
+        _root.Children.Add(_scroller);
         Grid.SetRow(_footer, 2);
         _root.Children.Add(_footer);
         Content = _root;
@@ -173,13 +173,20 @@ public sealed class PhoneCallWindow : Window
         finally { _polling = false; }
     }
 
+    private ScrollViewer? _scroller;
+    private Grid? _whisperDock;
+    private TextBox? _whisperBox;
+    private string? _lastActiveSignature;
+
+    private static string ActiveCallSignature(PhoneCallRecord call)
+    {
+        var last = call.Lines.Count > 0 ? call.Lines[^1] : null;
+        return $"{call.Id}|{call.State}|{(call.IsMuted ? '1' : '0')}|{(call.VoicemailDetected ? '1' : '0')}|{call.PendingQuestion?.ToolCallId}|{call.Lines.Count}|{last?.Id}|{last?.Text}|{call.Error}";
+    }
+
     private void Render()
     {
         if (_closed || AppShutdown.Stopping) return;
-        _activeStatusText = null;
-        _body.Children.Clear();
-        _footer.Child = null;
-        _footer.Visibility = Visibility.Collapsed;
 
         var active = _controller.ActiveCall;
         if (active is { IsActive: true })
@@ -187,9 +194,28 @@ public sealed class PhoneCallWindow : Window
             _viewingCallId = active.Id;
             if (!_tickTimer.IsEnabled) _tickTimer.Start();
             if (!_pollTimer.IsEnabled) _pollTimer.Start();
+            var sig = ActiveCallSignature(active);
+            if (sig == _lastActiveSignature && _body.Children.Count > 0)
+            {
+                UpdateActiveElapsed();
+                return;
+            }
+            var prevOffset = _scroller?.VerticalOffset ?? 0;
+            _lastActiveSignature = sig;
+            _activeStatusText = null;
+            _body.Children.Clear();
             RenderActiveCall(active);
+            if (prevOffset > 0) _scroller?.ChangeView(null, prevOffset, null, disableAnimation: true);
             return;
         }
+
+        _lastActiveSignature = null;
+        _activeStatusText = null;
+        _body.Children.Clear();
+        _footer.Child = null;
+        _footer.Visibility = Visibility.Collapsed;
+        _whisperDock = null;
+        _whisperBox = null;
 
         _tickTimer.Stop();
         _pollTimer.Stop();
@@ -411,27 +437,37 @@ public sealed class PhoneCallWindow : Window
                 _body.Children.Add(TranscriptBubble(line, call.DisplayTarget));
         }
 
-        // Bottom whisper dock ("Tell the assistant")
+        // Bottom whisper dock ("Tell the assistant") — reused across polls so typing never loses focus.
         if (call.IsLive)
         {
-            var dock = new Grid { ColumnSpacing = 8 };
-            dock.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            dock.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var whisperBox = new TextBox { PlaceholderText = "Tell the assistant something…", Text = _whisperDraft };
-            whisperBox.TextChanged += (_, _) => _whisperDraft = whisperBox.Text;
-            dock.Children.Add(whisperBox);
-            var sendBtn = Push("Send", () =>
+            if (_whisperDock == null)
             {
-                var txt = whisperBox.Text.Trim();
-                if (txt.Length == 0) return;
-                _whisperDraft = "";
-                whisperBox.Text = "";
-                _ = _controller.TellAssistantAsync(txt);
-            });
-            Grid.SetColumn(sendBtn, 1);
-            dock.Children.Add(sendBtn);
-            _footer.Child = dock;
+                var dock = new Grid { ColumnSpacing = 8 };
+                dock.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                dock.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                _whisperBox = new TextBox { PlaceholderText = "Tell the assistant something…", Text = _whisperDraft };
+                _whisperBox.TextChanged += (_, _) => _whisperDraft = _whisperBox.Text;
+                dock.Children.Add(_whisperBox);
+                var sendBtn = Push("Send", () =>
+                {
+                    if (_whisperBox == null) return;
+                    var txt = _whisperBox.Text.Trim();
+                    if (txt.Length == 0) return;
+                    _whisperDraft = "";
+                    _whisperBox.Text = "";
+                    _ = _controller.TellAssistantAsync(txt);
+                });
+                Grid.SetColumn(sendBtn, 1);
+                dock.Children.Add(sendBtn);
+                _whisperDock = dock;
+            }
+            if (!ReferenceEquals(_footer.Child, _whisperDock)) _footer.Child = _whisperDock;
             _footer.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _footer.Child = null;
+            _footer.Visibility = Visibility.Collapsed;
         }
     }
 

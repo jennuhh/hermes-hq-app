@@ -156,6 +156,21 @@ public sealed partial class ChatPage
             AppLog.Note("chatui", $"branch chat failed: {e.Code}");
             await FailureAsync(ChatActionWords.BranchFailed, e.Message, () => _ = BranchAsync(messageId));
         }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            _actionInFlight = false;
+            HideNotice();
+            AppLog.Note("chatui", $"branch chat failed: {e.GetType().Name}");
+            await FailureAsync(ChatActionWords.BranchFailed, e.Message, () => _ = BranchAsync(messageId));
+        }
+        finally
+        {
+            if (_actionInFlight)
+            {
+                _actionInFlight = false;
+                HideNotice();
+            }
+        }
     }
 
     /// Rewind to Here: a confirm first.

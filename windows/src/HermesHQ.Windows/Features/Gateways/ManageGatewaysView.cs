@@ -78,12 +78,12 @@ public sealed class ManageGatewaysView : UserControl
         grid.Children.Add(words);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         var rename = new Button { Content = "Rename…", Style = Style("QuietButtonStyle") };
-        rename.Click += async (_, _) => await RenameAsync(row);
+        rename.Click += async (_, _) => { try { await RenameAsync(row); } catch (Exception ex) when (ex is not OperationCanceledException) { AppLog.Note("gateways", $"rename failed: {ex.GetType().Name}"); } };
         actions.Children.Add(rename);
         if (!row.IsCurrent)
         {
             var remove = new Button { Content = "Remove…", Style = Style("QuietButtonStyle"), Foreground = Brush("SystemFillColorCriticalBrush") };
-            remove.Click += async (_, _) => await RemoveAsync(row);
+            remove.Click += async (_, _) => { try { await RemoveAsync(row); } catch (Exception ex) when (ex is not OperationCanceledException) { AppLog.Note("gateways", $"remove failed: {ex.GetType().Name}"); } };
             actions.Children.Add(remove);
         }
         actions.IsHitTestVisible = !removing && !switching;

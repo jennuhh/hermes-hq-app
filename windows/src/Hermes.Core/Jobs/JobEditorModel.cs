@@ -387,7 +387,11 @@ public sealed class JobEditorModel
         var targetsRead = Try(() => Store.DeliveryTargetsAsync(profile));
         var modelsRead = ScriptOnly ? Task.FromResult<List<JobModelProvider>?>([]) : Try(() => Store.ModelProvidersAsync(profile));
         if (!IsEdit)
-            _ = Task.Run(async () => { await Store.LoadBlueprintsAsync(profile).ConfigureAwait(false); BlueprintsArrived(profile); });
+            _ = Task.Run(async () =>
+            {
+                try { await Store.LoadBlueprintsAsync(profile).ConfigureAwait(false); BlueprintsArrived(profile); }
+                catch (Exception) { }
+            });
         if (Job is { } job) _ = RefreshJobAsync(job);
         var gotTargets = await targetsRead.ConfigureAwait(false);
         var gotModels = await modelsRead.ConfigureAwait(false);
@@ -400,7 +404,7 @@ public sealed class JobEditorModel
     private static async Task<T?> Try<T>(Func<Task<T>> read) where T : class
     {
         try { return await read().ConfigureAwait(false); }
-        catch (Net.GatewayException) { return null; }
+        catch (Exception) { return null; }
     }
 
     public async Task ReloadTargetsAsync()

@@ -187,9 +187,11 @@ internal sealed class ScreenViewerPage : Grid, IScreenViewerHost
         Fallback.SetVisible(state.FallbackShown && model.Visible);
     }
 
+    private readonly ContentControl _focusSink = new() { Width = 1, Height = 1, Opacity = 0, IsTabStop = true, UseSystemFocusVisuals = false, IsHitTestVisible = false };
+
     public bool KeyboardFocused => _keyFocused;
     public void RaiseKeyboard() => _keyField.Focus(FocusState.Programmatic);
-    public void LowerKeyboard() { if (_keyFocused) Focus(FocusState.Programmatic); }
+    public void LowerKeyboard() { if (_keyFocused) TakeKeys(); }
 
     private void KeyFocus(bool on)
     {
@@ -258,7 +260,11 @@ internal sealed class ScreenViewerPage : Grid, IScreenViewerHost
     public void Dismiss() => OnDismiss?.Invoke();
 
     /// [mac] The page takes the keyboard while nothing in it types: the window's = / - / 0, Ctrl+W and Escape find it.
-    public void TakeKeys() => Focus(FocusState.Programmatic);
+    public void TakeKeys()
+    {
+        if (_focusSink.Parent == null) Children.Add(_focusSink);
+        _focusSink.Focus(FocusState.Programmatic);
+    }
 
     /// The window's keys (`keyCommands`): the zoom keys unmodified, Escape and Ctrl+W. True when taken.
     public bool Key(VirtualKey key, bool ctrl, bool shift)
