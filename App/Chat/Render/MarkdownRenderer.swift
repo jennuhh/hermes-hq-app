@@ -582,7 +582,9 @@ nonisolated private struct BlockBuilder {
                 switch child {
                 case let p as Paragraph:
                     let content = inlineText(p.children, InlineContext())
-                    let itemGap: CGFloat = depth == 0 ? 6 : 4
+                    // [type] One rhythm: a list item's gap is a step of the paragraph gap (4 pt at 15-17 pt text, was 6),
+                    // so a list reads as one block of the reply, not loose lines.
+                    let itemGap: CGFloat = max(2, (style.paragraphGap * (depth == 0 ? 0.4 : 0.25)).rounded())
                     let gap: CGFloat = (first && firstPara) ? gapBefore(depth == 0 ? style.paragraphGap : 4) : itemGap
                     if firstPara {
                         let line = NSMutableAttributedString(string: marker + "\t", attributes: [
@@ -1053,9 +1055,10 @@ nonisolated private struct BlockBuilder {
             }
         } else {
             // A set font (headings, table cells) still takes bold and italic from the markup.
-            var traits = font.fontDescriptor.symbolicTraits
             let weight = (font.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any])?[.weight] as? CGFloat ?? 0
-            if ctx.bold && weight < UIFont.Weight.semibold.rawValue { traits.insert(.traitBold) }
+            // [type] Calm emphasis: semibold, as `ChatStyle.bodyBold`.
+            if ctx.bold && weight < UIFont.Weight.semibold.rawValue { font = ChatStyle.weighted(font, .semibold) }
+            var traits = font.fontDescriptor.symbolicTraits
             if ctx.italic { traits.insert(.traitItalic) }
             if traits != font.fontDescriptor.symbolicTraits, let d = font.fontDescriptor.withSymbolicTraits(traits) {
                 font = UIFont(descriptor: d, size: font.pointSize)

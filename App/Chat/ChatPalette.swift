@@ -128,7 +128,9 @@ nonisolated enum ChatMetrics {
     /// iPhone), leaving conversational breathing room on the opposite edge while Hermes Look, plain replies, and wide
     /// tables keep the full column.
     static let replyMaxFraction: CGFloat = 0.88
-    static let runGap: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 3 : 4) : 3
+    /// [type] Room between replies (owner 2026-12-07): two bubbles in a row from one side stay a group but no longer
+    /// nearly touch (was 3 pt; the Mac's wider column reads them as one block at that).
+    static let runGap: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 6 : 6) : 4
     static let turnGap: CGFloat = MacIdiom.on ? 6 : MacIdiom.pt(6)
     /// [calm-chat] Clear breathing room between speakers (Sand `--cursor-spacing-3`: 12–14 pt).
     static let speakerGap: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 14 : 18) : 14

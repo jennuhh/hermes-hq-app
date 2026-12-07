@@ -49,6 +49,23 @@ nonisolated struct ChatStyle: @unchecked Sendable {
     let toolGlyph: CGFloat
     let toolChevron: CGFloat
 
+    /// [type] The same face at another weight: the system font by weight (a system descriptor's name pins its weight),
+    /// a skin's family by its weight trait; italic kept.
+    static func weighted(_ f: UIFont, _ weight: UIFont.Weight) -> UIFont {
+        let italic = f.fontDescriptor.symbolicTraits.contains(.traitItalic)
+        var made: UIFont
+        if f.familyName.hasPrefix(".") || f.familyName == UIFont.systemFont(ofSize: 12).familyName {
+            made = UIFont.systemFont(ofSize: f.pointSize, weight: weight)
+        } else {
+            made = UIFont(descriptor: UIFontDescriptor(fontAttributes: [
+                .family: f.familyName, .traits: [UIFontDescriptor.TraitKey.weight: weight.rawValue]]), size: f.pointSize)
+        }
+        if italic, let d = made.fontDescriptor.withSymbolicTraits(made.fontDescriptor.symbolicTraits.union(.traitItalic)) {
+            made = UIFont(descriptor: d, size: f.pointSize)
+        }
+        return made
+    }
+
     static func make(category: UIContentSizeCategory, bold: Bool = HQAccessibility.stepsDrawnWeights) -> ChatStyle {
         ChatStyle(category: category, bold: bold)
     }
@@ -92,9 +109,11 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         chromeBody = uiBody.pointSize
         let body = chatFont(uiBody)
         self.body = body
-        bodyBold = bold ? HQFont.face(ofSize: body.pointSize, weight: .heavy) : withTraits(body, .traitBold)
+        // [type] Calm emphasis (owner 2026-12-07, "learn from it, don't copy"): a bold word in a reply is semibold,
+        // one step above the text, not Bold's two; it reads as a stress, not a shout. Bold Text (`bold`) keeps heavy.
+        bodyBold = bold ? HQFont.face(ofSize: body.pointSize, weight: .heavy) : Self.weighted(body, .semibold)
         bodyItalic = withTraits(body, .traitItalic)
-        bodyBoldItalic = withTraits(bodyBold, .traitItalic)
+        bodyBoldItalic = bold ? withTraits(bodyBold, .traitItalic) : Self.weighted(bodyItalic, .semibold)
         // [mac] Grok Bot's 22 pt lines for 15 pt text: the Mac reads at arm's length, with room to spare.
         // [calm-chat] Slightly roomier 1.36× pitch on iOS/iPad so long structured briefings breathe cleanly.
         bodyLineHeight = (body.pointSize * (DeviceWord.isMac ? 1.45 : 1.36)).rounded(.up)
@@ -107,7 +126,9 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         table = HQFont.face(ofSize: chatFootnote.pointSize, weight: w(.regular))
         tableBold = HQFont.face(ofSize: chatFootnote.pointSize, weight: w(.semibold))
         tableLineHeight = (chatFootnote.pointSize * 1.4).rounded(.up)
-        headings = [1.25, 1.125, 1.0625].map { HQFont.face(ofSize: (body.pointSize * $0).rounded(), weight: w(.semibold)) }
+        // [type] Flatter headings: weight carries a heading, size only a little (h1 1.2×, h2 1.1×, h3 the text's own size),
+        // so a reply's heading sits in its text instead of jumping out of it (was 1.25 / 1.125 / 1.0625).
+        headings = [1.2, 1.1, 1.0].map { HQFont.face(ofSize: (body.pointSize * $0).rounded(), weight: w(.semibold)) }
         time = capped(.caption2, 20, tabular: true)
         timeBold = capped(.caption2, 20, weight: .semibold)
         timeLineHeight = (time.pointSize * 1.15).rounded(.up)

@@ -981,6 +981,31 @@ class FakeChatSession: ChatSessionModel, ChatSessionDetails {
         ]
     }
 
+    /// [type] `-HQDemoProse`: everyday reading — multi-paragraph replies, a heading, a list and short answers (the
+    /// typography pass is judged on it, 2026-12-07; invented words, demo bots only).
+    static func proseThread(now: Date = Date()) -> [ChatMessage] {
+        func at(_ minutesAgo: Double) -> Date { now.addingTimeInterval(-minutesAgo * 60) }
+        let a1 = "Yes, I think that should be me. Herald is good at catching things, but it shouldn't also be the one "
+            + "tracking them to the finish.\n\nHere's how it would work. When Herald spots something that needs you, it hands "
+            + "the item to me instead of pinging you directly. If the item belongs to another bot, like a follow-up for Ivy or "
+            + "a bill for Wren, I pass it to that bot. Anything without an owner stays with me. I keep the full list and show "
+            + "you one item at a time with the smallest next step, and I keep following up until it's closed.\n\n"
+            + "Want me to set that up with Herald?"
+        let a3 = "## What changes\n\n- **New items** come to me first, not to you.\n- **Owned items** go straight to Ivy, "
+            + "Wren or Juno.\n- **Urgent items** can still ping you directly.\n\nHerald has already logged 18 open items "
+            + "from today. The most urgent is a carrier compliance ticket (#170366) due Monday. I'll start with that one "
+            + "when you're ready."
+        return [
+            ChatMessage(id: "pr-u1", role: .user, parts: [.text("When Herald spots something that needs me, should a bot own it until it's done? Would that be you?")],
+                        timestamp: at(12), rowId: nil),
+            ChatMessage(id: "pr-a1", role: .assistant, parts: [.text(a1)], timestamp: at(11), rowId: nil),
+            ChatMessage(id: "pr-u2", role: .user, parts: [.text("Yes.")], timestamp: at(4), rowId: nil),
+            ChatMessage(id: "pr-a2", role: .assistant, parts: [.text("On it. I'm telling Herald to send attention items to me from now on.")],
+                        timestamp: at(4), rowId: nil),
+            ChatMessage(id: "pr-a3", role: .assistant, parts: [.text(a3)], timestamp: at(2), rowId: nil),
+        ]
+    }
+
     /// [wide-tables] `-HQDemoWideTable`: a three-column table of long rows, as the tester's (2026-11-06), with words
     /// before and after it.
     static func wideTableThread(now: Date = Date()) -> [ChatMessage] {
@@ -1109,6 +1134,7 @@ class FakeChatSession: ChatSessionModel, ChatSessionDetails {
         if ChatDemo.flag("-HQDemoMath") { return mathThread() }
         if ChatDemo.flag("-HQDemoWideTable") { return wideTableThread() }
         if ChatDemo.flag("-HQDemoLinks") { return linksThread() }
+        if ChatDemo.flag("-HQDemoProse") { return proseThread() }   // [type]
         if ChatDemo.flag("-HQDemoBusy") { return busyThread() }
         if ChatDemo.flag("-HQDemoUpdates") { return updatesThread() }
         if ChatDemo.flag("-HQDemoIdle") { return idleThread() }
