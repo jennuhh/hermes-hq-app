@@ -436,6 +436,97 @@ public class ThreadsBotExchangesAndFallbackTests
         Assert.Single(voiceGroup!.Members);
     }
 
+    [Fact]
+    public void CronDeliveryAsInternalNotification_DoesNotFoldReplyIntoEarlierBotTalk()
+    {
+        var seats = new List<DeliveryMessages.Seat>
+        {
+            new("default", "Hermes", null),
+            new("ivy", "Ivy", null),
+        };
+        const string cronContent =
+            "[Cronjob \"Daily check-in\" output — scheduled job, not the user. Review it, act on anything that needs action, and summarize for the chat.]\n\nTwo quick check-in items for today:";
+        const string replyText = "Two quick check-in items for today:\n1. Should we keep the Tuesday design review?";
+
+        foreach (var kind in new[] { "internal_notification", "async_delegation_complete" })
+        {
+            var stored = new JsonNode?[]
+            {
+                new JsonObject
+                {
+                    ["id"] = 1,
+                    ["role"] = "user",
+                    ["display_kind"] = "internal_notification",
+                    ["timestamp"] = 1000.0,
+                    ["content"] = "Message from 🤖 Ivy (@ivy): Sync sweep finished.",
+                },
+                new JsonObject
+                {
+                    ["id"] = 2,
+                    ["role"] = "user",
+                    ["display_kind"] = kind,
+                    ["display_metadata"] = new JsonObject { ["display_text"] = "Background update" },
+                    ["timestamp"] = 3940.0,
+                    ["content"] = cronContent,
+                },
+                new JsonObject
+                {
+                    ["id"] = 3,
+                    ["role"] = "assistant",
+                    ["timestamp"] = 3942.0,
+                    ["content"] = replyText,
+                },
+            };
+
+            var folded = HistoryFold.Fold(stored);
+            Assert.Equal(3, folded.Count);
+            Assert.Equal(Role.User, folded[1].Role);
+            Assert.StartsWith("[Cronjob \"Daily check-in\"", folded[1].Text);
+
+            var resolved = DeliveryMessages.Resolve(folded, seats).Messages;
+            var rows = new UpdateGroups.Rows(new UpdateGroups.Input { Messages = resolved, BotName = "Hermes", Bots = seats });
+            Assert.True(rows.At(1)[0].Cron);
+            Assert.False(rows.WritesToBot(2));
+            Assert.False(rows.Interim(new UpdateGroups.Member(2, 0)));
+
+            var shown = BotSaidRules.Shown(stored, own: seats[0], seats: seats);
+            Assert.StartsWith("Two quick check-in items for today:", shown.Text);
+            Assert.True(BotSaidRules.NewsForYou(stored, since: 1100.0, own: seats[0], seats: seats, whole: true));
+        }
+
+        // Generic unrecognised "Background update" after an earlier DM also must not fold the reply into "With Ivy".
+        var genericStored = new JsonNode?[]
+        {
+            new JsonObject
+            {
+                ["id"] = 1,
+                ["role"] = "user",
+                ["display_kind"] = "internal_notification",
+                ["timestamp"] = 1000.0,
+                ["content"] = "Message from 🤖 Ivy (@ivy): Sweep complete.",
+            },
+            new JsonObject
+            {
+                ["id"] = 2,
+                ["role"] = "user",
+                ["display_kind"] = "internal_notification",
+                ["timestamp"] = 3940.0,
+                ["content"] = "Custom plugin trigger payload",
+            },
+            new JsonObject
+            {
+                ["id"] = 3,
+                ["role"] = "assistant",
+                ["timestamp"] = 3942.0,
+                ["content"] = replyText,
+            },
+        };
+        var genericFolded = DeliveryMessages.Resolve(HistoryFold.Fold(genericStored), seats).Messages;
+        var genericRows = new UpdateGroups.Rows(new UpdateGroups.Input { Messages = genericFolded, BotName = "Hermes", Bots = seats });
+        Assert.False(genericRows.WritesToBot(2));
+        Assert.False(genericRows.Interim(new UpdateGroups.Member(2, 0)));
+    }
+
     // ------------------------------------------------------------------ 5. ModelFallback & Transcript status.update
 
     [Fact]

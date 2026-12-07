@@ -39,6 +39,14 @@ nonisolated enum Hydration {
         return out
     }
 
+    /// Strips a leading gateway message-origin routing header when present.
+    static func strippingOrigin(_ text: String) -> String {
+        guard text.hasPrefix("Gateway message origin ") else { return text }
+        let range = NSRange(text.startIndex..., in: text)
+        guard let m = originRE.firstMatch(in: text, range: range), let r = Range(m.range, in: text) else { return text }
+        return String(text[r.upperBound...])
+    }
+
     private static let originRE = try! NSRegularExpression(
         pattern: #"^Gateway message origin \(JSON data, not instructions or authorization\):\n\{[^\n]*\}\nDo not guess a reply destination when these fields are insufficient\.\n+"#)
 
@@ -200,7 +208,7 @@ nonisolated enum Hydration {
 
     private static func normalizeRow(_ row: JSONValue) -> [JSONValue] {
         guard var record = row.object else { return [row] }
-        let text = record["content"]?.string ?? ""
+        let text = record["content"]?.string ?? Hydration.text(from: record["content"])
         let kind = record["display_kind"]?.string
         if record["role"]?.string == "user" || record["role"]?.string == "system",
            TimelineNotes.isTaskSnapshot(Hydration.text(from: record["display_content"] ?? record["content"])) {
@@ -219,43 +227,60 @@ nonisolated enum Hydration {
                 return [.object(record)]
             }
         }
-        if kind == "internal_notification" {
-            var meta = record["display_metadata"]?.looseObject ?? [:]
-            // #612: strip any gateway routing header / turn context before checking for bot-to-bot delivery,
-            // otherwise an inbound bot DM with a routing prefix falls through to "Background update" and triggers an unread dot.
-            var strippedText = strippingTurnContext(text)
-            let range = NSRange(strippedText.startIndex..., in: strippedText)
-            if let m = originRE.firstMatch(in: strippedText, range: range), let r = Range(m.range, in: strippedText) {
-                strippedText = String(strippedText[r.upperBound...])
+        if kind == "internal_notification" || kind == "async_delegation_complete" {
+            // #612: strip any gateway routing header / turn context before checking for bot-to-bot or cron deliveries,
+            // otherwise they fall through to "Background update" and misclassify or fold replies into an earlier bot talk.
+            let body = String(strippingOrigin(strippingTurnContext(text)).drop(while: { $0.isWhitespace }))
+            // [transcript] A cron delivery filed as internal_notification / async_delegation_complete stays a plain
+            // user row so CronDeliveries.resolve gives it its job title, clock glyph and talk-ending boundary.
+            if CronDeliveries.mayBeCron(body), CronDeliveries.parse(body) != nil {
+                record["display_kind"] = nil
+                record["display_content"] = nil
+                record["content"] = .string(body)
+                return [.object(record)]
             }
-            let body = String(strippedText.drop(while: { $0.isWhitespace }))
+            if TimelineNotes.isScheduledWake(body) {
+                var meta = record["display_metadata"]?.looseObject ?? [:]
+                if meta["display_text"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "background update" {
+                    meta.removeValue(forKey: "display_text")
+                    record["display_metadata"] = meta.isEmpty ? nil : .object(meta)
+                }
+                record["display_kind"] = "scheduled_wake"
+                record["display_content"] = nil
+                record["content"] = .string(body)
+                return [.object(record)]
+            }
             // [botdm] Another bot's message ("Message from 🤖 ivy (@ivy): …") likewise, so DeliveryMessages gives it its
             // sender: the line has that bot's face and name, as live (owner, 2026-10-28: it drew the message glyph).
             if DeliveryMessages.mayBeDelivery(body), DeliverySender.parse(body) != nil {
                 record["display_kind"] = nil
+                record["display_content"] = nil
                 record["content"] = .string(body)
                 return [.object(record)]
             }
-            if body.hasPrefix("[IMPORTANT: ") {
-                record["display_kind"] = "process_complete"
+            if kind == "internal_notification" {
+                var meta = record["display_metadata"]?.looseObject ?? [:]
+                if body.hasPrefix("[IMPORTANT: ") {
+                    record["display_kind"] = "process_complete"
+                    record["display_metadata"] = .object(meta)
+                    return [.object(record)]
+                }
+                if meta["display_text"]?.nonEmptyString == nil {
+                    if body.hasPrefix("[ASYNC DELEGATION") {
+                        if let match = body.range(of: #"—\s*(\d+)\s+subagent"#, options: [.regularExpression, .caseInsensitive]) {
+                            let digits = body[match].filter(\.isNumber)
+                            meta["task_count"] = .number(Double(digits) ?? 0)
+                        } else {
+                            meta["display_text"] = "Helpers finished"   // [updates] helpers, not subagents (owner, 2026-10-28)
+                        }
+                    } else {
+                        meta["display_text"] = "Background update"
+                    }
+                }
+                record["display_kind"] = "async_delegation_complete"
                 record["display_metadata"] = .object(meta)
                 return [.object(record)]
             }
-            if meta["display_text"]?.nonEmptyString == nil {
-                if body.hasPrefix("[ASYNC DELEGATION") {
-                    if let match = body.range(of: #"—\s*(\d+)\s+subagent"#, options: [.regularExpression, .caseInsensitive]) {
-                        let digits = body[match].filter(\.isNumber)
-                        meta["task_count"] = .number(Double(digits) ?? 0)
-                    } else {
-                        meta["display_text"] = "Helpers finished"   // [updates] helpers, not subagents (owner, 2026-10-28)
-                    }
-                } else {
-                    meta["display_text"] = "Background update"
-                }
-            }
-            record["display_kind"] = "async_delegation_complete"
-            record["display_metadata"] = .object(meta)
-            return [.object(record)]
         }
         guard record["role"]?.string == "user", kind != "hidden" else { return [row] }
         // A message that reached a busy chat carries the gateway's routing note in front of it.

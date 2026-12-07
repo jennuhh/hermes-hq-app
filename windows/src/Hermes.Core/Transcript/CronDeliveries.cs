@@ -14,7 +14,7 @@ public sealed record CronDelivery(string Job, string Body);
 
 public static class CronDeliveries
 {
-    private static readonly TranscriptRx Cron = new("""^(?:\[Cron delivery: ([^\]\n]{1,160})\]|Cronjob Response: ([^\n]{1,160})|\[Cronjob "([^"\n]{1,160})" output\b[^\]\n]*\])[ \t]*(?:\n|$)""");
+    private static readonly TranscriptRx Cron = new("""^(?:\[Cron delivery: ([^\]\n]{1,160})\]|Cronjob Response: ([^\n]{1,160})|\[Cronjob "([^"\n]{1,160})" output\b[^\]\n]*\])[ \t]*(?:\r?\n|$)""");
     private static readonly TranscriptRx JobId = new(@"^\(job_id: [^)\n]*\)[ \t]*\n");
     private static readonly TranscriptRx Rule = new(@"^-{3,}[ \t]*\n");
     private static readonly TranscriptRx Footer = new(@"\n+(?:To stop or manage this job, send me a new message[^\n]*|Note: The agent cannot see this message[^\n]*)\s*$");

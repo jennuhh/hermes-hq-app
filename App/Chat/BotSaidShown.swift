@@ -132,10 +132,10 @@ nonisolated extension BotSaidRules {
         for i in stride(from: member.message, through: max(0, member.message - 8), by: -1) {
             let own = rows.at(i)
             let upper = i == member.message ? member.row : own.count
-            for row in own[..<upper].reversed() {
+            for (r, row) in own[..<upper].enumerated().reversed() {
                 if UpdateGroups.isBotTalk(row) { return true }
                 if UpdateGroups.endsTalk(row) { return false }
-                if UpdateGroups.isBotsReply(row), !rows.interim(UpdateGroups.Member(message: i, row: 0)) { return false }
+                if UpdateGroups.isBotsReply(row), !rows.interim(UpdateGroups.Member(message: i, row: r)) { return false }
             }
         }
         return false

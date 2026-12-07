@@ -629,6 +629,23 @@ nonisolated enum ChatRowBuilder {
                     row.cron = false
                     row.face = sender
                     h.combine(sender)
+                } else if !row.cron, let parsed = CronDeliveries.parse(Hydration.strippingOrigin(result)) {
+                    // [transcript] A cron delivery cached or stored as a generic "Background update" draws as its job's
+                    // clock line (wrapper stripped) and ends any preceding bot talk.
+                    if parsed.body == "[SILENT]" { return }
+                    let own = input.bots.first { $0.profile == input.ownFace?.profile }
+                        ?? DeliveryMessages.Seat(profile: input.ownFace?.profile ?? "", name: input.botName, head: input.ownFace?.head)
+                    let sender = CronDeliveries.sender(job: parsed.job, roster: input.bots, own: own)
+                    row.title = DeliveryRows.title(sender: CronDeliveries.jobName(parsed.job, bot: sender.name),
+                                                   text: CronDeliveries.withoutJobLead(parsed.body, job: parsed.job))
+                    row.result = BackgroundResults.readable(parsed.body)
+                    row.cron = true
+                    RowHash.add(row.title, to: &h)
+                } else if !row.cron, let wake = TimelineNotes.scheduledWake(Hydration.strippingOrigin(result)) {
+                    row.title = wake.title
+                    row.result = BackgroundResults.readable(wake.detail)
+                    row.cron = true
+                    RowHash.add(row.title, to: &h)
                 }
                 if row.cron { h.combine(true) }
                 rows.append(ChatRow(id: id, messageId: m.id, scope: input.scope, fingerprint: h.finalize(), kind: .backgroundResult(row),

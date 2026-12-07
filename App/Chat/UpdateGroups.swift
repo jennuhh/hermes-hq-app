@@ -246,7 +246,7 @@ nonisolated enum UpdateGroups {
             var talked = false, answered = false
             ahead: for i in m.message..<min(messages.count, m.message + UpdateGroups.reach + 1) {
                 for (r, row) in at(i).enumerated() where i > m.message || r > m.row {
-                    if UpdateGroups.endsTalk(row) { break ahead }
+                    if UpdateGroups.endsTalk(row) || UpdateGroups.isGenericUpdateTrigger(row) { break ahead }
                     if UpdateGroups.isTalk(row) { talked = true }
                     // A later reply written to the other bot isn't the answer that lets this one fold: with only
                     // such replies after it, this is the last thing the bot said to you.
@@ -258,7 +258,7 @@ nonisolated enum UpdateGroups {
             for i in stride(from: m.message, through: max(0, m.message - UpdateGroups.reach), by: -1) {
                 let own = at(i)
                 for row in own[..<(i == m.message ? m.row : own.count)].reversed() {
-                    if UpdateGroups.endsTalk(row) { return false }
+                    if UpdateGroups.endsTalk(row) || UpdateGroups.isGenericUpdateTrigger(row) { return false }
                     if UpdateGroups.isTalk(row) { return true }
                 }
             }
@@ -307,17 +307,24 @@ nonisolated enum UpdateGroups {
         private func findWritesToBot(_ message: Int) -> Bool {
             guard !input.messages[message].isStreaming, !messageAsksUser(message),
                   let first = at(message).first(where: UpdateGroups.isBotsReply), case .bubble(let b) = first.kind else { return false }
+            var sawWorkFinished = false
             for i in stride(from: message - 1, through: max(0, message - 8), by: -1) {
+                if UpdateGroups.isSilentReply(input.messages[i]) { return false }
                 for (r, row) in at(i).enumerated().reversed() {
                     guard case .backgroundResult(let from) = row.kind, UpdateGroups.isBotTalk(row) else {
-                        if UpdateGroups.isSmall(row), !UpdateGroups.endsTalk(row) { continue }
+                        if UpdateGroups.skipsBeforeBotReply(row) {
+                            if UpdateGroups.isWorkFinished(row) { sawWorkFinished = true }
+                            continue
+                        }
                         return false
                     }
                     guard !from.sentTo else { return false }
                     // #601: `bot_mode_dm.py --run-delivery` (`process_complete`) is the other bot's reply to our own
                     // `message_agent`; Hermes never routes this turn's final answer back to that bot.
                     if from.replyToOurDM { return false }
-                    if let bot = from.face, !asked(bot, before: Member(message: i, row: r)) { return true }
+                    // A reply after finished background work (`process_complete` / helper) is a separate turn that
+                    // Hermes won't auto-route back to the earlier bot; only fold it when its words explicitly address that bot.
+                    if !sawWorkFinished, let bot = from.face, !asked(bot, before: Member(message: i, row: r)) { return true }
                     let title = BackgroundResults.split(from.title).head
                     let names = [from.face?.name, from.face?.profile, title.hasPrefix("From ") ? String(title.dropFirst(5)) : nil]
                     return BotDMs.speaksTo(names.compactMap { $0 }, in: b.text) || BotDMs.isInternalAck(b.text)
@@ -376,15 +383,52 @@ nonisolated enum UpdateGroups {
         }
     }
 
-    /// [exchange] A bubble of yours, an interactive prompt/question to you, or a scheduled job's report: each ends a
-    /// talk between bots so context around questions never folds away into "With … · N messages".
+    /// [exchange] A bubble of yours, an interactive prompt/question to you, a live voice chat, or a scheduled job's
+    /// report: each ends a talk between bots so context around questions never folds away into "With … · N messages".
     static func endsTalk(_ row: ChatRow) -> Bool {
         switch row.kind {
         case .bubble(let b): return b.mine
-        case .backgroundResult(let b): return b.cron
+        case .backgroundResult(let b): return b.cron || b.voice
         case .prompt: return true
         default: return false
         }
+    }
+
+    /// An unrecognised "Background update" or `/btw` row (not bot talk, not finished background work, not a compaction
+    /// restate): starts a turn of its own so a reply to it never folds into an earlier bot talk.
+    static func isGenericUpdateTrigger(_ row: ChatRow) -> Bool {
+        switch row.kind {
+        case .backgroundResult(let b):
+            return b.helperRequestID == nil && !isBotTalk(row) && !isWorkFinished(row) && !b.note && !b.cron && !b.voice
+        case .notice(let text):
+            return text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "background update"
+        default:
+            return false
+        }
+    }
+
+    /// Rows that may legitimately sit between another bot's DM and this bot's reply to it: finished work lines,
+    /// benign notices (not failed turns or generic background updates), compaction restatements, and finished
+    /// background work (`process_complete` / helpers).
+    static func skipsBeforeBotReply(_ row: ChatRow) -> Bool {
+        switch row.kind {
+        case .toolRun(let t): return t.line != nil && !t.live
+        case .notice(let text):
+            return !TimelineNotes.isFailedTurn(text)
+                && text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "background update"
+        case .backgroundResult(let b):
+            return b.helperRequestID == nil && (b.note || isWorkFinished(row))
+        default:
+            return false
+        }
+    }
+
+    /// A settled `[SILENT]` reply closes the turn before it: a later reply after another trigger never answers an
+    /// earlier bot's DM. (A mirrored silent cron delivery carries `job != nil` and is not an assistant reply.)
+    static func isSilentReply(_ message: ChatMessage) -> Bool {
+        if message.silentNote { return true }
+        guard message.role == .system, message.job == nil else { return false }
+        return message.plainText.trimmingCharacters(in: .whitespacesAndNewlines) == Hydration.silentRunText
     }
 
     /// [exchange] A bubble of this chat's own bot (not a room member's).

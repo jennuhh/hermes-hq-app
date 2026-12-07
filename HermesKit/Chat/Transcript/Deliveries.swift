@@ -44,7 +44,7 @@ nonisolated enum CronDeliveries {
         var body: String
     }
 
-    private static let cron = TRx(#"^(?:\[Cron delivery: ([^\]\n]{1,160})\]|Cronjob Response: ([^\n]{1,160})|\[Cronjob "([^"\n]{1,160})" output\b[^\]\n]*\])[ \t]*(?:\n|$)"#)
+    private static let cron = TRx(#"^(?:\[Cron delivery: ([^\]\n]{1,160})\]|Cronjob Response: ([^\n]{1,160})|\[Cronjob "([^"\n]{1,160})" output\b[^\]\n]*\])[ \t]*(?:\r?\n|$)"#)
     private static let jobId = TRx(#"^\(job_id: [^)\n]*\)[ \t]*\n"#)
     private static let rule = TRx(#"^-{3,}[ \t]*\n"#)
     private static let footer = TRx(#"\n+(?:To stop or manage this job, send me a new message[^\n]*|Note: The agent cannot see this message[^\n]*)\s*$"#)
