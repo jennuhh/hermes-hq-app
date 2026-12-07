@@ -232,13 +232,6 @@ struct ComposerModelCard: Equatable {
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    /// Shows the one-tap favorite pills dock only when online and there is at least one favorite to switch between
-    /// (2+ favorites, or 1 favorite while a different model is currently active).
-    var showsFavoriteStrip: Bool {
-        guard !offline else { return false }
-        return favorites.count >= 2 || (favorites.count == 1 && !favorites[0].current)
-    }
-
     /// Turns `ModelPanelState.Row` favorites into clean pill labels, disambiguating only when two favorites share the
     /// same short display name (first by tag such as "1M", then by provider name).
     static func makeFavorites(from rows: [ModelPanelState.Row]) -> [Favorite] {
@@ -329,13 +322,10 @@ struct ComposerModelCard: Equatable {
         @ObservationIgnored weak var controller: UIViewController?
         @ObservationIgnored var onCamera: (() -> Void)?
         @ObservationIgnored var onModel: (() -> Void)?
-        @ObservationIgnored var onSelectFavorite: ((ModelChoice) -> Void)?
         @ObservationIgnored var modelCardProvider: (() -> ComposerModelCard?)?
         @ObservationIgnored weak var cameraTile: UIView?
         @ObservationIgnored private(set) var fittedHeight: CGFloat = 500
         var modelCard: ComposerModelCard?
-        /// Set the instant a favorite pill is tapped so the active highlight snaps immediately before auto-dismissing.
-        var selectingModelKey: String?
 
         func refreshModelCard() {
             if let next = modelCardProvider?() { modelCard = next }
@@ -343,24 +333,6 @@ struct ComposerModelCard: Equatable {
         func openModel() {
             Haptics.play(.selection)
             onModel?()
-        }
-        /// Switches to a favorited model in one tap, flashing the active pill briefly and dismissing straight back to
-        /// the composer (matching Mac's 1-click menu behavior).
-        func selectFavorite(_ favorite: ComposerModelCard.Favorite) {
-            guard selectingModelKey == nil else { return }
-            Haptics.play(.selection)
-            selectingModelKey = favorite.id
-            if !favorite.current {
-                onSelectFavorite?(favorite.model)
-            }
-            let delay: TimeInterval = (HQMotion.reduced || favorite.current) ? 0 : 0.16
-            if delay == 0 {
-                close()
-            } else {
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                    self?.close()
-                }
-            }
         }
         /// The sheet sizes to its content (up to the large detent), so nothing sits under its bottom edge.
         func fit(_ height: CGFloat) {
@@ -460,12 +432,11 @@ struct ComposerModelCard: Equatable {
             .hqGlassSheetPage()   // [glass-audit] the fitted (half-height) sheet sits on the app's glass
         }
 
-        /// [compact-composer] Unified Model card at the foot of the + sheet: top row shows active model, thinking
-        /// effort, Fast/YOLO badges, context & weekly summary (pushing Model controls on tap); when online with
-        /// favorites to switch between, a hairline divider and horizontally scrollable 1-tap favorite pills dock sit
-        /// inside the same frosted card.
+        /// [compact-composer] Slim single-row Model card at the foot of the + sheet showing the active model, thinking
+        /// effort, Fast/YOLO badges, provider logo, and context summary (pushing full Model controls on tap). Quick
+        /// 1-tap Favorite Models switching lives in the top header pill's native glass menu instead of duplicating here.
         @ViewBuilder private func modelEntryCard(_ model: ComposerModelCard) -> some View {
-            let header = Button { bridge.openModel() } label: {
+            Button { bridge.openModel() } label: {
                 HStack(spacing: dp(12)) {
                     HeadImage(raw: model.headRaw, profile: model.profile, size: dp(36))
                     VStack(alignment: .leading, spacing: dp(2)) {
@@ -507,79 +478,10 @@ struct ComposerModelCard: Equatable {
                 .frame(maxWidth: .infinity, minHeight: dp(60), alignment: .leading)
                 .contentShape(Rectangle())
             }
+            .buttonStyle(HQPressStyle(rest: cardFill, pressedFill: .hqFill3, radius: dp(24), edge: Content.cardEdge, disabled: 0.40))
             .accessibilityLabel(model.spokenLabel)
             .accessibilityHint("Opens model and thinking settings")
             .accessibilityIdentifier("composer.plus.model")
-
-            if model.showsFavoriteStrip {
-                VStack(spacing: 0) {
-                    header.buttonStyle(HQPressStyle(pressedFill: .hqFill3, disabled: 0.40))
-                    Divider().padding(.horizontal, dp(14))
-                    favoritePillsDock(model.favorites)
-                }
-                .background(cardFill, in: RoundedRectangle(cornerRadius: dp(24), style: .continuous))
-                .clipShape(RoundedRectangle(cornerRadius: dp(24), style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: dp(24), style: .continuous)
-                    .strokeBorder(Content.cardEdge, lineWidth: HQShape.hairline))
-            } else {
-                header.buttonStyle(HQPressStyle(rest: cardFill, pressedFill: .hqFill3, radius: dp(24), edge: Content.cardEdge, disabled: 0.40))
-            }
-        }
-
-        private func favoritePillsDock(_ favorites: [ComposerModelCard.Favorite]) -> some View {
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: dp(8)) {
-                        ForEach(favorites) { favorite in
-                            let active = bridge.selectingModelKey.map { $0 == favorite.id } ?? favorite.current
-                            favoritePill(favorite, active: active)
-                                .id(favorite.id)
-                        }
-                    }
-                    .padding(.horizontal, dp(12))
-                    .padding(.vertical, dp(10))
-                }
-                .onAppear {
-                    if let currentID = favorites.first(where: \.current)?.id {
-                        proxy.scrollTo(currentID, anchor: .center)
-                    }
-                }
-            }
-            .animation(HQMotion.reduced ? nil : .snappy(duration: 0.16), value: bridge.selectingModelKey)
-            .accessibilityIdentifier("composer.plus.favorites")
-        }
-
-        private func favoritePill(_ favorite: ComposerModelCard.Favorite, active: Bool) -> some View {
-            Button { bridge.selectFavorite(favorite) } label: {
-                HStack(spacing: dp(6)) {
-                    if active {
-                        Image(systemName: "checkmark")
-                            .font(Font(HQFont.scaled(11, weight: .semibold, like: .caption1, cap: 14)))
-                    } else {
-                        ProviderLogoView(provider: favorite.model.provider, modelId: favorite.model.id, size: dp(12))
-                    }
-                    Text(favorite.label)
-                        .font(Font(HQFont.style(.footnote, weight: active ? .semibold : .medium, cap: 17)))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(active ? Color.hqPage : Color.hqLabel)
-                .padding(.horizontal, dp(12))
-                .padding(.vertical, dp(8))
-                .frame(minHeight: dp(36))
-                .contentShape(Capsule())
-            }
-            .buttonStyle(HQPressStyle(
-                shrink: 0.96,
-                rest: active ? Color.hqLabel : Color.hqFill3.opacity(0.68),
-                pressedFill: active ? Color.hqLabel.opacity(0.80) : Color.hqFill3,
-                radius: HQRadius.pill,
-                edge: active ? nil : Content.cardEdge,
-                disabled: 0.40
-            ))
-            .accessibilityLabel("\(favorite.label), \(favorite.provider)")
-            .accessibilityHint(active ? "Current model" : "Switches to \(favorite.label)")
-            .accessibilityAddTraits(active ? .isSelected : [])
-            .accessibilityIdentifier("composer.plus.favorite")
         }
 
         private func modelBadge(_ text: String, ink: Color) -> some View {

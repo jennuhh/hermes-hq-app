@@ -675,7 +675,16 @@ final class ChatTitleView: UIView {
         let pad: CGFloat = showsAccessory ? (MacIdiom.on ? 6 : 5) : 14
         let trailingPad: CGFloat = MacIdiom.on ? 18 : 16
         var nameW = ceil(nameLabel.intrinsicContentSize.width)
-        if hasSubtitle { nameW = max(nameW, ceil(subtitleLabel.intrinsicContentSize.width)) }
+        if hasSubtitle {
+            var subW = ceil(subtitleLabel.intrinsicContentSize.width)
+            if subtitleModel != nil, !DeviceWord.isMac {
+                // Keep the capsule jewel-like even for an unusually long custom model name without restricting long
+                // session titles (the full model name stays visible in the tap menu and + Model card).
+                let modelCap: CGFloat = (subtitleProject == nil && subtitle == nil) ? dp(124) : dp(164)
+                subW = min(subW, modelCap)
+            }
+            nameW = max(nameW, subW)
+        }
         return CGSize(width: min(maxWidth, pad + accessoryW + nameW + trailingPad), height: Self.rowHeight)
     }
 

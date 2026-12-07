@@ -232,7 +232,7 @@ import UIKit
         #expect(closedCount == 1)
     }
 
-    @Test func favoriteLabelsDisambiguateDuplicateNamesAndFollowVisibilityRules() {
+    @Test func favoriteLabelsDisambiguateDuplicateNamesAndFormatCompactSummary() {
         let opusStd = ModelChoice(id: "claude-opus-5-5", name: "Opus 5.5", provider: "anthropic", providerName: "Anthropic")
         let opus1M = ModelChoice(id: "claude-opus-5-5[1m]", name: "Opus 5.5", provider: "anthropic", providerName: "Anthropic")
         let sonnetDirect = ModelChoice(id: "claude-sonnet-5", name: "Sonnet 5", provider: "anthropic", providerName: "Anthropic")
@@ -255,83 +255,48 @@ import UIKit
             "GPT-5.4",
         ])
 
-        var card = ComposerModelCard(name: "Opus 5.5", provider: "Anthropic", thinkingLabel: "High",
+        let card = ComposerModelCard(name: "Opus 5.5", provider: "Anthropic", thinkingLabel: "High",
                                      fastOn: false, yoloOn: true, contextSummary: "18% context",
                                      weeklySummary: "62% left", headRaw: nil, profile: "default", offline: false,
-                                     favorites: [])
-        #expect(!card.showsFavoriteStrip, "Zero favorites hides the strip")
-
-        card.favorites = [favorites[0]]
-        #expect(!card.showsFavoriteStrip, "Single active favorite hides the strip")
-
-        card.favorites = [favorites[4]]
-        #expect(card.showsFavoriteStrip, "Single inactive favorite still offers a 1-tap switch back")
-
-        card.favorites = [favorites[0], favorites[4]]
-        #expect(card.showsFavoriteStrip, "Two or more favorites show the strip")
+                                     favorites: [favorites[0], favorites[4]])
         #expect(card.compactStatusSummary == "Opus 5.5 · High · YOLO")
-
-        card.offline = true
-        #expect(!card.showsFavoriteStrip, "Offline hides the favorite switch strip")
     }
 
-    @Test func selectingFavoritePillTriggersSwitchAndAutoDismisses() async throws {
+    @Test func plusSheetStaysSlimSingleRowWithoutDuplicateFavoriteDock() async throws {
         let prior = resetStyle()
         defer { restoreStyle(prior) }
-
-        let presenter = UIViewController()
-        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        window.rootViewController = presenter
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
 
         let opus = ModelChoice(id: "claude-opus-5-5", name: "Opus 5.5", provider: "anthropic", providerName: "Anthropic")
         let sonnet = ModelChoice(id: "claude-sonnet-5", name: "Sonnet 5", provider: "anthropic", providerName: "Anthropic")
         let favOpus = ComposerModelCard.Favorite(model: opus, label: "Opus 5.5", provider: "Anthropic", current: true)
         let favSonnet = ComposerModelCard.Favorite(model: sonnet, label: "Sonnet 5", provider: "Anthropic", current: false)
 
-        let card = ComposerModelCard(name: "Opus 5.5", provider: "Anthropic", thinkingLabel: "High",
-                                     fastOn: false, yoloOn: false, contextSummary: nil, weeklySummary: nil,
-                                     headRaw: nil, profile: "default", offline: false,
-                                     favorites: [favOpus, favSonnet])
-        let context = ComposerContextSheet(tiles: [], rows: [], canAttach: false, compact: true, modelCard: card) { _ in }
-        var picked: [ModelChoice] = []
-        context.bridge.onSelectFavorite = { picked.append($0) }
-        let navigation = ComposerContextNavigation(context: context)
+        let cardNoFavs = ComposerModelCard(name: "Opus 5.5", provider: "Anthropic", providerSlug: "anthropic",
+                                           modelId: opus.id, thinkingLabel: "High", fastOn: false, yoloOn: false,
+                                           contextSummary: "14% context", weeklySummary: nil, headRaw: nil,
+                                           profile: "default", offline: false, favorites: [])
+        let cardWithFavs = ComposerModelCard(name: "Opus 5.5", provider: "Anthropic", providerSlug: "anthropic",
+                                             modelId: opus.id, thinkingLabel: "High", fastOn: false, yoloOn: false,
+                                             contextSummary: "14% context", weeklySummary: nil, headRaw: nil,
+                                             profile: "default", offline: false, favorites: [favOpus, favSonnet])
 
-        func waitUntilDismissed(_ presenter: UIViewController) async throws {
-            for _ in 0..<40 {
-                if presenter.presentedViewController == nil { return }
-                try await Task.sleep(for: .milliseconds(50))
-            }
-        }
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
 
-        presenter.present(navigation, animated: false)
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(presenter.presentedViewController === navigation)
+        let sheetA = ComposerContextSheet(tiles: [], rows: [], canAttach: false, compact: true, modelCard: cardNoFavs) { _ in }
+        window.rootViewController = sheetA
+        window.makeKeyAndVisible()
+        try await Task.sleep(for: .milliseconds(250))
+        let heightWithoutFavs = sheetA.bridge.fittedHeight
 
-        context.bridge.selectFavorite(favSonnet)
-        // A rapid second tap while confirming is ignored.
-        context.bridge.selectFavorite(favOpus)
-        #expect(context.bridge.selectingModelKey == favSonnet.id)
-        #expect(picked == [sonnet])
+        let sheetB = ComposerContextSheet(tiles: [], rows: [], canAttach: false, compact: true, modelCard: cardWithFavs) { _ in }
+        window.rootViewController = sheetB
+        try await Task.sleep(for: .milliseconds(250))
+        let heightWithFavs = sheetB.bridge.fittedHeight
 
-        try await waitUntilDismissed(presenter)
-        #expect(presenter.presentedViewController == nil, "Selecting a favorite auto-dismisses the + sheet")
-
-        // Selecting the already-active favorite dismisses without firing a redundant switch RPC.
-        let context2 = ComposerContextSheet(tiles: [], rows: [], canAttach: false, compact: true, modelCard: card) { _ in }
-        var pickedAgain = 0
-        context2.bridge.onSelectFavorite = { _ in pickedAgain += 1 }
-        let nav2 = ComposerContextNavigation(context: context2)
-        presenter.present(nav2, animated: false)
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(presenter.presentedViewController === nav2)
-        context2.bridge.selectFavorite(favOpus)
-        try await waitUntilDismissed(presenter)
-        #expect(pickedAgain == 0)
-        #expect(presenter.presentedViewController == nil)
+        #expect(abs(heightWithFavs - heightWithoutFavs) < 2,
+                "Favorites no longer expand the + sheet with a duplicate pills dock (lives in the top pill menu)")
     }
 
     @Test func macPlusMenuExposesTopLevelFavoritesWithOverflowSubmenu() throws {
@@ -425,5 +390,41 @@ import UIKit
         title.showsMenuChevron = false
         title.menu = UIMenu(children: items)
         #expect(title.menu != nil)
+    }
+
+    @Test func headerBadgeNameCompactsLongAndNoisyModelIdsAndTitleViewCapsSubtitleWidth() {
+        #expect(ModelNames.headerBadgeName("claude-opus-4-6[1m]", provider: "anthropic") == "Opus 4.6")
+        #expect(ModelNames.headerBadgeName("gpt-5.4", provider: "openai") == "GPT-5.4")
+        #expect(ModelNames.headerBadgeName("gpt-5.4-nano-preview-20260731-abliterated", provider: "openai") == "GPT-5.4-nano")
+        #expect(ModelNames.headerBadgeName("gemini-2.5-pro", provider: "gemini") == "Gemini 2.5 Pro")
+        #expect(ModelNames.headerBadgeName("gemini-2.5-flash", provider: "gemini") == "Gemini 2.5")
+        #expect(ModelNames.headerBadgeName("deepseek-v4.1-flash-0731-abliterated", provider: "deepseek") == "DeepSeek V4.1")
+        #expect(ModelNames.headerBadgeName("deepseek-4.1-flash-0731-obliterated", provider: "deepseek") == "DeepSeek 4.1")
+        #expect(ModelNames.headerBadgeName("deepseek-chat", provider: "deepseek") == "DeepSeek Chat")
+        #expect(ModelNames.headerBadgeName("Qwen/Qwen3-235B-A22B-Instruct-2507-FP8", provider: "openrouter") == "Qwen3 235B")
+        #expect(ModelNames.headerBadgeName("meta-llama/Llama-3.3-70B-Instruct-Turbo", provider: "openrouter") == "Llama 3.3 70B")
+        #expect(ModelNames.headerBadgeName("nvidia/Llama-3.1-Nemotron-Ultra-253B-Instruct-Abliterated", provider: "nvidia") == "Nemotron Ultra")
+        #expect(ModelNames.headerBadgeName("z-ai/GLM-4.7-Flash-UD-Q4_K_XL", provider: "zai") == "GLM 4.7")
+        #expect(ModelNames.headerBadgeName("mistralai/Mistral-Small-3.2-24B-Instruct-2506", provider: "openrouter") == "Mistral Small")
+        #expect(ModelNames.headerBadgeName("minimax/MiniMax-M2.5-Highspeed", provider: "minimax") == "MiniMax M2.5")
+
+        // Even an unusually long custom model name never stretches a short bot name into a wide sausage, while a long
+        // chat title still keeps its normal width room.
+        let shortBot = ChatTitleView()
+        shortBot.accessory = UIView()
+        shortBot.title = "Hermes"
+        shortBot.subtitleModel = ChatModelBadge(
+            providerSlug: "custom",
+            modelId: "custom-model",
+            name: "My Super Long Experimental Local Finetuned Research Model v4"
+        )
+        #expect(shortBot.intrinsicContentSize.width <= 195, "Model subtitle width contribution stays capped cleanly")
+
+        let longChat = ChatTitleView()
+        longChat.accessory = UIView()
+        longChat.title = "Quarterly Product Launch Checklist"
+        longChat.subtitleModel = ChatModelBadge(providerSlug: "anthropic", modelId: "claude-opus-4-6", name: "Opus 4.6")
+        #expect(longChat.intrinsicContentSize.width > shortBot.intrinsicContentSize.width,
+                "Long session titles are still allowed to grow past the model-subtitle cap")
     }
 }

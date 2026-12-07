@@ -78,9 +78,6 @@ private extension AttachmentPrepareError {
             self.importSources([.library(provider, movie: movie)])
         }
         sheet.bridge.modelCardProvider = { [weak screen] in screen?.menus?.composerModelCard() }
-        sheet.bridge.onSelectFavorite = { [weak screen] model in
-            screen?.menus?.pickFavoriteModel(model)
-        }
         if compact {
             screen.menus?.warmUpModels { [weak sheet] in sheet?.bridge.refreshModelCard() }
         }

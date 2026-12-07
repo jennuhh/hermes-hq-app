@@ -3149,11 +3149,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             : (owner.isEmpty || owner == shownTitle.trimmingCharacters(in: .whitespaces) ? nil : owner)
         if let room = session as? ChatRoomSurface { subtitle = room.roomStatusLine }   // [groups] who is replying, else the members
         var modelBadge: ChatModelBadge?
-        func shortHeaderModelName(_ state: ChatModelState) -> String {
-            ProviderPrefs.active.modelName(provider: state.provider, model: state.model)
-                ?? ProviderPrefs.active.modelName(anyProvider: state.model)
-                ?? ModelNames.compactModelName(ModelNames.modelDisplayParts(state.model).name)
-        }
         #if targetEnvironment(macCatalyst)
         // [mac-layout] The Mac's bar says what the bot is up to under its name: Working… while a turn runs, otherwise
         // the model (with its proper provider logo) after any bot/project subtitle.
@@ -3163,15 +3158,17 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                 parts.append("Working…")
                 subtitle = parts.joined(separator: " · ")
             } else if let state = (session as? ChatModelControlling)?.modelState, !state.model.isEmpty {
-                modelBadge = ChatModelBadge(providerSlug: state.provider, modelId: state.model, name: shortHeaderModelName(state))
+                let shortName = ModelNames.headerBadgeName(state.model, provider: state.provider)
+                modelBadge = ChatModelBadge(providerSlug: state.provider, modelId: state.model, name: shortName)
             }
         }
         #else
-        // [compact-composer] In Compact mode the full-capsule header pill shows the proper provider logo and short
-        // model name (no effort text, no verbose context tags) right under the bot/chat name.
+        // [compact-composer] In Compact mode the full-capsule header pill shows the proper provider logo and an
+        // ultra-compact model badge (no effort text, no verbose/noisy suffixes) right under the bot/chat name.
         if ComposerStyle.isCompact, titleOverride == nil, menus?.isTaskChat != true, !(session is ChatRoomSurface),
            let state = (session as? ChatModelControlling)?.modelState, !state.model.isEmpty {
-            modelBadge = ChatModelBadge(providerSlug: state.provider, modelId: state.model, name: shortHeaderModelName(state))
+            let shortName = ModelNames.headerBadgeName(state.model, provider: state.provider)
+            modelBadge = ChatModelBadge(providerSlug: state.provider, modelId: state.model, name: shortName)
         }
         #endif
         if titleOverride != nil {

@@ -200,6 +200,97 @@ nonisolated enum ModelNames {
         return words.count < 2 ? name : words.joined(separator: " ")
     }
 
+    private static let headerNoiseWord = rx(
+        #"^(?:instruct|it|hf|base|abliterated|obliterated|uncensored|heretic|merged|distill|distilled|preview|experimental|exp|beta|alpha|latest|free|online|nitro|floor|exacto|turbo|extended|highspeed|thinking|reasoning|ud|a\d+(?:\.\d+)?b|\d{4}|\d{6}|\d{8}|fp\d+|bf16|f16|nvfp4|int\d+|w\d+a\d+|awq|gptq|gguf|mlx|exl\d|\d+-?bit|i?q\d(?:_[a-z0-9]+)*)$"#,
+        .caseInsensitive
+    )
+    private static let headerTierWord = rx(#"^(?:pro|max|mini|nano|air|lite|plus|ultra|\d+(?:\.\d+)?b)$"#, .caseInsensitive)
+    private static let redundantVendorPairs: [(String, Set<String>)] = [
+        ("meta", ["llama"]),
+        ("nvidia", ["llama", "nemotron"]),
+        ("google", ["gemini", "gemma"]),
+        ("openai", ["gpt", "o1", "o3", "o4"]),
+        ("anthropic", ["claude", "opus", "sonnet", "haiku"]),
+        ("alibaba", ["qwen"]),
+        ("qwen", ["qwen"]),
+        ("mistral", ["mixtral", "codestral", "devstral", "magistral"]),
+        ("mistralai", ["mistral", "mixtral", "codestral", "devstral", "magistral"]),
+        ("moonshot", ["kimi"]),
+        ("moonshotai", ["kimi"]),
+        ("zhipu", ["glm"]),
+        ("zai", ["glm"]),
+        ("xiaomi", ["mimo"]),
+        ("nous", ["hermes"]),
+        ("nousresearch", ["hermes"]),
+    ]
+    private static let derivativeFamilies: Set<String> = ["nemotron", "hermes", "dolphin", "wizardlm", "solar", "command"]
+
+    /// [compact-composer] Ultra-compact Family + Version badge for the full-capsule chat header pill (keeping the pill
+    /// tight and jewel-like even for long open-weights or community-fork IDs; the full name stays in the tap menu and
+    /// + Model card). Honors explicit user renames in Settings › Providers.
+    /// Examples: "deepseek-v4.1-flash-0731-abliterated" → "DeepSeek V4.1",
+    /// "Qwen/Qwen3-235B-A22B-Instruct-2507-FP8" → "Qwen3 235B",
+    /// "nvidia/Llama-3.1-Nemotron-Ultra-253B-Instruct-Abliterated" → "Nemotron Ultra",
+    /// "gemini-2.5-pro" → "Gemini 2.5 Pro", "claude-opus-4-6[1m]" → "Opus 4.6".
+    static func headerBadgeName(_ model: String, provider: String = "") -> String {
+        if let own = ProviderPrefs.active.modelName(provider: provider, model: model)
+            ?? ProviderPrefs.active.modelName(anyProvider: model) {
+            return own
+        }
+        let bare = modelDisplayParts(model).name
+        guard !bare.isEmpty else { return bare }
+
+        // Hyphenated single-token names (e.g. "GPT-5.4-nano-preview-0731-abliterated") keep up to GPT-<ver>(-<tier>).
+        let rawWords = bare.split(separator: " ").map(String.init)
+        if rawWords.count == 1 {
+            let word = rawWords[0]
+            if word.count > 16, word.contains("-") {
+                let parts = word.split(separator: "-").map(String.init)
+                let cleaned = parts.filter { !Rx.matches(headerNoiseWord, $0) }
+                if cleaned.count >= 2 {
+                    let two = cleaned.prefix(2).joined(separator: "-")
+                    if cleaned.count >= 3, Rx.matches(headerTierWord, cleaned[2]) {
+                        let three = cleaned.prefix(3).joined(separator: "-")
+                        if three.count <= 14 { return three }
+                    }
+                    return two
+                }
+            }
+            return word
+        }
+
+        // Strip noise/date/quant/fork words while keeping "Chat" if it's a 2-word name like "DeepSeek Chat".
+        var words = rawWords.filter { token in
+            if token.lowercased() == "chat" { return rawWords.count <= 2 }
+            return !Rx.matches(headerNoiseWord, token)
+        }
+        if words.isEmpty { words = rawWords }
+
+        // Drop redundant leading vendor word when a distinct family name follows (e.g. "Meta Llama 3.3").
+        if words.count > 2 {
+            let first = words[0].lowercased(), second = words[1].lowercased()
+            if redundantVendorPairs.contains(where: { $0.0 == first && $0.1.contains(where: { second.hasPrefix($0) }) }) {
+                words.removeFirst()
+            }
+        }
+
+        // Promote a well-known derivative brand embedded after its base model ("Llama 3.1 Nemotron Ultra 253B" → "Nemotron Ultra").
+        if words.count > 2,
+           let derivIdx = words.dropFirst().firstIndex(where: { derivativeFamilies.contains($0.lowercased()) }) {
+            let tail = Array(words[derivIdx...])
+            if tail.count >= 2 { words = tail }
+        }
+
+        if words.count <= 2 { return words.joined(separator: " ") }
+
+        // Keep a crisp 3rd tier/size token when the total stays ultra-compact (≤ 14 chars, e.g. "Gemini 2.5 Pro", "Llama 3.3 70B").
+        if Rx.matches(headerTierWord, words[2]) {
+            let three = words.prefix(3).joined(separator: " ")
+            if three.count <= 14 { return three }
+        }
+        return words.prefix(2).joined(separator: " ")
+    }
+
     // MARK: Providers
 
     static let providerDisplayNames: [String: String] = [
