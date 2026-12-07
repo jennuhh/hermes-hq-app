@@ -51,7 +51,103 @@ extension FakeChatSession {
             "link": .object(["title": .string("Open DM in Slack"), "url": .string("https://acme.slack.com/archives/D0987MARCUS/p1700000000000222")]),
         ]
 
-        switch ChatDemo.argument("-HQDemoSlackAlertMode") ?? "default" {
+        let mode = ChatDemo.argument("-HQDemoAlertsMode") ?? ChatDemo.argument("-HQDemoSlackAlertMode") ?? "default"
+        switch mode {
+        case "showcase":
+            let gmailArgs: [String: JSONValue] = [
+                "app": .string("Gmail"),
+                "from": .string("Elena Vance"),
+                "where": .string("Inbox"),
+                "when": .string("11:10 AM"),
+                "title": .string("Q4 Board Deck — Updated Pacing Numbers"),
+                "body": .string("Swapped in the revised table on slide 8 so everything matches Finance's final sign-off before tomorrow's rehearsal."),
+                "attachments": .array([
+                    .object(["name": .string("Q4_Board_Deck_v4.pdf"), "note": .string("3.4 MB")]),
+                ]),
+                "link": .object(["title": .string("Open in Gmail"), "url": .string("https://mail.google.com/mail/u/0/#inbox/demo")]),
+            ]
+            let calendarArgs: [String: JSONValue] = [
+                "app": .string("Google Calendar"),
+                "from": .string("Dana Reyes"),
+                "where": .string("Conference Room B"),
+                "when": .string("2:00 PM – 2:30 PM"),
+                "badge": .string("Reminder"),
+                "title": .string("Mobile Release Design Review"),
+                "body": .string("Walkthrough of the updated card surfaces, dark-mode contrast checks, and launch checklist."),
+                "attendees": .array([.string("Dana Reyes"), .string("Alex Rivera"), .string("Sam Patel")]),
+                "link": .object(["title": .string("Join Zoom"), "url": .string("https://zoom.us/j/1234567890")]),
+            ]
+            let githubArgs: [String: JSONValue] = [
+                "app": .string("GitHub"),
+                "from": .string("Sam Patel"),
+                "where": .string("acme/ios-app#412"),
+                "when": .string("11:14 AM"),
+                "badge": .string("Review"),
+                "title": .string("Fix dark mode card elevation and shadow clipping"),
+                "body": .string("Ready for another pass — tightened the hairline divider contrast and added Dynamic Type stacking tests."),
+                "branch": .string("fix/card-elevation"),
+                "status": .string("Checks passing"),
+                "link": .object(["title": .string("Open in GitHub"), "url": .string("https://github.com/acme/ios-app/pull/412")]),
+            ]
+            let sentryArgs: [String: JSONValue] = [
+                "app": .string("Sentry"),
+                "workspace": .string("Production"),
+                "where": .string("ios-gateway"),
+                "when": .string("3m ago"),
+                "badge": .string("Incident"),
+                "title": .string("TypeError: Cannot read properties of undefined"),
+                "body": .string("Spike started right after build 482 rolled out to 25% of traffic on /v2/sessions/sync."),
+                "events": .number(42),
+                "env": .string("prod-us-east"),
+                "link": .object(["title": .string("Open in Sentry"), "url": .string("https://acme.sentry.io/issues/99123")]),
+            ]
+            let stripeArgs: [String: JSONValue] = [
+                "app": .string("Stripe"),
+                "from": .string("Northwind Labs"),
+                "when": .string("10:55 AM"),
+                "badge": .string("Dispute"),
+                "body": .string("Cardholder reported an unrecognized charge on the annual team plan invoice."),
+                "amount": .string("$149.00"),
+                "due": .string("Dec 14"),
+                "link": .object(["title": .string("Open in Stripe"), "url": .string("https://dashboard.stripe.com/disputes/dp_demo")]),
+            ]
+            return [
+                ChatMessage(id: "al-sc-a1", role: .assistant, parts: [
+                    call("al-sc-c1", MessageAlertCards.tool, gmailArgs, title: "Email notification"),
+                    call("al-sc-c2", "calendar_alert", calendarArgs, title: "Calendar alert"),
+                ], timestamp: t.addingTimeInterval(-180), rowId: 9451),
+                ChatMessage(id: "al-sc-a2", role: .assistant, parts: [
+                    call("al-sc-c3", "github_notification", githubArgs, title: "GitHub notification"),
+                    call("al-sc-c4", "incident_alert", sentryArgs, title: "Sentry incident"),
+                    call("al-sc-c5", MessageAlertCards.tool, stripeArgs, title: "Stripe alert"),
+                ], timestamp: t, rowId: 9452),
+            ]
+
+        case "digest":
+            let digestText = """
+            While you were away — 3 new notifications:
+
+            [Discord] Maya Lin in #design (11:05 AM): Uploaded the refreshed app icons and dark-mode contrast sheet.
+            https://discord.com/channels/100/200/300
+
+            ---
+
+            **Linear Assigned** — ENG-204 by Priya Shah
+            Priority: High
+            > Clean up notification card shadow clipping at Accessibility XXXL.
+            https://linear.app/acme/issue/ENG-204
+
+            ---
+
+            💬 **New iMessage** from Jordan Kim (11:19 AM): Running 5 minutes late — grab me an iced oat latte?
+            """
+            return [
+                ChatMessage(id: "al-dg-u1", role: .user, parts: [.text("Catch me up on anything that came in across my apps.")],
+                            timestamp: t.addingTimeInterval(-120), rowId: 9461),
+                ChatMessage(id: "al-dg-a1", role: .assistant, parts: [.text(digestText)],
+                            timestamp: t, rowId: 9462),
+            ]
+
         case "channel":
             return [
                 ChatMessage(id: "al-ch-u1", role: .user, parts: [.text("Let me know if Marcus pings me on Slack.")],

@@ -1,14 +1,22 @@
-// [alerts] Rich incoming Slack / external channel notification cards in chat:
-// 1. Structured tool calls (`notify_message` / `slack_notification` via the Hermes HQ add-on), with full metadata:
-//    app, workspace, sender, channel/place, timestamp, badge (DM / Mention / Thread / Urgent), title, message body,
-//    attachments, Slack reactions, earlier thread context, permalink, and quick-reply routing.
-// 2. High-confidence plain-text Slack notification detection on settled assistant replies and cron deliveries, so
-//    existing bots notifying you about Slack messages render as rich cards right away without waiting for a plugin
-//    update (while never misclassifying ordinary prose that merely mentions Slack).
-// 3. Plugin cards (`display_kind: "plugin_card"`) carrying an alert directive.
+// [alerts] Rich incoming notification & event cards in chat across every external service:
+// - Messaging & chat: Slack, Discord, Microsoft Teams, Messages / iMessage / SMS, WhatsApp, Telegram, Signal, Intercom, Zendesk, Front, Google Chat
+// - Email: Gmail, Outlook, Apple Mail, iCloud Mail, generic Email
+// - Calendar & meetings: Google Calendar, Apple Calendar, Calendar, Zoom, Google Meet, Calendly
+// - Code, issues & docs: GitHub, GitLab, Linear, Jira, Asana, Trello, ClickUp, Monday, Notion, Figma, Google Docs / Drive / Sheets
+// - Ops, monitoring & deploys: Sentry, PagerDuty, Datadog, Better Stack, Vercel, Netlify, Cloudflare, AWS, CircleCI, Supabase
+// - Commerce & CRM: Stripe, PayPal, Shopify, HubSpot, Salesforce
+// - Social & calls: X / Twitter, LinkedIn, Phone, Voicemail, Missed Call
 //
-// Everything reads the transcript alone, so cards stay identical across relaunches and devices. Quick replies go back
-// as an ordinary user message starting with `[Hermes HQ alert n-<8hex>: reply]`, whose bubble shows only your reply.
+// Three entry paths feed the same native card:
+// 1. Structured tool calls (`notify_message`, `slack_notification`, `notification_card`, `email_notification`,
+//    `calendar_alert`, `github_notification`, `incident_alert`, …) with full metadata, facts, attachments, reactions,
+//    thread context, permalink, and tailored actions (Reply / Respond / Investigate / Follow Up / custom / read-only).
+// 2. High-confidence plain-text extraction (single alert or multi-alert digest batch) on settled assistant replies and
+//    cron deliveries, so existing bots render rich cards immediately without misclassifying ordinary prose.
+// 3. Plugin cards (`display_kind: "plugin_card"`) carrying alert directives or known notification plugin payloads.
+//
+// Everything reads the transcript alone, so cards stay identical across relaunches and devices. Quick actions go back
+// as an ordinary user message starting with `[Hermes HQ alert n-<8hex>: <verb>]`, whose bubble shows only your words.
 
 import CryptoKit
 import Foundation
@@ -17,13 +25,142 @@ import os
 nonisolated enum MessageAlertCards {
     static let tool = "notify_message"
     static let slackTool = "slack_notification"
-    static let tools: Set<String> = [tool, slackTool]
+    static let tools: Set<String> = [
+        tool,
+        slackTool,
+        "notification_card",
+        "alert_card",
+        "notify_alert",
+        "show_notification",
+        "email_notification",
+        "calendar_alert",
+        "event_notification",
+        "github_notification",
+        "incident_alert",
+    ]
     /// Keep alert tool arguments whole up to 64 KB (matches `AskCards.maxArgsBytes`).
     static let maxArgsBytes = 64_000
     static let maxAttachments = 4
     static let maxReactions = 6
+    static let maxMeta = 4
     static let maxThread = 30
-    static let maxPlainTextChars = 2400
+    static let maxPlainTextChars = 2800
+    static let maxBatchPlainTextChars = 6400
+    static let maxBatchCards = 6
+
+    enum Category: String, Hashable, Sendable {
+        case messaging
+        case email
+        case calendar
+        case issue
+        case ops
+        case commerce
+        case social
+        case call
+        case general
+    }
+
+    enum Severity: String, Hashable, Sendable {
+        case normal
+        case positive
+        case warning
+        case critical
+    }
+
+    enum ActionKind: Hashable, Sendable {
+        case reply
+        case respond
+        case investigate
+        case followUp
+        case custom(String)
+        case none
+
+        var buttonTitle: String {
+            switch self {
+            case .reply: "Reply"
+            case .respond: "Respond"
+            case .investigate: "Investigate"
+            case .followUp: "Follow Up"
+            case .custom(let label): label
+            case .none: ""
+            }
+        }
+
+        var symbolName: String {
+            switch self {
+            case .reply, .respond: "arrowshape.turn.up.left"
+            case .investigate, .followUp, .custom: "sparkles"
+            case .none: ""
+            }
+        }
+
+        var wireVerb: String {
+            switch self {
+            case .reply: "reply"
+            case .respond: "respond"
+            case .investigate: "investigate"
+            case .followUp: "follow_up"
+            case .custom: "action"
+            case .none: ""
+            }
+        }
+
+        var bannerLead: String {
+            switch self {
+            case .reply: "Replying to"
+            case .respond: "Responding to"
+            case .investigate: "Investigating"
+            case .followUp: "Following up on"
+            case .custom(let label): label
+            case .none: ""
+            }
+        }
+
+        var receiptLead: String {
+            switch self {
+            case .reply: "Replied"
+            case .respond: "Responded"
+            case .investigate, .followUp, .custom: "Followed up"
+            case .none: "Handled"
+            }
+        }
+
+        var sendingLead: String {
+            switch self {
+            case .reply: "Sending reply…"
+            case .respond: "Sending response…"
+            case .investigate, .followUp, .custom, .none: "Sending…"
+            }
+        }
+
+        var queuedLead: String {
+            switch self {
+            case .reply: "Reply queued"
+            case .respond: "Response queued"
+            case .investigate, .followUp, .custom, .none: "Queued"
+            }
+        }
+
+        var contextInstruction: String {
+            switch self {
+            case .reply: "draft or send this reply."
+            case .respond: "respond to or update this event."
+            case .investigate: "investigate or act on this alert."
+            case .followUp: "follow up on this alert."
+            case .custom: "handle this request for the alert."
+            case .none: "act on this alert."
+            }
+        }
+    }
+
+    struct MetaField: Hashable, Sendable {
+        var label: String
+        var value: String
+
+        var displayText: String {
+            label.isEmpty ? value : "\(label): \(value)"
+        }
+    }
 
     struct Attachment: Hashable, Sendable {
         var name: String
@@ -55,28 +192,33 @@ nonisolated enum MessageAlertCards {
 
     struct Alert: Hashable, Sendable {
         var id: String
-        /// Source app ("Slack", "Gmail", "Messages", "Linear", …).
+        /// Source app ("Slack", "Gmail", "GitHub", "Google Calendar", "Sentry", …).
         var app: String
-        /// Optional workspace / organization name ("Acme").
+        /// Optional workspace / organization / server / account name ("Acme").
         var workspace: String = ""
-        /// Who sent the message ("Dana Reyes").
+        /// Who sent or triggered it ("Dana Reyes", "Sam Patel", "Acme Corp").
         var from: String = ""
-        /// Channel or conversation place ("#launch", "DM", "#eng · thread").
+        /// Channel, repo/issue, room, or location ("#launch", "DM", "acme/ios-app#412", "Production").
         var place: String = ""
-        /// Human timestamp ("11:03 AM", "2m ago").
+        /// Human timestamp or event window ("11:03 AM", "2m ago", "2:00 PM – 2:30 PM").
         var when: String = ""
-        /// Optional short badge pill ("DM", "Mention", "Thread", "Urgent").
+        /// Optional short badge pill ("DM", "Mention", "Review", "CI Failed", "Incident", "Meeting").
         var badge: String = ""
-        /// Optional short headline or subject above the body.
+        /// Optional short headline, email subject, event title, or issue title above the body.
         var title: String = ""
-        /// The notification's message text.
+        /// The notification's message text or summary.
         var body: String
+        var category: Category = .messaging
+        var severity: Severity = .normal
+        /// Compact structured facts ("Status: In Review", "Branch: main", "Events: 42", "Amount: $149.00").
+        var meta: [MetaField] = []
         var attachments: [Attachment] = []
         var reactions: [Reaction] = []
         var thread: [DraftCards.Message] = []
         var link: Link? = nil
         var replyTo: ReplyTo? = nil
         var suggestedReply: String = ""
+        var action: ActionKind = .reply
 
         var isSlack: Bool {
             if app.lowercased().contains("slack") { return true }
@@ -86,7 +228,13 @@ nonisolated enum MessageAlertCards {
             return false
         }
 
-        /// Who/where a quick reply targets, for the composer banner and wire message.
+        var isMeetingLink: Bool {
+            guard let link else { return false }
+            if link.title.lowercased().hasPrefix("join ") { return true }
+            return MessageAlertCards.isMeetingURL(link.url)
+        }
+
+        /// Who/where a quick action targets, for the composer banner and wire message.
         var replyDestination: String {
             let targetApp = (replyTo?.app.isEmpty == false ? replyTo!.app : app).trimmingCharacters(in: .whitespaces)
             let to = (replyTo?.to.isEmpty == false ? replyTo!.to : from).trimmingCharacters(in: .whitespaces)
@@ -101,8 +249,13 @@ nonisolated enum MessageAlertCards {
                 }
             } else if !wherePlace.isEmpty {
                 parts.append(wherePlace)
+            } else if !title.isEmpty {
+                parts.append(String(title.prefix(48)))
             }
-            if parts.isEmpty { return targetApp.isEmpty ? "message" : targetApp }
+            if parts.isEmpty {
+                if !targetApp.isEmpty { return "\(targetApp) alert" }
+                return "alert"
+            }
             return parts.joined(separator: " · ")
         }
     }
@@ -119,11 +272,166 @@ nonisolated enum MessageAlertCards {
         var delivery: DeliveryState
     }
 
-    /// Plain-text extraction result: optional bot prose before/after the notification plus the rich `Alert`.
+    /// Plain-text extraction result for a single notification.
     struct ExtractedPlainText: Hashable, Sendable {
         var before: String
         var alert: Alert
         var after: String
+    }
+
+    /// Plain-text extraction result for one or more notifications in a single settled message or cron digest.
+    struct ExtractedPlainTextBatch: Hashable, Sendable {
+        var before: String
+        var alerts: [Alert]
+        var after: String
+    }
+
+    // MARK: Service Registry
+
+    struct ServiceDef: Sendable {
+        var canonical: String
+        var aliases: [String]
+        var hosts: [String]
+        var category: Category
+        var defaultAction: ActionKind
+    }
+
+    static let services: [ServiceDef] = [
+        // Messaging & chat
+        ServiceDef(canonical: "Slack", aliases: ["slack"], hosts: ["slack.com"], category: .messaging, defaultAction: .reply),
+        ServiceDef(canonical: "Discord", aliases: ["discord"], hosts: ["discord.com", "discordapp.com"], category: .messaging, defaultAction: .reply),
+        ServiceDef(canonical: "Microsoft Teams", aliases: ["microsoft teams", "ms teams", "teams"], hosts: ["teams.microsoft.com"], category: .messaging, defaultAction: .reply),
+        ServiceDef(canonical: "iMessage", aliases: ["imessage"], hosts: [], category: .messaging, defaultAction: .reply),
+        ServiceDef(canonical: "Messages", aliases: ["messages", "sms", "text message", "text"], hosts: [], category: .messaging, defaultAction: .reply),
+        ServiceDef(canonical: "WhatsApp", aliases: ["whatsapp"], hosts: ["whatsapp.com", "wa.me"], category: .messaging, defaultAction: .reply),
+        ServiceDef(canonical: "Telegram", aliases: ["telegram"], hosts: ["telegram.org", "t.me"], category: .messaging, defaultAction: .reply),
+        ServiceDef(canonical: "Signal", aliases: ["signal"], hosts: [], category: .messaging, defaultAction: .reply),
+        ServiceDef(canonical: "Google Chat", aliases: ["google chat", "gchat"], hosts: ["chat.google.com"], category: .messaging, defaultAction: .reply),
+        ServiceDef(canonical: "Mattermost", aliases: ["mattermost"], hosts: ["mattermost.com"], category: .messaging, defaultAction: .reply),
+        ServiceDef(canonical: "Intercom", aliases: ["intercom"], hosts: ["intercom.com"], category: .messaging, defaultAction: .reply),
+        ServiceDef(canonical: "Zendesk", aliases: ["zendesk"], hosts: ["zendesk.com"], category: .messaging, defaultAction: .reply),
+        ServiceDef(canonical: "Front", aliases: ["front"], hosts: ["frontapp.com"], category: .messaging, defaultAction: .reply),
+        ServiceDef(canonical: "Help Scout", aliases: ["help scout", "helpscout"], hosts: ["helpscout.com"], category: .messaging, defaultAction: .reply),
+
+        // Email
+        ServiceDef(canonical: "Gmail", aliases: ["gmail", "google mail"], hosts: ["mail.google.com"], category: .email, defaultAction: .reply),
+        ServiceDef(canonical: "Outlook", aliases: ["outlook", "microsoft outlook"], hosts: ["outlook.office.com", "outlook.office365.com", "outlook.live.com"], category: .email, defaultAction: .reply),
+        ServiceDef(canonical: "Apple Mail", aliases: ["apple mail", "icloud mail"], hosts: [], category: .email, defaultAction: .reply),
+        ServiceDef(canonical: "Email", aliases: ["email", "mail"], hosts: [], category: .email, defaultAction: .reply),
+
+        // Calendar & meetings
+        ServiceDef(canonical: "Google Calendar", aliases: ["google calendar", "gcal"], hosts: ["calendar.google.com"], category: .calendar, defaultAction: .respond),
+        ServiceDef(canonical: "Apple Calendar", aliases: ["apple calendar"], hosts: [], category: .calendar, defaultAction: .respond),
+        ServiceDef(canonical: "Calendar", aliases: ["calendar"], hosts: [], category: .calendar, defaultAction: .respond),
+        ServiceDef(canonical: "Zoom", aliases: ["zoom"], hosts: ["zoom.us"], category: .calendar, defaultAction: .respond),
+        ServiceDef(canonical: "Google Meet", aliases: ["google meet"], hosts: ["meet.google.com"], category: .calendar, defaultAction: .respond),
+        ServiceDef(canonical: "Calendly", aliases: ["calendly"], hosts: ["calendly.com"], category: .calendar, defaultAction: .respond),
+
+        // Code, issues & docs
+        ServiceDef(canonical: "GitHub", aliases: ["github"], hosts: ["github.com"], category: .issue, defaultAction: .reply),
+        ServiceDef(canonical: "GitLab", aliases: ["gitlab"], hosts: ["gitlab.com"], category: .issue, defaultAction: .reply),
+        ServiceDef(canonical: "Linear", aliases: ["linear"], hosts: ["linear.app"], category: .issue, defaultAction: .reply),
+        ServiceDef(canonical: "Jira", aliases: ["jira"], hosts: ["atlassian.net"], category: .issue, defaultAction: .reply),
+        ServiceDef(canonical: "Asana", aliases: ["asana"], hosts: ["asana.com"], category: .issue, defaultAction: .reply),
+        ServiceDef(canonical: "Trello", aliases: ["trello"], hosts: ["trello.com"], category: .issue, defaultAction: .reply),
+        ServiceDef(canonical: "ClickUp", aliases: ["clickup"], hosts: ["clickup.com"], category: .issue, defaultAction: .reply),
+        ServiceDef(canonical: "Monday", aliases: ["monday.com", "monday"], hosts: ["monday.com"], category: .issue, defaultAction: .reply),
+        ServiceDef(canonical: "Todoist", aliases: ["todoist"], hosts: ["todoist.com"], category: .issue, defaultAction: .reply),
+        ServiceDef(canonical: "Basecamp", aliases: ["basecamp"], hosts: ["basecamp.com"], category: .issue, defaultAction: .reply),
+        ServiceDef(canonical: "Notion", aliases: ["notion"], hosts: ["notion.so", "notion.site"], category: .issue, defaultAction: .reply),
+        ServiceDef(canonical: "Figma", aliases: ["figma"], hosts: ["figma.com"], category: .issue, defaultAction: .reply),
+        ServiceDef(canonical: "Google Docs", aliases: ["google docs", "google sheets"], hosts: ["docs.google.com"], category: .issue, defaultAction: .reply),
+        ServiceDef(canonical: "Google Drive", aliases: ["google drive"], hosts: ["drive.google.com"], category: .issue, defaultAction: .reply),
+        ServiceDef(canonical: "Loom", aliases: ["loom"], hosts: ["loom.com"], category: .issue, defaultAction: .reply),
+
+        // Ops, monitoring & deploys
+        ServiceDef(canonical: "Sentry", aliases: ["sentry"], hosts: ["sentry.io"], category: .ops, defaultAction: .investigate),
+        ServiceDef(canonical: "PagerDuty", aliases: ["pagerduty"], hosts: ["pagerduty.com"], category: .ops, defaultAction: .investigate),
+        ServiceDef(canonical: "Datadog", aliases: ["datadog"], hosts: ["datadoghq.com"], category: .ops, defaultAction: .investigate),
+        ServiceDef(canonical: "Better Stack", aliases: ["better stack", "betterstack"], hosts: ["betterstack.com"], category: .ops, defaultAction: .investigate),
+        ServiceDef(canonical: "Vercel", aliases: ["vercel"], hosts: ["vercel.com"], category: .ops, defaultAction: .investigate),
+        ServiceDef(canonical: "Netlify", aliases: ["netlify"], hosts: ["netlify.com"], category: .ops, defaultAction: .investigate),
+        ServiceDef(canonical: "Cloudflare", aliases: ["cloudflare"], hosts: ["cloudflare.com"], category: .ops, defaultAction: .investigate),
+        ServiceDef(canonical: "CircleCI", aliases: ["circleci"], hosts: ["circleci.com"], category: .ops, defaultAction: .investigate),
+        ServiceDef(canonical: "Supabase", aliases: ["supabase"], hosts: ["supabase.com"], category: .ops, defaultAction: .investigate),
+        ServiceDef(canonical: "AWS", aliases: ["aws", "amazon web services"], hosts: ["aws.amazon.com"], category: .ops, defaultAction: .investigate),
+
+        // Commerce & CRM
+        ServiceDef(canonical: "Stripe", aliases: ["stripe"], hosts: ["stripe.com"], category: .commerce, defaultAction: .followUp),
+        ServiceDef(canonical: "PayPal", aliases: ["paypal"], hosts: ["paypal.com"], category: .commerce, defaultAction: .followUp),
+        ServiceDef(canonical: "Shopify", aliases: ["shopify"], hosts: ["shopify.com", "myshopify.com"], category: .commerce, defaultAction: .followUp),
+        ServiceDef(canonical: "HubSpot", aliases: ["hubspot"], hosts: ["hubspot.com"], category: .commerce, defaultAction: .followUp),
+        ServiceDef(canonical: "Salesforce", aliases: ["salesforce"], hosts: ["salesforce.com", "force.com"], category: .commerce, defaultAction: .followUp),
+
+        // Social & calls
+        ServiceDef(canonical: "X", aliases: ["twitter", "x"], hosts: ["x.com", "twitter.com"], category: .social, defaultAction: .reply),
+        ServiceDef(canonical: "LinkedIn", aliases: ["linkedin"], hosts: ["linkedin.com"], category: .social, defaultAction: .reply),
+        ServiceDef(canonical: "Voicemail", aliases: ["voicemail"], hosts: [], category: .call, defaultAction: .reply),
+        ServiceDef(canonical: "Missed Call", aliases: ["missed call"], hosts: [], category: .call, defaultAction: .reply),
+        ServiceDef(canonical: "Phone", aliases: ["phone", "facetime"], hosts: [], category: .call, defaultAction: .reply),
+    ]
+
+    /// Alias pattern sorted longest-first so `"google calendar"` / `"microsoft teams"` match before `"calendar"` / `"teams"`.
+    private static let plainServiceAlternation: String = {
+        let excludedBareAliases: Set<String> = ["x", "text", "mail", "front", "monday", "phone", "signal"]
+        let all = services.flatMap(\.aliases)
+            .filter { !excludedBareAliases.contains($0) }
+            .sorted { $0.count > $1.count }
+        return all.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|")
+    }()
+
+    /// Stricter alias set allowed inside `[Service]` brackets and explicit `"New <Service> ..."` headlines.
+    private static let bracketServiceAlternation: String = {
+        let all = services.flatMap(\.aliases)
+            .filter { $0 != "x" } // avoid matching `[x]` markdown checkboxes!
+            .sorted { $0.count > $1.count }
+        return all.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|")
+    }()
+
+    private static let knownHosts: Set<String> = Set(services.flatMap(\.hosts))
+
+    static func service(named raw: String) -> ServiceDef? {
+        let clean = DraftCards.split(app: raw).name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !clean.isEmpty else { return nil }
+        if let exact = services.first(where: { $0.canonical.lowercased() == clean || $0.aliases.contains(clean) }) {
+            return exact
+        }
+        return services.first { def in
+            def.aliases.contains { $0.count >= 4 && clean.contains($0) }
+        }
+    }
+
+    static func service(for url: URL) -> ServiceDef? {
+        guard let host = url.host?.lowercased() else { return nil }
+        var clean = host
+        while clean.hasSuffix(".") { clean.removeLast() }
+        for def in services {
+            for domain in def.hosts {
+                if clean == domain || clean.hasSuffix("." + domain) { return def }
+            }
+        }
+        return nil
+    }
+
+    static func service(fromEmail raw: String) -> ServiceDef? {
+        let lower = raw.lowercased()
+        guard let at = lower.lastIndex(of: "@") else { return nil }
+        let domain = String(lower[lower.index(after: at)...])
+            .trimmingCharacters(in: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-")).inverted)
+        if domain == "gmail.com" || domain == "googlemail.com" { return service(named: "Gmail") }
+        if domain == "outlook.com" || domain == "hotmail.com" || domain == "live.com" { return service(named: "Outlook") }
+        if domain == "icloud.com" || domain == "me.com" { return service(named: "Apple Mail") }
+        return nil
+    }
+
+    static func isMeetingURL(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return false }
+        if host == "zoom.us" || host.hasSuffix(".zoom.us") { return true }
+        if host == "meet.google.com" { return true }
+        if (host == "teams.microsoft.com" || host.hasSuffix(".teams.microsoft.com")),
+           url.path.lowercased().contains("meetup") { return true }
+        if host == "webex.com" || host.hasSuffix(".webex.com") { return true }
+        return false
     }
 
     // MARK: Add-on Handshake
@@ -149,7 +457,16 @@ nonisolated enum MessageAlertCards {
         guard tools.contains(call.name), call.state != .failed, let text = call.argsText else { return nil }
         let cacheKey = call.name + "|" + text
         if let hit = parseCache.withLock({ $0[cacheKey] }) { return hit }
-        let defaultApp = call.name == slackTool ? "Slack" : ""
+        let defaultApp: String = {
+            switch call.name {
+            case slackTool: "Slack"
+            case "email_notification": "Email"
+            case "calendar_alert", "event_notification": "Calendar"
+            case "github_notification": "GitHub"
+            case "incident_alert": "Incident"
+            default: ""
+            }
+        }()
         let parsed = ChatJSON.parse(string: text)?.object.flatMap { parse($0, defaultApp: defaultApp) }
         parseCache.withLock { cache in
             if cache.count >= 128 { cache.removeAll(keepingCapacity: true) }
@@ -159,38 +476,62 @@ nonisolated enum MessageAlertCards {
     }
 
     static func parse(_ o: [String: JSONValue], defaultApp: String = "") -> Alert? {
-        let body = firstTrimmed(o, ["body", "text", "quote", "message", "content"])
-        let title = line(firstValue(o, ["title", "subject", "headline", "summary"]), 140)
+        let body = firstTrimmed(o, ["body", "text", "quote", "message", "content", "description", "notes"])
+        let title = line(firstValue(o, ["title", "subject", "headline", "summary", "event"]), 140)
         guard !body.isEmpty || !title.isEmpty else { return nil }
 
         let link = parseLink(o, fallbackApp: defaultApp)
-        var rawApp = line(firstValue(o, ["app", "platform", "source"]), 40)
-        if rawApp.isEmpty {
-            if let host = link?.url.host?.lowercased(), host == "slack.com" || host.hasSuffix(".slack.com") {
-                rawApp = "Slack"
-            } else if !defaultApp.isEmpty {
-                rawApp = defaultApp
-            } else {
-                rawApp = "Slack"
+        let from = line(firstValue(o, ["from", "sender", "author", "user", "person", "organizer", "caller", "customer"]), 100)
+        var rawApp = line(firstValue(o, ["app", "platform", "source", "service", "provider"]), 40)
+        let genericApps: Set<String> = ["", "email", "mail", "notification", "alert", "calendar", "meeting", "event"]
+        if genericApps.contains(rawApp.lowercased()) {
+            if let url = link?.url, let inferred = service(for: url) {
+                // Keep "Google Calendar" even if the join link is Zoom; only upgrade generic names when they agree or rawApp is empty.
+                if rawApp.isEmpty || rawApp.lowercased() == "notification" || rawApp.lowercased() == "alert"
+                    || (rawApp.lowercased() == "email" && inferred.category == .email)
+                    || (rawApp.lowercased() == "mail" && inferred.category == .email)
+                    || (rawApp.lowercased() == "calendar" && inferred.category == .calendar) {
+                    rawApp = inferred.canonical
+                }
+            } else if rawApp.isEmpty || rawApp.lowercased() == "email" || rawApp.lowercased() == "mail",
+                      let inferred = service(fromEmail: from) {
+                rawApp = inferred.canonical
             }
         }
+        if rawApp.isEmpty {
+            rawApp = defaultApp.isEmpty ? "Notification" : defaultApp
+        }
+
         let splitApp = DraftCards.split(app: rawApp)
-        let app = splitApp.name.isEmpty ? rawApp : splitApp.name
-        var workspace = line(firstValue(o, ["workspace", "team", "via", "org"]), 60)
+        let appBase = splitApp.name.isEmpty ? rawApp : splitApp.name
+        let def = service(named: appBase)
+        let app = def?.canonical ?? appBase
+
+        var workspace = line(firstValue(o, ["workspace", "team", "server", "via", "org", "organization", "account"]), 60)
         if workspace.isEmpty { workspace = line(.string(splitApp.via), 60) }
         if workspace.isEmpty, let url = link?.url { workspace = slackWorkspace(from: url) ?? "" }
 
-        let from = line(firstValue(o, ["from", "sender", "author", "user", "person"]), 100)
-        let place = line(firstValue(o, ["where", "channel", "place", "room", "conversation"]), 100)
+        var place = line(firstValue(o, ["where", "channel", "place", "room", "conversation", "repo", "repository", "project", "location"]), 100)
+        if place.isEmpty {
+            place = line(firstValue(o, ["issue", "pr", "ticket"]), 60)
+        }
         let when = line(firstValue(o, ["when", "time", "timestamp", "sent", "date"]), 60)
-        var badge = line(firstValue(o, ["badge", "kind", "tag", "event", "type"]), 24)
+        var badge = line(firstValue(o, ["badge", "kind", "tag", "event_type", "event", "type", "status_badge"]), 24)
         if badge.isEmpty, o["urgent"]?.bool == true { badge = "Urgent" }
         if badge.isEmpty, o["mention"]?.bool == true { badge = "Mention" }
+        if badge.isEmpty, o["critical"]?.bool == true { badge = "Critical" }
+        let normalizedBadge = normalizeBadge(badge)
 
         let effectiveBody = body.isEmpty ? title : body
         let effectiveTitle = body.isEmpty ? "" : title
 
+        let category = parseCategory(o["category"], service: def, app: app, badge: normalizedBadge)
+        let severity = parseSeverity(o["severity"] ?? o["level"], badge: normalizedBadge, category: category, title: effectiveTitle, body: effectiveBody)
+        let meta = parseMeta(o, existingPlace: place, existingWhen: when, existingBadge: normalizedBadge)
+
         let alertId = id(app: app, from: from, place: place, body: effectiveBody)
+        let resolvedLink = link.map { Link(title: $0.title.isEmpty ? defaultLinkTitle(app, url: $0.url) : $0.title, url: $0.url) }
+
         var alert = Alert(
             id: alertId,
             app: app,
@@ -198,98 +539,156 @@ nonisolated enum MessageAlertCards {
             from: from,
             place: place,
             when: when,
-            badge: normalizeBadge(badge),
+            badge: normalizedBadge,
             title: effectiveTitle,
-            body: cleanSlackMrkdwn(effectiveBody)
+            body: app.lowercased().contains("slack") ? cleanSlackMrkdwn(effectiveBody) : effectiveBody,
+            category: category,
+            severity: severity,
+            meta: meta
         )
         alert.attachments = parseAttachments(o["attachments"])
         alert.reactions = parseReactions(o["reactions"])
         alert.thread = DraftCards.thread(o["thread"])
-        if let link {
-            alert.link = Link(title: link.title.isEmpty ? defaultLinkTitle(app) : link.title, url: link.url)
-        }
+        alert.link = resolvedLink
         alert.replyTo = parseReplyTo(o["reply_to"], fallback: alert)
         alert.suggestedReply = trimmed(firstValue(o, ["suggested_reply", "draft", "reply"]))
+        alert.action = parseAction(o, category: category, severity: severity, badge: normalizedBadge, hasExplicitReplyTo: o["reply_to"] != nil)
         return alert
     }
 
-    /// Parses a Hermes `plugin_card` whose directive names an alert card.
+    private static let alertDirectives: Set<String> = [
+        tool, slackTool, "notification_card", "alert_card", "notify_alert", "show_notification",
+        "message_alert", "slack_alert", "email_notification", "email_alert", "calendar_alert",
+        "event_notification", "event_alert", "github_notification", "github_alert", "incident_alert",
+        "alert", "notification",
+    ]
+
+    /// Parses a Hermes `plugin_card` whose directive or pluginId represents an external alert/notification.
     static func parsePluginCard(_ card: PluginCard, text: String) -> Alert? {
         let directive = (card.directiveName ?? "").lowercased()
-        let isAlertDirective = directive == tool || directive == slackTool || directive == "message_alert" || directive == "slack_alert"
-        let isSlackPlugin = card.pluginId.lowercased().contains("slack") && !card.directiveAttrs.isEmpty
-        guard isAlertDirective || isSlackPlugin else { return nil }
-        var obj: [String: JSONValue] = [:]
-        for (k, v) in card.directiveAttrs { obj[k] = .string(v) }
-        if obj["body"] == nil && obj["text"] == nil && obj["message"] == nil && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            obj["body"] = .string(text)
+        let pluginLower = card.pluginId.lowercased()
+        let isAlertDirective = alertDirectives.contains(directive)
+        let matchedService = services.first { def in
+            def.aliases.contains { $0.count >= 4 && pluginLower.contains($0) }
         }
-        return parse(obj, defaultApp: isSlackPlugin ? "Slack" : "")
+        let isNotifyPlugin = matchedService != nil
+            || pluginLower.contains("notify") || pluginLower.contains("alert")
+            || pluginLower.contains("inbox") || pluginLower.contains("mail")
+            || pluginLower.contains("calendar")
+
+        guard isAlertDirective || isNotifyPlugin else { return nil }
+        if !card.directiveAttrs.isEmpty {
+            var obj: [String: JSONValue] = [:]
+            for (k, v) in card.directiveAttrs { obj[k] = .string(v) }
+            if obj["body"] == nil && obj["text"] == nil && obj["message"] == nil && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                obj["body"] = .string(text)
+            }
+            return parse(obj, defaultApp: matchedService?.canonical ?? "")
+        }
+        if let extracted = extractPlainText(text) {
+            return extracted.alert
+        }
+        return nil
     }
 
-    // MARK: Plain-Text Slack Notification Extraction
+    // MARK: Plain-Text Multi-Service & Multi-Card Extraction
 
-    private static let plainCache = OSAllocatedUnfairLock(initialState: [String: ExtractedPlainText?]())
+    private static let plainBatchCache = OSAllocatedUnfairLock(initialState: [String: ExtractedPlainTextBatch?]())
 
-    /// Detects a plain-text Slack notification in a settled assistant reply or cron delivery and extracts it into a
-    /// structured `Alert` plus any genuine bot commentary before/after it. Returns nil for ordinary chat prose.
+    /// Detects a single plain-text external notification (convenience wrapper over `extractPlainTextBatch`).
     static func extractPlainText(_ raw: String) -> ExtractedPlainText? {
+        guard let batch = extractPlainTextBatch(raw), let first = batch.alerts.first else { return nil }
+        return ExtractedPlainText(before: batch.before, alert: first, after: batch.after)
+    }
+
+    /// Detects one or more plain-text external notifications in a settled assistant reply or cron delivery,
+    /// returning structured `Alert` cards plus any genuine bot commentary before/after. Returns nil for ordinary prose.
+    static func extractPlainTextBatch(_ raw: String) -> ExtractedPlainTextBatch? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= maxPlainTextChars else { return nil }
-        let lower = trimmed.lowercased()
-        guard lower.contains("slack") else { return nil }
-        if let hit = plainCache.withLock({ $0[trimmed] }) { return hit }
-        let extracted = extractPlainTextUncached(trimmed)
-        plainCache.withLock { cache in
+        guard !trimmed.isEmpty, trimmed.count <= maxBatchPlainTextChars else { return nil }
+        guard mightContainNotification(trimmed) else { return nil }
+        if let hit = plainBatchCache.withLock({ $0[trimmed] }) { return hit }
+        let extracted = extractPlainTextBatchUncached(trimmed)
+        plainBatchCache.withLock { cache in
             if cache.count >= 128 { cache.removeAll(keepingCapacity: true) }
             cache[trimmed] = extracted
         }
         return extracted
     }
 
-    private static let slackURLRx = TRx(#"https://(?:[a-z0-9-]+\.)?slack\.com/[^\s<>)\]"']+"#, [.caseInsensitive])
-    private static let markdownLinkRx = TRx(#"\[([^\]\n]{1,80})\]\((https://(?:[a-z0-9-]+\.)?slack\.com/[^\s)]+)\)"#, [.caseInsensitive])
-    private static let bareLinkLineRx = TRx(#"^\s*(?:link|permalink|open(?:\s+in\s+slack)?|url)\s*:\s*(https://\S+)\s*$"#, [.caseInsensitive])
+    /// Cheap pre-filter so ordinary chat bubbles skip regex work entirely.
+    private static func mightContainNotification(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        if lower.contains("http://") || lower.contains("https://") {
+            for host in knownHosts where lower.contains(host) { return true }
+        }
+        let fastKeywords = [
+            "slack", "discord", "teams", "imessage", "whatsapp", "telegram", "signal",
+            "gmail", "outlook", "apple mail", "email", "calendar", "gcal", "zoom", "google meet", "calendly",
+            "github", "gitlab", "linear", "jira", "asana", "trello", "clickup", "notion", "figma", "google docs", "google drive",
+            "sentry", "pagerduty", "datadog", "better stack", "vercel", "netlify", "cloudflare", "circleci", "supabase", "aws",
+            "stripe", "paypal", "shopify", "hubspot", "salesforce", "zendesk", "intercom", "twitter", "linkedin",
+            "voicemail", "missed call", "meeting in ", "meeting starting", "deploy failed", "build failed", "ci failed",
+            "sms", "text message", "new message from", "invited you to", "emailed you", "texted you", "left a voicemail", "left you a voicemail",
+        ]
+        return fastKeywords.contains { lower.contains($0) }
+    }
 
-    /// Replies that talk *about* Slack actions/checks rather than forwarding an incoming Slack message.
+    private static let anyHTTPSURLRx = TRx(#"https://[^\s<>)\]"']+"#, [.caseInsensitive])
+    private static let anyMarkdownLinkRx = TRx(#"\[([^\]\n]{1,80})\]\((https://[^\s)]+)\)"#, [.caseInsensitive])
+    private static let bareLinkLineRx = TRx(#"^\s*(?:link|permalink|open(?:\s+in\s+[a-z0-9 ]{2,24})?|join(?:\s+[a-z0-9 ]{2,24})?|url)\s*:\s*(https://\S+)\s*$"#, [.caseInsensitive])
+
+    /// Replies that talk *about* bot actions, setup instructions, or empty checks rather than forwarding an incoming alert.
     private static let nonAlertLeadRx = TRx(
-        #"^(?:(?:i['’]?ve |i )?(?:sent|posted|replied|messaged|drafted|checked|searched|looked|found no|didn['’]t find|could(?:n['’]t| not)|will |can )|sent (?:it|that|your|the)|posted (?:it|that|to)|no new slack|nothing new (?:in|on) slack|all caught up|your (?:revised |updated )?slack draft|here(?:'s| is) how to|to set up slack)"#,
+        #"^(?:(?:i['’]?ve |i |i just |i['’]?ve just )?(?:sent|posted|replied|emailed|texted|messaged|drafted|created|opened|merged|closed|deployed|scheduled|rescheduled|cancelled|canceled|updated|checked|searched|looked|found no|didn['’]t find|could(?:n['’]t| not)|will|can)\b|sent (?:it|that|your|the)\b|posted (?:it|that|to)\b|done\s*[—–:-]|no new |nothing new (?:in|on)\b|all caught up\b|your (?:revised |updated )?(?:slack |email |gmail |discord |teams )?draft\b|here(?:'s| is) how to\b|to set up )"#,
         [.caseInsensitive]
     )
 
-    /// Explicit Slack notification header patterns.
+    /// Explicit notification header patterns across all supported services.
     private static let explicitHeaderPatterns: [TRx] = [
-        // "💬 **New Slack message** from Dana Reyes in #launch (11:03 AM)"
-        // "New Slack DM from Dana Reyes:" / "🔔 Slack mention from Alex in #eng"
-        TRx(#"^(?:new\s+)?slack\s+(?:message|dm|direct\s+message|mention|notification|alert|thread\s+reply|reply|ping)\b"#, [.caseInsensitive]),
-        // "[Slack] Dana Reyes in #launch: ..." / "[Slack DM] Dana Reyes: ..."
-        TRx(#"^\[slack(?:\s+(?:dm|direct\s+message|mention|notification|alert|message|thread|reply))?\]"#, [.caseInsensitive]),
-        // "Slack · Dana Reyes · #launch · 11:03 AM" / "Slack — Dana Reyes in #launch"
-        TRx(#"^slack\s*[·|•—–-]\s*\S"#, [.caseInsensitive]),
-        // "Dana Reyes sent you a Slack message in #launch:" / "Dana Reyes mentioned you in #launch on Slack:" / "Dana Reyes DM'd you on Slack:"
-        TRx(#"^[A-Za-z0-9][^\n:]{0,50}?\s+(?:sent(?:\s+you)?\s+a\s+slack\s+(?:message|dm|direct\s+message)|(?:dm['’]?d|messaged|pinged|mentioned)\s+you\s+(?:(?:in\s+#[^\s,;:]+\s+)?on\s+slack|on\s+slack(?:\s+in\s+#[^\s,;:]+)?))\b"#, [.caseInsensitive]),
+        // 1. "[Slack] ...", "[Slack DM] ...", "[Gmail] ...", "[Discord] ...", "[GitHub PR] ...", "[Sentry Alert] ..."
+        TRx(#"^\[(?:\#(bracketServiceAlternation))(?:\s+(?:dm|direct\s+message|mention|notification|alert|message|thread|reply|pr|pull\s+request|issue|review|error|incident|deploy|build|ci|payment|dispute|order|lead|invite|reminder|meeting|event|comment|ticket|update))?\]"#, [.caseInsensitive]),
+
+        // 2. "New Slack DM ...", "Urgent Gmail from ...", "GitHub PR Merged ...", "GitHub Review Requested ...", "Sentry Alert ...", "Vercel Deploy Failed ..."
+        TRx(#"^(?:new\s+|urgent\s+|upcoming\s+|critical\s+)?(?:\#(bracketServiceAlternation))\s+(?:(?:pr|pull\s+request)\s+(?:review(?:\s+request(?:ed)?)?|merged|approved|comment|closed|opened)|(?:issue|ticket)\s+(?:assigned|comment|closed|opened|mention|updated)|message|dm|direct\s+message|mention|notification|alert|thread\s+reply|reply|ping|ticket|email|mail|invite|invitation|reminder|meeting|event|comment|review(?:\s+request(?:ed)?)?|pr|pull\s+request|issue|assigned|merged|approved|release|shared|incident|error|warning|outage|monitor\s+down|resolved|triggered|deploy(?:ment)?\s+(?:failed|ready|succeeded)|deployed|build\s+(?:failed|passed)|ci\s+(?:failed|passed)|workflow\s+failed|payment(?:\s+failed)?|failed\s+payment|dispute|chargeback|refund|order|invoice|lead|deal)\b"#, [.caseInsensitive]),
+
+        // 3. "New email from ..." / "Urgent email from ..." / "New text message from ..." / "New SMS from ..."
+        TRx(#"^(?:new|urgent)\s+(?:text\s+message|email|mail|gmail|outlook|text|sms|imessage|dm|direct\s+message|voicemail|missed\s+call)\b"#, [.caseInsensitive]),
+
+        // 4. "Missed call from ..." / "Voicemail from ..." / "Meeting in 10 min ..." / "Upcoming meeting ..."
+        TRx(#"^(?:(?:new\s+)?(?:missed\s+call|voicemail)\b|(?:upcoming\s+)?(?:meeting|event|call)\s+(?:starting\s+|starts\s+)?in\s+\d+\s*(?:m|min|mins|minute|minutes|h|hr|hour|hours)\b|upcoming\s+(?:meeting|event)\s*(?:[:—–-]|in\b))"#, [.caseInsensitive]),
+
+        // 5. "Slack · Dana Reyes · #launch" / "Gmail · Alex Rivera · 11:03 AM" / "GitHub · acme/ios#412 · Review"
+        TRx(#"^(?:\#(plainServiceAlternation))\s*[·|•]\s*\S"#, [.caseInsensitive]),
+
+        // 6. "Slack — Dana Reyes in #launch" / "Sentry — Production" (validated further so prose definitions never match)
+        TRx(#"^(?:\#(plainServiceAlternation))\s*[—–-]\s*\S"#, [.caseInsensitive]),
+
+        // 7. Natural person-action sentence: "Dana Reyes mentioned you in #launch on Slack:", "Alex Rivera emailed you:", "Sam Patel requested your review on GitHub:"
+        TRx(#"^[A-Za-z0-9][^\n:]{0,50}?\s+(?:sent(?:\s+you)?\s+a\s+(?:\#(bracketServiceAlternation))\s+(?:message|dm|direct\s+message|email|text)|(?:dm['’]?d|messaged|pinged|mentioned)\s+you\s+(?:(?:in\s+#[^\s,;:]+\s+)?on\s+(?:\#(bracketServiceAlternation))|on\s+(?:\#(bracketServiceAlternation))(?:\s+in\s+#[^\s,;:]+)?)|emailed\s+you(?:\s+(?:on|via)\s+(?:gmail|outlook|apple\s+mail))?|texted\s+you(?:\s+(?:on|via)\s+(?:imessage|messages|whatsapp|signal|sms))?|requested\s+your\s+review\s+(?:on|in)\s+(?:github|gitlab)|assigned\s+(?:you|[^\s]+)\s+(?:to\s+you\s+)?(?:on|in)\s+(?:linear|jira|github|gitlab|asana)|commented\s+on\s+[^\n:]{1,40}\s+(?:on|in)\s+(?:github|gitlab|linear|jira|notion|figma|google\s+docs)|left\s+(?:you\s+)?a\s+voicemail|invited\s+you\s+to\b)"#, [.caseInsensitive]),
     ]
 
-    /// Brief 1-line intro sentences bots often prepend before a Slack notification block.
+    /// Brief 1-line intro sentences bots often prepend before one or more notification blocks.
     private static let introLeadRx = TRx(
-        #"^(?:heads?\s+up|fyi|just\s+in|update|alert|ping|you\s+(?:got|have)\s+(?:a\s+)?(?:new\s+)?slack|new\s+alert|while\s+you\s+were\s+away)\b"#,
+        #"^(?:heads?\s+up|fyi|just\s+in|update|alert|ping|while\s+you\s+were\s+away|here(?:'s| is| are)\s+(?:what\s+came\s+in|\d+\s+new|the\s+latest|a\s+new)|you\s+(?:got|have)\s+(?:\d+|a)\s+(?:new\s+)?(?:notifications?|alerts?|messages?|emails?|updates?|slack|discord|github|calendar|linear)|new\s+(?:alert|notification|inbox|updates?))\b"#,
         [.caseInsensitive]
     )
 
     private static let kvFieldRx = TRx(
-        #"^\s*(?:[-*•]\s*)?(?:\*\*)?(app|platform|source|workspace|team|from|sender|author|channel|in|where|room|time|when|timestamp|at|subject|title|message|text|body|attachment|file|link|url|permalink)(?:\*\*)?\s*:\s*(.+)$"#,
+        #"^\s*(?:[-*•]\s*)?(?:\*\*)?(app|platform|source|service|workspace|team|server|org|account|from|sender|author|organizer|caller|customer|channel|in|where|room|repo|repository|project|location|time|when|timestamp|at|date|subject|title|event|meeting|issue|pr|ticket|status|priority|severity|branch|environment|env|amount|due|duration|attendees|events|assignee|order|invoice|reason|badge|kind|type|message|text|body|notes|summary|transcript|error|attachment|file|link|url|permalink|join)(?:\*\*)?\s*:\s*(.+)$"#,
         [.caseInsensitive]
     )
 
     private static let channelTokenRx = TRx(#"(?:^|\s)(#[a-z0-9][a-z0-9._-]{0,60})\b"#, [.caseInsensitive])
-    private static let parenTimeRx = TRx(#"\(([^()\n]{2,32})\)\s*:?\s*$"#)
+    private static let issueKeyRx = TRx(#"(?:^|\s)([A-Z]{2,10}-\d{1,6}|[a-z0-9_.-]+/[a-z0-9_.-]+#\d{1,6}|#\d{1,6})\b"#)
+    private static let parenMetaRx = TRx(#"\(([^()\n]{2,40})\)\s*:?\s*$"#)
     private static let timeValueRx = TRx(
-        #"^(?:\d{1,2}:\d{2}(?:\s*[ap]m)?(?:\s+[A-Z]{2,4})?|\d+\s*(?:s|sec|secs|m|min|mins|h|hr|hrs)\s+ago|just\s+now|today(?:\s+at\s+\d{1,2}:\d{2}(?:\s*[ap]m)?)?|yesterday(?:\s+at\s+\d{1,2}:\d{2}(?:\s*[ap]m)?)?)$"#,
+        #"^(?:\d{1,2}:\d{2}(?:\s*[ap]m)?(?:\s*[–—-]\s*\d{1,2}:\d{2}(?:\s*[ap]m)?)?(?:\s+[A-Z]{2,4})?|\d+\s*(?:s|sec|secs|m|min|mins|h|hr|hrs)\s+ago|in\s+\d+\s*(?:m|min|mins|h|hr|hrs)|just\s+now|(?:today|yesterday|tomorrow)(?:\s+(?:at\s+)?\d{1,2}:\d{2}(?:\s*[ap]m)?)?|(?:mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:,\s*\d{1,2}:\d{2}(?:\s*[ap]m)?)?)$"#,
         [.caseInsensitive]
     )
+    private static let hrLineRx = TRx(#"^\s*(?:---+|\*\*\*+|___+)\s*$"#)
 
-    private static func extractPlainTextUncached(_ text: String) -> ExtractedPlainText? {
-        // Never convert code fences, markdown tables, or HTML page previews.
+    private static func extractPlainTextBatchUncached(_ text: String) -> ExtractedPlainTextBatch? {
         if text.contains("```") || text.contains("~~~") || text.contains("::preview") || text.contains("#page:") { return nil }
         if text.range(of: #"(?m)^\s*\|?[-: ]+\|[-: |]+$"#, options: .regularExpression) != nil { return nil }
 
@@ -303,7 +702,83 @@ nonisolated enum MessageAlertCards {
             if nonAlertLeadRx.test(cleanFirst) { return nil }
         }
 
-        // Find where the Slack notification block begins (line 0, or after 1–2 short intro lines).
+        // Try multi-notification batch extraction when 2+ explicit notification sections appear.
+        if let batch = tryExtractMultipleAlerts(rawLines) {
+            return batch
+        }
+
+        // Do not collapse a multi-section document separated by horizontal rules (`---`) into a single alert card.
+        if rawLines.contains(where: { hrLineRx.test($0) }) { return nil }
+
+        // Single notification extraction.
+        guard text.count <= maxPlainTextChars else { return nil }
+        guard let single = extractSinglePlainText(rawLines) else { return nil }
+        return ExtractedPlainTextBatch(before: single.before, alerts: [single.alert], after: single.after)
+    }
+
+    /// Splits a message into 2..maxBatchCards notifications when separated by `---` or distinct explicit alert headers.
+    private static func tryExtractMultipleAlerts(_ lines: [String]) -> ExtractedPlainTextBatch? {
+        // Locate all line indices that start a new explicit notification header (not inside a blockquote).
+        var headerStarts: [Int] = []
+        for idx in lines.indices {
+            let raw = lines[idx].trimmingCharacters(in: .whitespaces)
+            guard !raw.isEmpty, !raw.hasPrefix(">") else { continue }
+            // Must be at top of message or preceded by a blank line or horizontal rule.
+            if idx > 0 {
+                let prev = lines[idx - 1].trimmingCharacters(in: .whitespaces)
+                if !prev.isEmpty && !hrLineRx.test(prev) {
+                    // Allow line 1 right after a short intro line at line 0.
+                    let prevClean = cleanHeaderCandidate(prev)
+                    if !(idx == 1 && introLeadRx.test(prevClean)) { continue }
+                }
+            }
+            let clean = cleanHeaderCandidate(raw)
+            if explicitHeaderPatterns.contains(where: { $0.test(clean) }) {
+                headerStarts.append(idx)
+            }
+        }
+        guard headerStarts.count >= 2, headerStarts.count <= maxBatchCards else { return nil }
+
+        // Validate optional intro before first header.
+        let beforeLines = lines[..<headerStarts[0]].filter { !hrLineRx.test($0) }
+        let before = beforeLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !before.isEmpty {
+            if before.count > 160 || nonAlertLeadRx.test(cleanHeaderCandidate(before)) { return nil }
+        }
+
+        var alerts: [Alert] = []
+        var trailingAfter = ""
+        for i in headerStarts.indices {
+            let start = headerStarts[i]
+            let end = i + 1 < headerStarts.count ? headerStarts[i + 1] : lines.count
+            var slice = Array(lines[start..<end])
+            while let last = slice.last, last.trimmingCharacters(in: .whitespaces).isEmpty || hrLineRx.test(last) {
+                slice.removeLast()
+            }
+            // Reject if a horizontal rule still sits inside the slice (indicates a non-alert section between cards).
+            if slice.contains(where: { hrLineRx.test($0) }) { return nil }
+            guard let parsed = extractSinglePlainText(slice) else { return nil }
+            // Middle cards must not swallow unparsed trailing prose (prevents shredding mixed essays).
+            if i + 1 < headerStarts.count && !parsed.after.isEmpty { return nil }
+            alerts.append(parsed.alert)
+            if i + 1 == headerStarts.count { trailingAfter = parsed.after }
+        }
+        guard alerts.count >= 2 else { return nil }
+        let cleanBefore = isReadyBoilerplate(before) ? "" : before
+        let cleanAfter = isReadyBoilerplate(trailingAfter) ? "" : trailingAfter
+        return ExtractedPlainTextBatch(before: cleanBefore, alerts: alerts, after: cleanAfter)
+    }
+
+    private static func extractSinglePlainText(_ rawLines: [String]) -> ExtractedPlainText? {
+        let joined = rawLines.joined(separator: "\n")
+        guard !joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+
+        if let firstNonEmpty = rawLines.first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+            let cleanFirst = cleanHeaderCandidate(firstNonEmpty)
+            if nonAlertLeadRx.test(cleanFirst) { return nil }
+        }
+
+        // Find where the notification block begins (line 0, or after 1–2 short intro lines).
         var headerIndex: Int?
         for idx in 0..<min(rawLines.count, 4) {
             let line = rawLines[idx].trimmingCharacters(in: .whitespaces)
@@ -313,23 +788,24 @@ nonisolated enum MessageAlertCards {
                 headerIndex = idx
                 break
             }
-            // If we already passed a non-empty line that is not a brief intro, stop looking for a header later in an essay.
             if idx == 0, !introLeadRx.test(clean), line.count > 120 { break }
         }
 
-        // Fallback: structured key-value Slack block or Slack permalink + blockquote + sender/channel.
-        let slackLink = firstSlackLink(in: text)
+        let serviceLink = firstServiceLink(in: joined)
         let hasKVBlock = countKVLines(rawLines) >= 2
         let hasQuote = rawLines.contains { $0.trimmingCharacters(in: .whitespaces).hasPrefix(">") }
-            || hasWrappedQuote(text)
+            || hasWrappedQuote(joined)
 
         if headerIndex == nil {
-            if hasKVBlock && (slackLink != nil || rawLines.prefix(6).contains { $0.lowercased().contains("slack") }) {
+            let topMentionsService = rawLines.prefix(6).contains { line in
+                let lower = line.lowercased()
+                return services.contains { def in def.aliases.contains { $0.count >= 4 && lower.contains($0) } }
+            }
+            if hasKVBlock && (serviceLink != nil || topMentionsService) {
                 headerIndex = rawLines.firstIndex { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            } else if slackLink != nil && hasQuote {
-                // Only promote permalink + quote if it reads like a notification/message report, not a generic reference.
-                let firstNonEmpty = rawLines.firstIndex { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-                if let idx = firstNonEmpty, looksLikeSenderOrChannelLine(cleanHeaderCandidate(rawLines[idx])) {
+            } else if serviceLink != nil && hasQuote {
+                if let idx = rawLines.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
+                   looksLikeSenderOrChannelLine(cleanHeaderCandidate(rawLines[idx])) {
                     headerIndex = idx
                 }
             }
@@ -342,7 +818,7 @@ nonisolated enum MessageAlertCards {
         if !before.isEmpty && nonAlertLeadRx.test(cleanHeaderCandidate(before)) { return nil }
 
         let blockLines = Array(rawLines[startIdx...])
-        return parseNotificationBlock(blockLines, before: before, fallbackLink: slackLink)
+        return parseNotificationBlock(blockLines, before: before, fallbackLink: serviceLink)
     }
 
     private static func parseNotificationBlock(
@@ -350,30 +826,37 @@ nonisolated enum MessageAlertCards {
         before: String,
         fallbackLink: Link?
     ) -> ExtractedPlainText? {
+        var app = ""
         var workspace = ""
         var from = ""
         var place = ""
         var when = ""
         var badge = ""
         var title = ""
+        var meta: [MetaField] = []
         var attachments: [Attachment] = []
         var link = fallbackLink
         var bodyLines: [String] = []
         var inlineBody = ""
+        var matchedDashOnly = false
+        var hadKV = false
+        var hadQuote = false
 
         var idx = 0
         if let first = lines.first {
             let parsedHeader = parseHeaderLine(first)
+            if !parsedHeader.app.isEmpty { app = parsedHeader.app }
             if !parsedHeader.from.isEmpty { from = parsedHeader.from }
             if !parsedHeader.place.isEmpty { place = parsedHeader.place }
             if !parsedHeader.when.isEmpty { when = parsedHeader.when }
             if !parsedHeader.badge.isEmpty { badge = parsedHeader.badge }
             if !parsedHeader.workspace.isEmpty { workspace = parsedHeader.workspace }
+            if !parsedHeader.title.isEmpty { title = parsedHeader.title }
             if !parsedHeader.inlineBody.isEmpty { inlineBody = parsedHeader.inlineBody }
+            matchedDashOnly = parsedHeader.matchedDashOnly
             if parsedHeader.consumedHeader { idx = 1 }
         }
 
-        // Consume optional key-value metadata lines immediately following the header.
         var inBody = false
         while idx < lines.count {
             let raw = lines[idx]
@@ -384,14 +867,12 @@ nonisolated enum MessageAlertCards {
                 continue
             }
 
-            // Markdown link alone on a line: [Open in Slack](https://...slack.com/...)
-            if let ml = standaloneSlackMarkdownLink(trimmedLine) {
+            if let ml = standaloneServiceMarkdownLink(trimmedLine) {
                 if link == nil || !ml.title.isEmpty { link = ml }
                 idx += 1
                 continue
             }
-            // Bare Slack URL alone on a line (or "Link: https://...slack.com/...")
-            if let bl = standaloneSlackBareLink(trimmedLine) {
+            if let bl = standaloneServiceBareLink(trimmedLine, fallbackApp: app) {
                 if link == nil { link = bl }
                 idx += 1
                 continue
@@ -399,25 +880,56 @@ nonisolated enum MessageAlertCards {
 
             if !inBody, let g = kvFieldRx.groups(trimmedLine), let key = g[1]?.lowercased(), let val = g[2] {
                 let value = stripMarkdownInline(val).trimmingCharacters(in: .whitespacesAndNewlines)
+                hadKV = true
                 switch key {
-                case "app", "platform", "source":
-                    let parts = DraftCards.split(app: value)
-                    if workspace.isEmpty && !parts.via.isEmpty { workspace = parts.via }
-                case "workspace", "team":
+                case "app", "platform", "source", "service":
+                    if key == "service", !app.isEmpty, service(named: app)?.category == .ops {
+                        if place.isEmpty { place = cleanPlace(value) }
+                        else if meta.count < maxMeta && !value.isEmpty {
+                            meta.append(MetaField(label: "Service", value: String(value.prefix(48))))
+                        }
+                    } else {
+                        let parts = DraftCards.split(app: value)
+                        let name = parts.name.isEmpty ? value : parts.name
+                        if app.isEmpty || app == "Email" || app == "Calendar" { app = service(named: name)?.canonical ?? name }
+                        if workspace.isEmpty && !parts.via.isEmpty { workspace = parts.via }
+                    }
+                case "workspace", "team", "server", "org", "account":
                     if workspace.isEmpty { workspace = value }
-                case "from", "sender", "author":
+                case "from", "sender", "author", "organizer", "caller", "customer":
                     if from.isEmpty { from = cleanPerson(value) }
-                case "channel", "in", "where", "room":
+                case "channel", "in", "where", "room", "repo", "repository", "project", "location":
                     if place.isEmpty { place = cleanPlace(value) }
-                case "time", "when", "timestamp", "at":
+                    else if meta.count < maxMeta { meta.append(MetaField(label: key.capitalized, value: String(value.prefix(48)))) }
+                case "time", "when", "timestamp", "at", "date":
                     if when.isEmpty { when = value }
-                case "subject", "title":
+                case "subject", "title", "event", "meeting":
                     if title.isEmpty { title = value }
+                case "issue", "pr", "ticket":
+                    if place.isEmpty && value.count <= 40 { place = value }
+                    else if title.isEmpty { title = value }
+                    else if meta.count < maxMeta { meta.append(MetaField(label: key.uppercased(), value: String(value.prefix(48)))) }
+                case "badge", "kind", "type":
+                    if badge.isEmpty { badge = normalizeBadge(value) }
+                case "status", "priority", "severity", "branch", "environment", "env", "amount", "due", "duration", "attendees", "events", "assignee", "order", "invoice", "reason":
+                    let label = key == "env" ? "Env" : key.prefix(1).uppercased() + key.dropFirst()
+                    if !value.isEmpty && meta.count < maxMeta {
+                        let lowerVal = value.lowercased()
+                        let isDup = lowerVal == badge.lowercased() || lowerVal == place.lowercased() || lowerVal == when.lowercased()
+                            || meta.contains { $0.label.lowercased() == label.lowercased() && $0.value.lowercased() == lowerVal }
+                        if !isDup {
+                            meta.append(MetaField(label: label, value: String(value.prefix(48))))
+                        }
+                    }
+                    if key == "severity" || key == "status", badge.isEmpty, value.count <= 20 {
+                        let norm = normalizeBadge(value)
+                        if severityFromBadge(norm) != .normal { badge = norm }
+                    }
                 case "attachment", "file":
                     if !value.isEmpty { attachments.append(Attachment(name: String(value.prefix(80)), note: "")) }
-                case "link", "url", "permalink":
-                    if let extracted = firstSlackLink(in: val) ?? firstHTTPSLink(in: val) { link = extracted }
-                case "message", "text", "body":
+                case "link", "url", "permalink", "join":
+                    if let extracted = firstServiceLink(in: val) ?? firstHTTPSLink(in: val, app: app) { link = extracted }
+                case "message", "text", "body", "notes", "summary", "transcript", "error":
                     if !val.trimmingCharacters(in: .whitespaces).isEmpty {
                         bodyLines.append(val.trimmingCharacters(in: .whitespaces))
                         inBody = true
@@ -429,17 +941,15 @@ nonisolated enum MessageAlertCards {
                 continue
             }
 
+            if trimmedLine.hasPrefix(">") { hadQuote = true }
             inBody = true
             bodyLines.append(raw)
             idx += 1
         }
 
-        // Remove leading/trailing blank lines from bodyLines and strip blockquote `>` prefixes if quoted.
         while bodyLines.first?.trimmingCharacters(in: .whitespaces).isEmpty == true { bodyLines.removeFirst() }
         while bodyLines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { bodyLines.removeLast() }
 
-        // If the body starts with a blockquote section followed by unquoted bot commentary after a blank line,
-        // keep the unquoted commentary as `after` so the bot's own words aren't swallowed into the Slack quote.
         var after = ""
         if let split = splitQuoteAndTrailingNote(bodyLines) {
             bodyLines = split.quoteLines
@@ -458,43 +968,91 @@ nonisolated enum MessageAlertCards {
         if body.isEmpty { body = inlineBody }
         else if !inlineBody.isEmpty { body = inlineBody + "\n" + body }
 
-        // Strip inline trailing Slack markdown link if it's at the very end of the body.
-        if let stripped = stripTrailingSlackLink(from: body) {
+        if let stripped = stripTrailingServiceLink(from: body, app: app) {
             if link == nil { link = stripped.link }
             body = stripped.body
         }
 
         body = unwrapOuterQuotes(body)
-        body = cleanSlackMrkdwn(body).trimmingCharacters(in: .whitespacesAndNewlines)
+        if app.isEmpty || app == "Email" || app == "Calendar" {
+            if let url = link?.url, let inferred = service(for: url) {
+                if app.isEmpty || (app == "Email" && inferred.category == .email)
+                    || (app == "Calendar" && inferred.category == .calendar) {
+                    app = inferred.canonical
+                }
+            } else if (app.isEmpty || app == "Email"), let inferred = service(fromEmail: from) {
+                app = inferred.canonical
+            }
+        }
+        if app.isEmpty { return nil }
 
-        // Must have a meaningful message body and at least one Slack identity cue (sender, channel, badge, or Slack link).
-        guard !body.isEmpty,
-              (!from.isEmpty || !place.isEmpty || !badge.isEmpty || link != nil) else { return nil }
+        let def = service(named: app)
+        app = def?.canonical ?? app
+        if app == "Slack" { body = cleanSlackMrkdwn(body) }
+        body = body.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Guard against prose definitions matching `<Service> — <explanation>` (e.g. "Notion — a workspace tool").
+        if matchedDashOnly && !hadKV && !hadQuote && link == nil && from.isEmpty && place.isEmpty && when.isEmpty && badge.isEmpty && meta.isEmpty {
+            return nil
+        }
+
+        if body.isEmpty && title.isEmpty {
+            if !meta.isEmpty {
+                if let reasonIdx = meta.firstIndex(where: { $0.label.lowercased() == "reason" }) {
+                    body = meta.remove(at: reasonIdx).value
+                } else if meta.count >= 2 {
+                    body = meta.map(\.displayText).joined(separator: " · ")
+                    meta = []
+                }
+            } else if app == "Missed Call" && !from.isEmpty {
+                body = "Missed call"
+            }
+        }
+
+        let effectiveBody = body.isEmpty ? title : body
+        let effectiveTitle = body.isEmpty ? "" : title
+        guard !effectiveBody.isEmpty,
+              (!from.isEmpty || !place.isEmpty || !badge.isEmpty || !when.isEmpty || !meta.isEmpty || !effectiveTitle.isEmpty || link != nil) else {
+            return nil
+        }
 
         if workspace.isEmpty, let url = link?.url { workspace = slackWorkspace(from: url) ?? "" }
         if badge.isEmpty {
             let pLower = place.lowercased()
             if pLower == "dm" || pLower == "direct message" { badge = "DM" }
             else if pLower.contains("thread") { badge = "Thread" }
+            else if def?.category == .calendar && !when.isEmpty { badge = "Meeting" }
+            else if app == "Missed Call" { badge = "Missed Call" }
+            else if app == "Voicemail" { badge = "Voicemail" }
         }
 
-        let alertId = id(app: "Slack", from: from, place: place, body: body)
+        let normalizedBadge = normalizeBadge(badge)
+        let category = def?.category ?? .general
+        let severity = inferSeverity(badge: normalizedBadge, category: category, title: effectiveTitle, body: effectiveBody)
+        let action = defaultAction(category: category, severity: severity, badge: normalizedBadge, def: def)
+
+        let alertId = id(app: app, from: from, place: place, body: effectiveBody)
+        let resolvedLink = link.map { Link(title: $0.title.isEmpty ? defaultLinkTitle(app, url: $0.url) : $0.title, url: $0.url) }
         var alert = Alert(
             id: alertId,
-            app: "Slack",
+            app: app,
             workspace: String(workspace.prefix(60)),
             from: String(from.prefix(100)),
             place: String(place.prefix(100)),
             when: String(when.prefix(60)),
-            badge: normalizeBadge(badge),
-            title: String(title.prefix(140)),
-            body: body,
+            badge: normalizedBadge,
+            title: String(effectiveTitle.prefix(140)),
+            body: effectiveBody,
+            category: category,
+            severity: severity,
+            meta: Array(meta.prefix(maxMeta)),
             attachments: Array(attachments.prefix(maxAttachments)),
             reactions: [],
             thread: [],
-            link: link.map { Link(title: $0.title.isEmpty ? "Open in Slack" : $0.title, url: $0.url) }
+            link: resolvedLink,
+            action: action
         )
-        alert.replyTo = ReplyTo(app: "Slack", to: alert.from, place: alert.place)
+        alert.replyTo = ReplyTo(app: app, to: alert.from, place: alert.place)
 
         let cleanBefore = isReadyBoilerplate(before) ? "" : before
         let cleanAfter = isReadyBoilerplate(after) ? "" : after
@@ -502,24 +1060,38 @@ nonisolated enum MessageAlertCards {
     }
 
     private struct ParsedHeader {
+        var app = ""
         var from = ""
         var place = ""
         var when = ""
         var badge = ""
         var workspace = ""
+        var title = ""
         var inlineBody = ""
         var consumedHeader = false
+        var matchedDashOnly = false
     }
 
-    private static let bracketHeaderRx = TRx(#"^\[slack(?:\s+(dm|direct\s+message|mention|notification|alert|message|thread|reply))?\]\s*(.*)$"#, [.caseInsensitive])
-    private static let dotHeaderRx = TRx(#"^slack\s*[·|•]\s*(.+)$"#, [.caseInsensitive])
-    private static let dashHeaderRx = TRx(#"^slack\s*[—–-]\s*(.+)$"#, [.caseInsensitive])
+    private static let bracketHeaderRx = TRx(
+        #"^\[(\#(bracketServiceAlternation))(?:\s+(dm|direct\s+message|mention|notification|alert|message|thread|reply|pr|pull\s+request|issue|review|error|incident|deploy|build|ci|payment|dispute|order|lead|invite|reminder|meeting|event|comment|ticket|update))?\]\s*(.*)$"#,
+        [.caseInsensitive]
+    )
+    private static let dotHeaderRx = TRx(#"^(\#(plainServiceAlternation))\s*[·|•]\s*(.+)$"#, [.caseInsensitive])
+    private static let dashHeaderRx = TRx(#"^(\#(plainServiceAlternation))\s*[—–-]\s*(.+)$"#, [.caseInsensitive])
     private static let namedHeaderRx = TRx(
-        #"^(?:new\s+)?slack\s+(dm|direct\s+message|mention|thread\s+reply|reply|notification|alert|message|ping)\b(.*)$"#,
+        #"^(?:(new|urgent|upcoming|critical)\s+)?(\#(bracketServiceAlternation))\s+((?:pr|pull\s+request)\s+(?:review(?:\s+request(?:ed)?)?|merged|approved|comment|closed|opened)|(?:issue|ticket)\s+(?:assigned|comment|closed|opened|mention|updated)|dm|direct\s+message|mention|thread\s+reply|reply|notification|alert|message|ping|ticket|email|mail|invite|invitation|reminder|meeting|event|comment|review(?:\s+request(?:ed)?)?|pr|pull\s+request|issue|assigned|merged|approved|release|shared|incident|error|warning|outage|monitor\s+down|resolved|triggered|deploy(?:ment)?\s+(?:failed|ready|succeeded)|deployed|build\s+(?:failed|passed)|ci\s+(?:failed|passed)|workflow\s+failed|payment(?:\s+failed)?|failed\s+payment|dispute|chargeback|refund|order|invoice|lead|deal)\b(.*)$"#,
+        [.caseInsensitive]
+    )
+    private static let simpleNewServiceRx = TRx(
+        #"^(new|urgent)\s+(text\s+message|email|mail|gmail|outlook|text|sms|imessage|dm|direct\s+message|voicemail|missed\s+call)(?:\s+(?:message|alert|notification))?\b(.*)$"#,
+        [.caseInsensitive]
+    )
+    private static let callOrMeetingHeaderRx = TRx(
+        #"^(?:(?:new\s+)?(missed\s+call|voicemail)\b(.*)|(?:upcoming\s+)?(meeting|event|call)\s+(?:starting\s+|starts\s+)?(in\s+\d+\s*(?:m|min|mins|minute|minutes|h|hr|hour|hours))\b(.*)|upcoming\s+(meeting|event)\s*(?:[:—–-]\s*(.*))?)$"#,
         [.caseInsensitive]
     )
     private static let personActionHeaderRx = TRx(
-        #"^([A-Za-z0-9][^\n:]{0,50}?)\s+(sent(?:\s+you)?\s+a\s+slack\s+(?:message|dm|direct\s+message)|(?:dm['’]?d|messaged|pinged|mentioned)\s+you\s+(?:in\s+(#[^\s,;:]+)\s+)?on\s+slack)\b(.*)$"#,
+        #"^([A-Za-z0-9][^\n:]{0,50}?)\s+(sent(?:\s+you)?\s+a\s+(\#(bracketServiceAlternation))\s+(?:message|dm|direct\s+message|email|text)|(?:dm['’]?d|messaged|pinged|mentioned)\s+you\s+(?:in\s+(#[^\s,;:]+)\s+)?on\s+(\#(bracketServiceAlternation))|emailed\s+you(?:\s+(?:on|via)\s+(gmail|outlook|apple\s+mail))?|texted\s+you(?:\s+(?:on|via)\s+(imessage|messages|whatsapp|signal|sms))?|requested\s+your\s+review\s+(?:on|in)\s+(github|gitlab)|assigned\s+(?:you\s+)?([^\s]+)(?:\s+to\s+you)?\s+(?:on|in)\s+(linear|jira|github|gitlab|asana)|commented\s+on\s+([^\n:]{1,40}?)\s+(?:on|in)\s+(github|gitlab|linear|jira|notion|figma|google\s+docs)|left\s+(?:you\s+)?a\s+voicemail|invited\s+you\s+to\b)\b(.*)$"#,
         [.caseInsensitive]
     )
 
@@ -528,20 +1100,26 @@ nonisolated enum MessageAlertCards {
         let cleaned = cleanHeaderCandidate(raw)
         guard !cleaned.isEmpty else { return out }
 
-        // 1. "[Slack] Dana Reyes in #launch: message" or "[Slack DM] Dana Reyes: message"
-        if let g = bracketHeaderRx.groups(cleaned) {
+        // 1. "[Slack DM] Dana Reyes: message" / "[Gmail] Alex Rivera: ..." / "[Linear] ENG-204 ..."
+        if let g = bracketHeaderRx.groups(cleaned), let svc = g[1] {
             out.consumedHeader = true
-            if let kind = g[1] { out.badge = badgeFromKind(kind) }
-            let rest = (g[2] ?? "").trimmingCharacters(in: .whitespaces)
+            out.app = service(named: svc)?.canonical ?? svc
+            if let kind = g[2] { out.badge = badgeFromKind(kind) }
+            let rest = (g[3] ?? "").trimmingCharacters(in: .whitespaces)
             parseHeaderTail(rest, into: &out, allowColonBody: true)
             if out.badge == "DM" && out.place.isEmpty { out.place = "DM" }
             return out
         }
 
-        // 2. "Slack · Dana Reyes · #launch · 11:03 AM"
-        if let g = dotHeaderRx.groups(cleaned), let rest = g[1] {
+        // 2. "Slack · Dana Reyes · #launch · 11:03 AM" / "GitHub · acme/ios#412 · Review" / "Google Calendar · Design Review · 2:00 PM"
+        if let g = dotHeaderRx.groups(cleaned), let svc = g[1], let rest = g[2] {
             out.consumedHeader = true
-            let segments = rest.components(separatedBy: CharacterSet(charactersIn: "·|•"))
+            let def = service(named: svc)
+            out.app = def?.canonical ?? svc
+            let colonSplit = splitMetadataColon(rest)
+            let metaPart = colonSplit?.meta ?? rest
+            if let body = colonSplit?.body { out.inlineBody = body }
+            let segments = metaPart.components(separatedBy: CharacterSet(charactersIn: "·|•"))
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
             for seg in segments {
@@ -549,32 +1127,41 @@ nonisolated enum MessageAlertCards {
                 let lower = cleanSeg.lowercased()
                 if timeValueRx.test(cleanSeg) {
                     if out.when.isEmpty { out.when = cleanSeg }
-                } else if cleanSeg.hasPrefix("#") || lower == "dm" || lower == "direct message" || lower.contains("thread") {
+                } else if cleanSeg.hasPrefix("#") || lower == "dm" || lower == "direct message" || lower.contains("thread")
+                            || issueKeyRx.test(" " + cleanSeg) {
                     if out.place.isEmpty { out.place = cleanPlace(cleanSeg) }
                     if lower == "dm" || lower == "direct message" { out.badge = "DM" }
-                } else if ["mention", "urgent", "thread", "alert"].contains(lower) {
+                } else if isRecognizedBadgeWord(lower) {
                     if out.badge.isEmpty { out.badge = normalizeBadge(cleanSeg) }
+                } else if def?.category == .calendar {
+                    if out.title.isEmpty { out.title = cleanSeg }
+                    else if out.place.isEmpty { out.place = cleanPlace(cleanSeg) }
+                } else if def?.category == .ops {
+                    if out.workspace.isEmpty { out.workspace = cleanSeg }
+                    else if out.place.isEmpty { out.place = cleanPlace(cleanSeg) }
                 } else if out.from.isEmpty {
                     out.from = cleanPerson(cleanSeg)
+                } else if out.place.isEmpty {
+                    out.place = cleanPlace(cleanSeg)
                 } else if out.workspace.isEmpty {
                     out.workspace = cleanSeg
                 }
             }
+            if def?.category == .ops && out.place.isEmpty && !out.workspace.isEmpty {
+                out.place = out.workspace
+                out.workspace = ""
+            }
             return out
         }
 
-        // 2b. "Slack — Dana Reyes in #launch (11:03 AM): ..."
-        if let g = dashHeaderRx.groups(cleaned), let rest = g[1] {
+        // 3. "New Slack DM from Dana Reyes..." / "GitHub Review Requested — acme/app#412" / "Sentry Alert — Production"
+        if let g = namedHeaderRx.groups(cleaned), let svc = g[2], let kind = g[3] {
             out.consumedHeader = true
-            parseHeaderTail(rest, into: &out, allowColonBody: true)
-            return out
-        }
-
-        // 3. "New Slack DM from Dana Reyes in #launch (11:03 AM): ..."
-        if let g = namedHeaderRx.groups(cleaned), let kind = g[1] {
-            out.consumedHeader = true
-            out.badge = badgeFromKind(kind)
-            var rest = (g[2] ?? "").trimmingCharacters(in: .whitespaces)
+            out.app = service(named: svc)?.canonical ?? svc
+            let prefix = (g[1] ?? "").lowercased()
+            let mapped = badgeFromKind(kind)
+            out.badge = !mapped.isEmpty ? mapped : (prefix == "urgent" || prefix == "critical" ? normalizeBadge(prefix) : "")
+            var rest = (g[4] ?? "").trimmingCharacters(in: .whitespaces)
             if rest.hasPrefix("—") || rest.hasPrefix("–") || rest.hasPrefix("-") {
                 rest = String(rest.dropFirst()).trimmingCharacters(in: .whitespaces)
             }
@@ -583,24 +1170,113 @@ nonisolated enum MessageAlertCards {
             return out
         }
 
-        // 3b. "Dana Reyes mentioned you in #launch on Slack:" / "Dana Reyes DM'd you on Slack:"
+        // 4. "New Gmail from Alex Rivera" / "Urgent Email from CFO" / "New iMessage from Jordan"
+        if let g = simpleNewServiceRx.groups(cleaned), let lead = g[1], let svc = g[2] {
+            out.consumedHeader = true
+            let sLower = svc.lowercased()
+            if sLower == "dm" || sLower == "direct message" {
+                out.app = "Messages"
+                out.badge = "DM"
+                out.place = "DM"
+            } else {
+                out.app = service(named: svc)?.canonical ?? svc
+                if lead.lowercased() == "urgent" { out.badge = "Urgent" }
+                if sLower == "missed call" { out.badge = "Missed Call" }
+                if sLower == "voicemail" { out.badge = "Voicemail" }
+            }
+            var rest = (g[3] ?? "").trimmingCharacters(in: .whitespaces)
+            if rest.hasPrefix("—") || rest.hasPrefix("–") || rest.hasPrefix("-") {
+                rest = String(rest.dropFirst()).trimmingCharacters(in: .whitespaces)
+            }
+            parseHeaderTail(rest, into: &out, allowColonBody: true)
+            return out
+        }
+
+        // 5. "Meeting in 10 min — Design Review (2:00 PM)" / "Missed call from Dana" / "Voicemail from Alex"
+        if let g = callOrMeetingHeaderRx.groups(cleaned) {
+            out.consumedHeader = true
+            if let callKind = g[1] {
+                let isVM = callKind.lowercased().contains("voicemail")
+                out.app = isVM ? "Voicemail" : "Missed Call"
+                out.badge = isVM ? "Voicemail" : "Missed Call"
+                let rest = (g[2] ?? "").trimmingCharacters(in: .whitespaces)
+                parseHeaderTail(rest, into: &out, allowColonBody: true)
+                return out
+            }
+            out.app = "Calendar"
+            out.badge = "Meeting"
+            if let relTime = g[4], !relTime.isEmpty { out.when = relTime }
+            var rest = (g[5] ?? g[7] ?? "").trimmingCharacters(in: .whitespaces)
+            if rest.hasPrefix("—") || rest.hasPrefix("–") || rest.hasPrefix("-") || rest.hasPrefix(":") {
+                rest = String(rest.dropFirst()).trimmingCharacters(in: .whitespaces)
+            }
+            // Extract trailing time range "(2:00 PM – 2:30 PM)"
+            if let pt = parenMetaRx.groups(rest), let whole = pt[0], let inside = pt[1], timeValueRx.test(inside.trimmingCharacters(in: .whitespaces)) {
+                out.when = inside.trimmingCharacters(in: .whitespaces)
+                rest = String(rest.dropLast(whole.count)).trimmingCharacters(in: .whitespaces)
+            }
+            if let colonSplit = splitMetadataColon(rest) {
+                if !colonSplit.meta.isEmpty { out.title = colonSplit.meta }
+                out.inlineBody = colonSplit.body
+            } else if !rest.isEmpty {
+                // Check if leading service name sits in rest (e.g., "Google Calendar (2:00 PM)")
+                if let svc = service(named: rest) {
+                    out.app = svc.canonical
+                } else {
+                    out.title = rest.trimmingCharacters(in: CharacterSet(charactersIn: ":—–- "))
+                }
+            }
+            return out
+        }
+
+        // 6. "Slack — Dana Reyes in #launch" / "Discord — #design"
+        if let g = dashHeaderRx.groups(cleaned), let svc = g[1], let rest = g[2] {
+            out.consumedHeader = true
+            out.matchedDashOnly = true
+            out.app = service(named: svc)?.canonical ?? svc
+            parseHeaderTail(rest, into: &out, allowColonBody: true)
+            return out
+        }
+
+        // 7. Natural person-action sentence: "Dana Reyes mentioned you in #launch on Slack:", "Alex Rivera emailed you:"
         if let g = personActionHeaderRx.groups(cleaned), let person = g[1], let verb = g[2] {
             out.consumedHeader = true
             out.from = cleanPerson(person)
             let vLower = verb.lowercased()
+            if let svcName = g[3] ?? g[5] ?? g[6] ?? g[7] ?? g[8] ?? g[10] ?? g[12], !svcName.isEmpty {
+                out.app = service(named: svcName)?.canonical ?? svcName
+            } else if vLower.contains("emailed") {
+                out.app = "Email"
+            } else if vLower.contains("texted") {
+                out.app = "Messages"
+            } else if vLower.contains("voicemail") {
+                out.app = "Voicemail"
+                out.badge = "Voicemail"
+            } else if vLower.contains("invited you") {
+                out.app = "Calendar"
+                out.badge = "Invite"
+            }
             if vLower.contains("dm") || vLower.contains("direct message") {
                 out.badge = "DM"
                 out.place = "DM"
             } else if vLower.contains("mentioned") || vLower.contains("pinged") {
                 out.badge = "Mention"
+            } else if vLower.contains("requested your review") {
+                out.badge = "Review"
+            } else if vLower.contains("assigned") {
+                out.badge = "Assigned"
+                if let issue = g[9], !issue.isEmpty { out.place = cleanPlace(issue) }
+            } else if vLower.contains("commented") {
+                out.badge = "Comment"
+                if let target = g[11], !target.isEmpty { out.place = cleanPlace(target) }
             }
-            if let ch = g[3], !ch.isEmpty { out.place = cleanPlace(ch) }
-            let rest = (g[4] ?? "").trimmingCharacters(in: .whitespaces)
+            if let ch = g[4], !ch.isEmpty { out.place = cleanPlace(ch) }
+            let rest = (g[13] ?? "").trimmingCharacters(in: .whitespaces)
             parseHeaderTail(rest, into: &out, allowColonBody: true)
             return out
         }
 
-        // 4. Plain sender/channel header line before a Slack permalink + quote: "Dana Reyes in #launch (11:03 AM):"
+        // 8. Plain sender/channel/issue header before a service permalink + quote
         if looksLikeSenderOrChannelLine(cleaned) {
             out.consumedHeader = true
             parseHeaderTail(cleaned, into: &out, allowColonBody: true)
@@ -612,15 +1288,31 @@ nonisolated enum MessageAlertCards {
         var meta = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !meta.isEmpty else { return }
 
-        // Split inline body after ": " if present (and not part of a clock time like "11:03 AM").
+        // Normalize inline KV prefix like "From: Alex Rivera" so it isn't split into `inlineBody`.
+        if let kvPrefix = meta.range(of: #"^(?:from|sender|author|by)\s*:\s+"#, options: [.regularExpression, .caseInsensitive]) {
+            meta = "from " + String(meta[kvPrefix.upperBound...])
+        }
+
         if allowColonBody, let colonSplit = splitMetadataColon(meta) {
             meta = colonSplit.meta
             out.inlineBody = colonSplit.body
         }
         if meta.hasSuffix(":") { meta = String(meta.dropLast()).trimmingCharacters(in: .whitespaces) }
 
-        // Trailing "(11:03 AM)" or "(#launch)" or "(Acme workspace)"
-        if let g = parenTimeRx.groups(meta), let whole = g[0], let inside = g[1] {
+        // Handle trailing social/message verb phrase inside header tail ("@danareyes mentioned you" / "Dana replied to you").
+        let tailActionRx = TRx(#"^(.+?)\s+(mentioned\s+you|replied\s+to\s+you|messaged\s+you|dm['’]?d\s+you)$"#, [.caseInsensitive])
+        if let g = tailActionRx.groups(meta), let who = g[1], let act = g[2] {
+            meta = who.trimmingCharacters(in: .whitespaces)
+            let actLower = act.lowercased()
+            if out.badge.isEmpty {
+                if actLower.contains("mentioned") { out.badge = "Mention" }
+                else if actLower.contains("replied") { out.badge = "Reply" }
+                else if actLower.contains("dm") { out.badge = "DM" }
+            }
+        }
+
+        // Strip trailing "(11:03 AM)" / "(#launch)" / "(Acme workspace)" / "(main)"
+        if let g = parenMetaRx.groups(meta), let whole = g[0], let inside = g[1] {
             let trimmedInside = inside.trimmingCharacters(in: .whitespaces)
             let lower = trimmedInside.lowercased()
             if timeValueRx.test(trimmedInside) {
@@ -629,21 +1321,36 @@ nonisolated enum MessageAlertCards {
             } else if trimmedInside.hasPrefix("#") || lower == "dm" || lower == "direct message" {
                 if out.place.isEmpty { out.place = cleanPlace(trimmedInside) }
                 meta = String(meta.dropLast(whole.count)).trimmingCharacters(in: .whitespaces)
-            } else if lower.hasSuffix("workspace") {
+            } else if lower.hasSuffix("workspace") || lower.hasSuffix("server") {
                 if out.workspace.isEmpty {
-                    out.workspace = trimmedInside.replacingOccurrences(of: #"\s+workspace$"#, with: "", options: [.regularExpression, .caseInsensitive])
+                    out.workspace = trimmedInside.replacingOccurrences(of: #"\s+(?:workspace|server)$"#, with: "", options: [.regularExpression, .caseInsensitive])
                 }
+                meta = String(meta.dropLast(whole.count)).trimmingCharacters(in: .whitespaces)
+            } else if out.place.isEmpty && trimmedInside.count <= 32 {
+                out.place = cleanPlace(trimmedInside)
                 meta = String(meta.dropLast(whole.count)).trimmingCharacters(in: .whitespaces)
             }
         }
 
-        // Extract `in <#channel|DM>` and `from <person>` in either order.
-        let fromInRx = TRx(#"^(?:from\s+)?(.+?)\s+in\s+(#[^\s,;()]+|DM|direct\s+message)(?:\s+(.+))?$"#, [.caseInsensitive])
-        let inFromRx = TRx(#"^(?:in\s+)?(#[^\s,;()]+|DM|direct\s+message)\s+(?:from|by)\s+(.+)$"#, [.caseInsensitive])
-        let fromOnlyRx = TRx(#"^from\s+(.+)$"#, [.caseInsensitive])
-        let inOnlyRx = TRx(#"^in\s+(#[^\s,;()]+|DM|direct\s+message)$"#, [.caseInsensitive])
+        let fromInRx = TRx(#"^(?:from|by)\s+(.+?)\s+(?:in|on)\s+(#[^\s,;()]+|DM|direct\s+message|[a-z0-9_.-]+/[a-z0-9_.-]+(?:#\d+)?|[A-Z]{2,10}-\d+)(?:\s+(.+))?$"#, [.caseInsensitive])
+        let bareFromInRx = TRx(#"^(.+?)\s+in\s+(#[^\s,;()]+|DM|direct\s+message)(?:\s+(.+))?$"#, [.caseInsensitive])
+        let placeByRx = TRx(#"^((?:[$€£¥][\d,]+(?:\.\d+)?)|[^\s,;()]+(?:\s+[^\s,;()]+)?)\s+(?:by|from)\s+(.+)$"#, [.caseInsensitive])
+        let inFromRx = TRx(#"^(?:in|on)\s+(.+?)\s+(?:from|by)\s+(.+)$"#, [.caseInsensitive])
+        let fromOnlyRx = TRx(#"^(?:from|by)\s+(.+)$"#, [.caseInsensitive])
+        let inOnlyRx = TRx(#"^(?:in|on)\s+(#[^\s,;()]+|DM|direct\s+message|[a-z0-9_.-]+/[a-z0-9_.-]+(?:#\d+)?)$"#, [.caseInsensitive])
+        let assignedByRx = TRx(#"^([A-Z]{2,10}-\d+|[a-z0-9_.-]+/[a-z0-9_.-]+#\d+)\s+(?:assigned\s+to\s+you\s+)?by\s+(.+)$"#, [.caseInsensitive])
 
-        if let g = fromInRx.groups(meta), let person = g[1], let channel = g[2] {
+        if let g = assignedByRx.groups(meta), let key = g[1], let person = g[2] {
+            if out.place.isEmpty { out.place = cleanPlace(key) }
+            if out.from.isEmpty { out.from = cleanPerson(person) }
+            if out.badge.isEmpty && meta.lowercased().contains("assigned") { out.badge = "Assigned" }
+        } else if let g = fromInRx.groups(meta), let person = g[1], let channel = g[2] {
+            if out.from.isEmpty { out.from = cleanPerson(person) }
+            if out.place.isEmpty { out.place = cleanPlace(channel) }
+            if let extra = g[3]?.trimmingCharacters(in: .whitespaces), !extra.isEmpty, timeValueRx.test(extra), out.when.isEmpty {
+                out.when = extra
+            }
+        } else if let g = bareFromInRx.groups(meta), let person = g[1], let channel = g[2] {
             if out.from.isEmpty { out.from = cleanPerson(person) }
             if out.place.isEmpty { out.place = cleanPlace(channel) }
             if let extra = g[3]?.trimmingCharacters(in: .whitespaces), !extra.isEmpty, timeValueRx.test(extra), out.when.isEmpty {
@@ -656,27 +1363,47 @@ nonisolated enum MessageAlertCards {
             if out.from.isEmpty { out.from = cleanPerson(person) }
         } else if let g = inOnlyRx.groups(meta), let channel = g[1] {
             if out.place.isEmpty { out.place = cleanPlace(channel) }
-        } else if meta.hasPrefix("#") {
-            if out.place.isEmpty { out.place = cleanPlace(meta) }
+        } else if let g = placeByRx.groups(meta), let loc = g[1], let person = g[2],
+                  (loc.hasPrefix("#") || loc.contains("/") || issueKeyRx.test(" " + loc) || loc.hasPrefix("$")) {
+            if out.place.isEmpty { out.place = cleanPlace(loc) }
+            if out.from.isEmpty { out.from = cleanPerson(person) }
+        } else if meta.hasPrefix("#") || issueKeyRx.test(" " + meta) {
+            if let key = issueKeyRx.groups(" " + meta)?[1], out.place.isEmpty {
+                out.place = cleanPlace(key)
+                let rest = meta.replacingOccurrences(of: key, with: "").trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "·-–—()")))
+                if !rest.isEmpty && out.title.isEmpty { out.title = rest }
+            } else if out.place.isEmpty {
+                out.place = cleanPlace(meta)
+            }
         } else if !meta.isEmpty {
-            // Check if a channel token sits inside meta.
             if let ch = channelTokenRx.groups(" " + meta)?[1], out.place.isEmpty {
                 out.place = cleanPlace(ch)
                 let without = meta.replacingOccurrences(of: ch, with: "").trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "·-–—()")))
                 if !without.isEmpty && out.from.isEmpty { out.from = cleanPerson(without) }
+            } else if let svc = service(named: out.app), svc.category == .ops || svc.category == .calendar {
+                if svc.category == .calendar && out.badge == "Invite" && out.title.isEmpty {
+                    out.title = meta
+                } else if out.place.isEmpty && meta.count <= 60 {
+                    out.place = cleanPlace(meta)
+                } else if out.workspace.isEmpty && meta.count <= 40 {
+                    out.workspace = cleanPlace(meta)
+                }
             } else if out.from.isEmpty && meta.count <= 60 {
-                out.from = cleanPerson(meta)
+                // Only treat bare tail as a sender if it doesn't look like a generic explanatory sentence.
+                let words = meta.split(separator: " ")
+                if words.count <= 5 && !meta.lowercased().hasPrefix("a ") && !meta.lowercased().hasPrefix("an ") && !meta.lowercased().hasPrefix("the ") {
+                    out.from = cleanPerson(meta)
+                }
             }
         }
     }
 
-    /// Splits `"Dana Reyes in #launch: We're ready"` at the `: ` separator without breaking `"11:03 AM"`.
+    /// Splits `"Dana Reyes in #launch: We're ready"` at `: ` without breaking clock times (`11:03 AM`) or URLs (`https://`).
     private static func splitMetadataColon(_ text: String) -> (meta: String, body: String)? {
         var search = text.startIndex
         while let colon = text[search...].firstIndex(of: ":") {
             let next = text.index(after: colon)
             if next < text.endIndex, text[next] == " " {
-                // Ensure it's not a URL scheme (`https:`) or clock digit (`11:03`).
                 let before = text[..<colon]
                 let after = text[text.index(after: next)...].trimmingCharacters(in: .whitespaces)
                 if !before.hasSuffix("http") && !before.hasSuffix("https") && !after.isEmpty {
@@ -692,18 +1419,18 @@ nonisolated enum MessageAlertCards {
         guard cleaned.count <= 120 else { return false }
         let lower = cleaned.lowercased()
         return lower.contains(" in #") || lower.contains(" from ") || lower.contains("dm from ")
-            || lower.contains("slack") || channelTokenRx.test(" " + cleaned)
+            || lower.contains(" by ") || channelTokenRx.test(" " + cleaned) || issueKeyRx.test(" " + cleaned)
+            || services.contains { def in def.aliases.contains { $0.count >= 4 && lower.contains($0) } }
     }
 
     private static func countKVLines(_ lines: [String]) -> Int {
-        lines.prefix(8).filter { kvFieldRx.test($0.trimmingCharacters(in: .whitespaces)) }.count
+        lines.prefix(10).filter { kvFieldRx.test($0.trimmingCharacters(in: .whitespaces)) }.count
     }
 
     private static func hasWrappedQuote(_ text: String) -> Bool {
         text.range(of: #"[“"][^”"\n]{8,}[”"]"#, options: .regularExpression) != nil
     }
 
-    /// Splits a leading blockquote block (`> ...`) from trailing unquoted bot commentary separated by a blank line.
     private static func splitQuoteAndTrailingNote(_ lines: [String]) -> (quoteLines: [String], after: String)? {
         guard let first = lines.first, first.trimmingCharacters(in: .whitespaces).hasPrefix(">") else { return nil }
         var endOfQuote = 0
@@ -711,7 +1438,6 @@ nonisolated enum MessageAlertCards {
             let t = lines[endOfQuote].trimmingCharacters(in: .whitespaces)
             if t.hasPrefix(">") { endOfQuote += 1; continue }
             if t.isEmpty {
-                // Look ahead: if another `>` line follows, the blank line is inside the quote.
                 if let nextNonEmpty = lines[(endOfQuote + 1)...].first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
                    nextNonEmpty.trimmingCharacters(in: .whitespaces).hasPrefix(">") {
                     endOfQuote += 1
@@ -726,55 +1452,76 @@ nonisolated enum MessageAlertCards {
         return (Array(lines[..<endOfQuote]), tail)
     }
 
-    private static func firstSlackLink(in text: String) -> Link? {
-        if let g = markdownLinkRx.groups(text), let label = g[1], let rawURL = g[2],
-           let url = https(rawURL) {
-            return Link(title: label.trimmingCharacters(in: .whitespaces), url: url)
+    // MARK: Multi-Service Link Helpers
+
+    private static func firstServiceLink(in text: String) -> Link? {
+        for m in anyMarkdownLinkRx.re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let labelR = Range(m.range(at: 1), in: text),
+                  let urlR = Range(m.range(at: 2), in: text),
+                  let url = https(String(text[urlR])),
+                  service(for: url) != nil else { continue }
+            return Link(title: String(text[labelR]).trimmingCharacters(in: .whitespaces), url: url)
         }
-        if let rawURL = slackURLRx.groups(text)?[0] {
+        for rawURL in anyHTTPSURLRx.allMatches(text) {
             let clean = trimTrailingURLPunctuation(rawURL)
-            if let url = https(clean) { return Link(title: "Open in Slack", url: url) }
+            if let url = https(clean), let svc = service(for: url) {
+                return Link(title: defaultLinkTitle(svc.canonical, url: url), url: url)
+            }
         }
         return nil
     }
 
-    private static func firstHTTPSLink(in text: String) -> Link? {
-        let rx = TRx(#"https://[^\s<>)\]"']+"#, [.caseInsensitive])
-        guard let rawURL = rx.groups(text)?[0], let url = https(trimTrailingURLPunctuation(rawURL)) else { return nil }
-        return Link(title: "Open in Slack", url: url)
+    private static func firstHTTPSLink(in text: String, app: String) -> Link? {
+        if let g = anyMarkdownLinkRx.groups(text), let label = g[1], let rawURL = g[2], let url = https(rawURL) {
+            return Link(title: label.trimmingCharacters(in: .whitespaces), url: url)
+        }
+        guard let rawURL = anyHTTPSURLRx.groups(text)?[0], let url = https(trimTrailingURLPunctuation(rawURL)) else { return nil }
+        let inferredApp = service(for: url)?.canonical ?? app
+        return Link(title: defaultLinkTitle(inferredApp, url: url), url: url)
     }
 
-    private static func standaloneSlackMarkdownLink(_ line: String) -> Link? {
+    private static func standaloneServiceMarkdownLink(_ line: String) -> Link? {
         let trimmed = cleanHeaderCandidate(line)
-        guard let g = markdownLinkRx.groups(trimmed), let whole = g[0], whole == trimmed,
+        guard let g = anyMarkdownLinkRx.groups(trimmed), let whole = g[0], whole == trimmed,
               let label = g[1], let rawURL = g[2], let url = https(rawURL) else { return nil }
+        let lowerLabel = label.lowercased()
+        let isActionLabel = lowerLabel.hasPrefix("open") || lowerLabel.hasPrefix("view") || lowerLabel.hasPrefix("join") || lowerLabel.hasPrefix("see ")
+        guard service(for: url) != nil || isActionLabel else { return nil }
         return Link(title: label.trimmingCharacters(in: .whitespaces), url: url)
     }
 
-    private static func standaloneSlackBareLink(_ line: String) -> Link? {
+    private static func standaloneServiceBareLink(_ line: String, fallbackApp: String) -> Link? {
         if let g = bareLinkLineRx.groups(line), let rawURL = g[1], let url = https(trimTrailingURLPunctuation(rawURL)) {
-            return Link(title: "Open in Slack", url: url)
+            let inferredApp = service(for: url)?.canonical ?? fallbackApp
+            return Link(title: defaultLinkTitle(inferredApp, url: url), url: url)
         }
         let cleaned = stripLeadingDecor(line).trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
-        if let url = https(cleaned), let host = url.host?.lowercased(), host == "slack.com" || host.hasSuffix(".slack.com") {
-            return Link(title: "Open in Slack", url: url)
+        if let url = https(cleaned), let svc = service(for: url) {
+            return Link(title: defaultLinkTitle(svc.canonical, url: url), url: url)
         }
         return nil
     }
 
-    private static func stripTrailingSlackLink(from body: String) -> (body: String, link: Link)? {
+    private static func stripTrailingServiceLink(from body: String, app: String) -> (body: String, link: Link)? {
         let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let range = markdownLinkRx.firstRange(trimmed), range.upperBound == trimmed.endIndex,
-           let g = markdownLinkRx.groups(String(trimmed[range])), let label = g[1], let rawURL = g[2],
-           let url = https(rawURL) {
-            let rest = trimmed[..<range.lowerBound].trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "·—–-")))
-            return (rest, Link(title: label.trimmingCharacters(in: .whitespaces), url: url))
-        }
-        if let range = slackURLRx.firstRange(trimmed), range.upperBound == trimmed.endIndex {
-            let rawURL = trimTrailingURLPunctuation(String(trimmed[range]))
-            if let url = https(rawURL) {
+        if let lastMatch = anyMarkdownLinkRx.re.matches(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)).last,
+           let range = Range(lastMatch.range, in: trimmed), range.upperBound == trimmed.endIndex,
+           let labelR = Range(lastMatch.range(at: 1), in: trimmed),
+           let urlR = Range(lastMatch.range(at: 2), in: trimmed),
+           let url = https(String(trimmed[urlR])) {
+            let label = String(trimmed[labelR]).trimmingCharacters(in: .whitespaces)
+            let lower = label.lowercased()
+            if service(for: url) != nil || lower.hasPrefix("open") || lower.hasPrefix("view") || lower.hasPrefix("join") {
                 let rest = trimmed[..<range.lowerBound].trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "·—–-")))
-                return (rest, Link(title: "Open in Slack", url: url))
+                return (rest, Link(title: label, url: url))
+            }
+        }
+        if let lastMatch = anyHTTPSURLRx.re.matches(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)).last,
+           let range = Range(lastMatch.range, in: trimmed), range.upperBound == trimmed.endIndex {
+            let rawURL = trimTrailingURLPunctuation(String(trimmed[range]))
+            if let url = https(rawURL), let svc = service(for: url) {
+                let rest = trimmed[..<range.lowerBound].trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "·—–-")))
+                return (rest, Link(title: defaultLinkTitle(svc.canonical.isEmpty ? app : svc.canonical, url: url), url: url))
             }
         }
         return nil
@@ -788,22 +1535,21 @@ nonisolated enum MessageAlertCards {
 
     private static func stripLeadingDecor(_ line: String) -> String {
         var s = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Strip markdown heading hashes (`### `) but NEVER a Slack channel (`#launch`).
         if let range = s.range(of: #"^#{1,6}\s+"#, options: .regularExpression) {
             s = String(s[range.upperBound...])
         }
-        // Strip leading decorative notification emojis / bullets.
-        let leadingIcons: Set<Character> = ["💬", "🔔", "📩", "📨", "⚡", "🚨", "📢", "🟣", "💼", "📣", "🆕", "📌",
-                                            "⚠️", "⚠", "✉️", "✉", "🔴", "🟠", "🟢", "🔵", "#️⃣", "•", "-"]
+        let leadingIcons: Set<Character> = [
+            "💬", "🔔", "📩", "📨", "📧", "⚡", "🚨", "📢", "🟣", "💼", "📣", "🆕", "📌",
+            "⚠️", "⚠", "✉️", "✉", "🔴", "🟠", "🟢", "🔵", "#️⃣", "•", "-",
+            "📅", "📆", "⏰", "📞", "📱", "💳", "💰", "🚀", "🔥", "❌", "✅", "🛠️", "🛠", "🐙", "🎨", "📝", "📎",
+        ]
         while let first = s.first, leadingIcons.contains(first) || first.isWhitespace {
-            // Keep `-` only if not followed by space.
             if first == "-", s.dropFirst().first != " " { break }
             s.removeFirst()
         }
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Strips heading hashes, decorative emojis, and inline bold/code markers in any order (`💬 **New Slack…**` or `**💬 New Slack…**`).
     private static func cleanHeaderCandidate(_ line: String) -> String {
         stripLeadingDecor(stripMarkdownInline(stripLeadingDecor(line)))
     }
@@ -837,13 +1583,58 @@ nonisolated enum MessageAlertCards {
         return s
     }
 
+    private static func isRecognizedBadgeWord(_ lower: String) -> Bool {
+        let known: Set<String> = [
+            "dm", "mention", "urgent", "critical", "thread", "alert", "review", "pr", "issue",
+            "assigned", "comment", "merged", "approved", "failed", "ci failed", "deploy failed",
+            "error", "incident", "warning", "outage", "resolved", "deployed", "payment", "dispute",
+            "order", "lead", "meeting", "invite", "reminder", "missed call", "voicemail", "high",
+            "in review", "in progress", "done", "closed", "open", "blocked", "backlog", "todo",
+            "cancelled", "canceled",
+        ]
+        return known.contains(lower)
+    }
+
     private static func badgeFromKind(_ kind: String) -> String {
-        switch kind.lowercased().trimmingCharacters(in: .whitespaces) {
-        case "dm", "direct message": "DM"
-        case "mention", "ping": "Mention"
-        case "thread", "thread reply": "Thread"
-        case "alert", "urgent": "Alert"
-        default: ""
+        let k = kind.lowercased().trimmingCharacters(in: .whitespaces)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        switch k {
+        case "dm", "direct message": return "DM"
+        case "mention", "ping", "issue mention": return "Mention"
+        case "thread", "thread reply": return "Thread"
+        case "alert": return "Alert"
+        case "urgent": return "Urgent"
+        case "review", "review request", "review requested", "pr review", "pr review request", "pr review requested",
+             "pull request review", "pull request review request", "pull request review requested": return "Review"
+        case "pr merged", "pull request merged", "merged": return "Merged"
+        case "pr approved", "pull request approved", "approved": return "Approved"
+        case "pr comment", "pull request comment", "issue comment", "ticket comment", "comment": return "Comment"
+        case "pr closed", "pull request closed", "issue closed", "ticket closed": return "Closed"
+        case "pr opened", "pull request opened", "pr", "pull request": return "PR"
+        case "issue assigned", "ticket assigned", "assigned": return "Assigned"
+        case "issue opened", "issue updated", "ticket updated", "issue", "ticket": return "Issue"
+        case "release": return "Release"
+        case "shared": return "Shared"
+        case "incident", "triggered": return "Incident"
+        case "error": return "Error"
+        case "warning": return "Warning"
+        case "outage", "monitor down": return "Outage"
+        case "resolved": return "Resolved"
+        case "deploy failed", "deployment failed": return "Deploy Failed"
+        case "deploy ready", "deploy succeeded", "deployed": return "Deployed"
+        case "build failed", "ci failed", "workflow failed": return "CI Failed"
+        case "build passed", "ci passed": return "CI Passed"
+        case "payment failed", "failed payment": return "Payment Failed"
+        case "payment": return "Payment"
+        case "dispute", "chargeback": return "Dispute"
+        case "refund": return "Refund"
+        case "order": return "Order"
+        case "invoice": return "Invoice"
+        case "lead", "deal": return k.prefix(1).uppercased() + k.dropFirst()
+        case "invite", "invitation": return "Invite"
+        case "reminder": return "Reminder"
+        case "meeting", "event": return "Meeting"
+        default: return ""
         }
     }
 
@@ -855,9 +1646,192 @@ nonisolated enum MessageAlertCards {
         case "mention", "at_mention": return "Mention"
         case "thread", "thread_reply", "thread reply": return "Thread"
         case "urgent", "high", "priority": return "Urgent"
+        case "critical", "p0", "p1", "sev0", "sev1": return "Critical"
         case "alert": return "Alert"
+        case "pr", "pull_request", "pull request": return "PR"
+        case "ci_failed", "ci failed", "build_failed", "workflow_failed": return "CI Failed"
+        case "deploy_failed", "deploy failed": return "Deploy Failed"
+        case "payment_failed", "payment failed": return "Payment Failed"
+        case "missed_call", "missed call": return "Missed Call"
+        case "review_requested", "review requested": return "Review"
+        case "in_review", "in review": return "In Review"
+        case "in_progress", "in progress": return "In Progress"
         default: return t.prefix(1).uppercased() + t.dropFirst()
         }
+    }
+
+    // MARK: Category, Severity & Action Inference
+
+    private static func parseCategory(_ value: JSONValue?, service def: ServiceDef?, app: String, badge: String) -> Category {
+        if let raw = value?.string?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !raw.isEmpty {
+            switch raw {
+            case "messaging", "chat", "dm": return .messaging
+            case "email", "mail": return .email
+            case "calendar", "meeting", "event": return .calendar
+            case "issue", "code", "pr", "ticket", "doc", "docs": return .issue
+            case "ops", "incident", "deploy", "ci", "monitor", "error": return .ops
+            case "commerce", "payment", "billing", "crm", "order": return .commerce
+            case "social": return .social
+            case "call", "phone", "voicemail": return .call
+            default: break
+            }
+        }
+        if let def { return def.category }
+        let b = badge.lowercased()
+        if b.contains("ci") || b.contains("deploy") || b.contains("incident") || b.contains("outage") || b.contains("error") { return .ops }
+        if b.contains("meeting") || b.contains("invite") || b.contains("reminder") { return .calendar }
+        if b.contains("payment") || b.contains("dispute") || b.contains("order") { return .commerce }
+        if b.contains("pr") || b.contains("review") || b.contains("issue") { return .issue }
+        if app.lowercased().contains("mail") { return .email }
+        return .general
+    }
+
+    private static func parseSeverity(_ value: JSONValue?, badge: String, category: Category, title: String, body: String) -> Severity {
+        if let raw = value?.string?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !raw.isEmpty {
+            switch raw {
+            case "critical", "error", "failed", "failure", "urgent", "high", "danger", "red": return .critical
+            case "warning", "warn", "medium", "amber", "yellow": return .warning
+            case "positive", "success", "ok", "resolved", "good", "green": return .positive
+            case "normal", "info", "low": return .normal
+            default: break
+            }
+        }
+        return inferSeverity(badge: badge, category: category, title: title, body: body)
+    }
+
+    private static func severityFromBadge(_ badge: String) -> Severity {
+        let b = badge.lowercased()
+        if ["urgent", "critical", "error", "failed", "ci failed", "deploy failed", "payment failed", "incident", "outage", "dispute", "missed call"].contains(b) {
+            return .critical
+        }
+        if ["warning", "reminder", "overdue", "expiring", "pending"].contains(b) {
+            return .warning
+        }
+        if ["merged", "deployed", "resolved", "approved", "paid", "ci passed"].contains(b) {
+            return .positive
+        }
+        return .normal
+    }
+
+    private static func inferSeverity(badge: String, category: Category, title: String, body: String) -> Severity {
+        let fromBadge = severityFromBadge(badge)
+        if fromBadge != .normal { return fromBadge }
+        if category == .ops && badge.lowercased() == "alert" { return .critical }
+        let t = title.lowercased()
+        if t.contains("failed") || t.contains("outage") || t.contains("dispute") || t.contains("critical") { return .critical }
+        if t.contains("warning") || t.contains("overdue") { return .warning }
+        return .normal
+    }
+
+    private static func parseAction(
+        _ o: [String: JSONValue],
+        category: Category,
+        severity: Severity,
+        badge: String,
+        hasExplicitReplyTo: Bool
+    ) -> ActionKind {
+        if o["replyable"]?.bool == false {
+            if let custom = line(o["action_label"], 24).nilIfEmpty { return .custom(custom) }
+            return .none
+        }
+        if let custom = line(o["action_label"], 24).nilIfEmpty {
+            return .custom(custom)
+        }
+        if let kind = line(firstValue(o, ["action", "action_kind"]), 24).lowercased().nilIfEmpty {
+            switch kind {
+            case "reply": return .reply
+            case "respond", "rsvp": return .respond
+            case "investigate", "triage", "debug": return .investigate
+            case "follow_up", "followup", "follow up": return .followUp
+            case "none", "off", "read_only": return .none
+            default: return .custom(kind.prefix(1).uppercased() + kind.dropFirst())
+            }
+        }
+        if hasExplicitReplyTo { return .reply }
+        return defaultAction(category: category, severity: severity, badge: badge, def: nil)
+    }
+
+    private static func defaultAction(category: Category, severity: Severity, badge: String, def: ServiceDef?) -> ActionKind {
+        let b = badge.lowercased()
+        if b == "ci failed" || b == "deploy failed" || b == "incident" || b == "outage" || b == "error" {
+            return .investigate
+        }
+        if category == .ops && severity == .positive {
+            return .followUp
+        }
+        if let def { return def.defaultAction }
+        switch category {
+        case .messaging, .email, .issue, .social, .call: return .reply
+        case .calendar: return .respond
+        case .ops: return .investigate
+        case .commerce: return .followUp
+        case .general: return severity == .critical ? .investigate : .reply
+        }
+    }
+
+    private static func parseMeta(
+        _ o: [String: JSONValue],
+        existingPlace: String,
+        existingWhen: String,
+        existingBadge: String
+    ) -> [MetaField] {
+        var out: [MetaField] = []
+        var seen = Set<String>()
+        func add(_ label: String, _ value: String) {
+            let v = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !v.isEmpty, out.count < maxMeta else { return }
+            let lower = v.lowercased()
+            if lower == existingPlace.lowercased() || lower == existingWhen.lowercased() || lower == existingBadge.lowercased() { return }
+            let key = label.lowercased() + "|" + lower
+            guard seen.insert(key).inserted else { return }
+            out.append(MetaField(label: String(label.prefix(24)), value: String(v.prefix(48))))
+        }
+
+        if let raw = o["meta"] ?? o["fields"] ?? o["details"] {
+            if let arr = raw.array {
+                for item in arr {
+                    if let obj = item.object {
+                        let label = line(firstValue(obj, ["label", "key", "name"]), 24)
+                        let val = line(firstValue(obj, ["value", "text"]), 48)
+                        add(label, val)
+                    } else if let s = item.string {
+                        if let colon = s.firstIndex(of: ":") {
+                            add(String(s[..<colon]).trimmingCharacters(in: .whitespaces),
+                                String(s[s.index(after: colon)...]).trimmingCharacters(in: .whitespaces))
+                        } else {
+                            add("", s)
+                        }
+                    }
+                }
+            } else if let dict = raw.object {
+                for key in dict.keys.sorted() {
+                    let val = line(dict[key], 48)
+                    add(key.replacingOccurrences(of: "_", with: " ").capitalized, val)
+                }
+            }
+        }
+
+        // Top-level structured convenience keys.
+        let topKeys: [(String, String)] = [
+            ("status", "Status"), ("priority", "Priority"), ("branch", "Branch"),
+            ("environment", "Env"), ("env", "Env"), ("amount", "Amount"),
+            ("due", "Due"), ("duration", "Duration"), ("attendees", "Attendees"),
+            ("events", "Events"), ("assignee", "Assignee"), ("order", "Order"), ("reason", "Reason"),
+        ]
+        for (key, label) in topKeys {
+            guard out.count < maxMeta else { break }
+            if let val = o[key] {
+                if let s = val.string {
+                    add(label, line(.string(s), 48))
+                } else if let n = val.int {
+                    add(label, "\(n)")
+                } else if let arr = val.array {
+                    let names = arr.compactMap(\.string).filter { !$0.isEmpty }
+                    if !names.isEmpty { add(label, names.prefix(3).joined(separator: ", ")) }
+                }
+            }
+        }
+        return out
     }
 
     /// Cleans raw Slack mrkdwn angle-bracket tokens (`<#C123|launch>`, `<@U123|dana>`, `<https://x|label>`, `<!here>`).
@@ -890,17 +1864,36 @@ nonisolated enum MessageAlertCards {
 
     static func rowId(messageId: String, suffix: String) -> String { "\(messageId)|alert\(suffix)" }
 
-    static func defaultLinkTitle(_ app: String) -> String { app.isEmpty ? "Open" : "Open in \(app)" }
+    static func defaultLinkTitle(_ app: String, url: URL? = nil) -> String {
+        if let url, let host = url.host?.lowercased() {
+            if host == "zoom.us" || host.hasSuffix(".zoom.us") { return "Join Zoom" }
+            if host == "meet.google.com" { return "Join Meet" }
+            if (host == "teams.microsoft.com" || host.hasSuffix(".teams.microsoft.com")),
+               url.path.lowercased().contains("meetup") { return "Join Meeting" }
+        }
+        let clean = app.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.isEmpty || clean.lowercased() == "notification" || clean.lowercased() == "incident" {
+            return "Open"
+        }
+        return "Open in \(clean)"
+    }
 
-    /// Header detail beside the app name: e.g. `"#launch"` or `"Acme · #launch"`.
+    /// Header detail beside the app name: e.g. `"#launch"`, `"Acme · #launch"`, or `"acme/ios-app#412"`.
     static func headerDetail(_ alert: Alert) -> String {
         let parts = [alert.workspace, alert.place].filter { !$0.isEmpty }
         return parts.joined(separator: " · ")
     }
 
-    /// 1–2 uppercase initials for the sender avatar circle ("Dana Reyes" -> "DR", "otto" -> "O").
+    /// 1–2 uppercase initials for the sender avatar circle ("Dana Reyes" -> "DR", "Alex Rivera <alex@example.com>" -> "AR", "alex.rivera@example.com" -> "AR").
     static func initials(for name: String) -> String {
-        let words = name.split(whereSeparator: { $0.isWhitespace || $0 == "." || $0 == "_" || $0 == "-" })
+        var cleaned = name
+            .replacingOccurrences(of: #"<[^>]*>"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\([^)]*\)"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleaned.contains(" "), let at = cleaned.firstIndex(of: "@"), at > cleaned.startIndex {
+            cleaned = String(cleaned[..<at])
+        }
+        let words = cleaned.split(whereSeparator: { $0.isWhitespace || $0 == "." || $0 == "_" || $0 == "-" })
             .map { $0.filter { $0.isLetter || $0.isNumber } }
             .filter { !$0.isEmpty }
         guard let first = words.first, let c1 = first.first else { return "" }
@@ -908,13 +1901,12 @@ nonisolated enum MessageAlertCards {
         return String(c1).uppercased()
     }
 
-    /// Thread disclosure button title.
     static func threadTitle(_ alert: Alert) -> String {
         alert.thread.count == 1 ? "Show Earlier Message" : "Show Thread (\(alert.thread.count))"
     }
 
     private static let readyBoilerplate = TRx(
-        #"^(?:(?:here(?:'s| is)|i(?:'ve| have)?\s+(?:shown|posted|shared|surfaced))\s+(?:the|a|your)\s+(?:new\s+)?(?:slack|message|channel|dm)?\s*(?:notification|alert|message)(?:\s+(?:above|below))?[.!]?|new\s+slack\s+(?:notification|alert|message)[.!]?)$"#
+        #"^(?:(?:here(?:'s| is)|i(?:'ve| have)?\s+(?:shown|posted|shared|surfaced))\s+(?:the|a|your)\s+(?:new\s+)?(?:slack|discord|gmail|email|calendar|github|linear|sentry|message|channel|dm)?\s*(?:notification|alert|message|update)(?:\s+(?:above|below))?[.!]?|new\s+(?:slack|email|gmail|calendar|github|discord|linear|sentry)?\s*(?:notification|alert|message)[.!]?)$"#
     )
 
     static func isReadyBoilerplate(_ text: String) -> Bool {
@@ -925,27 +1917,30 @@ nonisolated enum MessageAlertCards {
         return readyBoilerplate.groups(collapsed) != nil
     }
 
-    // MARK: Quick Reply Wire Codec & Transcript State
+    // MARK: Quick Action Wire Codec & Transcript State
 
     static let markLead = "[Hermes HQ alert "
-    private static let markRx = TRx(#"^\s*\[Hermes HQ alert (n-[0-9a-f]{8}): reply\]"#)
-    private static let contextFooterLead = "(Replying to "
+    private static let markRx = TRx(#"^\s*\[Hermes HQ alert (n-[0-9a-f]{8}): (?:reply|respond|investigate|follow_up|action)\]"#)
+    private static let contextFooterLeads = ["(Replying to ", "(Responding to ", "(Investigating ", "(Following up on ", "(Acting on "]
 
-    /// Message sent into the chat when the user submits a quick reply from an alert card.
+    /// Message sent into the chat when the user submits a quick reply/action from an alert card.
     static func replyMessage(_ alert: Alert, text: String) -> String {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let appName = (alert.replyTo?.app.isEmpty == false ? alert.replyTo!.app : alert.app)
         let dest = alert.replyDestination
+        let action = alert.action == .none ? ActionKind.reply : alert.action
+        let verb = action.wireVerb
+        let lead = contextFooterLeads.first { $0.dropFirst().hasPrefix(action.bannerLead) } ?? "(Acting on "
         let context: String
-        if dest.lowercased() == appName.lowercased() {
-            context = "\(contextFooterLead)\(appName) message — draft or send this reply.)"
+        if dest.lowercased().contains(appName.lowercased()) || appName.isEmpty {
+            context = "\(lead)\(dest) — \(action.contextInstruction))"
         } else {
-            context = "\(contextFooterLead)\(dest) on \(appName) — draft or send this reply.)"
+            context = "\(lead)\(dest) on \(appName) — \(action.contextInstruction))"
         }
-        return ["\(markLead)\(alert.id): reply]", words, context].joined(separator: "\n")
+        return ["\(markLead)\(alert.id): \(verb)]", words, context].joined(separator: "\n")
     }
 
-    /// Parses `(alertId, replyText)` from a user reply message; nil for ordinary messages.
+    /// Parses `(alertId, replyText)` from a user alert action message; nil for ordinary messages.
     static func reply(in text: String) -> (id: String, text: String)? {
         guard text.drop(while: \.isWhitespace).hasPrefix(markLead),
               let g = markRx.groups(text), let id = g[1] else { return nil }
@@ -954,14 +1949,14 @@ nonisolated enum MessageAlertCards {
         guard rawLines.count > 1 else { return (id, "") }
         var bodyLines = Array(rawLines.dropFirst())
         if let last = bodyLines.last?.trimmingCharacters(in: .whitespaces),
-           last.hasPrefix(contextFooterLead), last.hasSuffix(")") {
+           contextFooterLeads.contains(where: { last.hasPrefix($0) }), last.hasSuffix(")") {
             bodyLines.removeLast()
         }
         let body = bodyLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         return (id, body)
     }
 
-    /// Clean user bubble wording for an alert quick reply (hides the bracketed wire header & context footer).
+    /// Clean user bubble wording for an alert quick reply/action (hides the bracketed wire header & context footer).
     static func bubbleWords(_ text: String) -> String? {
         guard let found = reply(in: text) else { return nil }
         return found.text.isEmpty ? "Replied" : found.text
@@ -978,8 +1973,11 @@ nonisolated enum MessageAlertCards {
         }
         if message.role == .user, message.sender != nil, message.job != nil {
             let text = message.parts.compactMap { if case .text(let t) = $0 { return t } else { return nil } }.joined(separator: "\n")
-            if let extracted = extractPlainText(text) {
-                return [(rowId(messageId: message.id, suffix: "cron"), extracted.alert)]
+            if let batch = extractPlainTextBatch(text) {
+                if batch.alerts.count == 1 {
+                    return [(rowId(messageId: message.id, suffix: "cron"), batch.alerts[0])]
+                }
+                return batch.alerts.enumerated().map { (rowId(messageId: message.id, suffix: "cron_\($0.offset)"), $0.element) }
             }
             return []
         }
@@ -998,8 +1996,14 @@ nonisolated enum MessageAlertCards {
         }
         if !hasSpecialCard, !message.isStreaming {
             for (i, part) in message.parts.enumerated() {
-                guard case .text(let raw) = part, let extracted = extractPlainText(raw) else { continue }
-                out.append((rowId(messageId: message.id, suffix: "t\(i)"), extracted.alert))
+                guard case .text(let raw) = part, let batch = extractPlainTextBatch(raw) else { continue }
+                if batch.alerts.count == 1 {
+                    out.append((rowId(messageId: message.id, suffix: "t\(i)"), batch.alerts[0]))
+                } else {
+                    for (j, alert) in batch.alerts.enumerated() {
+                        out.append((rowId(messageId: message.id, suffix: "t\(i)_\(j)"), alert))
+                    }
+                }
             }
         }
         return out
@@ -1030,7 +2034,7 @@ nonisolated enum MessageAlertCards {
     }
 
     /// Lookback for `ChatRowModel.rebuildNewest`: when `messages[from...]` adds a reply to an alert, reach back to
-    /// the alert message at or after `floor` so its card updates live to show the replied status.
+    /// the alert message at or after `floor` so its card updates live to show the handled status.
     static func reach(from: Int, floor: Int, in messages: [ChatMessage]) -> Int {
         guard from > floor, from < messages.count else { return from }
         var repliedIds = Set<String>()
@@ -1096,9 +2100,9 @@ nonisolated enum MessageAlertCards {
             let title = line(l["title"], 60)
             return Link(title: title, url: url)
         }
-        if let urlStr = firstTrimmed(o, ["url", "permalink", "link"]).nilIfEmpty, let url = https(urlStr) {
+        if let urlStr = firstTrimmed(o, ["url", "permalink", "link", "join_url"]).nilIfEmpty, let url = https(urlStr) {
             let title = line(o["link_title"], 60)
-            return Link(title: title.isEmpty ? defaultLinkTitle(fallbackApp) : title, url: url)
+            return Link(title: title, url: url)
         }
         return nil
     }

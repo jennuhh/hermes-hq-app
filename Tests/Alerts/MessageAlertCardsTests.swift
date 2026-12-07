@@ -314,6 +314,373 @@ struct MessageAlertCardsTests {
         }
     }
 
+    // MARK: Multi-Service Structured Tool & Action Semantics
+
+    @Test func structuredToolsAcrossAllCategoriesInferAppSeverityMetaAndActions() throws {
+        // 1. Calendar alert with Zoom link -> Join Zoom + Respond action + attendees meta
+        let calCall = toolCall([
+            "app": .string("Google Calendar"),
+            "from": .string("Dana Reyes"),
+            "where": .string("Conference Room B"),
+            "when": .string("2:00 PM – 2:30 PM"),
+            "badge": .string("Reminder"),
+            "title": .string("Design Review"),
+            "body": .string("Walkthrough of card surfaces."),
+            "attendees": .array([.string("Dana Reyes"), .string("Alex Rivera")]),
+            "url": .string("https://zoom.us/j/1234567890"),
+        ], name: "calendar_alert", id: "cal1")
+        let cal = try #require(MessageAlertCards.parse(calCall))
+        #expect(cal.app == "Google Calendar")
+        #expect(cal.category == .calendar)
+        #expect(cal.severity == .warning)
+        #expect(cal.action == .respond)
+        #expect(cal.isMeetingLink)
+        #expect(cal.link?.title == "Join Zoom")
+        #expect(cal.meta.contains { $0.label == "Attendees" && $0.value.contains("Dana Reyes") })
+
+        // 2. GitHub CI failure -> critical + Investigate action + branch/status meta
+        let ciCall = toolCall([
+            "where": .string("acme/ios-app#412"),
+            "badge": .string("CI Failed"),
+            "title": .string("iOS Unit Tests failed on main"),
+            "body": .string("MessageAlertCardsTests exited with status 1."),
+            "branch": .string("main"),
+            "url": .string("https://github.com/acme/ios-app/actions/runs/99"),
+        ], name: "github_notification", id: "gh1")
+        let ci = try #require(MessageAlertCards.parse(ciCall))
+        #expect(ci.app == "GitHub")
+        #expect(ci.category == .issue)
+        #expect(ci.severity == .critical)
+        #expect(ci.action == .investigate)
+        #expect(ci.link?.title == "Open in GitHub")
+        #expect(ci.meta.contains { $0.label == "Branch" && $0.value == "main" })
+
+        // 3. Sentry incident via generic `notify_message` without `app` -> infers Sentry from URL!
+        let sentryCall = toolCall([
+            "workspace": .string("Production"),
+            "where": .string("ios-gateway"),
+            "badge": .string("Incident"),
+            "body": .string("TypeError: Cannot read properties of undefined"),
+            "events": .number(42),
+            "env": .string("prod-us"),
+            "url": .string("https://acme.sentry.io/issues/99123"),
+        ], name: MessageAlertCards.tool, id: "se1")
+        let sentry = try #require(MessageAlertCards.parse(sentryCall))
+        #expect(sentry.app == "Sentry")
+        #expect(sentry.category == .ops)
+        #expect(sentry.severity == .critical)
+        #expect(sentry.action == .investigate)
+        #expect(sentry.meta.count == 2)
+
+        // 4. Generic notification with no app/URL never falsely defaults to Slack
+        let genericCall = toolCall([
+            "title": .string("Backup Complete"),
+            "body": .string("Nightly snapshot verified."),
+            "replyable": .bool(false),
+        ], name: "notification_card", id: "gen1")
+        let generic = try #require(MessageAlertCards.parse(genericCall))
+        #expect(generic.app == "Notification")
+        #expect(!generic.isSlack)
+        #expect(generic.action == .none)
+
+        // 5. Email provider inferred from sender domain when app is generic "Email"
+        let mailCall = toolCall([
+            "app": .string("Email"),
+            "from": .string("alex@gmail.com"), // leak-check: ok (tests Gmail domain inference)
+            "subject": .string("Q4 Sign-off"),
+            "body": .string("Looks great on our side."),
+        ], name: "email_notification", id: "em1")
+        let mail = try #require(MessageAlertCards.parse(mailCall))
+        #expect(mail.app == "Gmail")
+        #expect(mail.category == .email)
+        #expect(mail.action == .reply)
+    }
+
+    @Test func plainTextExtractionCoversEmailMessagingCalendarCodeOpsCommerceAndCalls() throws {
+        // Gmail
+        let gmailText = """
+        📧 **New Gmail** from Alex Rivera (2m ago)
+        Subject: Q4 Launch Sign-off
+        > Can you review the final numbers before 3pm?
+        [Open in Gmail](https://mail.google.com/mail/u/0/#inbox/abc123)
+        """
+        let gmail = try #require(MessageAlertCards.extractPlainText(gmailText)).alert
+        #expect(gmail.app == "Gmail")
+        #expect(gmail.from == "Alex Rivera")
+        #expect(gmail.when == "2m ago")
+        #expect(gmail.title == "Q4 Launch Sign-off")
+        #expect(gmail.body == "Can you review the final numbers before 3pm?")
+        #expect(gmail.category == .email)
+        #expect(gmail.action == .reply)
+        #expect(gmail.link?.title == "Open in Gmail")
+
+        // Discord
+        let discordText = "[Discord] Maya Lin in #design (11:05 AM): Uploaded the refreshed app icons.\nhttps://discord.com/channels/100/200/300"
+        let discord = try #require(MessageAlertCards.extractPlainText(discordText)).alert
+        #expect(discord.app == "Discord")
+        #expect(discord.from == "Maya Lin")
+        #expect(discord.place == "#design")
+        #expect(discord.when == "11:05 AM")
+        #expect(discord.body == "Uploaded the refreshed app icons.")
+        #expect(discord.link?.title == "Open in Discord")
+
+        // Microsoft Teams
+        let teamsText = "🟣 **Microsoft Teams** · Dana Reyes · Engineering\nAre we still on for the 3pm sync?"
+        let teams = try #require(MessageAlertCards.extractPlainText(teamsText)).alert
+        #expect(teams.app == "Microsoft Teams")
+        #expect(teams.from == "Dana Reyes")
+        #expect(teams.place == "Engineering")
+        #expect(teams.body == "Are we still on for the 3pm sync?")
+
+        // iMessage
+        let imsgText = "💬 **New iMessage** from Jordan Kim (11:14 AM): Running 5 minutes late, grab me a coffee?"
+        let imsg = try #require(MessageAlertCards.extractPlainText(imsgText)).alert
+        #expect(imsg.app == "iMessage")
+        #expect(imsg.from == "Jordan Kim")
+        #expect(imsg.when == "11:14 AM")
+        #expect(imsg.body == "Running 5 minutes late, grab me a coffee?")
+
+        // Calendar / Zoom
+        let calText = """
+        📅 **Meeting in 10 min** — Design Review (2:00 PM – 2:30 PM)
+        Attendees: Dana Reyes, Alex Rivera
+        Location: Conference Room B
+        [Join Zoom](https://zoom.us/j/1234567890)
+        """
+        let cal = try #require(MessageAlertCards.extractPlainText(calText)).alert
+        #expect(cal.category == .calendar)
+        #expect(cal.badge == "Meeting")
+        #expect(cal.when == "2:00 PM – 2:30 PM")
+        #expect(cal.place == "Conference Room B")
+        #expect(cal.body == "Design Review")
+        #expect(cal.isMeetingLink)
+        #expect(cal.action == .respond)
+        #expect(cal.meta.contains { $0.label == "Attendees" })
+
+        // GitHub PR Review
+        let ghText = """
+        🐙 **GitHub Review Requested** — `acme/ios-app#412` by Sam Patel
+        Branch: fix/card-layout
+        > Ready for another pass on the dark mode shadows.
+        https://github.com/acme/ios-app/pull/412
+        """
+        let gh = try #require(MessageAlertCards.extractPlainText(ghText)).alert
+        #expect(gh.app == "GitHub")
+        #expect(gh.badge == "Review")
+        #expect(gh.place == "acme/ios-app#412")
+        #expect(gh.from == "Sam Patel")
+        #expect(gh.body == "Ready for another pass on the dark mode shadows.")
+        #expect(gh.meta.contains { $0.label == "Branch" && $0.value == "fix/card-layout" })
+        #expect(gh.link?.title == "Open in GitHub")
+
+        // Linear Assigned
+        let linearText = "[Linear] ENG-204 assigned to you by Priya Shah: Fix dark mode card shadow\nhttps://linear.app/acme/issue/ENG-204"
+        let linear = try #require(MessageAlertCards.extractPlainText(linearText)).alert
+        #expect(linear.app == "Linear")
+        #expect(linear.place == "ENG-204")
+        #expect(linear.from == "Priya Shah")
+        #expect(linear.badge == "Assigned")
+        #expect(linear.body == "Fix dark mode card shadow")
+
+        // Sentry Production Alert
+        let sentryText = """
+        🚨 **Sentry Alert** — Production (`ios-gateway`)
+        TypeError: Cannot read properties of undefined (42 events in 5m)
+        https://acme.sentry.io/issues/99123
+        """
+        let sentry = try #require(MessageAlertCards.extractPlainText(sentryText)).alert
+        #expect(sentry.app == "Sentry")
+        #expect(sentry.workspace == "Production")
+        #expect(sentry.place == "ios-gateway")
+        #expect(sentry.severity == .critical)
+        #expect(sentry.action == .investigate)
+        #expect(sentry.link?.title == "Open in Sentry")
+
+        // Vercel Deploy Failed
+        let vercelText = """
+        **Vercel Deploy Failed** — `hermes-web` (main)
+        Build exited with code 1 in 48s
+        https://vercel.com/acme/hermes-web/deployments/dpl_123
+        """
+        let vercel = try #require(MessageAlertCards.extractPlainText(vercelText)).alert
+        #expect(vercel.app == "Vercel")
+        #expect(vercel.badge == "Deploy Failed")
+        #expect(vercel.severity == .critical)
+        #expect(vercel.action == .investigate)
+
+        // Stripe Dispute (KV-only with Reason promoted to body)
+        let stripeText = """
+        💳 **Stripe Dispute** — Northwind Labs
+        Amount: $149.00
+        Due: Dec 14
+        Reason: Unrecognized charge
+        https://dashboard.stripe.com/disputes/dp_123
+        """
+        let stripe = try #require(MessageAlertCards.extractPlainText(stripeText)).alert
+        #expect(stripe.app == "Stripe")
+        #expect(stripe.badge == "Dispute")
+        #expect(stripe.severity == .critical)
+        #expect(stripe.action == .followUp)
+        #expect(stripe.body == "Unrecognized charge")
+        #expect(stripe.meta.contains { $0.label == "Amount" && $0.value == "$149.00" })
+        #expect(stripe.meta.contains { $0.label == "Due" && $0.value == "Dec 14" })
+
+        // Voicemail
+        let vmText = "📞 **New Voicemail** from Alex Rivera (10:15 AM): Hey, call me back when you get a minute about Tuesday's flight."
+        let vm = try #require(MessageAlertCards.extractPlainText(vmText)).alert
+        #expect(vm.app == "Voicemail")
+        #expect(vm.badge == "Voicemail")
+        #expect(vm.from == "Alex Rivera")
+        #expect(vm.category == .call)
+    }
+
+    @Test func multiAlertDigestAndCronBatchesEmitIndependentRichCards() throws {
+        let digest = """
+        While you were away — 3 new notifications:
+
+        [Discord] Maya Lin in #design (11:05 AM): Uploaded the refreshed app icons.
+        https://discord.com/channels/100/200/300
+
+        ---
+
+        [Linear] ENG-204 assigned to you by Priya Shah: Fix dark mode card shadow
+        https://linear.app/acme/issue/ENG-204
+
+        ---
+
+        💬 **New iMessage** from Jordan Kim (11:19 AM): Running 5 minutes late!
+        """
+        let msg = ChatMessage(id: "dg1", role: .assistant, parts: [.text(digest)], timestamp: nil, rowId: 20)
+        let rows = ChatRowBuilder.build(makeInput([msg]))
+        #expect(rows.contains { if case .bubble(let b) = $0.kind, b.text.contains("3 new notifications") { return true }; return false })
+        let cards = alertRows(in: [msg])
+        #expect(cards.count == 3)
+        #expect(cards.map(\.1.alert.app) == ["Discord", "Linear", "iMessage"])
+
+        // Cron watcher delivering 2 alerts builds 2 distinct alert rows with independent action tracking.
+        var cron = ChatMessage(
+            id: "cr2",
+            role: .user,
+            parts: [.text("[Slack] Dana Reyes in #launch: Flag flipped.\n\n---\n\n[GitHub PR] acme/ios#412 by Sam Patel: Ready for review.\nhttps://github.com/acme/ios/pull/412")],
+            timestamp: nil,
+            rowId: 21
+        )
+        cron.sender = ChatSender(key: "cron:otto", name: "Otto", head: nil, profile: "otto", colorHex: nil)
+        cron.job = "inbox-watch"
+        let cronCards = alertRows(in: [cron])
+        #expect(cronCards.count == 2)
+        #expect(cronCards[0].0.id != cronCards[1].0.id)
+
+        // Replying to the second card marks only the second card, and does not count as a normal human turn for DraftCards.
+        let replyWire = MessageAlertCards.replyMessage(cronCards[1].1.alert, text: "LGTM, approving now!")
+        let replyMsg = ChatMessage(id: "u-cron-r", role: .user, parts: [.text(replyWire)], timestamp: nil, rowId: 22)
+        #expect(!DraftCards.isNormalHumanTurn(replyMsg))
+        let afterReply = alertRows(in: [cron, replyMsg])
+        #expect(afterReply[0].1.reply == nil)
+        #expect(afterReply[1].1.reply?.text == "LGTM, approving now!")
+    }
+
+    @Test func ordinaryProseAcrossAllServicesNeverFalselyBecomesAnAlertCard() {
+        let nonMatches = [
+            "I sent the email in Gmail and closed the GitHub PR.",
+            "No new GitHub notifications or Linear issues since this morning.",
+            "Notion — a collaborative workspace tool for notes and wikis.",
+            "[x] Finished testing Discord and Slack webhooks",
+            "I scheduled the Google Calendar meeting for 2:00 PM tomorrow.",
+            "I checked Sentry and Datadog — everything looks green.",
+            "Done — deployed to Vercel and notified the team in Microsoft Teams.",
+            "Here's how to connect Stripe webhooks to your backend.",
+            "| Service | Status |\n| --- | --- |\n| GitHub | OK |",
+        ]
+        for sample in nonMatches {
+            #expect(MessageAlertCards.extractPlainTextBatch(sample) == nil, "Should not classify as alert: \(sample)")
+        }
+    }
+
+    @Test func nonSlackPluginCardsAndBrandIconsResolveCleanly() throws {
+        var sys = ChatMessage(id: "pc-gh", role: .system, parts: [.text("Checks failed on main.")], timestamp: nil, rowId: 30)
+        sys.pluginCard = PluginCard(
+            pluginId: "github-watcher",
+            cardId: "evt-gh-1",
+            directiveName: "github_notification",
+            directiveAttrs: ["where": "acme/ios-app#412", "badge": "CI Failed", "url": "https://github.com/acme/ios-app/pull/412"]
+        )
+        let cards = alertRows(in: [sys])
+        #expect(cards.count == 1)
+        let card = try #require(cards.first).1
+        #expect(card.alert.app == "GitHub")
+        #expect(card.alert.action == .investigate)
+        #expect(card.alert.severity == .critical)
+
+        // Brand resolution covers expanded catalog services & system tiles
+        for appName in ["Sentry", "Vercel", "Stripe", "Discord", "Linear", "Google Calendar", "Google Meet", "Zoom", "iMessage", "Voicemail", "Missed Call", "Notification"] {
+            let alert = MessageAlertCards.Alert(id: "n-00000000", app: appName, body: "Test")
+            #expect(AppBrandResolver.resolve(alert: alert) != nil, "Expected brand icon spec for \(appName)")
+        }
+    }
+
+    @Test func layoutHandlesMetaPillsMeetingJoinButtonCriticalSeverityAndReadOnlyCards() throws {
+        // Sentry critical card with meta pills + Investigate button
+        let sentry = try #require(MessageAlertCards.parse(toolCall([
+            "app": .string("Sentry"),
+            "workspace": .string("Production"),
+            "where": .string("ios-gateway"),
+            "when": .string("3m ago"),
+            "badge": .string("Incident"),
+            "title": .string("TypeError: Cannot read properties of undefined"),
+            "body": .string("Spike started right after build 482 rolled out."),
+            "events": .number(42),
+            "env": .string("prod-us"),
+            "url": .string("https://acme.sentry.io/issues/99123"),
+        ], name: "incident_alert")))
+        let sentryRow = MessageAlertCardRow(alert: sentry, rowId: "s1|alertc1", messageId: "s1")
+        let sentryLayout = MessageAlertCardLayout.make(sentryRow, gap: 6, width: 375, category: .large)
+        guard case .prompt(let sp) = sentryLayout.content, let sg = sp.alert else {
+            Issue.record("Expected sentry layout")
+            return
+        }
+        #expect(sg.railTone == .critical)
+        #expect(sg.badgeSeverity == .critical)
+        #expect(sg.metaPills.count == 2)
+        #expect(sg.actionTitle == "Investigate")
+        #expect(sg.buttons.count == 2)
+
+        // Calendar card with meeting join link + Respond button at AX-XXXL
+        let cal = try #require(MessageAlertCards.parse(toolCall([
+            "app": .string("Google Calendar"),
+            "when": .string("2:00 PM – 2:30 PM"),
+            "badge": .string("Reminder"),
+            "title": .string("Design Review"),
+            "body": .string("Reviewing card designs."),
+            "url": .string("https://zoom.us/j/1234567890"),
+        ], name: "calendar_alert")))
+        let calLayout = MessageAlertCardLayout.make(MessageAlertCardRow(alert: cal, rowId: "c1|alertc1", messageId: "c1"),
+                                                    gap: 6, width: 320, category: .accessibilityExtraExtraExtraLarge)
+        guard case .prompt(let cp) = calLayout.content, let cg = cp.alert else {
+            Issue.record("Expected calendar layout")
+            return
+        }
+        #expect(cg.isMeetingLink)
+        #expect(cg.linkTitle == "Join Zoom")
+        #expect(cg.actionTitle == "Respond")
+        #expect(cg.stacked)
+
+        // Read-only card (no action button, no link) still produces clean geometry
+        let ro = try #require(MessageAlertCards.parse(toolCall([
+            "app": .string("Notification"),
+            "body": .string("Nightly backup finished cleanly."),
+            "replyable": .bool(false),
+        ], name: "notification_card")))
+        let roLayout = MessageAlertCardLayout.make(MessageAlertCardRow(alert: ro, rowId: "r1|alertc1", messageId: "r1"),
+                                                   gap: 6, width: 375, category: .large)
+        guard case .prompt(let rp) = roLayout.content, let rg = rp.alert else {
+            Issue.record("Expected read-only layout")
+            return
+        }
+        #expect(rg.buttons.isEmpty)
+        #expect(roLayout.height > 80)
+    }
+
     // MARK: Add-on Handshake
 
     @Test func addOnHandshakeFlagsAndWholeArgsPreservation() {
@@ -325,6 +692,8 @@ struct MessageAlertCardsTests {
 
         #expect(MessageAlertCards.wholeArgsText(name: MessageAlertCards.tool, args: slackArgs) != nil)
         #expect(MessageAlertCards.wholeArgsText(name: MessageAlertCards.slackTool, args: slackArgs) != nil)
+        #expect(MessageAlertCards.wholeArgsText(name: "calendar_alert", args: slackArgs) != nil)
+        #expect(MessageAlertCards.wholeArgsText(name: "incident_alert", args: slackArgs) != nil)
         #expect(MessageAlertCards.wholeArgsText(name: "terminal", args: slackArgs) == nil)
     }
 }

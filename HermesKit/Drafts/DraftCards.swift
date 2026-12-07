@@ -291,7 +291,8 @@ nonisolated enum DraftCards {
             .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix(markLead) || text.hasPrefix(AskCards.markLead) || text.hasPrefix(ClarifyLate.markLead)
             || text.hasPrefix(ShoppingCards.orderLead) || text.hasPrefix(ShoppingCards.productLead)
-            || text.hasPrefix(TravelCards.lead) || text.hasPrefix(ProactiveDeckCards.markLead) { return false }
+            || text.hasPrefix(TravelCards.lead) || text.hasPrefix(ProactiveDeckCards.markLead)
+            || text.hasPrefix(MessageAlertCards.markLead) { return false }
         return true
     }
 

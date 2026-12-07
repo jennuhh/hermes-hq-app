@@ -39,12 +39,16 @@ extension ChatPromptCell {
                 UIPasteboard.general.string = alert.body
                 Haptics.play(.light)
             },
-            UIAction(title: "Reply", image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in
-                self?.handler?.alertCardReply(row)
-            },
         ]
+        if alert.action != .none && !alert.action.buttonTitle.isEmpty {
+            let symbol = alert.action.symbolName.isEmpty ? "arrowshape.turn.up.left" : alert.action.symbolName
+            actions.append(UIAction(title: alert.action.buttonTitle, image: UIImage(systemName: symbol)) { [weak self] _ in
+                self?.handler?.alertCardReply(row)
+            })
+        }
         if let link = alert.link {
-            actions.append(UIAction(title: link.title, image: UIImage(systemName: "arrow.up.right")) { [weak self] _ in
+            let icon = alert.isMeetingLink ? "video.fill" : "arrow.up.right"
+            actions.append(UIAction(title: link.title, image: UIImage(systemName: icon)) { [weak self] _ in
                 self?.handler?.alertCardOpen(row)
             })
             actions.append(UIAction(title: "Copy Link", image: UIImage(systemName: "link")) { _ in

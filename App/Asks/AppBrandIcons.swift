@@ -56,6 +56,36 @@ nonisolated enum AppBrandResolver {
         "airtable": RemoteEntry(key: "brand:airtable", slugs: ["airtable"], site: "https://airtable.com", fallback: "tablecells"),
         "dropbox": RemoteEntry(key: "brand:dropbox", slugs: ["dropbox"], site: "https://dropbox.com", fallback: "tray.full"),
         "linkedin": RemoteEntry(key: "brand:linkedin", slugs: ["linkedin"], site: "https://linkedin.com", fallback: "person.crop.square"),
+        "sentry": RemoteEntry(key: "brand:sentry", slugs: ["sentry"], site: "https://sentry.io", fallback: "exclamationmark.triangle.fill"),
+        "pagerduty": RemoteEntry(key: "brand:pagerduty", slugs: ["pagerduty"], site: "https://pagerduty.com", fallback: "bell.badge.fill"),
+        "datadog": RemoteEntry(key: "brand:datadog", slugs: ["datadog"], site: "https://datadoghq.com", fallback: "waveform.path.ecg"),
+        "vercel": RemoteEntry(key: "brand:vercel", slugs: ["vercel"], site: "https://vercel.com", fallback: "triangle.fill"),
+        "netlify": RemoteEntry(key: "brand:netlify", slugs: ["netlify"], site: "https://netlify.com", fallback: "globe"),
+        "cloudflare": RemoteEntry(key: "brand:cloudflare", slugs: ["cloudflare"], site: "https://cloudflare.com", fallback: "cloud.fill"),
+        "aws": RemoteEntry(key: "brand:aws", slugs: ["aws"], site: "https://aws.amazon.com", fallback: "server.rack"),
+        "amazon web services": RemoteEntry(key: "brand:aws", slugs: ["aws"], site: "https://aws.amazon.com", fallback: "server.rack"),
+        "shopify": RemoteEntry(key: "brand:shopify", slugs: ["shopify"], site: "https://shopify.com", fallback: "bag.fill"),
+        "paypal": RemoteEntry(key: "brand:paypal", slugs: ["paypal"], site: "https://paypal.com", fallback: "creditcard.fill"),
+        "google meet": RemoteEntry(key: "brand:googlemeet", slugs: ["googlemeet", "google_meet"], site: "https://meet.google.com", fallback: "video.fill"),
+        "meet": RemoteEntry(key: "brand:googlemeet", slugs: ["googlemeet", "google_meet"], site: "https://meet.google.com", fallback: "video.fill"),
+        "calendly": RemoteEntry(key: "brand:calendly", slugs: ["calendly"], site: "https://calendly.com", fallback: "calendar"),
+        "clickup": RemoteEntry(key: "brand:clickup", slugs: ["clickup"], site: "https://clickup.com", fallback: "checkmark.square"),
+        "monday": RemoteEntry(key: "brand:monday", slugs: ["monday"], site: "https://monday.com", fallback: "list.bullet.rectangle"),
+        "monday.com": RemoteEntry(key: "brand:monday", slugs: ["monday"], site: "https://monday.com", fallback: "list.bullet.rectangle"),
+        "todoist": RemoteEntry(key: "brand:todoist", slugs: ["todoist"], site: "https://todoist.com", fallback: "checkmark.circle"),
+        "supabase": RemoteEntry(key: "brand:supabase", slugs: ["supabase"], site: "https://supabase.com", fallback: "cylinder.split.1x2"),
+        "better stack": RemoteEntry(key: "brand:betterstack", slugs: ["betterstack"], site: "https://betterstack.com", fallback: "checkmark.shield"),
+        "betterstack": RemoteEntry(key: "brand:betterstack", slugs: ["betterstack"], site: "https://betterstack.com", fallback: "checkmark.shield"),
+        "circleci": RemoteEntry(key: "brand:circleci", slugs: ["circleci"], site: "https://circleci.com", fallback: "arrow.triangle.2.circlepath"),
+        "front": RemoteEntry(key: "brand:front", slugs: ["front"], site: "https://frontapp.com", fallback: "tray.full"),
+        "google sheets": RemoteEntry(key: "brand:googlesheets", slugs: ["googlesheets", "googledrive"], site: "https://docs.google.com", fallback: "tablecells"),
+        "google chat": RemoteEntry(key: "brand:googlechat", slugs: ["googlechat", "google_chat"], site: "https://chat.google.com", fallback: "bubble.left.and.bubble.right.fill"),
+        "mattermost": RemoteEntry(key: "brand:mattermost", slugs: ["mattermost"], site: "https://mattermost.com", fallback: "bubble.left.fill"),
+        "basecamp": RemoteEntry(key: "brand:basecamp", slugs: ["basecamp"], site: "https://basecamp.com", fallback: "checklist"),
+        "help scout": RemoteEntry(key: "brand:helpscout", slugs: ["helpscout"], site: "https://helpscout.com", fallback: "lifepreserver"),
+        "helpscout": RemoteEntry(key: "brand:helpscout", slugs: ["helpscout"], site: "https://helpscout.com", fallback: "lifepreserver"),
+        "loom": RemoteEntry(key: "brand:loom", slugs: ["loom"], site: "https://loom.com", fallback: "video.circle.fill"),
+        "reddit": RemoteEntry(key: "brand:reddit", slugs: ["reddit"], site: "https://reddit.com", fallback: "bubble.left.and.bubble.right"),
     ]
 
     private static func matchesHost(_ host: String, _ domain: String) -> Bool {
@@ -70,8 +100,13 @@ nonisolated enum AppBrandResolver {
         if let host = linkURL?.host?.lowercased() {
             if matchesHost(host, "mail.google.com") { return "gmail" }
             if matchesHost(host, "calendar.google.com") { return "google calendar" }
+            if matchesHost(host, "meet.google.com") { return "google meet" }
+            if matchesHost(host, "chat.google.com") { return "google chat" }
             if matchesHost(host, "drive.google.com") { return "google drive" }
-            if matchesHost(host, "docs.google.com") { return "google docs" }
+            if matchesHost(host, "docs.google.com") {
+                if linkURL?.path.lowercased().contains("/spreadsheets") == true { return "google sheets" }
+                return "google docs"
+            }
             if matchesHost(host, "outlook.office.com") || matchesHost(host, "outlook.office365.com") || matchesHost(host, "outlook.live.com") { return "outlook" }
             if matchesHost(host, "slack.com") { return "slack" }
             if matchesHost(host, "linear.app") { return "linear" }
@@ -79,7 +114,7 @@ nonisolated enum AppBrandResolver {
             if matchesHost(host, "github.com") { return "github" }
             if matchesHost(host, "gitlab.com") { return "gitlab" }
             if matchesHost(host, "teams.microsoft.com") { return "microsoft teams" }
-            if matchesHost(host, "discord.com") { return "discord" }
+            if matchesHost(host, "discord.com") || matchesHost(host, "discordapp.com") { return "discord" }
             if matchesHost(host, "atlassian.net") { return "jira" }
             if matchesHost(host, "figma.com") { return "figma" }
             if matchesHost(host, "asana.com") { return "asana" }
@@ -88,6 +123,36 @@ nonisolated enum AppBrandResolver {
             if matchesHost(host, "telegram.org") || matchesHost(host, "t.me") { return "telegram" }
             if matchesHost(host, "whatsapp.com") || matchesHost(host, "wa.me") { return "whatsapp" }
             if matchesHost(host, "linkedin.com") { return "linkedin" }
+            if matchesHost(host, "sentry.io") { return "sentry" }
+            if matchesHost(host, "pagerduty.com") { return "pagerduty" }
+            if matchesHost(host, "datadoghq.com") { return "datadog" }
+            if matchesHost(host, "vercel.com") { return "vercel" }
+            if matchesHost(host, "netlify.com") { return "netlify" }
+            if matchesHost(host, "cloudflare.com") { return "cloudflare" }
+            if matchesHost(host, "aws.amazon.com") { return "aws" }
+            if matchesHost(host, "stripe.com") { return "stripe" }
+            if matchesHost(host, "paypal.com") { return "paypal" }
+            if matchesHost(host, "shopify.com") || matchesHost(host, "myshopify.com") { return "shopify" }
+            if matchesHost(host, "hubspot.com") { return "hubspot" }
+            if matchesHost(host, "salesforce.com") || matchesHost(host, "force.com") { return "salesforce" }
+            if matchesHost(host, "zendesk.com") { return "zendesk" }
+            if matchesHost(host, "intercom.com") { return "intercom" }
+            if matchesHost(host, "frontapp.com") { return "front" }
+            if matchesHost(host, "trello.com") { return "trello" }
+            if matchesHost(host, "airtable.com") { return "airtable" }
+            if matchesHost(host, "dropbox.com") { return "dropbox" }
+            if matchesHost(host, "calendly.com") { return "calendly" }
+            if matchesHost(host, "clickup.com") { return "clickup" }
+            if matchesHost(host, "monday.com") { return "monday" }
+            if matchesHost(host, "todoist.com") { return "todoist" }
+            if matchesHost(host, "supabase.com") { return "supabase" }
+            if matchesHost(host, "betterstack.com") { return "better stack" }
+            if matchesHost(host, "circleci.com") { return "circleci" }
+            if matchesHost(host, "loom.com") { return "loom" }
+            if matchesHost(host, "reddit.com") { return "reddit" }
+            if matchesHost(host, "basecamp.com") { return "basecamp" }
+            if matchesHost(host, "helpscout.com") { return "help scout" }
+            if matchesHost(host, "mattermost.com") { return "mattermost" }
         }
         for raw in addressHints {
             let lower = raw.lowercased()
@@ -104,8 +169,11 @@ nonisolated enum AppBrandResolver {
         let stripped = DraftCards.split(app: app).name.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = stripped.lowercased()
 
-        // If `app` is empty or generic ("Email", "Mail", "Text", "DM"), try inferring a specific provider from URL/address.
-        let genericNames: Set<String> = ["", "email", "mail", "text", "sms", "message", "messages", "chat", "dm"]
+        // If `app` is empty or generic ("Email", "Mail", "Text", "DM", "Calendar", "Notification"), try inferring a specific provider from URL/address.
+        let genericNames: Set<String> = [
+            "", "email", "mail", "inbox", "text", "sms", "message", "messages", "chat", "dm",
+            "calendar", "meeting", "event", "notification", "alert", "incident", "deploy", "build", "ci",
+        ]
         let lookup: String
         if genericNames.contains(lower), let inferred = inferredBrand(linkURL: linkURL, addressHints: addressHints) {
             lookup = inferred
@@ -124,18 +192,28 @@ nonisolated enum AppBrandResolver {
         switch lookup {
         case "messages", "imessage", "sms", "text", "text message", "message":
             return .firstParty(symbol: "message.fill", bgHex: 0x34C759, fgHex: 0xFFFFFF)
-        case "apple mail", "mail", "email":
+        case "apple mail", "icloud mail", "mail", "email", "inbox":
             return .firstParty(symbol: "envelope.fill", bgHex: 0x007AFF, fgHex: 0xFFFFFF)
-        case "apple calendar", "calendar":
+        case "apple calendar", "calendar", "meeting", "event":
             return .firstParty(symbol: "calendar", bgHex: 0xFF3B30, fgHex: 0xFFFFFF)
-        case "reminders":
+        case "reminders", "reminder":
             return .firstParty(symbol: "checklist", bgHex: 0x007AFF, fgHex: 0xFFFFFF)
         case "notes", "apple notes":
             return .firstParty(symbol: "note.text", bgHex: 0xFFCC00, fgHex: 0x1F2328)
         case "phone", "call", "facetime":
             return .firstParty(symbol: "phone.fill", bgHex: 0x34C759, fgHex: 0xFFFFFF)
+        case "missed call":
+            return .firstParty(symbol: "phone.arrow.down.left.fill", bgHex: 0xFF3B30, fgHex: 0xFFFFFF)
+        case "voicemail":
+            return .firstParty(symbol: "recordingtape", bgHex: 0x34C759, fgHex: 0xFFFFFF)
         case "signal":
             return .firstParty(symbol: "bubble.left.fill", bgHex: 0x3A76F0, fgHex: 0xFFFFFF)
+        case "incident", "outage", "alert", "monitor":
+            return .firstParty(symbol: "bell.badge.fill", bgHex: 0xFF3B30, fgHex: 0xFFFFFF)
+        case "deploy", "build", "ci":
+            return .firstParty(symbol: "shippingbox.fill", bgHex: 0x5856D6, fgHex: 0xFFFFFF)
+        case "notification":
+            return .firstParty(symbol: "bell.fill", bgHex: 0x007AFF, fgHex: 0xFFFFFF)
         default:
             break
         }

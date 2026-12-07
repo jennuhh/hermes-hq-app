@@ -725,11 +725,19 @@ nonisolated enum ChatRowBuilder {
             }
             if m.job != nil, text.hasSuffix(Hydration.silentRunText) { return }   // [updates] a silent scheduled run
             if let sender = m.sender, let job = m.job {
-                // [alerts] A scheduled Slack watcher delivery renders as a rich alert card instead of a collapsed cron line.
-                if let extracted = MessageAlertCards.extractPlainText(text) {
-                    rows.append(PromptRows.alertRow(extracted.alert,
-                                                    rowId: MessageAlertCards.rowId(messageId: m.id, suffix: "cron"),
-                                                    messageId: m.id, input: input))
+                // [alerts] Scheduled watcher deliveries (Slack, email, GitHub, calendar, ops, …) render as rich alert cards.
+                if let batch = MessageAlertCards.extractPlainTextBatch(text) {
+                    if batch.alerts.count == 1 {
+                        rows.append(PromptRows.alertRow(batch.alerts[0],
+                                                        rowId: MessageAlertCards.rowId(messageId: m.id, suffix: "cron"),
+                                                        messageId: m.id, input: input))
+                    } else {
+                        for (j, alert) in batch.alerts.enumerated() {
+                            rows.append(PromptRows.alertRow(alert,
+                                                            rowId: MessageAlertCards.rowId(messageId: m.id, suffix: "cron_\(j)"),
+                                                            messageId: m.id, input: input))
+                        }
+                    }
                     return
                 }
                 // [transcript] A cron run: one line, "Inbox watch: 1 new inbound email", that opens on the whole report,
@@ -1030,14 +1038,15 @@ nonisolated enum ChatRowBuilder {
                 if hasDraftCard && DraftCards.isReadyBoilerplate(text) { continue }
                 if hasAskCard && AskCards.isReadyBoilerplate(text) { continue }
                 if hasAlertToolCard && MessageAlertCards.isReadyBoilerplate(text) { continue }
-                // [alerts] Settled plain-text Slack notifications render as a rich alert card (preserving any genuine bot prose before/after).
+                // [alerts] Settled plain-text external notifications (single or digest batch) render as rich alert cards,
+                // preserving any genuine bot prose before/after.
                 if !m.isStreaming, !hasAnyRichToolCard, !notes.contains(i),
-                   let extracted = MessageAlertCards.extractPlainText(text) {
+                   let batch = MessageAlertCards.extractPlainTextBatch(text) {
                     flushRun(endingAt: i - 1)
-                    if !extracted.before.isEmpty {
+                    if !batch.before.isEmpty {
                         let preId = "\(m.id)|b\(i)a"
                         let preSpeaker = spoke ? nil : (m.sender?.name ?? input.speakerName)
-                        var preBubble = BubbleRow(mine: false, text: extracted.before, markdown: true, partIndex: i,
+                        var preBubble = BubbleRow(mine: false, text: batch.before, markdown: true, partIndex: i,
                                                   joinsAbove: false, joinsBelow: false, tail: false, time: nil,
                                                   pending: false, streaming: false, speaker: preSpeaker,
                                                   openCode: openCode(preId, input.expanded))
@@ -1046,18 +1055,26 @@ nonisolated enum ChatRowBuilder {
                         preBubble.mediaSizes = input.media.replySizes[m.id] ?? [:]
                         preBubble.sender = m.sender
                         rows.append(ChatRow(id: preId, messageId: m.id, scope: input.scope,
-                                            fingerprint: bubbleFingerprint(extracted.before, mine: false, speaker: preSpeaker,
+                                            fingerprint: bubbleFingerprint(batch.before, mine: false, speaker: preSpeaker,
                                                                            unavailable: input.media.unavailable, sizes: preBubble.mediaSizes),
                                             kind: .bubble(preBubble), gapAbove: ChatMetrics.turnGap, variant: 0))
                         spoke = true
                     }
-                    rows.append(PromptRows.alertRow(extracted.alert,
-                                                    rowId: MessageAlertCards.rowId(messageId: m.id, suffix: "t\(i)"),
-                                                    messageId: m.id, input: input))
+                    if batch.alerts.count == 1 {
+                        rows.append(PromptRows.alertRow(batch.alerts[0],
+                                                        rowId: MessageAlertCards.rowId(messageId: m.id, suffix: "t\(i)"),
+                                                        messageId: m.id, input: input))
+                    } else {
+                        for (j, alert) in batch.alerts.enumerated() {
+                            rows.append(PromptRows.alertRow(alert,
+                                                            rowId: MessageAlertCards.rowId(messageId: m.id, suffix: "t\(i)_\(j)"),
+                                                            messageId: m.id, input: input))
+                        }
+                    }
                     spoke = true
-                    if !extracted.after.isEmpty {
+                    if !batch.after.isEmpty {
                         let postId = "\(m.id)|b\(i)b"
-                        var postBubble = BubbleRow(mine: false, text: extracted.after, markdown: true, partIndex: i,
+                        var postBubble = BubbleRow(mine: false, text: batch.after, markdown: true, partIndex: i,
                                                    joinsAbove: false, joinsBelow: false, tail: false, time: nil,
                                                    pending: false, streaming: false, speaker: nil,
                                                    openCode: openCode(postId, input.expanded))
@@ -1066,7 +1083,7 @@ nonisolated enum ChatRowBuilder {
                         postBubble.mediaSizes = input.media.replySizes[m.id] ?? [:]
                         postBubble.sender = m.sender
                         rows.append(ChatRow(id: postId, messageId: m.id, scope: input.scope,
-                                            fingerprint: bubbleFingerprint(extracted.after, mine: false, speaker: nil,
+                                            fingerprint: bubbleFingerprint(batch.after, mine: false, speaker: nil,
                                                                            unavailable: input.media.unavailable, sizes: postBubble.mediaSizes),
                                             kind: .bubble(postBubble), gapAbove: ChatMetrics.turnGap, variant: 0))
                     }

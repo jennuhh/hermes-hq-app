@@ -85,14 +85,18 @@ extension ChatViewController {
     }
 
     func alertCardReply(_ card: MessageAlertCardRow) {
+        guard card.alert.action != .none else { return }
         (composer.editBanner as? ComposerEditBanner)?.onCancel?()
         let typed = composer.text
         let dest = card.alert.replyDestination
-        let appSuffix = dest.lowercased().contains(card.alert.app.lowercased()) ? "" : " · \(card.alert.app)"
-        let title = "Replying to \(dest)\(appSuffix)"
+        let appSuffix = dest.lowercased().contains(card.alert.app.lowercased()) || card.alert.app.isEmpty ? "" : " · \(card.alert.app)"
+        let action = card.alert.action
+        let lead = action.bannerLead.isEmpty ? "Replying to" : action.bannerLead
+        let title = "\(lead) \(dest)\(appSuffix)"
+        let symbol = action.symbolName.isEmpty ? "arrowshape.turn.up.left" : action.symbolName
         let banner = ComposerEditBanner(
             title: title,
-            symbol: "arrowshape.turn.up.left",
+            symbol: symbol,
             note: nil,
             cancelLabel: "Cancel",
             identifier: "composer.replyingAlert",
