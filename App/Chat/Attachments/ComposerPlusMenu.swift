@@ -837,19 +837,6 @@ final class ComposerPlusButton: UIView {
         view.isHidden = true
         return view
     }()
-    /// [compact-composer] Quiet amber indicator at the top-right rim of + while YOLO is active in Compact mode.
-    private let yoloDot: UIView = {
-        let view = UIView()
-        view.isUserInteractionEnabled = false
-        view.isHidden = true
-        return view
-    }()
-    var yoloActive = false {
-        didSet {
-            guard yoloActive != oldValue else { return }
-            updateYoloDot()
-        }
-    }
     private var usesDisc: Bool { !ComposerView.oneBox }   // [mac] the box's plain glyph on the Mac
     private var usesMacBoxDisc: Bool { ComposerView.macPlainBox && ComposerStyle.isCompact }
 
@@ -862,20 +849,12 @@ final class ComposerPlusButton: UIView {
         button.configuration?.image = glyphImage
         button.configuration?.baseForegroundColor = glyphColor
         updateMacBoxDisc()
-        updateYoloDot()
         setNeedsLayout()
     }
 
     private func updateMacBoxDisc() {
         macBoxDisc.isHidden = !usesMacBoxDisc
         macBoxDisc.backgroundColor = ChatPalette.fill3
-    }
-
-    private func updateYoloDot() {
-        yoloDot.isHidden = !(yoloActive && ComposerStyle.isCompact)
-        yoloDot.backgroundColor = ChatPalette.orange
-        yoloDot.layer.borderColor = ChatPalette.page.resolvedColor(with: traitCollection).cgColor
-        yoloDot.layer.borderWidth = 1.5
     }
 
     override init(frame: CGRect) {
@@ -903,9 +882,7 @@ final class ComposerPlusButton: UIView {
         button.scalesLargeContentImage = true
         button.addInteraction(UILargeContentViewerInteraction())
         glass.contentView.addSubview(button)
-        glass.contentView.addSubview(yoloDot)
         updateMacBoxDisc()
-        updateYoloDot()
         PointerEffects.outline(button) { [weak self] in
             guard let self else { return nil }
             let box = self.button.bounds
@@ -952,11 +929,6 @@ final class ComposerPlusButton: UIView {
         macBoxDisc.isHidden = !usesMacBoxDisc
         macBoxDisc.frame = CGRect(x: (bounds.width - macSide) / 2, y: (bounds.height - macSide) / 2, width: macSide, height: macSide)
         macBoxDisc.layer.cornerRadius = macSide / 2
-        let dotSide: CGFloat = dp(8)
-        let anchorRect = usesDisc ? CGRect(x: bounds.midX - discSide / 2, y: bounds.midY - discSide / 2, width: discSide, height: discSide)
-            : usesMacBoxDisc ? macBoxDisc.frame : pressedCircle.frame
-        yoloDot.frame = CGRect(x: anchorRect.maxX - dotSide + dp(1), y: anchorRect.minY - dp(1), width: dotSide, height: dotSide)
-        yoloDot.layer.cornerRadius = dotSide / 2
         PointerEffects.outlineDidLayout(button)
     }
 

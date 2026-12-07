@@ -72,20 +72,8 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     private var commandsInRow: Bool { showsCommands && !ComposerStyle.isCompact }
     var commandsEnabled = true { didSet { commandsButton.isEnabled = commandsEnabled } }
     let commandsButton = ComposerGlassButton(symbol: "line.3.horizontal", label: "Commands", identifier: "composer.commands")
-    /// [compact-composer] The + button when installed, used as popover anchor in Compact mode and for the YOLO dot.
+    /// [compact-composer] The + button when installed, used as popover anchor in Compact mode.
     var plusAnchor: UIView? { leadingAccessories.first { $0 is ComposerPlusButton } ?? leadingAccessories.first }
-    /// [compact-composer] Lights a quiet amber dot on + in Compact mode while YOLO (skip approvals) is on in this chat.
-    var yoloActive = false {
-        didSet {
-            guard yoloActive != oldValue else { return }
-            syncPlusIndicators()
-        }
-    }
-    private func syncPlusIndicators() {
-        for view in leadingAccessories {
-            (view as? ComposerPlusButton)?.yoloActive = yoloActive
-        }
-    }
 
     // MARK: [attachments] docs/spec/1x-attachments.md §4.1, §6.2
 
@@ -95,7 +83,6 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         didSet {
             oldValue.forEach { $0.removeFromSuperview() }
             leadingAccessories.forEach { glassContainer.contentView.addSubview($0) }
-            syncPlusIndicators()
             setNeedsLayout()
         }
     }
@@ -1145,7 +1132,6 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         for view in leadingAccessories {
             (view as? ComposerPlusButton)?.refreshComposerStyle()
         }
-        syncPlusIndicators()
         restrokeBox()
         recomputeHeight(notify: true)
         setNeedsLayout()

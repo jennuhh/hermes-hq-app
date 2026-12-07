@@ -3069,7 +3069,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                 chipModelState = live.modelState
                 chipLinkReady = ready
                 composer.refreshModelChip()
-                composer.yoloActive = live.modelState.yolo
             }
         }
         updateQueueCard()
@@ -3102,11 +3101,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             && (session as? LiveChatSession)?.menus.isThread != true
     }
 
-    /// [compact-composer] Keeps the top pill's model logo & menu, + button YOLO dot, and Mac title bar in sync.
+    /// [compact-composer] Keeps the top pill's model logo & menu and Mac title bar in sync.
     func refreshModelChrome() {
-        if let live = session as? LiveChatSession {
-            composer.yoloActive = live.modelState.yolo
-        }
         updateSessionTitle()
         syncTitleMenu()
     }
