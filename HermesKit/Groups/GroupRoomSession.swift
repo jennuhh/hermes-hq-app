@@ -476,7 +476,7 @@ import Foundation
         replyTarget = nil
         let entryId = GroupKeys.newEntryId()
         let pending = PendingMemo(rowId: Self.messageId(entryId: entryId), entryId: entryId,
-                                  text: MemoText.optimistic(localPath: memo.path, typed: text), at: Date())
+                                  text: MemoText.optimistic(localPath: memo.path, words: memo.words, typed: text), at: Date())
         memoSending.append(pending)
         if let room { rebuild(room, seats: store.seated(room)) }
         emit(.appended(ids: [pending.rowId]))
@@ -499,6 +499,10 @@ import Foundation
 
     private func memoStaged(_ pending: PendingMemo, memo: MemoFile, typed: String, staged: StagedMemo, thread: String?, storedId: String) {
         memoSending.removeAll { $0.entryId == pending.entryId }
+        if memoStoresAreMine, let gatewayPath = staged.gatewayPath {
+            MemoAccountStores.shared.cache?.alias(gatewayPath, to: URL(fileURLWithPath: memo.path))
+            MemoAccountStores.shared.shapes?.link(memo.path, to: gatewayPath)
+        }
         let prompt = MemoText.prompt(reference: staged.reference, typed: typed)
         let outcome = engine.send(prompt, room: roomKey, thread: thread, entryId: pending.entryId)
         guard case .sent = outcome else {
@@ -510,8 +514,8 @@ import Foundation
         MemoUploader.forgetStage(memoPath: memo.path, storedId: storedId)
         guard memoStoresAreMine else { MemoPaths.remove(memo.path); return }
         if let gatewayPath = staged.gatewayPath {
+            MemoPlayer.shared.rebind(from: memo.path, to: gatewayPath)
             MemoAccountStores.shared.cache?.adopt(URL(fileURLWithPath: memo.path), as: gatewayPath)
-            MemoAccountStores.shared.shapes?.link(memo.path, to: gatewayPath)
         }
         if let failure = staged.transcriptFailure {
             NotificationCenter.default.post(name: MemoSessionNotice.post, object: self,

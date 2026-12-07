@@ -3679,8 +3679,16 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         guard index < layouts.count, case .bubble(let b) = layouts[index].content else { return false }
         // [attachments] A bubble with photos or files lifts out of the tray and the text box together, and not at all
         // when it is taller than 60 % of the screen (docs/spec/1x-attachments.md §6.4 step 2).
+        // [voice] A voice memo lifts out of the live-words + recorder box (or draft chip) as one fluid bubble.
         let hasMedia = !b.mediaGroups.isEmpty || !b.fileRows.isEmpty
-        let target = hasMedia ? AttachmentBubbleLayout.liftBox(b, text: ChatBubbleCell.textBox(b)) : ChatBubbleCell.textBox(b)
+        let isMemo = b.memo != nil
+        let target: CGRect? = if isMemo {
+            MemoBubbleLayout.liftBox(b)
+        } else if hasMedia {
+            AttachmentBubbleLayout.liftBox(b, text: ChatBubbleCell.textBox(b))
+        } else {
+            ChatBubbleCell.textBox(b)
+        }
         guard let text = target, view.window != nil, !HQMotion.reduced,
               !(hasMedia && layouts[index].height > view.bounds.height * 0.6),
               layouts[index].height < (composer.frame.minY - view.safeAreaInsets.top) * 0.7 else { return false }
@@ -3692,10 +3700,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let delta = Self.liftStartDelta(source: source, rest: rest, text: text, growth: growth)
         let pad: CGFloat = dp(6)
         var inBubble = text.offsetBy(dx: -b.frame.minX, dy: -b.frame.minY)
-        if hasMedia {
-            // [attachments] The bubble opens out from the tray's size at its leading bottom: the photos rise out of it.
+        if hasMedia || isMemo {
+            // [attachments] / [voice] The bubble opens out from the composer's box size as it rises.
             let w = min(inBubble.width, source.width), h = min(inBubble.height, source.height)
-            inBubble = CGRect(x: inBubble.minX, y: inBubble.maxY - h, width: w, height: h)
+            inBubble = CGRect(x: inBubble.minX, y: isMemo ? inBubble.minY : inBubble.maxY - h, width: w, height: h)
         }
         let startInsets = UIEdgeInsets(top: max(0, inBubble.minY - pad), left: max(0, inBubble.minX - pad),
                                        bottom: max(0, b.frame.height - inBubble.maxY - pad),
@@ -5003,7 +5011,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     // MARK: VOICE (spec 1x-voice; App/Chat/Voice/)
 
     /// Sends a voice memo (with words typed beside it) as this chat's next message: the screen follows it like a send.
-    func sendMemo(_ memo: MemoFile, text: String) {
+    func sendMemo(_ memo: MemoFile, text: String, liftSource: CGRect? = nil) {
         guard let memos = session as? ChatVoiceMemos else { return }
         if let roomChrome, roomChrome.refusesMemo(memo, typed: text) { return }   // [groups] no one to send to
         menus?.closeModelPanel()
@@ -5016,14 +5024,19 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         awaitingReply = true
         awaitFromIndex = session.messages.count
         lastSendTime = CACurrentMediaTime()
-        if !isAtBottom { scrollToBottom(animated: true) }
+        let atEnd = isAtBottom
+        if !atEnd { scrollToBottom(animated: true) }
         following = true
+        let source = liftSource.map { view.convert($0, from: nil) }
         let before = session.messages.last?.id
         // [send-while-busy] A memo follows Settings › Chat › Send While Replying as typed words do (owner 2026-11-18):
         // Steer puts it into the running reply, Queue keeps it waiting behind it.
         if composer.sendsToQueue { (session as? ChatSendQueueing)?.queuesNextSend = true }
         let taken = attachments?.takeForSend() ?? []   // #521: photos/files attached before or during memo review go with it
         memos.sendMemo(memo, text: text, attachments: taken)
+        if let sent = session.messages.last, sent.id != before, sent.role == .user, atEnd, let source {
+            pendingLift = (sent.id, source, CACurrentMediaTime())
+        }
         (session as? ChatChangeFlushing)?.flushChanges()
         if flushScheduled {
             syncApply = true

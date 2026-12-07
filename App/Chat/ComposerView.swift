@@ -362,14 +362,51 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     private var heardShown: Bool { recorderContent != nil && heard != nil }
     /// The words row is showing or on its way in.
     private var heardVisible = false
+    /// Armed just before a memo sends so the words row hides in the same frame the lifting bubble takes over (no fade ghost).
+    private var snapHeardOut = false
+
+    /// Where the memo (live words + recorder row, or draft chip) sits in window coordinates for the send lift.
+    func memoLiftBox() -> CGRect? {
+        guard window != nil else { return nil }
+        if let recorder = recorderContent, recorder.superview != nil, recorder.bounds.width > 0, recorder.bounds.height > 0 {
+            var box = recorder.convert(recorder.bounds, to: nil)
+            if heardShown, !heardView.isHidden, heardView.bounds.width > 0, heardView.bounds.height > 0 {
+                box = box.union(heardView.convert(heardView.bounds, to: nil))
+            }
+            return box
+        }
+        if let chip = memoChip, chip.superview != nil, chip.bounds.width > 0, chip.bounds.height > 0 {
+            return chip.convert(chip.bounds, to: nil)
+        }
+        return nil
+    }
+
+    /// Captures the memo's lift source right before a send clears the recorder, snapping the words row out cleanly.
+    func takeMemoLiftSource() -> CGRect? {
+        let box = memoLiftBox()
+        if heardShown { snapHeardOut = true }
+        return box
+    }
+
+    func cancelMemoLiftSnap() { snapHeardOut = false }
 
     private func heardChanged() {
         let shown = heardShown
         heardView.maxLines = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 3 : 4
         recomputeHeight(notify: true)
         setNeedsLayout()
-        guard shown != heardVisible else { return }
+        guard shown != heardVisible else {
+            if !shown { snapHeardOut = false }
+            return
+        }
         heardVisible = shown
+        if !shown, snapHeardOut {
+            snapHeardOut = false
+            heardView.layer.removeAllAnimations()
+            heardView.alpha = 0
+            heardView.isHidden = true
+            return
+        }
         if shown, heardView.isHidden {
             // In place before it fades in: it rides up with the top of the growing bar, never out of a zero frame.
             heardView.alpha = 0

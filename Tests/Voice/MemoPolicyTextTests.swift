@@ -97,6 +97,16 @@ struct MemoTextTests {
         let typed = try #require(VoiceMemo.parse(MemoText.optimistic(localPath: local, typed: "  and this  ")))
         #expect(typed.rest == "and this")
 
+        let withLiveWords = try #require(VoiceMemo.parse(MemoText.optimistic(localPath: local, words: "  Check the build logs  ", typed: "please")))
+        #expect(withLiveWords.path == local)
+        #expect(withLiveWords.transcript == .text("Check the build logs"))
+        #expect(withLiveWords.rest == "please")
+        #expect(MemoBubbleInfo.make(withLiveWords, pending: true, failed: false, open: false).wordsText == "Check the build logs")
+
+        let blankWords = try #require(VoiceMemo.parse(MemoText.optimistic(localPath: local, words: "   \n ", typed: "")))
+        #expect(blankWords.transcript == .pending)
+        #expect(MemoBubbleInfo.make(blankWords, pending: true, failed: false, open: false).wordsText == "Transcribing…")
+
         #expect(try #require(VoiceMemo.parse(MemoText.reference(path: gateway, said: .failed))).transcript == .failed)
         #expect(try #require(VoiceMemo.parse(MemoText.reference(path: gateway, said: .off))).transcript == .off)
         let empty = MemoText.reference(path: gateway, said: .empty)

@@ -314,6 +314,30 @@ struct MemoLayoutTests {
         #expect(b.memo?.wordsText == "No transcript: speech-to-text is off on your gateway.")
         #expect(rows("MEDIA:\"/g/voice-memo.m4a\"\n\nVoice memo transcript: Hi\n\nAnd typed").count == 2, "typed words are the next bubble")
     }
+
+    @Test func optimisticMemoWithLiveWordsMatchesStagedBubbleGeometryAndLiftBox() throws {
+        let style = ChatStyle.make(category: .large)
+        let local = "/var/mobile/memos/abc/1/voice-memo.m4a"
+        let gateway = "/Users/me/.hermes/profiles/ivy/attachments/voice-memo.m4a"
+        let words = "As soon as this is transcribed it should float straight up into the chat."
+        let optimisticText = MemoText.optimistic(localPath: local, words: words, typed: "")
+        let stagedText = MemoText.reference(path: gateway, said: .text(words))
+        let pendingRow = try #require(rows(optimisticText, pending: true).first)
+        let settledRow = try #require(rows(stagedText, pending: false).first)
+        let pendingLayout = TextLayout.make(pendingRow, width: 402, style: style)
+        let settledLayout = TextLayout.make(settledRow, width: 402, style: style)
+        #expect(pendingLayout.height == settledLayout.height, "zero height jump when local path swaps to gateway path")
+        guard case .bubble(let pb) = pendingLayout.content, case .bubble(let sb) = settledLayout.content,
+              let pm = pb.memo, let sm = sb.memo else {
+            Issue.record("expected memo bubble layouts")
+            return
+        }
+        #expect(pb.frame == sb.frame)
+        #expect(pm.info.wordsText == words)
+        #expect(sm.info.wordsText == words)
+        let lift = try #require(MemoBubbleLayout.liftBox(pb))
+        #expect(lift == pm.cardFrame.union(pm.wordsFrame).offsetBy(dx: pb.frame.minX, dy: pb.frame.minY))
+    }
 }
 
 @Suite("Memo waveform (A-U7)")

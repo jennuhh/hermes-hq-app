@@ -275,6 +275,7 @@ struct LiveWordsMemoTests {
 struct LiveWordsUploadTests {
     @Test func wordsHeardHereAreTheTranscriptAndNothingIsTranscribed() async throws {
         let client = VoiceFakeClient()
+        client.delay("POST /api/files/upload-stream", .milliseconds(120))
         VoiceTestStores.activate(client.account.id)
         var memo = try VoiceTestStores.recording(client.account.id)
         memo.words = "  Remind me to call the dentist "
@@ -283,10 +284,37 @@ struct LiveWordsUploadTests {
         s.start()
         _ = await waitUntil(timeout: .seconds(5)) { s.openSettled }
         s.sendMemo(memo, text: "")
+        // The optimistic bubble carries the live transcript at once instead of flashing "Transcribing…" during upload.
+        let optimistic = try #require(s.messages.last)
+        #expect(optimistic.isPending)
+        let parsed = try #require(VoiceMemo.parse(optimistic.plainText))
+        #expect(parsed.path == memo.path)
+        #expect(parsed.transcript == .text("Remind me to call the dentist"))
+        #expect(MemoBubbleInfo.make(parsed, pending: true, failed: false, open: false).wordsText == "Remind me to call the dentist")
         #expect(await waitUntil(timeout: .seconds(5)) { client.entries("rpc prompt.submit").count == 1 })
         #expect(client.entries("POST /api/audio/transcribe").isEmpty)
         let text = try #require(client.entries("rpc prompt.submit").first?.params?["text"]?.string)
         #expect(text.hasSuffix("Voice memo transcript: Remind me to call the dentist"))
+    }
+
+    @Test func steeredMemoShowsLiveTranscriptImmediatelyWhileUploading() async throws {
+        let client = VoiceFakeClient()
+        client.delay("POST /api/files/upload-stream", .milliseconds(120))
+        VoiceTestStores.activate(client.account.id)
+        var memo = try VoiceTestStores.recording(client.account.id)
+        memo.words = "Also include the release notes"
+        let s = LiveChatSession(client: client, account: client.account, profile: "ivy", storedSessionId: "20260929_120000_aabbcc08",
+                                title: "Ivy", head: nil, cache: makeTempCache(), resolveSessionId: nil, frameMode: .manual)
+        s.start()
+        _ = await waitUntil(timeout: .seconds(5)) { s.openSettled }
+        s.steerMemo(memo, typed: "")
+        let optimistic = try #require(s.messages.last)
+        let parsed = try #require(VoiceMemo.parse(optimistic.plainText))
+        #expect(parsed.path == memo.path)
+        #expect(parsed.transcript == .text("Also include the release notes"))
+        #expect(MemoBubbleInfo.make(parsed, pending: true, failed: false, open: false).wordsText == "Also include the release notes")
+        #expect(await waitUntil(timeout: .seconds(5)) { client.entries("rpc session.redirect").count == 1 })
+        #expect(client.entries("POST /api/audio/transcribe").isEmpty)
     }
 
     @Test func aDraftSavedBeforeLiveWordsStillDecodes() throws {
@@ -467,6 +495,25 @@ struct LiveWordsComposerTests {
         composer.heard = nil
         settle(composer)
         #expect(abs(composer.intrinsicContentSize.height - atRest) < 0.5)
+        _ = window
+    }
+
+    @Test func takeMemoLiftSourceCapturesWordsAndSnapsHeardOutOnSend() throws {
+        guard let (window, composer) = hosted() else { Issue.record("no window scene"); return }
+        settle(composer)
+        let recorder = UIView()
+        composer.recorderContent = recorder
+        composer.heard = ComposerView.Heard(words: LiveWordsText(settled: "Send this straight up into the chat"), listening: false, editable: true)
+        settle(composer)
+        let source = try #require(composer.takeMemoLiftSource())
+        let wordsBox = composer.heardView.convert(composer.heardView.bounds, to: nil)
+        let recorderBox = recorder.convert(recorder.bounds, to: nil)
+        #expect(source.contains(wordsBox))
+        #expect(source.contains(recorderBox))
+        composer.heard = nil
+        composer.recorderContent = nil
+        #expect(composer.heardView.isHidden, "snaps out immediately with no fade ghost while the bubble lifts")
+        #expect(composer.heardView.alpha == 0)
         _ = window
     }
 }

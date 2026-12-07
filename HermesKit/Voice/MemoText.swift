@@ -122,9 +122,12 @@ nonisolated enum MemoText {
         [reference, typed.trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
-    /// The optimistic bubble before the upload: `MEDIA:"<local path>"` (+ "\n\n" + typed).
-    static func optimistic(localPath: String, typed: String) -> String {
-        prompt(reference: "MEDIA:\"\(localPath)\"", typed: typed)
+    /// The optimistic bubble before the upload: `MEDIA:"<local path>"` (carrying the live transcript already heard, when
+    /// present, so the bubble never flashes "Transcribing…") (+ "\n\n" + typed).
+    static func optimistic(localPath: String, words: String? = nil, typed: String) -> String {
+        let heard = words?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let ref = heard.isEmpty ? "MEDIA:\"\(localPath)\"" : reference(path: localPath, said: .text(heard))
+        return prompt(reference: ref, typed: typed)
     }
 
     /// The memo's gateway path as the directive quotes it, or nil when the directive can't carry it (a quote or a line

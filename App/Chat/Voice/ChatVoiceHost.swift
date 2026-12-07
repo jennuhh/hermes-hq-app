@@ -36,6 +36,8 @@ import UIKit
     private var talkTipBase: CGFloat = 0
     /// Each memo's load failure as this screen last drew it.
     private var failureShown: [String: Bool] = [:]
+    /// Where the memo's live words + recorder sat right before Send closed the recorder (window coordinates).
+    private var pendingMemoLift: CGRect?
     /// The screen shows or hides the notice card (it moves the dock and the transcript's bottom with it).
     var onNoticeChange: ((_ shown: Bool) -> Void)?
 
@@ -368,6 +370,21 @@ import UIKit
     func debugPlayReview() { toggleReviewPlayback() }
     #endif
 
+    /// Commits any pending autocorrect edit in review's live-words editor before sending.
+    func commitMemoWordsEdit() {
+        composer?.heardView.commitEditing()
+    }
+
+    /// Captures the memo's frame in the composer right before Send closes it so the bubble lifts straight out of it.
+    func prepareMemoLift() {
+        pendingMemoLift = composer?.takeMemoLiftSource()
+    }
+
+    func clearMemoLift() {
+        pendingMemoLift = nil
+        composer?.cancelMemoLiftSnap()
+    }
+
     /// Send: the recorder's (locked, review), or the draft chip's with the field's words.
     private func primarySend() {
         let phase = controller.state.phase
@@ -376,19 +393,22 @@ import UIKit
             return
         }
         guard let composer, let drafts = MemoAccountStores.shared.drafts, drafts.draft(for: scope) != nil else { return }
+        let liftSource = composer.memoLiftBox()
         guard let draft = drafts.take(scope) else { return }
         let text = composer.text.trimmingCharacters(in: .whitespacesAndNewlines)
         composer.text = ""
         if MemoPlayer.shared.isCurrent(draft.path) { MemoPlayer.shared.stop() }
-        screen?.sendMemo(draft, text: text)
+        screen?.sendMemo(draft, text: text, liftSource: liftSource)
     }
 
     func memoSend(_ file: MemoFile, keyboardWasUp: Bool) {
+        let liftSource = pendingMemoLift
+        pendingMemoLift = nil
         guard let composer else { return }
         // A held memo sent with the keyboard down: nothing raises it by itself (spec §3.8). Only programmatic focus
         // waits (`ChatViewController.focusComposer`); a tap on the field always focuses it.
         if !keyboardWasUp { composer.focusSuppressedUntil = CACurrentMediaTime() + 1.5 }
-        screen?.sendMemo(file, text: "")
+        screen?.sendMemo(file, text: "", liftSource: liftSource)
     }
 
     // MARK: Recorder state

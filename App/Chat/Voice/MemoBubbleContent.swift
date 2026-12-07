@@ -248,6 +248,12 @@ nonisolated enum MemoBubbleLayout {
         return RowLayout(height: gap + bubbleH, content: .bubble(layout))
     }
 
+    /// Where a sent memo bubble lifts from the composer (top-down row coordinates): its player card and transcript together.
+    static func liftBox(_ b: BubbleLayout) -> CGRect? {
+        guard let memo = b.memo else { return nil }
+        return memo.cardFrame.union(memo.wordsFrame).offsetBy(dx: b.frame.minX, dy: b.frame.minY)
+    }
+
     /// Each line fragment's used rect, top to bottom.
     static func lineRects(_ layout: TextKitLayout) -> [CGRect] {
         var rects: [CGRect] = []

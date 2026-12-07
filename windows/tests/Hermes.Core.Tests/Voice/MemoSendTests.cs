@@ -947,4 +947,32 @@ public sealed partial class MemoSendTests : IDisposable
         Assert.True(await Until(() => rig.Socket.Calls("prompt.submit").Count == 1));
         Assert.EndsWith("\n\ncall me back", rig.Socket.Calls("prompt.submit")[0].Str("text"));
     }
+
+    [Fact]
+    public async Task LiveWordsShowImmediatelyInOptimisticSendAndSteerBubbles()
+    {
+        await using var rig = new Rig(_stores);
+        await rig.Ready();
+        rig.Rest.Delay("POST /api/files/upload-stream", TimeSpan.FromMilliseconds(120));
+        var memo = _stores.Recording(rig.Client.AccountId) with { Words = "  Check the build logs  " };
+        var sending = rig.Chat.SendMemoAsync(memo, "");
+        var optimistic = rig.Chat.Messages[^1];
+        Assert.True(optimistic.IsPending);
+        var parsed = VoiceMemo.Parse(optimistic.Text);
+        Assert.NotNull(parsed);
+        Assert.Equal(memo.Path, parsed!.Path);
+        Assert.Equal(MemoTranscript.Words("Check the build logs"), parsed.Transcript);
+        Assert.Equal("Check the build logs", MemoText.BubbleWords(parsed, pending: true, failed: false));
+        Assert.Equal(SendOutcome.Accepted, await sending);
+        Assert.Empty(rig.Rest.Entries("POST /api/audio/transcribe"));
+        Assert.EndsWith("Voice memo transcript: Check the build logs", rig.Socket.Calls("prompt.submit")[0].Str("text"));
+
+        var steerMemo = _stores.Recording(rig.Client.AccountId) with { Words = "Add release notes too" };
+        var steerId = rig.Chat.BeginMemoSteer(steerMemo, "");
+        var steered = Assert.Single(rig.Chat.Messages, m => m.Id == steerId);
+        var steeredMemo = VoiceMemo.Parse(steered.Text);
+        Assert.NotNull(steeredMemo);
+        Assert.Equal(MemoTranscript.Words("Add release notes too"), steeredMemo!.Transcript);
+        Assert.Equal("Add release notes too", MemoText.BubbleWords(steeredMemo, pending: true, failed: false));
+    }
 }

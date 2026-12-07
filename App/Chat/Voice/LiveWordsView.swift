@@ -73,6 +73,20 @@ final class LiveWordsView: UIView, UITextViewDelegate {
         onResize?()
     }
 
+    /// Commits any pending keyboard autocorrection in the review editor before sending.
+    func commitEditing() {
+        guard let editor else { return }
+        if editor.isFirstResponder, editor.markedTextRange == nil {
+            editor.inputDelegate?.selectionWillChange(editor)
+            editor.inputDelegate?.selectionDidChange(editor)
+        }
+        if editor.text != text.whole {
+            text = LiveWordsText(settled: editor.text)
+            accessibilityValue = editor.text
+            onEdited?(editor.text)
+        }
+    }
+
     /// Back to drawn words (the keyboard goes).
     func endEditing() {
         guard let editor else { return }
