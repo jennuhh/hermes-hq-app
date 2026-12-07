@@ -52,7 +52,11 @@ public static class TranscriptFilter
         string scope,
         bool presenceMode,
         bool revealSystemTurns,
-        IEnumerable<string>? whitelist = null)
+        IEnumerable<string>? whitelist = null,
+        string? tidyBeforeMessageId = null,
+        string? tidyCutoffLabel = null,
+        bool revealArchived = false,
+        IReadOnlySet<string>? expandedFoldRuns = null)
     {
         var visible = new List<ChatMessage>(rawMessages.Count);
         var routedBriefs = new List<(ChatMessage, ParsedBrief)>();
@@ -110,6 +114,99 @@ public static class TranscriptFilter
             visible.Insert(insertAt, divider);
         }
 
+        // 3. Apply "Tidy From Here" archive divider without mutating raw messages.
+        var foldStartIndex = 0;
+        if (!string.IsNullOrEmpty(tidyBeforeMessageId))
+        {
+            var cutIdx = visible.FindIndex(m => string.Equals(m.Id, tidyBeforeMessageId, StringComparison.Ordinal));
+            if (cutIdx >= 0)
+            {
+                var archivedCount = 0;
+                for (var i = 0; i <= cutIdx; i++)
+                {
+                    if (visible[i].Id != PresenceMode.DividerMessageId)
+                        archivedCount++;
+                }
+                if (archivedCount > 0)
+                {
+                    var archiveDivider = new ChatMessage(
+                        Id: MainChatDeclutter.ArchiveDividerMessageId,
+                        Role: Role.System,
+                        Parts: [new ArchiveDividerPart(scope, archivedCount, tidyCutoffLabel ?? "earlier", revealArchived)]);
+                    if (!revealArchived)
+                    {
+                        visible.RemoveRange(0, cutIdx + 1);
+                        visible.Insert(0, archiveDivider);
+                        foldStartIndex = 1;
+                    }
+                    else
+                    {
+                        visible.Insert(cutIdx + 1, archiveDivider);
+                        foldStartIndex = 0;
+                    }
+                }
+            }
+        }
+
+        // 4. Fold consecutive system/task-notification runs into compact inline chips when Presence Mode is OFF.
+        if (!presenceMode && foldStartIndex < visible.Count)
+        {
+            var folded = new List<ChatMessage>(visible.Count);
+            for (var k = 0; k < foldStartIndex; k++) folded.Add(visible[k]);
+
+            var idx = foldStartIndex;
+            while (idx < visible.Count)
+            {
+                var cur = visible[idx];
+                if (!IsFoldableDeclutterNotice(cur))
+                {
+                    folded.Add(cur);
+                    idx++;
+                    continue;
+                }
+
+                var runEnd = idx + 1;
+                while (runEnd < visible.Count && IsFoldableDeclutterNotice(visible[runEnd]))
+                    runEnd++;
+
+                var runCount = runEnd - idx;
+                var anyTaskNote = false;
+                var allTaskNotes = true;
+                for (var j = idx; j < runEnd; j++)
+                {
+                    if (IsTaskNotificationText(visible[j].Text)) anyTaskNote = true;
+                    else allTaskNotes = false;
+                }
+
+                if (runCount >= 2 || (runCount == 1 && allTaskNotes))
+                {
+                    var runKey = $"{MainChatDeclutter.FoldRunMessagePrefix}{cur.Id}";
+                    var isExpanded = expandedFoldRuns != null && expandedFoldRuns.Contains(runKey);
+                    var summary = allTaskNotes
+                        ? (runCount == 1 ? "1 task notification" : $"{runCount} task notifications")
+                        : anyTaskNote
+                            ? $"{runCount} system & task notices"
+                            : $"{runCount} system notices";
+                    folded.Add(new ChatMessage(
+                        Id: runKey,
+                        Role: Role.System,
+                        Parts: [new FoldedRunPart(scope, runKey, runCount, summary, isExpanded)],
+                        Timestamp: cur.Timestamp));
+                    if (isExpanded)
+                    {
+                        for (var j = idx; j < runEnd; j++) folded.Add(visible[j]);
+                    }
+                }
+                else
+                {
+                    for (var j = idx; j < runEnd; j++) folded.Add(visible[j]);
+                }
+
+                idx = runEnd;
+            }
+            visible = folded;
+        }
+
         return new TranscriptProjection(visible, routedBriefs, hiddenCount);
     }
 
@@ -157,6 +254,27 @@ public static class TranscriptFilter
             || trimmed.StartsWith("[ASYNC DELEGATION", StringComparison.Ordinal)
             || trimmed.StartsWith("[System:", StringComparison.Ordinal)
             || trimmed.StartsWith("[Cron delivery: ", StringComparison.Ordinal)
-            || trimmed.StartsWith("Cronjob Response: ", StringComparison.Ordinal);
+            || trimmed.StartsWith("Cronjob Response: ", StringComparison.Ordinal)
+            || IsTaskNotificationText(trimmed);
+    }
+
+    private static bool IsFoldableDeclutterNotice(ChatMessage m)
+    {
+        if (m.Parts is [SystemTurnsDividerPart] or [ArchiveDividerPart] or [FoldedRunPart]) return false;
+        if (m.Role == Role.System)
+            return m.Error == null && m.ContentRefusedNotice == null && m.PluginCard == null;
+        if (m.Role == Role.User)
+            return IsTaskNotificationText(m.Text);
+        return false;
+    }
+
+    private static bool IsTaskNotificationText(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var trimmed = text.TrimStart();
+        return trimmed.StartsWith("[Task notification", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("[Task ", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("Task opened:", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("Task notification:", StringComparison.OrdinalIgnoreCase);
     }
 }

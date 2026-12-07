@@ -171,6 +171,24 @@ public static class TaskChatLinks
         if (!string.IsNullOrWhiteSpace(actionNote)) lines.Add(actionNote.Trim());
         return string.Join("\n\n", lines);
     }
+
+    public static bool IsTaskOrGoalTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return false;
+        var trimmed = title.TrimStart();
+        return trimmed.StartsWith("Task:", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("Goal:", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static string ContinuePrompt(string title, string? contextSnippet)
+    {
+        var cleanTitle = string.IsNullOrWhiteSpace(title) ? "Task" : title.Trim();
+        var head = $"Continuing task: {cleanTitle}";
+        if (string.IsNullOrWhiteSpace(contextSnippet)) return head;
+        var clean = string.Join(" ", contextSnippet.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (clean.Length > 400) clean = clean[..399].TrimEnd() + "…";
+        return clean.Length == 0 ? head : $"{head}\n\nContext: {clean}";
+    }
 }
 
 /// Device-local fallback cache mapping `task:<id>` / `goal:<id>` to its dedicated `TodoChat` per account
@@ -200,6 +218,25 @@ public static class TaskChatLinkCache
         {
             EnsureLoadedLocked();
             return ByAccount.TryGetValue(accountId, out var map) && map.TryGetValue(key, out var chat) ? chat : null;
+        }
+    }
+
+    public static bool HasSession(string accountId, string sessionId) =>
+        FindKeyForSession(accountId, sessionId) != null;
+
+    public static string? FindKeyForSession(string accountId, string sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(accountId) || string.IsNullOrWhiteSpace(sessionId)) return null;
+        lock (Gate)
+        {
+            EnsureLoadedLocked();
+            if (!ByAccount.TryGetValue(accountId, out var map)) return null;
+            foreach (var (key, chat) in map)
+            {
+                if (string.Equals(chat.SessionId, sessionId, StringComparison.Ordinal))
+                    return key;
+            }
+            return null;
         }
     }
 

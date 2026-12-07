@@ -10,8 +10,13 @@ public sealed partial class ChatViewModel
     private volatile bool _disposed;
     /// Whether hidden system turns under Presence Mode are currently expanded inline for this open chat.
     private bool _revealSystemTurns;
+    private bool _revealArchived;
+    private readonly HashSet<string> _expandedFoldRuns = new(StringComparer.Ordinal);
 
     partial void HandleDividerToggle(string scope);
+    partial void HandleArchiveToggle(string scope);
+    partial void HandleArchiveClear(string scope);
+    partial void HandleFoldRunToggle(string scope, string runKey);
 
     private void ObserveChanges()
     {
@@ -20,6 +25,10 @@ public sealed partial class ChatViewModel
         ChatDisplaySettings.Changed += OnChanged;
         PresenceMode.Changed += OnPresenceModeChanged;
         PresenceMode.DividerToggleRequested += OnDividerToggleRequested;
+        MainChatDeclutter.Changed += OnChanged;
+        MainChatDeclutter.ArchiveToggleRequested += OnArchiveToggleRequested;
+        MainChatDeclutter.ArchiveClearRequested += OnArchiveClearRequested;
+        MainChatDeclutter.FoldRunToggleRequested += OnFoldRunToggleRequested;
     }
 
     private void OnPresenceModeChanged()
@@ -29,6 +38,9 @@ public sealed partial class ChatViewModel
     }
 
     private void OnDividerToggleRequested(string scope) => HandleDividerToggle(scope);
+    private void OnArchiveToggleRequested(string scope) => HandleArchiveToggle(scope);
+    private void OnArchiveClearRequested(string scope) => HandleArchiveClear(scope);
+    private void OnFoldRunToggleRequested(string scope, string runKey) => HandleFoldRunToggle(scope, runKey);
 
     private void OnTick(DispatcherQueueTimer sender, object args) { if (!_disposed) Apply(); }
 
@@ -47,6 +59,10 @@ public sealed partial class ChatViewModel
         ChatDisplaySettings.Changed -= OnChanged;
         PresenceMode.Changed -= OnPresenceModeChanged;
         PresenceMode.DividerToggleRequested -= OnDividerToggleRequested;
+        MainChatDeclutter.Changed -= OnChanged;
+        MainChatDeclutter.ArchiveToggleRequested -= OnArchiveToggleRequested;
+        MainChatDeclutter.ArchiveClearRequested -= OnArchiveClearRequested;
+        MainChatDeclutter.FoldRunToggleRequested -= OnFoldRunToggleRequested;
         try { _timer.Tick -= OnTick; }
         finally
         {

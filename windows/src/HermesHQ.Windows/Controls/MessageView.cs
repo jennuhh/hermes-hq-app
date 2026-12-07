@@ -1577,7 +1577,7 @@ public sealed partial class MessageView : ContentControl
             menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(react);
         }
-        // In-Chat Pinned Messages: Pin / Unpin locally for this chat.
+        // In-Chat Pinned Messages & Task Escape Hatch + Main Chat Archive Divider.
         if (owner != null && !m.IsStreaming && !m.IsPending && m.Error == null)
         {
             var sessionKey = Features.Transcript.PinnedMessagesStore.Key(owner.Session.Profile, owner.Session.StoredId);
@@ -1594,6 +1594,32 @@ public sealed partial class MessageView : ContentControl
                 Features.Transcript.PinnedMessagesStore.Toggle(sessionKey, m.Id, preview);
             };
             menu.Items.Add(pinItem);
+
+            var continueTaskItem = new MenuFlyoutItem
+            {
+                Text = "Continue in Task Chat",
+                Icon = new FontIcon { Glyph = "\uE9D5" },
+            };
+            continueTaskItem.Click += (_, _) =>
+            {
+                var readable = ReadableText.Of(m.Text);
+                var firstLine = readable.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "Task";
+                var shortTitle = firstLine.Length > 48 ? firstLine[..47].TrimEnd() + "…" : firstLine;
+                _ = Features.Tasks.TaskChatRouter.ContinueInTaskChatAsync(owner.Session.Profile, shortTitle, readable, XamlRoot);
+            };
+            menu.Items.Add(continueTaskItem);
+
+            var tidyItem = new MenuFlyoutItem
+            {
+                Text = "Tidy From Here",
+                Icon = new FontIcon { Glyph = "\uE7B8" },
+            };
+            tidyItem.Click += (_, _) =>
+            {
+                var cutoff = (m.LatestTimestamp ?? m.Timestamp)?.ToLocalTime().ToString("MMM d") ?? DateTimeOffset.Now.ToString("MMM d");
+                Hermes.Core.Briefs.MainChatDeclutter.SetTidyMark(owner.ScopeKey, m.Id, cutoff);
+            };
+            menu.Items.Add(tidyItem);
         }
         return menu;
     }

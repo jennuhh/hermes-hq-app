@@ -26,6 +26,7 @@ public static class BriefsFeature
         _registered = true;
 
         PresenceMode.Store = FilePreferences.Shared;
+        MainChatDeclutter.Store = FilePreferences.Shared;
         Places.Register("briefs", typeof(BriefsPage));
 
         var place = Places.Get("briefs");
@@ -37,6 +38,8 @@ public static class BriefsFeature
         };
 
         ChatExtensions.PartRenderers[typeof(SystemTurnsDividerPart)] = RenderPresenceDivider;
+        ChatExtensions.PartRenderers[typeof(ArchiveDividerPart)] = RenderArchiveDivider;
+        ChatExtensions.PartRenderers[typeof(FoldedRunPart)] = RenderFoldedRunChip;
         ChatExtensions.OnOpen.Add(AttachPresenceMenu);
 
         AppState.ClientChanged += BriefsHub.Use;
@@ -91,6 +94,7 @@ public static class BriefsFeature
     private static void AttachPresenceMenu(ChatContext ctx)
     {
         var ui = ctx.Page.DispatcherQueue;
+        var scope = $"{ctx.Session.Profile}|{ctx.Session.StoredId}";
         var toggle = new ToggleMenuFlyoutItem
         {
             Text = "Presence Mode",
@@ -100,9 +104,19 @@ public static class BriefsFeature
         AutomationProperties.SetAutomationId(toggle, "chat.more.presence-mode");
         toggle.Click += (_, _) => PresenceMode.IsEnabled = toggle.IsChecked;
 
+        var clearTidy = new MenuFlyoutItem
+        {
+            Text = "Clear Tidy Divider",
+            Icon = new FontIcon { Glyph = "\uE74D" },
+            IsEnabled = MainChatDeclutter.GetTidyMark(scope) != null,
+        };
+        AutomationProperties.SetAutomationId(clearTidy, "chat.more.clear-tidy");
+        clearTidy.Click += (_, _) => MainChatDeclutter.ClearTidyMark(scope);
+
         if (ctx.MoreMenu.Items.Count > 0)
             ctx.MoreMenu.Items.Add(new MenuFlyoutSeparator());
         ctx.MoreMenu.Items.Add(toggle);
+        ctx.MoreMenu.Items.Add(clearTidy);
 
         var closed = false;
         void Sync()
@@ -110,14 +124,20 @@ public static class BriefsFeature
             if (closed || AppShutdown.Stopping) return;
             ui.TryEnqueue(() =>
             {
-                if (!closed && !AppShutdown.Stopping) toggle.IsChecked = PresenceMode.IsEnabled;
+                if (!closed && !AppShutdown.Stopping)
+                {
+                    toggle.IsChecked = PresenceMode.IsEnabled;
+                    clearTidy.IsEnabled = MainChatDeclutter.GetTidyMark(scope) != null;
+                }
             });
         }
         PresenceMode.Changed += Sync;
+        MainChatDeclutter.Changed += Sync;
         ctx.Closed += () =>
         {
             closed = true;
             PresenceMode.Changed -= Sync;
+            MainChatDeclutter.Changed -= Sync;
         };
     }
 
@@ -126,7 +146,7 @@ public static class BriefsFeature
         var divider = (SystemTurnsDividerPart)part;
         var grid = new Grid
         {
-            MaxWidth = Hermes.Core.Settings.ChatVisualTokens.Column,
+            MaxWidth = 900,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Margin = new Thickness(16, 10, 16, 10),
             ColumnSpacing = 10,
@@ -171,6 +191,101 @@ public static class BriefsFeature
         grid.Children.Add(button);
         grid.Children.Add(rightLine);
         return grid;
+    }
+
+    private static UIElement RenderArchiveDivider(ChatPart part, ChatMessage message)
+    {
+        var archive = (ArchiveDividerPart)part;
+        var grid = new Grid
+        {
+            MaxWidth = 900,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(16, 10, 16, 10),
+            ColumnSpacing = 10,
+        };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var leftLine = new Border
+        {
+            Height = 1,
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = ThemeBrushes.Get("DividerStrokeColorDefaultBrush"),
+        };
+        var rightLine = new Border
+        {
+            Height = 1,
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = ThemeBrushes.Get("DividerStrokeColorDefaultBrush"),
+        };
+
+        var pill = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        var toggle = new Button
+        {
+            Style = Application.Current.Resources["QuietButtonStyle"] as Style,
+            Padding = new Thickness(10, 4, 10, 4),
+            CornerRadius = new CornerRadius(12),
+            Content = new TextBlock
+            {
+                Text = archive.Label,
+                FontSize = 12,
+                Foreground = ThemeBrushes.Get("HQLabel2Brush"),
+            },
+        };
+        AutomationProperties.SetAutomationId(toggle, "chat.archive.divider");
+        AutomationProperties.SetName(toggle, archive.Label);
+        toggle.Click += (_, _) => MainChatDeclutter.RequestToggleArchive(archive.Scope);
+
+        var clear = new Button
+        {
+            Style = Application.Current.Resources["QuietButtonStyle"] as Style,
+            Padding = new Thickness(6, 4, 6, 4),
+            CornerRadius = new CornerRadius(10),
+            Content = new FontIcon
+            {
+                Glyph = "\uE711",
+                FontSize = 10,
+                Foreground = ThemeBrushes.Get("HQLabel2Brush"),
+            },
+        };
+        clear.Click += (_, _) => MainChatDeclutter.ClearTidyMark(archive.Scope);
+        ToolTipService.SetToolTip(clear, "Clear tidy divider");
+        AutomationProperties.SetName(clear, "Clear tidy divider");
+
+        pill.Children.Add(toggle);
+        pill.Children.Add(clear);
+
+        Grid.SetColumn(leftLine, 0);
+        Grid.SetColumn(pill, 1);
+        Grid.SetColumn(rightLine, 2);
+        grid.Children.Add(leftLine);
+        grid.Children.Add(pill);
+        grid.Children.Add(rightLine);
+        return grid;
+    }
+
+    private static UIElement RenderFoldedRunChip(ChatPart part, ChatMessage message)
+    {
+        var chip = (FoldedRunPart)part;
+        var button = new Button
+        {
+            Style = Application.Current.Resources["QuietButtonStyle"] as Style,
+            Padding = new Thickness(10, 3, 10, 3),
+            CornerRadius = new CornerRadius(12),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(16, 4, 16, 4),
+            Content = new TextBlock
+            {
+                Text = chip.Label,
+                FontSize = 12,
+                Foreground = ThemeBrushes.Get("HQLabel2Brush"),
+            },
+        };
+        AutomationProperties.SetAutomationId(button, $"chat.fold.{chip.RunKey}");
+        AutomationProperties.SetName(button, chip.Label);
+        button.Click += (_, _) => MainChatDeclutter.RequestToggleFoldRun(chip.Scope, chip.RunKey);
+        return button;
     }
 }
 

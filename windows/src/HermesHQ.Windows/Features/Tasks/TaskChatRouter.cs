@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Hermes.Core;
 using Hermes.Core.Composer;
+using Hermes.Core.Sessions;
 using Hermes.Core.Settings;
 using Hermes.Core.Tasks;
 using HermesHQ.Features.Kanban;
@@ -174,4 +175,57 @@ internal static class TaskChatRouter
             CloseButtonText = "OK",
             DefaultButton = ContentDialogButton.Close,
         });
+
+    public static bool IsTaskSession(string accountId, SessionSummary session)
+    {
+        EnsureStore();
+        return TaskChatLinks.IsTaskOrGoalTitle(session.Title)
+            || (!string.IsNullOrEmpty(accountId) && TaskChatLinkCache.HasSession(accountId, session.Id));
+    }
+
+    public static async Task ContinueInTaskChatAsync(string profile, string rawTitle, string? contextSnippet, XamlRoot? root)
+    {
+        EnsureStore();
+        var client = AppState.Client;
+        if (client == null)
+        {
+            await ShowFailureAsync(root, "Couldn’t Open Task Chat", "Sign in to your gateway to open a dedicated task chat.");
+            return;
+        }
+        var resolvedProfile = PickProfile(profile);
+        var cleanName = string.IsNullOrWhiteSpace(rawTitle) ? "Task" : rawTitle.Trim();
+        var title = cleanName.StartsWith("Task:", StringComparison.OrdinalIgnoreCase)
+            ? cleanName
+            : $"Task: {cleanName}";
+        try
+        {
+            var parameters = new JsonObject
+            {
+                ["profile"] = resolvedProfile,
+                ["title"] = title,
+                ["follow_profile_config"] = true,
+            };
+            var created = await SessionCreate.CallAsync(
+                client.Rpc.RequestAsync,
+                parameters,
+                resolvedProfile,
+                TimeSpan.FromSeconds(30)).ConfigureAwait(true);
+
+            var sessionId = created.Text("stored_session_id") ?? created.Text("session_id");
+            if (string.IsNullOrWhiteSpace(sessionId))
+            {
+                await ShowFailureAsync(root, "Couldn’t Open Task Chat", "The gateway didn’t return a session for this chat.");
+                return;
+            }
+            var accountId = client.AccountId;
+            if (accountId.Length > 0)
+                TaskChatLinkCache.Remember(accountId, $"task-cont:{sessionId}", new TodoChat(resolvedProfile, sessionId));
+            Navigator.Go(new ChatDestination(resolvedProfile, sessionId, title, TaskChatLinks.ContinuePrompt(cleanName, contextSnippet)));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            AppLog.Note("tasks", $"continue in task chat failed: {ex.GetType().Name}");
+            await ShowFailureAsync(root, "Couldn’t Open Task Chat", "Couldn’t start a dedicated task chat right now. Please try again.");
+        }
+    }
 }

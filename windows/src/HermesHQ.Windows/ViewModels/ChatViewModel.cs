@@ -17,12 +17,34 @@ public sealed partial class ChatViewModel : Observable, IAsyncDisposable
     /// Replies whose hidden steps were brought back with Show Steps (or hidden with Hide Steps), kept while open.
     private readonly HashSet<string> _revealed = [];
     private (int Count, bool Expanded, ChatMessage Msg)? _cachedDivider;
-    private string ScopeKey => $"{Session.Profile}|{Session.StoredId}";
+    private string ScopeKeyInternal => $"{Session.Profile}|{Session.StoredId}";
+    internal string ScopeKey => ScopeKeyInternal;
 
     partial void HandleDividerToggle(string scope)
     {
-        if (!string.Equals(scope, ScopeKey, StringComparison.Ordinal)) return;
+        if (!string.Equals(scope, ScopeKeyInternal, StringComparison.Ordinal)) return;
         _revealSystemTurns = !_revealSystemTurns;
+        OnChanged();
+    }
+
+    partial void HandleArchiveToggle(string scope)
+    {
+        if (!string.Equals(scope, ScopeKeyInternal, StringComparison.Ordinal)) return;
+        _revealArchived = !_revealArchived;
+        OnChanged();
+    }
+
+    partial void HandleArchiveClear(string scope)
+    {
+        if (!string.Equals(scope, ScopeKeyInternal, StringComparison.Ordinal)) return;
+        _revealArchived = false;
+        OnChanged();
+    }
+
+    partial void HandleFoldRunToggle(string scope, string runKey)
+    {
+        if (!string.Equals(scope, ScopeKeyInternal, StringComparison.Ordinal)) return;
+        if (!_expandedFoldRuns.Remove(runKey)) _expandedFoldRuns.Add(runKey);
         OnChanged();
     }
 
@@ -80,7 +102,16 @@ public sealed partial class ChatViewModel : Observable, IAsyncDisposable
     private void Apply()
     {
         _dirty = false;
-        var projection = TranscriptFilter.Project(Session.Messages, ScopeKey, PresenceMode.IsEnabled, _revealSystemTurns);
+        var tidy = MainChatDeclutter.GetTidyMark(ScopeKeyInternal);
+        var projection = TranscriptFilter.Project(
+            Session.Messages,
+            ScopeKeyInternal,
+            PresenceMode.IsEnabled,
+            _revealSystemTurns,
+            tidyBeforeMessageId: tidy?.MessageId,
+            tidyCutoffLabel: tidy?.CutoffLabel,
+            revealArchived: _revealArchived,
+            expandedFoldRuns: _expandedFoldRuns);
         if (projection.RoutedBriefs.Count > 0)
             Features.Briefs.BriefsHub.Current?.Ingest(Session.Profile, Session.StoredId, projection.RoutedBriefs);
         var fresh = StabilizeDivider(projection.VisibleMessages, projection.HiddenSystemTurnCount);
@@ -156,7 +187,7 @@ public sealed partial class ChatViewModel : Observable, IAsyncDisposable
                 if (DayLines.NeedsBreak(lastTimed, t, fewer)) day = DayLines.Label(t, now);
                 lastTimed = t;
             }
-            var isPresenceDivider = m.Parts is [SystemTurnsDividerPart];
+            var isPresenceDivider = m.Parts is [SystemTurnsDividerPart] or [ArchiveDividerPart] or [FoldedRunPart];
             var working = !isPresenceDivider && turn.Working(m.IsStreaming, i, messages.Count, lastUser, lastAssistant);
             // Retry: the newest turn, nothing running, its prompt right above it.
             string? retry = null;
