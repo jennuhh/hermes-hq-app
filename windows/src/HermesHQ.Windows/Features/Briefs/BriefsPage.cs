@@ -15,7 +15,7 @@ namespace HermesHQ.Features.Briefs;
 
 /// Briefs pane: scheduled cron output grouped by job name (newest first), collapsible per job,
 /// with consecutive quiet deliveries collapsed into expandable digest rows and per-job unread badges.
-public sealed class BriefsPage : Page
+public sealed partial class BriefsPage : Page
 {
     private readonly Grid _header;
     private readonly Button _markAllButton;

@@ -26,6 +26,7 @@ internal sealed class DesktopPresence
     private DispatcherQueueTimer? _timer;
     private DispatcherQueueTimer? _pokeTimer;
     private ViewingChat? _reported;
+    private ViewingChat? _lastOpenChat;
     private DateTimeOffset _lastReportedAt = DateTimeOffset.MinValue;
     private DateTimeOffset? _inactiveSince;
     private bool _sending;
@@ -85,6 +86,7 @@ internal sealed class DesktopPresence
         _timer?.Stop();
         _pokeTimer?.Stop();
         _reported = null;
+        _lastOpenChat = null;
         _lastReportedAt = DateTimeOffset.MinValue;
         _inactiveSince = null;
         _httpAbsentUntil = DateTimeOffset.MinValue;
@@ -102,6 +104,7 @@ internal sealed class DesktopPresence
         _pokeTimer = null;
         var hadReport = _reported != null;
         _reported = null;
+        _lastOpenChat = null;
         _lastReportedAt = DateTimeOffset.MinValue;
         _inactiveSince = null;
         if (hadReport && _client() is { } client)
@@ -120,6 +123,7 @@ internal sealed class DesktopPresence
         var mode = DesktopPresencePrefs.Load(FilePreferences.Shared);
         var atDesk = DesktopPresencePrefs.LoadAtDesk(FilePreferences.Shared);
         var openChat = _openChat();
+        if (openChat != null) _lastOpenChat = openChat;
         var active = _inFront();
         var appOpen = _appOpen();
         if (active) _inactiveSince = null;
@@ -127,10 +131,13 @@ internal sealed class DesktopPresence
         var inactiveSeconds = _inactiveSince is { } since ? (now - since).TotalSeconds : (double?)null;
 
         var idle = IdleSeconds();
-        var effectiveMode = mode == DesktopPresenceMode.AllChats && now < _allUnsupportedUntil
+        var wildcardSupported = now >= _allUnsupportedUntil;
+        var effectiveAtDesk = atDesk && wildcardSupported;
+        var effectiveMode = (mode == DesktopPresenceMode.AllChats || (atDesk && !wildcardSupported)) && !wildcardSupported
             ? DesktopPresenceMode.CurrentChat
             : mode;
-        var shown = ViewingRules.Shown(active, openChat, effectiveMode, idle, appOpen, atDesk, inactiveSeconds);
+        var fallbackChat = openChat ?? (atDesk || mode == DesktopPresenceMode.AllChats ? _lastOpenChat : null);
+        var shown = ViewingRules.Shown(active, fallbackChat, effectiveMode, idle, appOpen, effectiveAtDesk, inactiveSeconds);
         var step = ViewingRules.Step(shown, _reported);
 
         if (step.Kind == ViewingStepKind.Nothing)
@@ -149,7 +156,7 @@ internal sealed class DesktopPresence
 
         _sending = true;
         var gen = Volatile.Read(ref _generation);
-        _ = RunStepAsync(client, step, openChat, gen);
+        _ = RunStepAsync(client, step, fallbackChat, gen);
     }
 
     private async Task RunStepAsync(HermesClient client, ViewingStep step, ViewingChat? fallbackChat, int gen)
