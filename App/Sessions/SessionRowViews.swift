@@ -58,6 +58,10 @@ struct SessionRowView: View {
     /// [page-pinned-no-pin] A project page's Pinned pile: its heading says pinned, so the row draws no pin (owner
     /// 2026-11-21). VoiceOver still says it.
     var pinnedPile = false
+    /// Whether to show muted inline `· BotName` attribution (hidden when already scoped to one bot or single-bot project).
+    var showOwnerInline = true
+    /// True on a single-bot Project Page: suppresses repeated identical bot avatars in favor of a crisp status lane.
+    var singleBotPage = false
     /// [coding-pr-review] A coding project's page: a tap on the row's PR mark opens the PR card (nil: the mark is drawn
     /// only). The row stays one element; VoiceOver has "Show Pull Request" among its actions.
     var onPR: (() -> Void)? = nil
@@ -197,53 +201,77 @@ struct SessionRowView: View {
         .opacity(busy ? 0.45 : 1)
     }
 
-    /// [sessions-fresh] One line: a 22 pt face centred in the face's column (so the title starts where a project's name
-    /// does; none with Bot Faces off), the title, the time and a dot (blue: a reply not read yet; orange: waiting on
-    /// you). In Recent, a second line only while the bot works or waits on you.
+    /// [sessions-fresh] One-line/status row with avatar cutout corner badges, flush-right aligned timestamps, unified
+    /// spinning working indicator, and single-bot decluttering.
     private func freshBody(_ fresh: Fresh) -> some View {
         let line: CGFloat = desk ? HQFont.scaled(DesktopRows.roomy ? 24 : 22) : Density.ios(24, 20)
-        let status = fresh == .recent ? cardStatus : nil
-        let grokNested = nested && !DeviceWord.isMac && !Theme.isDesktop && !large
-        let grokWorking = !DeviceWord.isMac && !Theme.isDesktop && !large && status != nil && session.status != .needsInput
+        // Always show orange "Needs Your Input" even in Pinned; keep Pinned .working single-line for baseline stability.
+        let status = (fresh == .recent || session.status == .needsInput) ? cardStatus : nil
+        let grokNested = nested && !Theme.isDesktop && !large
         let isWorkingNow = (session.isRunning || session.status == .working) && session.status != .needsInput
-        let showLeadingDot = DeviceWord.isMac && !nested
-        let hasDot = session.status == .needsInput || session.unread
+        let isNeedsInput = session.status == .needsInput
+        let isUnread = session.unread
+        let showAvatar = faces && !singleBotPage
+        let hasCornerBadge = showAvatar && (isNeedsInput || isWorkingNow || isUnread)
+        let showBot = showOwnerInline && !nested && !singleBotPage && !ownerName.isEmpty
+        let hasSubline = codingProject || status != nil || (fresh == .recent && previewLine != nil)
+        let botOnLine1 = showBot && DeviceWord.isMac
+        let botOnLine2 = showBot && !DeviceWord.isMac && hasSubline
         let nestedTopPad: CGFloat = dp(6)
         let nestedBottomPad: CGFloat = nestedLast ? dp(14) : dp(7)
-        return HStack(alignment: .top, spacing: grokNested ? dp(10) : desk ? DesktopRows.gap : ProjectCard.columnGap) {
-            if showLeadingDot {
-                Circle()
-                    .fill(hasDot ? (session.status == .needsInput ? Color.hqOrange : Color.hqTint) : .clear)
-                    .frame(width: dp(7), height: dp(7))
-                    .frame(height: line)
-                    .accessibilityHidden(true)
-            }
-            if faces {
+        let emphasized = isUnread || isNeedsInput
+        return HStack(alignment: .top, spacing: grokNested ? dp(10) : !showAvatar ? dp(6) : desk ? DesktopRows.gap : ProjectCard.columnGap) {
+            if showAvatar {
                 let faceSize: CGFloat = desk ? HQFont.scaled(DesktopRows.roomy ? 22 : 18) : Density.ios(22, 18)
+                let cutDiameter: CGFloat = isWorkingNow ? dp(12.5) : dp(10.5)
+                let cutOffset: CGFloat = isWorkingNow ? dp(3) : dp(2.5)
                 HeadImage(raw: ownerHead, profile: session.profile, size: faceSize, working: session.isRunning,
                           moods: session.isRunning)
                     .overlay(alignment: .bottomTrailing) {
-                        if grokNested && isWorkingNow {
+                        if hasCornerBadge {
                             Circle()
-                                .frame(width: dp(11), height: dp(11))
-                                .offset(x: dp(2.75), y: dp(2.75))
+                                .frame(width: cutDiameter, height: cutDiameter)
+                                .offset(x: cutOffset, y: cutOffset)
                                 .blendMode(.destinationOut)
                         }
                     }
                     .compositingGroup()
                     .overlay(alignment: .bottomTrailing) {
-                        if grokNested && isWorkingNow {
-                            Circle()
-                                .fill(Color.hqGreen)
-                                .frame(width: dp(7.5), height: dp(7.5))
-                                .frame(width: dp(11), height: dp(11))
-                                .offset(x: dp(2.75), y: dp(2.75))
-                                .accessibilityHidden(true)
+                        if hasCornerBadge {
+                            Group {
+                                if isNeedsInput {
+                                    Circle()
+                                        .fill(Color.hqOrange)
+                                        .frame(width: dp(7.5), height: dp(7.5))
+                                } else if isWorkingNow {
+                                    StatusWorkingRing(size: dp(9.5), lineWidth: dp(1.5))
+                                } else {
+                                    Circle()
+                                        .fill(Color.hqTint)
+                                        .frame(width: dp(7.5), height: dp(7.5))
+                                }
+                            }
+                            .frame(width: cutDiameter, height: cutDiameter)
+                            .offset(x: cutOffset, y: cutOffset)
+                            .accessibilityHidden(true)
                         }
                     }
-                    // [projects-tidy] Under its project, the face in the folder's column: its title starts exactly
-                    // where the project's name does (in a face's own column it started 6 to 9 pt off it, a near miss).
                     .frame(width: grokNested ? faceSize : nested ? ProjectCardHeader.quietColumn : desk ? DesktopRows.face : ProjectCard.column, height: line)
+            } else {
+                // Single-bot Project Page or Bot Faces off: compact leading status lane so titles share one crisp edge.
+                Group {
+                    if isNeedsInput {
+                        Circle().fill(Color.hqOrange).frame(width: dp(7.5), height: dp(7.5))
+                    } else if isWorkingNow {
+                        StatusWorkingRing(size: dp(11), lineWidth: dp(1.6))
+                    } else if isUnread {
+                        Circle().fill(Color.hqTint).frame(width: dp(7.5), height: dp(7.5))
+                    } else {
+                        Color.clear.frame(width: dp(7.5), height: dp(7.5))
+                    }
+                }
+                .frame(width: dp(11), height: line)
+                .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 1) {
                 SessionTitleLine(spacing: ProjectCard.titleGap) {
@@ -253,18 +281,15 @@ struct SessionRowView: View {
                                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
                         }
                         Text(Self.title(session))
-                            // [projects-tidy] Under its project a chat's title is a size under the project's name (they were one
-                            // size, told apart by weight alone), so the project reads as the parent at a glance. Never
-                            // bold there: the row's dot says unread, and bold put it back at the project's weight.
-                            .font(grokNested ? Font.hq(.subheadline).weight(.medium)
-                                  : nested && !large ? Font.hq(.subheadline)
-                                  : desk ? Font.hq(DesktopRows.titleStyle).weight(session.unread ? .semibold : .regular) : titleFont)
+                            .font(grokNested ? Font.hq(.subheadline).weight(emphasized ? .semibold : .medium)
+                                  : nested && !large ? Font.hq(.subheadline).weight(emphasized ? .semibold : .regular)
+                                  : desk ? Font.hq(DesktopRows.titleStyle).weight(emphasized ? .semibold : .regular) : titleFont)
                             .foregroundStyle(Color.hqLabel)
                             .lineLimit(large ? 3 : 1)
-                        if DeviceWord.isMac, !nested, !ownerName.isEmpty {
+                        if botOnLine1 {
                             Text("· \(ownerName)")
                                 .font(Font.hq(.footnote))
-                                .foregroundStyle(Color.hqLabel2)
+                                .foregroundStyle(Color.hqLabel3)
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
@@ -275,49 +300,61 @@ struct SessionRowView: View {
                                 .accessibilityHidden(true)
                         }
                     }
-                    HStack(alignment: .center, spacing: dp(8)) {
-                        trailingText
-                        // On Mac the unread/needs-input dot sits on a fixed leading rail so every timestamp shares one
-                        // crisp vertical right axis; iOS/nested rows keep the trailing dot.
-                        if !showLeadingDot && hasDot {
-                            Circle()
-                                .fill(session.status == .needsInput ? Color.hqOrange : Color.hqTint)
-                                .frame(width: dp(8), height: dp(8))
-                                .accessibilityHidden(true)
-                        }
-                    }
+                    trailingText
                 }
                 .frame(minHeight: line)
                 if codingProject {
-                    codingSubtitle
-                } else if grokWorking, let status {
-                    SandShimmerText(text: status.words, style: .footnote)
-                        .padding(.bottom, dp(1))
+                    codingSubtitle(inlineRing: false)
                 } else if let status {
                     HStack(spacing: dp(6)) {
-                        if session.status != .needsInput {
-                            ProgressView().controlSize(.mini).tint(Color.hqTintText)
-                        }
                         Text(status.words)
-                            .font(Font.hq(desk ? DesktopRows.previewStyle : SessionRowView.secondStyle))
+                            .font(Font.hq(desk ? DesktopRows.previewStyle : .footnote).weight(isNeedsInput ? .medium : .regular))
                             .foregroundStyle(status.color)
                             .lineLimit(large ? 3 : 1)
+                        if botOnLine2 {
+                            Text("· \(ownerName)")
+                                .font(Font.hq(.footnote))
+                                .foregroundStyle(Color.hqLabel3)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
                     }
-                    .padding(.bottom, dp(2))
+                    .padding(.bottom, dp(1))
                 } else if fresh == .recent, let previewLine {
-                    previewText(previewLine)
+                    if botOnLine2 {
+                        HStack(spacing: dp(4)) {
+                            Text(previewLine)
+                                .font(Font.hq(desk ? DesktopRows.previewStyle : SessionRowView.secondStyle))
+                                .foregroundStyle(Color.hqLabel2)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Text("· \(ownerName)")
+                                .font(Font.hq(.footnote))
+                                .foregroundStyle(Color.hqLabel3)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .padding(.bottom, dp(2))
+                    } else {
+                        previewText(previewLine)
+                    }
                 }
             }
         }
         .padding(.top, grokNested ? nestedTopPad : fresh == .pinned ? (desk ? dp(4) : Self.macTight(7, 4, mac: 5)) : (desk ? dp(6) : Self.macTight(10, 5, mac: 6)))
         .padding(.bottom, grokNested ? nestedBottomPad : fresh == .pinned ? (desk ? dp(4) : Self.macTight(7, 4, mac: 5)) : (desk ? dp(6) : Self.macTight(10, 5, mac: 6)))
-        .padding(.leading, grokNested ? (faces ? ProjectCard.grokNestedAvatarLead : ProjectCard.lead + dp(24)) : (nested && !faces ? Self.nestedLead : 0) + ProjectCard.gutter)
+        .padding(.leading, grokNested ? ProjectCard.grokNestedAvatarLead : (nested && !showAvatar ? Self.nestedLead : 0) + ProjectCard.gutter)
         .padding(.trailing, grokNested ? ProjectCard.pageTrailing : ProjectCard.gutter)
         .frame(maxWidth: .infinity, minHeight: grokNested ? dp(40) : fresh == .pinned ? (desk ? HQFont.scaled(DesktopRows.roomy ? 40 : 32) : Self.macTight(40, 30, mac: 36)) : (desk ? HQFont.scaled(DesktopRows.roomy ? 44 : 36) : Self.macTight(44, 32, mac: 36)),
                alignment: grokNested ? .topLeading : .leading)
         .background(alignment: .topLeading) {
             if grokNested {
                 ProjectTreeBranch(x: ProjectCard.grokTreeX, targetY: nestedTopPad + line / 2, isLast: nestedLast)
+            }
+        }
+        .background {
+            if DeviceWord.isMac && grokNested && !ProjectCard.soft {
+                ProjectNestedCardSlice(slice: nestedLast ? .bottom : .middle, hovered: over)
             }
         }
         .contentShape(Rectangle())
@@ -365,6 +402,10 @@ struct SessionRowView: View {
     private var codingVerdict: PRVerdict? { codingProject ? PRVerdict.of(session.pullRequest) : nil }
 
     @ViewBuilder private var codingSubtitle: some View {
+        codingSubtitle(inlineRing: true)
+    }
+
+    @ViewBuilder private func codingSubtitle(inlineRing: Bool) -> some View {
         let ready = codingProject && CodingPipeline.isReadyToMerge(session)
         let failing = codingProject && CodingPipeline.hasFailingChecks(session)
         let displayLine: String? = {
@@ -382,11 +423,10 @@ struct SessionRowView: View {
             return codingLine
         }()
         if let displayLine {
+            let needsInput = session.status == .needsInput
             HStack(spacing: dp(6)) {
-                // While the turn runs, the same small spinner a Recent row's step line has (owner, 2026-11-20).
-                if codingWorking {
-                    ProgressView().controlSize(.mini).tint(Color.hqTintText)
-                        .accessibilityHidden(true)
+                if codingWorking && inlineRing {
+                    StatusWorkingRing(size: dp(10.5), lineWidth: dp(1.5))
                 }
                 if let branchLead, !ready {
                     // [project-branch-rows] The branch first, cut in its middle when long, then the usual line.
@@ -404,8 +444,8 @@ struct SessionRowView: View {
                     #endif
                 }
                 Text(displayLine)
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(codingWorking ? Color.hqTintText : quietInk)
+                    .font(Font.hq(.footnote).weight(needsInput ? .medium : .regular))
+                    .foregroundStyle(needsInput ? Color.hqOrange : codingWorking ? Color.hqTintText : quietInk)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if !large {
@@ -700,9 +740,9 @@ struct SessionRowView: View {
         let body: Font = Font.hq(Density.compact || DeviceWord.isMac ? .callout : .body)
         if codingProject {
             let bucket = CodingPipeline.bucket(for: session)
-            return (session.unread || bucket == .ready || bucket == .needsYou) ? body.weight(.semibold) : body
+            return (session.unread || session.status == .needsInput || bucket == .ready || bucket == .needsYou) ? body.weight(.semibold) : body
         }
-        return session.unread ? body.weight(.semibold) : body
+        return (session.unread || session.status == .needsInput) ? body.weight(.semibold) : body
     }
 
     private func trailingWords(_ words: String) -> some View {
@@ -712,7 +752,7 @@ struct SessionRowView: View {
             // detail (at the subheadline it stood nearly as large as the title beside it).
             .font(Font.hq(DeviceWord.isMac ? .footnote : desk ? .caption2 : card != nil || fresh != nil ? .footnote : .subheadline))   // [type] Mac: Jobs', Tasks' and Artifacts' time
             .monospacedDigit()
-            .foregroundStyle(session.unread && fresh == nil ? Color.hqTintText : (DeviceWord.isMac ? Color.hqLabel3 : Color.hqLabel2))   // [sessions-fresh] the dot says it
+            .foregroundStyle(session.unread ? Color.hqTintText : (DeviceWord.isMac ? Color.hqLabel3 : Color.hqLabel2))
             .lineLimit(large ? 3 : 1)                 // under the second line at the largest sizes: it wraps, never "$…"
             .truncationMode(.tail)
     }
@@ -880,6 +920,8 @@ struct SessionProjectSummary {
     var afterNested = false
     /// [project-look] The project's own emoji and colour, in place of the folder.
     var look = ProjectLook()
+    /// Project key used for deterministic subtle default folder tints shared with `ProjectPageHeader`.
+    var key: String = ""
 
     /// "Otto, Herald, Hermes · 12 chats"; past three bots "5 bots · 23 chats"; under a chip "Otto · 3 of 12 chats".
     var whoWords: String {
@@ -1103,9 +1145,9 @@ struct SessionDateHeaderView: View {
 
     private var topGap: CGFloat {
         guard let summary else { return Self.breakAbove(first: first) }
-        if !DeviceWord.isMac && !Theme.isDesktop && summary.collapsed {
+        if !Theme.isDesktop && summary.collapsed {
             if caption != nil { return summary.hasNested ? dp(4) : dp(2) }
-            if summary.afterNested || summary.hasNested { return dp(4) }
+            if summary.afterNested || summary.hasNested { return dp(6) }
         }
         return Self.topGap(collapsed: summary.collapsed, afterCard: summary.afterCard, caption: caption != nil)
     }
@@ -1131,7 +1173,7 @@ struct SessionDateHeaderView: View {
     /// as far under the card's top as the last row's over its foot.
     static func breakAbove(first: Bool) -> CGFloat {
         if ProjectCard.soft { return (Density.compact ? 7 : 10) + BackdropCards.grownWithText(12) }
-        return first ? 6 : Density.compact ? 12 : 20   // [density]
+        return first ? 10 : Density.compact ? 12 : 20   // [density]
     }
     /// How far a caption's touch reaches up into that break. [ui-sizing 2026-11-09] All of it: with the caption, 44 pt in
     /// Standard (it was 36, under iOS's 44 for its +, ⋯, Edit and See All); Compact's break is 12.
@@ -1156,7 +1198,7 @@ struct SessionDateHeaderView: View {
             if let badge, badge > 0 { countBadge(badge) }   // [sessions-layout] New for You's count
             if let tally {
                 Text("\(tally)")
-                    .font(Font.hq(.subheadline))
+                    .font(Font.hq(DeviceWord.isMac ? .footnote : .subheadline))
                     .foregroundStyle(Color.hqHeadCount(contrast, phone: .hqLabel3))   // [Mac AAA 2026-11-16] one count ink (L17)
                     .monospacedDigit()
                     .accessibilityIdentifier("sessions.header.tally")
@@ -1198,7 +1240,7 @@ struct SessionDateHeaderView: View {
 
     /// "Projects", as the other groups' captions are drawn, and Edit on the right (Reorder Projects…).
     private func sectionCaption(_ caption: String) -> some View {
-        let grokCaption = !DeviceWord.isMac && !Theme.isDesktop && captionCount != nil
+        let grokCaption = !Theme.isDesktop && captionCount != nil
         return HStack(spacing: dp(8)) {
             // [sessions-collapse] The name, its caret and the room after it close every project (as a group's caption
             // closes its group); See All and Edit keep their own taps.

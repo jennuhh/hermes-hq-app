@@ -43,8 +43,13 @@ final class SessionsHeaderModel {
     var pickedProjects: Set<String> = []
     /// [project-pills] A bot picked another way (Filter › All Bots off) keeps All from lighting.
     var botPicked = false
-    /// [mac-top] The Mac shows a project's page: its header carries the counts, so the row under the bar leaves them out.
+    /// [mac-top] A project's page is on show: `< Projects` sits in the nav bar and the hero card owns its title and
+    /// status counts, so the header rail hides cleanly on both Mac and iOS.
     var onPage = false
+    /// Wide-window reading-column padding computed by `SessionsViewController.layoutHeader()` so Mac header controls
+    /// and filter strips line up pixel-for-pixel with the centered list below.
+    var macLeadingPad: CGFloat = 0
+    var macTrailingPad: CGFloat = 0
     /// [mac-scope-menu] Each bot's New and Working counts, for its row in the Mac's menu.
     var botCounts: [String: [SessionStatusChip: Int]] = [:]
     /// [mac-scope-menu] A bot's face (its photo as a circle, or its head): profile, side, dark, scale.
@@ -81,8 +86,9 @@ final class SessionsHeaderModel {
     /// When true on Mac (no Projects switch shown), the scope picker lives inline in the navigation bar beside Filter
     /// and Search instead of occupying a mostly-empty sub-row beneath the bar.
     var macBarHoldsScope = false
-    /// The rail shows with a second bot, a status chip, or the Bots | Projects switch (unless hosted inline in the Mac bar).
-    var hasRail: Bool { !macBarHoldsScope && (hasPills || !shownStatus.isEmpty || showsSwitch) }
+    /// The rail shows with a second bot, a status chip, or the Chats | Projects switch (hidden on a Project Page and
+    /// when hosted inline in the Mac bar).
+    var hasRail: Bool { !onPage && !macBarHoldsScope && (hasPills || !shownStatus.isEmpty || showsSwitch) }
     /// [projects-switch] Owner 2026-11-15: the project view was three taps into Filter. With projects to show, the rail
     /// starts with a Bots | Projects switch (one tap; Group By follows it).
     var showsSwitch = false
@@ -186,6 +192,8 @@ struct SessionsHeaderView: View {
             if model.hasRail { rail }
             if let strip = model.strip {
                 PageFilterToken(text: strip, identifier: "sessions.filter-strip", clearWords: "Clear Filters", clear: model.onClearStrip)
+                    .padding(.leading, DeviceWord.isMac ? model.macLeadingPad : 0)
+                    .padding(.trailing, DeviceWord.isMac ? model.macTrailingPad : 0)
                     .transition(.opacity)
             }
         }
@@ -219,17 +227,14 @@ struct SessionsHeaderView: View {
         // (`ScopeNameKeep`), so the counts and the glyphs give way first, as the note above says; only a pane too
         // narrow for every one of them cuts the name further (the last choice, as before).
         ViewThatFits(in: .horizontal) {
-            macRowContent(switchIcons: true, countWords: true)
-            macRowContent(switchIcons: true, countWords: false)
+            macRowContent(switchIcons: false, countWords: true)
             macRowContent(switchIcons: false, countWords: false)
             macRowContent(switchIcons: false, countWords: false, menuPicture: false)   // [mac-scope-button] words over faces
             macRowContent(switchIcons: false, countWords: false, menuPicture: false, keepName: false)
         }
         .frame(height: SessionsMacControl.height)
-        .padding(.leading, ProjectCard.lead)   // the project header's edge ([projects-tidy] and every row's)
-        // A count's text ends where the rows' times do (its 6 pt padding). [popup-room] With no counts after it, the menu's
-        // box is the last thing on the row: its edge sits as far in as the switch's on the left.
-        .padding(.trailing, ProjectCard.lead - (menuEndsRow ? 0 : dp(6)))
+        .padding(.leading, ProjectCard.lead + model.macLeadingPad)
+        .padding(.trailing, ProjectCard.lead + model.macTrailingPad)
         .padding(.top, Theme.isDesktop ? dp(6) : dp(4))
         .padding(.bottom, dp(8))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -259,14 +264,22 @@ struct SessionsHeaderView: View {
         return Button { model.onPickStatus(picked ? nil : chip) } label: {
             HStack(spacing: dp(6)) {
                 StatusChipMark(chip: chip, picked: false)
-                Text(words ? "\(count) \(word)" : "\(count)").lineLimit(1)
+                Text(words ? "\(count) \(word)" : "\(count)")
+                    .monospacedDigit()
+                    .lineLimit(1)
             }
-            .font(Font.hq(.footnote).weight(picked ? .semibold : .regular))
-            .foregroundStyle(picked ? Color.hqLabel : Color.hqLabel2)
-            .padding(.horizontal, words ? dp(6) : dp(4))
+            .font(Font.hq(.footnote).weight(picked ? .semibold : .medium))
+            .foregroundStyle(picked ? Color.hqTintText : Color.hqLabel2)
+            .padding(.horizontal, words ? dp(10) : dp(8))
             .frame(height: SessionsMacControl.height)
-            .background(picked ? Color.hqFill3 : Color.clear, in: RoundedRectangle(cornerRadius: SessionsMacControl.radius, style: .continuous))
-            .contentShape(Rectangle())
+            .background {
+                Capsule()
+                    .fill(picked ? Color.hqTint.opacity(0.18) : Color.hqFill3)
+                    .overlay {
+                        Capsule().strokeBorder(picked ? Color.hqTint.opacity(0.32) : Color.hqStroke.opacity(0.56), lineWidth: HQShape.hairline)
+                    }
+            }
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .fixedSize()
@@ -387,76 +400,105 @@ struct SessionsHeaderView: View {
         }
     }
 
-    /// [sessions-layout] iPhone and iPad: the bots as slim pills (a small face before the name) in one row, so the
-    /// rail is about 50 pt tall rather than 80 and shows more of the roster. The Mac keeps its faces rail.
-    /// [bot-pills] The rail is `BotPillRail`, which Tasks draws too; Sessions adds New and Working after All.
-    @ViewBuilder private var pillRail: some View {
-        if model.pills == .projects { projectRail } else { botRail }
-    }
-
-    /// [projects-switch] The switch at the rail's start: the two views side by side in one capsule (owner 2026-11-15
-    /// on 1039's single round button: "needs to be more clear that it's a toggle between two views"). The robot is
-    /// the tab bar's Bots glyph and the folder the project pills' own (owner: "They need to match what we use in the
-    /// menu"). The side of the view drawn is the tint while nothing is picked, a soft grey while a pill is.
-    /// [switch-toggles] Owner 2026-11-17: "Why can't the toggle toggle when you click it anywhere?" A tap anywhere on it
-    /// flips the view. The side drawn had also been All (a tap on it cleared a picked pill and otherwise did nothing,
-    /// so the switch seemed to ignore the tap); the lit pill clears itself with a tap, as it always has.
-    /// [switch-sides] Owner 2026-11-22 reversed that: "require you to click on either Chats or Projects based on where
-    /// you want to go instead of it being a toggle", so the side you are on takes you back to its main page. Each side
-    /// is its own button: the other side goes there, the side shown goes to its home (every bot or project, the top).
-    /// [switch-scrolls] Owner 2026-11-17: it scrolls with the pills, as the row's first item ("I want for this to scroll
-    /// with everything else in this row"; on 2026-11-16 he had turned down a fixed switch with words). [switch-words]
-    /// Then: each side carries its name beside its glyph (`switchSide`).
-    @ViewBuilder private func pillsSwitch(allPicked: Bool) -> some View {
-        if model.showsSwitch {
-            SessionsPillsSwitch(model: model).id("sessions.chip.all")
-        }
-    }
-
-    private var botRail: some View {
-        BotPillRail(bots: model.bots, picked: model.picked, allPicked: model.picked == nil && model.status == nil,
-                    identifier: "sessions.chip", leading: AnyView(pillsSwitch(allPicked: model.picked == nil && model.status == nil)),
-                    showsAll: !model.showsSwitch, onPick: model.onPick, onPickAll: model.onPickAll) {
-            // [sessions-fresh] New and Working, then a rule before the bots.
-            statusPills
-            // [projects-switch] With the switch the status pills are a mark and a count, told apart from the faces
-            // after them without a rule (and the rail is no wider than it was before the switch).
-            if !model.shownStatus.isEmpty, !model.bots.isEmpty, !model.showsSwitch { railRule }
-        }
-    }
-
-    @ViewBuilder private var statusPills: some View {
-        ForEach(model.shownStatus, id: \.self) { chip in
-            let count = model.statusChips[chip] ?? 0
-            let word = chip == .new ? "New" : "Working"
-            // [projects-switch] Its mark and count alone ("3"), so more bots or projects fit; VoiceOver still says the
-            // word. With the switch at the rail's start the worded pills pushed a third bot off an iPhone's screen; without
-            // the switch (no projects yet) they keep their words.
-            SessionPill(caption: model.showsSwitch ? "\(count)" : "\(word) \(count)",
-                        name: "\(word), \(count) \(count == 1 ? "chat" : "chats")",
-                        picked: model.status == chip, identifier: "sessions.chip.status.\(chip.rawValue)",
-                        hasFace: true, lead: 12) {
-                model.onPickStatus(model.status == chip ? nil : chip)
-            } face: {
-                StatusChipMark(chip: chip, picked: model.status == chip)
+    /// Two-row iOS header: Row 1 holds the fixed `[Chats | Projects]` switch + labeled status filter pills
+    /// (`● 5 new`, `◌ 2 working`); Row 2 is a dedicated horizontal entity rail (`All` + bots or projects) with zero
+    /// clipping on first paint.
+    private var pillRail: some View {
+        let hasTopRow = model.showsSwitch || !model.shownStatus.isEmpty
+        return VStack(spacing: 0) {
+            if hasTopRow { iosPrimaryBar(hasEntityRow: model.hasPills) }
+            if model.hasPills {
+                if model.pills == .projects { projectRail(underTopRow: hasTopRow) } else { botRail(underTopRow: hasTopRow) }
             }
-            .id("status-\(chip.rawValue)")
         }
     }
 
-    /// [project-pills] Owner 2026-11-15: the same row with the projects as its pills: All, New and Working, then each
-    /// project (a folder before its name). A tap picks that project alone (Filter › Project); the lit pill goes back to
-    /// All. New and Working count that project's chats.
-    private var projectRail: some View {
+    private func iosPrimaryBar(hasEntityRow: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            iosPrimaryBarContent(words: true)
+            iosPrimaryBarContent(words: false)
+        }
+        .padding(.horizontal, Theme.isDesktop ? DesktopRows.gutter : 16)
+        .padding(.top, DesktopRows.underBar)
+        .padding(.bottom, hasEntityRow ? dp(2) : dp(4))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func iosPrimaryBarContent(words: Bool) -> some View {
+        HStack(spacing: dp(8)) {
+            if model.showsSwitch {
+                SessionsPillsSwitch(model: model, phoneIcons: false, neutralThumb: model.hasPills)
+                    .id("sessions.chip.all")
+            }
+            Spacer(minLength: dp(6))
+            if !model.shownStatus.isEmpty {
+                HStack(spacing: dp(6)) {
+                    ForEach(model.shownStatus, id: \.self) { chip in
+                        iosStatusPill(chip, words: words)
+                    }
+                }
+                .hqPickGlassRow()
+            }
+        }
+    }
+
+    private func iosStatusPill(_ chip: SessionStatusChip, words: Bool) -> some View {
+        let count = model.statusChips[chip] ?? 0
+        let word = chip == .new ? "new" : "working"
+        let spokenWord = chip == .new ? "New" : "Working"
+        let picked = model.status == chip
+        let pillHeight: CGFloat = Theme.isDesktop ? HQFont.scaled(26) : HQFont.scaled(30)
+        return Button {
+            model.onPickStatus(picked ? nil : chip)
+        } label: {
+            HStack(spacing: dp(6)) {
+                StatusChipMark(chip: chip, picked: picked)
+                Text(words ? "\(count) \(word)" : "\(count)")
+                    .font(Font.hq(.footnote).weight(picked ? .semibold : .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(picked ? Theme.pickedPillInk : Color.hqLabel)
+                    .lineLimit(1)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                    .fixedSize()
+            }
+            .padding(.horizontal, words ? dp(10) : dp(10))
+            .padding(.vertical, dp(4))
+            .frame(minHeight: pillHeight)
+            .background {
+                if Theme.isDesktop {
+                    RoundedRectangle(cornerRadius: DesktopRows.radius, style: .continuous).fill(picked ? Color.hqTint : Color.hqFill3)
+                }
+            }
+            .hqPickGlass(picked, in: Capsule(), prominent: true)
+            .frame(minHeight: dp(40))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .animation(HQMotion.reduced ? nil : .snappy(duration: 0.2), value: picked)
+        .accessibilityLabel("\(spokenWord), \(count) \(count == 1 ? "chat" : "chats")")
+        .accessibilityAddTraits(picked ? .isSelected : [])
+        .accessibilityIdentifier("sessions.chip.status.\(chip.rawValue)")
+        .id("status-\(chip.rawValue)")
+    }
+
+    private func botRail(underTopRow: Bool) -> some View {
+        BotPillRail(bots: model.bots, picked: model.picked, allPicked: model.picked == nil && model.status == nil,
+                    identifier: "sessions.chip", allCaption: "All", allName: "All Bots",
+                    topPadding: underTopRow ? 0 : nil, leading: nil,
+                    showsAll: true, onPick: model.onPick, onPickAll: model.onPickAll) {
+            EmptyView()
+        }
+    }
+
+    /// [project-pills] Row 2 on Projects: All + each project pill (drag-reorderable, unclipped).
+    private func projectRail(underTopRow: Bool) -> some View {
         BotPillRail(bots: [], picked: model.pickedProjectId,
                     allPicked: model.pickedProjects.isEmpty && model.status == nil && !model.botPicked,
-                    identifier: "sessions.chip", label: "Projects",
-                    leading: AnyView(pillsSwitch(allPicked: model.pickedProjects.isEmpty && model.status == nil && !model.botPicked)),
-                    showsAll: !model.showsSwitch, scroll: pillScroll, onPick: { _ in },
+                    identifier: "sessions.chip", label: "Projects", allCaption: "All", allName: "All Projects",
+                    topPadding: underTopRow ? 0 : nil, leading: nil,
+                    showsAll: true, scroll: pillScroll, onPick: { _ in },
                     onPickAll: model.onPickAll) {
-            statusPills
-            if !model.shownStatus.isEmpty, !model.shownProjects.isEmpty { railRule }
-            // [pill-reorder] The pills themselves, and the hold that rearranges them (`ProjectPillRun`).
             ProjectPillRun(model: model, scroll: pillScroll)
         }
     }
@@ -742,22 +784,32 @@ private struct PillPress: ViewModifier {
     }
 }
 
-/// [sessions-fresh] A status chip's mark: New's dot, Working's still quarter ring (still: the rail draws no motion).
+/// Unified spinning accent ring for all working states across Sessions (status chips, row badges, subtitles,
+/// project cards, and project page counts). Backed by `ProjectWorkingRing` so rotation runs on Core Animation and
+/// freezes cleanly under Reduce Motion.
+struct StatusWorkingRing: View {
+    var size: CGFloat = dp(11)
+    var lineWidth: CGFloat = dp(1.6)
+    var picked = false
+
+    var body: some View {
+        ProjectWorkingRing(diameter: size, picked: picked, lineWidth: lineWidth)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+/// [sessions-fresh] A status chip's mark: New's accent dot, Working's unified spinning accent ring.
 struct StatusChipMark: View {
     var chip: SessionStatusChip
     var picked: Bool
 
     var body: some View {
-        let ink = picked ? Theme.pickedPillInk : Color.hqLabel
         switch chip {
         case .new:
-            Circle().fill(picked ? Theme.pickedPillInk : Color.hqTint).frame(width: dp(8), height: dp(8))
+            Circle().fill(picked ? Theme.pickedPillInk : Color.hqTint).frame(width: dp(7.5), height: dp(7.5))
         case .working:
-            ZStack {
-                Circle().stroke(ink.opacity(0.24), lineWidth: dp(2))
-                Circle().trim(from: 0, to: 0.25).stroke(ink, style: StrokeStyle(lineWidth: dp(2), lineCap: .round))
-            }
-            .frame(width: dp(12), height: dp(12))
+            StatusWorkingRing(size: dp(11.5), lineWidth: dp(1.65), picked: picked)
         }
     }
 }
@@ -1256,13 +1308,18 @@ extension SessionsHeaderModel {
 
 struct SessionsPillsSwitch: View {
     var model: SessionsHeaderModel
-    /// [mac-top] The Mac's switch names its sides, with their glyphs; in a narrow pane, the names alone.
-    var macIcons = true
+    /// [mac-top] The Mac's switch names its sides; icons default off for a clean native segmented control.
+    var macIcons = false
+    /// On iPhone's two-row header, words-only keeps the switch compact beside the labeled status pills.
+    var phoneIcons = true
+    /// Keeps the active segment a crisp neutral raised thumb when Row 2's `All` pill already owns the accent fill.
+    var neutralThumb = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.hqFlatPicks) private var flatPicks
-    /// The side drawn is the tint while nothing is picked, a soft grey while a pill is.
+    /// The side drawn is the tint while nothing is picked (unless `neutralThumb`), a soft raised pill otherwise.
     private var allPicked: Bool {
-        model.pills == .projects ? model.pickedProjects.isEmpty && model.status == nil && !model.botPicked
+        guard !neutralThumb else { return false }
+        return model.pills == .projects ? model.pickedProjects.isEmpty && model.status == nil && !model.botPicked
             : model.picked == nil && model.status == nil
     }
 
@@ -1318,12 +1375,12 @@ struct SessionsPillsSwitch: View {
             let trackTint: Color? = glass ? (dark ? Color.black.opacity(0.24) : Color.hqLabel.opacity(0.06)) : nil
             let thumbFill: Color = allPicked ? Color.hqTint : glass ? (dark ? Color.hqLabel.opacity(0.18) : Color(uiColor: ChatPalette.elevated)) : Color.hqLabel.opacity(0.12)
             let thumbEdge: Color = Color(uiColor: ChatPalette.strokeSecondary)
-            let side: CGFloat = Theme.isDesktop ? HQFont.scaled(24) : HQFont.scaled(30)
+            let side: CGFloat = Theme.isDesktop ? HQFont.scaled(22) : phoneIcons ? HQFont.scaled(30) : HQFont.scaled(26)
             let half = side + dp(8)
             // Each side's touch reaches this far past the capsule (into the rail's margin, and the gap before the
             // next pill), so it is 44 pt wide as every pill's is.
             let reach = max(0, 44 - half - 2)
-            let touch: CGFloat = dp(44)
+            let touch: CGFloat = phoneIcons ? dp(44) : dp(40)
             let views: [SessionPills] = [.bots, .projects]
             // The drawing: glyphs in the glass (the glass takes its content, as every pill's does).
             HStack(spacing: 0) {
@@ -1393,18 +1450,19 @@ struct SessionsPillsSwitch: View {
         }
     }
 
-    /// One side of the switch: its glyph and its name. [switch-words] Owner 2026-11-17: "I want the bots/projects
-    /// toggle to show the words of each with the icons" (both sides named, now that the switch scrolls with the row).
+    /// One side of the switch: its name, and optionally its glyph.
     private func switchSide(_ view: SessionPills, here: Bool, half: CGFloat, side: CGFloat) -> some View {
         HStack(spacing: dp(6)) {
-            Image(systemName: Self.symbol(view)).font(Font.hqSystem(size: HQFont.scaled(13), weight: .medium))
+            if phoneIcons {
+                Image(systemName: Self.symbol(view)).font(Font.hqSystem(size: HQFont.scaled(13), weight: .medium))
+            }
             Text(Self.word(view))
-                .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(.medium))
+                .font(Font.hq(Theme.isDesktop || !phoneIcons ? .footnote : .subheadline).weight(here ? .semibold : .medium))
                 .lineLimit(1)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .fixedSize()
         }
-        .padding(.horizontal, dp(12))
+        .padding(.horizontal, phoneIcons ? dp(12) : dp(12))
         .frame(minWidth: half, minHeight: side, maxHeight: side)
     }
 

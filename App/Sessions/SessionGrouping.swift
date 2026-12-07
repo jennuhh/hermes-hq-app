@@ -136,8 +136,8 @@ nonisolated enum SessionList {
         return !session.id.hasPrefix("cron_")
     }
 
-    /// The Sessions tab badge: listed rows that are unread (hidden runs excluded, spec 02 §9.3).
+    /// The Sessions tab badge: listed active rows that are unread or waiting for input, matching the Sessions `New` chip.
     static func unreadCount(_ sessions: [SessionSummary]) -> Int {
-        sessions.reduce(0) { $0 + (isVisible($1) && $1.unread ? 1 : 0) }
+        sessions.reduce(0) { $0 + (isVisible($1) && !$1.archived && ($1.unread || $1.status == .needsInput) ? 1 : 0) }
     }
 }

@@ -53,6 +53,8 @@ struct ProjectPageHeader: View {
     var onSettings: () -> Void = {}
     /// [project-look] The project's emoji or symbol and colour, before its name.
     var look = ProjectLook()
+    /// Project key used for deterministic subtle default folder tints shared with the Projects list.
+    var projectKey: String = ""
     /// [project-look] Tapping the project's icon before its name opens the Icon & Color picker directly (nil for Home).
     var onLook: (() -> Void)? = nil
     /// [pr-manage] The ⋯'s Repository… (the project's repository on the computer running Hermes); nil on a gateway
@@ -202,83 +204,71 @@ struct ProjectPageHeader: View {
 
     var body: some View {
         let place = Self.meta(folder: folder, branch: branch, bots: bots)
-        // Keep the Mac’s chat total in the subtitle; activity belongs in the chips below it.
-        let chatTotal = DeviceWord.isMac && total > 0 ? "\(total) \(total == 1 ? "chat" : "chats")" : ""
+        let chatTotal = total > 0 ? "\(total) \(total == 1 ? "chat" : "chats")" : ""
         let meta = [place, chatTotal].filter { !$0.isEmpty }.joined(separator: " · ")
-        return VStack(alignment: .leading, spacing: carded ? dp(6) : dp(6)) {
-            // [sessions-ux] Owner 2026-11-10 ("There should be one go-to"): no New Chat here. The bar's Compose, a thumb
-            // away, starts the chat in this project (and says so: "New Chat in <project>"); the capsule beside the
-            // name was a second button for the same thing.
-            HStack(spacing: dp(4)) {
+        let effectiveKey = projectKey.isEmpty ? folder : projectKey
+        let isHome = effectiveKey == SessionProjects.homeKey
+        let tileSize: CGFloat = DeviceWord.isMac ? dp(36) : 34
+        let hasActiveCounts = needs > 0 || ready > 0 || working > 0 || !lit.isEmpty
+        return VStack(alignment: .leading, spacing: dp(8)) {
+            HStack(alignment: .top, spacing: dp(10)) {
+                let tile = ProjectFolderTile(key: effectiveKey, look: look, home: isHome, size: tileSize, cornerRadius: dp(10))
                 if let onLook {
                     Button(action: onLook) {
-                        ProjectLookMark(look: look, size: 18, defaultFilled: false)
-                            .frame(width: HQFont.scaled(carded ? 26 : 30), height: HQFont.scaled(carded ? 26 : 30))
-                            .background {
-                                if look.isEmpty {
-                                    RoundedRectangle(cornerRadius: HQShape.radius(8, .control), style: .continuous)
-                                        .fill(Color(uiColor: carded ? ProjectCard.box : HQPalette.fill3))
-                                }
-                            }
-                            .contentShape(Rectangle())
+                        tile.contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .padding(.trailing, dp(2))
                     .help("Change Icon & Color")
                     .accessibilityLabel("Change Icon and Color")
                     .accessibilityValue(look.summaryLabel)
                     .accessibilityIdentifier("sessions.projectPage.look")
-                } else if !look.isEmpty {
-                    ProjectLookMark(look: look, size: 18)
-                        .padding(.trailing, dp(2))
-                        .accessibilityIdentifier("sessions.projectPage.look")
+                } else {
+                    tile.accessibilityIdentifier("sessions.projectPage.look")
                 }
-                Text(name)
-                    .font(Font.hq(.title3).weight(.bold))
-                    .foregroundStyle(Color.hqLabel)
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: dp(2)) {
+                    Text(name)
+                        .font(Font.hq(.title3).weight(.bold))
+                        .foregroundStyle(Color.hqLabel)
+                        .lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
+                    if !meta.isEmpty {
+                        Text(meta)
+                            .font(Font.hq(.footnote))
+                            .foregroundStyle(Color.hqLabel2)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .accessibilityIdentifier("sessions.projectPage.place")
+                    }
+                }
+                .frame(minHeight: tileSize, alignment: .center)
                 Spacer(minLength: 0)
                 moreButton(menu)
             }
-            .frame(height: HQFont.scaled(carded ? 26 : 30))
-            if !meta.isEmpty {
-                Text(meta)
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(Color.hqLabel2)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .accessibilityIdentifier("sessions.projectPage.place")
-            }
             if coding {
                 codingPipelineBar
-                    .padding(.top, carded ? dp(4) : dp(6))
-            } else {
-                // Owner 2026-11-15 (picked from four drawings): the three counts always, in the same places, a zero dimmed.
-                // [project-header-card] Where the three don't fit on one line (the largest text sizes: "0 Nee…", "1 N…") they
-                // keep their marks and numbers and drop their words, which VoiceOver still says.
+                    .padding(.top, dp(2))
+            } else if hasActiveCounts {
                 ViewThatFits(in: .horizontal) {
                     counts(words: true)
                     if DeviceWord.isMac { counts(words: false, labelActive: true) }
                     counts(words: false)
                 }
-                .padding(.top, carded ? dp(1) : dp(2))
             }
             if coding, let health = codingHealth {
                 codingHealthBanner(health)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        // [project-header-card] On the card the words keep their column and the header its height (measured: the first
-        // heading under it stands where it stood): the card's room inside is the room that stood round the words.
+        // [project-header-card] On the card the words keep their column and the header its height: the card's room
+        // inside is the room that stood round the words.
         .padding(.leading, carded ? Self.cardPad : lead)
         .padding(.trailing, carded ? Self.cardPad : lead - dp(4))
         .padding(.top, carded ? Self.cardPadV : 0)
-        .padding(.bottom, carded ? Self.cardPadV - 1 : 0)
+        .padding(.bottom, carded ? Self.cardPadV : 0)
         .background { card }
         .padding(.horizontal, carded ? lead - Self.cardPad : 0)
-        .padding(.top, carded ? dp(2) : dp(8))   // [sessions-ux] the name stood 7 pt under the pills, closer than any heading under it
-        .padding(.bottom, carded ? 0 : dp(6))
+        .padding(.top, carded ? dp(6) : dp(8))
+        .padding(.bottom, carded ? dp(2) : dp(6))
     }
 
     /// [project-default-bot] The ⋯ at the name's end. [coding-pr-review] Owner 2026-11-21 (option B): the ⓘ left the
@@ -466,58 +456,67 @@ struct ProjectPageHeader: View {
 
     private func counts(words: Bool, labelActive: Bool = false) -> some View {
         func showLabel(_ id: String, _ count: Int) -> Bool {
-            words || (labelActive && (count > 0 || isLit(id, count)))
+            words || (labelActive && (count > 0 || isLit(id)))
         }
+        let showNeeds = needs > 0 || isLit("needs")
+        let showReady = ready > 0 || isLit("ready")
+        let showWorking = working > 0 || isLit("working")
         return HStack(spacing: dp(6)) {
-            chip(needs, "Needs You", id: "needs", words: showLabel("needs", needs)) { Circle().fill(Color.hqOrange).frame(width: dp(7), height: dp(7)) }
-            chip(ready, "New", id: "ready", words: showLabel("ready", ready)) { Circle().fill(Color.hqTint).frame(width: dp(7), height: dp(7)) }
-            chip(working, "Working", id: "working", words: showLabel("working", working)) {
-                ZStack {
-                    Circle().stroke(Color.hqLabel.opacity(0.24), lineWidth: dp(2))
-                    Circle().trim(from: 0, to: 0.25).stroke(Color.hqLabel, style: StrokeStyle(lineWidth: dp(2), lineCap: .round))
-                }.frame(width: dp(9), height: dp(9))
+            if showNeeds {
+                chip(needs, "Needs You", id: "needs", accent: Color.hqOrange, words: showLabel("needs", needs)) {
+                    Circle().fill(Color.hqOrange).frame(width: dp(7), height: dp(7))
+                }
+            }
+            if showReady {
+                chip(ready, "New", id: "ready", accent: Color.hqTint, words: showLabel("ready", ready)) {
+                    Circle().fill(Color.hqTint).frame(width: dp(7), height: dp(7))
+                }
+            }
+            if showWorking {
+                chip(working, "Working", id: "working", accent: Color.hqTint, words: showLabel("working", working)) {
+                    StatusWorkingRing(size: dp(10.5), lineWidth: dp(1.5))
+                }
             }
         }
         .fixedSize(horizontal: true, vertical: false)
     }
 
-    /// [page-count-chips] A count the page is narrowed to. New's narrowing lights New, and Needs You while it counts a chat.
-    private func isLit(_ id: String, _ count: Int) -> Bool { lit.contains(id) && (count > 0 || id != "needs") }
+    /// [page-count-chips] Independent filter state per status chip.
+    private func isLit(_ id: String) -> Bool { lit.contains(id) }
 
-    /// One count: its mark, the number and the word, in a small capsule. A zero is dimmed and takes no tap.
-    private func chip<Mark: View>(_ count: Int, _ word: String, id: String, words: Bool = true,
+    /// One active status filter pill: hides when 0 unless selected so the hero stays clean and focused.
+    private func chip<Mark: View>(_ count: Int, _ word: String, id: String, accent: Color, words: Bool = true,
                                   @ViewBuilder mark: () -> Mark) -> some View {
+        let active = isLit(id)
         let countLabel = "\(word), \(count) \(count == 1 ? "chat" : "chats")"
-        let filterHelp: String
-        if id == "working" {
-            filterHelp = isLit(id, count) ? "Clear working filter" : "Show working chats"
-        } else {
-            // Both Needs You and New open the same list (unread chats and chats waiting for input).
-            filterHelp = isLit(id, count) ? "Clear new chats filter" : "Show unread chats and chats that need your input"
+        let filterHelp: String = switch id {
+        case "needs": active ? "Clear needs-you filter" : "Show chats waiting for your input"
+        case "working": active ? "Clear working filter" : "Show working chats"
+        default: active ? "Clear new chats filter" : "Show unread chats"
         }
+        let activeInk: Color = id == "needs" ? Color.hqOrange : Color.hqTintText
         return Button {
             onJump(id)
         } label: {
             HStack(spacing: dp(6)) {
                 mark()
                 Text(words ? "\(count) \(word)" : "\(count)")
-                    .font(Font.hq(.caption).weight(.medium)).monospacedDigit()
-                    .foregroundStyle(Color.hqLabel)
+                    .font(Font.hq(.caption).weight(active ? .semibold : .medium)).monospacedDigit()
+                    .foregroundStyle(active ? activeInk : Color.hqLabel)
                     .lineLimit(1)
             }
             .padding(.horizontal, dp(10))
             .frame(minHeight: HQFont.scaled(24))
-            .background(Capsule().fill(chipFill))
-            // [page-count-chips] Lit while the page is narrowed to it: the tint's ring, as a picked pill says "on".
-            .overlay { if isLit(id, count) { Capsule().strokeBorder(Color.hqTint, lineWidth: dp(1.5)) } }
-            .contentShape(Rectangle())
+            .background(Capsule().fill(active ? accent.opacity(0.18) : chipFill))
+            .overlay {
+                Capsule().strokeBorder(active ? accent.opacity(0.4) : Color.hqStroke.opacity(0.4),
+                                       lineWidth: active ? dp(1.25) : HQShape.hairline)
+            }
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        // A lit count takes the tap at zero too (its last chat read): the way back to every chat.
-        .disabled(count == 0 && !isLit(id, count))
-        .opacity(count == 0 && !isLit(id, count) ? 0.45 : 1)
         .accessibilityLabel(countLabel)
-        .accessibilityAddTraits(isLit(id, count) ? .isSelected : [])
+        .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityIdentifier("sessions.projectPage.\(id)")
         .help(filterHelp)
         .accessibilityHint(filterHelp)
@@ -771,11 +770,7 @@ struct ProjectStateMark: View {
         switch state {
         case .needsYou: Circle().fill(Color.hqOrange).frame(width: dp(7), height: dp(7))
         case .ready: Circle().fill(Color.hqTint).frame(width: dp(7), height: dp(7))
-        case .working:
-            ZStack {
-                Circle().stroke(Color.hqLabel.opacity(0.24), lineWidth: dp(2))
-                Circle().trim(from: 0, to: 0.25).stroke(Color.hqLabel, style: StrokeStyle(lineWidth: dp(2), lineCap: .round))
-            }.frame(width: dp(9), height: dp(9))
+        case .working: StatusWorkingRing(size: dp(10.5), lineWidth: dp(1.6))
         case .quiet: EmptyView()
         }
     }

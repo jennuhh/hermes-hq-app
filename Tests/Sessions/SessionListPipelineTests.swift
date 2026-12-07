@@ -1299,4 +1299,57 @@ extension SessionListPipelineTests {
         }
         #expect(ProjectAutoDone.title(days: nil) == "Never" && ProjectAutoDone.title(days: 7) == "After 7 Days")
     }
+
+    /// A waiting (`needsInput`) chat whose turn still reports `isRunning == true` counts under New / Needs You only,
+    /// never double-counted under Working or a project group's `working` flag.
+    @Test func waitingChatWithIsRunningIsNotDoubleCountedAsWorking() {
+        let entries = SessionProjects.menuEntries(Self.projects, order: ["default"])
+        var waiting = Self.chat("wait", ago: 30, status: .needsInput, cwd: Self.site)
+        waiting.isRunning = true
+        var busy = Self.chat("busy", ago: 60, status: .working, cwd: Self.site)
+        busy.isRunning = true
+        let unread = Self.chat("unread", ago: 90, status: .unread, cwd: Self.site)
+        let quiet = Self.chat("quiet", ago: 120, status: .idle, cwd: Self.site)
+
+        #expect(SessionListPipeline.matches(.new, waiting))
+        #expect(!SessionListPipeline.matches(.working, waiting))
+        #expect(SessionListPipeline.matches(.working, busy))
+        #expect(!SessionListPipeline.matches(.new, busy))
+
+        let onlyWaiting = Self.run([waiting, quiet]) {
+            $0.projectsByProfile = Self.projects; $0.projects = entries; $0.prefs.groupBy = .project
+        }
+        let siteGroup = onlyWaiting.first { $0.id == "project-\(Self.site)" }
+        #expect(siteGroup?.working == false, "a project with only a waiting chat must not show as working")
+
+        // Tab/sidebar badge count includes needsInput chats even when unread == false (matches New chip truth).
+        var waitingRead = waiting
+        waitingRead.unread = false
+        #expect(SessionList.unreadCount([waitingRead, unread, busy, quiet]) == 2)
+    }
+
+    /// Project Page status pills (`Needs You`, `New`, `Working`) filter strictly and independently.
+    @Test func projectPageStateFilterSeparatesNeedsYouNewAndWorking() {
+        let entries = SessionProjects.menuEntries(Self.projects, order: ["default"])
+        var waiting = Self.chat("wait", ago: 30, status: .needsInput, cwd: Self.site)
+        waiting.isRunning = true
+        let ready = Self.chat("ready", ago: 60, status: .unread, cwd: Self.site)
+        var busy = Self.chat("busy", ago: 90, status: .working, cwd: Self.site)
+        busy.isRunning = true
+        let quiet = Self.chat("quiet", ago: 120, status: .idle, cwd: Self.site)
+        let rows = [waiting, ready, busy, quiet]
+
+        func filtered(_ state: SessionProjectState) -> [String] {
+            Self.run(rows) {
+                $0.projectsByProfile = Self.projects; $0.projects = entries
+                $0.prefs.pills = .projects
+                $0.prefs.projectFilter = [Self.site]
+                $0.projectStateFilter = state
+            }.filter { $0.id != SessionListPipeline.pageId }.flatMap(\.sessions).map(\.id)
+        }
+
+        #expect(filtered(.needsYou) == ["wait"])
+        #expect(filtered(.ready) == ["ready"])
+        #expect(filtered(.working) == ["busy"])
+    }
 }

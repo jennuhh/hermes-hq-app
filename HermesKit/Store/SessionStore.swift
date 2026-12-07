@@ -359,6 +359,8 @@ final class SessionStore {
     var projectPRFilter: (key: String, state: SessionPRStatus.State)?
     /// Ephemeral coding pipeline bucket filter (Ready / Needs You / Active / Shipped), scoped to one coding project.
     var projectPipelineFilter: (key: String, bucket: CodingPipelineBucket)?
+    /// Ephemeral standard project-page status chip filter (Needs You / New / Working), scoped to one project.
+    var projectStateFilter: (key: String, state: SessionProjectState)?
     /// [sessions-ux] Where the pills are the projects (iPhone, iPad), a project's row opens its page as its pill does,
     /// so under Group By Project no project is drawn open in the list. The Mac, which has no pills, leaves this off:
     /// its rows open and close in place.

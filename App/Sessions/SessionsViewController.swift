@@ -173,6 +173,10 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     private var macScopeItem: UIBarButtonItem?
     private var macScopeButton: UIButton?
     private var macStatusItems: [UIBarButtonItem] = []
+    /// Explicit `< Projects` / `< Chats` back bar button shown in the navigation bar on a Project Page.
+    private var projectPageBackItem: UIBarButtonItem?
+    private var projectPageBackTitle: String?
+    private var projectPageHidTitleSwitcher = false
     /// [Mac full pass 2026-11-14] The Mac's "All Bots ⌄", in the bar where Jobs, Artifacts and Tasks have theirs (it
     /// stood in a row of its own under the bar, the one list that put it there).
     /// [ipad-polish] The bar's compose button while this list is the page on show: New Chat hangs off it in two panes.
@@ -556,7 +560,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             let busy = self.busy.contains(Self.realKey(id))
             let coding = self.codingProjectPage
             let branchLead = self.branchLead(for: session)   // [project-branch-rows]
-            let detail = coding ? self.rowDetail.subtracting([.time, .tokens, .cost]) : self.rowDetail
+            let detail = coding ? self.rowDetail.subtracting([.tokens, .cost]) : self.rowDetail
             let muted = BotMuteCenter.shared.isMuted(session.profile)   // UX study #248
             let origin = session.origin          // where it came from: the platform's mark before the title
             let compact = self.compactKeys.contains(id)   // [sessions-layout] Pinned: one line
@@ -583,12 +587,15 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             }
             let nested = self.nestedKeys.contains(id)
             let nestedLast = self.nestedLastKeys.contains(id)
+            let singleBotPage = self.isProjectPage && (self.groups.first { $0.id == SessionListPipeline.pageId }?.profiles.count == 1)
+            let showOwnerInline = !singleBotPage && self.store?.botFilter == nil
             let row = UIHostingConfiguration {
                 SessionRowView(session: session, ownerName: owner.name, ownerHead: owner.head,
                                time: time, busy: busy, detail: detail, muted: muted,
                                origin: origin, compact: compact, shortPreview: short, card: card, fresh: fresh, faces: faces,
                                recentLayout: self.freshLayout || self.projectLayout, codingProject: coding, branchLead: branchLead,
-                               nested: nested, nestedLast: nestedLast, pinnedPile: pinnedPile, onPR: onPR, onMore: onMore)
+                               nested: nested, nestedLast: nestedLast, pinnedPile: pinnedPile,
+                               showOwnerInline: showOwnerInline, singleBotPage: singleBotPage, onPR: onPR, onMore: onMore)
             }.hqMargins()
             .margins(.all, 0)
             // [sessions-layout] A one-line row is as tall as it draws itself (44 pt), not the list's taller least row.
@@ -614,8 +621,12 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                     cell.backgroundConfiguration = bg
                     return
                 }
-                if nested && !DeviceWord.isMac && !Theme.isDesktop && !ProjectCard.soft {
-                    cell.backgroundConfiguration = ProjectCard.nestedBackground(last: nestedLast, state)
+                if nested && !Theme.isDesktop && !ProjectCard.soft {
+                    if DeviceWord.isMac {
+                        cell.backgroundConfiguration = .clear()
+                    } else {
+                        cell.backgroundConfiguration = ProjectCard.nestedBackground(last: nestedLast, state)
+                    }
                     return
                 }
                 #if targetEnvironment(macCatalyst)
@@ -663,11 +674,22 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             let codingHealth = self.projectCodingHealth(key)
             // [project-header-repo] The folder its Repository… page points at, when one is linked.
             let place = ProjectPageHeader.place(key: key, linked: self.store?.prRepo(forProject: key)?.path, branch: group.branch)
+            let pageLit: Set<String> = {
+                if let filter = self.store?.projectStateFilter, filter.key == key {
+                    switch filter.state {
+                    case .needsYou: return ["needs"]
+                    case .ready: return ["ready"]
+                    case .working: return ["working"]
+                    case .quiet: return []
+                    }
+                }
+                return self.store?.statusChip.map { $0 == .working ? ["working"] : ["needs", "ready"] } ?? []
+            }()
             let header = ProjectPageHeader(
                 name: group.latestTitle ?? key, folder: place.folder, branch: place.branch, bots: bots,
                 needs: group.needs, ready: group.ready, working: group.busy, total: group.total,
                 onJump: { [weak self] count in self?.pickPageCount(count) },
-                lit: self.store?.statusChip.map { $0 == .working ? ["working"] : ["needs", "ready"] } ?? [],
+                lit: pageLit,
                 onSoftCard: BackdropCards.on(self), menu: menu,
                 coding: self.store?.isCodingProject(key) ?? false, prCounts: prCounts,
                 selectedPR: self.store?.projectPRFilter.flatMap { $0.key == key ? $0.state : nil },
@@ -676,7 +698,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                     Haptics.play(.selection)
                     let picking = !(store.projectPRFilter?.key == key && store.projectPRFilter?.state == state)
                     if picking, store.statusChip != nil { store.setStatusChip(nil) }
-                    if picking { store.projectPipelineFilter = nil }
+                    if picking { store.projectPipelineFilter = nil; store.projectStateFilter = nil }
                     store.projectPRFilter = picking ? (key, state) : nil
                     self.reload(animated: false)
                 },
@@ -687,7 +709,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                     Haptics.play(.selection)
                     let picking = !(store.projectPipelineFilter?.key == key && store.projectPipelineFilter?.bucket == bucket)
                     if picking, store.statusChip != nil { store.setStatusChip(nil) }
-                    if picking { store.projectPRFilter = nil }
+                    if picking { store.projectPRFilter = nil; store.projectStateFilter = nil }
                     store.projectPipelineFilter = picking ? (key, bucket) : nil
                     self.reload(animated: false)
                 },
@@ -703,6 +725,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                 },
                 onSettings: { [weak self] in self?.presentProjectSettings(key, name: group.latestTitle ?? key) },
                 look: self.store?.projectLook(key) ?? ProjectLook(),
+                projectKey: key,
                 onLook: key == SessionProjects.homeKey ? nil : { [weak self] in
                     self?.presentProjectLook(key, name: group.latestTitle ?? key)
                 },
@@ -854,7 +877,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                                         && !groups[section - 1].collapsed,
                                     hasNested: nestedProjectIDs.contains(id),
                                     afterNested: section > 0 && nestedProjectIDs.contains(groups[section - 1].id),
-                                    look: key.map { store?.projectLook($0) ?? ProjectLook() } ?? ProjectLook())   // [project-look]
+                                    look: key.map { store?.projectLook($0) ?? ProjectLook() } ?? ProjectLook(),
+                                    key: key ?? "")   // [project-look]
             : nil
         // [sessions-layout] New for You says how many it holds.
         let badge = !searching && id == SessionListPipeline.newId ? group.total : nil
@@ -891,7 +915,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                                          // [three-piles] the piles have no state of their own (each row says its own);
                                          // [project-by-status] By Status's sections do.
                                          mark: pageSection ? SessionListPipeline.pageSectionState(id) : nil,
-                                         tally: pageSection ? group.total : nil,
+                                         tally: (summary == nil && badge == nil && !searching && group.total > 0) ? group.total : nil,
                                          caption: firstProject ? SessionListPipeline.projectsTitle : nil,
                                          captionCount: projectsCount, onEditCaption: onEdit,
                                          onFoldCaption: onFoldCaption, seeAll: seeAll,
@@ -1700,8 +1724,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             groups = (pinned.isEmpty ? [] : [SessionGroup(id: "pinned", title: "Pinned", sessions: pinned)])
                 + SessionGrouping.groups(sessions.filter { !$0.pinned })
         }
-        if DeviceWord.isMac { barCapsule?.composeItem?.isHidden = !isProjectPage }   // [mac-pane] as `refreshChrome`, once the groups are read
-        if DeviceWord.isMac, headerModel.onPage != isProjectPage { headerModel.onPage = isProjectPage; view.setNeedsLayout() }   // [mac-top]
+        if syncProjectPageChrome() { view.setNeedsLayout() }
         // [sessions-m9] A section gains or loses its header: the layout is read again.
         let flags = groups.map { !searching && !$0.title.isEmpty }
         let openCards = groups.indices.map(isOpenCard)
@@ -1783,8 +1806,9 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                     [SessionPRStatus.State.none, .draft, .open, .merged, .closed, .unknown].map { "\(counts[$0, default: 0])" }.joined(separator: ",") + ":" +
                     CodingPipelineBucket.allCases.map { "\(pipe[$0, default: 0])" }.joined(separator: ",") + ":\(health)"
             } ?? ""
+            let pageStateSign = store?.projectStateFilter.map { "\($0.key):\($0.state.rawValue)" } ?? ""
             let sign = [page.pageKey ?? "", page.latestTitle ?? "", page.branch ?? "", page.profiles.joined(separator: ","), usual,
-                        "\(page.needs)|\(page.ready)|\(page.busy)|\(page.total)|\(Theme.isDesktop)|\(store?.statusChip?.rawValue ?? "")", prSign,
+                        "\(page.needs)|\(page.ready)|\(page.busy)|\(page.total)|\(Theme.isDesktop)|\(store?.statusChip?.rawValue ?? "")|\(pageStateSign)", prSign,
                         "\(page.pageKey.map { store?.isProjectPinsLocal($0) ?? false } ?? false)",
                         page.pageKey.map { store?.projectSort($0).rawValue ?? "" } ?? "",                          // [project-pins]
                         page.pageKey.map { projectSettingsSign($0) } ?? "",                                         // [project-settings]
@@ -1800,6 +1824,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         }
         let coding = codingProjectPage
         let branchRows = branchRowsPage   // [project-branch-rows]
+        let singleBotPage = isProjectPage && (groups.first { $0.id == SessionListPipeline.pageId }?.profiles.count == 1)
+        let showOwnerInline = !singleBotPage && store?.botFilter == nil
         var next: [String: Int] = [:]
         for id in snapshot.itemIdentifiers {
             guard let session = sessionsByID[id] else { continue }
@@ -1824,6 +1850,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             hasher.combine(pagePinnedKeys.contains(id))                     // [page-pinned-no-pin]
             hasher.combine(yesterdayKeys.contains(id))                      // [mac-pane] the hour under Yesterday
             hasher.combine(store?.view.botFaces)                            // [sessions-fresh] Show › Bot Faces
+            hasher.combine(showOwnerInline)
+            hasher.combine(singleBotPage)
             next[id] = hasher.finalize()
         }
         // A Show More row turns into Show Less (or its count moves) under the same item.
@@ -2162,16 +2190,28 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         dataSource.itemIdentifier(for: indexPath).map { Self.groupId(newKey: $0) == nil && $0 != Self.pageKey } ?? true
     }
 
-    /// [project-pills] A count on the project page's header: its section to the top.
-    /// [page-count-chips] A count on a project's page tapped: the page narrows to those chats, as the rail's New or
-    /// Working pill narrows it (Needs You and New are both New's); tapped while lit, every chat is back.
+    /// [page-count-chips] Each Project Page status count (`Needs You`, `New`, `Working`) filters independently rather
+    /// than collapsing `Needs You` and `New` into one bucket; tapping the active chip again brings all chats back.
     func pickPageCount(_ count: String) {
-        let chip: SessionStatusChip = count == "working" ? .working : .new
-        if store?.statusChip != chip {
-            if store?.projectPRFilter != nil { store?.projectPRFilter = nil }
-            if store?.projectPipelineFilter != nil { store?.projectPipelineFilter = nil }
+        guard let store, let key = projectPageKey else { return }
+        let state: SessionProjectState
+        switch count {
+        case "needs": state = .needsYou
+        case "ready": state = .ready
+        case "working": state = .working
+        default: return
         }
-        pickStatus(store?.statusChip == chip ? nil : chip)
+        Haptics.play(.selection)
+        let picking = !(store.projectStateFilter?.key == key && store.projectStateFilter?.state == state)
+        crossfade {
+            if picking {
+                if store.statusChip != nil { store.setStatusChip(nil) }
+                store.projectPRFilter = nil
+                store.projectPipelineFilter = nil
+            }
+            store.projectStateFilter = picking ? (key, state) : nil
+            if self.searching { self.rerunSearch() } else { self.reload(animated: false) }
+        }
     }
 
     func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
@@ -2468,9 +2508,10 @@ extension SessionsViewController {
 
     /// [sessions-fresh] The New or Working chip; nil turns it off. The bot chip stays.
     func pickStatus(_ chip: SessionStatusChip?) {
-        guard let store, store.statusChip != chip else { return }
+        guard let store, store.statusChip != chip || store.projectStateFilter != nil else { return }
         Haptics.play(.selection)
         crossfade {
+            store.projectStateFilter = nil
             store.setStatusChip(chip)
             if self.searching { self.rerunSearch() } else { self.reload(animated: false) }
         }
@@ -2487,6 +2528,7 @@ extension SessionsViewController {
         if pills == .bots {
             store?.projectPRFilter = nil
             store?.projectPipelineFilter = nil
+            store?.projectStateFilter = nil
         }
         homePageBot = nil   // [bot-home] the bot is the Bots side's own again (`projectPageReturn`)
         if pills == .projects { groupBeforeProjects = state.prefs.groupBy }
@@ -2543,6 +2585,9 @@ extension SessionsViewController {
                 homePageBot = bot
             }
         }
+        store?.projectPRFilter = nil
+        store?.projectPipelineFilter = nil
+        store?.projectStateFilter = nil
         state.prefs.projectFilter = [key]
         // [sessions-motion] Owner 2026-11-17: a project tapped in the list "should like transition to the project": its
         // page slides in from the right, one step deeper.
@@ -2563,6 +2608,7 @@ extension SessionsViewController {
         projectPageReturn = nil
         store?.projectPRFilter = nil
         store?.projectPipelineFilter = nil
+        store?.projectStateFilter = nil
         state.prefs.projectFilter = picked
         // [bot-home] From a bot's Home to a project's page (or every project): the bot goes, or it would narrow them
         // with nothing on screen saying so.
@@ -2740,7 +2786,7 @@ extension SessionsViewController {
         if projects { state.prefs.projectFilter = [] }
         projectPageReturn = nil
         homePageBot = nil
-        let changes = store.statusChip != nil || current.botFilter != nil || (projects && !current.prefs.projectFilter.isEmpty)
+        let changes = store.statusChip != nil || store.projectStateFilter != nil || current.botFilter != nil || (projects && !current.prefs.projectFilter.isEmpty)
         let top = { self.collectionView.setContentOffset(CGPoint(x: 0, y: -self.collectionView.adjustedContentInset.top), animated: false) }
         guard changes else {
             AppLog.trace("sessions", "switch: \(projects ? "projects" : "chats") home, to the top")
@@ -2751,6 +2797,7 @@ extension SessionsViewController {
         AppLog.trace("sessions", "switch: \(projects ? "projects" : "chats") home")
         let change = {
             store.statusChip = nil
+            store.projectStateFilter = nil
             self.apply(state, animated: false)
             top()
         }
@@ -2762,7 +2809,7 @@ extension SessionsViewController {
         guard let store else { return }
         let projectPills = store.view.pills == .projects
         let clearsProjects = projectPills && !store.view.projectFilter.isEmpty
-        guard store.statusChip != nil || store.botFilter != nil || clearsProjects else { return }
+        guard store.statusChip != nil || store.projectStateFilter != nil || store.botFilter != nil || clearsProjects else { return }
         Haptics.play(.selection)
         homePageBot = nil   // [bot-home] All clears the bot with the rest
         func cleared(_ state: SessionFilterState) -> SessionFilterState {
@@ -2771,12 +2818,13 @@ extension SessionsViewController {
             if projectPills { state.prefs.projectFilter = [] }
             return state
         }
-        guard store.statusChip != nil else {
+        guard store.statusChip != nil || store.projectStateFilter != nil else {
             if let state = filterStateNow() { apply(cleared(state)) }
             return
         }
         crossfade {
             store.statusChip = nil
+            store.projectStateFilter = nil
             if let state = self.filterStateNow(), state.botFilter != nil || clearsProjects {
                 self.apply(cleared(state), animated: false)
             } else {
@@ -2872,11 +2920,7 @@ extension SessionsViewController {
         // [project-default-bot] And with which bot, when the project has a default one (no bot's pill picked).
         let composeBot = composeIn == nil || state.botFilter != nil ? nil
             : pickedProjects.first.flatMap { organizer?.projectDefaultBot(key: $0) }.flatMap { id in bots.first { $0.id == id }?.name }
-        // [mac-pane] The Mac has New Chat at the sidebar's top (⌘N; ⇧⌘N asks which bot and project): a second pencil
-        // beside it in this pane was a second path to the same thing. On a project's page it stays: there it is that
-        // project's New Chat, which the sidebar's is not.
-        if DeviceWord.isMac { barCapsule?.composeItem?.isHidden = !isProjectPage }
-        if DeviceWord.isMac, headerModel.onPage != isProjectPage { headerModel.onPage = isProjectPage; headerChanged = true }   // [mac-top]
+        if syncProjectPageChrome() { headerChanged = true }
         if DeviceWord.isMac {
             let inlineScope = !showsSwitch && headerModel.hasPills && !isProjectPage
             if headerModel.macBarHoldsScope != inlineScope {
@@ -2887,6 +2931,106 @@ extension SessionsViewController {
         }
         barCapsule?.composeItem?.accessibilityLabel = composeIn.map { "New Chat in \($0)" + (composeBot.map { " with \($0)" } ?? "") } ?? "New Chat"
         if headerChanged { view.setNeedsLayout() }
+    }
+
+    /// Keeps the navigation bar and fixed header rail synchronized when entering or leaving a Project Page on both
+    /// Mac and iOS: replaces `"Sessions"` + header rail with a clean `< Projects` (or `< Chats`) back button so the
+    /// Project Hero Card owns the title and status counts without duplicate pills or colliding headings.
+    @discardableResult
+    private func syncProjectPageChrome() -> Bool {
+        let onPage = isProjectPage
+        var headerChanged = false
+        if DeviceWord.isMac { syncMacRightBarItems(onPage: onPage) }
+        if headerModel.onPage != onPage {
+            headerModel.onPage = onPage
+            headerChanged = true
+            // Force UIHostingController to reconcile SwiftUI immediately so returning from a Project Page
+            // never measures a stale zero height on the same runloop tick.
+            headerHost?.rootView = SessionsHeaderView(model: headerModel)
+            headerHost?.view.invalidateIntrinsicContentSize()
+            DispatchQueue.main.async { [weak self] in self?.view.setNeedsLayout() }
+        }
+        if onPage {
+            let backWord = projectPageReturn != nil ? "Chats" : "Projects"
+            if projectPageBackItem == nil || projectPageBackTitle != backWord {
+                projectPageBackTitle = backWord
+                let button = UIButton(type: .system).hqPad()
+                let ink: UIColor = DeviceWord.isMac ? HQPalette.tintText : HQPalette.label
+                var config = UIButton.Configuration.plain()
+                config.image = UIImage(
+                    systemName: "chevron.backward",
+                    withConfiguration: UIImage.SymbolConfiguration(pointSize: DeviceWord.isMac ? dp(12.5) : 15, weight: .semibold)
+                )
+                config.imageColorTransformer = UIConfigurationColorTransformer { _ in ink }
+                config.attributedTitle = AttributedString(backWord, attributes: AttributeContainer([
+                    .font: HQFont.face(ofSize: DeviceWord.isMac ? HQFont.preferred(.subheadline).pointSize : 16, weight: .medium),
+                    .foregroundColor: ink,
+                ]))
+                config.imagePadding = DeviceWord.isMac ? dp(4) : 4
+                config.baseForegroundColor = ink
+                config.contentInsets = NSDirectionalEdgeInsets(
+                    top: dp(4),
+                    leading: DeviceWord.isMac ? dp(4) : 2,
+                    bottom: dp(4),
+                    trailing: DeviceWord.isMac ? dp(8) : 6
+                )
+                button.tintColor = ink
+                button.configuration = config
+                button.accessibilityIdentifier = "sessions.projectPage.back"
+                button.accessibilityLabel = "Back to \(backWord)"
+                button.addAction(UIAction { [weak self] _ in self?.leaveProjectPage() }, for: .touchUpInside)
+                if DeviceWord.isMac {
+                    button.isPointerInteractionEnabled = true
+                    PointerEffects.outline(button) { [weak button] in
+                        guard let button, button.bounds.width > 0, button.bounds.height > 0 else { return nil }
+                        return PointerEffects.Outline(rect: button.bounds, radius: SessionsMacControl.radius, strong: false)
+                    }
+                }
+                button.sizeToFit()
+                let item = UIBarButtonItem(customView: button)
+                if DeviceWord.isMac || Theme.isDesktop || Theme.solidChrome {
+                    item.hidesSharedBackground = true
+                }
+                projectPageBackItem = item
+            }
+            if navigationItem.title != "" { navigationItem.title = "" }
+            if titleSwitcher?.isActive == true {
+                navigationItem.subtitle = nil
+                navigationItem.attributedSubtitle = nil
+                navigationItem.largeSubtitleView = nil
+                navigationItem.subtitleView = nil
+                projectPageHidTitleSwitcher = true
+            }
+            if navigationItem.leftBarButtonItem !== projectPageBackItem {
+                navigationItem.leftBarButtonItem = projectPageBackItem
+            }
+        } else {
+            if navigationItem.title != "Sessions" { navigationItem.title = "Sessions" }
+            if let back = projectPageBackItem, navigationItem.leftBarButtonItem === back {
+                navigationItem.leftBarButtonItem = nil
+            }
+            if projectPageHidTitleSwitcher {
+                projectPageHidTitleSwitcher = false
+                titleSwitcher?.refresh()
+            }
+        }
+        return headerChanged
+    }
+
+    /// Keeps Mac right-bar items strictly ordered `[Filter] [Search]` off a Project Page and `[Filter] [Search] [Compose]`
+    /// on a Project Page (avoiding Mac Catalyst's `isHidden` toggle reordering Compose to the left of Search).
+    private func syncMacRightBarItems(onPage: Bool) {
+        guard DeviceWord.isMac, let barCapsule else { return }
+        barCapsule.composeItem?.isHidden = false
+        let base: [UIBarButtonItem] = onPage
+            ? [barCapsule.composeItem, barCapsule.searchItem, barCapsule.filterItem].compactMap { $0 }
+            : [barCapsule.searchItem, barCapsule.filterItem].compactMap { $0 }
+        let baseIDs = Set([barCapsule.composeItem, barCapsule.searchItem, barCapsule.filterItem].compactMap { $0 }.map(ObjectIdentifier.init))
+        let extras = (navigationItem.rightBarButtonItems ?? []).filter { !baseIDs.contains(ObjectIdentifier($0)) }
+        let desired = base + extras
+        if navigationItem.rightBarButtonItems ?? [] != desired {
+            navigationItem.rightBarButtonItems = desired
+        }
     }
 
     /// Mounts or updates the inline Mac `All Bots ⌄` scope button and 1-click `New`/`Working` status filter pills in
@@ -2952,7 +3096,7 @@ extension SessionsViewController {
             let count = headerModel.statusChips[chip] ?? 0
             let picked = headerModel.status == chip
             let word = chip == .new ? "new" : "working"
-            let dotColor: UIColor = chip == .new ? HQPalette.tint : HQPalette.orange
+            let dotColor: UIColor = HQPalette.tint
             let statusBtn = UIButton(type: .custom).hqPad()
             statusBtn.isPointerInteractionEnabled = true
             statusBtn.accessibilityIdentifier = "sessions.chip.status.\(chip.rawValue)"
@@ -2962,14 +3106,34 @@ extension SessionsViewController {
             sc.attributedTitle = AttributedString("\(count) \(word)", attributes: AttributeContainer([
                 .font: HQFont.face(ofSize: HQFont.preferred(.footnote).pointSize, weight: picked ? .semibold : .medium),
             ]))
-            sc.image = UIImage(systemName: "circle.fill",
-                               withConfiguration: UIImage.SymbolConfiguration(pointSize: dp(6), weight: .regular))?
-                .withTintColor(dotColor.resolvedColor(with: traitCollection), renderingMode: .alwaysOriginal)
+            let resolvedTint = dotColor.resolvedColor(with: traitCollection)
+            if chip == .new {
+                sc.image = UIImage(systemName: "circle.fill",
+                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: dp(6), weight: .regular))?
+                    .withTintColor(resolvedTint, renderingMode: .alwaysOriginal)
+            } else {
+                let side = dp(11)
+                let lw = dp(1.6)
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = max(traitCollection.displayScale, 2)
+                sc.image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { ctx in
+                    let center = CGPoint(x: side / 2, y: side / 2)
+                    let radius = (side - lw) / 2
+                    ctx.cgContext.setLineWidth(lw)
+                    ctx.cgContext.setStrokeColor(resolvedTint.withAlphaComponent(0.24).cgColor)
+                    ctx.cgContext.addArc(center: center, radius: radius, startAngle: 0, endAngle: .pi * 2, clockwise: false)
+                    ctx.cgContext.strokePath()
+                    ctx.cgContext.setLineCap(.round)
+                    ctx.cgContext.setStrokeColor(resolvedTint.cgColor)
+                    ctx.cgContext.addArc(center: center, radius: radius, startAngle: -.pi / 2, endAngle: -.pi / 2 + .pi * 2 * 0.30, clockwise: false)
+                    ctx.cgContext.strokePath()
+                }.withRenderingMode(.alwaysOriginal)
+            }
             sc.imagePadding = dp(5)
-            sc.baseForegroundColor = chip == .new ? HQPalette.tintText : HQPalette.orange
+            sc.baseForegroundColor = picked ? HQPalette.tintText : HQPalette.label2
             sc.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(8), bottom: dp(4), trailing: dp(8))
             sc.cornerStyle = .capsule
-            sc.background.backgroundColor = dotColor.withAlphaComponent(picked ? 0.22 : 0.12)
+            sc.background.backgroundColor = picked ? dotColor.withAlphaComponent(0.18) : HQPalette.fill3
             statusBtn.configuration = sc
             statusBtn.addAction(UIAction { [weak self] _ in
                 self?.pickStatus(picked ? nil : chip)
@@ -3106,6 +3270,22 @@ extension SessionsViewController {
     /// changes by more than half a point). While the header shows, the hairline is the header's, not the bar's.
     private func layoutHeader() {
         guard let headerHost, let headerHeight, view.bounds.width > 0 else { return }
+        if DeviceWord.isMac {
+            let softCards = BackdropCards.on(self)
+            let lane = softCards ? 0 : ScrollBarLane.listTrailing
+            let maxReading: CGFloat = dp(860)
+            let width = view.bounds.width
+            let sidePad: CGFloat = (!softCards && width > maxReading + dp(60))
+                ? min(dp(140), ((width - maxReading) / 2).rounded(.down))
+                : 0
+            // Match UIHostingConfiguration's Mac list horizontal margin so header controls lock onto the exact
+            // leading/trailing rail of section headers, rows, and project cards at every window width.
+            let cellMargin: CGFloat = MacIdiom.on ? (20 * MacIdiom.design * 2).rounded() / 2 : 16
+            let leading = sidePad + cellMargin
+            let trailing = sidePad + lane + cellMargin
+            if headerModel.macLeadingPad != leading { headerModel.macLeadingPad = leading }
+            if headerModel.macTrailingPad != trailing { headerModel.macTrailingPad = trailing }
+        }
         let fitted = headerModel.isEmpty ? 0 : headerHost.sizeThatFits(in: CGSize(width: view.bounds.width, height: .greatestFiniteMagnitude)).height
         // To the pixel, not the point: a band a fraction taller than its content left a one-pixel line of the list
         // showing above the chips.
