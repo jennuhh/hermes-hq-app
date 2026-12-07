@@ -94,10 +94,6 @@ enum DesktopBars {
     /// Head once a change was made). Called again when an item turns prominent or plain (`setProminentEnabled`), which
     /// does not lay the bar out.
     static func flattenBackground(of button: UIBarButtonItem, desktop: Bool) {
-        if keepsCapsule(button) {
-            if button.hidesSharedBackground { button.hidesSharedBackground = false }
-            return
-        }
         let ours = (objc_getAssociatedObject(button, flatKey) as? Bool) ?? false
         let prominent = button.style == .prominent
         let flat = (desktop || plainItems) && !prominent
@@ -119,20 +115,6 @@ enum DesktopBars {
     }
 
     private static let accentKey = malloc(1)!
-    private static let capsuleKey = malloc(1)!
-
-    /// [chat-header-capsule] Owner 2026-12-07 (picking "1 · Capsule" of four ways to draw the chat's trailing buttons):
-    /// the chat header's ⋯, Browser and Inspector (and Files / Read Aloud while shown) share one glass capsule, as a
-    /// Mac toolbar group, in both looks. Every other bar item stays plain (stress test #50). A marked item keeps the
-    /// bar's shared background and its own glyph size and ink (`quietGlyph` leaves it alone).
-    static func keepCapsule(_ button: UIBarButtonItem) {
-        objc_setAssociatedObject(button, capsuleKey, true, .OBJC_ASSOCIATION_RETAIN)
-        button.hidesSharedBackground = false
-    }
-
-    static func keepsCapsule(_ button: UIBarButtonItem) -> Bool {
-        (objc_getAssociatedObject(button, capsuleKey) as? Bool) ?? false
-    }
 
     /// [mac] Mac polish #67: the iOS look's items without their glass as soon as a page sets them (`DesktopBack`'s
     /// hooks), not only when the bar next lays out: after Read Replies Aloud the chat's ⋯ and Inspector sat in a white
@@ -198,7 +180,6 @@ enum DesktopBars {
     /// going off leaves the screen's own image in place.
     /// The size follows the text size (`pointSize(_:)`), so a new text size makes it again from the original.
     private static func quietGlyph(_ button: UIBarButtonItem, desktop: Bool, size: CGFloat) {
-        if keepsCapsule(button) { return }
         if let custom = button.customView as? UIButton { quietGlyph(custom, desktop: desktop, size: size); return }
         let original = objc_getAssociatedObject(button, glyphKey) as? UIImage
         let quieted = objc_getAssociatedObject(button, quietKey) as? UIImage

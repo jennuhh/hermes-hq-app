@@ -2187,9 +2187,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         guard chrome != 1 else { return UIImage(systemName: name) }
         return UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: (17 * chrome).rounded()))
     }
-    /// [chat-header-capsule] The chat header's trailing glyphs. On the Mac they sit in one glass capsule
-    /// (`DesktopBars.keepCapsule`) a size under the bar's own, so the group reads lighter than the bot's name beside
-    /// it; they still follow UI Scale. The iPhone keeps `barImage`.
+    /// [chat-header-flat] The chat header's trailing glyphs. On the Mac they are plain bar glyphs (no capsule: owner
+    /// 2026-12-07, "need to not have that weird background … should be more flat"), a size under the bar's own so they
+    /// read lighter than the bot's name; they still follow UI Scale. The iPhone keeps `barImage`.
     static func headerImage(_ name: String) -> UIImage? {
         #if targetEnvironment(macCatalyst)
         let side = (15 * max(1, ChatTitleView.macChrome)).rounded()
@@ -2214,9 +2214,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             #if targetEnvironment(macCatalyst)
             readAloudButtonShown = showsReadAloudButton
             let browserItem = onToggleInAppBrowser != nil ? [makeInAppBrowserButton()] : []
-            let header = [makeInspectorButton()] + browserItem + items + (readAloudButtonShown ? [makeReadAloudButton()] : [])
-            header.forEach(DesktopBars.keepCapsule)   // [chat-header-capsule] one glass group
-            navigationItem.rightBarButtonItems = header
+            navigationItem.rightBarButtonItems = [makeInspectorButton()] + browserItem + items + (readAloudButtonShown ? [makeReadAloudButton()] : [])
             tipHeader()
             #else
             navigationItem.rightBarButtonItems = items

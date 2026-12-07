@@ -690,7 +690,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     // [mac-crisp] The Mac's pills start on the replies' left edge (the row adds 4).
     private lazy var scrollerToLeading = scroller.leadingAnchor.constraint(equalTo: view.leadingAnchor,
                                                                           constant: tabs ? MacCanvas.readingLeading - dp(4) : 0)
-    private lazy var scrollerToPinned = scroller.leadingAnchor.constraint(equalTo: leftRule.trailingAnchor, constant: dp(4))
+    private lazy var scrollerToPinned = scroller.leadingAnchor.constraint(equalTo: leftRule.trailingAnchor, constant: dp(8))
     private lazy var scrollerToNew = scroller.trailingAnchor.constraint(equalTo: newChat.leadingAnchor, constant: -dp(6))
     private lazy var scrollerToAll = tabs
         ? scroller.trailingAnchor.constraint(equalTo: allChats.leadingAnchor, constant: -dp(6))
@@ -717,7 +717,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
 
     private func fileDropTarget(at point: CGPoint) -> SessionFileDrop.Target? {
         guard let screen, let app else { return nil }
-        let insetV = SessionStripChipLook.verticalInset
+        let insetV = chipInsetV
         let macRadius = HQShape.radius(6, .control)
         if tabs, let botButton = pinnedBotButton, let entry = shownBot, !pinnedSlot.isHidden,
            botButton.convert(botButton.bounds, to: view).contains(point) {
@@ -920,8 +920,14 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         tabs ? max(dp(26), ceil(macFont(weight: .medium).lineHeight) + MacIdiom.pt(8))
              : max(32, ceil(phoneFont(weight: .medium).lineHeight) + MacIdiom.pt(14))
     }
+    /// [strip-breathe] Owner 2026-12-07 ("the tabs need room to breathe"): the Mac's row is 8 pt taller, so the chips
+    /// sit clear of the title above and the line below.
     private var stripHeight: CGFloat {
-        tabs ? pillHeight + dp(6) : pillHeight + dp(2)
+        tabs ? pillHeight + dp(14) : pillHeight + dp(2)
+    }
+    /// [strip-breathe] The chip's plate stays `pillHeight` tall inside the taller row: the extra height is room around it.
+    private var chipInsetV: CGFloat {
+        tabs ? max(SessionStripChipLook.verticalInset, ((stripHeight - pillHeight) / 2).rounded(.down)) : SessionStripChipLook.verticalInset
     }
 
     override func loadView() {
@@ -1030,7 +1036,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         allChats.addAction(UIAction { [weak self] _ in self?.showAll() }, for: .primaryActionTriggered)
         host.addSubview(allChats)
         row.axis = .horizontal
-        row.spacing = tabs ? dp(6) : 2
+        row.spacing = tabs ? dp(10) : 2   // [strip-breathe]
         row.alignment = .center
         row.translatesAutoresizingMaskIntoConstraints = false
         scroller.addSubview(row)
@@ -1066,7 +1072,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
                 pinnedSlot.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: MacCanvas.readingLeading),
                 pinnedSlot.topAnchor.constraint(equalTo: view.topAnchor),
                 pinnedSlot.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-                leftRule.leadingAnchor.constraint(equalTo: pinnedSlot.trailingAnchor, constant: dp(8)),
+                leftRule.leadingAnchor.constraint(equalTo: pinnedSlot.trailingAnchor, constant: dp(12)),   // [strip-breathe]
                 leftRule.centerYAnchor.constraint(equalTo: view.centerYAnchor),
                 leftRule.widthAnchor.constraint(equalToConstant: pixel),
                 leftRule.heightAnchor.constraint(equalToConstant: dp(12)),
@@ -1427,11 +1433,11 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     private func tab(_ entry: SessionStripEntry) -> UIButton {
         let live = entry.working || entry.unread
         let chrome = max(MacIdiom.design, ChatTitleView.macChrome)
-        let insetV = SessionStripChipLook.verticalInset
+        let insetV = chipInsetV
         let chipRadius = HQShape.radius(MacIdiom.on ? 8 : dp(8), .control)
         var config = UIButton.Configuration.plain()
-        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(10), bottom: 0, trailing: dp(10))
-        config.imagePadding = dp(6)
+        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(12), bottom: 0, trailing: dp(12))   // [strip-breathe]
+        config.imagePadding = dp(7)
         config.titleLineBreakMode = .byTruncatingTail
         let weight: UIFont.Weight = (entry.current || live) ? .medium : .regular
         let face = macFont(weight: weight)
