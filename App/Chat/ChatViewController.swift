@@ -2153,7 +2153,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     #if targetEnvironment(macCatalyst)
     /// [mac-layout] ◨ at the bar's trailing end: the inspector shown or hidden (⌘I).
     private func makeInspectorButton() -> UIBarButtonItem {
-        let item = UIBarButtonItem(image: Self.barImage("sidebar.trailing"), primaryAction: UIAction { [weak self] _ in
+        let item = UIBarButtonItem(image: Self.headerImage("sidebar.trailing"), primaryAction: UIAction { [weak self] _ in
             guard let self else { return }
             if let inspector = MacInspector.beside(self) { inspector.toggle() } else { self.menus?.perform(.info) }
         })
@@ -2164,7 +2164,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     /// [browser-dock] Globe button beside the inspector: toggles the unified Browser pane beside chat (⌥⌘B).
     private func makeInAppBrowserButton() -> UIBarButtonItem {
-        let item = UIBarButtonItem(image: Self.barImage("globe"), primaryAction: UIAction { [weak self] _ in
+        let item = UIBarButtonItem(image: Self.headerImage("globe"), primaryAction: UIAction { [weak self] _ in
             self?.onToggleInAppBrowser?()
         })
         item.accessibilityLabel = "Browser"
@@ -2187,6 +2187,17 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         guard chrome != 1 else { return UIImage(systemName: name) }
         return UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: (17 * chrome).rounded()))
     }
+    /// [chat-header-capsule] The chat header's trailing glyphs. On the Mac they sit in one glass capsule
+    /// (`DesktopBars.keepCapsule`) a size under the bar's own, so the group reads lighter than the bot's name beside
+    /// it; they still follow UI Scale. The iPhone keeps `barImage`.
+    static func headerImage(_ name: String) -> UIImage? {
+        #if targetEnvironment(macCatalyst)
+        let side = (15 * max(1, ChatTitleView.macChrome)).rounded()
+        return UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: side, weight: .regular))
+        #else
+        return barImage(name)
+        #endif
+    }
     /// The UI Scale the bar's buttons were made at (`themeWatch` makes them again when it changes).
     private var barButtonsChrome: CGFloat = 1
 
@@ -2194,7 +2205,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         guard isViewLoaded else { return }
         barButtonsChrome = ChatTitleView.macChrome
         if let moreMenu {
-            let item = UIBarButtonItem(image: Self.barImage("ellipsis"), menu: moreMenu)
+            let item = UIBarButtonItem(image: Self.headerImage("ellipsis"), menu: moreMenu)
             item.accessibilityLabel = session is ChatRoomSurface ? "Group chat actions" : "Chat Actions"   // [groups]
             item.accessibilityIdentifier = "chat.more"
             // [settings] File Browser on, and this chat has a folder: Files sits beside the ⋯ (3x-settings §12).
@@ -2203,7 +2214,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             #if targetEnvironment(macCatalyst)
             readAloudButtonShown = showsReadAloudButton
             let browserItem = onToggleInAppBrowser != nil ? [makeInAppBrowserButton()] : []
-            navigationItem.rightBarButtonItems = [makeInspectorButton()] + browserItem + items + (readAloudButtonShown ? [makeReadAloudButton()] : [])
+            let header = [makeInspectorButton()] + browserItem + items + (readAloudButtonShown ? [makeReadAloudButton()] : [])
+            header.forEach(DesktopBars.keepCapsule)   // [chat-header-capsule] one glass group
+            navigationItem.rightBarButtonItems = header
             tipHeader()
             #else
             navigationItem.rightBarButtonItems = items
@@ -2314,7 +2327,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             self?.showNotice("Read Replies Aloud is off")
         }
         off.accessibilityIdentifier = "chat.readAloud.off"
-        let item = UIBarButtonItem(image: Self.barImage("speaker.wave.2"),
+        let item = UIBarButtonItem(image: Self.headerImage("speaker.wave.2"),
                                    menu: UIMenu(title: "Replies are read aloud", children: [off]))
         item.accessibilityLabel = "Read Replies Aloud is on"
         item.accessibilityIdentifier = "chat.readAloud"
@@ -2345,7 +2358,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     private func makeFilesButton() -> UIBarButtonItem {
-        let item = UIBarButtonItem(image: Self.barImage("folder"), primaryAction: UIAction { [weak self] _ in
+        let item = UIBarButtonItem(image: Self.headerImage("folder"), primaryAction: UIAction { [weak self] _ in
             Haptics.play(.selection)
             self?.menus?.performListAction(.files)
         })

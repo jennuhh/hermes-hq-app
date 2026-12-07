@@ -35,8 +35,6 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
         var pendingApprovals: [String: (sessionKey: String, row: JSONValue)] = [:]
         /// sessionKey -> pending inline image attachments staged before `prompt.submit`
         var stagedAttachments: [String: [StagedAttachment]] = [:]
-        /// Bounded ring buffer of recent raw OpenClaw WS events for the Debug console.
-        var recentEvents: [JSONValue] = []
     }
 
     private struct RunTracker {
@@ -290,19 +288,6 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
                 return try (sidebar["recents"] ?? .object(["sessions": .array([])])).encoded()
             }
             return try sidebar.encoded()
-        }
-
-        // GET /api/sessions/search?q=<q>&profile=<p>
-        if verb == "GET", path == "/api/sessions/search" {
-            let q = query.first(where: { $0.name == "q" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !q.isEmpty else { return Data("{\"results\":[]}".utf8) }
-            var params: [String: JSONValue] = ["query": .string(q), "limit": .number(25)]
-            if let profile = query.first(where: { $0.name == "profile" })?.value,
-               !profile.isEmpty, profile != "all", profile != "default" {
-                params["agentId"] = .string(profile)
-            }
-            let res = try await connection.request("sessions.search", params: .object(params), timeout: dur)
-            return try OpenClawTranslation.sessionSearchPayload(from: res).encoded()
         }
 
         // GET /api/sessions/{id}/messages
@@ -893,9 +878,7 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
             ])
 
         case "slash.exec":
-            let rawCommand = (params["command"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let args = (params["args"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let command = rawCommand.lowercased()
+            let command = (params["command"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let sessionKey = params["session_id"]?.string ?? ""
             if (command == "reset" || command == "clear"), !sessionKey.isEmpty {
                 _ = try await connection.request("sessions.reset", params: .object([
@@ -911,31 +894,7 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
                 eventHub.yield(GatewayEvent(type: "sessions.changed", sessionId: "", seq: nil, payload: .object([:])))
                 return .object(["output": .string("Session compacted on OpenClaw.")])
             }
-            if (command == "steer" || command == "redirect"), !sessionKey.isEmpty, !args.isEmpty {
-                let queueMode = command == "redirect" ? "interrupt" : "steer"
-                _ = try await connection.request("chat.send", params: .object([
-                    "sessionKey": .string(sessionKey),
-                    "message": .string(args),
-                    "queueMode": .string(queueMode),
-                    "idempotencyKey": .string(UUID().uuidString),
-                ]), timeout: timeout)
-                return .object(["output": .string(command == "redirect" ? "Redirected active run." : "Steered active run.")])
-            }
-            // Forward other native OpenClaw slash commands (/btw, /fast, /verbose, /usage, /agents, etc.) through chat.send.
-            if !sessionKey.isEmpty, !rawCommand.isEmpty {
-                let fullSlash = args.isEmpty ? "/\(rawCommand)" : "/\(rawCommand) \(args)"
-                _ = try await connection.request("chat.send", params: .object([
-                    "sessionKey": .string(sessionKey),
-                    "message": .string(fullSlash),
-                    "idempotencyKey": .string(UUID().uuidString),
-                ]), timeout: timeout)
-                return .object(["output": .string("Sent \(fullSlash) to OpenClaw.")])
-            }
             throw RPCError(code: -32601, message: "slash command not supported on OpenClaw: /\(command)", data: nil)
-
-        case "openclaw.debug.events":
-            let events = bridge.withLock { $0.recentEvents }
-            return .object(["events": .array(events)])
 
         case "session.foreign.list":
             var listParams: [String: JSONValue] = ["allowPartialResults": .bool(true)]
@@ -994,23 +953,14 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
 
     /// Native OpenClaw Protocol v4 RPC namespaces passed directly to `connection.request`.
     static func isNativeOpenClawMethod(_ method: String) -> Bool {
-        if method == "plugins.manage" { return false } // Hermes-only RPC
-        if method == "health" || method == "status" || method == "system-presence" || method == "last-heartbeat" {
-            return true
-        }
+        if method == "health" || method == "status" || method == "system-presence" { return true }
         let prefixes = [
-            "agents.", "agent.", "channels.", "skills.", "tools.", "logs.", "update.",
+            "agents.", "channels.", "skills.", "tools.", "logs.", "update.",
             "device.", "node.", "exec.", "secrets.", "tts.", "talk.", "voicewake.",
-            "usage.", "cron.", "sessions.", "session.", "web.login.", "models.",
-            "plugins.", "plugin.", "mcp.", "memory.", "doctor.", "wiki.", "migrations.",
-            "webSearch.", "approval.", "openclaw.", "diagnostics.", "system.",
-            "worktrees.", "projects.", "environments.", "crabbox.", "backup.", "storage.",
-            "portal.", "board.", "canvas.", "transcripts.", "logbook.", "users.",
-            "audit.", "artifacts.", "terminal.", "browser.", "desktop.", "wizard.",
-            "commands.", "codex.", "taskSuggestions.", "themes.", "push.web.", "controlUi.",
+            "usage.", "cron.", "sessions.", "web.login.", "models.",
         ]
         if prefixes.contains(where: { method.hasPrefix($0) }) { return true }
-        return method == "config.schema" || method == "config.schema.lookup" || method == "config.patch" || method == "config.apply" || method == "config.set" || method == "config.openFile"
+        return method == "config.schema" || method == "config.patch" || method == "config.apply"
     }
 
     // MARK: Internal helpers
@@ -1041,21 +991,6 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
     }
 
     private func handleOpenClawEvent(name: String, payload: JSONValue, seq: Int?) {
-        // Record raw event into the Debug console ring buffer (capped at 100 entries).
-        let debugEntry: JSONValue = .object([
-            "ts": .number(Date().timeIntervalSince1970 * 1000),
-            "event": .string(name),
-            "seq": seq.map { .number(Double($0)) } ?? .null,
-            "payload": payload,
-        ])
-        bridge.withLock { b in
-            b.recentEvents.append(debugEntry)
-            if b.recentEvents.count > 100 {
-                b.recentEvents.removeFirst(b.recentEvents.count - 100)
-            }
-        }
-        eventHub.yield(GatewayEvent(type: "openclaw.raw_event", sessionId: "", seq: seq, payload: debugEntry))
-
         switch name {
         case "chat":
             handleChatEvent(payload)

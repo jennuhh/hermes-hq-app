@@ -70,12 +70,6 @@ final class OpenClawChannelsModel {
     var errorMessage: String?
     var noticeMessage: String?
 
-    // WhatsApp QR login & guided Channel Setup wizard
-    var qrImage: UIImage?
-    var qrStatusMessage: String?
-    var showingQR = false
-    var wizardModel: OpenClawWizardModel?
-
     init(client: any GatewayClient, account: GatewayAccount) {
         self.client = client
         self.account = account
@@ -243,36 +237,6 @@ final class OpenClawChannelsModel {
             errorMessage = error.localizedDescription
         }
     }
-
-    func startWhatsAppQR() async {
-        busyId = "whatsapp-qr"
-        errorMessage = nil
-        qrStatusMessage = "Requesting QR code from OpenClaw…"
-        qrImage = nil
-        showingQR = true
-        defer { busyId = nil }
-        do {
-            let res = try await client.call("web.login.start", .object(["channel": .string("whatsapp"), "force": .bool(true)]), timeout: .seconds(30))
-            qrStatusMessage = res["message"]?.string ?? "Scan this QR code in WhatsApp › Linked Devices."
-            if let dataUrl = res["qrDataUrl"]?.string {
-                qrImage = Self.decodeDataURLImage(dataUrl)
-            }
-            if res["connected"]?.bool == true {
-                noticeMessage = "WhatsApp linked."
-                showingQR = false
-                await load(probe: true)
-            }
-        } catch {
-            qrStatusMessage = error.localizedDescription
-        }
-    }
-
-    static func decodeDataURLImage(_ dataURL: String) -> UIImage? {
-        guard let comma = dataURL.firstIndex(of: ",") else { return nil }
-        let b64 = String(dataURL[dataURL.index(after: comma)...])
-        guard let data = Data(base64Encoded: b64) else { return nil }
-        return UIImage(data: data)
-    }
 }
 
 struct OpenClawChannelsView: View {
@@ -293,26 +257,6 @@ struct OpenClawChannelsView: View {
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqRed)
                 }
-            }
-
-            Section {
-                Button {
-                    model.wizardModel = OpenClawWizardModel(client: model.client, flow: "channels")
-                } label: {
-                    Label("Add / Configure Channel Wizard…", systemImage: "wand.and.stars")
-                        .font(Font.hq(.body))
-                        .foregroundStyle(Color.hqTint)
-                }
-                Button {
-                    Task { await model.startWhatsAppQR() }
-                } label: {
-                    Label("Link WhatsApp via QR Code…", systemImage: "qrcode")
-                        .font(Font.hq(.body))
-                        .foregroundStyle(Color.hqTint)
-                }
-                .disabled(model.busyId != nil)
-            } header: {
-                HQSectionLabel { Text("Channel Setup") }
             }
 
             if !model.pairingRequests.isEmpty {
@@ -488,50 +432,6 @@ struct OpenClawChannelsView: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .disabled(model.loading)
-            }
-        }
-        .sheet(isPresented: $model.showingQR) {
-            NavigationStack {
-                VStack(spacing: 16) {
-                    if let img = model.qrImage {
-                        Image(uiImage: img)
-                            .interpolation(.none)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 240, height: 240)
-                            .padding(12)
-                            .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
-                    } else {
-                        ProgressView()
-                    }
-                    if let msg = model.qrStatusMessage {
-                        Text(msg)
-                            .font(Font.hq(.footnote))
-                            .foregroundStyle(Color.hqLabel2)
-                            .multilineTextAlignment(.center)
-                    }
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.hqGroupedPage)
-                .navigationTitle("WhatsApp QR Login")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") {
-                            model.showingQR = false
-                            Task { await model.load(probe: true) }
-                        }
-                    }
-                }
-            }
-        }
-        .sheet(isPresented: Binding(get: { model.wizardModel != nil }, set: { if !$0 { model.wizardModel = nil } })) {
-            if let wm = model.wizardModel {
-                OpenClawWizardSheet(model: wm) {
-                    model.wizardModel = nil
-                    Task { await model.load(probe: true) }
-                }
             }
         }
     }

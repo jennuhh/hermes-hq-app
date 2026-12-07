@@ -80,13 +80,9 @@ final class OpenClawGatewayControlModel {
     // Devices & Nodes
     var pendingDevices: [PendingDevice] = []
     var pairedDevices: [PairedDevice] = []
-    var pendingNodes: [PendingDevice] = []
     var nodes: [NodeRow] = []
     var renamingDevice: PairedDevice?
     var renameDraft = ""
-    var generatedSetupCode: String?
-    var generatedQRImage: UIImage?
-    var showingSetupQR = false
 
     // Updates
     var currentVersion = ""
@@ -155,18 +151,6 @@ final class OpenClawGatewayControlModel {
                     label: d["label"]?.string ?? d["displayName"]?.string ?? id,
                     platform: d["platform"]?.string,
                     connected: d["connected"]?.bool ?? false
-                )
-            }
-        }
-
-        if let np = try? await client.call("node.pair.list", .object([:]), timeout: .seconds(15)) {
-            pendingNodes = (np["pending"]?.array ?? []).compactMap { p in
-                guard let id = p["requestId"]?.string else { return nil }
-                return PendingDevice(
-                    id: id,
-                    displayName: p["displayName"]?.string ?? p["nodeId"]?.string ?? id,
-                    platform: p["platform"]?.string,
-                    remoteIp: p["remoteIp"]?.string
                 )
             }
         }
@@ -273,67 +257,6 @@ final class OpenClawGatewayControlModel {
             await loadAll()
         } catch { errorMessage = error.localizedDescription }
     }
-
-    func holdUpdate() async {
-        busy = true; errorMessage = nil; noticeMessage = nil; defer { busy = false }
-        do {
-            _ = try await client.call("update.hold", .object([:]), timeout: .seconds(15))
-            noticeMessage = "Postponed scheduled OpenClaw update."
-            await loadAll()
-        } catch { errorMessage = error.localizedDescription }
-    }
-
-    func approveNode(_ n: PendingDevice) async {
-        busy = true; errorMessage = nil; defer { busy = false }
-        do {
-            _ = try await client.call("node.pair.approve", .object(["requestId": .string(n.id)]), timeout: .seconds(15))
-            noticeMessage = "Approved node \(n.displayName)."
-            await loadAll()
-        } catch { errorMessage = error.localizedDescription }
-    }
-
-    func rejectNode(_ n: PendingDevice) async {
-        busy = true; errorMessage = nil; defer { busy = false }
-        do {
-            _ = try await client.call("node.pair.reject", .object(["requestId": .string(n.id)]), timeout: .seconds(15))
-            noticeMessage = "Rejected node \(n.displayName)."
-            await loadAll()
-        } catch { errorMessage = error.localizedDescription }
-    }
-
-    func removeNode(_ n: NodeRow) async {
-        busy = true; errorMessage = nil; defer { busy = false }
-        do {
-            _ = try await client.call("node.pair.remove", .object(["nodeId": .string(n.id)]), timeout: .seconds(15))
-            noticeMessage = "Removed node \(n.name)."
-            await loadAll()
-        } catch { errorMessage = error.localizedDescription }
-    }
-
-    func rotateDeviceToken(_ d: PairedDevice) async {
-        busy = true; errorMessage = nil; noticeMessage = nil; defer { busy = false }
-        do {
-            _ = try await client.call("device.token.rotate", .object([
-                "deviceId": .string(d.id),
-                "role": .string("operator"),
-            ]), timeout: .seconds(15))
-            noticeMessage = "Rotated token for \(d.label)."
-        } catch { errorMessage = error.localizedDescription }
-    }
-
-    func generateSetupCode() async {
-        busy = true; errorMessage = nil; defer { busy = false }
-        do {
-            let res = try await client.call("device.pair.setupCode", .object(["includeQr": .bool(true)]), timeout: .seconds(15))
-            generatedSetupCode = res["setupCode"]?.string
-            if let dataUrl = res["qrDataUrl"]?.string {
-                generatedQRImage = OpenClawChannelsModel.decodeDataURLImage(dataUrl)
-            } else {
-                generatedQRImage = nil
-            }
-            showingSetupQR = true
-        } catch { errorMessage = error.localizedDescription }
-    }
 }
 
 struct OpenClawGatewayControlView: View {
@@ -391,36 +314,6 @@ struct OpenClawGatewayControlView: View {
                         .disabled(model.renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy)
                     }
                 }
-            }
-        }
-        .sheet(isPresented: $model.showingSetupQR) {
-            NavigationStack {
-                VStack(spacing: 16) {
-                    if let img = model.generatedQRImage {
-                        Image(uiImage: img)
-                            .interpolation(.none)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 240, height: 240)
-                            .padding(12)
-                            .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
-                    }
-                    if let code = model.generatedSetupCode {
-                        Text(code)
-                            .font(Font.hqSystem(.caption2, design: .monospaced))
-                            .foregroundStyle(Color.hqLabel2)
-                            .lineLimit(3)
-                            .textSelection(.enabled)
-                        Button("Copy Setup Code") { UIPasteboard.general.string = code }
-                            .buttonStyle(.borderedProminent)
-                    }
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.hqGroupedPage)
-                .navigationTitle("Pair Another Device")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.showingSetupQR = false } } }
             }
         }
     }
@@ -518,33 +411,6 @@ struct OpenClawGatewayControlView: View {
         }
 
         Section {
-            Button {
-                Task { await model.generateSetupCode() }
-            } label: {
-                Label("Generate Setup QR Code to Pair Another Device…", systemImage: "qrcode")
-                    .font(Font.hq(.body))
-                    .foregroundStyle(Color.hqTint)
-            }
-            .disabled(model.busy)
-        }
-
-        if !model.pendingNodes.isEmpty {
-            Section {
-                ForEach(model.pendingNodes) { node in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(node.displayName).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
-                        HStack(spacing: 10) {
-                            Button("Approve") { Task { await model.approveNode(node) } }
-                                .buttonStyle(.borderedProminent).disabled(model.busy)
-                            Button("Reject", role: .destructive) { Task { await model.rejectNode(node) } }
-                                .buttonStyle(.bordered).disabled(model.busy)
-                        }
-                    }
-                }
-            } header: { HQSectionLabel { Text("Pending Node Pairing") } }
-        }
-
-        Section {
             if model.pairedDevices.isEmpty {
                 Text("No paired devices listed.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
             } else {
@@ -557,8 +423,6 @@ struct OpenClawGatewayControlView: View {
                                 .foregroundStyle(dev.connected ? Color.hqGreen : Color.hqLabel2)
                         }
                         Spacer()
-                        Button("Rotate") { Task { await model.rotateDeviceToken(dev) } }
-                            .font(Font.hq(.caption)).disabled(model.busy)
                         Button("Rename") {
                             model.renameDraft = dev.label
                             model.renamingDevice = dev
@@ -579,21 +443,17 @@ struct OpenClawGatewayControlView: View {
                 Text("No companion nodes connected.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
             } else {
                 ForEach(model.nodes) { node in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(node.name).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                                Spacer()
-                                Text(node.connected ? "Online" : "Offline")
-                                    .font(Font.hq(.caption).weight(.medium))
-                                    .foregroundStyle(node.connected ? Color.hqGreen : Color.hqLabel3)
-                            }
-                            Text("\(node.platform)" + (node.version.map { " · v\($0)" } ?? "") + " · \(node.capsCount) caps · \(node.commandsCount) cmds")
-                                .font(Font.hq(.caption))
-                                .foregroundStyle(Color.hqLabel2)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(node.name).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
+                            Spacer()
+                            Text(node.connected ? "Online" : "Offline")
+                                .font(Font.hq(.caption).weight(.medium))
+                                .foregroundStyle(node.connected ? Color.hqGreen : Color.hqLabel3)
                         }
-                        Button("Remove", role: .destructive) { Task { await model.removeNode(node) } }
-                            .font(Font.hq(.caption)).disabled(model.busy)
+                        Text("\(node.platform)" + (node.version.map { " · v\($0)" } ?? "") + " · \(node.capsCount) caps · \(node.commandsCount) cmds")
+                            .font(Font.hq(.caption))
+                            .foregroundStyle(Color.hqLabel2)
                     }
                 }
             }
@@ -629,10 +489,6 @@ struct OpenClawGatewayControlView: View {
                     Task { await model.runUpdate() }
                 }
                 .disabled(model.busy)
-                Button("Hold Scheduled Update") {
-                    Task { await model.holdUpdate() }
-                }
-                .disabled(model.busy)
             } else {
                 Text("OpenClaw is up to date.")
                     .font(Font.hq(.subheadline))
@@ -648,13 +504,6 @@ struct OpenClawGatewayControlView: View {
         Section {
             HQSegmentedPicker("Level", options: [("All", "ALL"), ("Warnings", "WARN"), ("Errors", "ERROR")], selection: $model.logFilter)
                 .labelsHidden()
-            if !model.filteredLogs.isEmpty {
-                Button("Copy Filtered Logs") {
-                    UIPasteboard.general.string = model.filteredLogs.joined(separator: "\n")
-                    model.noticeMessage = "Copied \(model.filteredLogs.count) log lines."
-                }
-                .font(Font.hq(.footnote))
-            }
         }
         Section {
             if model.filteredLogs.isEmpty {

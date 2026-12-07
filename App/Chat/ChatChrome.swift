@@ -592,10 +592,12 @@ final class ChatTitleView: UIView {
         1
         #endif
     }
-    /// [compact-composer] 28 pt inside the 44 pt full capsule leaves an even ~7–8 pt halo around the rounded-square
-    /// bot face (matching Mac's 28 pt face and keeping corners clear of the 22 pt capsule curve).
     private var faceSide: CGFloat {
+        #if targetEnvironment(macCatalyst)
         min((28 * Self.macChrome).rounded(), Self.rowHeight - dp(6))
+        #else
+        min((34 * Self.macChrome).rounded(), Self.rowHeight - dp(4))
+        #endif
     }
     private var desktopFaceSide: CGFloat { (22 * Self.macChrome).rounded() }
     #if targetEnvironment(macCatalyst)
@@ -669,8 +671,8 @@ final class ChatTitleView: UIView {
             if hasSubtitle { nameW = max(nameW, ceil(subtitleLabel.intrinsicContentSize.width)) }
             return CGSize(width: min(maxWidth, 10 + accessoryW + nameW + 10), height: Self.rowHeight)
         }
-        let accessoryW: CGFloat = showsAccessory ? faceSide + (MacIdiom.on ? 8 : dp(9)) : 0
-        let pad: CGFloat = showsAccessory ? (MacIdiom.on ? 6 : 11) : 16
+        let accessoryW: CGFloat = showsAccessory ? faceSide + (MacIdiom.on ? 8 : dp(10)) : 0
+        let pad: CGFloat = showsAccessory ? (MacIdiom.on ? 6 : 5) : 14
         let trailingPad: CGFloat = MacIdiom.on ? 18 : 16
         var nameW = ceil(nameLabel.intrinsicContentSize.width)
         if hasSubtitle {
@@ -700,12 +702,12 @@ final class ChatTitleView: UIView {
         nameLabel.textAlignment = alignment
         subtitleLabel.textAlignment = alignment
         if Theme.isDesktop { layoutDesktop(); return }
-        var x: CGFloat = showsAccessory ? (MacIdiom.on ? 6 : 11) : 16
+        var x: CGFloat = showsAccessory ? (MacIdiom.on ? 6 : 5) : 14
         accessory?.isHidden = !showsAccessory
         if let accessory, showsAccessory {
             let side = faceSide
             accessory.frame = CGRect(x: x, y: (bounds.height - side) / 2, width: side, height: side)
-            x += side + (MacIdiom.on ? 8 : dp(9))
+            x += side + (MacIdiom.on ? 8 : dp(10))
         }
         let trailingPad: CGFloat = MacIdiom.on ? 18 : 16
         let width = max(0, bounds.width - x - trailingPad)

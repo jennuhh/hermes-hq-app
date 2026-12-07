@@ -72,8 +72,9 @@ nonisolated enum SessionStripLeadingMark: Equatable, Sendable {
     case bot(status: Status?)
     case working
     case unread
-    case pinned
-    case chat
+    /// [strip-quiet-chips] Owner 2026-12-07 (picking "A · Quiet chips"): no mark for a chat that is only pinned or
+    /// only open. A pin on every tab said nothing (all of them were pinned) and a bubble said less.
+    case plain
 
     static func mark(for entry: SessionStripEntry) -> Self {
         if entry.isBotChat {
@@ -82,8 +83,7 @@ nonisolated enum SessionStripLeadingMark: Equatable, Sendable {
         }
         if entry.working { return .working }
         if entry.unread { return .unread }
-        if entry.pinned { return .pinned }
-        return .chat
+        return .plain
     }
 }
 
@@ -109,7 +109,8 @@ nonisolated enum SessionStripChipLook {
     static let liveFill = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
-        let alpha: CGFloat = high ? (dark ? 0.14 : 0.10) : (dark ? 0.05 : 0.04)
+        // [strip-quiet-chips] Only the open chat wears a fill; a live chat says so with its dot and darker words.
+        let alpha: CGFloat = high ? (dark ? 0.14 : 0.10) : 0
         return ChatPalette.label.resolvedColor(with: traits).withAlphaComponent(alpha)
     }
 
@@ -542,8 +543,11 @@ extension SessionStripRules {
         return image
     }
 
-    /// Fixed-width leading mark for every chip so titles start at the same x-offset regardless of state.
-    static func chipMark(for entry: SessionStripEntry, slotSide: CGFloat, iconInk: UIColor, traits: UITraitCollection) -> UIImage {
+    /// A chip's leading mark: the bot's own face (with a corner dot while it works or has a reply not read) for Bot
+    /// Chat, a dot for a chat at work or with a reply not read, and nothing otherwise ([strip-quiet-chips]). `face`
+    /// is the bot's picture at `slotSide` (`BotFaces.faceImage`); without one the tab bar's robot stands in.
+    static func chipMark(for entry: SessionStripEntry, slotSide: CGFloat, iconInk: UIColor, traits: UITraitCollection,
+                         face: UIImage? = nil) -> UIImage? {
         let mark = SessionStripLeadingMark.mark(for: entry)
         let scale = max(1, traits.displayScale)
         let slot10 = Int((slotSide * 10).rounded())
@@ -552,23 +556,6 @@ extension SessionStripRules {
         format.scale = scale
         format.opaque = false
         let canvas = CGSize(width: slotSide, height: slotSide)
-
-        func drawSymbol(_ name: String, pointSize: CGFloat, weight: UIImage.SymbolWeight, kind: Int) -> UIImage {
-            let key = ChipMarkKey(kind: kind, slot: slot10, scale: scale10, r1: 0, g1: 0, b1: 0, a1: 0, r2: 0, g2: 0, b2: 0, a2: 0)
-            if let cached = chipMarkCache[key] { return cached }
-            let cfg = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
-            let symbol = UIImage(systemName: name, withConfiguration: cfg)
-            let image = UIGraphicsImageRenderer(size: canvas, format: format).image { _ in
-                guard let symbol, symbol.size.width > 0, symbol.size.height > 0 else { return }
-                let fit = min(slotSide / symbol.size.width, slotSide / symbol.size.height)
-                let drawSize = CGSize(width: symbol.size.width * fit, height: symbol.size.height * fit)
-                let origin = CGPoint(x: (slotSide - drawSize.width) / 2, y: (slotSide - drawSize.height) / 2)
-                symbol.draw(in: CGRect(origin: origin, size: drawSize))
-            }.withRenderingMode(.alwaysTemplate)
-            if chipMarkCache.count >= 64 { chipMarkCache.removeAll(keepingCapacity: true) }
-            chipMarkCache[key] = image
-            return image
-        }
 
         switch mark {
         case .working, .unread:
@@ -587,11 +574,11 @@ extension SessionStripRules {
             chipMarkCache[key] = image
             return image
 
-        case .pinned:
-            return drawSymbol("pin.fill", pointSize: (slotSide * 0.78).rounded(), weight: .semibold, kind: 3)
+        case .plain:
+            return nil
 
-        case .chat:
-            return drawSymbol("bubble.left", pointSize: (slotSide * 0.82).rounded(), weight: .medium, kind: 4)
+        case .bot(let status) where face != nil:
+            return faceMark(face!, status: status, slotSide: slotSide, traits: traits, format: format)
 
         case .bot(let status):
             guard let status else {
@@ -629,6 +616,26 @@ extension SessionStripRules {
             chipMarkCache[key] = image
             return image
         }
+    }
+
+    /// [strip-quiet-chips] The bot's face at `slotSide`, a status dot cut into its lower trailing corner while live.
+    /// Not cached: the face can change any time (a new photo), and there is one Bot Chat tab per strip.
+    private static func faceMark(_ face: UIImage, status: SessionStripLeadingMark.Status?, slotSide: CGFloat,
+                                 traits: UITraitCollection, format: UIGraphicsImageRendererFormat) -> UIImage {
+        let canvas = CGSize(width: slotSide, height: slotSide)
+        return UIGraphicsImageRenderer(size: canvas, format: format).image { ctx in
+            face.draw(in: CGRect(origin: .zero, size: canvas))
+            guard let status else { return }
+            let badgeColor = (status == .working ? workingColor : unreadColor).resolvedColor(with: traits)
+            let badgeD = max(5, (slotSide * 0.38).rounded())
+            let badgeRect = CGRect(x: slotSide - badgeD + 1, y: slotSide - badgeD + 1, width: badgeD, height: badgeD)
+            ctx.cgContext.saveGState()
+            ctx.cgContext.setBlendMode(.clear)
+            UIBezierPath(ovalIn: badgeRect.insetBy(dx: -1.5, dy: -1.5)).fill()
+            ctx.cgContext.restoreGState()
+            badgeColor.setFill()
+            UIBezierPath(ovalIn: badgeRect).fill()
+        }.withRenderingMode(.alwaysOriginal)
     }
 }
 
@@ -678,6 +685,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     /// everything already fits) centers cleanly under the title instead of hanging lopsided on the left.
     private let phoneCluster = UIView()
     private var allCount = -1
+    private var allMore = -1
     private var phoneShowsAll = false
     // [mac-crisp] The Mac's pills start on the replies' left edge (the row adds 4).
     private lazy var scrollerToLeading = scroller.leadingAnchor.constraint(equalTo: view.leadingAnchor,
@@ -1250,7 +1258,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
             ? SessionStripRules.macDrawsStrip(bot: botEntry, sessions: entries, otherCount: others, onBotChat: onBotChat)
             : !entries.isEmpty
         let height: CGFloat = SessionStripPref.isOn && drawn ? stripHeight : 0
-        showAllCount(height > 0 ? others : 0)
+        showAllCount(height > 0 ? others : 0, drawn: entries.count)
         app?.setChatList(self, shown: appeared && (DeviceWord.isMac ? height > 0 : SessionStripPref.isOn))
         hasBanner = !tabs && height > 0
         view.isHidden = height == 0
@@ -1337,13 +1345,17 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     }
 
     /// [bot-chat-sessions] "All 14" at the strip's end, while the bot has chats besides its own.
-    private func showAllCount(_ count: Int) {
-        guard count != allCount else { return }
+    /// [strip-quiet-chips] The Mac says how many chats are not on a tab ("12 more ›"), or "All ›" once every one is;
+    /// the iPhone keeps "All N". The Mac draws no tick between it and + (the owner's pick showed none).
+    private func showAllCount(_ count: Int, drawn: Int = 0) {
+        let more = max(0, count - drawn)
+        guard count != allCount || (tabs && more != allMore) else { return }
         allCount = count
+        allMore = more
         let shows = count > 0
         if tabs {
             allChats.isHidden = !shows
-            rightRule.isHidden = !shows
+            rightRule.isHidden = true
             scrollerToNew.isActive = !shows
             scrollerToAll.isActive = shows
         } else {
@@ -1354,7 +1366,8 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         config.cornerStyle = .capsule
         config.contentInsets = tabs ? NSDirectionalEdgeInsets(top: dp(4), leading: dp(8), bottom: dp(4), trailing: dp(6))
             : NSDirectionalEdgeInsets(top: dp(4), leading: dp(6), bottom: dp(4), trailing: dp(8))
-        config.attributedTitle = AttributedString("All \(count)", attributes: AttributeContainer([.font: tabs ? macFont(weight: .medium) : phoneFont(weight: .medium)]))
+        let words = !tabs ? "All \(count)" : more > 0 ? "\(more) more" : "All"
+        config.attributedTitle = AttributedString(words, attributes: AttributeContainer([.font: tabs ? macFont(weight: .medium) : phoneFont(weight: .medium)]))
         let chevronSize: CGFloat = tabs ? (9.5 * max(MacIdiom.design, ChatTitleView.macChrome)).rounded() : 9.5
         config.image = UIImage(systemName: "chevron.right",
                                withConfiguration: UIImage.SymbolConfiguration(pointSize: chevronSize, weight: .semibold))
@@ -1362,7 +1375,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         config.imagePadding = 3
         config.baseForegroundColor = ChatPalette.label2
         allChats.configuration = config
-        allChats.accessibilityLabel = "All chats, \(count)"
+        allChats.accessibilityLabel = tabs && more > 0 ? "All chats, \(more) more" : "All chats, \(count)"
         allChats.toolTip = "All Chats"
     }
 
@@ -1424,8 +1437,9 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         let face = macFont(weight: weight)
         config.attributedTitle = AttributedString(entry.title, attributes: AttributeContainer([.font: face]))
         let iconInk: UIColor = entry.current ? ChatPalette.label : ChatPalette.label2
-        let slotSide = (12 * chrome).rounded()
-        config.image = SessionStrip.chipMark(for: entry, slotSide: slotSide, iconInk: iconInk, traits: traitCollection)
+        let slotSide = ((entry.isBotChat ? 16 : 12) * chrome).rounded()
+        config.image = SessionStrip.chipMark(for: entry, slotSide: slotSide, iconInk: iconInk, traits: traitCollection,
+                                             face: entry.isBotChat ? botFace(side: slotSide) : nil)
         config.imageColorTransformer = UIConfigurationColorTransformer { _ in iconInk }
         config.baseForegroundColor = (entry.current || live) ? ChatPalette.label : ChatPalette.label2
         config.cornerStyle = .fixed
@@ -1462,6 +1476,18 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         button.toolTip = entry.detail.isEmpty ? botTip : entry.title + "\n" + entry.detail
         if !entry.isBotChat { button.menu = tabMenu(entry) }
         return button
+    }
+
+    /// [strip-quiet-chips] The bot's own face (photo or drawn head), as the header shows it.
+    private func botFace(side: CGFloat) -> UIImage? {
+        guard let screen else { return nil }
+        let profile = screen.session.profile.isEmpty ? "default" : screen.session.profile
+        var head = app?.botStore?.bot(named: profile)?.head
+        #if DEBUG
+        if app == nil { head = (screen.session as? FakeChatSession)?.head }   // the lists demo's Mac captures
+        #endif
+        return BotFaces.shared.faceImage(profile: profile, raw: head, side: side, scale: max(1, traitCollection.displayScale),
+                                         dark: traitCollection.userInterfaceStyle == .dark, shape: .appIcon)
     }
 
     /// Subtle middot separating plain-text chat titles on iOS/iPad so multi-word names stay distinct without boxes.

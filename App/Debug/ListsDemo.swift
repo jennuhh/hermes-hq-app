@@ -34,6 +34,10 @@ enum ListsDemo {
             chat.titleAccessoryView = head
             ChatMenus.install(on: chat, account: nil) {}
             ChatDemo.installThreads(on: chat)   // [threads] -HQDemoThreads: its threads open in the Mac's pane
+            #if targetEnvironment(macCatalyst)
+            // [chat-header-capsule] The header's Browser button, so Mac captures show the whole capsule.
+            if UserDefaults.standard.bool(forKey: "HQDemoBrowserButton") { chat.onToggleInAppBrowser = {} }
+            #endif
             chat.makeInfoContent = { [weak session] in
                 session.map { ChatInfoSheet.makeContent(model: $0, account: nil, modelName: "claude-opus-4-5") }
             }

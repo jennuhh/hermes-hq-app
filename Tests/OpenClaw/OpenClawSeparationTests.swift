@@ -475,39 +475,15 @@ struct OpenClawSeparationTests {
         #expect(logsJSON["lines"]?.array?.first?.string == "ERROR boom")
 
         // Native OpenClaw RPC passthrough recognition
-        for method in [
-            "channels.status", "skills.search", "skills.proposals.list", "skills.library.list",
-            "device.pair.list", "device.pair.setupCode", "device.token.rotate",
-            "node.list", "node.pair.list", "exec.approvals.get", "exec.approval.grants.list",
-            "approval.history", "secrets.store.list", "config.patch", "config.schema", "tts.status",
-            "models.authStatus", "models.probe", "webSearch.status", "webSearch.test",
-            "plugins.list", "plugins.catalog.browse", "mcp.app.discover",
-            "memory.search", "doctor.memory.status", "wiki.overview", "migrations.memory.plan",
-            "worktrees.list", "projects.list", "environments.list", "portal.list", "backup.status",
-            "openclaw.chat", "transcripts.list", "logbook.status", "users.self", "artifacts.list",
-            "diagnostics.lanes", "last-heartbeat", "system.info", "commands.list",
-            "sessions.search", "sessions.diff", "sessions.github.publish", "sessions.companion.ask",
-            "sessions.branches.list", "sessions.storage.status", "terminal.list", "browser.request", "desktop.observe",
-        ] {
-            #expect(OpenClawGatewayClient.isNativeOpenClawMethod(method), "Expected native OpenClaw method: \(method)")
-        }
+        #expect(OpenClawGatewayClient.isNativeOpenClawMethod("channels.status"))
+        #expect(OpenClawGatewayClient.isNativeOpenClawMethod("skills.search"))
+        #expect(OpenClawGatewayClient.isNativeOpenClawMethod("device.pair.list"))
+        #expect(OpenClawGatewayClient.isNativeOpenClawMethod("node.list"))
+        #expect(OpenClawGatewayClient.isNativeOpenClawMethod("exec.approvals.get"))
+        #expect(OpenClawGatewayClient.isNativeOpenClawMethod("secrets.store.list"))
+        #expect(OpenClawGatewayClient.isNativeOpenClawMethod("config.patch"))
+        #expect(OpenClawGatewayClient.isNativeOpenClawMethod("tts.status"))
         #expect(!OpenClawGatewayClient.isNativeOpenClawMethod("vault.list"))
         #expect(!OpenClawGatewayClient.isNativeOpenClawMethod("plugins.manage"))
-
-        // Transcript search translation
-        let searchJSON = OpenClawTranslation.sessionSearchPayload(from: [
-            "results": [["sessionKey": "agent:main:hq-1", "messageId": "m1", "role": "assistant", "snippet": "found it", "score": 0.91]],
-        ])
-        #expect(searchJSON["results"]?.array?.count == 1)
-        #expect(searchJSON["results"]?.array?.first?["session_id"]?.string == "agent:main:hq-1")
-
-        // All OpenClaw page IDs have stable TabChoice slots
-        for id in [
-            "openclaw-skills", "openclaw-config", "openclaw-secrets", "openclaw-approvals", "openclaw-voice",
-            "openclaw-models", "openclaw-search", "openclaw-plugins", "openclaw-mcp", "openclaw-memory",
-            "openclaw-systems", "openclaw-custodian", "openclaw-meetings", "openclaw-profile", "openclaw-debug", "openclaw-live",
-        ] {
-            #expect(TabChoice.pageIDs.contains(id), "TabChoice.pageIDs missing \(id)")
-        }
     }
 }

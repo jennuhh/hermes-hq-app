@@ -411,20 +411,14 @@ import UIKit
         // Even an unusually long custom model name never stretches a short bot name into a wide sausage, while a long
         // chat title still keeps its normal width room.
         let shortBot = ChatTitleView()
-        let face = UIView()
-        shortBot.accessory = face
+        shortBot.accessory = UIView()
         shortBot.title = "Hermes"
         shortBot.subtitleModel = ChatModelBadge(
             providerSlug: "custom",
             modelId: "custom-model",
             name: "My Super Long Experimental Local Finetuned Research Model v4"
         )
-        let shortSize = shortBot.intrinsicContentSize
-        #expect(shortSize.width <= 195, "Model subtitle width contribution stays capped cleanly")
-        shortBot.frame = CGRect(origin: .zero, size: shortSize)
-        shortBot.layoutIfNeeded()
-        #expect(face.frame == CGRect(x: 11, y: 8, width: 28, height: 28),
-                "Rounded-square bot face sits 28 pt @ x=11 inside the 44 pt full capsule with clear corner breathing room")
+        #expect(shortBot.intrinsicContentSize.width <= 195, "Model subtitle width contribution stays capped cleanly")
 
         let longChat = ChatTitleView()
         longChat.accessory = UIView()

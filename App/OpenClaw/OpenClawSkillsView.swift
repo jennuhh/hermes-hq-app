@@ -22,29 +22,8 @@ final class OpenClawSkillsModel {
     enum Tab: String, CaseIterable, Identifiable {
         case installed = "Installed"
         case discover = "ClawHub"
-        case workshop = "Workshop"
-        case library = "Library"
         case tools = "Tools"
         var id: String { rawValue }
-    }
-
-    struct ProposalRow: Identifiable, Hashable {
-        var id: String
-        var title: String
-        var skillName: String
-        var kind: String
-        var status: String
-        var scanState: String
-        var revisionHash: String?
-    }
-
-    struct LibraryRow: Identifiable, Hashable {
-        var id: String
-        var slug: String
-        var name: String
-        var description: String
-        var revision: String
-        var shared: Bool
     }
 
     struct InstallOption: Identifiable, Hashable {
@@ -96,8 +75,6 @@ final class OpenClawSkillsModel {
     var tab: Tab = .installed
     var skills: [SkillItem] = []
     var hubResults: [HubItem] = []
-    var proposals: [ProposalRow] = []
-    var libraryEntries: [LibraryRow] = []
     var toolGroups: [ToolGroup] = []
     var searchQuery = ""
     var loading = false
@@ -134,45 +111,6 @@ final class OpenClawSkillsModel {
         if let tools = try? await client.call("tools.catalog", .object(params), timeout: .seconds(20)) {
             parseTools(tools)
         }
-        if let prop = try? await client.call("skills.proposals.list", .object(params), timeout: .seconds(15)) {
-            proposals = (prop["proposals"]?.array ?? []).compactMap { p in
-                guard let id = p["id"]?.string else { return nil }
-                return ProposalRow(
-                    id: id,
-                    title: p["title"]?.string ?? p["skillName"]?.string ?? id,
-                    skillName: p["skillName"]?.string ?? "",
-                    kind: p["kind"]?.string ?? "update",
-                    status: p["status"]?.string ?? "pending",
-                    scanState: p["scanState"]?.string ?? "pending",
-                    revisionHash: p["revisionHash"]?.string
-                )
-            }
-        }
-        if let lib = try? await client.call("skills.library.list", .object(["scope": .string("all")]), timeout: .seconds(15)) {
-            libraryEntries = (lib["entries"]?.array ?? []).compactMap { e in
-                guard let id = e["skillId"]?.string, let name = e["name"]?.string else { return nil }
-                return LibraryRow(
-                    id: id,
-                    slug: e["slug"]?.string ?? id,
-                    name: name,
-                    description: e["description"]?.string ?? "",
-                    revision: e["revision"]?.string ?? "",
-                    shared: e["shared"]?.bool ?? false
-                )
-            }
-        }
-    }
-
-    func proposalAction(_ prop: ProposalRow, method: String, label: String) async {
-        busyKey = prop.id; errorMessage = nil; noticeMessage = nil; defer { busyKey = nil }
-        var params: [String: JSONValue] = ["proposalId": .string(prop.id)]
-        if let hash = prop.revisionHash, !hash.isEmpty { params["expectedRevisionHash"] = .string(hash) }
-        if let agentId, !agentId.isEmpty { params["agentId"] = .string(agentId) }
-        do {
-            _ = try await client.call(method, .object(params), timeout: .seconds(30))
-            noticeMessage = "\(label) “\(prop.title)”."
-            await loadAll()
-        } catch { errorMessage = error.localizedDescription }
     }
 
     func searchHub() async {
@@ -368,10 +306,6 @@ struct OpenClawSkillsView: View {
                 installedSection
             case .discover:
                 discoverSection
-            case .workshop:
-                workshopSection
-            case .library:
-                librarySection
             case .tools:
                 toolsSection
             }
@@ -544,67 +478,6 @@ struct OpenClawSkillsView: View {
             }
         } header: {
             HQSectionLabel { Text("ClawHub Registry") }
-        }
-    }
-
-    @ViewBuilder
-    private var workshopSection: some View {
-        Section {
-            if model.proposals.isEmpty {
-                Text("No skill workshop proposals pending.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.proposals) { prop in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(prop.title).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                            Spacer()
-                            Text(prop.status.capitalized)
-                                .font(Font.hq(.caption).weight(.medium))
-                                .foregroundStyle(prop.status == "applied" ? Color.hqGreen : Color.hqOrange)
-                        }
-                        Text("\(prop.skillName) · \(prop.kind) · scan: \(prop.scanState)")
-                            .font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                        if prop.status == "pending" {
-                            HStack(spacing: 12) {
-                                Button("Evaluate") { Task { await model.proposalAction(prop, method: "skills.proposals.evaluate", label: "Evaluated") } }
-                                    .font(Font.hq(.caption)).disabled(model.busyKey != nil)
-                                Button("Apply") { Task { await model.proposalAction(prop, method: "skills.proposals.apply", label: "Applied") } }
-                                    .font(Font.hq(.caption)).disabled(model.busyKey != nil)
-                                Button("Reject", role: .destructive) { Task { await model.proposalAction(prop, method: "skills.proposals.reject", label: "Rejected") } }
-                                    .font(Font.hq(.caption)).disabled(model.busyKey != nil)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-        } header: {
-            HQSectionLabel { Text("Skill Workshop Proposals (\(model.proposals.count))") }
-        }
-    }
-
-    @ViewBuilder
-    private var librarySection: some View {
-        Section {
-            if model.libraryEntries.isEmpty {
-                Text("No personal or team skills saved in the Skill Library yet.")
-                    .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.libraryEntries) { entry in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(entry.name).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                            Spacer()
-                            Text(entry.shared ? "Team" : "Personal").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                        }
-                        if !entry.description.isEmpty {
-                            Text(entry.description).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
-                        }
-                    }
-                }
-            }
-        } header: {
-            HQSectionLabel { Text("Skill Library (\(model.libraryEntries.count))") }
         }
     }
 

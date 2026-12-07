@@ -66,66 +66,19 @@ import UIKit
             })
             return [gateway, settings]
         })
-        // OpenClaw-native Workspace rows (Terminal/Browser/Desktop, Systems & Worktrees, Ask OpenClaw Custodian).
-        PagesTabs.appendMoreRows(key: "openclaw.workspace", section: "workspace", header: "Workspace", order: 20) {
-            guard let model = M2Wiring.model, let account = model.account, account.isOpenClaw, model.gateway != nil else { return [] }
-            let live = MoreRow(id: "openclaw-live", title: "Terminal, Browser & Desktop", symbol: "apple.terminal.fill", image: nil,
-                               tile: UIColor(red: 0x48 / 255, green: 0x48 / 255, blue: 0x4A / 255, alpha: 1)) { [weak model] in
-                guard let model, let client = model.gateway, let account = model.account else { return nil }
-                return OpenClawLiveWorkspaceScreen.make(client: client, account: account)
-            }
-            let systems = MoreRow(id: "openclaw-systems", title: "Systems & Worktrees", symbol: "server.rack", image: nil,
-                                  tile: UIColor(red: 0x0A / 255, green: 0x84 / 255, blue: 1, alpha: 1)) { [weak model] in
-                guard let model, let client = model.gateway, let account = model.account else { return nil }
-                return OpenClawSystemsWorktreesScreen.make(client: client, account: account)
-            }
-            let custodian = MoreRow(id: "openclaw-custodian", title: "Ask OpenClaw", symbol: "wand.and.stars", image: nil,
-                                    tile: UIColor(red: 0xAF / 255, green: 0x52 / 255, blue: 0xDE / 255, alpha: 1)) { [weak model] in
-                guard let model, let client = model.gateway, let account = model.account else { return nil }
-                return OpenClawCustodianScreen.make(client: client, account: account)
-            }
-            return [live, systems, custodian]
-        }
-
-        // OpenClaw-native Insights rows (Memory & Wiki, Meetings & Logbook).
-        PagesTabs.appendMoreRows(key: "openclaw.insights", section: "insights", header: "Insights", order: 25) {
-            guard let model = M2Wiring.model, let account = model.account, account.isOpenClaw, model.gateway != nil else { return [] }
-            let memory = MoreRow(id: "openclaw-memory", title: "Memory & Wiki", symbol: "brain.head.profile", image: nil,
-                                 tile: UIColor(red: 0x8E / 255, green: 0x5C / 255, blue: 0xD9 / 255, alpha: 1)) { [weak model] in
-                guard let model, let client = model.gateway, let account = model.account else { return nil }
-                return OpenClawMemoryWikiScreen.make(client: client, account: account, bots: model.bots)
-            }
-            let meetings = MoreRow(id: "openclaw-meetings", title: "Meetings & Logbook", symbol: "text.bubble.fill", image: nil,
-                                   tile: UIColor(red: 0x00 / 255, green: 0xA2 / 255, blue: 0xB8 / 255, alpha: 1)) { [weak model] in
-                guard let model, let client = model.gateway, let account = model.account else { return nil }
-                return OpenClawMeetingsLogbookScreen.make(client: client, account: account)
-            }
-            return [memory, meetings]
-        }
-
         // Apps & Extensions:
         // - Hermes: Marketplace, Capabilities, Connectors, Composio (plus Messaging & Webhooks appended by MorePages).
-        // - OpenClaw: Skills & Tools, Plugins, MCP Servers (plus Channels appended by MorePages).
+        // - OpenClaw: Skills & Tools (Installed + ClawHub + Tools Catalog; plus Channels appended by MorePages).
         PagesTabs.registerMoreSection(MoreSection(id: "apps", header: "Apps & Extensions") {
             guard let model = M2Wiring.model else { return [] }
             if let account = model.account, account.isOpenClaw {
-                guard model.gateway != nil else { return [] }
+                guard let client = model.gateway else { return [] }
                 let skills = MoreRow(id: "openclaw-skills", title: "Skills & Tools", symbol: "sparkles", image: nil,
                                      tile: UIColor(red: 0x0A / 255, green: 0x84 / 255, blue: 1, alpha: 1)) { [weak model] in
                     guard let model, let client = model.gateway, let account = model.account else { return nil }
                     return OpenClawSkillsScreen.make(client: client, account: account)
                 }
-                let plugins = MoreRow(id: "openclaw-plugins", title: "Plugins", symbol: "puzzlepiece.extension.fill", image: nil,
-                                      tile: UIColor(red: 0x34 / 255, green: 0xC7 / 255, blue: 0x59 / 255, alpha: 1)) { [weak model] in
-                    guard let model, let client = model.gateway, let account = model.account else { return nil }
-                    return OpenClawPluginsScreen.make(client: client, account: account)
-                }
-                let mcp = MoreRow(id: "openclaw-mcp", title: "MCP Servers", symbol: "powerplug.fill", image: nil,
-                                  tile: UIColor(red: 1, green: 0x9F / 255, blue: 0x0A / 255, alpha: 1)) { [weak model] in
-                    guard let model, let client = model.gateway, let account = model.account else { return nil }
-                    return OpenClawMCPScreen.make(client: client, account: account)
-                }
-                return [skills, plugins, mcp]
+                return [skills]
             }
             var capabilities = MoreRow(id: "capabilities", title: "Capabilities", symbol: "square.grid.2x2.fill", image: nil,
                                        tile: UIColor(red: 0x0A / 255, green: 0x84 / 255, blue: 1, alpha: 1)) { [weak model] in
@@ -158,16 +111,6 @@ import UIKit
             guard let model = M2Wiring.model, let account = model.account else { return [] }
             if account.isOpenClaw {
                 guard model.gateway != nil else { return [] }
-                let models = MoreRow(id: "openclaw-models", title: "Model Providers", symbol: "cpu.fill", image: nil,
-                                     tile: UIColor(red: 0x0A / 255, green: 0x84 / 255, blue: 1, alpha: 1)) { [weak model] in
-                    guard let model, let client = model.gateway, let account = model.account else { return nil }
-                    return OpenClawModelsScreen.make(client: client, account: account)
-                }
-                let webSearch = MoreRow(id: "openclaw-search", title: "Web Search", symbol: "globe", image: nil,
-                                        tile: UIColor(red: 0x30 / 255, green: 0xB0 / 255, blue: 0xC7 / 255, alpha: 1)) { [weak model] in
-                    guard let model, let client = model.gateway, let account = model.account else { return nil }
-                    return OpenClawWebSearchScreen.make(client: client, account: account)
-                }
                 let config = MoreRow(id: "openclaw-config", title: "Gateway Config", symbol: "slider.horizontal.3", image: nil,
                                      tile: UIColor(red: 0x5E / 255, green: 0x5C / 255, blue: 0xE6 / 255, alpha: 1)) { [weak model] in
                     guard let model, let client = model.gateway, let account = model.account else { return nil }
@@ -188,17 +131,7 @@ import UIKit
                     guard let model, let client = model.gateway, let account = model.account else { return nil }
                     return OpenClawVoiceSettingsScreen.make(client: client, account: account)
                 }
-                let profile = MoreRow(id: "openclaw-profile", title: "Profile & Artifacts", symbol: "person.crop.square.fill", image: nil,
-                                      tile: UIColor(red: 0xFF / 255, green: 0x37 / 255, blue: 0x5F / 255, alpha: 1)) { [weak model] in
-                    guard let model, let client = model.gateway, let account = model.account else { return nil }
-                    return OpenClawProfileActivityScreen.make(client: client, account: account, bots: model.bots)
-                }
-                let debug = MoreRow(id: "openclaw-debug", title: "Debug & Diagnostics", symbol: "ant.fill", image: nil,
-                                    tile: UIColor(red: 0x63 / 255, green: 0x63 / 255, blue: 0x66 / 255, alpha: 1)) { [weak model] in
-                    guard let model, let client = model.gateway, let account = model.account else { return nil }
-                    return OpenClawDebugScreen.make(client: client, account: account)
-                }
-                return [models, webSearch, config, secrets, approvals, voice, profile, debug]
+                return [config, secrets, approvals, voice]
             }
             let passwords = MoreRow(id: "passwords", title: "Passwords", symbol: "key.fill", image: nil,
                                     tile: UIColor(red: 0x5E / 255, green: 0x5C / 255, blue: 0xE6 / 255, alpha: 1)) { [weak model] in

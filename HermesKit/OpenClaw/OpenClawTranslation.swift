@@ -1033,24 +1033,4 @@ nonisolated enum OpenClawTranslation {
         if let firstHost { out["host"] = .string(firstHost) }
         return .object(out)
     }
-
-    // MARK: Transcript Search (sessions.search -> /api/sessions/search)
-
-    static func sessionSearchPayload(from searchPayload: JSONValue) -> JSONValue {
-        let raw = searchPayload["results"]?.array ?? []
-        let mapped: [JSONValue] = raw.compactMap { r in
-            guard let key = r["sessionKey"]?.string ?? r["sessionId"]?.string, !key.isEmpty else { return nil }
-            var row: [String: JSONValue] = [
-                "session_id": .string(key),
-                "id": .string(key),
-                "snippet": .string(r["snippet"]?.string ?? ""),
-                "role": .string(r["role"]?.string ?? "assistant"),
-            ]
-            if let mid = r["messageId"]?.string { row["message_id"] = .string(mid) }
-            if let ts = unixSeconds(r["timestamp"]) { row["timestamp"] = .number(ts) }
-            if let score = r["score"]?.double { row["score"] = .number(score) }
-            return .object(row)
-        }
-        return .object(["results": .array(mapped)])
-    }
 }
