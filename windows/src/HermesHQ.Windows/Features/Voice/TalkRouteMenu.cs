@@ -91,6 +91,16 @@ public static class TalkRouteMenu
         AddEngineItem(modeSub, controller, TalkEngine.GrokLive, enabled: grokOffered);
         flyout.Items.Add(modeSub);
 
+        var pttToggle = new ToggleMenuFlyoutItem
+        {
+            Text = "Push-to-Talk (Hold to Speak)",
+            Icon = new FontIcon { Glyph = "\uE720" },
+            IsChecked = controller.IsPushToTalk,
+        };
+        AutomationProperties.SetAutomationId(pttToggle, "voice.menu.pushToTalk");
+        pttToggle.Click += (_, _) => controller.SetPushToTalk(pttToggle.IsChecked);
+        flyout.Items.Add(pttToggle);
+
         // Live voice picker when using GPT Live or Grok Live
         var prefEngine = controller.PreferredEngine;
         if (prefEngine.IsLive())

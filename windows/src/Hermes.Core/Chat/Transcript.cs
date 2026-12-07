@@ -632,21 +632,19 @@ public sealed class Transcript
 
     private static JsonNode? ToolArgsNode(JsonNode? p) => p.Get("args") ?? p.Get("arguments") ?? p.Get("input");
 
-    private static string? WholeCardArgsJson(string name, JsonNode? rawArgs)
-    {
-        var obj = rawArgs as JsonObject;
-        return AskCards.WholeArgsText(name, obj)
-            ?? DraftCards.WholeArgsText(name, obj)
-            ?? ShoppingCards.WholeArgsText(name, obj)
-            ?? TravelCards.WholeArgsText(name, obj)
-            ?? HistoryFold.ArgsJson(rawArgs);
-    }
+    private static string? WholeCardArgsJson(string name, JsonNode? rawArgs) =>
+        HistoryFold.WholeCardArgsJson(name, rawArgs);
 
     private void ToolStart(JsonNode? p)
     {
         var id = p.Text("tool_id") ?? $"tool-{++_localSeq}";
         var name = p.Text("name") ?? "tool";
         var rawArgs = ToolArgsNode(p);
+        if (HistoryFold.UnwrapDeferredCall(name, rawArgs) is { } unwrapped)
+        {
+            name = unwrapped.Name;
+            rawArgs = unwrapped.Args;
+        }
         var call = new ToolCall(id, name,
             HistoryFold.ArgsText(rawArgs) ?? p.Text("args_text") ?? p.Text("preview") ?? p.Text("context"),
             null, ToolState.Running, ArgsJson: WholeCardArgsJson(name, rawArgs) ?? p.Text("args_text"));
@@ -675,13 +673,20 @@ public sealed class Transcript
             var summary = p.Text("summary") ?? p.Text("result_text")
                 ?? HistoryFold.Summary(result is JsonValue ? J.AsString(result) : result?.ToJsonString());
             var rawArgs = ToolArgsNode(p);
-            var nextArgsJson = WholeCardArgsJson(call.Name, rawArgs) ?? p.Text("args_text");
+            var effectiveName = call.Name;
+            if (effectiveName == "tool_call" && HistoryFold.UnwrapDeferredCall(effectiveName, rawArgs) is { } unwrapped)
+            {
+                effectiveName = unwrapped.Name;
+                rawArgs = unwrapped.Args;
+            }
+            var nextArgsJson = WholeCardArgsJson(effectiveName, rawArgs) ?? p.Text("args_text");
             var argsJson = call.ArgsJson == null || (nextArgsJson != null && nextArgsJson.Length > call.ArgsJson.Length)
                 ? (nextArgsJson ?? call.ArgsJson)
                 : call.ArgsJson;
             var parts = m.Parts.ToList();
             parts[at] = new ToolPart(call with
             {
+                Name = effectiveName,
                 State = failed ? ToolState.Failed : ToolState.Done,
                 Summary = failed ? HistoryFold.Coerce(p.Get("error")) : summary,
                 DurationSeconds = p.Num("duration_s"),
@@ -690,7 +695,7 @@ public sealed class Transcript
                 ResultText = HistoryFold.Bounded(failed ? HistoryFold.Coerce(p.Get("error"))
                     : result is JsonValue ? J.AsString(result) : result?.ToJsonString() ?? p.Text("result_text")),
             });
-            if (GeneratedImages.FromComplete(call.Id, call.Name, p, failed) is { } picture) parts[at] = picture;
+            if (GeneratedImages.FromComplete(call.Id, effectiveName, p, failed) is { } picture) parts[at] = picture;
             _messages[i] = m with { Parts = parts, Revision = m.Revision + 1 };
             return;
         }

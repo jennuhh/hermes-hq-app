@@ -1574,6 +1574,19 @@ public sealed partial class MessageView : ContentControl
                 e.Click += (_, _) => _ = ReactToMessageAsync(owner, m.Id, chosen);
                 react.Items.Add(e);
             }
+            react.Items.Add(new MenuFlyoutSeparator());
+            var more = new MenuFlyoutSubItem { Text = "More Emojis" };
+            foreach (var emoji in MessageReactions.Extended)
+            {
+                var e = new ToggleMenuFlyoutItem { Text = $"{emoji}  {MessageReactions.Name(emoji)}", IsChecked = emoji == current };
+                var chosen = emoji;
+                e.Click += (_, _) => _ = ReactToMessageAsync(owner, m.Id, chosen);
+                more.Items.Add(e);
+            }
+            react.Items.Add(more);
+            var custom = new MenuFlyoutItem { Text = "Custom Emoji…", Icon = new FontIcon { Glyph = "\uE76E" } };
+            custom.Click += (_, _) => _ = PickCustomReactionAsync(owner, m.Id);
+            react.Items.Add(custom);
             menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(react);
         }
@@ -1648,6 +1661,29 @@ public sealed partial class MessageView : ContentControl
         {
             HermesHQ.Services.AppLog.Error("reactions", ex);
         }
+    }
+
+    private async Task PickCustomReactionAsync(ChatViewModel owner, string messageId)
+    {
+        if (XamlRoot == null) return;
+        var input = new TextBox
+        {
+            PlaceholderText = "Paste an emoji or press Win + .",
+            MaxLength = 32,
+        };
+        var dialog = new ContentDialog
+        {
+            Title = "React with Emoji",
+            Content = input,
+            PrimaryButtonText = "React",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        var result = await HermesHQ.Services.SafeDialog.ShowAsync(XamlRoot, dialog);
+        if (result != ContentDialogResult.Primary) return;
+        var emoji = input.Text.Trim();
+        if (string.IsNullOrEmpty(emoji) || new System.Globalization.StringInfo(emoji).LengthInTextElements > 16) return;
+        await ReactToMessageAsync(owner, messageId, emoji);
     }
 
     private void Act(MessageItem item, MessageMenuItem id)

@@ -1,6 +1,7 @@
 using Hermes.Core;
 using Hermes.Core.Briefs;
 using Hermes.Core.Model;
+using HermesHQ.Features.Notifications;
 using HermesHQ.Features.Transcript;
 using HermesHQ.Services;
 using HermesHQ.Shell;
@@ -27,6 +28,7 @@ public static class BriefsFeature
 
         PresenceMode.Store = FilePreferences.Shared;
         MainChatDeclutter.Store = FilePreferences.Shared;
+        SinceYouWereHere.Store = FilePreferences.Shared;
         Places.Register("briefs", typeof(BriefsPage));
 
         var place = Places.Get("briefs");
@@ -41,6 +43,7 @@ public static class BriefsFeature
         ChatExtensions.PartRenderers[typeof(ArchiveDividerPart)] = RenderArchiveDivider;
         ChatExtensions.PartRenderers[typeof(FoldedRunPart)] = RenderFoldedRunChip;
         ChatExtensions.OnOpen.Add(AttachPresenceMenu);
+        ChatExtensions.OnOpen.Add(AttachSinceAwayBanner);
 
         AppState.ClientChanged += BriefsHub.Use;
         if (AppState.Client is { } client) BriefsHub.Use(client);
@@ -104,6 +107,15 @@ public static class BriefsFeature
         AutomationProperties.SetAutomationId(toggle, "chat.more.presence-mode");
         toggle.Click += (_, _) => PresenceMode.IsEnabled = toggle.IsChecked;
 
+        var atDeskToggle = new ToggleMenuFlyoutItem
+        {
+            Text = "At Desk",
+            IsChecked = NotificationsFeature.AtDesk,
+            Icon = new FontIcon { Glyph = "\uE7F4" },
+        };
+        AutomationProperties.SetAutomationId(atDeskToggle, "chat.more.at-desk");
+        atDeskToggle.Click += (_, _) => NotificationsFeature.SetAtDesk(atDeskToggle.IsChecked);
+
         var clearTidy = new MenuFlyoutItem
         {
             Text = "Clear Tidy Divider",
@@ -116,6 +128,7 @@ public static class BriefsFeature
         if (ctx.MoreMenu.Items.Count > 0)
             ctx.MoreMenu.Items.Add(new MenuFlyoutSeparator());
         ctx.MoreMenu.Items.Add(toggle);
+        ctx.MoreMenu.Items.Add(atDeskToggle);
         ctx.MoreMenu.Items.Add(clearTidy);
 
         var closed = false;
@@ -127,17 +140,136 @@ public static class BriefsFeature
                 if (!closed && !AppShutdown.Stopping)
                 {
                     toggle.IsChecked = PresenceMode.IsEnabled;
+                    atDeskToggle.IsChecked = NotificationsFeature.AtDesk;
                     clearTidy.IsEnabled = MainChatDeclutter.GetTidyMark(scope) != null;
                 }
             });
         }
         PresenceMode.Changed += Sync;
+        NotificationsFeature.AtDeskChanged += Sync;
         MainChatDeclutter.Changed += Sync;
         ctx.Closed += () =>
         {
             closed = true;
             PresenceMode.Changed -= Sync;
+            NotificationsFeature.AtDeskChanged -= Sync;
             MainChatDeclutter.Changed -= Sync;
+        };
+    }
+
+    private static void AttachSinceAwayBanner(ChatContext ctx)
+    {
+        if (!ctx.IsBotChat || ctx.TopBanner is not { } host) return;
+        var ui = ctx.Page.DispatcherQueue;
+        var scope = $"{ctx.Session.Profile}|{ctx.Session.StoredId}";
+        var initialLastSeen = SinceYouWereHere.GetLastSeen(scope);
+        var store = BriefsHub.Current;
+        var closed = false;
+
+        void RenderBanner()
+        {
+            if (closed || AppShutdown.Stopping) return;
+            host.Children.Clear();
+            var s = store ?? BriefsHub.Current;
+            if (s == null) return;
+            var entries = s.Groups().SelectMany(g => g.Entries).ToList();
+            var summary = SinceYouWereHere.Build(entries, initialLastSeen, SinceYouWereHere.GetDismissedAt(scope), DateTimeOffset.UtcNow);
+            if (summary == null) return;
+
+            var grid = new Grid { ColumnSpacing = 8 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var openBtn = new Button
+            {
+                Style = Application.Current.Resources["QuietButtonStyle"] as Style,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(8, 4, 8, 4),
+                CornerRadius = new CornerRadius(10),
+            };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            row.Children.Add(new FontIcon
+            {
+                Glyph = "\uE823",
+                FontSize = 12,
+                Foreground = ThemeBrushes.Get("AccentFillColorDefaultBrush"),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            row.Children.Add(new TextBlock
+            {
+                Text = summary.Line,
+                FontSize = 12,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxLines = 1,
+                Foreground = ThemeBrushes.Get("TextFillColorPrimaryBrush"),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            row.Children.Add(new TextBlock
+            {
+                Text = "Open Briefs ›",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeBrushes.Get("AccentFillColorDefaultBrush"),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            openBtn.Content = row;
+            openBtn.Click += (_, _) =>
+            {
+                SinceYouWereHere.Dismiss(scope, summary.LatestTimestamp);
+                Navigator.Go(new PlaceDestination("briefs"));
+            };
+
+            var dismissBtn = new Button
+            {
+                Style = Application.Current.Resources["QuietButtonStyle"] as Style,
+                Padding = new Thickness(6, 4, 6, 4),
+                CornerRadius = new CornerRadius(10),
+                Content = new FontIcon
+                {
+                    Glyph = "\uE711",
+                    FontSize = 10,
+                    Foreground = ThemeBrushes.Get("HQLabel2Brush"),
+                },
+            };
+            AutomationProperties.SetName(dismissBtn, "Dismiss since you were here summary");
+            dismissBtn.Click += (_, _) => SinceYouWereHere.Dismiss(scope, summary.LatestTimestamp);
+
+            Grid.SetColumn(openBtn, 0);
+            Grid.SetColumn(dismissBtn, 1);
+            grid.Children.Add(openBtn);
+            grid.Children.Add(dismissBtn);
+
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(6, 4, 6, 4),
+                Background = ThemeBrushes.Get("HQSoftCardBrush"),
+                BorderBrush = ThemeBrushes.Get("HQSoftCardStrokeBrush"),
+                BorderThickness = new Thickness(1),
+                Child = grid,
+            };
+            AutomationProperties.SetAutomationId(card, "chat.since-you-were-here");
+            host.Children.Add(card);
+        }
+
+        void Refresh()
+        {
+            if (closed || AppShutdown.Stopping) return;
+            if (ui.HasThreadAccess) RenderBanner();
+            else ui.TryEnqueue(RenderBanner);
+        }
+
+        if (store != null) store.Changed += Refresh;
+        SinceYouWereHere.Changed += Refresh;
+        Refresh();
+
+        ctx.Closed += () =>
+        {
+            closed = true;
+            if (store != null) store.Changed -= Refresh;
+            SinceYouWereHere.Changed -= Refresh;
+            SinceYouWereHere.RecordSeen(scope, DateTimeOffset.UtcNow);
         };
     }
 

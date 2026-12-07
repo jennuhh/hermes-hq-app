@@ -21,10 +21,20 @@ public static class MessageReactions
     /// The six iOS Tapbacks, in Apple's order.
     public static readonly IReadOnlyList<string> Quick = ["❤️", "👍", "👎", "😂", "‼️", "❓"];
 
+    /// Wider reaction palette shown in the "More Emojis" submenu.
+    public static readonly IReadOnlyList<string> Extended =
+    [
+        "🔥", "🎉", "✨", "🥹", "😮", "😢", "🙏", "👀",
+        "💯", "🫶", "💀", "🤯", "🤝", "⚡", "🫠", "💜",
+    ];
+
     public static string Name(string emoji) => emoji switch
     {
         "❤️" => "Heart", "👍" => "Thumbs Up", "👎" => "Thumbs Down", "😂" => "Ha Ha", "‼️" => "Exclamation Marks",
-        "❓" => "Question Mark", _ => emoji,
+        "❓" => "Question Mark", "🔥" => "Fire", "🎉" => "Celebrate", "✨" => "Sparkles", "🥹" => "Holding Back Tears",
+        "😮" => "Surprised", "😢" => "Sad", "🙏" => "Grateful", "👀" => "Eyes", "💯" => "100",
+        "🫶" => "Heart Hands", "💀" => "Dead", "🤯" => "Mind Blown", "🤝" => "Deal", "⚡" => "Spark",
+        "🫠" => "Melting", "💜" => "Purple Heart", _ => emoji,
     };
 
     /// A reactions list, leniently: an array of {emoji, author, at}; malformed items skipped; an author twice keeps its

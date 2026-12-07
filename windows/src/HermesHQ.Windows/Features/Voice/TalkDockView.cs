@@ -32,6 +32,7 @@ public sealed class TalkDockView : UserControl
     private readonly Button _muteBtn;
     private readonly FontIcon _muteIcon;
     private readonly Button _centerBtn;
+    private readonly Button _pttBtn;
     private readonly Button _endBtn;
 
     // Notice dock controls (paused / stopped)
@@ -166,6 +167,32 @@ public sealed class TalkDockView : UserControl
         AutomationProperties.SetAutomationId(_centerBtn, "talk.dock.center");
         _centerBtn.Click += (_, _) => OnCenterAction();
 
+        _pttBtn = new Button
+        {
+            Content = "Hold to Talk",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Padding = new Thickness(12, 5, 12, 5),
+            CornerRadius = new CornerRadius(16),
+            Visibility = Visibility.Collapsed,
+        };
+        AutomationProperties.SetAutomationId(_pttBtn, "talk.dock.ptt");
+        AutomationProperties.SetName(_pttBtn, "Hold to Talk");
+        _pttBtn.PointerPressed += (_, e) =>
+        {
+            _pttBtn.CapturePointer(e.Pointer);
+            _controller.BeginPushToTalk();
+            e.Handled = true;
+        };
+        _pttBtn.PointerReleased += (_, e) =>
+        {
+            _pttBtn.ReleasePointerCapture(e.Pointer);
+            _controller.EndPushToTalk();
+            e.Handled = true;
+        };
+        _pttBtn.PointerCanceled += (_, _) => _controller.EndPushToTalk();
+        _pttBtn.PointerCaptureLost += (_, _) => _controller.EndPushToTalk();
+
         _endBtn = new Button
         {
             Content = "End",
@@ -184,6 +211,7 @@ public sealed class TalkDockView : UserControl
         controlsRow.Children.Add(_routeBtn);
         controlsRow.Children.Add(_muteBtn);
         controlsRow.Children.Add(_centerBtn);
+        controlsRow.Children.Add(_pttBtn);
         controlsRow.Children.Add(_endBtn);
 
         var mainBar = new Grid { ColumnSpacing = 12, MinHeight = 42 };
@@ -344,6 +372,16 @@ public sealed class TalkDockView : UserControl
         _centerBtn.Content = ctrl.CenterLabel;
         _centerBtn.Visibility = ctrl.Center != TalkDockCenter.None ? Visibility.Visible : Visibility.Collapsed;
         _centerBtn.IsEnabled = ctrl.CenterEnabled;
+
+        var ptt = _controller.IsPushToTalk;
+        _pttBtn.Visibility = ptt ? Visibility.Visible : Visibility.Collapsed;
+        if (ptt)
+        {
+            var held = _controller.IsPttHeld;
+            _pttBtn.Content = held ? "Listening… Release to Send" : "Hold to Talk";
+            _pttBtn.Background = ThemeBrushes.Get(held ? "AccentFillColorDefaultBrush" : "SubtleFillColorSecondaryBrush");
+            _pttBtn.Foreground = ThemeBrushes.Get(held ? "TextOnAccentFillColorPrimaryBrush" : "TextFillColorPrimaryBrush");
+        }
     }
 
     public void SetLevel(double level) => _visual.SetLevel(level);

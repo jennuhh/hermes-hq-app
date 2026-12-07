@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Hermes.Core;
 using Hermes.Core.Chat;
 using Hermes.Core.Groups;
@@ -53,7 +54,36 @@ public static class NotificationsFeature
     private static readonly DesktopPresence Presence = new(
         () => _client,
         () => _front && _active,
-        CurrentViewingChat);
+        CurrentViewingChat,
+        () => !AppShutdown.Stopping);
+
+    public static bool AtDesk => DesktopPresencePrefs.LoadAtDesk(FilePreferences.Shared);
+
+    public static event Action? AtDeskChanged;
+
+    public static void SetAtDesk(bool on)
+    {
+        if (AtDesk == on) return;
+        DesktopPresencePrefs.SaveAtDesk(FilePreferences.Shared, on);
+        Presence.Poke();
+        AtDeskChanged?.Invoke();
+        if (_client is { } client) _ = MirrorAtDeskAsync(client, on);
+    }
+
+    private static async Task MirrorAtDeskAsync(HermesClient client, bool on)
+    {
+        try
+        {
+            await client.Rpc.RequestAsync(
+                "config.set",
+                new JsonObject { ["key"] = "desktop_presence.at_desk", ["value"] = on },
+                TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Note("notify", $"at-desk config mirror skipped: {ex.GetType().Name}");
+        }
+    }
 
     private static ViewingChat? CurrentViewingChat()
     {
@@ -261,12 +291,18 @@ public static class NotificationsFeature
         client.Questions.Arrived += OnArrived;
         client.Questions.Removed += OnRemoved;
         SyncCardCapabilities(client);
+        if (AtDesk) _ = MirrorAtDeskAsync(client, true);
         WaitForShell();
     }
 
-    private static void OnRpcReconnected(bool _)
+    private static void OnRpcReconnected(bool restarted)
     {
-        if (_client is { } client) SyncCardCapabilities(client);
+        if (_client is { } client)
+        {
+            SyncCardCapabilities(client);
+            if (AtDesk) _ = MirrorAtDeskAsync(client, true);
+        }
+        Presence.Poke();
     }
 
     private static void SyncCardCapabilities(HermesClient client)
@@ -730,6 +766,25 @@ public static class NotificationsFeature
         stack.Children.Add(presenceHeader);
         stack.Children.Add(modeRow);
         stack.Children.Add(modeCaption);
+
+        var atDeskSwitch = new Microsoft.UI.Xaml.Controls.ToggleSwitch
+        {
+            Header = "At Desk (Opt-In)",
+            IsOn = AtDesk,
+            OnContent = "On",
+            OffContent = "Off",
+            Margin = new Thickness(0, 6, 0, 0),
+        };
+        var atDeskCaption = new Microsoft.UI.Xaml.Controls.TextBlock
+        {
+            Text = "Hold quiet phone reply routing and publish your opt-in at-desk state to the gateway while this PC is active.",
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = ThemeBrushes.Get("TextFillColorSecondaryBrush"),
+            FontSize = 12,
+        };
+        atDeskSwitch.Toggled += (_, _) => SetAtDesk(atDeskSwitch.IsOn);
+        stack.Children.Add(atDeskSwitch);
+        stack.Children.Add(atDeskCaption);
 
         stack.Children.Add(testBtn);
         if (_client is { } client)

@@ -240,6 +240,7 @@ public sealed class TalkController : IDisposable
         _endedCaption = null;
         _elapsedSeconds = 0;
         _level = 0;
+        IsPttHeld = false;
         _liveWordsText = LiveWordsText.Empty;
         _turns.Clear();
         _liveRecordTurns.Clear();
@@ -278,7 +279,11 @@ public sealed class TalkController : IDisposable
 
         if (engine.IsLive())
         {
-            _live = LiveTalkState.Initial with { CanFallbackToClassic = config.SttEnabled || (_liveWords?.IsAvailable == true) };
+            _live = LiveTalkState.Initial with
+            {
+                IsMuted = IsPushToTalk,
+                CanFallbackToClassic = config.SttEnabled || (_liveWords?.IsAvailable == true),
+            };
             DispatchLive(new LiveTalkInput.Connect());
         }
         else
@@ -286,6 +291,51 @@ public sealed class TalkController : IDisposable
             _classic = TalkLoopState.Initial with { SpeakReplies = TalkPrefs.SpeakReplies(_prefs) };
             DispatchClassic(new TalkLoopInput.Start());
         }
+    }
+
+    public bool IsPushToTalk => TalkPrefs.PushToTalk(_prefs);
+    public bool IsPttHeld { get; private set; }
+
+    public void SetPushToTalk(bool on)
+    {
+        TalkPrefs.SetPushToTalk(_prefs, on);
+        if (!on) IsPttHeld = false;
+        if (IsActive) SetMuted(on && !IsPttHeld);
+        Publish();
+    }
+
+    public void BeginPushToTalk()
+    {
+        if (!IsActive || !IsPushToTalk || IsPttHeld) return;
+        IsPttHeld = true;
+        var status = _engine.IsLive() ? _live.Status : _classic.Status;
+        if (status == TalkStatus.Speaking) Interrupt();
+        SetMuted(false);
+        Publish();
+    }
+
+    public void EndPushToTalk()
+    {
+        if (!IsActive || !IsPttHeld) return;
+        IsPttHeld = false;
+        if (_engine.IsLive())
+        {
+            if (_transport != null) _ = SendControlQuietly(_transport, LiveVoiceWire.AudioCommit());
+            SetMuted(true);
+        }
+        else
+        {
+            SendNow();
+            if (_classic.Status == TalkStatus.Listening) SetMuted(true);
+        }
+        Publish();
+    }
+
+    private void SetMuted(bool muted)
+    {
+        if (!IsActive) return;
+        var currentMuted = _engine.IsLive() ? _live.IsMuted : _classic.Status == TalkStatus.Muted;
+        if (currentMuted != muted) ToggleMute();
     }
 
     public void ToggleMute()
@@ -477,7 +527,11 @@ public sealed class TalkController : IDisposable
                 await _liveWords.StartAsync(ct);
             }
             if (_classic.Status is TalkStatus.Starting or TalkStatus.Paused)
+            {
                 DispatchClassic(new TalkLoopInput.Started());
+                if (IsPushToTalk && !IsPttHeld && _classic.Status == TalkStatus.Listening)
+                    DispatchClassic(new TalkLoopInput.MuteToggle());
+            }
         }
         catch (OperationCanceledException) { }
         catch (TalkCaptureException ex)
@@ -808,7 +862,7 @@ public sealed class TalkController : IDisposable
         var ct = _workCts?.Token ?? CancellationToken.None;
         try
         {
-            _capture.IsMuted = false;
+            _capture.IsMuted = _live.IsMuted;
             await _capture.StartAsync(ct);
         }
         catch (OperationCanceledException) { }
@@ -1121,6 +1175,7 @@ public sealed class TalkController : IDisposable
         _liveAssistantBuffer = "";
         _liveSpeakingStallSeconds = 0;
         _level = 0;
+        IsPttHeld = false;
         _silence.Reset();
     }
 
