@@ -360,13 +360,15 @@ public sealed partial class WorkspaceBar : Grid
             host.CanDrag = true;
             host.DragStarting += (_, e) =>
             {
-                e.Data.RequestedOperation = DataPackageOperation.Move;
+                PlaceWindow.BeginDrag(tab.Id, tab.TabId);
+                e.Data.RequestedOperation = DataPackageOperation.Move | DataPackageOperation.Copy;
                 e.Data.Properties[PlaceWindowPlacement.DragPropertyKey] = tab.Id;
                 e.Data.Properties[PlaceWindowPlacement.DragTabIdKey] = tab.TabId;
                 e.Data.SetText($"hermes-hq-place:{tab.Id}");
             };
             host.DropCompleted += (_, e) =>
             {
+                PlaceWindow.EndDrag();
                 if (e.DropResult == DataPackageOperation.None
                     && App.Window is { } mw
                     && PlaceWindow.GetCursorScreenPosition() is { } pt
@@ -393,28 +395,42 @@ public sealed partial class WorkspaceBar : Grid
 
     private void OnWorkspaceDragOver(object sender, DragEventArgs e)
     {
-        if (!e.DataView.Properties.ContainsKey(PlaceWindowPlacement.DragPropertyKey))
+        var placeId = PlaceWindow.ActiveDragPlaceId;
+        if (string.IsNullOrWhiteSpace(placeId))
         {
             e.AcceptedOperation = DataPackageOperation.None;
             return;
         }
-        e.AcceptedOperation = e.DataView.Properties.ContainsKey(PlaceWindowPlacement.DragTabIdKey)
+        e.AcceptedOperation = PlaceWindow.ActiveDragTabId != null
             ? DataPackageOperation.Move
             : DataPackageOperation.Copy;
+        e.DragUIOverride.IsCaptionVisible = true;
+        e.DragUIOverride.IsGlyphVisible = true;
         e.DragUIOverride.Caption = "Pin to Top Bar";
         var tint = ThemeService.Tokens.Tint;
-        _scroll.Background = new SolidColorBrush(ThemeService.ToColor(tint.Alpha(tint.A * 0.14)));
+        var highlight = new SolidColorBrush(ThemeService.ToColor(tint.Alpha(tint.A * 0.16)));
+        _scroll.Background = highlight;
+        Background = highlight;
+        e.Handled = true;
     }
 
-    private void OnWorkspaceDragLeave(object sender, DragEventArgs e) =>
+    private void OnWorkspaceDragLeave(object sender, DragEventArgs e)
+    {
         _scroll.Background = new SolidColorBrush(Colors.Transparent);
+        Background = new SolidColorBrush(Colors.Transparent);
+    }
 
     private void OnWorkspaceDrop(object sender, DragEventArgs e)
     {
         _scroll.Background = new SolidColorBrush(Colors.Transparent);
-        if (e.DataView.Properties.TryGetValue(PlaceWindowPlacement.DragPropertyKey, out var raw)
-            && raw is string placeId
-            && !string.IsNullOrWhiteSpace(placeId))
+        Background = new SolidColorBrush(Colors.Transparent);
+        var placeId = PlaceWindow.ActiveDragPlaceId;
+        if (string.IsNullOrWhiteSpace(placeId)
+            && e.DataView.Properties.TryGetValue(PlaceWindowPlacement.DragPropertyKey, out var raw)
+            && raw is string fallbackId)
+            placeId = fallbackId;
+        PlaceWindow.EndDrag();
+        if (!string.IsNullOrWhiteSpace(placeId))
         {
             PlaceDropped?.Invoke(placeId);
             e.Handled = true;

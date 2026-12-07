@@ -38,6 +38,25 @@ public sealed class PlaceWindow : Window
     private bool _pinned;
 
     public static event Action<string>? DockToTopBarRequested;
+    public static event Action<string?>? DragStateChanged;
+
+    public static string? ActiveDragPlaceId { get; private set; }
+    public static string? ActiveDragTabId { get; private set; }
+
+    public static void BeginDrag(string placeId, string? tabId = null)
+    {
+        ActiveDragPlaceId = placeId;
+        ActiveDragTabId = tabId;
+        DragStateChanged?.Invoke(placeId);
+    }
+
+    public static void EndDrag()
+    {
+        if (ActiveDragPlaceId == null && ActiveDragTabId == null) return;
+        ActiveDragPlaceId = null;
+        ActiveDragTabId = null;
+        DragStateChanged?.Invoke(null);
+    }
 
     public static bool Open(string placeId, PointInt32? dropAt = null, object? argument = null)
     {

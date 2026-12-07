@@ -85,6 +85,7 @@ public sealed partial class ShellPage : Page
         _workspaceBar.TabPopOutRequested += PopOutPlaceTab;
         _workspaceBar.TabTornOff += TearOffPlaceTab;
         PlaceWindow.DockToTopBarRequested += OnDockPlaceFromWindow;
+        PlaceWindow.DragStateChanged += OnPlaceDragStateChanged;
         WorkspaceBarHost.Children.Add(_workspaceBar);
         // [WIN-49] The Mac's selection mark on the sidebar (MacSelection): the accent while a click last landed here and
         // the window is in front, grey otherwise.
@@ -344,6 +345,7 @@ public sealed partial class ShellPage : Page
         ChatsUnderBotsRow.Changed -= Rebuild;
         Features.Notifications.NotificationsFeature.InAppBannerRequested -= OnInAppBanner;
         PlaceWindow.DockToTopBarRequested -= OnDockPlaceFromWindow;
+        PlaceWindow.DragStateChanged -= OnPlaceDragStateChanged;
         _bannerTimer?.Stop();
         ThemeService.Changed -= OnShellSurfaceChanged;
         WindowTransparency.Changed -= OnShellSurfaceChanged;
@@ -1054,6 +1056,7 @@ public sealed partial class ShellPage : Page
         if (_dragged is not (SidebarBot or SidebarPlace)) { e.Cancel = true; return; }
         if (_dragged is SidebarPlace sp)
         {
+            PlaceWindow.BeginDrag(sp.Place.Id);
             e.Data.Properties[PlaceWindowPlacement.DragPropertyKey] = sp.Place.Id;
             e.Data.SetText($"hermes-hq-place:{sp.Place.Id}");
             e.Data.RequestedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move
@@ -1075,6 +1078,7 @@ public sealed partial class ShellPage : Page
     {
         var dragged = _dragged;
         _dragged = null;
+        PlaceWindow.EndDrag();
         if (dragged == null || _hub == null || _actions == null) return;
         var target = RowAt(e.GetPosition(Sidebar));
         switch (dragged)
@@ -1107,6 +1111,7 @@ public sealed partial class ShellPage : Page
     {
         var dragged = _dragged;
         _dragged = null;
+        PlaceWindow.EndDrag();
         if (dragged is SidebarPlace sp
             && args.DropResult == Windows.ApplicationModel.DataTransfer.DataPackageOperation.None
             && App.Window is { } mw
@@ -1118,6 +1123,56 @@ public sealed partial class ShellPage : Page
         {
             PlaceWindow.Open(sp.Place.Id, pt);
         }
+    }
+
+    private void OnPlaceDragStateChanged(string? placeId)
+    {
+        if (_detached || AppShutdown.Stopping) return;
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            if (_detached || AppShutdown.Stopping) return;
+            var active = !string.IsNullOrEmpty(placeId);
+            PopOutDropZone.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+            if (!active)
+                PopOutDropZone.Background = ThemeBrushes.Get("HQSoftCardBrush");
+        });
+    }
+
+    private void PopOutDropZone_DragOver(object sender, DragEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(PlaceWindow.ActiveDragPlaceId))
+        {
+            e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.None;
+            return;
+        }
+        e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move;
+        e.DragUIOverride.IsCaptionVisible = true;
+        e.DragUIOverride.IsGlyphVisible = true;
+        e.DragUIOverride.Caption = "Open in New Window";
+        var tint = ThemeService.Tokens.Tint;
+        PopOutDropZone.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(ThemeService.ToColor(tint.Alpha(tint.A * 0.22)));
+        e.Handled = true;
+    }
+
+    private void PopOutDropZone_DragLeave(object sender, DragEventArgs e)
+    {
+        PopOutDropZone.Background = ThemeBrushes.Get("HQSoftCardBrush");
+    }
+
+    private void PopOutDropZone_Drop(object sender, DragEventArgs e)
+    {
+        PopOutDropZone.Background = ThemeBrushes.Get("HQSoftCardBrush");
+        PopOutDropZone.Visibility = Visibility.Collapsed;
+        var placeId = PlaceWindow.ActiveDragPlaceId;
+        var tabId = PlaceWindow.ActiveDragTabId;
+        PlaceWindow.EndDrag();
+        _dragged = null;
+        if (string.IsNullOrWhiteSpace(placeId)) return;
+
+        PlaceWindow.Open(placeId, PlaceWindow.GetCursorScreenPosition());
+        if (!string.IsNullOrEmpty(tabId))
+            CloseWorkspaceTab(tabId);
+        e.Handled = true;
     }
 
     private SidebarItem? RowAt(Windows.Foundation.Point point)
