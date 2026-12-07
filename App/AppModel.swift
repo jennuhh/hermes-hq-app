@@ -483,6 +483,7 @@ final class AppModel: AppServices {
         pushWaiting()
         let waiting = liveStatus?.waiting ?? []
         botStore?.setLiveStatus(working: liveStatus?.working ?? [], waiting: waiting)
+        pushSteps()
         // Issue #530: if the open chat transitioned to waiting (e.g. queue-only approval), pull pending approvals live.
         if let chat = focusedChat, let stored = chat.storedSessionId, waiting.contains(stored) {
             chat.promptsCameOnScreen()
@@ -792,12 +793,13 @@ final class AppModel: AppServices {
         // [activity] One store for the account: it hears every event once, for chats on screen or not.
         let activity = ActivityStore(client: client)
         activity.onLiveWorkChange = { [weak self] profile in self?.refreshWorking(profile) }
+        activity.onLiveSummaryChange = { [weak self] in self?.pushSteps() }
         activity.start()
         activity.setAppActive(!macOccluded)
         activityStore = activity
         if client.capabilities.contains(.pushRelay) {
             let ledger = WorkingLedgerWatch(client: client)       // [working-ledger]
-            ledger.onChange = { [weak self] in self?.pushRunning() }
+            ledger.onChange = { [weak self] in self?.pushRunning(); self?.pushSteps() }
             ledger.profiles = { [weak self] in self?.bots.map(\.id) ?? [] }   // [roster-working]
             workingLedger = ledger
         } else {
@@ -1409,6 +1411,26 @@ final class AppModel: AppServices {
     private func pushSteps() {
         var byBot: [String: [String: String]] = [:]   // profile → stored id ("" not stored yet) → words
         var bySession: [String: String] = [:]
+        // Background helpers / commands name themselves instead of bare "Working…" when no parent turn runs.
+        let activeTurns = runningSessions
+            .union(workingLedger?.storedIds ?? [])
+            .union(liveStatus?.working ?? [])
+        if let ledgerWork = workingLedger?.rosterWork {
+            for (storedId, work) in ledgerWork where !activeTurns.contains(storedId) {
+                guard let phrase = SubagentRules.liveWorkPhrase(runningHelpers: work.subagents, backgroundTasks: work.background) else { continue }
+                bySession[storedId] = phrase
+            }
+        }
+        if let entries = activityStore?.liveWorkSteps() {
+            for entry in entries {
+                let key = entry.storedId ?? ""
+                let parentRunning = turnWorking.busy(entry.profile).contains(key)
+                    || (entry.storedId.map { activeTurns.contains($0) } ?? false)
+                guard !parentRunning else { continue }
+                byBot[entry.profile, default: [:]][key] = entry.phrase
+                if let id = entry.storedId { bySession[id] = entry.phrase }
+            }
+        }
         for (runtime, words) in liveSteps.byRuntime {
             let owner: (profile: String, storedId: String?)
             if let tracked = runningChats[runtime] { owner = tracked }
@@ -1446,7 +1468,7 @@ final class AppModel: AppServices {
         let busy = turnWorking.busy(profile).union(activityStore?.liveWorkStoredIds(profile: profile) ?? [])
         botStore?.setWorkingChats(profile, busy)
         pushRunning()
-        liveSideChatsChanged()
+        pushSteps()
     }
 
     // MARK: - Chat hooks

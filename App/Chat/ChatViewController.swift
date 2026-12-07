@@ -4341,6 +4341,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         for cell in tableView.visibleCells where cell.bounds.height > tall {
             (cell as? ChatBaseCell)?.updateWindowRect(in: tableView)
         }
+        activity.viewportChanged()
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {

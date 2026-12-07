@@ -229,6 +229,38 @@ struct SubagentRulesTests {
                                  updatedAt: 100, durationSeconds: 4.2, inputTokens: 18200, outputTokens: 1300, toolCount: 9)
         #expect(SubagentRules.statsLine(s, now: 130) == "m · 4.0s · 9 tools · 19.5k tok · updated 30s ago")
     }
+
+    @Test func reconcileAdvancesUpdatedAtAndStreamWhenPollObservesProgress() {
+        var r = SubagentRoster()
+        let first = r.reconcile(children: [["subagent_id": "bg_1", "goal": "Build index", "status": "running",
+                                            "started_at": 100, "tool_count": 3, "last_tool": "terminal"]], now: 200)
+        #expect(first)
+        #expect(r.items[0].updatedAt == 100)
+        #expect(r.items[0].stream.map(\.text) == ["Terminal"])
+        // Identical poll leaves everything equal so poll backoff stays intact.
+        let same = r.reconcile(children: [["subagent_id": "bg_1", "goal": "Build index", "status": "running",
+                                           "started_at": 100, "tool_count": 3, "last_tool": "terminal"]], now: 205)
+        #expect(!same)
+        #expect(r.items[0].updatedAt == 100)
+        // New tool count / tool name advances updatedAt and appends the new tool entry.
+        let next = r.reconcile(children: [["subagent_id": "bg_1", "goal": "Build index", "status": "running",
+                                           "started_at": 100, "tool_count": 4, "last_tool": "read_file"]], now: 210)
+        #expect(next)
+        #expect(r.items[0].updatedAt == 210)
+        #expect(r.items[0].stream.map(\.text) == ["Terminal", "Read File"])
+    }
+
+    @Test func liveWorkPhraseDescribesHelpersAndBackgroundTasks() {
+        #expect(SubagentRules.liveWorkPhrase(runningHelpers: 0, queuedHelpers: 0, backgroundTasks: 0) == nil)
+        #expect(SubagentRules.liveWorkPhrase(runningHelpers: 1) == "1 helper working")
+        #expect(SubagentRules.liveWorkPhrase(runningHelpers: 2) == "2 helpers working")
+        #expect(SubagentRules.liveWorkPhrase(runningHelpers: 0, queuedHelpers: 1) == "1 helper queued")
+        #expect(SubagentRules.liveWorkPhrase(runningHelpers: 1, queuedHelpers: 1) == "2 helpers working")
+        #expect(SubagentRules.liveWorkPhrase(runningHelpers: 0, backgroundTasks: 1) == "1 background task")
+        #expect(SubagentRules.liveWorkPhrase(runningHelpers: 0, backgroundTasks: 3) == "3 background tasks")
+        #expect(SubagentRules.liveWorkPhrase(runningHelpers: 1, backgroundTasks: 2) == "1 helper working · 2 background tasks")
+        #expect(LiveSteps.line(SubagentRules.liveWorkPhrase(runningHelpers: 1)!) == "1 helper working…")
+    }
 }
 
 @Suite("Activity · task lists (V:store/todos.ts, V:lib/todos.ts)")

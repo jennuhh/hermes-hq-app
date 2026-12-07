@@ -246,6 +246,25 @@ struct ActivityStoreTests {
         #expect(client.calls("subagent.steer").count == 1)
         #expect(await store.interrupt(runtimeId: rid, subagentId: "sa_1") == false)
     }
+
+    @Test func liveWorkStepsTrackHelpersAndBackgroundCommands() {
+        var summaryChanges = 0
+        store.onLiveSummaryChange = { summaryChanges += 1 }
+        store.bind(runtimeId: rid, profile: "default", storedId: "s1")
+        #expect(store.liveWorkSteps().isEmpty)
+        event("subagent.start", ["goal": "Check fixtures", "task_count": 1, "task_index": 0, "subagent_id": "sa_1", "status": "running"])
+        #expect(summaryChanges == 1)
+        #expect(store.liveWorkSteps().map { "\($0.profile)|\($0.storedId ?? "")|\($0.phrase)" } == ["default|s1|1 helper working"])
+        event("subagent.start", ["goal": "Check more fixtures", "task_count": 2, "task_index": 1, "subagent_id": "sa_2", "status": "queued"])
+        #expect(summaryChanges == 2, "count increase notifies even when liveProfiles did not change")
+        #expect(store.liveWorkSteps().first?.phrase == "2 helpers working")
+        store.setProcessClaims(runtimeId: rid, profile: "default", storedId: "s1", [ProcessClaim(id: "proc_1", running: true)])
+        #expect(summaryChanges == 3)
+        #expect(store.liveWorkSteps().first?.phrase == "2 helpers working · 1 background task")
+        store.setProcessClaims(runtimeId: rid, profile: "default", storedId: "s1", [])
+        store.stopped(runtimeId: rid)
+        #expect(store.liveWorkSteps().isEmpty)
+    }
 }
 
 @MainActor

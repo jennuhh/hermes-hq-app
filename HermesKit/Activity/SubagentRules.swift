@@ -103,12 +103,21 @@ nonisolated struct SubagentRoster: Hashable, Sendable {
             var projected = SubagentRules.toProgress(payload, prev: prev, eventType: "", now: now)
             let started = (ActivityJSON.num(payload["started_at"]) ?? 0)
             projected.startedAt = started != 0 ? started : (prev?.startedAt ?? projected.startedAt)
-            projected.updatedAt = prev?.updatedAt ?? projected.startedAt
-            // A roster names the last tool, not a call running now: seed cold activity only.
+            // A roster names the last tool, not a call running now: seed cold activity and advance timestamps/steps
+            // only when a poll observes actual progress (keeping unchanged polls equal so backoff holds).
             let lastTool = ActivityJSON.str(payload["last_tool"])
-            if projected.stream.isEmpty && !lastTool.isEmpty {
-                projected.stream = [SubagentStreamEntry(at: projected.updatedAt, isError: false, kind: .tool,
-                                                        text: SubagentRules.formatTool(lastTool))]
+            let formattedLastTool = lastTool.isEmpty ? "" : SubagentRules.formatTool(lastTool)
+            let progressed = prev != nil && (
+                projected.toolCount != prev?.toolCount
+                || projected.status != prev?.status
+                || (!formattedLastTool.isEmpty && prev?.stream.last?.kind == .tool && prev?.stream.last?.text != formattedLastTool)
+            )
+            projected.updatedAt = progressed ? now : (prev?.updatedAt ?? projected.startedAt)
+            if !formattedLastTool.isEmpty, projected.stream.isEmpty || progressed {
+                projected.stream = SubagentRules.append(
+                    projected.stream,
+                    SubagentStreamEntry(at: projected.updatedAt, isError: false, kind: .tool, text: formattedLastTool)
+                )
             }
             if let index {
                 if next[index] != projected { next[index] = projected }
@@ -417,4 +426,26 @@ nonisolated enum SubagentRules {
     /// "1 helper" / "2 helpers": the chip's word, as its "Helpers finished" and the work line say (owner, 2026-10-28:
     /// "subagent" is a developer's word).
     static func chipWords(liveCount: Int) -> String { liveCount == 1 ? "1 helper" : "\(liveCount) helpers" }
+
+    /// Short live-work phrase for a Bots or Sessions row when helpers or background commands keep a chat working
+    /// without an active parent-turn tool step (`LiveSteps.line` capitalises and adds "…"). Keeps private helper goals
+    /// and shell commands off list rows and the Lock Screen.
+    static func liveWorkPhrase(runningHelpers: Int, queuedHelpers: Int = 0, backgroundTasks: Int = 0) -> String? {
+        let running = max(0, runningHelpers)
+        let queued = max(0, queuedHelpers)
+        let helpers = running + queued
+        let bg = max(0, backgroundTasks)
+        var parts: [String] = []
+        if helpers > 0 {
+            if running > 0 {
+                parts.append(helpers == 1 ? "1 helper working" : "\(helpers) helpers working")
+            } else {
+                parts.append(queued == 1 ? "1 helper queued" : "\(queued) helpers queued")
+            }
+        }
+        if bg > 0 {
+            parts.append(bg == 1 ? "1 background task" : "\(bg) background tasks")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
 }

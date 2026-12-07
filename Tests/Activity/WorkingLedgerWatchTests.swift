@@ -122,6 +122,7 @@ struct WorkingLedgerWatchTests {
         watch.profiles = { ["hermes-hq", "default", ""] }
         await watch.readOnce()
         #expect(watch.backgroundIds == ["desk", "kid"])
+        #expect(watch.rosterWork == ["desk": .init(subagents: 0, background: 2), "kid": .init(subagents: 1, background: 0)])
         #expect(watch.storedIds.isEmpty, "no turn runs")
         #expect(fake.calls("subagent.roster").count == 2, "one read per bot, the default once")
         #expect(fake.calls("subagent.roster").contains { $0.params == .object([:]) }, "the default bot asks with {}")
@@ -130,6 +131,7 @@ struct WorkingLedgerWatchTests {
         busy.withLock { $0 = false }
         await watch.readOnce()
         #expect(watch.backgroundIds.isEmpty)
+        #expect(watch.rosterWork.isEmpty)
     }
 
     /// [roster-working] A gateway without `subagent.roster` is left alone for a while; a failed read keeps the last word.

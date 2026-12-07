@@ -32,6 +32,8 @@ final class ActivityObservation {
 
     /// A bot gained or lost live work (its row says Working… while a chat of it has a running child, §8.4).
     var onLiveWorkChange: ((_ profile: String) -> Void)?
+    /// The live-work step summary (helper / background-task count) changed for at least one bound chat.
+    var onLiveSummaryChange: (() -> Void)?
 
     // MARK: State
 
@@ -74,6 +76,8 @@ final class ActivityObservation {
     private var liveProfiles: Set<String> = []
     /// "<profile>\u{1F}<stored id>" of the chats holding a live child.
     private var liveSessions: Set<String> = []
+    /// "<profile>\u{1F}<stored id>" → last published live-work step phrase (for `onLiveSummaryChange`).
+    private var liveStepSummaries: [String: String] = [:]
     /// `-32601` on this connection: never asked again until the next `gateway.ready`.
     private var listUnsupported = false
     private var controlUnsupported = false
@@ -138,6 +142,7 @@ final class ActivityObservation {
         observers = [:]
         liveProfiles = []
         liveSessions = []
+        liveStepSummaries = [:]
         display.forget()
         ticker.invalidate()
     }
@@ -203,6 +208,35 @@ final class ActivityObservation {
     var liveWorkStoredIds: Set<String> {
         Set(chats.values.filter { $0.roster.liveCount > 0 }.compactMap(\.storedId))
             .union(processes.values.filter { StaleWork.claimsRunning($0.claims) }.compactMap(\.storedId))          // [offline]
+    }
+
+    /// Live helper and background-command summary per bound chat, for list rows when no parent-turn tool step runs.
+    func liveWorkSteps() -> [(profile: String, storedId: String?, phrase: String)] {
+        struct Totals { var profile: String; var storedId: String?; var running = 0; var queued = 0; var background = 0 }
+        var byChat: [String: Totals] = [:]
+        for rid in Set(chats.keys).union(processes.keys) {
+            let chat = chats[rid]
+            let proc = processes[rid]
+            let profile = chat?.profile ?? proc?.profile ?? ""
+            let storedId = chat?.storedId ?? proc?.storedId
+            let live = chat?.roster.items.filter(\.isLive) ?? []
+            let running = live.filter { $0.status == .running }.count
+            let queued = live.filter { $0.status == .queued }.count
+            let background = proc?.claims.filter(\.running).count ?? 0
+            guard running > 0 || queued > 0 || background > 0 else { continue }
+            let key = "\(profile)\u{1F}\(storedId ?? "")"
+            var entry = byChat[key] ?? Totals(profile: profile, storedId: storedId)
+            entry.running += running
+            entry.queued += queued
+            entry.background += background
+            byChat[key] = entry
+        }
+        return byChat.keys.sorted().compactMap { key in
+            guard let entry = byChat[key],
+                  let phrase = SubagentRules.liveWorkPhrase(runningHelpers: entry.running, queuedHelpers: entry.queued,
+                                                            backgroundTasks: entry.background) else { return nil }
+            return (entry.profile, entry.storedId, phrase)
+        }
     }
 
     // MARK: Background-process claims [offline] (§6.6)
@@ -475,7 +509,11 @@ final class ActivityObservation {
         if !changed.isEmpty {
             AppLog.trace("jobs", "live work changed: \(changed.count) bot(s), \(now.count) now working (\(working.count) background)")
         }
+        let summaries = Dictionary(uniqueKeysWithValues: liveWorkSteps().map { ("\($0.profile)\u{1F}\($0.storedId ?? "")", $0.phrase) })
+        let summaryChanged = summaries != liveStepSummaries
+        liveStepSummaries = summaries
         for profile in changed { onLiveWorkChange?(profile) }
+        if summaryChanged { onLiveSummaryChange?() }
         updateListLoop()
         updateStalePoll()
     }

@@ -46,6 +46,10 @@ import UIKit
     private weak var helperStatusSheet: HelperStatusSheetViewController?
     private var helperRequestID: String?
     private var helperSheetSelected: String?
+    /// Inline `"<anchorId>|helpers"` row IDs on the latest turn that cover a live or failed helper; checked on scroll
+    /// in O(visibleCells) so a scrolled-off helper line surfaces in the Activity pill without rebuilding the plan.
+    private var trackedHelperAnchorRowIDs: Set<String> = []
+    private var lastVisibleHelperAnchors: Set<String> = []
     /// A done goal or a finished Previous tasks list you hid from the shelf (memory only, while the app runs; no
     /// gateway call). Keyed by the bot, the goal's title and start, or the list's items.
     private static var hiddenPieces: Set<String> = []
@@ -552,6 +556,21 @@ import UIKit
         refreshStepsSheet()
         openStepDetail?.refresh()
         refreshHelperStatusSheet()
+        if let a = provider?.activity,
+           a.hasLiveSubagents || !a.unreadHelperFailures.isEmpty || !unreadHelperFailures.isEmpty {
+            updateShelf(animated: true)
+        }
+    }
+
+    /// Re-evaluates whether a latest-turn helper's inline row scrolled out of sight so the Activity pill surfaces it.
+    func viewportChanged() {
+        guard installed, !shelfChanging, !trackedHelperAnchorRowIDs.isEmpty,
+              let chat, chat.view.window != nil else { return }
+        let visible = Set(chat.tableView.visibleCells.compactMap { ($0 as? ChatBaseCell)?.rowId })
+        guard !visible.isEmpty else { return }
+        let shown = trackedHelperAnchorRowIDs.intersection(visible)
+        guard shown != lastVisibleHelperAnchors else { return }
+        updateShelf(animated: true)
     }
 
     private func activityChanged() {
@@ -803,6 +822,7 @@ import UIKit
                 }
             }
         }
+        viewportChanged()
         return slid
     }
 
@@ -1064,7 +1084,28 @@ import UIKit
         let a = p.activity
         rememberHelpers(a)
         let hasHelpers = !a.subagents.isEmpty || !a.liveSubagents.isEmpty || !a.unreadHelperFailures.isEmpty || !unreadHelperFailures.isEmpty
-        let coveredHelpers: Set<String> = hasHelpers ? HelperStatusRows.Plan(chat.input()).coveredLiveIDs : []
+        var coveredHelpers: Set<String> = []
+        if hasHelpers {
+            let input = chat.input()
+            let plan = HelperStatusRows.Plan(input)
+            trackedHelperAnchorRowIDs = plan.latestHelperAnchorRowIDs(messages: input.messages)
+            let visible: Set<String>?
+            if chat.view.window != nil {
+                let ids = Set(chat.tableView.visibleCells.compactMap { ($0 as? ChatBaseCell)?.rowId })
+                visible = ids.isEmpty ? nil : ids
+            } else {
+                visible = nil
+            }
+            lastVisibleHelperAnchors = visible.map { trackedHelperAnchorRowIDs.intersection($0) } ?? trackedHelperAnchorRowIDs
+            coveredHelpers = plan.shelfCoveredIDs(visibleRowIDs: visible, messages: input.messages)
+            // Keep live helpers on the shelf while the user has the Helpers detail open (reading or steering).
+            if openPieces.contains(.subagents) {
+                for child in a.liveSubagents { coveredHelpers.remove(child.id) }
+            }
+        } else {
+            trackedHelperAnchorRowIDs = []
+            lastVisibleHelperAnchors = []
+        }
         let now = Date().timeIntervalSince1970
         let idle = !chat.session.isRunning
         var goal = a.control.capability == .unsupported ? nil : a.goal
@@ -1076,6 +1117,9 @@ import UIKit
         if p.activityStore != nil {
             unreadHelperFailures = Dictionary(a.unreadHelperFailures.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         } else {
+            for child in a.unreadHelperFailures where !readHelperFailures.contains(child.id) {
+                unreadHelperFailures[child.id] = child
+            }
             for child in a.subagents {
                 if child.status == .failed && !readHelperFailures.contains(child.id) {
                     unreadHelperFailures[child.id] = child
