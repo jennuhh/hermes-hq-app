@@ -1,5 +1,6 @@
 using Hermes.Core.Bots;
 using Hermes.Core.Sessions;
+using Hermes.Core.Settings;
 using HermesHQ.Features.Bots;
 using HermesHQ.Features.Settings;
 using HermesHQ.Features.Transcript;
@@ -168,6 +169,8 @@ public sealed class SessionStrip : UserControl
         StateChanged += OnExternalChanged;
         ThemeService.Changed -= OnThemeChanged;
         ThemeService.Changed += OnThemeChanged;
+        BackdropPrefs.Changed -= OnThemeChanged;
+        BackdropPrefs.Changed += OnThemeChanged;
         Refresh(force: true);
     }
 
@@ -176,6 +179,7 @@ public sealed class SessionStrip : UserControl
         SessionStripRules.Changed -= OnExternalChanged;
         StateChanged -= OnExternalChanged;
         ThemeService.Changed -= OnThemeChanged;
+        BackdropPrefs.Changed -= OnThemeChanged;
     }
 
     private void OnExternalChanged() => DispatcherQueue?.TryEnqueue(() => Refresh(force: true));
@@ -265,8 +269,10 @@ public sealed class SessionStrip : UserControl
         }
 
         Visibility = Visibility.Visible;
+        var glass = IsGlassBackdrop();
+        ApplyChromeLook(glass);
 
-        var fingerprint = BuildFingerprint(botEntry, sessionEntries, otherCount);
+        var fingerprint = BuildFingerprint(botEntry, sessionEntries, otherCount, glass);
         if (!force && fingerprint == _lastFingerprint) return;
         _lastFingerprint = fingerprint;
 
@@ -348,22 +354,32 @@ public sealed class SessionStrip : UserControl
             VerticalAlignment = VerticalAlignment.Center,
         });
 
-        var pillCorner = new CornerRadius(ThemeService.State.DesktopLook ? 5 : 6);
-        var restFill = entry.Current ? CurrentTabFill() : new SolidColorBrush(Colors.Transparent);
+        var glass = IsGlassBackdrop();
+        var dark = ThemeService.Dark;
+        var pillCorner = new CornerRadius(glass ? 10 : ThemeService.State.DesktopLook ? 5 : 6);
+        var restFill = entry.Current
+            ? (glass
+                ? new SolidColorBrush(ThemeService.ToColor(dark ? Rgba.Hex(0x443968, 0.82) : Rgba.White.Alpha(0.88)))
+                : CurrentTabFill())
+            : new SolidColorBrush(Colors.Transparent);
         var pill = new Border
         {
             Child = row,
             CornerRadius = pillCorner,
             Background = restFill,
+            BorderThickness = new Thickness(glass && entry.Current ? 1 : 0),
+            BorderBrush = glass && entry.Current
+                ? new SolidColorBrush(ThemeService.ToColor(dark ? Rgba.Hex(0x7E69B5, 0.48) : Rgba.Hex(0xD7C7F2, 0.65)))
+                : null,
             Margin = new Thickness(1, 3, 1, 3),
-            Padding = new Thickness(8, 3, 8, 3),
+            Padding = new Thickness(glass ? 10 : 8, 3, glass ? 10 : 8, 3),
             VerticalAlignment = VerticalAlignment.Stretch,
         };
 
         var chrome = new Grid { VerticalAlignment = VerticalAlignment.Stretch };
         chrome.Children.Add(pill);
 
-        if (entry.Current)
+        if (entry.Current && !glass)
         {
             chrome.Children.Add(new Border
             {
@@ -391,7 +407,10 @@ public sealed class SessionStrip : UserControl
 
         if (!entry.Current)
         {
-            button.PointerEntered += (_, _) => pill.Background = ThemeBrushes.Get("SubtleFillColorSecondaryBrush");
+            var hoverFill = glass
+                ? (Brush)new SolidColorBrush(ThemeService.ToColor(dark ? Rgba.White.Alpha(0.10) : Rgba.White.Alpha(0.42)))
+                : ThemeBrushes.Get("SubtleFillColorSecondaryBrush");
+            button.PointerEntered += (_, _) => pill.Background = hoverFill;
             button.PointerExited += (_, _) => pill.Background = restFill;
         }
 
@@ -531,9 +550,49 @@ public sealed class SessionStrip : UserControl
     private static string ScopeKey(string profile) =>
         $"{AppState.Client?.AccountId ?? ""}\u001F{SessionStripRules.NormalizeProfile(profile)}";
 
-    private static string BuildFingerprint(SessionStripEntry? bot, IReadOnlyList<SessionStripEntry> sessions, int otherCount)
+    private static bool IsGlassBackdrop()
+    {
+        var state = ThemeService.State;
+        if (state.DesktopLook || ThemeService.SystemHighContrast || GlassShell.SystemReduceTransparency) return false;
+        if (state.AppliedBubbleStyle != BubbleStyle.Glass) return false;
+        var app = BackdropPainter.Prefs.Load(BackdropPlace.App);
+        var chats = BackdropPainter.Prefs.Load(BackdropPlace.Chats);
+        return chats.EffectiveSource(app) != null;
+    }
+
+    private void ApplyChromeLook(bool glass)
+    {
+        var dark = ThemeService.Dark;
+        if (glass)
+        {
+            _frame.MaxWidth = 900;
+            _frame.HorizontalAlignment = HorizontalAlignment.Stretch;
+            _frame.Margin = new Thickness(12, 2, 12, 6);
+            _frame.Padding = new Thickness(8, 2, 8, 2);
+            _frame.CornerRadius = new CornerRadius(14);
+            _frame.BorderThickness = new Thickness(1);
+            _frame.Background = new SolidColorBrush(ThemeService.ToColor(
+                dark ? Rgba.Hex(0x28213D, 0.52) : Rgba.White.Alpha(0.46)));
+            _frame.BorderBrush = new SolidColorBrush(ThemeService.ToColor(
+                dark ? Rgba.Hex(0xE8DCFF, 0.18) : Rgba.White.Alpha(0.68)));
+            _leftRule.Opacity = _rightRule.Opacity = 0.35;
+        }
+        else
+        {
+            _frame.MaxWidth = double.PositiveInfinity;
+            _frame.Margin = new Thickness(0);
+            _frame.Padding = new Thickness(8, 0, 10, 0);
+            _frame.CornerRadius = new CornerRadius(0);
+            _frame.BorderThickness = new Thickness(0, 0, 0, 1);
+            _frame.Background = null;
+            _frame.BorderBrush = ThemeBrushes.Get("CardStrokeColorDefaultBrush");
+            _leftRule.Opacity = _rightRule.Opacity = 1.0;
+        }
+    }
+
+    private static string BuildFingerprint(SessionStripEntry? bot, IReadOnlyList<SessionStripEntry> sessions, int otherCount, bool glass)
     {
         static string Part(SessionStripEntry? e) => e == null ? "-" : $"{e.Id}|{e.Title}|{e.Working}|{e.Unread}|{e.Current}|{e.Pinned}|{e.Detail}";
-        return $"{ThemeService.Dark}|{ThemeService.State.DesktopLook}|{otherCount}|{Part(bot)}|{string.Join(";", sessions.Select(Part))}";
+        return $"{ThemeService.Dark}|{ThemeService.State.DesktopLook}|{ThemeService.State.AppliedBubbleStyle}|{glass}|{otherCount}|{Part(bot)}|{string.Join(";", sessions.Select(Part))}";
     }
 }
