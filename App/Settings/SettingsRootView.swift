@@ -247,8 +247,8 @@ final class SettingsRootModel {
                 && ($0.id != "app:new-chat-project" || (!openClaw && newChatKeyProjects.count > 1))
                 && (($0.id != "app:plugin-update-checks" && $0.id != "app:check-plugin-updates") || canUpdatePlugins)
         }
-        let status = !openClaw && SettingsHooks.commandCenter?() != nil ? [SettingsSearch.statusEntry] : []   // [macpass-settings2]
-        let moved = openClaw ? [] : Self.movedFromMoreEntries()
+        let status = SettingsHooks.commandCenter?() != nil ? [SettingsSearch.statusEntry] : []   // [macpass-settings2]
+        let moved = Self.movedFromMoreEntries()
         return SettingsSearch.results(query, in: index + status + moved)
     }
 
@@ -913,7 +913,10 @@ struct SettingsRootView: View {
     #if targetEnvironment(macCatalyst)
     /// More's setup pages, as this gateway has them (a page its Hermes lacks shows dimmed in More; here it's left out).
     static func movedFromMore() -> [MoreRow] {
-        let ids = ["profiles", "messaging", "webhooks", "import-sessions"]
+        let isOpenClaw = MainTabController.current?.pages?.account?.isOpenClaw == true
+        let ids = isOpenClaw
+            ? ["openclaw-config", "openclaw-secrets", "openclaw-approvals", "openclaw-voice", "openclaw-skills", "messaging", "profiles", "command-center", "import-sessions"]
+            : ["profiles", "messaging", "webhooks", "import-sessions"]
         let rows = MainTabController.current?.pages?.moreSections().flatMap { $0.rows() } ?? []
         return ids.compactMap { id in rows.first { $0.id == id && !$0.dimmed } }
     }
@@ -1302,6 +1305,63 @@ struct SettingsRootView: View {
                         .accessibilityIdentifier("settings.config.voice")
                 }
             }
+
+            if model.isOpenClaw, let app = model.services as? AppModel, let client = app.gateway, let account = app.account {
+                Section {
+                    NavRow(title: "Gateway Config", systemImage: "slider.horizontal.3") {
+                        router.push(OpenClawConfigScreen.make(client: client, account: account))
+                    }
+                    .accessibilityIdentifier("settings.openclaw.config")
+                    NavRow(title: "Exec Approvals", systemImage: "checkmark.shield") {
+                        router.push(OpenClawExecApprovalsScreen.make(client: client, account: account))
+                    }
+                    .accessibilityIdentifier("settings.openclaw.approvals")
+                    NavRow(title: "Voice & Speech", systemImage: "waveform") {
+                        router.push(OpenClawVoiceSettingsScreen.make(client: client, account: account))
+                    }
+                    .accessibilityIdentifier("settings.openclaw.voice")
+                    NavRow(title: "Devices & Nodes", systemImage: "desktopcomputer") {
+                        router.push(OpenClawGatewayControlScreen.make(client: client, account: account, initialTab: .devices))
+                    }
+                    .accessibilityIdentifier("settings.openclaw.devices")
+                    NavRow(title: "Status, Updates & Logs", systemImage: "gauge.with.dots.needle.67percent") {
+                        router.push(OpenClawGatewayControlScreen.make(client: client, account: account, initialTab: .status))
+                    }
+                    .accessibilityIdentifier("settings.openclaw.status")
+                } header: { HQSectionLabel {
+                    Text("OpenClaw")
+                } }
+            }
+        }
+
+        if model.shows(.accounts), model.isOpenClaw, let app = model.services as? AppModel, let client = app.gateway, let account = app.account {
+            Section {
+                NavRow(title: "Secrets & Env", systemImage: "key") {
+                    router.push(OpenClawSecretsScreen.make(client: client, account: account))
+                }
+                .accessibilityIdentifier("settings.openclaw.secrets")
+            } header: {
+                if !model.twoColumn { HQSectionLabel { Text("Secrets & Environment") } }
+            }
+        }
+
+        if model.shows(.tools), model.isOpenClaw, let app = model.services as? AppModel, let client = app.gateway, let account = app.account {
+            Section {
+                NavRow(title: "Skills & Tools", systemImage: "sparkles") {
+                    router.push(OpenClawSkillsScreen.make(client: client, account: account))
+                }
+                .accessibilityIdentifier("settings.openclaw.skills")
+                NavRow(title: "Channels", systemImage: "message") {
+                    router.push(OpenClawChannelsScreen.make(client: client, account: account))
+                }
+                .accessibilityIdentifier("settings.openclaw.channels")
+                NavRow(title: "Agent Files & Workspace", systemImage: "folder") {
+                    router.push(OpenClawAgentFilesScreen.make(client: client, account: account, bots: app.bots))
+                }
+                .accessibilityIdentifier("settings.openclaw.files")
+            } header: {
+                if !model.twoColumn { HQSectionLabel { Text("Skills & Channels") } }
+            }
         }
 
         if model.shows(.accounts), model.configStore != nil, !model.isOpenClaw {
@@ -1408,7 +1468,7 @@ struct SettingsRootView: View {
 /// [mac-ui-issues] Settings' categories on the Mac (`SettingsRootModel.twoColumn`).
 enum SettingsCategory: String, CaseIterable, Identifiable {
     case general, appearance, chat, gateway, accounts, tools, about
-    static let openClawCases: [SettingsCategory] = [.general, .appearance, .chat, .about]
+    static let openClawCases: [SettingsCategory] = [.general, .appearance, .chat, .gateway, .accounts, .tools, .about]
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -1419,6 +1479,15 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .accounts: "Accounts & Keys"
         case .tools: "Bots & Tools"
         case .about: "About"
+        }
+    }
+    func title(isOpenClaw: Bool) -> String {
+        guard isOpenClaw else { return title }
+        switch self {
+        case .gateway: return "OpenClaw"
+        case .accounts: return "Secrets & Env"
+        case .tools: return "Skills & Channels"
+        default: return title
         }
     }
     var symbol: String {
@@ -1597,7 +1666,7 @@ struct SettingsCategoryColumn: View {
                         .font(.system(size: DeviceWord.isMac ? MacIcon.rowSize : HQFont.scaled(16)))   // a11y-font-ok: as above
                         .foregroundStyle(Color.hqTintText)
                         .frame(width: dp(30))
-                    Text(category.title)
+                    Text(category.title(isOpenClaw: model.isOpenClaw))
                         .font(Font.hq(.body).weight(on && !DeviceWord.isMac ? .semibold : .regular))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(1)

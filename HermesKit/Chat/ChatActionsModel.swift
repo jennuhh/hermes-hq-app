@@ -76,7 +76,10 @@ nonisolated enum ChatMenuModel {
 
     /// More ▸: Files, Changes, then Branch in New Chat and Export Chat (UX study #73; a .json file) when there are messages.
     static func more(_ s: ChatMenuState) -> [ChatMenuRow] {
-        guard !s.openClaw else { return [] }
+        if s.openClaw {
+            guard !s.empty else { return [] }
+            return [row(.export, "Export Chat…", "square.and.arrow.down", writing: true, s)]
+        }
         var out = [row(.files, "Files", "folder", s), row(.changes, "Changes", "plus.forwardslash.minus", s)]
         if !s.empty, s.taskChat {
             out.append(row(.export, "Export Chat…", "square.and.arrow.down", writing: true, s))

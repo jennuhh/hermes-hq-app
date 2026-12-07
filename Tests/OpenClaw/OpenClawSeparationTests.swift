@@ -95,20 +95,24 @@ private func makeHermesAccount(id: String = "https://hermes.example|alice") -> G
 @MainActor
 struct OpenClawSeparationTests {
 
-    @Test("OpenClaw stock capabilities omit Hermes-only config, voice, browser, kanban, push, and plugin surfaces")
+    @Test("OpenClaw stock capabilities include full OpenClaw RPCs and omit Hermes-only surfaces")
     func openClawCapabilitiesOmitHermesOnlyFeatures() {
         let oc = GatewayCapabilities.openClawStock
         #expect(oc.contains(.profiles))
+        #expect(oc.contains(.profileConfigure))
         #expect(oc.contains(.sessions))
         #expect(oc.contains(.chat))
         #expect(oc.contains(.execApprovals))
         #expect(oc.contains(.inlineAttachments))
         #expect(oc.contains(.cronJobs))
+        #expect(oc.contains(.skills))
+        #expect(oc.contains(.channels))
+        #expect(oc.contains(.configEdit))
+        #expect(oc.contains(.workspaceFiles))
+        #expect(oc.contains(.voiceTalk))
 
         // Hermes-only capabilities must stay excluded on stock OpenClaw.
-        #expect(!oc.contains(.configEdit))
         #expect(!oc.contains(.passwordVault))
-        #expect(!oc.contains(.voiceTalk))
         #expect(!oc.contains(.watchBrowser))
         #expect(!oc.contains(.botScreen))
         #expect(!oc.contains(.terminal))
@@ -120,7 +124,6 @@ struct OpenClawSeparationTests {
         #expect(!oc.contains(.uiPreferencesSync))
         #expect(!oc.contains(.composio))
         #expect(!oc.contains(.starMap))
-        #expect(!oc.contains(.workspaceFiles))
 
         // Hermes retains every capability.
         #expect(GatewayCapabilities.allHermes.contains(.configEdit))
@@ -191,8 +194,12 @@ struct OpenClawSeparationTests {
             #expect(model.searchResults.isEmpty, "Disconnected OpenClaw SettingsRootModel returned \(model.searchResults.map(\.id)) for '\(q)'")
         }
 
-        // Category column hides Hermes, Accounts & Keys, and Bots & Tools.
-        #expect(SettingsCategory.openClawCases == [.general, .appearance, .chat, .about])
+        // Category column exposes OpenClaw gateway, secrets, and skills/channels categories with OpenClaw titles.
+        #expect(SettingsCategory.openClawCases == [.general, .appearance, .chat, .gateway, .accounts, .tools, .about])
+        #expect(SettingsCategory.gateway.title(isOpenClaw: true) == "OpenClaw")
+        #expect(SettingsCategory.accounts.title(isOpenClaw: true) == "Secrets & Env")
+        #expect(SettingsCategory.tools.title(isOpenClaw: true) == "Skills & Channels")
+        #expect(SettingsCategory.gateway.title(isOpenClaw: false) == "Hermes")
     }
 
     @Test("MoreSearch actions hide Hermes-only actions on OpenClaw")
@@ -216,7 +223,7 @@ struct OpenClawSeparationTests {
         #expect(!ChatMenuModel.rows(ocState).contains(where: { $0.id == .pin }))
         #expect(ChatMenuModel.rows(ocState).contains(where: { $0.id == .rename }))
         #expect(ChatMenuModel.rows(ocState).contains(where: { $0.id == .unread }))
-        #expect(ChatMenuModel.more(ocState).isEmpty)
+        #expect(ChatMenuModel.more(ocState).map(\.id) == [.export])
         #expect(ChatMenuModel.danger(ocState).map(\.id) == [.delete])
 
         let hermesState = ChatMenuState(pinned: false, unread: false, archived: false, botChat: false, taskChat: false, empty: false, offline: false, openClaw: false)
@@ -260,17 +267,19 @@ struct OpenClawSeparationTests {
         #expect(legacyDecoded?.engine == nil)
     }
 
-    @Test("BotInfoModel hides Hermes Brain, Artifacts, and Voice/Screen actions on OpenClaw")
+    @Test("BotInfoModel enables Brain and SOUL on OpenClaw while hiding Hermes Artifacts and Voice/Screen actions")
     func botInfoModelSeparatedByEngine() {
         let bot = Bot(id: "main", name: "Main", role: "Assistant", preview: nil, lastActive: nil,
                       isWorking: false, unread: false, pinned: false, pinOrder: nil, sectionName: nil,
                       hidden: false, canonicalSessionId: nil, head: nil)
-        let services = MockSeparationServices(account: makeOpenClawAccount(), connection: .offline(reason: "timeout"), bots: [bot])
+        let ocAccount = makeOpenClawAccount()
+        let services = MockSeparationServices(account: ocAccount, connection: .offline(reason: "timeout"), bots: [bot])
+        services.gateway = MockOpenClawTestClient(account: ocAccount, capabilities: .openClawStock)
         let model = BotInfoModel(botId: bot.id, fallback: bot, services: services)
 
         #expect(model.isOpenClaw == true)
-        #expect(model.tabs == [BotInfoTab.about, BotInfoTab.chats, BotInfoTab.settings])
-        #expect(!model.soulAvailable)
+        #expect(model.tabs == [BotInfoTab.about, BotInfoTab.brain, BotInfoTab.chats, BotInfoTab.settings])
+        #expect(model.soulAvailable)
         #expect(!model.modelPagesAvailable)
         #expect(!model.memoAvailable)
         #expect(!model.talkAvailable)
@@ -287,33 +296,37 @@ struct OpenClawSeparationTests {
         #expect(TabOrderPage.kanbanChoice(makeHermesAccount()) != nil)
     }
 
-    @Test("PagesTabs and MorePages hide Marketplace, Kanban, Artifacts, and all Hermes More pages on disconnected OpenClaw")
+    @Test("PagesTabs and MorePages expose OpenClaw-native pages while hiding Hermes-only pages")
     func pagesTabsAndMorePagesHiddenOnOpenClaw() {
         let ocAccount = makeOpenClawAccount()
         let services = MockSeparationServices(account: ocAccount, connection: .offline(reason: "timeout"))
         let client = MockOpenClawTestClient(account: ocAccount, capabilities: .openClawStock)
         services.gateway = client
 
-        MorePages.installCommandCenter()
+        MorePages.install()
         let host = UITabBarController()
         let pages = PagesTabs(services: services, makeChat: { _ in UIViewController() }, host: host)
 
         #expect(pages.kanbanStore == nil)
         #expect(pages.artifactsStore == nil)
-        #expect(pages.jobsStore?.readOnlyGateway == true)
-        #expect(MorePages.shown.isEmpty)
-        #expect(SettingsHooks.commandCenter?() == nil)
+        #expect(pages.jobsStore?.readOnlyGateway == false)
+        #expect(Set(MorePages.shown.map(\.id)) == MorePages.openClawPageIDs)
+        #expect(SettingsHooks.commandCenter?() != nil)
 
-        // None of the Hermes-only More rows (Marketplace, Capabilities, Kanban, Artifacts, Tiles, MorePages) appear.
+        // None of the Hermes-only More rows appear.
         let moreRowIDs = Set(pages.moreSections().flatMap { $0.rows() }.map(\.id))
         let forbidden: Set<String> = [
             "marketplace", "capabilities", "connectors", "composio", "passwords",
             "kanban", "artifacts", "pinned", "quick-actions",
-            "profiles", "messaging", "files", "review", "tasks", "terminal",
-            "command-center", "usage", "spawn-tree", "star-map", "webhooks", "import-sessions",
+            "review", "tasks", "terminal", "spawn-tree", "star-map", "webhooks",
         ]
         let leaked = moreRowIDs.intersection(forbidden)
-        #expect(leaked.isEmpty, "Disconnected OpenClaw More tab leaked Hermes rows: \(leaked)")
+        #expect(leaked.isEmpty, "OpenClaw More tab leaked Hermes rows: \(leaked)")
+
+        // OpenClaw-native More pages are exposed.
+        for expected in ["files", "messaging", "usage", "profiles", "command-center", "import-sessions"] {
+            #expect(moreRowIDs.contains(expected), "OpenClaw More tab missing '\(expected)'")
+        }
 
         // Tab 3 (Kanban/Artifacts) is not built on OpenClaw.
         #expect(!pages.tabs.contains(where: { $0.tabBarItem.tag == HQTab.workspace.rawValue }))
@@ -383,5 +396,94 @@ struct OpenClawSeparationTests {
         #expect(OpenClawTranslation.openClawThinkingLevel(from: "low") == "low")
         #expect(OpenClawTranslation.openClawThinkingLevel(from: "high") == "high")
         #expect(OpenClawTranslation.openClawThinkingLevel(from: "max") == "xhigh")
+    }
+
+    @Test("OpenClaw Cron CRUD, Skills array, Usage analytics, Logs, Workspace, and Catalog translations")
+    func openClawFullRPCTranslations() {
+        // Cron list -> CronJob decoding
+        let cronRaw: JSONValue = [
+            "jobs": [
+                [
+                    "id": "job-1",
+                    "name": "Morning Digest",
+                    "enabled": true,
+                    "agentId": "main",
+                    "schedule": ["kind": "cron", "expr": "0 8 * * *"],
+                    "payload": ["kind": "agentTurn", "message": "Summarize news", "model": "anthropic/claude-sonnet-4"],
+                    "delivery": ["mode": "announce", "channel": "telegram"],
+                    "state": ["lastRunStatus": "ok", "nextRunAtMs": 1_765_000_000_000],
+                ],
+            ],
+        ]
+        let jobsJSON = OpenClawTranslation.cronJobsPayload(from: cronRaw)
+        let decodedJobs = CronJob.list(jobsJSON)
+        #expect(decodedJobs.count == 1)
+        #expect(decodedJobs.first?.name == "Morning Digest")
+        #expect(decodedJobs.first?.schedule?.expr == "0 8 * * *")
+        #expect(decodedJobs.first?.prompt == "Summarize news")
+        #expect(decodedJobs.first?.provider == "anthropic")
+        #expect(decodedJobs.first?.model == "claude-sonnet-4")
+        #expect(decodedJobs.first?.deliver == "telegram")
+        #expect(decodedJobs.first?.lastStatus == "ok")
+
+        // Cron add schedule parsing
+        let addEvery = OpenClawTranslation.openClawCronAddParams(
+            from: ["name": "Ping", "prompt": "Check health", "schedule": "every 30m", "deliver": "local"],
+            profile: "ops"
+        )
+        #expect(addEvery["schedule"]?["kind"]?.string == "every")
+        #expect(addEvery["schedule"]?["everyMs"]?.int == 1_800_000)
+        #expect(addEvery["agentId"]?.string == "ops")
+        #expect(addEvery["delivery"]?["mode"]?.string == "none")
+
+        // Skills top-level array
+        let skillsArr = OpenClawTranslation.skillsPayload(from: [
+            "skills": [["name": "github", "skillKey": "github", "description": "GitHub CLI", "disabled": false, "eligible": true]],
+        ])
+        #expect(skillsArr.array?.count == 1)
+        #expect(skillsArr.array?.first?["name"]?.string == "github")
+        #expect(skillsArr.array?.first?["enabled"]?.bool == true)
+
+        // Usage analytics -> UsageReport
+        let usageJSON = OpenClawTranslation.usageAnalyticsPayload(
+            costPayload: [
+                "totals": ["input": 1000, "output": 500, "totalCost": 0.42],
+                "daily": [["date": "2026-12-07", "input": 1000, "output": 500, "totalCost": 0.42]],
+            ],
+            sessionsUsagePayload: [
+                "aggregates": [
+                    "sessionCount": 3,
+                    "byModel": [["model": "claude-sonnet-4", "count": 3, "totals": ["input": 1000, "output": 500, "totalCost": 0.42]]],
+                    "tools": ["tools": [["name": "exec", "count": 7]]],
+                ],
+            ],
+            days: 30
+        )
+        let report = UsageReport(json: usageJSON, asked: 30)
+        #expect(report.tokens == 1500)
+        #expect(report.sessions == 3)
+        #expect(report.daily.count == 1)
+        #expect(report.models.first?.id == "claude-sonnet-4")
+        #expect(report.skills.first?.id == "exec")
+
+        // Logs filtering
+        let logsJSON = OpenClawTranslation.logsPayload(
+            from: ["file": "gw.log", "lines": ["INFO ok", "WARN slow", "ERROR boom"]],
+            levelFilter: "ERROR"
+        )
+        #expect(logsJSON["lines"]?.array?.count == 1)
+        #expect(logsJSON["lines"]?.array?.first?.string == "ERROR boom")
+
+        // Native OpenClaw RPC passthrough recognition
+        #expect(OpenClawGatewayClient.isNativeOpenClawMethod("channels.status"))
+        #expect(OpenClawGatewayClient.isNativeOpenClawMethod("skills.search"))
+        #expect(OpenClawGatewayClient.isNativeOpenClawMethod("device.pair.list"))
+        #expect(OpenClawGatewayClient.isNativeOpenClawMethod("node.list"))
+        #expect(OpenClawGatewayClient.isNativeOpenClawMethod("exec.approvals.get"))
+        #expect(OpenClawGatewayClient.isNativeOpenClawMethod("secrets.store.list"))
+        #expect(OpenClawGatewayClient.isNativeOpenClawMethod("config.patch"))
+        #expect(OpenClawGatewayClient.isNativeOpenClawMethod("tts.status"))
+        #expect(!OpenClawGatewayClient.isNativeOpenClawMethod("vault.list"))
+        #expect(!OpenClawGatewayClient.isNativeOpenClawMethod("plugins.manage"))
     }
 }

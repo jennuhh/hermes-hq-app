@@ -250,10 +250,10 @@ final class BotInfoModel {
     /// Whether the active gateway is a stock OpenClaw gateway (read-only agent info; hides Hermes-only config/editing).
     var isOpenClaw: Bool { services.account?.isOpenClaw == true }
 
-    /// [tabs] The tabs this sheet has (no Artifacts without a gateway's pages to read; no Hermes Brain tab on OpenClaw).
+    /// [tabs] The tabs this sheet has (no Artifacts without a gateway's pages to read; Brain works on both Hermes & OpenClaw).
     var tabs: [BotInfoTab] {
         BotInfoTab.allCases.filter {
-            if isOpenClaw, $0 == .brain || $0 == .artifacts { return false }
+            if isOpenClaw, $0 == .artifacts { return false }
             return $0 != .artifacts || artifactsView() != nil
         }
     }
@@ -429,7 +429,7 @@ final class BotInfoModel {
         return MorePages.Context(services: services, pages: pages, client: client, account: account, makeChat: makeChat)
     }
 
-    var soulAvailable: Bool { !isOpenClaw && instructionsContext != nil }
+    var soulAvailable: Bool { instructionsContext != nil }
 
     func openSoul() {
         guard let navigation = host?.navigationController, let context = instructionsContext else { return }
@@ -504,7 +504,21 @@ final class BotInfoModel {
 
     func openSkills() {
         guard let navigation = host?.navigationController else { return }
+        if isOpenClaw, let app = services as? AppModel, let client = app.gateway, let account = app.account {
+            let page = OpenClawSkillsScreen.make(client: client, account: account, agentId: botId)
+            page.navigationItem.largeTitleDisplayMode = .never
+            navigation.pushViewController(page, animated: true)
+            return
+        }
         let page = CapabilitiesViewController(services: services, profile: botId, tab: .skills, botLocked: true)   // this bot's, no switching away
+        page.navigationItem.largeTitleDisplayMode = .never
+        navigation.pushViewController(page, animated: true)
+    }
+
+    func openAgentFiles() {
+        guard let navigation = host?.navigationController,
+              let app = services as? AppModel, let client = app.gateway, let account = app.account else { return }
+        let page = OpenClawAgentFilesScreen.make(client: client, account: account, bots: services.bots, initialAgentId: botId)
         page.navigationItem.largeTitleDisplayMode = .never
         navigation.pushViewController(page, animated: true)
     }
@@ -545,15 +559,13 @@ final class BotInfoController: UIHostingController<HQScaledRoot<BotInfoView>> {
         })
         close.accessibilityIdentifier = "bot-info.close"
         navigationItem.hqPlaceClose(close)   // [mac] Stress test 2026-10-28 #55: trailing on the Mac, after Edit
-        if !model.isOpenClaw {
-            let edit = UIBarButtonItem.hqWord("Edit", action: UIAction { [weak self] _ in
-                guard let self else { return }
-                self.navigationController?.pushViewController(EditBotController(info: self), animated: true)
-            })
-            edit.accessibilityIdentifier = "bot-info.edit"
-            navigationItem.rightBarButtonItem = edit
-            editItem = edit
-        }
+        let edit = UIBarButtonItem.hqWord("Edit", action: UIAction { [weak self] _ in
+            guard let self else { return }
+            self.navigationController?.pushViewController(EditBotController(info: self), animated: true)
+        })
+        edit.accessibilityIdentifier = "bot-info.edit"
+        navigationItem.rightBarButtonItem = edit
+        editItem = edit
         model.onHeaderFolded = { [weak self] folded in self?.showFoldedTitle(folded) }
     }
 
@@ -932,15 +944,15 @@ struct BotInfoSettingsTab: View {
             } }
             .disabled(!model.online)
             .opacity(model.online ? 1 : 0.5)
+        }
 
-            if BotExtrasRules.canDelete(isDefault: model.isDefault) {
-                Section {
-                    Button("Delete Bot", role: .destructive) { model.delete(source: nil) }
-                        .accessibilityIdentifier("bot-info.delete")
-                        .hqMacFormButton(destructive: true)   // [macpass-settings r2] a red push button under the form, as Sign Out
-                }
-                .disabled(!model.online)
+        if BotExtrasRules.canDelete(isDefault: model.isDefault) {
+            Section {
+                Button("Delete Bot", role: .destructive) { model.delete(source: nil) }
+                    .accessibilityIdentifier("bot-info.delete")
+                    .hqMacFormButton(destructive: true)   // [macpass-settings r2] a red push button under the form, as Sign Out
             }
+            .disabled(!model.online)
         }
 
         Section {
@@ -1112,9 +1124,10 @@ struct BotInfoModelSection: View {
         // [page-tabs] On its own tab, titled Brain: no "Brain" header over it (UX #118's rule, as Theme's grid), and the
         // models apart from what it knows and is told.
         Section {
-            link("Skills", id: "bot-info.skills") { model.openSkills() }
+            link(model.isOpenClaw ? "Skills & Tools" : "Skills", id: "bot-info.skills") { model.openSkills() }
             // UX study #190: the instructions editor, also here and not only under More › Bot Profiles.
             if model.soulAvailable { link("Instructions", id: "bot-info.soul") { model.openSoul() } }
+            if model.isOpenClaw { link("Agent Files & Workspace", id: "bot-info.agent-files") { model.openAgentFiles() } }
         } footer: { HQSectionFooter {
             if model.soulAvailable { Text(BotInfoWords.instructionsFooter(botName: model.bot.name)) }
         } }

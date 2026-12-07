@@ -113,7 +113,6 @@ nonisolated enum BotExtrasRules {
             }
         }
         BotMenuHooks.providers[.delete] = { bot, host in
-            guard (host as? BotsViewController)?.organizer?.services.account?.isOpenClaw != true else { return nil }
             guard let editing = ((host as? BotsViewController)?.organizer?.settings)?.botEditing,
                   BotExtrasRules.canDelete(isDefault: editing.isDefault(bot)) else { return nil }
             // [macpass] It asks first, so on the Mac it reads "Delete Bot…" (as Chat's "Delete Chat…").

@@ -123,12 +123,38 @@ enum MorePages {
         }
     }
 
+    /// More pages available on OpenClaw gateways (either OpenClaw-native screens or bridged 1-to-1).
+    static let openClawPageIDs: Set<String> = [
+        "files", "messaging", "usage", "profiles", "command-center", "import-sessions",
+    ]
+
     /// The row for `page`, nil while it has no factory, no gateway, or its route is missing on this gateway.
     /// [mac-audit] Owner 2026-11-02 (#21): on the Mac a missing page's row stays, dimmed, with "Update Hermes" at its
     /// end, so a Mac's source list doesn't change shape between gateways and says why the page isn't there. It still
     /// opens the page, which explains. The iPhone leaves it out (D-M16).
     static func row(_ page: Page) -> MoreRow? {
-        guard let context, !context.account.isOpenClaw, let factory = factories[page.id] else { return nil }
+        guard let context else { return nil }
+        if context.account.isOpenClaw {
+            guard openClawPageIDs.contains(page.id) else { return nil }
+            let title = page.id == "messaging" ? "Channels" : page.title
+            return MoreRow(id: page.id, title: title, symbol: page.symbol, image: nil, tile: color(page.tile)) {
+                guard let ctx = MorePages.context else { return nil }
+                let controller: UIViewController?
+                switch page.id {
+                case "files":
+                    controller = OpenClawAgentFilesScreen.make(client: ctx.client, account: ctx.account, bots: ctx.bots)
+                case "messaging":
+                    controller = OpenClawChannelsScreen.make(client: ctx.client, account: ctx.account)
+                case "command-center":
+                    controller = OpenClawGatewayControlScreen.make(client: ctx.client, account: ctx.account)
+                default:
+                    controller = factories[page.id]?(ctx)
+                }
+                controller?.navigationItem.largeTitleDisplayMode = .never
+                return controller
+            }
+        }
+        guard let factory = factories[page.id] else { return nil }
         if page.id == "tasks", TasksHub.isOff(context.account) { return nil }   // [tasks] Settings › Tasks is off
         let missing = MoreAvailability.unavailable(context.account).contains(page.id)
         if missing && !DeviceWord.isMac { return nil }

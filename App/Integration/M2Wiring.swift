@@ -66,10 +66,20 @@ import UIKit
             })
             return [gateway, settings]
         })
-        // Apps & Extensions: Marketplace, Capabilities, Connectors, Composio (plus Messaging & Webhooks appended by MorePages).
-        // Hermes-only: OpenClaw gateways do not run the Nous Research Marketplace, Hermes Capabilities, MCP Connectors, or Composio.
+        // Apps & Extensions:
+        // - Hermes: Marketplace, Capabilities, Connectors, Composio (plus Messaging & Webhooks appended by MorePages).
+        // - OpenClaw: Skills & Tools (Installed + ClawHub + Tools Catalog; plus Channels appended by MorePages).
         PagesTabs.registerMoreSection(MoreSection(id: "apps", header: "Apps & Extensions") {
-            guard let model = M2Wiring.model, model.account?.isOpenClaw != true else { return [] }
+            guard let model = M2Wiring.model else { return [] }
+            if let account = model.account, account.isOpenClaw {
+                guard let client = model.gateway else { return [] }
+                let skills = MoreRow(id: "openclaw-skills", title: "Skills & Tools", symbol: "sparkles", image: nil,
+                                     tile: UIColor(red: 0x0A / 255, green: 0x84 / 255, blue: 1, alpha: 1)) { [weak model] in
+                    guard let model, let client = model.gateway, let account = model.account else { return nil }
+                    return OpenClawSkillsScreen.make(client: client, account: account)
+                }
+                return [skills]
+            }
             var capabilities = MoreRow(id: "capabilities", title: "Capabilities", symbol: "square.grid.2x2.fill", image: nil,
                                        tile: UIColor(red: 0x0A / 255, green: 0x84 / 255, blue: 1, alpha: 1)) { [weak model] in
                 guard let model else { return nil }
@@ -94,10 +104,35 @@ import UIKit
             }
             return [market, capabilities, connectors] + (ConnectAppsFeature.isOn ? [composio] : [])
         })
-        // System: admin, secrets & bot management (Bot Profiles, Passwords, Status & Maintenance, Import Sessions).
-        // Hermes-only: OpenClaw does not expose Hermes's credential vault.
+        // System:
+        // - Hermes: Passwords (+ Bot Profiles, Status & Maintenance, Import Sessions).
+        // - OpenClaw: Gateway Config, Secrets & Env, Exec Approvals, Voice & Speech (+ Bot Profiles, Status & Maintenance, Import Sessions).
         PagesTabs.registerMoreSection(MoreSection(id: "system", header: "System") {
-            guard let model = M2Wiring.model, let account = model.account, !account.isOpenClaw else { return [] }
+            guard let model = M2Wiring.model, let account = model.account else { return [] }
+            if account.isOpenClaw {
+                guard model.gateway != nil else { return [] }
+                let config = MoreRow(id: "openclaw-config", title: "Gateway Config", symbol: "slider.horizontal.3", image: nil,
+                                     tile: UIColor(red: 0x5E / 255, green: 0x5C / 255, blue: 0xE6 / 255, alpha: 1)) { [weak model] in
+                    guard let model, let client = model.gateway, let account = model.account else { return nil }
+                    return OpenClawConfigScreen.make(client: client, account: account)
+                }
+                let secrets = MoreRow(id: "openclaw-secrets", title: "Secrets & Env", symbol: "key.fill", image: nil,
+                                      tile: UIColor(red: 0xFF / 255, green: 0x9F / 255, blue: 0x0A / 255, alpha: 1)) { [weak model] in
+                    guard let model, let client = model.gateway, let account = model.account else { return nil }
+                    return OpenClawSecretsScreen.make(client: client, account: account)
+                }
+                let approvals = MoreRow(id: "openclaw-approvals", title: "Exec Approvals", symbol: "checkmark.shield.fill", image: nil,
+                                        tile: UIColor(red: 0x30 / 255, green: 0xB9 / 255, blue: 0x4D / 255, alpha: 1)) { [weak model] in
+                    guard let model, let client = model.gateway, let account = model.account else { return nil }
+                    return OpenClawExecApprovalsScreen.make(client: client, account: account)
+                }
+                let voice = MoreRow(id: "openclaw-voice", title: "Voice & Speech", symbol: "waveform", image: nil,
+                                    tile: UIColor(red: 0xAF / 255, green: 0x52 / 255, blue: 0xDE / 255, alpha: 1)) { [weak model] in
+                    guard let model, let client = model.gateway, let account = model.account else { return nil }
+                    return OpenClawVoiceSettingsScreen.make(client: client, account: account)
+                }
+                return [config, secrets, approvals, voice]
+            }
             let passwords = MoreRow(id: "passwords", title: "Passwords", symbol: "key.fill", image: nil,
                                     tile: UIColor(red: 0x5E / 255, green: 0x5C / 255, blue: 0xE6 / 255, alpha: 1)) { [weak model] in
                 guard let model else { return nil }

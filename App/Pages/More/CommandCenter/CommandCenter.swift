@@ -13,8 +13,11 @@ extension MorePages {
         factories["command-center"] = { context in CommandCenter.make(context: context) }
         // The Gateway page's Status & Maintenance row (UX study #189): where Restart and Update live.
         SettingsHooks.commandCenter = {
-            guard let context = MorePages.context, !context.account.isOpenClaw,
-                  !MoreAvailability.unavailable(context.account).contains("command-center") else { return nil }
+            guard let context = MorePages.context else { return nil }
+            if context.account.isOpenClaw {
+                return { OpenClawGatewayControlScreen.make(client: context.client, account: context.account) }
+            }
+            guard !MoreAvailability.unavailable(context.account).contains("command-center") else { return nil }
             return { CommandCenter.make(context: context) }
         }
     }

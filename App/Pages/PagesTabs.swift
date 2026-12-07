@@ -221,8 +221,7 @@ final class PagesTabs {
         #endif
         let current = scope.effective(bots: pages.bots)
         let jobs = JobsStore(client: client, account: account, directory: directory, scope: current)
-        // Stock OpenClaw gateways expose read-only cron listing; treat Jobs as read-only on OpenClaw.
-        jobs.readOnlyGateway = pages.readOnlyGateway || Self.debugReadOnly || account.isOpenClaw
+        jobs.readOnlyGateway = pages.readOnlyGateway || Self.debugReadOnly
         jobsStore = jobs
         JobsStore.current = jobs   // [tiles] a tile's Updates
         availability = account.isOpenClaw ? .absent : Self.decision(account)
@@ -510,7 +509,10 @@ final class PagesTabs {
         if rows[QuickTileStore.rowID] != nil, !chosen.contains(QuickTileStore.rowID) { tools.append(QuickTileStore.rowID) }
         tools += sections.filter { Self.toolSections.contains($0.id) }.flatMap { $0.rows() }
             .filter { $0.card == nil && TabChoice.pageIDs.contains($0.id) && !chosen.contains($0.id) && !tools.contains($0.id) }.map(\.id)
-        tools += Self.toolPages.filter { rows[$0] != nil && !chosen.contains($0) && !tools.contains($0) }
+        let extraToolPages = account?.isOpenClaw == true
+            ? ["openclaw-skills", "messaging", "command-center", "openclaw-config", "openclaw-secrets", "openclaw-approvals"]
+            : Self.toolPages
+        tools += extraToolPages.filter { rows[$0] != nil && !chosen.contains($0) && !tools.contains($0) }
         tools += sections.filter { $0.id == PluginPagesMore.section }.flatMap { $0.rows() }.map(\.id)
         toolIDs = tools
         chosen += tools
@@ -614,12 +616,11 @@ final class PagesTabs {
     func moreSections() -> [MoreSection] {
         var sections = Self.registered
         if account?.isOpenClaw == true {
-            sections.removeValue(forKey: "apps")
             sections.removeValue(forKey: PluginPagesMore.section)
-            if let sys = sections["system"] {
-                let excluded = Self.openClawExcludedMoreRowIDs
-                sections["system"] = MoreSection(id: sys.id, header: sys.header) {
-                    sys.rows().filter { !excluded.contains($0.id) }
+            let excluded = Self.openClawExcludedMoreRowIDs
+            for (key, sec) in sections {
+                sections[key] = MoreSection(id: sec.id, header: sec.header) {
+                    sec.rows().filter { !excluded.contains($0.id) }
                 }
             }
         }

@@ -183,6 +183,28 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
         Task { await connection.shutdown() }
     }
 
+    // MARK: Native OpenClaw RPC helper
+
+    /// Sends a raw OpenClaw Protocol v4 WebSocket RPC directly (used by OpenClaw-native screens).
+    func openClawRequest(_ method: String, params: JSONValue = .object([:]),
+                         timeout: Duration = .seconds(30)) async throws -> JSONValue {
+        if closed.value { throw RPCError.notSent(.connectionChanged) }
+        return try await connection.request(method, params: params, timeout: timeout)
+    }
+
+    private func defaultAgent() -> String {
+        bridge.withLock { $0.defaultAgentId }
+    }
+
+    private func resolveAgentId(from query: [URLQueryItem], explicit: String? = nil) -> String {
+        if let explicit, !explicit.isEmpty, explicit != "all", explicit != "default" { return explicit }
+        if let q = query.first(where: { $0.name == "profile" })?.value,
+           !q.isEmpty, q != "all", q != "default" {
+            return q
+        }
+        return defaultAgent()
+    }
+
     // MARK: REST translation
 
     func rest(_ method: String, _ path: String, query: [URLQueryItem], body: Data?) async throws -> Data {
@@ -199,6 +221,59 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
         if verb == "GET", path == "/api/profiles" {
             let result = try await fetchProfilesList(timeout: dur)
             return try result.encoded()
+        }
+
+        // GET / PUT /api/profiles/{name}/soul
+        if path.hasPrefix("/api/profiles/"), path.hasSuffix("/soul") {
+            let rawName = String(path.dropFirst("/api/profiles/".count).dropLast("/soul".count))
+            let agentId = resolveAgentId(from: query, explicit: rawName.removingPercentEncoding ?? rawName)
+            if verb == "GET" {
+                let res = try await connection.request("agents.files.get", params: .object([
+                    "agentId": .string(agentId),
+                    "name": .string("SOUL.md"),
+                ]), timeout: dur)
+                let file = res["file"] ?? res
+                let missing = file["missing"]?.bool ?? false
+                return try JSONValue.object([
+                    "content": .string(file["content"]?.string ?? ""),
+                    "exists": .bool(!missing),
+                ]).encoded()
+            }
+            if verb == "PUT" {
+                let bodyJSON = body.flatMap { try? JSONValue.parseFast($0) }
+                let content = bodyJSON?["content"]?.string ?? ""
+                _ = try await connection.request("agents.files.set", params: .object([
+                    "agentId": .string(agentId),
+                    "name": .string("SOUL.md"),
+                    "content": .string(content),
+                ]), timeout: dur)
+                return Data("{\"ok\":true}".utf8)
+            }
+        }
+
+        // DELETE /api/profiles/{name}
+        if verb == "DELETE", path.hasPrefix("/api/profiles/"), !path.dropFirst("/api/profiles/".count).contains("/") {
+            let rawName = String(path.dropFirst("/api/profiles/".count))
+            let agentId = rawName.removingPercentEncoding ?? rawName
+            _ = try await connection.request("agents.delete", params: .object([
+                "agentId": .string(agentId),
+            ]), timeout: dur)
+            eventHub.yield(GatewayEvent(type: "profiles.changed", sessionId: "", seq: nil, payload: .object([:])))
+            return Data("{\"ok\":true}".utf8)
+        }
+
+        // PATCH /api/profiles/{name} (rename)
+        if verb == "PATCH", path.hasPrefix("/api/profiles/"), !path.dropFirst("/api/profiles/".count).contains("/") {
+            let rawName = String(path.dropFirst("/api/profiles/".count))
+            let agentId = rawName.removingPercentEncoding ?? rawName
+            let bodyJSON = body.flatMap { try? JSONValue.parseFast($0) }
+            let newName = bodyJSON?["new_name"]?.string ?? agentId
+            _ = try await connection.request("agents.update", params: .object([
+                "agentId": .string(agentId),
+                "name": .string(newName),
+            ]), timeout: dur)
+            eventHub.yield(GatewayEvent(type: "profiles.changed", sessionId: "", seq: nil, payload: .object([:])))
+            return try JSONValue.object(["name": .string(newName), "ok": .bool(true)]).encoded()
         }
 
         // GET /api/profiles/sessions/sidebar or /api/profiles/sessions
@@ -221,6 +296,7 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
             let sessionKey = rawId.removingPercentEncoding ?? rawId
             let limit = query.first(where: { $0.name == "limit" })?.value.flatMap(Int.init)
             let offset = query.first(where: { $0.name == "offset" })?.value.flatMap(Int.init) ?? 0
+            let order = query.first(where: { $0.name == "order" })?.value ?? "latest"
             let profile = query.first(where: { $0.name == "profile" })?.value
             var params: [String: JSONValue] = ["sessionKey": .string(sessionKey)]
             if let limit { params["limit"] = .number(Double(limit)) }
@@ -231,7 +307,8 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
                 profile: profile,
                 payload: history,
                 requestedLimit: limit,
-                requestedOffset: offset
+                requestedOffset: offset,
+                requestedOrder: order
             )
             return try page.encoded()
         }
@@ -281,16 +358,215 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
             return try OpenClawTranslation.modelOptionsPayload(from: models).encoded()
         }
 
-        // GET /api/cron/jobs
-        if verb == "GET", path == "/api/cron/jobs" {
-            let cron = try await connection.request("cron.list", params: .object([:]), timeout: dur)
-            return try OpenClawTranslation.cronJobsPayload(from: cron).encoded()
+        // POST /api/model/set (set agent default model)
+        if verb == "POST", path == "/api/model/set" {
+            let bodyJSON = body.flatMap { try? JSONValue.parseFast($0) }
+            let agentId = resolveAgentId(from: query)
+            let model = RosterText.trimmed(bodyJSON?["model"]) ?? ""
+            let provider = RosterText.trimmed(bodyJSON?["provider"]) ?? ""
+            let modelRef = (!provider.isEmpty && provider != "openclaw" && !model.contains("/"))
+                ? "\(provider)/\(model)" : model
+            _ = try await connection.request("agents.update", params: .object([
+                "agentId": .string(agentId),
+                "model": .string(modelRef),
+            ]), timeout: dur)
+            eventHub.yield(GatewayEvent(type: "profiles.changed", sessionId: "", seq: nil, payload: .object([:])))
+            return try JSONValue.object([
+                "ok": .bool(true),
+                "model": .string(model),
+                "provider": .string(provider),
+            ]).encoded()
         }
 
-        // GET /api/skills
+        // Cron Jobs CRUD + runs + delivery targets + blueprints
+        if verb == "GET", path == "/api/cron/jobs" {
+            let cron = try await connection.request("cron.list", params: .object([
+                "includeDisabled": .bool(true),
+                "limit": .number(200),
+            ]), timeout: dur)
+            let filter = query.first(where: { $0.name == "profile" })?.value
+            return try OpenClawTranslation.cronJobsPayload(from: cron, profileFilter: filter, defaultAgentId: defaultAgent()).encoded()
+        }
+
+        if verb == "POST", path == "/api/cron/jobs" {
+            let bodyJSON = body.flatMap { try? JSONValue.parseFast($0) } ?? .object([:])
+            let profile = query.first(where: { $0.name == "profile" })?.value
+            let addParams = OpenClawTranslation.openClawCronAddParams(from: bodyJSON, profile: profile)
+            let created = try await connection.request("cron.add", params: addParams, timeout: dur)
+            let rawJob = created["job"] ?? created
+            eventHub.yield(GatewayEvent(type: "cron.changed", sessionId: "", seq: nil, payload: .object([:])))
+            if let mapped = OpenClawTranslation.cronJobObject(from: rawJob, defaultAgentId: defaultAgent()) {
+                return try mapped.encoded()
+            }
+            return try rawJob.encoded()
+        }
+
+        if verb == "GET", path == "/api/cron/delivery-targets" {
+            let ch = try? await connection.request("channels.status", params: .object(["probe": .bool(false)]), timeout: dur)
+            return try OpenClawTranslation.cronDeliveryTargetsPayload(fromChannelsStatus: ch).encoded()
+        }
+
+        if verb == "GET", path == "/api/cron/blueprints" {
+            return Data("{\"blueprints\":[]}".utf8)
+        }
+
+        if path.hasPrefix("/api/cron/jobs/") {
+            let tail = String(path.dropFirst("/api/cron/jobs/".count))
+            let parts = tail.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+            if let rawId = parts.first, !rawId.isEmpty {
+                let jobId = rawId.removingPercentEncoding ?? rawId
+                let action = parts.count > 1 ? parts[1] : nil
+
+                if verb == "GET", action == nil {
+                    let cron = try await connection.request("cron.list", params: .object([
+                        "includeDisabled": .bool(true),
+                        "limit": .number(200),
+                    ]), timeout: dur)
+                    let jobs = cron["jobs"]?.array ?? cron.array ?? []
+                    if let match = jobs.first(where: { ($0["id"]?.string ?? $0["jobId"]?.string) == jobId }),
+                       let mapped = OpenClawTranslation.cronJobObject(from: match, defaultAgentId: defaultAgent()) {
+                        return try mapped.encoded()
+                    }
+                    throw HTTPError(status: 404, body: "Job not found: \(jobId)")
+                }
+
+                if verb == "GET", action == "runs" {
+                    let limit = query.first(where: { $0.name == "limit" })?.value.flatMap(Int.init) ?? 20
+                    let runs = try await connection.request("cron.runs", params: .object([
+                        "id": .string(jobId),
+                        "limit": .number(Double(min(max(limit, 1), 200))),
+                    ]), timeout: dur)
+                    let profile = query.first(where: { $0.name == "profile" })?.value
+                    return try OpenClawTranslation.cronRunsPayload(from: runs, defaultProfile: profile).encoded()
+                }
+
+                if verb == "PUT", action == nil {
+                    let bodyJSON = body.flatMap { try? JSONValue.parseFast($0) } ?? .object([:])
+                    let patch = OpenClawTranslation.openClawCronUpdatePatch(from: bodyJSON)
+                    let updated = try await connection.request("cron.update", params: .object([
+                        "id": .string(jobId),
+                        "patch": patch,
+                    ]), timeout: dur)
+                    eventHub.yield(GatewayEvent(type: "cron.changed", sessionId: "", seq: nil, payload: .object([:])))
+                    if let mapped = OpenClawTranslation.cronJobObject(from: updated, defaultAgentId: defaultAgent()) {
+                        return try mapped.encoded()
+                    }
+                    return try updated.encoded()
+                }
+
+                if verb == "POST", action == "pause" || action == "resume" {
+                    let enabled = action == "resume"
+                    let updated = try await connection.request("cron.update", params: .object([
+                        "id": .string(jobId),
+                        "patch": .object(["enabled": .bool(enabled)]),
+                    ]), timeout: dur)
+                    eventHub.yield(GatewayEvent(type: "cron.changed", sessionId: "", seq: nil, payload: .object([:])))
+                    if let mapped = OpenClawTranslation.cronJobObject(from: updated, defaultAgentId: defaultAgent()) {
+                        return try mapped.encoded()
+                    }
+                    return try updated.encoded()
+                }
+
+                if verb == "POST", action == "trigger" {
+                    _ = try await connection.request("cron.run", params: .object([
+                        "id": .string(jobId),
+                        "mode": .string("force"),
+                    ]), timeout: dur)
+                    eventHub.yield(GatewayEvent(type: "cron.changed", sessionId: "", seq: nil, payload: .object([:])))
+                    let cron = try? await connection.request("cron.list", params: .object([
+                        "includeDisabled": .bool(true),
+                        "limit": .number(200),
+                    ]), timeout: dur)
+                    if let match = (cron?["jobs"]?.array ?? []).first(where: { ($0["id"]?.string ?? $0["jobId"]?.string) == jobId }),
+                       let mapped = OpenClawTranslation.cronJobObject(from: match, defaultAgentId: defaultAgent()) {
+                        return try mapped.encoded()
+                    }
+                    return try JSONValue.object(["id": .string(jobId), "ok": .bool(true)]).encoded()
+                }
+
+                if verb == "DELETE", action == nil {
+                    _ = try await connection.request("cron.remove", params: .object(["id": .string(jobId)]), timeout: dur)
+                    eventHub.yield(GatewayEvent(type: "cron.changed", sessionId: "", seq: nil, payload: .object([:])))
+                    return Data("{\"ok\":true}".utf8)
+                }
+            }
+        }
+
+        // GET /api/skills & PUT /api/skills/toggle
         if verb == "GET", path == "/api/skills" {
-            let skills = try await connection.request("skills.status", params: .object([:]), timeout: dur)
+            let aid = query.first(where: { $0.name == "profile" })?.value
+            var params: [String: JSONValue] = [:]
+            if let aid, !aid.isEmpty, aid != "all", aid != "default" { params["agentId"] = .string(aid) }
+            let skills = try await connection.request("skills.status", params: .object(params), timeout: dur)
             return try OpenClawTranslation.skillsPayload(from: skills).encoded()
+        }
+
+        if verb == "PUT", path == "/api/skills/toggle" {
+            let bodyJSON = body.flatMap { try? JSONValue.parseFast($0) }
+            let skillKey = bodyJSON?["skill_key"]?.string ?? bodyJSON?["name"]?.string ?? ""
+            let enabled = bodyJSON?["enabled"]?.bool ?? true
+            _ = try await connection.request("skills.update", params: .object([
+                "skillKey": .string(skillKey),
+                "enabled": .bool(enabled),
+            ]), timeout: dur)
+            return Data("{\"ok\":true}".utf8)
+        }
+
+        // GET /api/analytics/usage (usage.cost + sessions.usage)
+        if verb == "GET", path == "/api/analytics/usage" {
+            let days = query.first(where: { $0.name == "days" })?.value.flatMap(Int.init) ?? 30
+            let range = days <= 7 ? "7d" : (days <= 30 ? "30d" : "90d")
+            let cost = try? await connection.request("usage.cost", params: .object(["days": .number(Double(days))]), timeout: dur)
+            let sessions = try? await connection.request("sessions.usage", params: .object(["range": .string(range)]), timeout: dur)
+            return try OpenClawTranslation.usageAnalyticsPayload(costPayload: cost, sessionsUsagePayload: sessions, days: days).encoded()
+        }
+
+        // GET /api/logs (logs.tail)
+        if verb == "GET", path == "/api/logs" {
+            let limit = query.first(where: { $0.name == "lines" })?.value.flatMap(Int.init) ?? 200
+            let level = query.first(where: { $0.name == "level" })?.value
+            let tail = try await connection.request("logs.tail", params: .object([
+                "limit": .number(Double(min(max(limit, 1), 5000))),
+            ]), timeout: dur)
+            return try OpenClawTranslation.logsPayload(from: tail, levelFilter: level).encoded()
+        }
+
+        // Agent Workspace Files (/api/fs/default-cwd, /api/fs/list, /api/fs/read-text, /api/fs/write-text)
+        if verb == "GET", path == "/api/fs/default-cwd" {
+            return Data("{\"cwd\":\"\"}".utf8)
+        }
+
+        if verb == "GET", path == "/api/fs/list" {
+            let agentId = resolveAgentId(from: query)
+            let dir = query.first(where: { $0.name == "path" })?.value ?? ""
+            var params: [String: JSONValue] = ["agentId": .string(agentId), "limit": .number(200)]
+            if !dir.isEmpty, dir != "/" { params["path"] = .string(dir) }
+            let listing = try await connection.request("agents.workspace.list", params: .object(params), timeout: dur)
+            return try OpenClawTranslation.workspaceListPayload(from: listing).encoded()
+        }
+
+        if verb == "GET", path == "/api/fs/read-text" {
+            let agentId = resolveAgentId(from: query)
+            let filePath = query.first(where: { $0.name == "path" })?.value ?? ""
+            let file = try await connection.request("agents.workspace.get", params: .object([
+                "agentId": .string(agentId),
+                "path": .string(filePath),
+            ]), timeout: dur)
+            return try OpenClawTranslation.workspaceReadTextPayload(from: file).encoded()
+        }
+
+        if verb == "POST", path == "/api/fs/write-text" {
+            let agentId = resolveAgentId(from: query)
+            let bodyJSON = body.flatMap { try? JSONValue.parseFast($0) }
+            let filePath = bodyJSON?["path"]?.string ?? ""
+            let content = bodyJSON?["text"]?.string ?? bodyJSON?["content"]?.string ?? ""
+            let name = (filePath as NSString).lastPathComponent
+            _ = try await connection.request("agents.files.set", params: .object([
+                "agentId": .string(agentId),
+                "name": .string(name),
+                "content": .string(content),
+            ]), timeout: dur)
+            return Data("{\"ok\":true}".utf8)
         }
 
         // Local no-op preferences sync (OpenClaw doesn't host HQ UI prefs).
@@ -316,8 +592,59 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
             let includeSessions = params["include_sessions"]?.bool != false
             return try await fetchProfilesList(includeSessions: includeSessions, timeout: timeout)
 
+        case "profiles.create":
+            guard let name = RosterText.trimmed(params["name"]), !name.isEmpty else {
+                throw RPCError(code: -32602, message: "missing name", data: nil)
+            }
+            var createParams: [String: JSONValue] = ["name": .string(name)]
+            if let model = RosterText.trimmed(params["model"]), !model.isEmpty {
+                createParams["model"] = .string(model)
+            }
+            if let emoji = RosterText.trimmed(params["emoji"]), !emoji.isEmpty {
+                createParams["emoji"] = .string(emoji)
+            }
+            let created = try await connection.request("agents.create", params: .object(createParams), timeout: timeout)
+            let agentId = created["agentId"]?.string ?? name
+            if let soul = params["soul"]?.string, !soul.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                _ = try? await connection.request("agents.files.set", params: .object([
+                    "agentId": .string(agentId),
+                    "name": .string("SOUL.md"),
+                    "content": .string(soul),
+                ]), timeout: timeout)
+            }
+            eventHub.yield(GatewayEvent(type: "profiles.changed", sessionId: "", seq: nil, payload: .object([:])))
+            return .object([
+                "ok": .bool(true),
+                "name": .string(agentId),
+                "profile": .string(agentId),
+            ])
+
         case "profiles.configure":
-            // Bot heads / pins / local metadata stay device-local on stock OpenClaw.
+            if let agentId = RosterText.trimmed(params["name"]), !agentId.isEmpty {
+                var updateParams: [String: JSONValue] = ["agentId": .string(agentId)]
+                var hasRemoteChange = false
+                if let displayName = RosterText.trimmed(params["ui_meta"]?["hermes-bots"]?["name"] ?? params["display_name"]), !displayName.isEmpty {
+                    updateParams["name"] = .string(displayName)
+                    hasRemoteChange = true
+                }
+                if let emoji = RosterText.trimmed(params["emoji"]), !emoji.isEmpty {
+                    updateParams["emoji"] = .string(emoji)
+                    hasRemoteChange = true
+                }
+                if hasRemoteChange {
+                    _ = try? await connection.request("agents.update", params: .object(updateParams), timeout: timeout)
+                    eventHub.yield(GatewayEvent(type: "profiles.changed", sessionId: "", seq: nil, payload: .object([:])))
+                }
+            }
+            return .object([
+                "ok": .bool(true),
+                "applied": .object([
+                    "ui_meta": .bool(true),
+                    "description": .bool(true),
+                ]),
+            ])
+
+        case "setup.runtime_check":
             return .object(["ok": .bool(true)])
 
         case "session.list":
@@ -532,6 +859,24 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
             eventHub.yield(GatewayEvent(type: "sessions.changed", sessionId: "", seq: nil, payload: .object([:])))
             return .object(["ok": .bool(true)])
 
+        case "session.compress":
+            guard let sessionKey = params["session_id"]?.string, !sessionKey.isEmpty else {
+                throw RPCError(code: -32602, message: "missing session_id", data: nil)
+            }
+            let res = try await connection.request("sessions.compact", params: .object([
+                "key": .string(sessionKey),
+            ]), timeout: timeout)
+            eventHub.yield(GatewayEvent(type: "sessions.changed", sessionId: "", seq: nil, payload: .object([:])))
+            let compacted = res["compacted"]?.bool ?? true
+            let headline = compacted ? "Session compacted on OpenClaw." : (res["reason"]?.string ?? "Nothing to compact.")
+            return .object([
+                "status": .string("ok"),
+                "summary": .object([
+                    "headline": .string(headline),
+                    "noop": .bool(!compacted),
+                ]),
+            ])
+
         case "slash.exec":
             let command = (params["command"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let sessionKey = params["session_id"]?.string ?? ""
@@ -542,7 +887,49 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
                 eventHub.yield(GatewayEvent(type: "sessions.changed", sessionId: "", seq: nil, payload: .object([:])))
                 return .object(["output": .string("Session reset on OpenClaw.")])
             }
+            if (command == "compact" || command == "compress"), !sessionKey.isEmpty {
+                _ = try await connection.request("sessions.compact", params: .object([
+                    "key": .string(sessionKey),
+                ]), timeout: timeout)
+                eventHub.yield(GatewayEvent(type: "sessions.changed", sessionId: "", seq: nil, payload: .object([:])))
+                return .object(["output": .string("Session compacted on OpenClaw.")])
+            }
             throw RPCError(code: -32601, message: "slash command not supported on OpenClaw: /\(command)", data: nil)
+
+        case "session.foreign.list":
+            var listParams: [String: JSONValue] = ["allowPartialResults": .bool(true)]
+            if let limit = params["limit"]?.int { listParams["limitPerHost"] = .number(Double(limit)) }
+            let catalog = try await connection.request("sessions.catalog.list", params: .object(listParams), timeout: timeout)
+            return OpenClawTranslation.foreignSessionsListPayload(from: catalog)
+
+        case "session.foreign.preview":
+            return .object([
+                "messages": .array([]),
+                "total": .number(0),
+                "truncated": .bool(false),
+            ])
+
+        case "session.foreign.import":
+            let handle = params["id"]?.string ?? ""
+            let parts = handle.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count >= 3, !parts[0].isEmpty, !parts[1].isEmpty, !parts[2].isEmpty else {
+                throw RPCError(code: -32602, message: "invalid catalog session id", data: nil)
+            }
+            var imp: [String: JSONValue] = [
+                "catalogId": .string(parts[0]),
+                "hostId": .string(parts[1]),
+                "threadId": .string(parts[2]),
+            ]
+            if parts.count >= 4, !parts[3].isEmpty { imp["sourceHomeId"] = .string(parts[3]) }
+            if let profile = params["profile"]?.string, !profile.isEmpty { imp["agentId"] = .string(profile) }
+            let res = try await connection.request("sessions.catalog.import", params: .object(imp), timeout: timeout)
+            let sessionKey = res["sessionKey"]?.string ?? ""
+            let created = res["created"]?.bool ?? true
+            eventHub.yield(GatewayEvent(type: "sessions.changed", sessionId: "", seq: nil, payload: .object([:])))
+            return .object([
+                "session_id": .string(sessionKey),
+                "already_imported": .bool(!created),
+            ])
 
         case "session.active_list":
             let active: [JSONValue] = bridge.withLock { state in
@@ -553,16 +940,27 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
         case "session.events.since":
             return .object(["events": .array([]), "truncated": .bool(false)])
 
-        case "agents.list":
-            return try await connection.request("agents.list", params: .object([:]), timeout: timeout)
-
         case "subagent.list", "subagent.roster", "delegation.status", "bot_delivery.list", "process.list", "projects.tree":
             return .object([:])
 
         default:
-            // Pass through native OpenClaw methods if called directly; unknown Hermes methods return clean RPC error.
+            if Self.isNativeOpenClawMethod(method) {
+                return try await connection.request(method, params: params, timeout: timeout)
+            }
             throw RPCError(code: -32601, message: "method not supported on OpenClaw: \(method)", data: nil)
         }
+    }
+
+    /// Native OpenClaw Protocol v4 RPC namespaces passed directly to `connection.request`.
+    static func isNativeOpenClawMethod(_ method: String) -> Bool {
+        if method == "health" || method == "status" || method == "system-presence" { return true }
+        let prefixes = [
+            "agents.", "channels.", "skills.", "tools.", "logs.", "update.",
+            "device.", "node.", "exec.", "secrets.", "tts.", "talk.", "voicewake.",
+            "usage.", "cron.", "sessions.", "web.login.", "models.",
+        ]
+        if prefixes.contains(where: { method.hasPrefix($0) }) { return true }
+        return method == "config.schema" || method == "config.patch" || method == "config.apply"
     }
 
     // MARK: Internal helpers
@@ -604,6 +1002,12 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
             handleExecApprovalResolved(payload)
         case "sessions.changed":
             eventHub.yield(GatewayEvent(type: "sessions.changed", sessionId: "", seq: nil, payload: payload))
+        case "cron", "cron.changed":
+            eventHub.yield(GatewayEvent(type: "cron.changed", sessionId: "", seq: nil, payload: payload))
+        case "channels", "channel", "channels.changed":
+            eventHub.yield(GatewayEvent(type: "platforms.changed", sessionId: "", seq: nil, payload: payload))
+        case "agents", "agents.changed":
+            eventHub.yield(GatewayEvent(type: "profiles.changed", sessionId: "", seq: nil, payload: payload))
         default:
             break
         }

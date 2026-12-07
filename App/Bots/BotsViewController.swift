@@ -1328,7 +1328,13 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
                 empty.image = UIImage(systemName: "person.2")
                 empty.text = "No Bots Yet"
                 if services.account?.isOpenClaw == true {
-                    empty.secondaryText = "Agents configured on your OpenClaw gateway show up here."
+                    empty.secondaryText = "Create an agent here or on your OpenClaw gateway, and it shows up here."
+                    if let organizer, organizer.editing != nil {
+                        var make = UIButton.Configuration.hqPush()
+                        make.title = "New Agent"
+                        empty.button = make
+                        empty.buttonProperties.primaryAction = UIAction { [weak organizer] _ in organizer?.newBot() }
+                    }
                 } else if let organizer, organizer.editing != nil {
                     // A bot can be made right here (the bar's + › New Bot); the button is that same flow.
                     empty.secondaryText = "Make a bot here or in Hermes, and it shows up here."

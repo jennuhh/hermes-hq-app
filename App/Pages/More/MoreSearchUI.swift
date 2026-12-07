@@ -271,7 +271,7 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
         let facts = MoreSearch.ActionFacts(writable: !context.readOnly, kanban: !isOpenClaw && hasKanban,
                                            // [macpass r4 tools] On the Mac Status & Maintenance is a sidebar Tool, not a
                                            // More row: Restart Gateway and Update Hermes went missing from Open Quickly.
-                                           commandCenter: !isOpenClaw && (rows["command-center"] != nil || placedPageIDs.contains("command-center")),
+                                           commandCenter: rows["command-center"] != nil || placedPageIDs.contains("command-center"),
                                            version: (context.services as? SettingsServices)?.gatewayVersion,
                                            openClaw: isOpenClaw)
         return MoreSearch.results(query: trimmed, pages: pages, bots: bots, sessions: sessions, settings: settings,

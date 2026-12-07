@@ -59,7 +59,9 @@ import UIKit
     /// ([bots-plus]): New Bot, New Group Chat (once the groups stream registers it), New Section…. Settings lives in More,
     /// as on the web.
     func composeMenu() -> [UIMenuElement] {
-        guard !isOpenClaw else { return [] }
+        if isOpenClaw {
+            return [UIAction(title: "New Agent", image: UIImage(systemName: "plus")) { [weak self] _ in self?.newBot() }]
+        }
         var first: [UIMenuElement] = [UIAction(title: "New Bot", image: UIImage(systemName: "plus")) { [weak self] _ in self?.newBot() }]
         if let group = BotMenuHooks.newGroupChat, let host {
             // [groups] `person.2`, and disabled with its reason (fewer than 2 bots, or offline).
@@ -106,7 +108,11 @@ import UIKit
                     self?.settings.markUnread(bot)
                 }
             status.append(readToggle)
-            return [info, status].filter { !$0.isEmpty }.map { BotMenuNode(title: "", kind: .inline($0)) }
+            var groups: [BotMenuNode] = [info, status].filter { !$0.isEmpty }.map { BotMenuNode(title: "", kind: .inline($0)) }
+            if let del = BotMenuHooks.item(.delete, bot, host) {
+                groups.append(BotMenuNode(title: "", destructive: true, kind: .inline([del])))
+            }
+            return groups
         }
         var tiles: [BotMenuNode] = []
         if let talk = BotMenuHooks.item(.talk, bot, host) { tiles.append(talk) }

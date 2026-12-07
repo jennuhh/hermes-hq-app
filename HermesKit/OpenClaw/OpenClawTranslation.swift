@@ -245,7 +245,8 @@ nonisolated enum OpenClawTranslation {
 
     /// Translates OpenClaw's `chat.history` result into HQ's `/api/sessions/{id}/messages` page shape.
     static func historyPage(sessionKey: String, profile: String?, payload: JSONValue,
-                            requestedLimit: Int?, requestedOffset: Int) -> JSONValue {
+                            requestedLimit: Int?, requestedOffset: Int,
+                            requestedOrder: String = "latest") -> JSONValue {
         let rawMessages = payload["messages"]?.array ?? []
         var rows: [JSONValue] = []
         var nextRowId = 1
@@ -361,7 +362,7 @@ nonisolated enum OpenClawTranslation {
         let hasMore = payload["hasMore"]?.bool ?? (payload["nextCursor"]?.string?.isEmpty == false)
         var pagination: [String: JSONValue] = [
             "offset": .number(Double(requestedOffset)),
-            "order": .string("latest"),
+            "order": .string(requestedOrder == "oldest" ? "oldest" : "latest"),
             "returned": .number(Double(rows.count)),
             "has_more": .bool(hasMore),
             "next_offset": .number(Double(requestedOffset + rows.count)),
@@ -520,39 +521,516 @@ nonisolated enum OpenClawTranslation {
         }
     }
 
-    static func cronJobsPayload(from cronPayload: JSONValue) -> JSONValue {
+    // MARK: Cron Jobs (cron.list / cron.add / cron.update / cron.runs)
+
+    static func isoTimestamp(_ value: JSONValue?) -> String? {
+        guard let sec = unixSeconds(value) else { return nil }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime]
+        return iso.string(from: Date(timeIntervalSince1970: sec))
+    }
+
+    static func cronJobObject(from j: JSONValue, defaultAgentId: String = "main") -> JSONValue? {
+        guard let id = j["id"]?.string ?? j["jobId"]?.string, !id.isEmpty else { return nil }
+        let enabled = j["enabled"]?.bool ?? true
+        let stateObj = j["state"]?.object
+        var out: [String: JSONValue] = [
+            "id": .string(id),
+            "name": .string(RosterText.trimmed(j["displayName"]) ?? RosterText.trimmed(j["name"]) ?? id),
+            "enabled": .bool(enabled),
+            "state": .string(enabled ? "active" : "paused"),
+        ]
+
+        // Schedule object matching HQ's CronSchedule ({kind, expr, display, minutes, run_at})
+        if let sched = j["schedule"]?.object {
+            let kind = sched["kind"]?.string ?? "cron"
+            var schedOut: [String: JSONValue] = ["kind": .string(kind)]
+            var display: String?
+            switch kind {
+            case "cron":
+                if let expr = sched["expr"]?.string {
+                    schedOut["expr"] = .string(expr)
+                    display = expr
+                }
+            case "every":
+                if let ms = sched["everyMs"]?.double, ms > 0 {
+                    let mins = max(1, ms / 60_000.0)
+                    schedOut["minutes"] = .number(mins)
+                    display = mins >= 60 && mins.truncatingRemainder(dividingBy: 60) == 0
+                        ? "Every \(Int(mins / 60))h"
+                        : "Every \(Int(mins.rounded()))m"
+                }
+            case "at":
+                if let at = sched["at"]?.string {
+                    schedOut["run_at"] = .string(at)
+                    display = at
+                }
+            default:
+                if let cmd = sched["command"]?.string { display = cmd }
+            }
+            if let display {
+                schedOut["display"] = .string(display)
+                out["schedule_display"] = .string(display)
+            }
+            out["schedule"] = .object(schedOut)
+        } else if let expr = j["schedule"]?.string, !expr.isEmpty {
+            out["schedule"] = .object(["kind": .string("cron"), "expr": .string(expr), "display": .string(expr)])
+            out["schedule_display"] = .string(expr)
+        }
+
+        // Payload (agentTurn / systemEvent / script / command)
+        if let payload = j["payload"]?.object {
+            let pKind = payload["kind"]?.string ?? "agentTurn"
+            if let msg = payload["message"]?.string ?? payload["text"]?.string {
+                out["prompt"] = .string(msg)
+            } else if let script = payload["script"]?.string {
+                out["script"] = .string(script)
+                out["no_agent"] = .bool(true)
+            } else if let argv = payload["argv"]?.array {
+                out["script"] = .string(argv.compactMap(\.string).joined(separator: " "))
+                out["no_agent"] = .bool(true)
+            }
+            if pKind == "command" || pKind == "script" { out["no_agent"] = .bool(true) }
+            if let model = RosterText.trimmed(payload["model"]) {
+                if let slash = model.firstIndex(of: "/") {
+                    out["provider"] = .string(String(model[..<slash]))
+                    out["model"] = .string(String(model[model.index(after: slash)...]))
+                } else {
+                    out["model"] = .string(model)
+                }
+            }
+        } else if let prompt = j["prompt"]?.string {
+            out["prompt"] = .string(prompt)
+        }
+
+        // Delivery
+        if let delivery = j["delivery"]?.object {
+            let mode = delivery["mode"]?.string ?? "none"
+            if mode == "none" {
+                out["deliver"] = .string("local")
+            } else if let ch = RosterText.trimmed(delivery["channel"]) {
+                out["deliver"] = .string(ch)
+            } else if mode == "webhook", let to = RosterText.trimmed(delivery["to"]) {
+                out["deliver"] = .string(to)
+            } else {
+                out["deliver"] = .string(mode)
+            }
+        } else {
+            out["deliver"] = .string("local")
+        }
+
+        // Timestamps & execution state
+        if let nextIso = isoTimestamp(stateObj?["nextRunAtMs"] ?? j["nextRunAtMs"] ?? j["next_run_at"]) {
+            out["next_run_at"] = .string(nextIso)
+        }
+        if let lastIso = isoTimestamp(stateObj?["lastRunAtMs"] ?? j["lastRunAtMs"] ?? j["last_run_at"]) {
+            out["last_run_at"] = .string(lastIso)
+        }
+        if let status = stateObj?["lastRunStatus"]?.string ?? stateObj?["lastStatus"]?.string ?? j["lastRunStatus"]?.string {
+            out["last_status"] = .string(status)
+        }
+        if let err = stateObj?["lastError"]?.string ?? j["lastRunError"]?.string, !err.isEmpty {
+            out["last_error"] = .string(err)
+        }
+        if let runningMs = stateObj?["runningAtMs"], let runningIso = isoTimestamp(runningMs) {
+            out["latest_execution"] = .object([
+                "status": .string("running"),
+                "claimed_at": .string(runningIso),
+            ])
+        }
+
+        let aid = RosterText.trimmed(j["effectiveAgentId"])
+            ?? RosterText.trimmed(j["agentId"])
+            ?? RosterText.trimmed(j["owner"]?["agentId"])
+            ?? defaultAgentId
+        out["profile"] = .string(aid)
+        out["profile_name"] = .string(aid)
+        return .object(out)
+    }
+
+    static func cronJobsPayload(from cronPayload: JSONValue, profileFilter: String? = nil,
+                                defaultAgentId: String = "main") -> JSONValue {
         let jobs = cronPayload["jobs"]?.array ?? cronPayload.array ?? []
+        let filter = profileFilter?.trimmingCharacters(in: .whitespacesAndNewlines)
         let mapped: [JSONValue] = jobs.compactMap { j in
-            guard let id = j["id"]?.string ?? j["jobId"]?.string, !id.isEmpty else { return nil }
-            var out: [String: JSONValue] = [
-                "id": .string(id),
-                "name": .string(j["name"]?.string ?? id),
-                "enabled": .bool(j["enabled"]?.bool ?? true),
-            ]
-            if let schedule = j["schedule"]?["expr"]?.string ?? j["schedule"]?.string {
-                out["schedule"] = .string(schedule)
+            guard let obj = cronJobObject(from: j, defaultAgentId: defaultAgentId) else { return nil }
+            if let filter, !filter.isEmpty, filter != "all",
+               let owner = obj["profile"]?.string, owner != filter {
+                return nil
             }
-            if let prompt = j["payload"]?["message"]?.string ?? j["prompt"]?.string {
-                out["prompt"] = .string(prompt)
-            }
-            if let aid = j["agentId"]?.string { out["profile"] = .string(aid) }
-            return .object(out)
+            return obj
         }
         return .object(["jobs": .array(mapped)])
     }
+
+    /// Parses a HQ schedule string (cron expression, `every 30m` / `every 2h`, or ISO timestamp) into an OpenClaw `CronSchedule`.
+    static func openClawCronSchedule(from raw: String) -> JSONValue {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let low = s.lowercased()
+        if low.hasPrefix("every ") {
+            let rest = low.dropFirst("every ".count).trimmingCharacters(in: .whitespaces)
+            let digits = rest.prefix(while: { $0.isNumber || $0 == "." })
+            let unit = rest.dropFirst(digits.count).trimmingCharacters(in: .whitespaces)
+            if let value = Double(digits), value > 0 {
+                let multiplier: Double = if unit.hasPrefix("d") { 86_400_000 }
+                    else if unit.hasPrefix("h") { 3_600_000 }
+                    else if unit.hasPrefix("s") { 1_000 }
+                    else { 60_000 }
+                return .object([
+                    "kind": .string("every"),
+                    "everyMs": .number(max(1000, (value * multiplier).rounded())),
+                ])
+            }
+        }
+        // ISO-8601 one-shot timestamp
+        if s.contains("T"), s.count >= 16, s.first?.isNumber == true {
+            return .object(["kind": .string("at"), "at": .string(s)])
+        }
+        return .object(["kind": .string("cron"), "expr": .string(s)])
+    }
+
+    /// Builds OpenClaw `cron.add` params from HQ's `POST /api/cron/jobs` JSON body.
+    static func openClawCronAddParams(from body: JSONValue, profile: String?) -> JSONValue {
+        let prompt = RosterText.trimmed(body["prompt"]) ?? ""
+        let name = RosterText.trimmed(body["name"]) ?? (prompt.isEmpty ? "Scheduled Job" : String(prompt.prefix(48)))
+        let scheduleRaw = RosterText.trimmed(body["schedule"]) ?? "0 9 * * *"
+        let schedule = openClawCronSchedule(from: scheduleRaw)
+
+        var payload: [String: JSONValue] = [
+            "kind": .string("agentTurn"),
+            "message": .string(prompt),
+        ]
+        if let model = RosterText.trimmed(body["model"]), !model.isEmpty {
+            let provider = RosterText.trimmed(body["provider"])
+            let ref = (provider != nil && !provider!.isEmpty && provider != "openclaw" && !model.contains("/"))
+                ? "\(provider!)/\(model)" : model
+            payload["model"] = .string(ref)
+        }
+
+        var params: [String: JSONValue] = [
+            "name": .string(name),
+            "schedule": schedule,
+            "sessionTarget": .string("isolated"),
+            "wakeMode": .string("now"),
+            "payload": .object(payload),
+            "enabled": .bool(true),
+        ]
+        if let profile, !profile.isEmpty, profile != "all" {
+            params["agentId"] = .string(profile)
+        }
+        if let deliver = RosterText.trimmed(body["deliver"]), !deliver.isEmpty {
+            let low = deliver.lowercased()
+            if low == "local" || low == "none" {
+                params["delivery"] = .object(["mode": .string("none")])
+            } else if low.hasPrefix("http://") || low.hasPrefix("https://") {
+                params["delivery"] = .object(["mode": .string("webhook"), "to": .string(deliver)])
+            } else {
+                let firstTarget = deliver.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? deliver
+                params["delivery"] = .object(["mode": .string("announce"), "channel": .string(firstTarget)])
+            }
+        }
+        return .object(params)
+    }
+
+    /// Builds OpenClaw `cron.update` patch from HQ's `PUT /api/cron/jobs/{id}` JSON body (`{updates: {...}}`).
+    static func openClawCronUpdatePatch(from body: JSONValue) -> JSONValue {
+        let updates = body["updates"] ?? body
+        var patch: [String: JSONValue] = [:]
+        if let name = RosterText.trimmed(updates["name"]) {
+            patch["name"] = .string(name)
+        }
+        if let scheduleRaw = RosterText.trimmed(updates["schedule"]) {
+            patch["schedule"] = openClawCronSchedule(from: scheduleRaw)
+        }
+        let prompt = RosterText.trimmed(updates["prompt"])
+        let model = RosterText.trimmed(updates["model"])
+        let provider = RosterText.trimmed(updates["provider"])
+        if prompt != nil || model != nil {
+            var payload: [String: JSONValue] = ["kind": .string("agentTurn")]
+            if let prompt { payload["message"] = .string(prompt) }
+            if let model, !model.isEmpty {
+                let ref = (provider != nil && !provider!.isEmpty && provider != "openclaw" && !model.contains("/"))
+                    ? "\(provider!)/\(model)" : model
+                payload["model"] = .string(ref)
+            }
+            patch["payload"] = .object(payload)
+        }
+        if let deliver = RosterText.trimmed(updates["deliver"]) {
+            let low = deliver.lowercased()
+            if low == "local" || low == "none" {
+                patch["delivery"] = .object(["mode": .string("none")])
+            } else if low.hasPrefix("http://") || low.hasPrefix("https://") {
+                patch["delivery"] = .object(["mode": .string("webhook"), "to": .string(deliver)])
+            } else {
+                let firstTarget = deliver.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? deliver
+                patch["delivery"] = .object(["mode": .string("announce"), "channel": .string(firstTarget)])
+            }
+        }
+        if let enabled = updates["enabled"]?.bool {
+            patch["enabled"] = .bool(enabled)
+        }
+        return .object(patch)
+    }
+
+    /// Translates OpenClaw `cron.runs` (`{entries: [...]}`) into HQ's `{runs: [...]}`.
+    static func cronRunsPayload(from runsPayload: JSONValue, defaultProfile: String? = nil) -> JSONValue {
+        let entries = runsPayload["entries"]?.array ?? runsPayload["runs"]?.array ?? []
+        let runs: [JSONValue] = entries.compactMap { e in
+            let id = e["sessionKey"]?.string ?? e["runId"]?.string ?? e["id"]?.string ?? ""
+            guard !id.isEmpty else { return nil }
+            let status = e["status"]?.string ?? e["lastRunStatus"]?.string ?? ""
+            let summary = RosterText.trimmed(e["summary"]) ?? RosterText.trimmed(e["error"]) ?? status
+            var row: [String: JSONValue] = [
+                "id": .string(id),
+                "source": .string(e["sessionKey"]?.string != nil ? "cron" : "cron_output"),
+                "title": .string(RosterText.trimmed(e["jobName"]) ?? "Job Run"),
+                "preview": .string(summary),
+            ]
+            if let started = unixSeconds(e["startedAtMs"] ?? e["runAtMs"] ?? e["ts"]) {
+                row["started_at"] = .number(started)
+                row["last_active"] = .number(started)
+            }
+            if let ended = unixSeconds(e["endedAtMs"] ?? e["finishedAtMs"]) {
+                row["ended_at"] = .number(ended)
+                row["last_active"] = .number(ended)
+            }
+            if let profile = e["agentId"]?.string ?? defaultProfile {
+                row["profile"] = .string(profile)
+            }
+            return .object(row)
+        }
+        return .object(["runs": .array(runs)])
+    }
+
+    /// Translates OpenClaw `channels.status` into HQ's `GET /api/cron/delivery-targets` payload.
+    static func cronDeliveryTargetsPayload(fromChannelsStatus payload: JSONValue?) -> JSONValue {
+        var targets: [JSONValue] = [
+            .object(["id": .string("local"), "name": .string("Local only"), "home_target_set": .bool(true)]),
+            .object(["id": .string("last"), "name": .string("Last active channel"), "home_target_set": .bool(true)]),
+        ]
+        let order = payload?["channelOrder"]?.array?.compactMap(\.string) ?? []
+        let labels = payload?["channelLabels"]?.object ?? [:]
+        let channels = payload?["channels"]?.object ?? [:]
+        for cid in order {
+            let label = labels[cid]?.string ?? cid.capitalized
+            let configured = channels[cid]?["configured"]?.bool ?? true
+            targets.append(.object([
+                "id": .string(cid),
+                "name": .string(label),
+                "home_target_set": .bool(configured),
+            ]))
+        }
+        return .object(["targets": .array(targets)])
+    }
+
+    // MARK: Skills (top-level array for CapabilitiesStore)
 
     static func skillsPayload(from skillsStatusPayload: JSONValue) -> JSONValue {
         let skills = skillsStatusPayload["skills"]?.array ?? skillsStatusPayload.array ?? []
         let mapped: [JSONValue] = skills.compactMap { s in
             guard let name = s["name"]?.string ?? s["skillKey"]?.string, !name.isEmpty else { return nil }
-            return .object([
+            var out: [String: JSONValue] = [
                 "name": .string(name),
                 "description": .string(s["description"]?.string ?? ""),
                 "enabled": .bool(!(s["disabled"]?.bool ?? false)),
                 "eligible": .bool(s["eligible"]?.bool ?? true),
-                "source": .string(s["source"]?.string ?? "openclaw"),
+                "category": .string(s["source"]?.string ?? "openclaw"),
+                "provenance": .string(s["source"]?.string ?? "openclaw"),
+            ]
+            if let key = s["skillKey"]?.string { out["skill_key"] = .string(key) }
+            return .object(out)
+        }
+        return .array(mapped)
+    }
+
+    // MARK: Usage Analytics (usage.cost + sessions.usage -> /api/analytics/usage)
+
+    static func usageAnalyticsPayload(costPayload: JSONValue?, sessionsUsagePayload: JSONValue?, days: Int) -> JSONValue {
+        let totalsSrc = costPayload?["totals"] ?? sessionsUsagePayload?["totals"]
+        let totalInput = totalsSrc?["input"]?.int ?? 0
+        let totalOutput = totalsSrc?["output"]?.int ?? 0
+        let totalCost = totalsSrc?["totalCost"]?.double ?? 0
+        let sessionCount = sessionsUsagePayload?["aggregates"]?["sessionCount"]?.int
+            ?? sessionsUsagePayload?["sessions"]?.array?.count
+            ?? 0
+
+        // Index per-day session counts from sessions.usage aggregates.daily if present.
+        var sessionsByDay: [String: Int] = [:]
+        for row in sessionsUsagePayload?["aggregates"]?["daily"]?.array ?? [] {
+            if let day = row["date"]?.string {
+                sessionsByDay[day] = row["messages"]?.int ?? row["sessions"]?.int ?? 0
+            }
+        }
+
+        let rawDaily = costPayload?["daily"]?.array
+            ?? sessionsUsagePayload?["aggregates"]?["costDaily"]?.array
+            ?? []
+        let daily: [JSONValue] = rawDaily.compactMap { row in
+            guard let day = row["date"]?.string, !day.isEmpty else { return nil }
+            let input = row["input"]?.int ?? 0
+            let output = row["output"]?.int ?? 0
+            let count = sessionsByDay[day] ?? ((input + output) > 0 ? 1 : 0)
+            return .object([
+                "day": .string(day),
+                "input_tokens": .number(Double(input)),
+                "output_tokens": .number(Double(output)),
+                "sessions": .number(Double(count)),
             ])
         }
-        return .object(["skills": .array(mapped)])
+
+        // Group model usage from sessions.usage aggregates.byModel or modelDaily.
+        var byModel: [JSONValue] = []
+        if let rawModels = sessionsUsagePayload?["aggregates"]?["byModel"]?.array, !rawModels.isEmpty {
+            for row in rawModels {
+                guard let model = RosterText.trimmed(row["model"]) else { continue }
+                let totals = row["totals"] ?? row
+                let input = totals["input"]?.int ?? row["inputTokens"]?.int ?? 0
+                let output = totals["output"]?.int ?? row["outputTokens"]?.int ?? 0
+                let totalTok = totals["totalTokens"]?.int ?? row["tokens"]?.int ?? (input + output)
+                let estCost = totals["totalCost"]?.double ?? row["cost"]?.double
+                var m: [String: JSONValue] = [
+                    "model": .string(model),
+                    "input_tokens": .number(Double(input > 0 ? input : totalTok)),
+                    "output_tokens": .number(Double(output)),
+                ]
+                if let count = row["count"]?.int { m["sessions"] = .number(Double(count)) }
+                if let estCost { m["estimated_cost"] = .number(estCost) }
+                byModel.append(.object(m))
+            }
+        } else if let modelDaily = sessionsUsagePayload?["aggregates"]?["modelDaily"]?.array, !modelDaily.isEmpty {
+            var aggTokens: [String: Int] = [:]
+            var aggCost: [String: Double] = [:]
+            var aggCount: [String: Int] = [:]
+            var order: [String] = []
+            for row in modelDaily {
+                guard let model = RosterText.trimmed(row["model"]) else { continue }
+                if aggTokens[model] == nil { order.append(model) }
+                aggTokens[model, default: 0] += row["tokens"]?.int ?? 0
+                aggCost[model, default: 0] += row["cost"]?.double ?? 0
+                aggCount[model, default: 0] += row["count"]?.int ?? 0
+            }
+            for model in order {
+                byModel.append(.object([
+                    "model": .string(model),
+                    "input_tokens": .number(Double(aggTokens[model] ?? 0)),
+                    "output_tokens": .number(0),
+                    "sessions": .number(Double(aggCount[model] ?? 0)),
+                    "estimated_cost": .number(aggCost[model] ?? 0),
+                ]))
+            }
+        }
+
+        // Top tools from sessions.usage aggregates.tools.tools (shown in the Usage skills/tools card).
+        let topTools: [JSONValue] = (sessionsUsagePayload?["aggregates"]?["tools"]?["tools"]?.array ?? []).prefix(12).compactMap { t in
+            guard let name = RosterText.trimmed(t["name"]) else { return nil }
+            return .object([
+                "skill": .string(name),
+                "total_count": .number(Double(t["count"]?.int ?? 0)),
+            ])
+        }
+
+        return .object([
+            "period_days": .number(Double(days)),
+            "totals": .object([
+                "total_input": .number(Double(totalInput)),
+                "total_output": .number(Double(totalOutput)),
+                "total_sessions": .number(Double(sessionCount)),
+                "total_estimated_cost": .number(totalCost),
+            ]),
+            "daily": .array(daily),
+            "by_model": .array(byModel),
+            "skills": .object(["top_skills": .array(topTools)]),
+        ])
+    }
+
+    // MARK: Logs (logs.tail -> /api/logs)
+
+    static func logsPayload(from tailPayload: JSONValue, levelFilter: String? = nil) -> JSONValue {
+        var lines = tailPayload["lines"]?.array?.compactMap(\.string) ?? []
+        if let filter = levelFilter?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(), !filter.isEmpty {
+            lines = lines.filter { line in
+                let up = line.uppercased()
+                if filter == "ERROR" { return up.contains("ERROR") || up.contains("FATAL") || up.contains("ERR ") }
+                if filter == "WARNING" || filter == "WARN" { return up.contains("WARN") || up.contains("ERROR") }
+                return up.contains(filter)
+            }
+        }
+        return .object([
+            "file": .string(tailPayload["file"]?.string ?? "openclaw-gateway.log"),
+            "lines": .array(lines.map { .string($0) }),
+        ])
+    }
+
+    // MARK: Agent Workspace Files (agents.workspace.* -> /api/fs/*)
+
+    static func workspaceListPayload(from payload: JSONValue) -> JSONValue {
+        let entries: [JSONValue] = (payload["entries"]?.array ?? []).compactMap { e in
+            guard let name = e["name"]?.string, let path = e["path"]?.string else { return nil }
+            let isDir = (e["kind"]?.string ?? "").lowercased() == "directory"
+            return .object([
+                "name": .string(name),
+                "path": .string(path),
+                "isDirectory": .bool(isDir),
+            ])
+        }
+        return .object(["entries": .array(entries)])
+    }
+
+    static func workspaceReadTextPayload(from payload: JSONValue) -> JSONValue {
+        let file = payload["file"] ?? payload
+        let path = file["path"]?.string ?? ""
+        let encoding = (file["encoding"]?.string ?? "utf8").lowercased()
+        let content = file["content"]?.string ?? ""
+        let isBinary = encoding != "utf8" && encoding != "utf-8"
+        var out: [String: JSONValue] = [
+            "path": .string(path),
+            "text": .string(isBinary ? "" : content),
+            "binary": .bool(isBinary),
+        ]
+        if let size = file["size"]?.int { out["byteSize"] = .number(Double(size)) }
+        return .object(out)
+    }
+
+    // MARK: Session Catalog Import (sessions.catalog.list -> session.foreign.list)
+
+    static func foreignSessionsListPayload(from catalogPayload: JSONValue) -> JSONValue {
+        var sessions: [JSONValue] = []
+        var firstHost: String?
+        for catalog in catalogPayload["catalogs"]?.array ?? [] {
+            let catalogId = catalog["id"]?.string ?? ""
+            let catalogLabel = catalog["label"]?.string ?? catalogId
+            for host in catalog["hosts"]?.array ?? [] {
+                let hostId = host["hostId"]?.string ?? ""
+                let hostLabel = host["label"]?.string ?? hostId
+                if firstHost == nil, !hostLabel.isEmpty { firstHost = hostLabel }
+                for item in host["sessions"]?.array ?? [] {
+                    guard let threadId = item["threadId"]?.string, !threadId.isEmpty else { continue }
+                    // Opaque handle encoding catalogId|hostId|threadId|sourceHomeId for import round-trip.
+                    let sourceHome = item["sourceHomeId"]?.string ?? ""
+                    let handle = "\(catalogId)|\(hostId)|\(threadId)|\(sourceHome)"
+                    let title = RosterText.trimmed(item["name"]) ?? threadId
+                    let source = item["source"]?.string ?? catalogId
+                    var row: [String: JSONValue] = [
+                        "id": .string(handle),
+                        "source": .string(source),
+                        "label": .string(catalogLabel),
+                        "title": .string(title),
+                        "turn_count": .number(0),
+                        "excerpt": .string(item["gitBranch"]?.string ?? item["status"]?.string ?? ""),
+                    ]
+                    if let cwd = RosterText.trimmed(item["cwd"]) { row["cwd"] = .string(cwd) }
+                    if let mtime = unixSeconds(item["updatedAt"] ?? item["recencyAt"] ?? item["createdAt"]) {
+                        row["mtime"] = .number(mtime)
+                    }
+                    sessions.append(.object(row))
+                }
+            }
+        }
+        var out: [String: JSONValue] = [
+            "sessions": .array(sessions),
+            "unreadable": .number(0),
+        ]
+        if let firstHost { out["host"] = .string(firstHost) }
+        return .object(out)
     }
 }

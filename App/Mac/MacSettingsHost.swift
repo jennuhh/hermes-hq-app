@@ -1241,7 +1241,11 @@ private struct MacSettingsSidebarView: View {
         if model.configStore != nil, !model.isOpenClaw {
             sectionGroup(.accounts, items: [.passwords, .providers, .keys, .billing])
         }
-        // Bots & Channels (Mac-only dissolved More pages)
+        // OpenClaw (Mac-only OpenClaw gateway management & setup pages)
+        if model.isOpenClaw, !state.moreRows.isEmpty {
+            sectionGroup(.channels, title: "OpenClaw", items: state.moreRows.map { .more($0.id) })
+        }
+        // Bots & Channels (Mac-only dissolved More pages on Hermes)
         if !model.isOpenClaw, !state.moreRows.isEmpty {
             sectionGroup(.channels, items: state.moreRows.map { .more($0.id) })
         }

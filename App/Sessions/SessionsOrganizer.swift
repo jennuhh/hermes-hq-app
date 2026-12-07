@@ -53,7 +53,9 @@ extension AppModel: SessionsServices {}
             ]
             let main: [BotMenuNode] = [
                 .action("Rename…", "pencil") { [weak self] in self?.rename(session) },
+                .action("Compact Session", "arrow.down.right.and.arrow.up.left") { [weak self] in self?.compactOpenClawSession(session) },
                 .action("Reset Session…", "arrow.counterclockwise") { [weak self] in self?.resetOpenClawSession(session) },
+                .action(Self.exportTitle, "square.and.arrow.down") { [weak self] in self?.exportJSON(session) },
                 .action("Copy Chat ID", "doc.on.doc") { [weak self] in self?.copyID(session) },
             ]
             let delete: [BotMenuNode] = [
@@ -264,6 +266,20 @@ extension AppModel: SessionsServices {}
     }
 
     /// OpenClaw native `sessions.reset`: clears the session's conversation history while keeping its session key.
+    private func compactOpenClawSession(_ session: SessionSummary) {
+        Task { @MainActor in
+            do {
+                guard let client = (self.services as? PagesServices)?.gateway else { throw MenusError.offline }
+                _ = try await client.call("session.compress", .object(["session_id": .string(session.id)]), timeout: .seconds(30))
+                Haptics.play(.success)
+                self.services.refreshSessions()
+            } catch {
+                Haptics.play(.error)
+                FailureAlert.present(error, fallbackTitle: "Couldn’t Compact Session", from: self.surface)
+            }
+        }
+    }
+
     private func resetOpenClawSession(_ session: SessionSummary) {
         guard let host, let top = FailureAlert.topmost(host) else { return }
         let name = SessionRowView.title(session)

@@ -131,8 +131,8 @@ nonisolated struct GatewayCapabilities: OptionSet, Sendable, Hashable {
 
     /// Capabilities supported out of the box against a stock OpenClaw gateway (no server plugin required).
     static let openClawStock: Self = [
-        .profiles, .sessions, .chat, .execApprovals, .inlineAttachments,
-        .cronJobs, .skills, .channels,
+        .profiles, .profileConfigure, .sessions, .chat, .execApprovals, .inlineAttachments,
+        .cronJobs, .skills, .channels, .configEdit, .workspaceFiles, .voiceTalk,
     ]
 }
 
