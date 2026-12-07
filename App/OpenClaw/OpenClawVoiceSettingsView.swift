@@ -34,6 +34,9 @@ final class OpenClawVoiceModel {
     var ttsProviders: [ProviderRow] = []
     var talkModes: [String] = []
     var talkActiveProvider: String?
+    var talkRealtimeModel: String?
+    var talkActiveSessionId: String?
+    var testSpeakText = "Hello from OpenClaw."
     var wakeTriggersText = ""
     var loading = false
     var busy = false
@@ -69,6 +72,10 @@ final class OpenClawVoiceModel {
             talkActiveProvider = cat["realtime"]?["activeProvider"]?.string ?? cat["speech"]?["activeProvider"]?.string
         }
 
+        if let cfg = try? await client.call("talk.config", .object([:]), timeout: .seconds(15)) {
+            talkRealtimeModel = cfg["config"]?["talk"]?["realtime"]?["model"]?.string
+        }
+
         if let wake = try? await client.call("voicewake.get", .object([:]), timeout: .seconds(15)) {
             let triggers = wake["triggers"]?.array?.compactMap(\.string) ?? []
             wakeTriggersText = triggers.joined(separator: ", ")
@@ -102,6 +109,32 @@ final class OpenClawVoiceModel {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    func testSpeak() async {
+        let text = testSpeakText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        busy = true; errorMessage = nil; noticeMessage = nil; defer { busy = false }
+        do {
+            let res = try await client.call("tts.speak", .object(["text": .string(text)]), timeout: .seconds(25))
+            let prov = res["provider"]?.string ?? "gateway"
+            noticeMessage = "Synthesized speech via \(prov)."
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    func toggleRealtimeTalk() async {
+        busy = true; errorMessage = nil; noticeMessage = nil; defer { busy = false }
+        do {
+            if let sid = talkActiveSessionId {
+                _ = try await client.call("talk.session.close", .object(["sessionId": .string(sid)]), timeout: .seconds(15))
+                talkActiveSessionId = nil
+                noticeMessage = "Closed realtime Talk session."
+            } else {
+                let res = try await client.call("talk.session.create", .object([:]), timeout: .seconds(20))
+                talkActiveSessionId = res["sessionId"]?.string ?? res["id"]?.string ?? "active"
+                noticeMessage = "Started realtime Talk session."
+            }
+        } catch { errorMessage = error.localizedDescription }
     }
 }
 
@@ -156,11 +189,16 @@ struct OpenClawVoiceSettingsView: View {
                 HQSectionLabel { Text("OpenClaw Text-to-Speech") }
             }
 
-            if !model.talkModes.isEmpty || model.talkActiveProvider != nil {
+            if !model.talkModes.isEmpty || model.talkActiveProvider != nil || model.talkRealtimeModel != nil {
                 Section {
                     if let active = model.talkActiveProvider, !active.isEmpty {
                         LabeledContent("Talk Provider") {
                             Text(active).font(Font.hq(.body)).foregroundStyle(Color.hqLabel2)
+                        }
+                    }
+                    if let rtModel = model.talkRealtimeModel, !rtModel.isEmpty {
+                        LabeledContent("Realtime Model") {
+                            Text(rtModel).font(Font.hqSystem(.footnote, design: .monospaced)).foregroundStyle(Color.hqLabel2)
                         }
                     }
                     if !model.talkModes.isEmpty {
@@ -170,9 +208,22 @@ struct OpenClawVoiceSettingsView: View {
                                 .foregroundStyle(Color.hqLabel2)
                         }
                     }
+                    Button(model.talkActiveSessionId != nil ? "End Realtime Talk Session" : "Start Realtime Talk Session") {
+                        Task { await model.toggleRealtimeTalk() }
+                    }
+                    .disabled(model.busy)
                 } header: {
-                    HQSectionLabel { Text("Talk Capabilities") }
+                    HQSectionLabel { Text("Realtime Talk") }
                 }
+            }
+
+            Section {
+                HStack {
+                    TextField("Test phrase", text: $model.testSpeakText).font(Font.hq(.body))
+                    Button("Test TTS") { Task { await model.testSpeak() } }.disabled(model.busy)
+                }
+            } header: {
+                HQSectionLabel { Text("Speech Test") }
             }
 
             Section {
