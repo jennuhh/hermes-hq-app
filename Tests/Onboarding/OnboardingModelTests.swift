@@ -506,7 +506,7 @@ struct GatewayCompatibilityTests {
         defer { client.shutdown() }
         #expect(await service.compatibility(for: a) == .unknown)
         #expect(service.activeAccountID == b.id && !client.isShutDown, "the other gateway's live client is untouched")
-        #expect(service.client(for: b) === client)
+        #expect((service.client(for: b) as AnyObject) === (client as AnyObject))
     }
 
     /// DECISION D13 and spec §5.16 acceptance 4: drafts typed under the sign-in that can no longer be read stay on the

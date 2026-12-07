@@ -18,10 +18,14 @@ nonisolated struct ProbeResult: Sendable, Equatable {
     /// [macpass-settings r3] The address answered, but not with the sign-in ways (no `auth_providers`, another
     /// status, a body that isn't JSON): the form says it answered, never that it can't be reached.
     var answeredWithoutWays = false
+    /// Detected as an OpenClaw gateway (`GET /healthz` answered `{ok:true, status:...}`).
+    var openClaw = false
 
     static let unknown = ProbeResult(known: false, nous: false, password: false)
     /// An answer that didn't list the ways in (shows both, like `.unknown`).
     static let silent = ProbeResult(known: false, nous: false, password: false, answeredWithoutWays: true)
+    /// An OpenClaw gateway detected on probe.
+    static let openClawGateway = ProbeResult(known: true, nous: false, password: false, openClaw: true)
 
     /// unknown → both; browser only → nous; password only → password; else both.
     var ways: SignInWays {
@@ -52,11 +56,14 @@ nonisolated enum SignInFlows {
 
     // MARK: Probe
 
-    /// Unauthenticated `GET /api/status` (no query), 5 s, cookieless, 1 MiB; anything odd is `.unknown` (show both).
+    /// Unauthenticated `GET /api/status` (no query), 5 s, cookieless, 1 MiB; anything odd falls back to checking
+    /// OpenClaw `/healthz`, then `.unknown` / `.silent`.
     static func probe(_ address: String, access: CloudflareAccess? = nil) async -> ProbeResult {
-        guard let base = try? GatewayAddress.validated(GatewayAddress.normalizeTyped(address)), GatewayAddress.reachable(base),
+        let normalized = GatewayAddress.normalizeOpenClawTyped(address)
+        guard let base = try? GatewayAddress.validated(normalized), GatewayAddress.reachable(base),
               let url = try? GatewayAddress.endpoint(base: base, path: "/api/status") else { return .unknown }
-        let plain = HTTPTransport(cookies: false, headers: access?.headers ?? [:])
+        let headers = access?.headers ?? [:]
+        let plain = HTTPTransport(cookies: false, headers: headers)
         defer { plain.invalidate() }
         var request = URLRequest(url: url, timeoutInterval: 5)
         request.httpShouldHandleCookies = false
@@ -70,7 +77,12 @@ nonisolated enum SignInFlows {
         }
         guard response.statusCode == 200,
               let status = try? JSONValue.parseFast(data), let providers = status["auth_providers"]?.array?.compactMap(\.string)
-        else { return .silent }
+        else {
+            if await OpenClawProbe.isOpenClaw(base: base, headers: headers, timeout: 4) {
+                return .openClawGateway
+            }
+            return .silent
+        }
         var result = ProbeResult(known: true, nous: NousGatewayProtocol.offersNous(status: status), password: providers.contains("basic"))
         // [own-login] No Nous, but a browser sign-in and a provider that isn't the password one: ask what it is.
         if !result.nous, NousGatewayProtocol.offersBrowserSignIn(status: status), providers.contains(where: { $0 != "basic" }),

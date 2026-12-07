@@ -30,8 +30,31 @@ enum SignInScreen {
 
 @Observable
 final class SignInModel {
-    enum Busy: Equatable { case nous, password }
-    enum Field: Hashable { case address, username, password, name, accessId, accessSecret }
+    enum Busy: Equatable { case nous, password, openclaw }
+    enum Field: Hashable { case address, username, password, openClawSecret, name, accessId, accessSecret }
+    enum OpenClawAuthMode: String, CaseIterable, Hashable { case token, password }
+    struct OpenClawPairingPrompt: Equatable {
+        var requestId: String?
+        var command: String
+    }
+
+    /// [openclaw] Gateway engine selected by the picker or auto-detected by `probe`.
+    var engine: GatewayEngine = .hermes {
+        didSet {
+            if engine != oldValue {
+                error = nil
+                passwordInvalid = false
+                pendingPairing = nil
+                if engine == .openclaw { note = nil }
+            }
+        }
+    }
+    var openClawAuthMode: OpenClawAuthMode = .token
+    var openClawSecret = "" { didSet { if openClawSecret != oldValue { passwordInvalid = false } } }
+    private(set) var openClawDetected = false
+    private(set) var pendingPairing: OpenClawPairingPrompt?
+    /// Reused across pairing retries for the same address so the device id approved on the gateway matches.
+    @ObservationIgnored private var pendingOpenClawKey: Data?
 
     var address: String { didSet { if address != oldValue { addressChanged() } } }
     var username = ""
@@ -149,18 +172,23 @@ final class SignInModel {
         // never inherits them.
         if Self.normalizedAddressKey(new) != Self.normalizedAddressKey(address) {
             password = ""
+            openClawSecret = ""
             passwordInvalid = false
+            pendingPairing = nil
+            pendingOpenClawKey = nil
+            openClawDetected = false
             clearAccess()
         }
         address = new
         ask()
     }
 
-    /// [onboarding] The form left the screen for the guide: what was typed stays, except the password.
-    func leftForGuide() { password = "" }
+    /// [onboarding] The form left the screen for the guide: what was typed stays, except secrets.
+    func leftForGuide() { password = ""; openClawSecret = "" }
 
     /// [onboarding] Return in the Name field signs in the way the form offers (`enterkeyhint="go"`, `W:src/main.ts:254-258`).
     func submitFromName() {
+        if engine == .openclaw { signInWithOpenClaw(); return }
         guard let ways else { return }
         if ways == .nous { signInWithNous() } else { signInWithPassword() }
     }
@@ -200,6 +228,7 @@ final class SignInModel {
             lastNormalizedAddress = ""
             clearAccess()
             asked = ""; ways = nil; autofillOrigin = nil; ownLoginTitle = nil; note = nil; checking = false; behindAccess = false; reachable = false
+            openClawDetected = false; pendingPairing = nil; pendingOpenClawKey = nil
             return
         }
         // [mac] A pasted setup link (hermes://connect?url=…, what the setup's QR code holds) becomes the address in it.
@@ -207,9 +236,16 @@ final class SignInModel {
             address = inner
             return
         }
+        let lower = text.lowercased()
+        if lower.hasPrefix("ws://") || lower.hasPrefix("wss://") {
+            engine = .openclaw
+        }
         let normalized = Self.normalizedAddressKey(text)
         if normalized != lastNormalizedAddress {
             lastNormalizedAddress = normalized
+            openClawDetected = false
+            pendingPairing = nil
+            pendingOpenClawKey = nil
             clearAccess()
         }
         debounce = Task { [weak self, delay] in
@@ -254,18 +290,33 @@ final class SignInModel {
             self.checking = false
             self.ways = SignInWays(options)
             self.reachable = options.reachable
-            self.ownLoginTitle = options.reachable && !options.offersNous ? options.ownLoginTitle : nil
-            // [cf-access] Cloudflare Access answered instead of Hermes: the token's fields open and the note says why.
-            self.behindAccess = options.behindAccess
-            if options.behindAccess { self.accessOpen = true }
-            self.note = SignInCopy.probeNote(options, hasAccess: self.access != nil)
-            AppLog.trace("signin", "address probe settled: reachable=\(options.reachable) answered=\(options.answered)")
+            self.openClawDetected = options.isOpenClaw
+            if options.isOpenClaw {
+                if self.engine != .openclaw { self.engine = .openclaw }
+                self.ownLoginTitle = nil
+                self.behindAccess = false
+                self.note = nil
+            } else {
+                if options.reachable, self.engine == .openclaw { self.engine = .hermes }
+                self.ownLoginTitle = options.reachable && !options.offersNous ? options.ownLoginTitle : nil
+                // [cf-access] Cloudflare Access answered instead of Hermes: the token's fields open and the note says why.
+                self.behindAccess = options.behindAccess
+                if options.behindAccess { self.accessOpen = true }
+                self.note = self.engine == .openclaw && !options.behindAccess ? nil : SignInCopy.probeNote(options, hasAccess: self.access != nil)
+            }
+            AppLog.trace("signin", "address probe settled: reachable=\(options.reachable) answered=\(options.answered) openclaw=\(options.isOpenClaw)")
         }
     }
 
     /// Until the address has been asked about, the hosted form says the web's first lead (`connection-onboarding.ts:98`).
-    var subtitle: String { ways == nil && heading != nil ? OnboardingCopy.formLead : SignInCopy.subtitle(ways, ownLogin: ownLoginTitle != nil) }
-    var footnote: String { SignInCopy.footnote(ways, ownLogin: ownLoginTitle != nil) }
+    var subtitle: String {
+        if engine == .openclaw { return SignInCopy.OpenClaw.subtitle }
+        return ways == nil && heading != nil ? OnboardingCopy.formLead : SignInCopy.subtitle(ways, ownLogin: ownLoginTitle != nil)
+    }
+    var footnote: String {
+        if engine == .openclaw { return SignInCopy.OpenClaw.footnote }
+        return SignInCopy.footnote(ways, ownLogin: ownLoginTitle != nil)
+    }
 
     func signInWithNous() {
         guard busy == nil else { return }
@@ -321,6 +372,34 @@ final class SignInModel {
         }
     }
 
+    /// [openclaw] Connects to an OpenClaw gateway using its address and token/password, reusing the Ed25519 keypair
+    /// across device-pairing retries for the same address.
+    func signInWithOpenClaw() {
+        guard busy == nil else { return }
+        error = nil; notice = nil; addressInvalid = false; passwordInvalid = false
+        let text = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            addressInvalid = true
+            error = SignInCopy.messages["invalid-url"]
+            return
+        }
+        let key = pendingOpenClawKey ?? OpenClawDeviceIdentity.generatePrivateKey()
+        pendingOpenClawKey = key
+        let secret = openClawSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+        let token: String? = openClawAuthMode == .token && !secret.isEmpty ? secret : nil
+        let pwd: String? = openClawAuthMode == .password && !secret.isEmpty ? secret : nil
+        busy = .openclaw
+        let normalized = GatewayAddress.normalizeOpenClawTyped(text)
+        run(method: "openclaw") { [driver, label] in
+            try await driver.signInWithOpenClaw(address: normalized, token: token, password: pwd, label: label, existingKey: key)
+        }
+    }
+
+    func dismissPairingPrompt() {
+        pendingPairing = nil
+        error = nil
+    }
+
     /// One attempt per tap; never retried in a loop (the gateway rate-limits sign-ins per address).
     private func run(method: String, _ attempt: @escaping () async throws -> Void) {
         let start = ContinuousClock.now
@@ -333,6 +412,9 @@ final class SignInModel {
                 let driver = self.driver
                 let answer = await CompatibilityCap.run(self.compatibilityCap) { await driver.compatibility() }
                 self.password = ""
+                self.openClawSecret = ""
+                self.pendingPairing = nil
+                self.pendingOpenClawKey = nil
                 if let outdated = answer.outdated {
                     AppLog.note("signin", "sign-in (\(method)) ok in \(AppLog.ms(since: start)) ms, gateway needs an update")
                     self.onOutcome(.update(outdated))      // no success tap: the web taps only when the app starts
@@ -349,9 +431,23 @@ final class SignInModel {
                     AppLog.trace("signin", "sign-in (\(method)) cancelled by the user")
                     return
                 }
+                if code == "pairing-required" {
+                    let reqId = (error as? SignInError)?.pairingRequestId
+                    self.pendingPairing = OpenClawPairingPrompt(
+                        requestId: reqId,
+                        command: SignInCopy.OpenClaw.approveCommand(requestId: reqId)
+                    )
+                    self.error = nil
+                    AppLog.note("signin", "openclaw sign-in waiting for device pairing approval")
+                    return
+                }
                 AppLog.note("signin", "sign-in (\(method)) failed after \(AppLog.ms(since: start)) ms: \(code)")
                 Haptics.play(.error)
-                self.error = SignInCopy.message(for: error, ownLogin: self.ownLoginTitle != nil)
+                if method == "openclaw", code == "auth-rejected" {
+                    self.error = SignInCopy.OpenClaw.authRejected
+                } else {
+                    self.error = SignInCopy.message(for: error, ownLogin: self.ownLoginTitle != nil)
+                }
                 self.addressInvalid = SignInCopy.marksAddress(code)
                 self.passwordInvalid = SignInCopy.marksPassword(code)
             }
@@ -363,6 +459,7 @@ struct SignInView: View {
     @Bindable var model: SignInModel
     @FocusState private var focus: SignInModel.Field?
     @State private var nameText = ""
+    @State private var copiedApproveCommand = false
     /// Return in the address before its answer came: the answer moves on to the username (`addressSubmitted`).
     @State private var awaitingWays = false
     /// [autofill] Bumped to move focus into `LoginWebFields` after Return in the address field.
@@ -402,7 +499,17 @@ struct SignInView: View {
                     .padding(.top, centred ? 0 : dp(48))
                     .padding(.bottom, dp(28))
                 VStack(alignment: .leading, spacing: dp(16)) {
+                    enginePicker
                     addressField
+                    if model.engine == .openclaw, model.openClawDetected, model.pendingPairing == nil {
+                        Label { Text(SignInCopy.OpenClaw.detectedNote) } icon: {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.hqGreen)
+                        }
+                        .font(Font.hq(.callout))
+                        .foregroundStyle(Color.hqLabel)
+                        .accessibilityIdentifier("sign-in-openclaw-detected")
+                        .transition(.opacity)
+                    }
                     // [Mac AAA 2026-11-16] Not under the red line that says the same about the address (the Mac's
                     // failure at the field): "Can't reach this address" twice, in two colours.
                     if let note = model.note, !(errorAtField && model.addressInvalid) {
@@ -420,7 +527,10 @@ struct SignInView: View {
                             .transition(.hqMotion(.opacity.combined(with: .move(edge: .top))))
                     }
                     // [cf-access] Until Cloudflare Access lets the address through there is nothing to sign in to yet.
-                    if let ways = model.ways, !model.behindAccess {
+                    if model.engine == .openclaw, !model.behindAccess {
+                        openClawSection
+                            .transition(.hqMotion(.opacity.combined(with: .move(edge: .top))))
+                    } else if let ways = model.ways, !model.behindAccess {
                         options(ways)
                             .transition(.hqMotion(.opacity.combined(with: .move(edge: .top))))
                     } else if model.ways == nil {
@@ -438,14 +548,14 @@ struct SignInView: View {
                     if let error = model.error, !error.isEmpty, !errorAtField {
                         errorLine(error)
                     }
-                    if model.ways != nil, !model.behindAccess {
+                    if (model.engine == .openclaw || model.ways != nil), !model.behindAccess {
                         Text(model.footnote)
                             .font(Font.hq(.footnote))
                             .foregroundStyle(Color.hqLabel2)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, dp(4))
                     }
-                    if model.ways != nil, !model.accessOpen {
+                    if (model.engine == .openclaw || model.ways != nil), !model.accessOpen {
                         // [cf-access] Quiet, and only once there is an address: most gateways have no Access in front.
                         Button(SignInCopy.Access.open) { model.accessOpen = true; focus = .accessId }
                             .font(Font.hq(.subheadline))
@@ -492,6 +602,8 @@ struct SignInView: View {
             .firstRunVerticalPadding(top: 0, bottom: 32, centred: centred)
             .frame(maxWidth: .infinity)
             .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.move), fades: true), value: model.ways)
+            .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.move), fades: true), value: model.engine)
+            .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.move), fades: true), value: model.pendingPairing)
             .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.move), fades: true), value: model.accessOpen)
             .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.fade), fades: true), value: model.error)
             .animation(HQMotion.swiftUI(.smooth(duration: HQMotion.fade), fades: true), value: model.note)
@@ -566,19 +678,35 @@ struct SignInView: View {
         }
     }
 
+    private var enginePicker: some View {
+        HQSegmentedPicker(
+            "Gateway Type",
+            options: [
+                (GatewayEngine.hermes.displayName, GatewayEngine.hermes),
+                (GatewayEngine.openclaw.displayName, GatewayEngine.openclaw),
+            ],
+            selection: $model.engine
+        )
+        .disabled(model.busy != nil)
+        .accessibilityIdentifier("sign-in-engine-picker")
+    }
+
     private var addressField: some View {
-        VStack(alignment: .leading, spacing: dp(6)) {
-            Text("Hermes Address").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
+        let isOpenClaw = model.engine == .openclaw
+        let label = isOpenClaw ? SignInCopy.OpenClaw.addressLabel : "Hermes Address"
+        let placeholder = isOpenClaw ? SignInCopy.OpenClaw.addressPlaceholder : "my-mac.tail1234.ts.net"
+        return VStack(alignment: .leading, spacing: dp(6)) {
+            Text(label).font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
             HStack(spacing: dp(8)) {
-                TextField("my-mac.tail1234.ts.net", text: $model.address)
+                TextField(placeholder, text: $model.address)
                     .keyboardType(.URL)
                     .textContentType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                    .submitLabel(model.ways == .nous && model.waysAreCurrent ? .go : .next)
+                    .submitLabel(!isOpenClaw && model.ways == .nous && model.waysAreCurrent ? .go : .next)
                     .focused($focus, equals: .address)
                     .onSubmit(addressSubmitted)
-                    .accessibilityLabel("Hermes Address")
+                    .accessibilityLabel(label)
                     .hqFieldValidity(invalid: model.addressInvalid, message: model.error)
                     .accessibilityFocused($spoken, equals: .address)
                     .accessibilityIdentifier("sign-in-address")
@@ -794,12 +922,144 @@ struct SignInView: View {
         .disabled(model.busy != nil)
     }
 
+    @ViewBuilder private var openClawSection: some View {
+        if let pairing = model.pendingPairing {
+            openClawPairingCard(pairing)
+        } else {
+            VStack(alignment: .leading, spacing: dp(14)) {
+                HQSegmentedPicker(
+                    "OpenClaw Auth",
+                    options: [
+                        ("Token", SignInModel.OpenClawAuthMode.token),
+                        ("Password", SignInModel.OpenClawAuthMode.password),
+                    ],
+                    selection: $model.openClawAuthMode
+                )
+                .disabled(model.busy != nil)
+                .accessibilityIdentifier("sign-in-openclaw-auth-mode")
+
+                VStack(alignment: .leading, spacing: dp(6)) {
+                    let isToken = model.openClawAuthMode == .token
+                    let label = isToken ? SignInCopy.OpenClaw.tokenLabel : SignInCopy.OpenClaw.passwordLabel
+                    let placeholder = isToken ? SignInCopy.OpenClaw.tokenPlaceholder : SignInCopy.OpenClaw.passwordPlaceholder
+                    Text(label).font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
+                    SecureField(placeholder, text: $model.openClawSecret)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.go)
+                        .focused($focus, equals: .openClawSecret)
+                        .onSubmit { focus = nil; model.signInWithOpenClaw() }
+                        .fieldStyle(height: fieldHeight, invalid: model.passwordInvalid)
+                        .hqFieldValidity(invalid: model.passwordInvalid, message: model.error)
+                        .accessibilityLabel(label)
+                        .accessibilityFocused($spoken, equals: .openClawSecret)
+                        .accessibilityIdentifier("sign-in-openclaw-secret")
+                    if errorAtField, model.passwordInvalid, !model.addressInvalid, let error = model.error, !error.isEmpty {
+                        errorLine(error).padding(.top, dp(4))
+                    }
+                }
+                .disabled(model.busy != nil)
+
+                nameField
+
+                Button(action: { focus = nil; model.signInWithOpenClaw() }) {
+                    HStack(spacing: dp(8)) {
+                        if model.busy == .openclaw { ProgressView().tint(Color.hqOnTint) }
+                        Text(model.busy == .openclaw ? SignInCopy.OpenClaw.connecting : SignInCopy.OpenClaw.connectButton)
+                            .font(Font.hq(.headline))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: fieldHeight - dp(16))
+                }
+                .hqGlassProminentButtonStyle()
+                .tint(Color.hqTint)
+                .controlSize(.large)
+                .disabled(model.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy != nil)
+                .accessibilityIdentifier("sign-in-openclaw-button")
+            }
+        }
+    }
+
+    private func openClawPairingCard(_ pairing: SignInModel.OpenClawPairingPrompt) -> some View {
+        VStack(alignment: .leading, spacing: dp(14)) {
+            Label {
+                Text(SignInCopy.OpenClaw.pairingTitle)
+                    .font(Font.hq(.headline))
+                    .foregroundStyle(Color.hqLabel)
+            } icon: {
+                Image(systemName: "lock.shield.fill")
+                    .foregroundStyle(Color.hqTint)
+            }
+            Text(SignInCopy.OpenClaw.pairingBody)
+                .font(Font.hq(.subheadline))
+                .foregroundStyle(Color.hqLabel2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: dp(8)) {
+                Text(pairing.command)
+                    .font(Font.hq(.footnote).monospaced())
+                    .foregroundStyle(Color.hqLabel)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    UIPasteboard.general.string = pairing.command
+                    Haptics.play(.selection)
+                    copiedApproveCommand = true
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(2))
+                        copiedApproveCommand = false
+                    }
+                } label: {
+                    Image(systemName: copiedApproveCommand ? "checkmark" : "doc.on.doc")
+                        .font(Font.hq(.subheadline))
+                }
+                .buttonStyle(.borderless)
+                .tint(Color.hqTint)
+                .accessibilityLabel(copiedApproveCommand ? "Copied" : "Copy command")
+                .accessibilityIdentifier("sign-in-openclaw-copy-approve")
+            }
+            .padding(dp(12))
+            .background(
+                RoundedRectangle(cornerRadius: HQShape.radius(10, .card), style: .continuous)
+                    .fill(Color(uiColor: HQPalette.searchFill))
+            )
+
+            Button(action: { focus = nil; model.signInWithOpenClaw() }) {
+                HStack(spacing: dp(8)) {
+                    if model.busy == .openclaw { ProgressView().tint(Color.hqOnTint) }
+                    Text(model.busy == .openclaw ? SignInCopy.OpenClaw.connecting : SignInCopy.OpenClaw.pairingConfirm)
+                        .font(Font.hq(.headline))
+                }
+                .frame(maxWidth: .infinity, minHeight: fieldHeight - dp(16))
+            }
+            .hqGlassProminentButtonStyle()
+            .tint(Color.hqTint)
+            .controlSize(.large)
+            .disabled(model.busy != nil)
+            .accessibilityIdentifier("sign-in-openclaw-approved")
+
+            Button("Edit Credentials") { model.dismissPairingPrompt() }
+                .font(Font.hq(.subheadline))
+                .foregroundStyle(Color.hqTintText)
+                .frame(maxWidth: .infinity, minHeight: dp(36))
+                .disabled(model.busy != nil)
+                .accessibilityIdentifier("sign-in-openclaw-edit")
+        }
+        .padding(dp(16))
+        .background(
+            RoundedRectangle(cornerRadius: HQShape.radius(16, .card), style: .continuous)
+                .fill(Color(uiColor: HQPalette.card))
+        )
+        .accessibilityIdentifier("sign-in-openclaw-pairing")
+    }
+
     /// [macpass-settings r2] The fields on show, top to bottom: where Tab (Shift-Tab: `back`) goes from the focused one.
     /// `from`: the field being typed in, when known (`SignInTabKeys.currentField`); else the form’s focus.
     private func tabTarget(back: Bool, from: SignInModel.Field? = nil) -> SignInModel.Field? {
         var order: [SignInModel.Field] = [.address]
         if model.accessOpen { order += [.accessId, .accessSecret] }
-        if let ways = model.ways, !model.behindAccess {
+        if model.engine == .openclaw, !model.behindAccess, model.pendingPairing == nil {
+            order += [.openClawSecret, .name]
+        } else if let ways = model.ways, !model.behindAccess {
             if ways == .nous { order.append(.name) }
             if ways.showsPassword { order += [.username, .password, .name] }
         }
@@ -824,6 +1084,10 @@ struct SignInView: View {
     /// Ways from an older address (still being re-asked) never start a sign-in.
     private func addressSubmitted() {
         model.ask()
+        if model.engine == .openclaw {
+            focus = .openClawSecret
+            return
+        }
         switch model.ways {
         case .nous where model.waysAreCurrent: focus = nil; model.signInWithNous()
         case .nous: focus = nil
@@ -973,8 +1237,9 @@ struct NousOtherAccountLink: View {
         case SignInCopy.Access.clientSecret: return .accessSecret
         case "Username": return .username
         case "Password": return .password
+        case SignInCopy.OpenClaw.tokenPlaceholder, SignInCopy.OpenClaw.passwordPlaceholder: return .openClawSecret
         case OnboardingCopy.namePlaceholder: return .name
-        case "my-mac.tail1234.ts.net": return .address
+        case "my-mac.tail1234.ts.net", SignInCopy.OpenClaw.addressPlaceholder: return .address
         default: return nil
         }
     }

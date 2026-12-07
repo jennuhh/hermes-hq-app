@@ -26,7 +26,7 @@ import UIKit
 
     // MARK: Lifecycle (from AppModel)
 
-    func activated(_ model: AppModel, account: GatewayAccount, client: LiveGatewayClient, bots: BotStore) {
+    func activated(_ model: AppModel, account: GatewayAccount, client: any GatewayClient, bots: BotStore) {
         tearDown()
         self.model = model
         let store = GroupStore(account: account, directory: AppModel.listsCacheDirectory, bots: bots)

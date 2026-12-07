@@ -73,9 +73,72 @@ extension JSONValue: ExpressibleByStringLiteral, ExpressibleByIntegerLiteral, Ex
 
 // MARK: - Accounts and connection (owner: Net)
 
+/// Which agent gateway runtime an account speaks to.
+nonisolated enum GatewayEngine: String, Codable, Sendable, Hashable {
+    case hermes
+    case openclaw
+
+    var displayName: String {
+        switch self {
+        case .hermes: "Hermes"
+        case .openclaw: "OpenClaw"
+        }
+    }
+}
+
+/// Feature flags advertised by a `GatewayClient` so the UI and stores cleanly gate engine-specific surfaces
+/// instead of failing against unsupported routes or RPC methods.
+nonisolated struct GatewayCapabilities: OptionSet, Sendable, Hashable {
+    let rawValue: UInt64
+
+    static let profiles          = Self(rawValue: 1 << 0)
+    static let sessions          = Self(rawValue: 1 << 1)
+    static let chat              = Self(rawValue: 1 << 2)
+    static let execApprovals     = Self(rawValue: 1 << 3)
+    static let inlineAttachments = Self(rawValue: 1 << 4)
+    static let fileStaging       = Self(rawValue: 1 << 5)
+    static let clarifyQuestions  = Self(rawValue: 1 << 6)
+    static let passwordVault     = Self(rawValue: 1 << 7)
+    static let voiceTalk         = Self(rawValue: 1 << 8)
+    static let watchBrowser      = Self(rawValue: 1 << 9)
+    static let botScreen         = Self(rawValue: 1 << 10)
+    static let terminal          = Self(rawValue: 1 << 11)
+    static let groupRooms        = Self(rawValue: 1 << 12)
+    static let kanban            = Self(rawValue: 1 << 13)
+    static let proactivity       = Self(rawValue: 1 << 14)
+    static let pushRelay         = Self(rawValue: 1 << 15)
+    static let hermesUpdate      = Self(rawValue: 1 << 16)
+    static let uiPreferencesSync = Self(rawValue: 1 << 17)
+    static let profileConfigure  = Self(rawValue: 1 << 18)
+    static let diagnosticsUpload = Self(rawValue: 1 << 19)
+    static let parkedProbe       = Self(rawValue: 1 << 20)
+    static let cronJobs          = Self(rawValue: 1 << 21)
+    static let skills            = Self(rawValue: 1 << 22)
+    static let configEdit        = Self(rawValue: 1 << 23)
+    static let channels          = Self(rawValue: 1 << 24)
+    static let workspaceFiles    = Self(rawValue: 1 << 25)
+    static let composio          = Self(rawValue: 1 << 26)
+    static let starMap           = Self(rawValue: 1 << 27)
+    static let previewTabs       = Self(rawValue: 1 << 28)
+
+    static let allHermes: Self = [
+        .profiles, .sessions, .chat, .execApprovals, .inlineAttachments, .fileStaging,
+        .clarifyQuestions, .passwordVault, .voiceTalk, .watchBrowser, .botScreen, .terminal,
+        .groupRooms, .kanban, .proactivity, .pushRelay, .hermesUpdate, .uiPreferencesSync,
+        .profileConfigure, .diagnosticsUpload, .parkedProbe, .cronJobs, .skills, .configEdit,
+        .channels, .workspaceFiles, .composio, .starMap, .previewTabs,
+    ]
+
+    /// Capabilities supported out of the box against a stock OpenClaw gateway (no server plugin required).
+    static let openClawStock: Self = [
+        .profiles, .sessions, .chat, .execApprovals, .inlineAttachments,
+        .cronJobs, .skills, .configEdit, .channels,
+    ]
+}
+
 /// One saved gateway sign-in (spec 01 §2.1, §2.4.1). Secrets (cookies, bearer pairs) live in the Keychain, never here.
 nonisolated struct GatewayAccount: Codable, Sendable, Hashable, Identifiable {
-    enum Kind: String, Codable, Sendable { case password, nous }
+    enum Kind: String, Codable, Sendable { case password, nous, openclaw }
     var id: String               // stable key, e.g. "<normalized base URL>|<username>" or "nous:<user id>@<base>"
     var baseURL: URL             // normalized, no trailing slash
     var kind: Kind
@@ -84,9 +147,35 @@ nonisolated struct GatewayAccount: Codable, Sendable, Hashable, Identifiable {
     /// [own-login] `.nous` accounts signed in with the gateway's own login provider instead (self-hosted OIDC): its
     /// name on the wire. nil for Nous and for password accounts.
     var provider: String? = nil
+    /// Which gateway runtime this account speaks to. Defaults to `.hermes` for existing saved records.
+    var engine: GatewayEngine = .hermes
+
+    init(id: String, baseURL: URL, kind: Kind, username: String?, label: String, provider: String? = nil,
+         engine: GatewayEngine? = nil) {
+        self.id = id
+        self.baseURL = baseURL
+        self.kind = kind
+        self.username = username
+        self.label = label
+        self.provider = provider
+        self.engine = engine ?? (kind == .openclaw ? .openclaw : .hermes)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        baseURL = try c.decode(URL.self, forKey: .baseURL)
+        kind = try c.decode(Kind.self, forKey: .kind)
+        username = try c.decodeIfPresent(String.self, forKey: .username)
+        label = try c.decode(String.self, forKey: .label)
+        provider = try c.decodeIfPresent(String.self, forKey: .provider)
+        engine = try c.decodeIfPresent(GatewayEngine.self, forKey: .engine) ?? (kind == .openclaw ? .openclaw : .hermes)
+    }
 
     /// Signed in in the browser with the gateway's own login provider, not Nous.
     var usesOwnLogin: Bool { kind == .nous && provider != nil && provider != "nous" }
+    /// True when this account targets an OpenClaw gateway.
+    var isOpenClaw: Bool { engine == .openclaw || kind == .openclaw }
 }
 
 nonisolated enum ConnectionState: Sendable, Equatable {
@@ -164,9 +253,49 @@ nonisolated protocol GatewayClient: AnyObject, Sendable {
     /// shares a read in flight and reuses an answer for `maxAge` seconds (0: only shared), dropping it on any write
     /// (SharedConfigReads). Fakes read every time.
     func configData(_ query: [URLQueryItem], maxAge: TimeInterval) async throws -> Data
+    /// Capabilities advertised by this gateway client so UI and stores can gate unsupported engine features cleanly.
+    var capabilities: GatewayCapabilities { get }
+    /// Current connection state snapshot.
+    var connectionState: ConnectionState { get }
+    /// True after `shutdown()` has ended this client.
+    var isShutDown: Bool { get }
+    /// Ask the connection to redial immediately if disconnected/reconnecting.
+    func reconnectNow()
+    /// Lift any read outage hold on foreground return.
+    func wakeReads()
+    /// REST call with an explicit timeout (seconds).
+    func rest(_ method: String, _ path: String, query: [URLQueryItem], body: Data?, timeout: TimeInterval) async throws -> Data
+    /// Check gateway compatibility (Hermes version check; non-Hermes engines return `.compatible`).
+    func compatibility() async -> GatewayCompatibility
+    /// Last connection failure reported by the client, if any.
+    var lastFailure: GatewayFailure? { get }
+    /// Next scheduled reconnect attempt, if waiting out a backoff.
+    var nextRetry: Date? { get }
+    /// Stream of retry-schedule changes.
+    func retryChanges() -> AsyncStream<Date?>
+    /// [battery] Mac Catalyst occlusion / hide / sleep state hint.
+    func setMacOccluded(_ occluded: Bool)
+    /// [battery] Low Power Mode or thermal stress hint.
+    func setPowerSaving(_ saving: Bool)
 }
 
 extension GatewayClient {
+    nonisolated var capabilities: GatewayCapabilities { .allHermes }
+    nonisolated var connectionState: ConnectionState { .ready }
+    nonisolated var isShutDown: Bool { false }
+    nonisolated func reconnectNow() {}
+    nonisolated func wakeReads() {}
+    nonisolated func rest(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data?,
+                          timeout: TimeInterval) async throws -> Data {
+        try await rest(method, path, query: query, body: body)
+    }
+    nonisolated func compatibility() async -> GatewayCompatibility { .compatible }
+    nonisolated var lastFailure: GatewayFailure? { nil }
+    nonisolated var nextRetry: Date? { nil }
+    nonisolated func retryChanges() -> AsyncStream<Date?> { AsyncStream { $0.finish() } }
+    nonisolated func setMacOccluded(_ occluded: Bool) {}
+    nonisolated func setPowerSaving(_ saving: Bool) {}
+
     /// [load-cache] Fakes: a plain read.
     nonisolated func configData(_ query: [URLQueryItem], maxAge: TimeInterval) async throws -> Data {
         try await rest("GET", "/api/config", query: query, body: nil)

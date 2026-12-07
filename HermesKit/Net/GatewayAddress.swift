@@ -85,6 +85,31 @@ nonisolated enum GatewayAddress {
         return full
     }
 
+    /// Normalizes a typed OpenClaw address: accepts `ws://` / `wss://` (mapped to `http://` / `https://` for canonical
+    /// base URL storage so reachability, cleartext policy, and Keychain keys behave identically) as well as bare hosts.
+    static func normalizeOpenClawTyped(_ raw: String) -> String {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return value }
+        if value.lowercased().hasPrefix("wss://") {
+            return "https://" + value.dropFirst(6)
+        }
+        if value.lowercased().hasPrefix("ws://") {
+            return "http://" + value.dropFirst(5)
+        }
+        return normalizeTyped(value)
+    }
+
+    /// OpenClaw gateway WebSocket URL: `ws(s)://host[:port][basePath]`, preserving any base path without `/api/ws`.
+    static func openClawSocketURL(base: URL) throws(GatewayFailure) -> URL {
+        guard var parts = URLComponents(url: base, resolvingAgainstBaseURL: false),
+              let scheme = base.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = base.host(percentEncoded: false), !host.isEmpty else { throw .invalidDestination }
+        parts.scheme = scheme == "https" ? "wss" : "ws"
+        if parts.path.isEmpty { parts.path = "/" }
+        guard let url = parts.url else { throw .invalidDestination }
+        return url
+    }
+
     /// `ws(s)://…/api/ws?profile=<p>&ticket=<t>` (spec 01 §10.1): wss iff the base is https; ticket last.
     static func socketURL(base: URL, profile: String, ticket: String) throws(GatewayFailure) -> URL {
         let http = try endpoint(base: base, path: "/api/ws")

@@ -36,8 +36,8 @@ nonisolated enum PagesREST {
     static func send(_ client: any GatewayClient, _ method: String, _ path: String, query: [URLQueryItem] = [],
                      json: JSONValue? = nil, timeout: TimeInterval? = nil) async throws -> Data {
         let body = try json.map { try $0.encoded() }
-        if let timeout, let live = client as? LiveGatewayClient {
-            return try await live.rest(method, path, query: query, body: body, timeout: timeout)
+        if let timeout {
+            return try await client.rest(method, path, query: query, body: body, timeout: timeout)
         }
         return try await client.rest(method, path, query: query, body: body)
     }

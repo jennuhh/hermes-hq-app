@@ -26,7 +26,7 @@ struct PerformanceFixtureTests {
         let saved = try #require(vault.peek())
         #expect(saved.cookies?.isEmpty == false && saved.provider == "fake")
 
-        let client = service.client(for: account)
+        let client = try #require(service.client(for: account) as? LiveGatewayClient)
         try await waitFor(client, .ready)
         let ready = try #require(client.latestReady)
         #expect(ready["heartbeat"]?.bool == true && ready["replay_epoch"]?.string == "build47")
@@ -103,7 +103,7 @@ struct PerformanceFixtureTests {
         let creds = try #require(Fixtures.credentials("perf.json"))
         let service = SignInService(store: AccountStore(vault: vault))
         let account = try await service.signInWithPassword(address: creds.url, username: creds.username, password: creds.password)
-        let client = service.client(for: account)
+        let client = try #require(service.client(for: account) as? LiveGatewayClient)
         defer { client.shutdown() }
         try await waitFor(client, .ready)
         // The fixture never acks a dropAck prompt: the call times out on our side, the socket stays.
@@ -154,7 +154,7 @@ struct NousFixtureTests {
         #expect(abs((tokens.lifetime ?? 0) - 30) <= 2)
         #expect(saved.cookies == nil)
 
-        let client = service.client(for: account)
+        let client = try #require(service.client(for: account) as? LiveGatewayClient)
         defer { client.shutdown() }
         try await waitFor(client, .ready)
         let profiles = try await client.call("profiles.list", [:])
@@ -178,7 +178,7 @@ struct NousFixtureTests {
         await NousRenewals.shared.reset()
         let service = SignInService(store: AccountStore(vault: vault))
         let account = try await signIn(ttl: 4, service: service)
-        let client = service.client(for: account)
+        let client = try #require(service.client(for: account) as? LiveGatewayClient)
         defer { client.shutdown() }
         try await waitFor(client, .ready)
         let before = try await Fixtures.nousCounts()
@@ -230,7 +230,7 @@ struct NousFixtureTests {
         await NousRenewals.shared.reset()
         let service = SignInService(store: AccountStore(vault: vault))
         let account = try await signIn(ttl: 30, service: service)
-        let client = service.client(for: account)
+        let client = try #require(service.client(for: account) as? LiveGatewayClient)
         defer { client.shutdown() }
         try await waitFor(client, .ready)
         let states = client.connectionStates()
@@ -252,7 +252,7 @@ struct NousFixtureTests {
         let creds = try #require(Fixtures.credentials("nous.json"))
         let service = SignInService(store: AccountStore(vault: vault))
         let account = try await service.signInWithPassword(address: creds.url, username: creds.username, password: creds.password)
-        let client = service.client(for: account)
+        let client = try #require(service.client(for: account) as? LiveGatewayClient)
         defer { client.shutdown() }
         try await waitFor(client, .ready)
         let initial = try #require(vault.peek()?.cookies)

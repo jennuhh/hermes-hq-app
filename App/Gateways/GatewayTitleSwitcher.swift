@@ -184,11 +184,19 @@ import UIKit
             // also show their address, or only the check mark told them apart.
             let twin = rows.contains { $0.id != row.id && $0.title == row.title }
             let address = twin ? GatewayNaming.host(row.account.baseURL, port: true) : ""
-            let subtitle = [address, status ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            let engineTag = row.account.isOpenClaw ? GatewayEngine.openclaw.displayName : ""
+            let subtitle = [engineTag, address, status ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
             // [botslist] While a switch runs no other gateway can be picked (`gateway-title.tsx:73-75`).
-            // Hosted by Nous: a cloud beside its name.
+            // Hosted by Nous: a cloud beside its name; OpenClaw: a distinct symbol beside its name.
+            let rowImage: UIImage? = if CloudGatewayFlow.isCloud(row.account.baseURL) {
+                UIImage(systemName: "cloud")
+            } else if row.account.isOpenClaw {
+                UIImage(systemName: "bolt.horizontal.circle")
+            } else {
+                nil
+            }
             let action = UIAction(title: row.title, subtitle: subtitle.isEmpty ? nil : subtitle,
-                                  image: CloudGatewayFlow.isCloud(row.account.baseURL) ? UIImage(systemName: "cloud") : nil,
+                                  image: rowImage,
                                   attributes: gateways.switchingTo == nil ? [] : .disabled,
                                   state: row.isCurrent ? .on : .off) { [weak self] _ in
                 self?.switchTo(row)

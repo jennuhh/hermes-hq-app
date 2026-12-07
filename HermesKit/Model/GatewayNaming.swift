@@ -63,9 +63,15 @@ nonisolated enum GatewayNaming {
         return first.uppercased() + name.dropFirst()
     }
 
-    /// The account's name in a row: "Nous account" for Sign in with Nous, else the username.
+    static let openClawAccountName = "OpenClaw"
+
+    /// The account's name in a row: "OpenClaw" for OpenClaw gateways, "Nous account" for Sign in with Nous, else the username.
     static func accountName(_ account: GatewayAccount) -> String {
-        account.kind == .nous ? (account.usesOwnLogin ? ownLoginAccountName : nousAccountName) : (account.username ?? "")
+        switch account.kind {
+        case .openclaw: return openClawAccountName
+        case .nous: return account.usesOwnLogin ? ownLoginAccountName : nousAccountName
+        case .password: return account.username ?? ""
+        }
     }
 
     /// `gatewayRows`: the row's title and subtitle. `label` is the name given on this phone (nil when none).

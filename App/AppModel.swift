@@ -18,7 +18,7 @@ final class AppModel: AppServices {
             HostWord.gatewayName = account.map { UpdateHermesScreen.name(url: $0.baseURL, label: $0.label) }   // [update-flow]
         }
     }
-    private(set) var client: LiveGatewayClient?
+    private(set) var client: (any GatewayClient)?
     private(set) var botStore: BotStore?
     private(set) var sessionStore: SessionStore?
     /// Re-registers push when Outside Chats turns on or off (AppModel+Notifications.swift).
@@ -617,22 +617,32 @@ final class AppModel: AppServices {
         #if DEBUG
         readOnly = readOnly || UserDefaults.standard.bool(forKey: "HQPagesReadOnly")
         #endif
-        if readOnly {
+        if readOnly || !client.capabilities.contains(.diagnosticsUpload) {
             LogUploader.shared.setSender(nil, account: account.id)
         } else {
             LogUploader.shared.setSender({ body in
                 _ = try await client.rest("POST", LogUploader.route, query: [], body: body, timeout: 20)
             }, account: account.id)   // [13-9] lines logged on this gateway go to this gateway only
         }
-        connection = client.state
-        browser = BrowserService(rest: client, sockets: client)   // [browser]
-        browser?.hostedGateway = CloudGatewayFlow.isCloud(account.baseURL)   // [cloud-hosted]
-        browser?.accountId = account.id                                  // [last-page]
-        registerBrowserMenu()                                     // [browser]
-        startPresence()                                           // [presence]
-        screen = ScreenService(client: client)                    // [screen]
-        registerScreenMenu()                                      // [screen]
-        registerTerminal()                                        // [terminal]
+        connection = client.connectionState
+        if client.capabilities.contains(.watchBrowser), let pluginSockets = client as? any GatewayPluginSockets {
+            browser = BrowserService(rest: client, sockets: pluginSockets)   // [browser]
+            browser?.hostedGateway = CloudGatewayFlow.isCloud(account.baseURL)   // [cloud-hosted]
+            browser?.accountId = account.id                                  // [last-page]
+            registerBrowserMenu()                                     // [browser]
+            startPresence()                                           // [presence]
+        } else {
+            browser = nil
+        }
+        if client.capabilities.contains(.botScreen) {
+            screen = ScreenService(client: client)                    // [screen]
+            registerScreenMenu()                                      // [screen]
+        } else {
+            screen = nil
+        }
+        if client.capabilities.contains(.terminal) {
+            registerTerminal()                                        // [terminal]
+        }
         // [questions] Before any chat: it subscribes to the events every request arrives on.
         if ServerRequestsSwitch.enabled {
             let center = ServerRequestCenter(client: client)
@@ -647,35 +657,39 @@ final class AppModel: AppServices {
             serverRequests = center
             promptSheets = sheets
         }
-        // [preview-tab] The collaborative In-App Browser beside a chat: opens via toolbar / ⌥⌘B / `desktop_preview`,
-        // answers `preview.read`, and executes `preview.act` (`drive_preview` / `annotate_preview` / `vault`).
-        let previewTabs = PreviewTabCenter(client: client, accountId: account.id)
-        previewTabs.isLocalGateway = account.baseURL.host.map(PreviewTarget.isLoopback) ?? false
-        previewTabs.openWatchBrowser = { [weak self] screen in
-            guard let self else { return }
-            self.openBrowser(self.browserScope(for: screen.session), from: screen)
-        }
-        previewTabs.hasLiveWatchBrowser = { [weak self] screen in
-            guard let self, let browser = self.browser else { return false }
-            return self.browserScope(for: screen.session).viewerRow(in: browser.activity.rows) != nil
-        }
-        previewTabs.openPasswordsSettings = { [weak self] presenter in
-            guard let self else { return }
-            #if targetEnvironment(macCatalyst)
-            if MacSettingsWindow.open(section: .passwords) { return }
-            #endif
-            SettingsScreens.presentSettings(from: presenter, services: self) { nav in
-                if let root = nav.viewControllers.first as? SettingsRootController {
-                    SettingsNavigator.openRoot("vault", router: root.router)
+        if client.capabilities.contains(.previewTabs) {
+            // [preview-tab] The collaborative In-App Browser beside a chat: opens via toolbar / ⌥⌘B / `desktop_preview`,
+            // answers `preview.read`, and executes `preview.act` (`drive_preview` / `annotate_preview` / `vault`).
+            let previewTabs = PreviewTabCenter(client: client, accountId: account.id)
+            previewTabs.isLocalGateway = account.baseURL.host.map(PreviewTarget.isLoopback) ?? false
+            previewTabs.openWatchBrowser = { [weak self] screen in
+                guard let self else { return }
+                self.openBrowser(self.browserScope(for: screen.session), from: screen)
+            }
+            previewTabs.hasLiveWatchBrowser = { [weak self] screen in
+                guard let self, let browser = self.browser else { return false }
+                return self.browserScope(for: screen.session).viewerRow(in: browser.activity.rows) != nil
+            }
+            previewTabs.openPasswordsSettings = { [weak self] presenter in
+                guard let self else { return }
+                #if targetEnvironment(macCatalyst)
+                if MacSettingsWindow.open(section: .passwords) { return }
+                #endif
+                SettingsScreens.presentSettings(from: presenter, services: self) { nav in
+                    if let root = nav.viewControllers.first as? SettingsRootController {
+                        SettingsNavigator.openRoot("vault", router: root.router)
+                    }
                 }
             }
-        }
-        self.previewTabs = previewTabs
-        serverRequests?.previewReader = { [weak previewTabs] session, params in
-            await previewTabs?.read(session: session, params: params)
-        }
-        serverRequests?.previewActor = { [weak previewTabs] session, params in
-            await previewTabs?.act(session: session, params: params)
+            self.previewTabs = previewTabs
+            serverRequests?.previewReader = { [weak previewTabs] session, params in
+                await previewTabs?.read(session: session, params: params)
+            }
+            serverRequests?.previewActor = { [weak previewTabs] session, params in
+                await previewTabs?.act(session: session, params: params)
+            }
+        } else {
+            self.previewTabs = nil
         }
         // [attachments] drafts restored and their uploads resumed, chat on screen or not (docs/spec/1x-attachments.md §6.3)
         let attachments = AttachmentCenter.center(for: account, client: client)
@@ -781,10 +795,14 @@ final class AppModel: AppServices {
         activity.start()
         activity.setAppActive(!macOccluded)
         activityStore = activity
-        let ledger = WorkingLedgerWatch(client: client)       // [working-ledger]
-        ledger.onChange = { [weak self] in self?.pushRunning() }
-        ledger.profiles = { [weak self] in self?.bots.map(\.id) ?? [] }   // [roster-working]
-        workingLedger = ledger
+        if client.capabilities.contains(.pushRelay) {
+            let ledger = WorkingLedgerWatch(client: client)       // [working-ledger]
+            ledger.onChange = { [weak self] in self?.pushRunning() }
+            ledger.profiles = { [weak self] in self?.bots.map(\.id) ?? [] }   // [roster-working]
+            workingLedger = ledger
+        } else {
+            workingLedger = nil
+        }
         let live = LiveStatusWatch(client: client)            // [live-status]
         live.onChange = { [weak self] in self?.liveStatusChanged() }
         liveStatus = live
@@ -835,8 +853,16 @@ final class AppModel: AppServices {
         shareActivated(account)                       // [share] roster for the sheet; a share made while away opens its chat
         intentsDidActivate(account)                   // [intents]
         _ = PhoneCallController.shared(for: account.id)   // [phone-calls] calls left unfinished are checked again
-        groupsHub.activated(self, account: account, client: client, bots: bots)   // [groups]
-        syncHub.activated(account: account, client: client, bots: bots, sessions: sessions)   // [sync]
+        if client.capabilities.contains(.groupRooms) {
+            groupsHub.activated(self, account: account, client: client, bots: bots)   // [groups]
+        } else {
+            groupsHub.tearDown()
+        }
+        if client.capabilities.contains(.uiPreferencesSync) {
+            syncHub.activated(account: account, client: client, bots: bots, sessions: sessions)   // [sync]
+        } else {
+            syncHub.tearDown()
+        }
         offlineHub.activated(account, label: signIn.store.stored(account)?.label)   // [offline]
     }
 

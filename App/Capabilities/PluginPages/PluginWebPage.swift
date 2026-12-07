@@ -795,7 +795,6 @@ struct PluginWebPageStatus: View {
 extension GatewayClient {
     /// A REST call with its own time limit where the client takes one (the live client); the plain call otherwise.
     nonisolated func pageRest(_ method: String, _ path: String, query: [URLQueryItem], body: Data?, timeout: TimeInterval) async throws -> Data {
-        if let live = self as? LiveGatewayClient { return try await live.rest(method, path, query: query, body: body, timeout: timeout) }
-        return try await rest(method, path, query: query, body: body)
+        try await self.rest(method, path, query: query, body: body, timeout: timeout)
     }
 }

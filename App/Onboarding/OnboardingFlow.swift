@@ -186,7 +186,7 @@ final class OnboardingNavigationController: UINavigationController {
     }
 
     /// [first-run] Signed in for the first time: Hermes is here, then `sayHello` with the arriving bot's profile name.
-    func arrive(client: LiveGatewayClient, sayHello: @escaping (String) -> Void) {
+    func arrive(client: any GatewayClient, sayHello: @escaping (String) -> Void) {
         arrival?.arrive(client: client, flow: self, sayHello: sayHello)
     }
 

@@ -259,7 +259,7 @@ nonisolated enum HostedRoomLog {
     /// Subscribes to `groups.changed` WebSocket broadcasts (Hermes 0.23.4+), deduping by `broadcast_id`.
     private func startChangeEvents() {
         guard !closed, eventsTask == nil else { return }
-        let stream: AsyncStream<GatewayEvent> = (client as? LiveGatewayClient)?.events(matching: ["groups.changed"]) ?? client.events()
+        let stream: AsyncStream<GatewayEvent> = client.events(matching: ["groups.changed"])
         eventsTask = Task { [weak self] in
             for await event in stream {
                 guard let self, !self.closed else { return }

@@ -125,7 +125,7 @@ extension LiveChatSession: ChatPrompting {
         try await promptLink?.center?.answerValue(requestId, value)
     }
 
-    func reconnectNow() { (client as? LiveGatewayClient)?.reconnectNow() }
+    func reconnectNow() { client.reconnectNow() }
 
     /// The chat came on screen (or back to the foreground with it open): probe what is still open, replay approvals.
     func promptsCameOnScreen() {

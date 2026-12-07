@@ -504,7 +504,7 @@ import UIKit
         let due = client.nextRetry
         var dialing = false
         if due == nil {
-            switch client.state {
+            switch client.connectionState {
             case .connecting, .reconnecting: dialing = true
             case .offline(let reason): dialing = reason != GatewayFailure.offline.code && reason != GatewayFailure.paused.code
             case .ready: dialing = true          // open: the first list is on its way

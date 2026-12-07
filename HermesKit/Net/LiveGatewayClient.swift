@@ -189,6 +189,7 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
     func connectionStates() -> AsyncStream<ConnectionState> { stateHub.subscribe() }
 
     var latestReady: JSONValue? { ready.value }
+    var connectionState: ConnectionState { state }
 
     func appDidBecomeActive() {
         guard !closed.value else { return }

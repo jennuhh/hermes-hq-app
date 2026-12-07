@@ -29,7 +29,7 @@ import UIKit
 
     // MARK: Lifecycle (from AppModel)
 
-    func activated(_ model: AppModel, account: GatewayAccount, client: LiveGatewayClient) {
+    func activated(_ model: AppModel, account: GatewayAccount, client: any GatewayClient) {
         switchEpoch += 1
         self.model = model
         switcher.currentId = { [weak model] in model?.account?.id }
@@ -39,23 +39,27 @@ import UIKit
         capabilitiesStore = store
         // [capabilities] 3x §8: this account's connector issues, and a sweep of every bot once the link is up.
         ServerIssues.shared.use(account: account.id)
-        ServerIssueSweep.shared.start(model: model, store: store)
-        ComposioReconciler.shared.start(model: model)   // [capabilities] 3x §10.7: "All Bots" covers bots made later
+        if client.capabilities.contains(.composio) {
+            ServerIssueSweep.shared.start(model: model, store: store)
+            ComposioReconciler.shared.start(model: model)   // [capabilities] 3x §10.7: "All Bots" covers bots made later
+        }
         let config = GatewayConfigStore(api: GatewaySettingsAPI(client: client), readOnly: model.readOnlyGateway)
         let accountId = account.id
         config.onSaved = { GatewayLaunchPrefs.remember($0, accountId: accountId) }
         configStore = config
-        // Read once, after launch has settled, so "Reopen Last Chat on Launch" is known before Settings is ever opened.
-        Task {
-            try? await Task.sleep(for: .seconds(4))
-            // [load-cache] The answer the launch's other readers share (MainTabController's Reopen Last Chat read).
-            if let data = try? await client.configData([]), let record = try? JSONValue.parseFast(data) {
-                GatewayLaunchPrefs.remember(record, accountId: accountId)
+        if client.capabilities.contains(.configEdit) {
+            // Read once, after launch has settled, so "Reopen Last Chat on Launch" is known before Settings is ever opened.
+            Task {
+                try? await Task.sleep(for: .seconds(4))
+                // [load-cache] The answer the launch's other readers share (MainTabController's Reopen Last Chat read).
+                if let data = try? await client.configData([]), let record = try? JSONValue.parseFast(data) {
+                    GatewayLaunchPrefs.remember(record, accountId: accountId)
+                }
             }
         }
         if versionFor != account.id { version = nil; versionReadAt = nil; versionFor = account.id }
         switcher.start()
-        refreshVersion(force: false)
+        if client.capabilities.contains(.hermesUpdate) { refreshVersion(force: false) }
         notify()
     }
 
@@ -422,7 +426,7 @@ extension AppModel: SettingsServices {
     }
 
     /// Lifecycle hooks the class body calls (kept here so its edits stay one line each).
-    func settingsDidActivate(_ account: GatewayAccount, client: LiveGatewayClient) {
+    func settingsDidActivate(_ account: GatewayAccount, client: any GatewayClient) {
         settingsHub.activated(self, account: account, client: client)
     }
 }

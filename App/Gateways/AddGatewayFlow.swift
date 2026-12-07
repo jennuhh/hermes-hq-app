@@ -44,6 +44,7 @@ import UIKit
                 driver.flow?.push(locked: screen)
             }
         }
+        if prefill?.isOpenClaw == true { flow.formModel.engine = .openclaw }
         let nav = flow.navigationController
         // Its guide offers Hermes Cloud too: this sheet makes way for that one (the switch was already confirmed).
         if prefill == nil {
@@ -103,6 +104,11 @@ final class SheetSignInDriver: SignInDriving {
 
     func signInWithNous(address: String, label: String?) async throws {
         try await base.signInWithNous(address: address, label: label)
+        onSaved?()
+    }
+
+    func signInWithOpenClaw(address: String, token: String?, password: String?, label: String?, existingKey: Data?) async throws {
+        try await base.signInWithOpenClaw(address: address, token: token, password: password, label: label, existingKey: existingKey)
         onSaved?()
     }
 

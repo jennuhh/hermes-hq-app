@@ -21,7 +21,7 @@ final class SignInServiceDriver: SignInDriving {
         // `.unknown` (unreachable, not Hermes, odd answer) shows both ways in; the attempt itself says what is wrong.
         return SignInOptions(reachable: result.known, offersNous: result.nous, offersPassword: result.password,
                              ownLoginTitle: result.ownLogin?.buttonTitle, behindAccess: result.behindAccess,
-                             answered: result.answeredWithoutWays)
+                             answered: result.answeredWithoutWays, isOpenClaw: result.openClaw)
     }
 
     func signInWithPassword(address: String, username: String, password: String) async throws {
@@ -48,6 +48,15 @@ final class SignInServiceDriver: SignInDriving {
         }
     }
 
+    func signInWithOpenClaw(address: String, token: String?, password: String?, label: String?, existingKey: Data?) async throws {
+        do {
+            signedIn = try await service.signInWithOpenClaw(address: address, token: token, password: password,
+                                                            label: label, access: access, existingKey: existingKey)
+        } catch {
+            throw Self.signInError(error)
+        }
+    }
+
     /// [onboarding] One read of the just-signed-in gateway's status (docs/spec/3x-onboarding.md §5.14).
     func compatibility() async -> GatewayCompatibility {
         guard let signedIn else { return .unknown }
@@ -62,7 +71,8 @@ final class SignInServiceDriver: SignInDriving {
 
     static func signInError(_ error: any Error) -> SignInError {
         let failure = GatewayFailure.from(error)
-        return SignInError(failure.code, detail: failure.message)
+        let pairingId: String? = if case .pairingRequired(let id) = failure { id } else { nil }
+        return SignInError(failure.code, detail: failure.message, pairingRequestId: pairingId)
     }
 
     /// The system sign-in sheet is presented over the key window.

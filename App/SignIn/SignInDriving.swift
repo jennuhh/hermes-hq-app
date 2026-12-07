@@ -26,6 +26,9 @@ protocol SignInDriving: AnyObject {
     func useAccess(_ access: CloudflareAccess?)
     /// The token already saved with a gateway at this address, for the form to start from.
     func savedAccess(for address: String) -> CloudflareAccess?
+
+    // [openclaw] OpenClaw gateway sign-in (with default stub so Hermes-only test fakes keep compiling).
+    func signInWithOpenClaw(address: String, token: String?, password: String?, label: String?, existingKey: Data?) async throws
 }
 
 extension SignInDriving {
@@ -36,6 +39,9 @@ extension SignInDriving {
     func compatibility() async -> GatewayCompatibility { .compatible }
     func useAccess(_ access: CloudflareAccess?) {}
     func savedAccess(for address: String) -> CloudflareAccess? { nil }
+    func signInWithOpenClaw(address: String, token: String?, password: String?, label: String?, existingKey: Data?) async throws {
+        throw SignInError("gateway-error", detail: "OpenClaw sign-in is not available.")
+    }
 }
 
 nonisolated struct SignInOptions: Sendable, Equatable {
@@ -52,11 +58,13 @@ nonisolated struct SignInOptions: Sendable, Equatable {
     var behindAccess = false
     /// [macpass-settings r3] Not reachable as Hermes, but the address did answer (without listing its ways in).
     var answered = false
+    /// [openclaw] Probe detected an OpenClaw gateway (`GET /healthz`).
+    var isOpenClaw = false
 
     init(reachable: Bool, offersNous: Bool, offersPassword: Bool, message: String? = nil, ownLoginTitle: String? = nil,
-         behindAccess: Bool = false, answered: Bool = false) {
+         behindAccess: Bool = false, answered: Bool = false, isOpenClaw: Bool = false) {
         self.reachable = reachable; self.offersNous = offersNous; self.offersPassword = offersPassword; self.message = message
-        self.ownLoginTitle = ownLoginTitle; self.behindAccess = behindAccess; self.answered = answered
+        self.ownLoginTitle = ownLoginTitle; self.behindAccess = behindAccess; self.answered = answered; self.isOpenClaw = isOpenClaw
     }
 
     /// Some sign-in in the browser sheet: Nous, or the gateway's own login.
@@ -67,7 +75,11 @@ nonisolated struct SignInOptions: Sendable, Equatable {
 nonisolated struct SignInError: Error, Sendable, Equatable {
     var code: String
     var detail: String?
-    init(_ code: String, detail: String? = nil) { self.code = code; self.detail = detail }
+    /// [openclaw] When `code == "pairing-required"`, the gateway's pairing request id to approve.
+    var pairingRequestId: String? = nil
+    init(_ code: String, detail: String? = nil, pairingRequestId: String? = nil) {
+        self.code = code; self.detail = detail; self.pairingRequestId = pairingRequestId
+    }
 }
 
 extension SignInWays {
@@ -97,6 +109,8 @@ nonisolated enum SignInCopy {
         "timeout": "Hermes didn’t answer in time. Check that the computer running it is on and awake, and that Tailscale is on if you use it.",
         "tls": "\(device) doesn’t trust the HTTPS certificate at this address. Use a certificate from a public authority, such as Tailscale HTTPS.",
         "not-hermes": "That address answered, but it isn’t Hermes. Check the address, including any :port at the end.",
+        "not-openclaw": "That address answered, but it isn’t an OpenClaw gateway. Check the address, including :18789.",
+        "pairing-required": "Approve this \(device) on your OpenClaw gateway, then tap I’ve Approved It.",
         "rate-limited": "Hermes is limiting sign-in attempts. Wait a minute, then try again.",
         "keychain-locked": "Unlock your \(device), then try again.",
         "keychain-unreadable": "Your saved sign-in couldn’t be read. Sign in again.",
@@ -173,9 +187,32 @@ nonisolated enum SignInCopy {
         return messages[code(for: error)] ?? messages["gateway-error"]!
     }
 
+    /// [openclaw] Copy for the OpenClaw gateway sign-in and device pairing UI.
+    enum OpenClaw {
+        static let addressLabel = "OpenClaw Address"
+        static var addressPlaceholder: String { DeviceWord.isMac ? "127.0.0.1:18789" : "my-mac.tail1234.ts.net:18789" }
+        static let subtitle = "Connect to your OpenClaw gateway with its address and gateway token."
+        static let footnote = "Hermes HQ signs each OpenClaw connection with an Ed25519 key stored in the \(DeviceWord.system) Keychain."
+        static let tokenLabel = "Gateway Token"
+        static let tokenPlaceholder = "Gateway token (optional on loopback)"
+        static let passwordLabel = "Gateway Password"
+        static let passwordPlaceholder = "Gateway password"
+        static let connectButton = "Connect"
+        static let connecting = "Connecting…"
+        static let detectedNote = "OpenClaw gateway detected."
+        static let authRejected = "OpenClaw didn’t accept that gateway token or password."
+        static var pairingTitle: String { "Approve this \(DeviceWord.name)" }
+        static let pairingBody = "Run this command on the machine running OpenClaw, then tap I’ve Approved It."
+        static let pairingConfirm = "I’ve Approved It"
+        static func approveCommand(requestId: String?) -> String {
+            if let requestId, !requestId.isEmpty { return "openclaw devices approve \(requestId)" }
+            return "openclaw devices approve"
+        }
+    }
+
     /// Failures that mark the address field (`invalidField`, `connection-startup.ts:90-97`).
     static func marksAddress(_ code: String) -> Bool {
-        ["insecure-url", "tailscale-ip", "invalid-url", "unreachable", "timeout", "tls", "not-hermes"].contains(code)
+        ["insecure-url", "tailscale-ip", "invalid-url", "unreachable", "timeout", "tls", "not-hermes", "not-openclaw"].contains(code)
     }
 
     /// Failures that mark the password field: the gateway turned the password down.
@@ -263,10 +300,13 @@ nonisolated enum SignInAddress {
         return text
     }
 
-    /// Whether the probe should be asked at all: text that looks like `host.tld` (`connection-ways.ts:57`).
+    /// Whether the probe should be asked at all: text that looks like `host.tld`, `ws(s)://...`, or `localhost[:port]`.
     static func looksLikeAddress(_ raw: String) -> Bool {
-        raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            .range(of: "^(https?://)?[^\\s/]+\\.[^\\s/]+", options: [.regularExpression, .caseInsensitive]) != nil
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.range(of: "^((https?|wss?)://)?[^\\s/]+\\.[^\\s/]+", options: [.regularExpression, .caseInsensitive]) != nil {
+            return true
+        }
+        return trimmed.range(of: "^((https?|wss?)://)?localhost(:[0-9]+)?(/.*)?$", options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     private static func isASCIIDigit(_ c: Character) -> Bool { c.isASCII && c.isNumber }

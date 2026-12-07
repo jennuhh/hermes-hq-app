@@ -43,12 +43,13 @@ final class GatewayPageModel {
         guard token == nil else { return }
         token = gateways?.observe { [weak self] in self?.refresh() }
         // [update-flow] Each gateway's Hermes version and whether an update is out (one read per gateway per app run;
-        // a gateway that isn't in use through its own saved session).
-        for row in rows where row.hasSession { HermesUpdateCenter.shared.refresh(row.account) }
+        // a gateway that isn't in use through its own saved session). OpenClaw gateways don't run Hermes updates.
+        for row in rows where row.hasSession && !row.account.isOpenClaw { HermesUpdateCenter.shared.refresh(row.account) }
     }
 
     /// [update-flow] A row's Hermes: its version, an update that's out (and its Update button), or the update running.
     func update(_ row: GatewayAccountRow) -> GatewayRowUpdate? {
+        if row.account.isOpenClaw { return nil }
         let center = HermesUpdateCenter.shared
         if let run = center.run(row.account.id) {
             return GatewayRowUpdate(version: nil, available: nil, run: run, update: nil, from: router.presenter)
@@ -637,11 +638,22 @@ struct GatewayRowView: View {
             HStack(alignment: .firstTextBaseline, spacing: DeviceWord.isMac ? MacForm.radioGap : 0) {
             HQRadioMark(selected: row.isCurrent)
             VStack(alignment: .leading, spacing: dp(4)) {
-                Text(SettingsRootModel.wrappable(row.title))
-                    .font(Font.hq(.body))
-                    .foregroundStyle(Color.hqLabel)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel(row.title)
+                HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+                    Text(SettingsRootModel.wrappable(row.title))
+                        .font(Font.hq(.body))
+                        .foregroundStyle(Color.hqLabel)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(row.title)
+                    if row.account.isOpenClaw {
+                        Text(GatewayEngine.openclaw.displayName)
+                            .font(Font.hq(.caption2).weight(.semibold))
+                            .foregroundStyle(Color.hqTintText)
+                            .padding(.horizontal, dp(6))
+                            .padding(.vertical, dp(2))
+                            .background(Capsule().fill(Color.hqTint.opacity(HQAlpha.border)))
+                            .accessibilityIdentifier("gateway-row-engine-openclaw")
+                    }
+                }
                 let subtitle = switching ? "Switching…" : removing ? "Removing…" : cloudLine ?? row.subtitle
                 if !subtitle.isEmpty {
                     Text(SettingsRootModel.wrappable(subtitle))

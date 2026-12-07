@@ -154,7 +154,7 @@ import Synchronization
         self.client = client
         self.timing = timing
         self.enabled = enabled
-        connection = (client as? LiveGatewayClient)?.state ?? .ready
+        connection = client.connectionState
         if autoStart { start() }
     }
 
