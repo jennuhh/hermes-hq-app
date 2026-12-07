@@ -494,6 +494,56 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
         case "config.get":
             return (try? await connection.request("config.get", params: .object([:]), timeout: timeout)) ?? .object([:])
 
+        case "model.options":
+            let models = try await connection.request("models.list", params: .object([:]), timeout: timeout)
+            return OpenClawTranslation.modelOptionsPayload(from: models)
+
+        case "config.set":
+            let key = params["key"]?.string?.lowercased() ?? ""
+            let value = params["value"]?.string ?? ""
+            let sessionKey = params["session_id"]?.string ?? ""
+            if key == "model", !sessionKey.isEmpty, !value.isEmpty {
+                let modelRef = OpenClawTranslation.openClawModelRef(fromConfigValue: value)
+                _ = try await connection.request("sessions.patch", params: .object([
+                    "key": .string(sessionKey),
+                    "model": .string(modelRef),
+                ]), timeout: timeout)
+                eventHub.yield(GatewayEvent(type: "sessions.changed", sessionId: "", seq: nil, payload: .object([:])))
+                return .object(["ok": .bool(true), "model": .string(modelRef)])
+            }
+            if key == "reasoning", !sessionKey.isEmpty {
+                let level = OpenClawTranslation.openClawThinkingLevel(from: value)
+                _ = try await connection.request("sessions.patch", params: .object([
+                    "key": .string(sessionKey),
+                    "thinkingLevel": .string(level),
+                ]), timeout: timeout)
+                return .object(["ok": .bool(true), "reasoning": .string(level)])
+            }
+            // Other Hermes-specific session config keys (e.g. "fast") are no-ops on stock OpenClaw.
+            return .object(["ok": .bool(true)])
+
+        case "session.reset":
+            guard let sessionKey = params["session_id"]?.string, !sessionKey.isEmpty else {
+                throw RPCError(code: -32602, message: "missing session_id", data: nil)
+            }
+            _ = try await connection.request("sessions.reset", params: .object([
+                "key": .string(sessionKey),
+            ]), timeout: timeout)
+            eventHub.yield(GatewayEvent(type: "sessions.changed", sessionId: "", seq: nil, payload: .object([:])))
+            return .object(["ok": .bool(true)])
+
+        case "slash.exec":
+            let command = (params["command"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let sessionKey = params["session_id"]?.string ?? ""
+            if (command == "reset" || command == "clear"), !sessionKey.isEmpty {
+                _ = try await connection.request("sessions.reset", params: .object([
+                    "key": .string(sessionKey),
+                ]), timeout: timeout)
+                eventHub.yield(GatewayEvent(type: "sessions.changed", sessionId: "", seq: nil, payload: .object([:])))
+                return .object(["output": .string("Session reset on OpenClaw.")])
+            }
+            throw RPCError(code: -32601, message: "slash command not supported on OpenClaw: /\(command)", data: nil)
+
         case "session.active_list":
             let active: [JSONValue] = bridge.withLock { state in
                 state.activeRunBySession.keys.map { .object(["session_id": .string($0), "running": .bool(true)]) }

@@ -178,9 +178,9 @@ nonisolated enum OpenClawTranslation {
     private static func sessionBucket(key: String, row: JSONValue) -> SidebarBucket {
         let kind = row["kind"]?.string?.lowercased() ?? ""
         if kind == "cron" || key.contains(":cron:") { return .cron }
-        let channel = (row["channel"]?.string ?? row["lastChannel"]?.string ?? row["origin"]?["provider"]?.string ?? "").lowercased()
-        let externalChannels: Set<String> = ["telegram", "whatsapp", "discord", "slack", "signal", "imessage", "irc", "matrix", "line", "msteams"]
-        if externalChannels.contains(channel) || kind == "group" { return .messaging }
+        // On OpenClaw, channel sessions (Telegram, WhatsApp, Discord, Slack, iMessage, etc.) are first-class chats,
+        // so surface them directly in `recents` (keeping their platform `source`) rather than hiding them behind
+        // Hermes's "Outside Chats" toggle.
         return .recents
     }
 
@@ -433,21 +433,91 @@ nonisolated enum OpenClawTranslation {
         }
     }
 
-    // MARK: Tier-2 helpers (models.list, cron.list, skills.status)
+    // MARK: Tier-2 helpers (models.list, sessions.patch, cron.list, skills.status)
 
-    static func modelOptionsPayload(from modelsPayload: JSONValue) -> JSONValue {
+    /// Translates OpenClaw's `models.list` payload into HQ's `ModelOptions` JSON shape (`{ model, provider, providers: [...] }`).
+    static func modelOptionsPayload(from modelsPayload: JSONValue, currentModel: String? = nil,
+                                    currentProvider: String? = nil) -> JSONValue {
         let models = modelsPayload["models"]?.array ?? modelsPayload.array ?? []
-        let options: [JSONValue] = models.compactMap { m in
-            guard let id = m["id"]?.string ?? m["name"]?.string, !id.isEmpty else { return nil }
-            var out: [String: JSONValue] = [
-                "id": .string(id),
-                "name": .string(m["name"]?.string ?? id),
-            ]
-            if let provider = m["provider"]?.string { out["provider"] = .string(provider) }
-            if let ctx = m["contextWindow"]?.int { out["context_length"] = .number(Double(ctx)) }
-            return .object(out)
+        var order: [String] = []
+        var modelsByProvider: [String: [String]] = [:]
+        var capsByProvider: [String: [String: JSONValue]] = [:]
+        var firstModel = ""
+        var firstProvider = ""
+
+        for m in models {
+            guard let rawId = RosterText.trimmed(m["id"] ?? m["name"]), !rawId.isEmpty else { continue }
+            var provider = RosterText.trimmed(m["provider"]) ?? ""
+            var modelId = rawId
+            if provider.isEmpty, let slash = rawId.firstIndex(of: "/") {
+                provider = String(rawId[..<slash])
+                modelId = String(rawId[rawId.index(after: slash)...])
+            }
+            if provider.isEmpty { provider = "openclaw" }
+            if firstModel.isEmpty {
+                firstModel = modelId
+                firstProvider = provider
+            }
+            if modelsByProvider[provider] == nil {
+                order.append(provider)
+                modelsByProvider[provider] = []
+                capsByProvider[provider] = [:]
+            }
+            if !(modelsByProvider[provider]?.contains(modelId) ?? false) {
+                modelsByProvider[provider]?.append(modelId)
+            }
+            let reasoning = m["reasoning"]?.bool ?? m["supportsThinking"]?.bool ?? true
+            capsByProvider[provider]?[modelId] = .object([
+                "fast": .bool(false),
+                "reasoning": .bool(reasoning),
+                "can_disable_reasoning": .bool(true),
+            ])
         }
-        return .object(["models": .array(options)])
+
+        let providers: [JSONValue] = order.map { slug in
+            .object([
+                "slug": .string(slug),
+                "name": .string(ModelNames.readableProviderName(slug: slug, catalogName: nil)),
+                "models": .array((modelsByProvider[slug] ?? []).map { .string($0) }),
+                "aliases": .array([]),
+                "authenticated": .bool(true),
+                "capabilities": .object(capsByProvider[slug] ?? [:]),
+            ])
+        }
+        return .object([
+            "model": .string(currentModel?.isEmpty == false ? currentModel! : firstModel),
+            "provider": .string(currentProvider?.isEmpty == false ? currentProvider! : firstProvider),
+            "providers": .array(providers),
+        ])
+    }
+
+    /// Parses HQ's `config.set` model string (`"<model> --provider <provider>"`) into OpenClaw's `"provider/model"` ref.
+    static func openClawModelRef(fromConfigValue value: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard let first = parts.first, !first.isEmpty else { return trimmed }
+        var provider: String?
+        if let idx = parts.firstIndex(of: "--provider"), idx + 1 < parts.count {
+            let p = parts[idx + 1].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !p.isEmpty, p != "openclaw" { provider = p }
+        }
+        if let provider, !first.hasPrefix(provider + "/") {
+            return "\(provider)/\(first)"
+        }
+        return first
+    }
+
+    /// Maps HQ's reasoning effort strings (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) to OpenClaw `thinkingLevel`.
+    static func openClawThinkingLevel(from effort: String) -> String {
+        switch effort.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "", "none", "off", "disabled": "off"
+        case "minimal": "minimal"
+        case "low": "low"
+        case "medium": "medium"
+        case "high": "high"
+        case "xhigh", "max", "ultra": "xhigh"
+        default: effort.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
     }
 
     static func cronJobsPayload(from cronPayload: JSONValue) -> JSONValue {

@@ -128,7 +128,7 @@ enum MorePages {
     /// end, so a Mac's source list doesn't change shape between gateways and says why the page isn't there. It still
     /// opens the page, which explains. The iPhone leaves it out (D-M16).
     static func row(_ page: Page) -> MoreRow? {
-        guard let context, let factory = factories[page.id] else { return nil }
+        guard let context, !context.account.isOpenClaw, let factory = factories[page.id] else { return nil }
         if page.id == "tasks", TasksHub.isOff(context.account) { return nil }   // [tasks] Settings › Tasks is off
         let missing = MoreAvailability.unavailable(context.account).contains(page.id)
         if missing && !DeviceWord.isMac { return nil }
@@ -185,6 +185,12 @@ enum MorePages {
         guard let pages = services as? PagesServices else { return }
         context = Context(services: services, pages: pages, client: client, account: account, makeChat: makeChat)
         PagesTabs.moreRowsChanged()
+        // OpenClaw gateways do not run Hermes updates, Hermes More probes, or Hermes plugin dashboard pages.
+        guard !account.isOpenClaw else {
+            probeTask?.cancel()
+            probeTask = nil
+            return
+        }
         // [update-flow] The gateway's version and whether an update is out (More's row, Settings' rows), read once.
         if !pages.readOnlyGateway { HermesUpdateCenter.shared.refresh(account) }
         probe(onlyHidden: false)
@@ -226,6 +232,7 @@ enum MorePages {
     private static let probedOnlyWhenHidden: Set<String> = ["star-map"]
 
     static func gatewayReady() {
+        guard context?.account.isOpenClaw != true else { return }
         probe(onlyHidden: true)
         PluginPagesMore.refresh(reconnect: true)   // [plugin-pages-more]
     }

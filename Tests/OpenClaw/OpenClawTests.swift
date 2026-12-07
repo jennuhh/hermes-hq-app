@@ -223,7 +223,7 @@ struct OpenClawTests {
         #expect(otto.canonicalSession?.lastActive == 1_774_000_000)
     }
 
-    @Test("sessions.list translates into valid SidebarPayload with recents/cron/messaging buckets")
+    @Test("sessions.list translates into valid SidebarPayload with channel sessions surfaced in recents and cron in cron")
     func translateSidebar() throws {
         let sessions: JSONValue = [
             "sessions": [
@@ -235,11 +235,12 @@ struct OpenClawTests {
         ]
         let raw = OpenClawTranslation.sidebarPayload(sessionsPayload: sessions, defaultAgentId: "otto")
         let sidebar = try SidebarPayload.decode(raw)
-        #expect(sidebar.recents.rows?.count == 2)
+        #expect(sidebar.recents.rows?.count == 3)
         #expect(sidebar.cron.rows?.count == 1)
-        #expect(sidebar.messaging.rows?.count == 1)
+        #expect(sidebar.messaging.rows?.isEmpty == true)
         #expect(sidebar.recents.rows?.first(where: { $0.id == "agent:otto:main" })?.hidden == true)
         #expect(sidebar.recents.rows?.first(where: { $0.id == "agent:otto:hq-1" })?.title == "Fix Build")
+        #expect(sidebar.recents.rows?.first(where: { $0.id == "agent:otto:tg-1" })?.source == "telegram")
     }
 
     @Test("chat.history translates text, thinking, toolCall, and toolResult blocks cleanly for HistoryAPI")

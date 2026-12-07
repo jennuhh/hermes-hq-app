@@ -5,8 +5,8 @@
 import Foundation
 
 extension LiveChatSession: ChatVoiceTurns {
-    /// A chat that is gone from the gateway cannot hold a conversation. The groups stream adds its rooms here (T25).
-    var allowsTalk: Bool { !chatGone }
+    /// A chat that is gone from the gateway (or on an engine without Hermes voiceTalk) cannot hold a voice conversation.
+    var allowsTalk: Bool { !chatGone && client.capabilities.contains(.voiceTalk) }
 
     var voiceClient: any GatewayClient { client }
 

@@ -113,7 +113,7 @@ final class PagesTabs {
     /// Kanban's store, made on first use (its page or More row), not at launch (P-NAV-6).
     var kanbanStore: KanbanStore? {
         if let madeKanban { return madeKanban }
-        guard let account, let client, let services else { return nil }
+        guard let account, !account.isOpenClaw, let client, let services else { return nil }
         let store = KanbanStore(api: KanbanAPI(client: client), account: account, directory: directory)
         store.readOnlyGateway = services.readOnlyGateway || Self.debugReadOnly
         madeKanban = store
@@ -122,7 +122,7 @@ final class PagesTabs {
     /// Artifacts' store, made on first use; its index is read when its page draws (P-NAV-6).
     var artifactsStore: ArtifactsStore? {
         if let madeArtifacts { return madeArtifacts }
-        guard let account, let client, let services, let scope else { return nil }
+        guard let account, !account.isOpenClaw, let client, let services, let scope else { return nil }
         let store = ArtifactsStore(client: client, account: account, directory: directory, scope: scope.effective(bots: services.bots))
         store.profilesProvider = { [weak services] in services?.bots.map(\.id) ?? [] }
         store.displayName = { [weak services] name in PagesNames.botName(name, bots: services?.bots ?? []) }
@@ -221,10 +221,11 @@ final class PagesTabs {
         #endif
         let current = scope.effective(bots: pages.bots)
         let jobs = JobsStore(client: client, account: account, directory: directory, scope: current)
-        jobs.readOnlyGateway = pages.readOnlyGateway || Self.debugReadOnly
+        // Stock OpenClaw gateways expose read-only cron listing; treat Jobs as read-only on OpenClaw.
+        jobs.readOnlyGateway = pages.readOnlyGateway || Self.debugReadOnly || account.isOpenClaw
         jobsStore = jobs
         JobsStore.current = jobs   // [tiles] a tile's Updates
-        availability = Self.decision(account)
+        availability = account.isOpenClaw ? .absent : Self.decision(account)
 
         let jobsList = JobsViewController(store: jobs, scope: scope, services: pages, makeChat: makeChat)
         let jobsNav = PageChrome.navigation(jobsList)
@@ -247,14 +248,18 @@ final class PagesTabs {
         watchEvents(client)
         watchLifecycle()
         MorePages.attach(self, services: services, client: client, account: account, makeChat: makeChat)   // [morepages]
-        // [tile-widgets] The Tile widgets follow this account's tiles (a no-op on the Mac and in `native`).
-        TileWidgetWriter.shared.attach(account: account) { [weak self] in self?.services?.bots ?? [] }
-        // [tasks-widget] The Tasks widget follows the list the Tasks page shows (this gateway's).
-        TasksWidgetWriter.shared.attach(account: account) { [weak self] in self?.services?.bots ?? [] }
+        if !account.isOpenClaw {
+            // [tile-widgets] The Tile widgets follow this account's tiles (a no-op on the Mac and in `native`).
+            TileWidgetWriter.shared.attach(account: account) { [weak self] in self?.services?.bots ?? [] }
+            // [tasks-widget] The Tasks widget follows the list the Tasks page shows (this gateway's).
+            TasksWidgetWriter.shared.attach(account: account) { [weak self] in self?.services?.bots ?? [] }
+        }
         // [customtabs] After the More pages know this account: a More page chosen as a tab is built from its row.
         tabs = buildTabs()
         built = true
-        Task { [weak self] in await self?.probe() }
+        if !account.isOpenClaw {
+            Task { [weak self] in await self?.probe() }
+        }
     }
 
     /// The Jobs tab while jobs run (owner 2026-10-30: "some indicator on the Jobs page icon … that jobs are currently
@@ -331,7 +336,7 @@ final class PagesTabs {
     /// `GET /api/plugins/kanban/boards` (10 s): after sign-in/activation, and on foreground when the last probe is over
     /// 10 minutes old. A transport failure keeps the last decision.
     func probe() async {
-        guard let account, let client = services?.gateway else { return }
+        guard let account, !account.isOpenClaw, let client = services?.gateway else { return }
         lastProbe = Date()
         guard let found = await KanbanAvailability.probe(client) else { return }
         let known = UserDefaults.standard.string(forKey: Self.availabilityKey(account)) != nil
@@ -424,8 +429,8 @@ final class PagesTabs {
         guard let jobsNav else { return [] }
         var out: [UIViewController] = [jobsNav]
         let kind: KanbanAvailability = availability == .on ? .on : .absent
-        if !TabOrder.tabs.contains(.main(.workspace)) {
-            // [customtabs] Hidden: its page is a More row (one page per store), made again if the tab comes back.
+        if account?.isOpenClaw == true || !TabOrder.tabs.contains(.main(.workspace)) {
+            // [customtabs] Hidden (or not supported on OpenClaw): drop tab 3.
             tab3Nav = nil
             tab3Kind = nil
         } else if tab3Nav == nil || tab3Kind != kind {
@@ -599,9 +604,25 @@ final class PagesTabs {
 
     // MARK: More
 
+    /// Hermes-only More row IDs that must never appear when connected to or disconnected from an OpenClaw gateway.
+    private static let openClawExcludedMoreRowIDs: Set<String> = [
+        "marketplace", "capabilities", "connectors", ComposioRow.id, "passwords",
+        "kanban", "artifacts", "pinned", QuickTileStore.rowID,
+    ]
+
     /// Every More row, the ones that are tabs now too (More search, Settings › Tabs).
     func moreSections() -> [MoreSection] {
         var sections = Self.registered
+        if account?.isOpenClaw == true {
+            sections.removeValue(forKey: "apps")
+            sections.removeValue(forKey: PluginPagesMore.section)
+            if let sys = sections["system"] {
+                let excluded = Self.openClawExcludedMoreRowIDs
+                sections["system"] = MoreSection(id: sys.id, header: sys.header) {
+                    sys.rows().filter { !excluded.contains($0.id) }
+                }
+            }
+        }
         var workspace: [MoreRow] = []
         let shown = TabOrder.tabs
         // [customtabs] A hidden Jobs tab, and a hidden Kanban or Artifacts tab, are pages in More.
@@ -610,18 +631,20 @@ final class PagesTabs {
                                      tile: UIColor(red: 1, green: 0x45 / 255, blue: 0x3A / 255, alpha: 1)) { [weak self] in self?.makeJobs() })
         }
         let workspaceHidden = !shown.contains(.main(.workspace))
-        if availability == .unused || (workspaceHidden && availability == .on) {
-            workspace.append(MoreRow(id: "kanban", title: "Kanban", symbol: nil, image: PagesTabIcons.kanban,
-                                     tile: UIColor(red: 1, green: 0x9F / 255, blue: 0x0A / 255, alpha: 1)) { [weak self] in self?.makeKanban(fromMore: true) })
-        }
-        if availability == .on || workspaceHidden {
-            workspace.append(MoreRow(id: "artifacts", title: "Artifacts", symbol: "photo.on.rectangle", image: nil,
-                                     tile: UIColor(red: 1, green: 0x37 / 255, blue: 0x5F / 255, alpha: 1)) { [weak self] in self?.makeArtifacts() })
-        }
-        // [pins] Tester, 2026-10-31: "a dedicated widgets tab". Always a page in More; a tab when chosen.
-        if artifactsStore != nil {
-            workspace.append(MoreRow(id: "pinned", title: "Tiles", symbol: "rectangle.3.group.fill", image: nil,
-                                     tile: UIColor(red: 1, green: 0x8A / 255, blue: 0, alpha: 1)) { [weak self] in self?.makePinned() })
+        if account?.isOpenClaw != true {
+            if availability == .unused || (workspaceHidden && availability == .on) {
+                workspace.append(MoreRow(id: "kanban", title: "Kanban", symbol: nil, image: PagesTabIcons.kanban,
+                                         tile: UIColor(red: 1, green: 0x9F / 255, blue: 0x0A / 255, alpha: 1)) { [weak self] in self?.makeKanban(fromMore: true) })
+            }
+            if availability == .on || workspaceHidden {
+                workspace.append(MoreRow(id: "artifacts", title: "Artifacts", symbol: "photo.on.rectangle", image: nil,
+                                         tile: UIColor(red: 1, green: 0x37 / 255, blue: 0x5F / 255, alpha: 1)) { [weak self] in self?.makeArtifacts() })
+            }
+            // [pins] Tester, 2026-10-31: "a dedicated widgets tab". Always a page in More; a tab when chosen.
+            if artifactsStore != nil {
+                workspace.append(MoreRow(id: "pinned", title: "Tiles", symbol: "rectangle.3.group.fill", image: nil,
+                                         tile: UIColor(red: 1, green: 0x8A / 255, blue: 0, alpha: 1)) { [weak self] in self?.makePinned() })
+            }
         }
         if !workspace.isEmpty {
             let extra = sections["workspace"]
@@ -630,7 +653,7 @@ final class PagesTabs {
         var all = Self.merged(sections)   // [morepages] appended rows
         // [quick-actions] Quick Actions leads Workspace (everyday destinations), right above Tasks, Files, Changes,
         // Terminal and Tiles. On the Mac it stays the first of the sidebar's Tools (`pageTabs`).
-        if services != nil {
+        if services != nil, account?.isOpenClaw != true {
             let quick = MoreRow(id: QuickTileStore.rowID, title: IntentsText.quickActions, symbol: "star.circle.fill", image: nil,
                                 tile: UIColor(red: 1, green: 0xB3 / 255, blue: 0, alpha: 1)) { [weak self] in self?.makeQuickActions() }
             let ws = all["workspace"]

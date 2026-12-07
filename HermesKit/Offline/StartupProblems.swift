@@ -80,6 +80,7 @@ nonisolated struct LastGatewayHint: Codable, Equatable, Sendable {
     var accountName: String
     var label: String?
     var username: String?
+    var engine: GatewayEngine? = nil
 
     static let key = "hqn.offline.lastGateway"
 

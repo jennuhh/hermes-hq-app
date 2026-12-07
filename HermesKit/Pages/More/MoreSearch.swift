@@ -140,6 +140,7 @@ nonisolated enum MoreSearch {
         var kanban = false           // the Kanban page is on
         var commandCenter = false    // More lists Status & Maintenance (the gateway answers it)
         var version: String? = nil   // the gateway's Hermes version
+        var openClaw = false         // stock OpenClaw gateway (hides Hermes-only actions)
     }
 
     /// "1.2.3" from "v1.2.3+abc" (`shortVersion`, `S/settings-ios-list.tsx:345`).
@@ -155,20 +156,24 @@ nonisolated enum MoreSearch {
         var out: [Item] = []
         if facts.writable {
             out.append(Item(id: "new-chat", title: "New Chat", keywords: ["chat", "message", "start", "compose"], symbol: "square.and.pencil"))
-            out.append(Item(id: "new-bot", title: "New Bot", keywords: ["bot", "profile", "create", "add"], symbol: "plus.circle"))
-            if facts.kanban {
-                out.append(Item(id: "new-task", title: "New Kanban Task", keywords: ["kanban", "task", "card", "add"], symbol: "plus.rectangle.on.rectangle"))
-            }
-            if facts.commandCenter {
-                out.append(Item(id: "restart-gateway", title: "Restart Gateway", keywords: ["restart", "reboot", "gateway"],
-                                symbol: "arrow.clockwise"))
-                let version = facts.version.map(shortVersion).flatMap { $0.isEmpty ? nil : "Hermes " + $0 } ?? ""
-                out.append(Item(id: "update-hermes", title: "Update Hermes", detail: version,
-                                keywords: ["update", "upgrade", "version"], symbol: "arrow.down.circle"))
+            if !facts.openClaw {
+                out.append(Item(id: "new-bot", title: "New Bot", keywords: ["bot", "profile", "create", "add"], symbol: "plus.circle"))
+                if facts.kanban {
+                    out.append(Item(id: "new-task", title: "New Kanban Task", keywords: ["kanban", "task", "card", "add"], symbol: "plus.rectangle.on.rectangle"))
+                }
+                if facts.commandCenter {
+                    out.append(Item(id: "restart-gateway", title: "Restart Gateway", keywords: ["restart", "reboot", "gateway"],
+                                    symbol: "arrow.clockwise"))
+                    let version = facts.version.map(shortVersion).flatMap { $0.isEmpty ? nil : "Hermes " + $0 } ?? ""
+                    out.append(Item(id: "update-hermes", title: "Update Hermes", detail: version,
+                                    keywords: ["update", "upgrade", "version"], symbol: "arrow.down.circle"))
+                }
             }
         }
-        out.append(Item(id: "perf-logs", title: "Send Performance Logs", detail: "Settings › About",
-                        keywords: ["performance", "logs", "diagnostics", "janky"], symbol: "waveform.path.ecg"))
+        if !facts.openClaw {
+            out.append(Item(id: "perf-logs", title: "Send Performance Logs", detail: "Settings › About",
+                            keywords: ["performance", "logs", "diagnostics", "janky"], symbol: "waveform.path.ecg"))
+        }
         return out
     }
 }

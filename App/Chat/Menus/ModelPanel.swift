@@ -422,6 +422,7 @@ final class ModelPanelView: UIView {
         showApprovals(mode: next.approvalMode, yolo: next.yolo)
         approvalsTile.isEnabled = !next.offline
         skipTile.isEnabled = !next.offline
+        settings.isHidden = !next.showsSettings
         switchButton.isEnabled = !next.offline
         switchChevrons.alpha = next.offline ? 0.45 : 1
         // Usage & Limits and Model Prices read the gateway: offline their facts open nothing.
@@ -667,10 +668,14 @@ final class ModelPanelView: UIView {
         thinking.frame = CGRect(x: pad, y: y, width: inner, height: thinkingH)
         y += thinkingH + Self.blockGap
 
-        // Fast and Approvals on one card, a row each.
-        let settingsH = settings.sizeThatFits(CGSize(width: inner, height: .greatestFiniteMagnitude)).height
-        settings.frame = CGRect(x: pad, y: y, width: inner, height: settingsH)
-        y += settingsH + pad
+        // Fast and Approvals on one card, a row each (hidden on OpenClaw).
+        if !settings.isHidden {
+            let settingsH = settings.sizeThatFits(CGSize(width: inner, height: .greatestFiniteMagnitude)).height
+            settings.frame = CGRect(x: pad, y: y, width: inner, height: settingsH)
+            y += settingsH + pad
+        } else {
+            y += pad
+        }
         content.frame = CGRect(x: 0, y: 0, width: width, height: y)
         return y
     }
@@ -738,9 +743,13 @@ final class ModelPanelView: UIView {
             y += h + Self.blockGap
         }
 
-        let settingsH = settings.sizeThatFits(CGSize(width: inner, height: .greatestFiniteMagnitude)).height
-        settings.frame = CGRect(x: pad, y: y, width: inner, height: settingsH)
-        y += settingsH + 8   // the sheet adds the home indicator's room under it
+        if !settings.isHidden {
+            let settingsH = settings.sizeThatFits(CGSize(width: inner, height: .greatestFiniteMagnitude)).height
+            settings.frame = CGRect(x: pad, y: y, width: inner, height: settingsH)
+            y += settingsH + 8   // the sheet adds the home indicator's room under it
+        } else {
+            y += 8
+        }
         content.frame = CGRect(x: 0, y: 0, width: width, height: y)
         return y
     }
@@ -851,7 +860,7 @@ final class ModelPanelView: UIView {
 
     /// An older Hermes leaves the approval mode out of the chat's info: read it, and the tile fills in.
     private func loadApprovalsIfUnknown() {
-        guard state.approvalMode.isEmpty, !state.offline else { return }
+        guard state.showsSettings, state.approvalMode.isEmpty, !state.offline else { return }
         Task { @MainActor [weak self] in
             guard let self else { return }
             await actions.loadApprovals()

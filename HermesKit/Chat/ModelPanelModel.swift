@@ -55,6 +55,8 @@ nonisolated struct ModelPanelState: Sendable, Equatable {
     var offline: Bool
     /// Explicit override when known from `ModelPrefs` (true even before the catalog loads); nil falls back to `favorites`.
     var isCurrentFavorite: Bool? = nil
+    /// Whether Hermes-specific model settings (Fast, Approvals, YOLO) are shown in the panel. False on OpenClaw.
+    var showsSettings: Bool = true
 
     var currentIsFavorite: Bool { isCurrentFavorite ?? favorites.contains(where: \.current) }
 }

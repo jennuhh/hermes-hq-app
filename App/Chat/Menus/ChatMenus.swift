@@ -53,19 +53,21 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         screen.menus = menus
         screen.moreMenu = menus.makeMoreMenu()
         if let live = menus.live {
-            // [phone-calls] Phone Call sits in the ⋯ (owner 2026-11-21: not its own bar button), only with a connected
-            // samplehost key for this account; checked each time the menu opens.
-            menus.slotItems[.phone] = { [weak screen, weak live] in
-                guard let screen, let live, PhoneCallController.shared(for: live.client.account.id).ready,
-                      let id = PhoneCallChat.key(live) else { return [] }
-                let call = UIAction(title: "Phone Call", image: UIImage(systemName: "phone")) { [weak screen, weak live] _ in
-                    guard let screen, let live else { return }
-                    PhoneCallChat.present(account: live.client.account.id, session: id, profile: live.profile, from: screen)
+            if !live.client.account.isOpenClaw {
+                // [phone-calls] Phone Call sits in the ⋯ (owner 2026-11-21: not its own bar button), only with a connected
+                // samplehost key for this account; checked each time the menu opens.
+                menus.slotItems[.phone] = { [weak screen, weak live] in
+                    guard let screen, let live, PhoneCallController.shared(for: live.client.account.id).ready,
+                          let id = PhoneCallChat.key(live) else { return [] }
+                    let call = UIAction(title: "Phone Call", image: UIImage(systemName: "phone")) { [weak screen, weak live] _ in
+                        guard let screen, let live else { return }
+                        PhoneCallChat.present(account: live.client.account.id, session: id, profile: live.profile, from: screen)
+                    }
+                    call.accessibilityIdentifier = "chat.phone-calls"
+                    return [call]
                 }
-                call.accessibilityIdentifier = "chat.phone-calls"
-                return [call]
+                PhoneChatChip.install(on: screen, live: live)   // [phone-calls] a call on shows on the chat's shelf
             }
-            PhoneChatChip.install(on: screen, live: live)   // [phone-calls] a call on shows on the chat's shelf
             screen.composer.showsCommands = true   // [m9/ipad] D12: iPad has the same one composer, so ☰ shows there too
             screen.composer.onCommands = { [weak screen] in screen?.presentCommandsSheet() }
             // [composer-expand] The two-row bar's model chip; [model-panel] a tap opens the model panel.
@@ -141,7 +143,10 @@ final class ChatMenus: NSObject, ModelSwitchUI {
             case .rename: if session is ChatSessionActions, let row = rows.first(where: { $0.id == .rename }) { out.append(menuAction(row)) }
             case .more:
                 if actions != nil {
-                    out.append(UIMenu(title: "More", image: UIImage(systemName: "ellipsis.circle"), children: ChatMenuModel.more(state).map(menuAction)))
+                    let moreItems = ChatMenuModel.more(state).map(menuAction)
+                    if !moreItems.isEmpty {
+                        out.append(UIMenu(title: "More", image: UIImage(systemName: "ellipsis.circle"), children: moreItems))
+                    }
                 }
                 // [activity] DEBUG items other streams add here (Tool Calls) stay in the ⋯ itself, after More.
                 out += slotItems[.more]?() ?? []
@@ -364,11 +369,20 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         let current = input.current
         let options = context.options
         let listed = ModelsDevCache.shared.stored()
-        return ModelPanelModel.build(input, contextMax: live?.menus.usage?.contextMax, contextUsed: live?.menus.usage?.contextUsed,
-                                     listedContext: listed?.contextWindow(provider: current.provider, model: current.id),
-                                     compressions: live?.menus.usage?.compressions,
-                                     price: ModelPricesModel.menuSubtitle(options, model: current.id, provider: current.provider, fallback: listed),
-                                     limit: UsageLimitsModel.menuSubtitle(options, provider: current.provider))
+        let isOpenClaw = live?.client.account.isOpenClaw == true
+        var built = ModelPanelModel.build(input, contextMax: live?.menus.usage?.contextMax, contextUsed: live?.menus.usage?.contextUsed,
+                                          listedContext: listed?.contextWindow(provider: current.provider, model: current.id),
+                                          compressions: live?.menus.usage?.compressions,
+                                          price: isOpenClaw ? nil : ModelPricesModel.menuSubtitle(options, model: current.id, provider: current.provider, fallback: listed),
+                                          limit: isOpenClaw ? nil : UsageLimitsModel.menuSubtitle(options, provider: current.provider))
+        if isOpenClaw {
+            built.fastSupported = false
+            built.fastOn = false
+            built.approvalMode = ""
+            built.yolo = false
+            built.showsSettings = false
+        }
+        return built
     }
 
     /// Opens the panel out of the composer's model bubble (the bubble, or ⋯ › Model). It takes the keyboard's place: the
@@ -490,9 +504,15 @@ final class ChatMenus: NSObject, ModelSwitchUI {
             reloadModels: { [weak context] in _ = try? await context?.load(refresh: true) },
             closed: closed,
             // The facts' Price and Plan open the ⋯'s pages; the face opens the bot's Bot Info.
-            openUsage: { [weak self] in self?.presentUsage() },
-            openPrices: { [weak self] in self?.presentPrices() },
-            openContextWindow: self.host?.contextWindow(for: screen.session, over: screen).map { open in
+            openUsage: { [weak self] in
+                guard self?.live?.client.account.isOpenClaw != true else { return }
+                self?.presentUsage()
+            },
+            openPrices: { [weak self] in
+                guard self?.live?.client.account.isOpenClaw != true else { return }
+                self?.presentPrices()
+            },
+            openContextWindow: live?.client.account.isOpenClaw == true ? nil : self.host?.contextWindow(for: screen.session, over: screen).map { open in
                 { [weak screen] in
                     screen?.stowKeys()
                     open()
@@ -604,7 +624,8 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         let prompts = row("prompts", "Prompts", count == 0 ? nil : count == 1 ? "1 saved" : "\(count) saved", "text.book.closed",
                           needsGateway: false) { $0.presentPrompts() }
         // [compact-composer] In Compact mode, Usage & Limits and Model Prices live inside + › Model's stat tiles.
-        if ComposerStyle.isCompact { return [prompts] }
+        // Stock OpenClaw gateways do not expose Hermes plan usage or model price catalogs.
+        if ComposerStyle.isCompact || live?.client.account.isOpenClaw == true { return [prompts] }
         return [
             prompts,
             row("usage", "Usage & Limits", UsageLimitsModel.menuSubtitle(options, provider: current.provider),
@@ -622,8 +643,8 @@ final class ChatMenus: NSObject, ModelSwitchUI {
     /// and Prices in a live chat with a model list, with the gateway.
     func canOpen(_ row: ToolRow) -> Bool {
         if row == .prompts { return screen != nil }
-        guard live != nil, context != nil else { return false }
-        return row == .prompts || !offline
+        guard let live, context != nil, !live.client.account.isOpenClaw else { return false }
+        return !offline
     }
 
     func open(_ row: ToolRow) {

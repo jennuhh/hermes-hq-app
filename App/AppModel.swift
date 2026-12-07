@@ -1791,7 +1791,9 @@ final class AppModel: AppServices {
         menus.host = self                           // MENUS: Pin, unread, Archive, Delete, Branch (AppModel+ChatMenus.swift)
         // [activity] DEBUG: ⋯ › Tool Calls (UI tests, screenshots); Settings › Chat › Tool Calls is the real way in.
         menus.slotItems[.more] = { [weak screen] in screen.map { Self.debugActivityItems($0) } ?? [] }
-        installBrowser(on: screen, menus: menus)   // [browser] the shelf's browser card and ⋯ › Watch Browser
+        if account?.isOpenClaw != true {
+            installBrowser(on: screen, menus: menus)   // [browser] the shelf's browser card and ⋯ › Watch Browser
+        }
         if let live = model as? LiveChatSession {
             // A refused send hands its words back (04 §2.4.1): into the field when it is empty, never lost. Its reason is
             // already on the error card in the transcript; only a send Stop withdrew (no card) says so in a notice.

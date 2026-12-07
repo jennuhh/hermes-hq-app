@@ -301,9 +301,24 @@ def handle_client(conn: socket.socket, state: FixtureState):
             elif rpc_method == "sessions.patch":
                 key = params.get("key", "")
                 label = params.get("label")
+                model = params.get("model")
+                thinking = params.get("thinkingLevel")
                 with state.lock:
-                    if key in state.sessions and label:
-                        state.sessions[key]["label"] = label
+                    if key in state.sessions:
+                        if label:
+                            state.sessions[key]["label"] = label
+                        if model:
+                            state.sessions[key]["model"] = model
+                        if thinking:
+                            state.sessions[key]["thinkingLevel"] = thinking
+                reply_ok({"ok": True})
+            elif rpc_method == "sessions.reset":
+                key = params.get("key", "")
+                with state.lock:
+                    state.history[key] = []
+                    if key in state.sessions:
+                        state.sessions[key]["messageCount"] = 0
+                        state.sessions[key]["lastMessagePreview"] = ""
                 reply_ok({"ok": True})
             elif rpc_method == "sessions.delete":
                 key = params.get("key", "")

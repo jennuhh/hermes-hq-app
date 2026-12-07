@@ -233,17 +233,23 @@ final class SettingsRootModel {
         if let account = services.account { GatewayLaunchPrefs.remember(.object(["display": ["resume_last_session": .bool(on)]]), accountId: account.id) }
     }
 
+    /// Whether the active gateway (connected or disconnected) is an OpenClaw gateway.
+    var isOpenClaw: Bool { services.account?.isOpenClaw == true }
+
     var searchResults: [SettingsSearchEntry] {
         // A search never leads to a row a page doesn't show (Kanban Tab, on Tabs, only shows once the board is known).
-        let canUpdatePlugins = services.account != nil && !((services as? AppModel)?.settingsHub.capabilitiesStore?.readOnlyGateway ?? false)
+        let openClaw = isOpenClaw
+        let canUpdatePlugins = !openClaw && services.account != nil && !((services as? AppModel)?.settingsHub.capabilitiesStore?.readOnlyGateway ?? false)
         let index = SettingsSearch.index(schema: configStore?.schema ?? [:]).filter {
-            ($0.target != .root(SettingsSearch.kanbanTabTarget) || kanbanTabShown) && Self.searchRowShown($0)
+            if openClaw && !SettingsSearch.isAvailableOnOpenClaw($0) { return false }
+            return ($0.target != .root(SettingsSearch.kanbanTabTarget) || (!openClaw && kanbanTabShown)) && Self.searchRowShown($0)
                 // [Mac UI check 2026-11-13] ⌘N Project is drawn only once there is a project to pick.
-                && ($0.id != "app:new-chat-project" || newChatKeyProjects.count > 1)
+                && ($0.id != "app:new-chat-project" || (!openClaw && newChatKeyProjects.count > 1))
                 && (($0.id != "app:plugin-update-checks" && $0.id != "app:check-plugin-updates") || canUpdatePlugins)
         }
-        let status = SettingsHooks.commandCenter?() != nil ? [SettingsSearch.statusEntry] : []   // [macpass-settings2]
-        return SettingsSearch.results(query, in: index + status + Self.movedFromMoreEntries())
+        let status = !openClaw && SettingsHooks.commandCenter?() != nil ? [SettingsSearch.statusEntry] : []   // [macpass-settings2]
+        let moved = openClaw ? [] : Self.movedFromMoreEntries()
+        return SettingsSearch.results(query, in: index + status + moved)
     }
 
     /// [macpass-settings2] The Mac's Bots & Tools rows that More holds on the iPhone (Bot Profiles, Messaging,
@@ -409,11 +415,16 @@ final class SettingsRootModel {
     /// `[state, "9 Bots", "Hermes 0.21.5"]`, each piece kept on one line.
     var statusPieces: [String] { [stateWords] + factPieces }
 
-    /// `["9 Bots", "Hermes 0.21.5"]`: the card's line under the state.
+    /// `["9 Bots", "Hermes 0.21.5"]` or `["2 Bots", "OpenClaw 2026.4"]`: the card's line under the state.
     var factPieces: [String] {
         var pieces: [String] = []
         if rosterCount > 0 { pieces.append("\(rosterCount)\u{00A0}\(rosterCount == 1 ? "Bot" : "Bots")") }
-        if let version, !version.isEmpty { pieces.append("Hermes\u{00A0}\(version)") }
+        let engine = services.account?.engine ?? .hermes
+        if let version, !version.isEmpty {
+            pieces.append("\(engine.displayName)\u{00A0}\(version)")
+        } else if engine == .openclaw {
+            pieces.append(engine.displayName)
+        }
         return pieces
     }
 
@@ -1072,7 +1083,7 @@ struct SettingsRootView: View {
             }
         }
 
-        if model.shows(.general) { addOnReminder; pluginReminder }
+        if model.shows(.general), !model.isOpenClaw { addOnReminder; pluginReminder }
 
         // [appearance-groups] Owner 2026-11-18: Appearance's rows in groups by what they change (`AppearanceSections`).
         // The Mac's category pane draws the groups; on the iPhone and iPad they are a page of their own behind the
@@ -1084,11 +1095,13 @@ struct SettingsRootView: View {
         if model.shows(.general) {
             if model.twoColumn {
                 Section {
-                    // UX study 2026-10-21 #119: its state, as the rows beside it show theirs.
-                    NavRow(title: "Notifications", systemImage: "bell.badge", value: model.notificationsSummary) {
-                        router.push(NotificationsSettingsController(app: model.services as? AppModel))
+                    if !model.isOpenClaw {
+                        // UX study 2026-10-21 #119: its state, as the rows beside it show theirs.
+                        NavRow(title: "Notifications", systemImage: "bell.badge", value: model.notificationsSummary) {
+                            router.push(NotificationsSettingsController(app: model.services as? AppModel))
+                        }
+                        .accessibilityIdentifier("settings.notifications")
                     }
-                    .accessibilityIdentifier("settings.notifications")
                     if SettingsHooks.completionCueWired {
                         Toggle(isOn: $model.completionSound) { SettingsRowLabel(title: "Completion Sound", systemImage: "speaker.wave.2") }
                             .accessibilityIdentifier("settings.completion-sound")
@@ -1124,11 +1137,13 @@ struct SettingsRootView: View {
                             .revealRow(SoundsHapticsRows.sound, model.revealed)   // [Mac UI check 2026-11-13] Settings search lands here
                         }
                     }
-                    // [device-access] What the bots may use from this Mac.
-                    NavRow(title: "Device Access", systemImage: "hand.raised", value: DeviceAccessCenter.shared.settings.rowSummary) {
-                        router.push(DeviceAccessSettingsController())
+                    if !model.isOpenClaw {
+                        // [device-access] What the bots may use from this Mac.
+                        NavRow(title: "Device Access", systemImage: "hand.raised", value: DeviceAccessCenter.shared.settings.rowSummary) {
+                            router.push(DeviceAccessSettingsController())
+                        }
+                        .accessibilityIdentifier("settings.device-access")
                     }
-                    .accessibilityIdentifier("settings.device-access")
                     // [proactivity-beta] Opt-in Beta proactivity add-on (off by default).
                     if model.configStore != nil {
                         NavRow(title: ProactivityBetaPage.title, systemImage: ProactivityBeta.symbol, value: "Beta") {
@@ -1191,20 +1206,24 @@ struct SettingsRootView: View {
                         router.push(ChatSettingsPage.make(model: model, router: router, actions: actions))
                     }
                     .accessibilityIdentifier("settings.chat-row")
-                    // UX study 2026-10-21 #119: its state, as the rows beside it show theirs.
-                    NavRow(title: "Notifications", systemImage: "bell.badge", value: model.notificationsSummary) {
-                        router.push(NotificationsSettingsController(app: model.services as? AppModel))
+                    if !model.isOpenClaw {
+                        // UX study 2026-10-21 #119: its state, as the rows beside it show theirs.
+                        NavRow(title: "Notifications", systemImage: "bell.badge", value: model.notificationsSummary) {
+                            router.push(NotificationsSettingsController(app: model.services as? AppModel))
+                        }
+                        .accessibilityIdentifier("settings.notifications")
                     }
-                    .accessibilityIdentifier("settings.notifications")
                     NavRow(title: SoundsHapticsPage.title, systemImage: "speaker.wave.2", value: SoundsHapticsPage.summary(model: model)) {
                         router.push(SoundsHapticsPage.make(model: model, router: router))
                     }
                     .accessibilityIdentifier("settings.sounds-row")
-                    // [device-access] What the bots may use from this phone.
-                    NavRow(title: "Device Access", systemImage: "hand.raised", value: DeviceAccessCenter.shared.settings.rowSummary) {
-                        router.push(DeviceAccessSettingsController())
+                    if !model.isOpenClaw {
+                        // [device-access] What the bots may use from this phone.
+                        NavRow(title: "Device Access", systemImage: "hand.raised", value: DeviceAccessCenter.shared.settings.rowSummary) {
+                            router.push(DeviceAccessSettingsController())
+                        }
+                        .accessibilityIdentifier("settings.device-access")
                     }
-                    .accessibilityIdentifier("settings.device-access")
                     // [proactivity-beta] Opt-in Beta proactivity add-on (off by default).
                     if model.configStore != nil {
                         NavRow(title: ProactivityBetaPage.title, systemImage: ProactivityBeta.symbol, value: "Beta") {
@@ -1276,8 +1295,8 @@ struct SettingsRootView: View {
                 }
             }
 
-            // [talk] Without the gateway's settings Voice still opens: its switches belong to this device (3x-talk §9.1).
-            if model.configStore == nil {
+            // [talk] Without the gateway's settings Voice still opens on Hermes: its switches belong to this device (3x-talk §9.1).
+            if model.configStore == nil, !model.isOpenClaw {
                 Section {
                     NavRow(title: "Voice & Calls", systemImage: "mic") { VoiceSettingsScreens.openSection(router: router) }
                         .accessibilityIdentifier("settings.config.voice")
@@ -1285,7 +1304,7 @@ struct SettingsRootView: View {
             }
         }
 
-        if model.shows(.accounts), model.configStore != nil {
+        if model.shows(.accounts), model.configStore != nil, !model.isOpenClaw {
             Section {
                 // UX study #67: Safety keeps the shield; Keys already has "key".
                 NavRow(title: "Passwords", systemImage: "person.badge.key") { SettingsNavigator.openRoot("vault", router: router) }
@@ -1303,7 +1322,7 @@ struct SettingsRootView: View {
             }
         }
 
-        if model.shows(.tools) {
+        if model.shows(.tools), !model.isOpenClaw {
             if model.twoColumn {
                 Section {
                     // [cap-pages] Owner 2026-11-03 (one home per page): Capabilities by its own name, the page More lists.
@@ -1379,7 +1398,7 @@ struct SettingsRootView: View {
                 }
             } header: {
                 if !model.twoColumn {
-                    HQSectionLabel { Text("Backup & About") }
+                    HQSectionLabel { Text(model.configStore != nil ? "Backup & About" : "About") }
                 }
             }
         }
@@ -1389,6 +1408,7 @@ struct SettingsRootView: View {
 /// [mac-ui-issues] Settings' categories on the Mac (`SettingsRootModel.twoColumn`).
 enum SettingsCategory: String, CaseIterable, Identifiable {
     case general, appearance, chat, gateway, accounts, tools, about
+    static let openClawCases: [SettingsCategory] = [.general, .appearance, .chat, .about]
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -1567,7 +1587,7 @@ struct SettingsCategoryColumn: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("settings.gateway-card")
         .padding(.bottom, dp(10))
-        ForEach(SettingsCategory.allCases) { category in
+        ForEach(model.isOpenClaw ? SettingsCategory.openClawCases : SettingsCategory.allCases) { category in
             let on = model.category == category && model.query.isEmpty && !model.gatewayMarked
             Button { model.query = ""; model.category = category; model.columnChanged?() } label: {
                 HStack(spacing: dp(10)) {

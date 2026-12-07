@@ -214,7 +214,7 @@ import UIKit
             return newGroupDisabledReason(bots: model.bots, online: model.groupsWritable)
         }
         BotMenuHooks.providers[.addToGroup] = { bot, host in
-            guard let model = GroupActions.model else { return nil }
+            guard let model = GroupActions.model, model.account?.isOpenClaw != true else { return nil }
             var node = BotMenuNode.action("Add to Group Chat…", "person.2", disabled: !model.groupsWritable) { [weak host, weak model] in
                 guard let host, let model else { return }
                 AddToGroupController.present(bot: bot, from: host, services: model)
@@ -225,7 +225,7 @@ import UIKit
         BotMenuHooks.groupChats = { bot in GroupActions.model?.groupStore?.rooms(of: bot.id).map(\.name) ?? [] }
         BotMenuHooks.botDeleted = { bot in GroupActions.model?.groupStore?.forgetMember(bot.id) }
         BotInfoHooks.afterConversations.append { bot, host in
-            guard let model = GroupActions.model else { return nil }
+            guard let model = GroupActions.model, model.account?.isOpenClaw != true else { return nil }
             return AnyView(BotInfoGroupsSection(bot: bot, services: model, host: host))
         }
     }

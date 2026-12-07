@@ -47,6 +47,7 @@ final class SidebarUsageStore {
     #endif
 
     var blocks: [UsageBlock] {
+        if services?.account?.isOpenClaw == true { return [] }
         #if DEBUG
         if let demoOverride { return demoOverride.blocks }
         #endif
@@ -129,7 +130,7 @@ final class SidebarUsageStore {
     /// Asks the gateway only when the triggering event justifies a read and the last answer is stale enough.
     /// A failed read keeps what was shown.
     func refresh(reason: RefreshReason = .foreground) {
-        guard Self.shown else { return }
+        guard Self.shown, services?.account?.isOpenClaw != true else { return }
         #if DEBUG
         if applyDemoIfNeeded() { return }
         #endif

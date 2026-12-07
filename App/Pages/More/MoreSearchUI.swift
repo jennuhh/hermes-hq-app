@@ -261,16 +261,19 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
         // Kanban Tab only shows once the board is known, as Settings' own search filters it. [kanban-tab-one] It lives on
         // Settings › Appearance › Tabs now, and is found while Artifacts has the tab too (it was hidden then, when
         // turning Kanban on is what it's for). [mac] Nor Thinking Bar where the Desktop Look hides it (Mac polish #37).
-        let kanbanTabShown = TabOrderPage.kanbanChoice(context.services.account) != nil
+        let isOpenClaw = context.account.isOpenClaw
+        let kanbanTabShown = !isOpenClaw && TabOrderPage.kanbanChoice(context.services.account) != nil
         let settings = SettingsSearch.index().filter {
             if case .action = $0.target { return false }
+            if isOpenClaw && !SettingsSearch.isAvailableOnOpenClaw($0) { return false }
             return ($0.target != .root(SettingsSearch.kanbanTabTarget) || kanbanTabShown) && SettingsRootModel.searchRowShown($0)
         }
-        let facts = MoreSearch.ActionFacts(writable: !context.readOnly, kanban: hasKanban,
+        let facts = MoreSearch.ActionFacts(writable: !context.readOnly, kanban: !isOpenClaw && hasKanban,
                                            // [macpass r4 tools] On the Mac Status & Maintenance is a sidebar Tool, not a
                                            // More row: Restart Gateway and Update Hermes went missing from Open Quickly.
-                                           commandCenter: rows["command-center"] != nil || placedPageIDs.contains("command-center"),
-                                           version: (context.services as? SettingsServices)?.gatewayVersion)
+                                           commandCenter: !isOpenClaw && (rows["command-center"] != nil || placedPageIDs.contains("command-center")),
+                                           version: (context.services as? SettingsServices)?.gatewayVersion,
+                                           openClaw: isOpenClaw)
         return MoreSearch.results(query: trimmed, pages: pages, bots: bots, sessions: sessions, settings: settings,
                                   actions: MoreSearch.actions(facts), allSessions: allSessions)
     }

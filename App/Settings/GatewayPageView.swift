@@ -149,7 +149,10 @@ final class GatewayPageModel {
     /// is often the same computer, so the sentence read as two).
     var connectionFooter: String {
         // [gateway-rows] Two short sentences (design pick 25 as approved).
-        "The address is where Hermes HQ finds \(HostWord.phrase). You stay signed in through the \(DeviceWord.system) Keychain."
+        if services.account?.isOpenClaw == true {
+            return "The address is where Hermes HQ finds your OpenClaw gateway. You stay signed in through the \(DeviceWord.system) Keychain."
+        }
+        return "The address is where Hermes HQ finds \(HostWord.phrase). You stay signed in through the \(DeviceWord.system) Keychain."
     }
 
     /// The gateway in use, for the Connection card's Name row (Rename without a swipe or Edit).
@@ -216,8 +219,9 @@ final class GatewayPageModel {
     func editAccess() {
         guard let app = services as? AppModel, let presenter = FailureAlert.topmost(router.presenter) else { return }
         let saved = app.cloudflareAccess
+        let target = services.account?.isOpenClaw == true ? "an OpenClaw gateway" : "a Hermes"
         let alert = UIAlertController(title: "Cloudflare Access",
-                                      message: "A service token from Cloudflare Zero Trust, for a Hermes behind Cloudflare Access. It stays in this \(DeviceWord.name)’s Keychain and goes only to \(host).",
+                                      message: "A service token from Cloudflare Zero Trust, for \(target) behind Cloudflare Access. It stays in this \(DeviceWord.name)’s Keychain and goes only to \(host).",
                                       preferredStyle: .alert)
         alert.addTextField { field in
             field.placeholder = "Client ID"; field.text = saved?.clientId

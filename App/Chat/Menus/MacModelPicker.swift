@@ -574,7 +574,7 @@ final class MacThinkingSteps: UIControl {
 
     /// An older Hermes leaves the approval mode out of the chat's info: read it, and the pop-up fills in.
     private func loadApprovalsIfUnknown() {
-        guard state.approvalMode.isEmpty, !state.offline else { return }
+        guard state.showsSettings, state.approvalMode.isEmpty, !state.offline else { return }
         Task { @MainActor [weak self] in
             guard let self else { return }
             await actions.loadApprovals()
@@ -590,8 +590,11 @@ final class MacThinkingSteps: UIControl {
         guard !state.offline, !switching else { return [] }
         var out: [UIView] = []
         if state.efforts.count > 1 { out.append(bar) }
-        if state.fastSupported { out.append(fast) }
-        return out + [yolo, approvalButton]
+        if state.showsSettings {
+            if state.fastSupported { out.append(fast) }
+            out += [yolo, approvalButton]
+        }
+        return out
     }
 
     var focusStops: Int { stopViews.count }
@@ -636,10 +639,14 @@ final class MacThinkingSteps: UIControl {
 
     func pieceHeight(width: CGFloat) -> CGFloat {
         let lineH = HQShape.pixel(traitCollection.displayScale)
-        var card = thinkingHeight + rowH + lineH + rowH + dp(2)
-        if thinkingHeight > 0 { card += lineH }
+        let cardH: CGFloat
+        if state.showsSettings {
+            cardH = thinkingHeight + (thinkingHeight > 0 ? lineH : 0) + rowH + lineH + rowH + dp(2)
+        } else {
+            cardH = thinkingHeight > 0 ? thinkingHeight + dp(4) : 0
+        }
         let offlineH = state.offline ? factsH - 6 : 0
-        return Self.side + card + 2 + factsH + offlineH + dp(4)
+        return (cardH > 0 ? Self.side + cardH + 2 : Self.side) + factsH + offlineH + dp(4)
     }
 
     override func layoutSubviews() {
@@ -651,10 +658,11 @@ final class MacThinkingSteps: UIControl {
         var y: CGFloat = 0
         let wordsH = ceil(MacType.row.lineHeight)
         let showsThinking = !state.efforts.isEmpty
+        let showsSettings = state.showsSettings
         thinkingTitle.isHidden = !showsThinking
         thinkingValue.isHidden = !showsThinking
         bar.isHidden = state.efforts.count < 2
-        lines[0].isHidden = !showsThinking
+        lines[0].isHidden = !(showsThinking && showsSettings)
         if showsThinking {
             y += 2
             let titleW = ceil(thinkingTitle.sizeThatFits(CGSize(width: cardW, height: wordsH)).width)
@@ -669,39 +677,56 @@ final class MacThinkingSteps: UIControl {
                 bar.frame = CGRect(x: inner - 4, y: y, width: cardW - 2 * inner + 8, height: MacThinkingSteps.height)
                 y += MacThinkingSteps.height + dp(2)
             }
-            lines[0].frame = CGRect(x: inner, y: y, width: cardW - inner, height: lineH)
-            y += lineH
+            if showsSettings {
+                lines[0].frame = CGRect(x: inner, y: y, width: cardW - inner, height: lineH)
+                y += lineH
+            } else {
+                y += dp(2)
+            }
         }
-        // Fast | YOLO: two halves with a short upright line between them.
-        let half = (cardW / 2).rounded()
-        fast.frame = CGRect(x: 0, y: y, width: half, height: rowH)
-        yolo.frame = CGRect(x: half, y: y, width: cardW - half, height: rowH)
-        lines[2].frame = CGRect(x: half, y: y + 8, width: lineH, height: rowH - 16)
-        y += rowH
-        lines[1].frame = CGRect(x: inner, y: y, width: cardW - inner, height: lineH)
-        y += lineH
-        // Approval Mode … all Otto chats ……… [Smart ⌃⌄]
-        let iconSide = MacIcon.rowColumn
-        approvalIcon.frame = CGRect(x: inner - 2, y: y + ((rowH - iconSide) / 2).rounded(), width: iconSide, height: iconSide)
-        let nameX = approvalIcon.frame.maxX + dp(6)
-        let nameW = ceil(approvalName.sizeThatFits(CGSize(width: cardW, height: wordsH)).width)
-        let buttonSize = approvalButton.sizeThatFits(CGSize(width: cardW / 2, height: rowH))
-        let buttonW = ceil(buttonSize.width), buttonH = min(rowH - dp(8), ceil(buttonSize.height))
-        approvalButton.frame = CGRect(x: cardW - 6 - buttonW, y: y + ((rowH - buttonH) / 2).rounded(), width: buttonW, height: buttonH)
-        approvalRing.frame = approvalButton.frame.insetBy(dx: -dp(2), dy: -dp(2))
-        let wordsY = y + ((rowH - wordsH) / 2).rounded()
-        approvalName.frame = CGRect(x: nameX, y: wordsY, width: nameW, height: wordsH)
-        // The note shows whole or not at all (orchestrator 2026-11-17: "all Hermes c…" read as broken); without it, the
-        // pop-up's tooltip, its VoiceOver value and its menu's heading still say how far it reaches.
-        let reachX = approvalName.frame.maxX + dp(8)
-        let reachRoom = approvalButton.frame.minX - dp(2) - reachX   // the pop-up's own 7 pt inset keeps the words apart
-        let reachW = ceil(approvalReach.intrinsicContentSize.width)
-        approvalReach.isHidden = reachW > reachRoom
-        approvalReach.frame = CGRect(x: reachX, y: wordsY, width: min(reachW, max(0, reachRoom)), height: wordsH)
-        y += rowH + dp(2)
+        fast.isHidden = !showsSettings
+        yolo.isHidden = !showsSettings
+        lines[1].isHidden = !showsSettings
+        lines[2].isHidden = !showsSettings
+        approvalIcon.isHidden = !showsSettings
+        approvalName.isHidden = !showsSettings
+        approvalButton.isHidden = !showsSettings
+        approvalRing.isHidden = !showsSettings
+        if showsSettings {
+            // Fast | YOLO: two halves with a short upright line between them.
+            let half = (cardW / 2).rounded()
+            fast.frame = CGRect(x: 0, y: y, width: half, height: rowH)
+            yolo.frame = CGRect(x: half, y: y, width: cardW - half, height: rowH)
+            lines[2].frame = CGRect(x: half, y: y + 8, width: lineH, height: rowH - 16)
+            y += rowH
+            lines[1].frame = CGRect(x: inner, y: y, width: cardW - inner, height: lineH)
+            y += lineH
+            // Approval Mode … all Otto chats ……… [Smart ⌃⌄]
+            let iconSide = MacIcon.rowColumn
+            approvalIcon.frame = CGRect(x: inner - 2, y: y + ((rowH - iconSide) / 2).rounded(), width: iconSide, height: iconSide)
+            let nameX = approvalIcon.frame.maxX + dp(6)
+            let nameW = ceil(approvalName.sizeThatFits(CGSize(width: cardW, height: wordsH)).width)
+            let buttonSize = approvalButton.sizeThatFits(CGSize(width: cardW / 2, height: rowH))
+            let buttonW = ceil(buttonSize.width), buttonH = min(rowH - dp(8), ceil(buttonSize.height))
+            approvalButton.frame = CGRect(x: cardW - 6 - buttonW, y: y + ((rowH - buttonH) / 2).rounded(), width: buttonW, height: buttonH)
+            approvalRing.frame = approvalButton.frame.insetBy(dx: -dp(2), dy: -dp(2))
+            let wordsY = y + ((rowH - wordsH) / 2).rounded()
+            approvalName.frame = CGRect(x: nameX, y: wordsY, width: nameW, height: wordsH)
+            // The note shows whole or not at all (orchestrator 2026-11-17: "all Hermes c…" read as broken); without it, the
+            // pop-up's tooltip, its VoiceOver value and its menu's heading still say how far it reaches.
+            let reachX = approvalName.frame.maxX + dp(8)
+            let reachRoom = approvalButton.frame.minX - dp(2) - reachX   // the pop-up's own 7 pt inset keeps the words apart
+            let reachW = ceil(approvalReach.intrinsicContentSize.width)
+            approvalReach.isHidden = reachW > reachRoom
+            approvalReach.frame = CGRect(x: reachX, y: wordsY, width: min(reachW, max(0, reachRoom)), height: wordsH)
+            y += rowH + dp(2)
+        } else {
+            approvalReach.isHidden = true
+        }
+        card.isHidden = y <= 0
         card.frame = CGRect(x: Self.side, y: Self.side, width: cardW, height: y)
         // The facts, under the card; offline, the note over them.
-        var fy = card.frame.maxY + dp(2)
+        var fy = card.isHidden ? Self.side : card.frame.maxY + dp(2)
         if !offline.isHidden {
             offline.frame = CGRect(x: Self.side + dp(8), y: fy + 4, width: w - 2 * Self.side - dp(8), height: wordsH)
             fy += factsH - 6

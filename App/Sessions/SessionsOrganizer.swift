@@ -33,6 +33,7 @@ extension AppModel: SessionsServices {}
     }
 
     var store: SessionStore? { sessionsServices.sessionStore }
+    private var isOpenClaw: Bool { services.account?.isOpenClaw == true }
 
     /// Where a row's HUD, Undo pill and popover show: the page its row is on (the list, or the Other Apps page pushed
     /// over it).
@@ -43,6 +44,27 @@ extension AppModel: SessionsServices {}
     /// `row`: the list item the menu was opened on (a chat's second row in its project has an id of its own), so Move
     /// Up / Move Down act in the group that row is in; nil is the chat's own row.
     func menuNodes(for session: SessionSummary, row: String? = nil) -> [BotMenuNode] {
+        if isOpenClaw {
+            let tiles: [BotMenuNode] = [
+                .action(Self.readTitle(unread: session.unread), session.unread ? "envelope.open" : "envelope.badge") { [weak self] in
+                    self?.toggleRead(session)
+                },
+                .action(MenuWords.share, "square.and.arrow.up") { [weak self] in self?.share(session) },
+            ]
+            let main: [BotMenuNode] = [
+                .action("Rename…", "pencil") { [weak self] in self?.rename(session) },
+                .action("Reset Session…", "arrow.counterclockwise") { [weak self] in self?.resetOpenClawSession(session) },
+                .action("Copy Chat ID", "doc.on.doc") { [weak self] in self?.copyID(session) },
+            ]
+            let delete: [BotMenuNode] = [
+                .action("Delete Chat", "trash", destructive: true) { [weak self] in self?.deleteChat(session) },
+            ]
+            return [
+                BotMenuNode(title: "", kind: .tiles(tiles)),
+                BotMenuNode(title: "", kind: .inline(main)),
+                BotMenuNode(title: "", destructive: true, kind: .inline(delete)),
+            ]
+        }
         let tiles: [BotMenuNode] = [
             .action(Self.pinned(session) ? "Unpin" : "Pin", Self.pinned(session) ? "pin.slash" : "pin") { [weak self] in self?.pin(session) },
             // UX study 2026-10-19 #35: a verb, as the Bots menus say it; "Mark Read" (not "Mark as Read") fits a third of
@@ -203,7 +225,7 @@ extension AppModel: SessionsServices {}
         }
         pin.image = UIImage(systemName: Self.pinned(session) ? "pin.slash.fill" : "pin.fill")
         pin.backgroundColor = .systemOrange
-        var list = [read, pin]
+        var list = isOpenClaw ? [read] : [read, pin]
         if let quickPR { list.insert(quickPR, at: 0) }
         let actions = UISwipeActionsConfiguration(actions: list)
         actions.performsFirstActionWithFullSwipe = quickPR == nil
@@ -218,22 +240,54 @@ extension AppModel: SessionsServices {}
         }
         delete.image = UIImage(systemName: "trash.fill")
         delete.backgroundColor = .systemRed
-        let archive = UIContextualAction(style: .normal, title: archiveWords(session).swipe) { [weak self] _, _, done in
-            done(true)
-            self?.archive(session)
-        }
-        archive.image = UIImage(systemName: archiveWords(session).symbol + ".fill")
-        archive.backgroundColor = Theme.inkSwipe(.systemIndigo)   // [paper-ink]
         let more = UIContextualAction(style: .normal, title: "More") { [weak self] _, _, done in
             done(true)
             RowMoreMenu.afterSwipe { self?.openMenu(key: key) }
         }
         more.image = UIImage(systemName: "ellipsis.circle.fill")
         more.backgroundColor = .systemGray
+        if isOpenClaw {
+            let actions = UISwipeActionsConfiguration(actions: [delete, more])
+            actions.performsFirstActionWithFullSwipe = false
+            return actions
+        }
+        let archive = UIContextualAction(style: .normal, title: archiveWords(session).swipe) { [weak self] _, _, done in
+            done(true)
+            self?.archive(session)
+        }
+        archive.image = UIImage(systemName: archiveWords(session).symbol + ".fill")
+        archive.backgroundColor = Theme.inkSwipe(.systemIndigo)   // [paper-ink]
         // UX study #66: Archive outermost, and the full swipe (it asks nothing and offers Undo, as Mail); Delete inside it.
         let actions = UISwipeActionsConfiguration(actions: [archive, delete, more])
         actions.performsFirstActionWithFullSwipe = true
         return actions
+    }
+
+    /// OpenClaw native `sessions.reset`: clears the session's conversation history while keeping its session key.
+    private func resetOpenClawSession(_ session: SessionSummary) {
+        guard let host, let top = FailureAlert.topmost(host) else { return }
+        let name = SessionRowView.title(session)
+        let alert = UIAlertController(
+            title: "Reset “\(name)”?",
+            message: "This clears the session’s conversation context on your OpenClaw gateway so you can start fresh.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Reset", style: .destructive) { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in
+                do {
+                    guard let client = (self.services as? PagesServices)?.gateway else { throw MenusError.offline }
+                    _ = try await client.call("session.reset", .object(["session_id": .string(session.id)]), timeout: .seconds(15))
+                    Haptics.play(.success)
+                    self.services.refreshSessions()
+                } catch {
+                    Haptics.play(.error)
+                    FailureAlert.present(error, fallbackTitle: "Couldn’t Reset Session", from: self.surface)
+                }
+            }
+        })
+        top.present(alert, animated: true)
     }
 
     /// The More swipe: the long press's menu as a pull-down from the row's end (`RowMoreMenu`); a row not on screen gets

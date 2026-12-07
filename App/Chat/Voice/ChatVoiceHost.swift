@@ -57,8 +57,11 @@ import UIKit
         _ = MemoController.shared   // it keeps the chats' memo notices from here on
     }
 
-    /// Voice is offered in a live chat of the signed-in account.
-    var isAvailable: Bool { memos != nil && MemoAccountStores.shared.key != nil }
+    /// Voice is offered in a live chat of a signed-in account whose gateway supports voiceTalk (Hermes).
+    var isAvailable: Bool {
+        if let live = screen?.session as? LiveChatSession, !live.client.capabilities.contains(.voiceTalk) { return false }
+        return memos != nil && MemoAccountStores.shared.key != nil
+    }
 
     // MARK: Install
 

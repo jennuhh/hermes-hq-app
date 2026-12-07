@@ -45,6 +45,7 @@ extension ChatMenus {
         state.taskChat = isTaskChat
         state.empty = !session.messages.contains { ($0.role == .user || $0.role == .assistant) && !ChatTranscript.blocks($0).isEmpty }
         state.offline = offline
+        state.openClaw = live?.client.account.isOpenClaw == true
         return state
     }
 

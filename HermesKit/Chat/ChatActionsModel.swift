@@ -24,6 +24,8 @@ nonisolated struct ChatMenuState: Hashable, Sendable {
     var offline = false
     /// The sign-in Hermes stamped on the chat (`SidebarSessionRow.userId`), for a refused write's words.
     var owner: String? = nil
+    /// Stock OpenClaw gateway: hides Hermes-only workspace/session actions (Pin, Files, Changes, Branch, Export, Archive).
+    var openClaw = false
 }
 
 /// [mac-audit K] Owner 2026-11-02: one name per action across the menus, with "…" where a panel follows. On the Mac a
@@ -64,7 +66,7 @@ nonisolated enum ChatMenuModel {
     /// Pin, Mark as Read/Unread, Rename… (under Model ▸).
     static func rows(_ s: ChatMenuState) -> [ChatMenuRow] {
         guard !s.taskChat else { return [] }
-        var out = [row(.pin, s.pinned ? "Unpin" : "Pin", s.pinned ? "pin.slash" : "pin", writing: true, s)]
+        var out: [ChatMenuRow] = s.openClaw ? [] : [row(.pin, s.pinned ? "Unpin" : "Pin", s.pinned ? "pin.slash" : "pin", writing: true, s)]
         if !s.empty || s.unread {
             out.append(row(.unread, s.unread ? "Mark as Read" : "Mark as Unread", s.unread ? "envelope.open" : "envelope.badge", writing: true, s))
         }
@@ -74,6 +76,7 @@ nonisolated enum ChatMenuModel {
 
     /// More ▸: Files, Changes, then Branch in New Chat and Export Chat (UX study #73; a .json file) when there are messages.
     static func more(_ s: ChatMenuState) -> [ChatMenuRow] {
+        guard !s.openClaw else { return [] }
         var out = [row(.files, "Files", "folder", s), row(.changes, "Changes", "plus.forwardslash.minus", s)]
         if !s.empty, s.taskChat {
             out.append(row(.export, "Export Chat…", "square.and.arrow.down", writing: true, s))
@@ -89,6 +92,7 @@ nonisolated enum ChatMenuModel {
         guard !s.botChat, !s.taskChat else { return [] }
         var delete = row(.delete, "Delete Chat", "trash", writing: true, s)
         delete.destructive = true
+        if s.openClaw { return [delete] }
         return [row(.archive, s.archived ? "Unarchive" : "Archive", "archivebox", writing: true, s), delete]
     }
 

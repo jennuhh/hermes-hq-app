@@ -2335,7 +2335,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     /// The switch is on, the chat has a ⋯ with Files in it, and it has a folder to list. Never a dead button.
     private var showsFilesButton: Bool {
-        guard moreMenu != nil, menus != nil, !(session is ChatRoomSurface), let actions = session as? ChatSessionMoreActions else { return false }
+        guard moreMenu != nil, menus != nil, !(session is ChatRoomSurface),
+              (session as? LiveChatSession)?.client.account.isOpenClaw != true,
+              let actions = session as? ChatSessionMoreActions else { return false }
         return FileBrowserPref.showsButton(on: FileBrowserPref.isOn, directory: actions.workingDirectory)
     }
 

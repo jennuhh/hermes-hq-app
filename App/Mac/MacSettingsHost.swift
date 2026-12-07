@@ -1174,6 +1174,7 @@ private struct MacSettingsSidebarView: View {
 
     @ViewBuilder
     private var updateBanners: some View {
+        if !model.isOpenClaw {
         let addOn = AddOnReminder.shared, update = AddOnUpdate.shared
         let addOnBusy = update.busy && !update.pluginRun
         if let title = addOnBusy ? update.rowLabel : addOn.title, let app = model.services as? AppModel {
@@ -1223,6 +1224,7 @@ private struct MacSettingsSidebarView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("settings.plugin-update")
         }
+        }
     }
 
     // MARK: Grouped Navigation (Exact iOS Root Parity)
@@ -1232,26 +1234,32 @@ private struct MacSettingsSidebarView: View {
         // App
         sectionGroup(.app, items: appItems)
         // Hermes
-        sectionGroup(.hermes, items: hermesItems)
+        if !hermesItems.isEmpty {
+            sectionGroup(.hermes, items: hermesItems)
+        }
         // Accounts & Keys
-        if model.configStore != nil {
+        if model.configStore != nil, !model.isOpenClaw {
             sectionGroup(.accounts, items: [.passwords, .providers, .keys, .billing])
         }
         // Bots & Channels (Mac-only dissolved More pages)
-        if !state.moreRows.isEmpty {
+        if !model.isOpenClaw, !state.moreRows.isEmpty {
             sectionGroup(.channels, items: state.moreRows.map { .more($0.id) })
         }
-        // Backup & About
-        sectionGroup(.system, items: systemItems)
+        // Backup & About (or About on OpenClaw)
+        sectionGroup(.system, title: model.configStore != nil ? MacSettingsGroup.system.title : "About", items: systemItems)
     }
 
     private var appItems: [MacSettingsSection] {
+        if model.isOpenClaw {
+            return [.appearance, .chat, .sounds]
+        }
         var items: [MacSettingsSection] = [.appearance, .chat, .notifications, .sounds, .deviceAccess]
         if model.configStore != nil { items.append(.proactivity) }
         return items
     }
 
     private var hermesItems: [MacSettingsSection] {
+        if model.isOpenClaw { return [] }
         if model.configStore != nil {
             var items: [MacSettingsSection] = []
             for sec in ConfigCatalog.sections {
@@ -1268,9 +1276,9 @@ private struct MacSettingsSidebarView: View {
         model.configStore != nil ? [.backup, .about] : [.about]
     }
 
-    private func sectionGroup(_ group: MacSettingsGroup, items: [MacSettingsSection]) -> some View {
+    private func sectionGroup(_ group: MacSettingsGroup, title: String? = nil, items: [MacSettingsSection]) -> some View {
         VStack(alignment: .leading, spacing: dp(4)) {
-            Text(group.title)
+            Text(title ?? group.title)
                 .font(Font(MacSidebar.font(15.5, weight: .semibold)))
                 .foregroundStyle(headingInk)
                 .padding(.horizontal, MacSidebar.iconLeading)

@@ -68,26 +68,29 @@ struct AboutView: View {
                 }
                 .accessibilityIdentifier("about.licenses")
             }
+            let isOpenClaw = services.account?.isOpenClaw == true
             Section {
                 NavRow(title: "Diagnostics") {
                     router.push("Diagnostics", DiagnosticsView(services: services, router: router))
                 }
                 .accessibilityIdentifier("about.diagnostics")
-                Toggle(isOn: Binding(get: { perfLog }, set: { on in
-                    Haptics.play(.selection)
-                    perfLog = on
-                    LogUploader.shared.setEnabled(on)
-                    AppLog.note("settings", "performance logs \(on ? "on" : "off")")
-                })) {
-                    Text("Send Performance Logs to Hermes").foregroundStyle(Color.hqLabel)
-                        .fixedSize(horizontal: false, vertical: true)
+                if !isOpenClaw {
+                    Toggle(isOn: Binding(get: { perfLog }, set: { on in
+                        Haptics.play(.selection)
+                        perfLog = on
+                        LogUploader.shared.setEnabled(on)
+                        AppLog.note("settings", "performance logs \(on ? "on" : "off")")
+                    })) {
+                        Text("Send Performance Logs to Hermes").foregroundStyle(Color.hqLabel)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    // [mac] Stress test 2026-10-28 round 8: the form's one row height (this one-line switch row was 67 pt
+                    // against Diagnostics' 53).
+                    .padding(.vertical, DeviceWord.isMac ? 0 : dp(4))
+                    .hqMacFormRowHeight()
+                    .accessibilityIdentifier("about.perf-log")
+                    .revealRow("about.perf-log", revealed)
                 }
-                // [mac] Stress test 2026-10-28 round 8: the form's one row height (this one-line switch row was 67 pt
-                // against Diagnostics' 53).
-                .padding(.vertical, DeviceWord.isMac ? 0 : dp(4))
-                .hqMacFormRowHeight()
-                .accessibilityIdentifier("about.perf-log")
-                .revealRow("about.perf-log", revealed)
                 // Detailed Logging writes this device's own log (Diagnostics' Share Logs), whether or not anything is sent,
                 // so it is always here (it was hidden, and still on, while Send Performance Logs was off).
                 Toggle(isOn: Binding(get: { detailed }, set: { on in
@@ -106,7 +109,7 @@ struct AboutView: View {
                 .hqMacFormRowHeight(multiline: true)   // [mac] Stress test 2026-10-28 round 8
                 .accessibilityIdentifier("about.detailed-log")
                 .revealRow("about.detailed-log", revealed)
-                if perfLog {
+                if perfLog, !isOpenClaw {
                     if DeviceWord.isMac {
                         // [mac] Stress test 2026-10-28 #51 (review): a push button with its help under it, not a row
                         // drawn as a link.
@@ -138,7 +141,11 @@ struct AboutView: View {
                 // Stress test 2026-10-28 round 7 (both): the header said "Diagnostics" right above the Diagnostics row.
                 Text("Troubleshooting")
             } } footer: { HQSectionFooter {
-                Text("Timings and connection events go only to \(HostWord.phrase), never anyone else. No message content is included.")
+                if isOpenClaw {
+                    Text("Detailed logs stay on this \(DeviceWord.name) until you share them from Diagnostics.")
+                } else {
+                    Text("Timings and connection events go only to \(HostWord.phrase), never anyone else. No message content is included.")
+                }
             } }
         }.hqMacSettingsRowInsets() }
         .hqMacForm(settings: true)   // [mac] Stress test 2026-10-28 #8, #53: the readable width, one inset, small switches

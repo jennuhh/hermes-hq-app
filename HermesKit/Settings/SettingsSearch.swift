@@ -282,4 +282,34 @@ nonisolated enum SettingsSearch {
     static func index(schema: [String: ConfigFieldSchema] = [:]) -> [SettingsSearchEntry] {
         rootPages + configEntries(schema: schema) + appRows.filter { (hasHaptics || $0.id != "app:haptics") && (liveActivities || ($0.id != "app:live-activities" && $0.id != "app:live-activities-group")) && (!hasHaptics || !$0.id.hasPrefix("app:new-chat-")) && (hasHaptics || $0.id != "app:shortcut-default-bot") } + actions
     }
+
+    /// Root targets that apply to a stock OpenClaw gateway. Allowlist so Hermes-only features
+    /// (Capabilities, Marketplace, Providers, Keys, Passwords, Billing, Proactivity, Device Access,
+    /// Notifications push add-on, Plugin Updates, Hermes Desktop sync, workspace files/projects, etc.)
+    /// never leak into OpenClaw search results.
+    private static let openClawAllowedRootTargets: Set<String> = [
+        "gateway", "about", "diagnostics", "licenses",
+        "about:whats-new", "about:detailed-log", "about:mark",
+        "appearance", "theme", "chat-bubbles", "backgrounds", "background:app", "background:chats",
+        "tab-order", "app-icon", "tool-calls", "sound-picker", "attachment-limit",
+        "row:desktop-look", "row:high-contrast", "row:desktop-radius",
+        "row:working-ring", "row:density", "row:ui-scale", "row:appearance",
+        "row:haptics", "row:completion-sound", "row:thinking-drive",
+        "row:wait-for-models", "row:send-while-busy", "row:composer-style",
+        "row:open-links-in", "row:new-chat-mode", "row:new-chat-key", "row:shortcut-default-bot",
+        "row:tips", "row:session-strip", "row:intro-splash",
+        "row:share-menu", "row:window-transparency",
+    ]
+
+    /// Whether a Settings search entry applies when signed into (or disconnected from) an OpenClaw gateway.
+    static func isAvailableOnOpenClaw(_ entry: SettingsSearchEntry) -> Bool {
+        switch entry.target {
+        case .root(let id):
+            return openClawAllowedRootTargets.contains(id)
+        case .action("clear-models"):
+            return true
+        case .page, .field, .action:
+            return false
+        }
+    }
 }

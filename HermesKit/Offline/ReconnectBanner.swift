@@ -14,27 +14,30 @@ nonisolated enum ReconnectNotice {
 
     /// The sentence for the state. `failed == false`: no reconnect attempt has failed yet in this outage (no cause is
     /// named). `offline`: the header reads "Offline" (the notice then says "Hermes HQ keeps trying.").
-    static func text(networkDown: Bool, reason: String? = nil, failed: Bool? = nil, offline: Bool = false) -> String {
+    static func text(networkDown: Bool, reason: String? = nil, failed: Bool? = nil, offline: Bool = false,
+                     engine: GatewayEngine = .hermes) -> String {
+        let phrase = engine == .openclaw ? "your OpenClaw gateway" : HostWord.phrase
+        let sentence = engine == .openclaw ? "Your OpenClaw gateway" : HostWord.sentence
         if networkDown { return Self.networkDown }
-        if offline { return "\(offlineCause(reason: reason, failed: failed)) Hermes HQ keeps trying." }
-        if failed == false { return reconnecting }
+        if offline { return "\(offlineCause(reason: reason, failed: failed, phrase: phrase, sentence: sentence)) Hermes HQ keeps trying." }
+        if failed == false { return "Reconnecting to \(phrase)…" }
         switch reason {
-        case "tailscale-off": return "Turn on Tailscale to reach \(HostWord.phrase). Reconnecting…"
-        case "timeout": return "\(HostWord.sentence) is slow to answer — still trying…"
-        case "rate-limited": return "\(HostWord.sentence) is busy — still trying…"
-        case nil, "", "unreachable": return "Can’t reach \(HostWord.phrase). Check your network or VPN connection. Reconnecting…"
-        default: return "Can’t connect to \(HostWord.phrase) right now. Reconnecting…"
+        case "tailscale-off": return "Turn on Tailscale to reach \(phrase). Reconnecting…"
+        case "timeout": return "\(sentence) is slow to answer — still trying…"
+        case "rate-limited": return "\(sentence) is busy — still trying…"
+        case nil, "", "unreachable": return "Can’t reach \(phrase). Check your network or VPN connection. Reconnecting…"
+        default: return "Can’t connect to \(phrase) right now. Reconnecting…"
         }
     }
 
-    private static func offlineCause(reason: String?, failed: Bool?) -> String {
-        if failed == false { return "\(HostWord.sentence) is out of reach." }
+    private static func offlineCause(reason: String?, failed: Bool?, phrase: String, sentence: String) -> String {
+        if failed == false { return "\(sentence) is out of reach." }
         switch reason {
-        case "tailscale-off": return "Turn on Tailscale to reach \(HostWord.phrase)."
-        case "timeout": return "\(HostWord.sentence) is slow to answer."
-        case "rate-limited": return "\(HostWord.sentence) is busy."
-        case nil, "", "unreachable": return "Can’t reach \(HostWord.phrase). Check your network or VPN connection."
-        default: return "Can’t connect to \(HostWord.phrase) right now."
+        case "tailscale-off": return "Turn on Tailscale to reach \(phrase)."
+        case "timeout": return "\(sentence) is slow to answer."
+        case "rate-limited": return "\(sentence) is busy."
+        case nil, "", "unreachable": return "Can’t reach \(phrase). Check your network or VPN connection."
+        default: return "Can’t connect to \(phrase) right now."
         }
     }
 
@@ -50,6 +53,7 @@ nonisolated enum ReconnectNotice {
 
     private let hold: TimeInterval
     private let clock: any FlightClock
+    private let engine: GatewayEngine
     private let offline: @MainActor () -> Bool
     private let show: @MainActor (String) -> Void
     private let clearView: @MainActor () -> Void
@@ -63,10 +67,12 @@ nonisolated enum ReconnectNotice {
     /// The sentence on show ("" = none).
     private(set) var shown = ""
 
-    init(hold: TimeInterval = ReconnectBanner.hold, clock: (any FlightClock)? = nil, offline: @escaping @MainActor () -> Bool = { false },
+    init(hold: TimeInterval = ReconnectBanner.hold, clock: (any FlightClock)? = nil, engine: GatewayEngine = .hermes,
+         offline: @escaping @MainActor () -> Bool = { false },
          show: @escaping @MainActor (String) -> Void, clear: @escaping @MainActor () -> Void) {
         self.hold = hold
         self.clock = clock ?? LiveFlightClock.shared
+        self.engine = engine
         self.offline = offline
         self.show = show
         self.clearView = clear
@@ -76,7 +82,7 @@ nonisolated enum ReconnectNotice {
 
     private func render() {
         guard !stopped, reason != "paused" else { return }
-        let next = ReconnectNotice.text(networkDown: networkDown, reason: reason, failed: failed, offline: offline())
+        let next = ReconnectNotice.text(networkDown: networkDown, reason: reason, failed: failed, offline: offline(), engine: engine)
         guard next != shown else { return }
         shown = next
         show(next)

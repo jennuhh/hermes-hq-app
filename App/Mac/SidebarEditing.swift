@@ -34,7 +34,10 @@ import UIKit
     /// Bots in Sidebar decides where it is.
     static func addable() -> [Place] {
         let shown = TabOrder.tabs
-        let mains = HQTab.movable.map(TabChoice.main).filter { !shown.contains($0) && !($0 == .main(.bots) && isTool($0)) }
+        let isOpenClaw = MainTabController.current?.pages?.account?.isOpenClaw == true
+        let mains = HQTab.movable.map(TabChoice.main).filter {
+            !shown.contains($0) && !($0 == .main(.bots) && isTool($0)) && !(isOpenClaw && $0 == .main(.workspace))
+        }
         let pages = TabOrderPage.pageChoices().filter { !shown.contains(.page($0.id)) }
         let all = mains.map { Place(choice: $0, title: TabOrderPage.title($0), image: image($0, symbol: nil), fromTools: isTool($0)) }
             + pages.map { Place(choice: .page($0.id), title: $0.title, image: image(.page($0.id), symbol: $0.symbol), fromTools: isTool(.page($0.id))) }

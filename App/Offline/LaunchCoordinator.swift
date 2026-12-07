@@ -451,7 +451,8 @@ import UIKit
         if let account = model.account ?? account {
             return LastGatewayHint(url: account.baseURL.absoluteString, accountName: GatewayNaming.accountName(account),
                                    label: model.signIn.store.stored(account)?.label,
-                                   username: account.kind == .password ? account.username : nil)
+                                   username: account.kind == .password ? account.username : nil,
+                                   engine: account.engine)
         }
         return LastGatewayHint.load()
     }
@@ -461,6 +462,7 @@ import UIKit
         screen.url = gateway.flatMap { URL(string: $0.url) }
         screen.label = gateway?.label
         screen.accountName = gateway?.accountName
+        screen.engine = gateway?.engine ?? account?.engine ?? .hermes
         // UX study #125: the other saved gateways, only once the saved sign-in was read (an unreadable one is never
         // left behind without the Sign In Again confirmation).
         if let current = account {

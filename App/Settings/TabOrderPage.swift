@@ -34,15 +34,19 @@ struct TabOrderPage: View {
         _kanban = State(initialValue: Self.kanbanChoice(account))
     }
 
+    private var isOpenClaw: Bool { account?.isOpenClaw == true }
+
     var body: some View {
         let pages = Self.pageChoices()
-        let more = HQTab.movable.map(TabChoice.main).filter { !shown.contains($0) } + pages.map { TabChoice.page($0.id) }.filter { !shown.contains($0) }
-        let full = shown.count >= TabOrder.limit
+        let visibleShown = isOpenClaw ? shown.filter { $0 != .main(.workspace) } : shown
+        let movable = HQTab.movable.map(TabChoice.main).filter { !isOpenClaw || $0 != .main(.workspace) }
+        let more = movable.filter { !shown.contains($0) } + pages.map { TabChoice.page($0.id) }.filter { !shown.contains($0) }
+        let full = visibleShown.count >= TabOrder.limit
         ScrollViewReader { proxy in
             List { Group {
                 Section {
-                    ForEach(shown, id: \.self) { tab in
-                        row(tab, pages: pages, isOn: true, enabled: TabOrder.canHide(tab, from: shown))
+                    ForEach(visibleShown, id: \.self) { tab in
+                        row(tab, pages: pages, isOn: true, enabled: TabOrder.canHide(tab, from: visibleShown))
                     }
                     .onMove { from, to in
                         var next = shown
@@ -101,7 +105,7 @@ struct TabOrderPage: View {
     /// The choice to show, nil while there is none to make: the gateway's Kanban API hasn't answered yet, or it has
     /// none (a picker then would do nothing; §3.9). The Settings and More searches leave the picker's result out then.
     static func kanbanChoice(_ account: GatewayAccount?) -> KanbanTabOverride? {
-        guard let account, let availability = SettingsHooks.kanbanAvailability?(account), availability != "absent" else { return nil }
+        guard let account, !account.isOpenClaw, let availability = SettingsHooks.kanbanAvailability?(account), availability != "absent" else { return nil }
         return KanbanTabOverride.value(for: account)
     }
 
@@ -155,19 +159,21 @@ struct TabOrderPage: View {
                 }
             }
 
-            Toggle(isOn: Binding(get: { planUsage }, set: { on in
-                Haptics.play(.selection)
-                planUsage = on
-                SidebarUsageStore.shown = on
-            })) {
-                SettingsRowLabel(
-                    title: "Plan Usage in Sidebar",
-                    systemImage: "chart.bar",
-                    subtitle: "Shows what is left on your plans (Claude, Codex and others that report it) at the bottom of the sidebar. Click it for every plan and when each one resets."
-                )
+            if !isOpenClaw {
+                Toggle(isOn: Binding(get: { planUsage }, set: { on in
+                    Haptics.play(.selection)
+                    planUsage = on
+                    SidebarUsageStore.shown = on
+                })) {
+                    SettingsRowLabel(
+                        title: "Plan Usage in Sidebar",
+                        systemImage: "chart.bar",
+                        subtitle: "Shows what is left on your plans (Claude, Codex and others that report it) at the bottom of the sidebar. Click it for every plan and when each one resets."
+                    )
+                }
+                .accessibilityIdentifier("tab-order.plan-usage")
+                .onReceive(NotificationCenter.default.publisher(for: SidebarUsageStore.shownChanged)) { _ in planUsage = SidebarUsageStore.shown }
             }
-            .accessibilityIdentifier("tab-order.plan-usage")
-            .onReceive(NotificationCenter.default.publisher(for: SidebarUsageStore.shownChanged)) { _ in planUsage = SidebarUsageStore.shown }
 
             if let account, let kanban {
                 let choice = Binding(get: { kanban }, set: { (value: KanbanTabOverride) in

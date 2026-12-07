@@ -233,7 +233,10 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                 filterMenu: { [weak self] in self?.filterMenu() ?? [] },
                 search: search,
                 // [sessions-m9] The New Chat sheet, a picked chip's bot lit (§7.3).
-                compose: .action({ [weak self] in self?.organizer?.compose(profile: self?.pickedBot, asksProject: true) }),
+                compose: .action({ [weak self] in
+                    guard let self else { return }
+                    self.organizer?.compose(profile: self.pickedBot, asksProject: self.services.account?.isOpenClaw != true)
+                }),
                 filterLabel: "Filter and Sort"))
             capsule.onSearchScopeChange = { [weak self] index in
                 guard let self, self.searchesAllChats != (index == 1) else { return }
@@ -2351,7 +2354,13 @@ extension SessionsViewController {
     /// Everything the menu, the button and the strip read, now.
     private func filterStateNow() -> SessionFilterState? {
         let bots = chipBots
-        return store?.filterState(order: bots.map(\.id), botCount: bots.count)
+        guard var state = store?.filterState(order: bots.map(\.id), botCount: bots.count) else { return nil }
+        if services.account?.isOpenClaw == true {
+            state.openClaw = true
+            state.projects = []
+            if state.prefs.groupBy == .project { state.prefs.groupBy = .date }
+        }
+        return state
     }
 
     /// The bot All Bots ✓ picks when it is turned off: the account's own ("Hermes"), else the first.
@@ -2365,7 +2374,7 @@ extension SessionsViewController {
     private func filterMenu() -> [UIMenuElement] {
         guard let store, let state = filterStateNow() else { return [] }
         menuEnd = SessionFilterMenuModel.end(state)
-        store.loadProjects()
+        if !state.openClaw { store.loadProjects() }
         return filterElements(state)
     }
 
@@ -2836,7 +2845,7 @@ extension SessionsViewController {
         if headerModel.pickedProjects != pickedProjects { headerModel.pickedProjects = pickedProjects; headerChanged = true }
         if headerModel.botPicked != (state.botFilter != nil) { headerModel.botPicked = state.botFilter != nil; headerChanged = true }
         // [projects-switch] The Bots | Projects switch, once there are projects to show (or while they are shown).
-        let showsSwitch = pills == .projects || state.projects.contains { $0.key != SessionProjects.homeKey }   // [mac-switch] the Mac's row too
+        let showsSwitch = !state.openClaw && (pills == .projects || state.projects.contains { $0.key != SessionProjects.homeKey })   // [mac-switch] the Mac's row too
         if headerModel.showsSwitch != showsSwitch { headerModel.showsSwitch = showsSwitch; headerChanged = true }
         let scope = searchScope(respectingChoice: false)
         let botName = scope.bot.map { owners[$0]?.name ?? Self.readableProfileName($0) }

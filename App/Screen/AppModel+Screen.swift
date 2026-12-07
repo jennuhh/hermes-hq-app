@@ -111,12 +111,12 @@ extension AppModel {
         if !Self.screenInfoInstalled {
             Self.screenInfoInstalled = true
             BotInfoHooks.sections.append { [weak self] bot, host in
-                guard ScreenHooks.ownsComputerGroup, self?.screen != nil else { return nil }
+                guard ScreenHooks.ownsComputerGroup, self?.account?.isOpenClaw != true, self?.screen != nil else { return nil }
                 return AnyView(Section { ScreenHooks.row(bot, host: host) } header: { HQSectionLabel { Text("Computer") } })
             }
         }
         BotMenuHooks.providers[.screen] = { [weak self] bot, host in
-            guard let screen = self?.screen else { return nil }
+            guard self?.account?.isOpenClaw != true, let screen = self?.screen else { return nil }
             // Read when the menu is built: the label cannot change under the finger. No request is made here.
             let kind = screen.kind(for: bot.id)
             return .action(kind.menuTitle, kind.symbol) { [weak self, weak host] in

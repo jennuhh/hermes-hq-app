@@ -60,12 +60,12 @@ import UIKit
     func activated(_ account: GatewayAccount, label: String?) {
         // §3.5: the offline screen can name the gateway while the Keychain cannot be read. Nothing secret.
         LastGatewayHint(url: account.baseURL.absoluteString, accountName: GatewayNaming.accountName(account), label: label,
-                        username: account.kind == .password ? account.username : nil).save()
+                        username: account.kind == .password ? account.username : nil, engine: account.engine).save()
         state = .connecting
         OutageClock.shared.reset()
         endedSession = nil
         sessionNotice.reset()
-        machine = ReconnectBanner(offline: { [weak self] in
+        machine = ReconnectBanner(engine: account.engine, offline: { [weak self] in
             guard let self else { return false }
             return OutageClock.shared.isOffline(self.state)
         }, show: { [weak self] text in
@@ -74,7 +74,12 @@ import UIKit
         }, clear: { [weak self] in
             self?.banner.clear()
         })
-        startPageWarm()
+        if !account.isOpenClaw {
+            startPageWarm()
+        } else {
+            pageWarm?.stop(); pageWarm = nil
+            capabilitiesFlight?.cancel(); capabilitiesFlight = nil
+        }
         #if DEBUG
         banner.stayOverride = OfflineDebug.noticeStay
         banner.onShown = { [weak self] sentence, frame in OfflineDebug.noticeShown(sentence, frame: frame, in: self?.window) }

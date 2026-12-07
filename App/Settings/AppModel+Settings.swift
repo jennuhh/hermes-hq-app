@@ -33,21 +33,25 @@ import UIKit
         switchEpoch += 1
         self.model = model
         switcher.currentId = { [weak model] in model?.account?.id }
-        let store = CapabilitiesStore(client: client)
-        store.readOnlyGateway = model.readOnlyGateway
-        store.toolRuleVault = KeychainToolRuleVault(account: account.id)   // [capabilities] 3x §5.5-b recovery
-        capabilitiesStore = store
-        // [capabilities] 3x §8: this account's connector issues, and a sweep of every bot once the link is up.
-        ServerIssues.shared.use(account: account.id)
-        if client.capabilities.contains(.composio) {
-            ServerIssueSweep.shared.start(model: model, store: store)
-            ComposioReconciler.shared.start(model: model)   // [capabilities] 3x §10.7: "All Bots" covers bots made later
-        }
-        let config = GatewayConfigStore(api: GatewaySettingsAPI(client: client), readOnly: model.readOnlyGateway)
-        let accountId = account.id
-        config.onSaved = { GatewayLaunchPrefs.remember($0, accountId: accountId) }
-        configStore = config
-        if client.capabilities.contains(.configEdit) {
+        if account.isOpenClaw || !client.capabilities.contains(.configEdit) {
+            capabilitiesStore = nil
+            configStore = nil
+            ServerIssues.shared.use(account: account.id)
+        } else {
+            let store = CapabilitiesStore(client: client)
+            store.readOnlyGateway = model.readOnlyGateway
+            store.toolRuleVault = KeychainToolRuleVault(account: account.id)   // [capabilities] 3x §5.5-b recovery
+            capabilitiesStore = store
+            // [capabilities] 3x §8: this account's connector issues, and a sweep of every bot once the link is up.
+            ServerIssues.shared.use(account: account.id)
+            if client.capabilities.contains(.composio) {
+                ServerIssueSweep.shared.start(model: model, store: store)
+                ComposioReconciler.shared.start(model: model)   // [capabilities] 3x §10.7: "All Bots" covers bots made later
+            }
+            let config = GatewayConfigStore(api: GatewaySettingsAPI(client: client), readOnly: model.readOnlyGateway)
+            let accountId = account.id
+            config.onSaved = { GatewayLaunchPrefs.remember($0, accountId: accountId) }
+            configStore = config
             // Read once, after launch has settled, so "Reopen Last Chat on Launch" is known before Settings is ever opened.
             Task {
                 try? await Task.sleep(for: .seconds(4))
@@ -59,7 +63,13 @@ import UIKit
         }
         if versionFor != account.id { version = nil; versionReadAt = nil; versionFor = account.id }
         switcher.start()
-        if client.capabilities.contains(.hermesUpdate) { refreshVersion(force: false) }
+        if account.isOpenClaw {
+            if let raw = RosterText.trimmed(client.latestReady?["version"]) {
+                version = Self.cleanVersion(raw)
+            }
+        } else if client.capabilities.contains(.hermesUpdate) {
+            refreshVersion(force: false)
+        }
         notify()
     }
 
@@ -75,6 +85,13 @@ import UIKit
     /// again when Settings opens if older than 60 s and connected.
     func refreshVersion(force: Bool) {
         guard let client = model?.client else { return }
+        if model?.account?.isOpenClaw == true {
+            if let raw = RosterText.trimmed(client.latestReady?["version"]) {
+                let shown = Self.cleanVersion(raw)
+                if shown != version { version = shown; notify() }
+            }
+            return
+        }
         if let at = versionReadAt {
             guard force, Date().timeIntervalSince(at) >= 60, model?.connection == .ready else { return }
         }
