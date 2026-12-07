@@ -54,8 +54,9 @@ nonisolated struct ChatStyle: @unchecked Sendable {
     static func weighted(_ f: UIFont, _ weight: UIFont.Weight) -> UIFont {
         let italic = f.fontDescriptor.symbolicTraits.contains(.traitItalic)
         var made: UIFont
-        if f.familyName.hasPrefix(".") || f.familyName == UIFont.systemFont(ofSize: 12).familyName {
-            made = UIFont.systemFont(ofSize: f.pointSize, weight: weight)
+        if f.familyName.hasPrefix(".") {   // a system face: monospaced in a mono skin, else SF
+            let mono = f.fontDescriptor.symbolicTraits.contains(.traitMonoSpace)
+            made = HQFont.face(size: f.pointSize, weight: weight, family: mono ? Skin.monospacedFamily : nil)
         } else {
             made = UIFont(descriptor: UIFontDescriptor(fontAttributes: [
                 .family: f.familyName, .traits: [UIFontDescriptor.TraitKey.weight: weight.rawValue]]), size: f.pointSize)
