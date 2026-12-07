@@ -33,6 +33,7 @@
     <Compile Include="../../src/HermesHQ.Windows/Shell/ChatExtensions.cs" Link="Shutdown/Production/ChatExtensions.cs" />
     <Compile Include="../../src/HermesHQ.Windows/Features/Artifacts/ArtifactFileWindow.Lifetime.cs" Link="Shutdown/Production/ArtifactFileWindow.Lifetime.cs" />
     <Compile Include="../../src/HermesHQ.Windows/Features/Attachments/MediaViewerWindow.Lifetime.cs" Link="Shutdown/Production/MediaViewerWindow.Lifetime.cs" />
+    <Compile Include="../../src/HermesHQ.Windows/Shell/PlaceWindow.Lifetime.cs" Link="Shutdown/Production/PlaceWindow.Lifetime.cs" />
   </ItemGroup>
 
   <ItemGroup>
