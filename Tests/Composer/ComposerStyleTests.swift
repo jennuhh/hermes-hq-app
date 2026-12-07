@@ -366,4 +366,64 @@ import UIKit
         #expect(allRow.title == "All Models & Thinking…")
         #expect(allRow.subtitle == "Model 8 · Medium · Fast")
     }
+
+    @Test func everyHermesProviderResolvesAndRendersAVectorLogo() {
+        for slug in ModelNames.hermesProviderNames.keys where slug != "custom" {
+            let brand = ProviderBrand.resolve(provider: slug)
+            #expect(brand != .custom, "Expected a dedicated logo for Hermes provider '\(slug)'")
+            let lightImg = ProviderLogo.image(provider: slug, size: 14, dark: false)
+            let darkImg = ProviderLogo.image(provider: slug, size: 14, dark: true)
+            #expect(lightImg.size == CGSize(width: 14, height: 14))
+            #expect(darkImg.size == CGSize(width: 14, height: 14))
+        }
+        // Fallback inference when provider slug is empty.
+        #expect(ProviderBrand.resolve(provider: "", modelId: "claude-opus-5-5") == .anthropic)
+        #expect(ProviderBrand.resolve(provider: "", modelId: "gpt-5.4") == .openai)
+        #expect(ProviderBrand.resolve(provider: "", modelId: "gemini-3-pro") == .google)
+        #expect(ProviderBrand.resolve(provider: "", modelId: "grok-4") == .xai)
+        #expect(ProviderBrand.resolve(provider: "custom", modelId: "my-local-model") == .custom)
+    }
+
+    @Test func titleViewDrawsProviderLogoUnderBotNameAndTopMenuCombinesFavoritesModelAndInfo() throws {
+        let title = ChatTitleView()
+        title.title = "Hermes"
+        title.subtitleModel = ChatModelBadge(providerSlug: "anthropic", modelId: "claude-opus-5-5", name: "Opus 5.5")
+        #expect(title.subtitleHasAttachment, "Model subtitle draws the vector provider logo inline")
+        #expect(title.shownSubtitleText?.contains("Opus 5.5") == true)
+        #expect(title.accessibilityLabel == "Hermes, Opus 5.5")
+
+        let opus = ModelChoice(id: "claude-opus-5-5", name: "Opus 5.5", provider: "anthropic", providerName: "Anthropic")
+        let gpt = ModelChoice(id: "gpt-5.4", name: "GPT-5.4", provider: "openai", providerName: "OpenAI")
+        let gemini = ModelChoice(id: "gemini-3-pro", name: "Gemini 3 Pro", provider: "gemini", providerName: "Google AI Studio")
+        let card = ComposerModelCard(
+            name: "Opus 5.5", provider: "Anthropic", providerSlug: "anthropic", modelId: "claude-opus-5-5",
+            thinkingLabel: "High", fastOn: false, yoloOn: true,
+            contextSummary: "18% context", weeklySummary: "62% left",
+            headRaw: nil, profile: "default", offline: false,
+            favorites: [
+                .init(model: opus, label: "Opus 5.5", provider: "Anthropic", current: true),
+                .init(model: gpt, label: "GPT-5.4", provider: "OpenAI", current: false),
+                .init(model: gemini, label: "Gemini 3 Pro", provider: "Google AI Studio", current: false),
+            ]
+        )
+
+        let items = ComposerPlusMenu.titleMenuItems(card: card, infoTitle: "Bot Info", pick: { _ in }, openModel: {}, openInfo: {})
+        #expect(items.count == 2)
+        let favGroup = try #require(items[0] as? UIMenu)
+        #expect(favGroup.title == "Favorite Models")
+        let favActions = favGroup.children.compactMap { $0 as? UIAction }
+        #expect(favActions.count == 3)
+        #expect(favActions.allSatisfy { $0.image != nil }, "Every favorite action carries its provider logo")
+        #expect(favActions[0].state == .on)
+
+        let footer = try #require(items[1] as? UIMenu)
+        let footerActions = footer.children.compactMap { $0 as? UIAction }
+        #expect(footerActions.map(\.title) == ["Model & Thinking…", "Bot Info"])
+        #expect(footerActions[0].subtitle == "Opus 5.5 · High · YOLO")
+        #expect(footerActions[0].image != nil)
+
+        title.showsMenuChevron = false
+        title.menu = UIMenu(children: items)
+        #expect(title.menu != nil)
+    }
 }

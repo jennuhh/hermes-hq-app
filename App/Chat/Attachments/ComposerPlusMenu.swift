@@ -38,24 +38,16 @@ import UniformTypeIdentifiers
         return UIMenu(children: children)
     }
 
-    /// [compact-composer] Builds the Mac + menu's Model section: top-level 1-click favorited models (with checkmark on
-    /// the active one, capped cleanly with overflow in a submenu) followed by "All Models & Thinking…". Falls back to a
-    /// single model row when no favorites are starred or the gateway is offline.
-    static func macModelMenuItems(card: ComposerModelCard,
-                                  inlineLimit: Int = 6,
-                                  pick: @escaping (ModelChoice) -> Void,
-                                  openPanel: @escaping () -> Void) -> [UIMenuElement] {
-        guard !card.offline, !card.favorites.isEmpty else {
-            let item = UIAction(title: card.name, subtitle: card.subtitleText.isEmpty ? nil : card.subtitleText,
-                                image: UIImage(systemName: "cpu")) { _ in openPanel() }
-            item.accessibilityIdentifier = "composer.plus.model"
-            return [item]
-        }
-
+    /// [compact-composer] Shared builder for top-level 1-click favorited model actions (with proper vector provider
+    /// logos, checkmark on active, active always kept visible within `inlineLimit`, and overflow in "More Favorites").
+    private static func favoriteSectionMenu(card: ComposerModelCard,
+                                            inlineLimit: Int = 6,
+                                            traits: UITraitCollection = .current,
+                                            pick: @escaping (ModelChoice) -> Void) -> UIMenu? {
+        guard !card.offline, !card.favorites.isEmpty else { return nil }
         let limit = max(1, inlineLimit)
         var shown = Array(card.favorites.prefix(limit))
         var overflow = Array(card.favorites.dropFirst(limit))
-        // Keep the active favorite visible at the top level even when it was starred past the inline cap.
         if let activeIndex = overflow.firstIndex(where: \.current), !shown.isEmpty {
             let active = overflow.remove(at: activeIndex)
             let displaced = shown.removeLast()
@@ -63,9 +55,11 @@ import UniformTypeIdentifiers
             overflow.insert(displaced, at: 0)
         }
 
+        let iconSize: CGFloat = dp(18)
         func makeFavoriteAction(_ fav: ComposerModelCard.Favorite) -> UIAction {
+            let logo = ProviderLogo.image(provider: fav.model.provider, modelId: fav.model.id, size: iconSize, traits: traits)
             let action = UIAction(title: fav.label, subtitle: fav.provider.isEmpty ? nil : fav.provider,
-                                  state: fav.current ? .on : .off) { _ in
+                                  image: logo, state: fav.current ? .on : .off) { _ in
                 guard !fav.current else { return }
                 pick(fav.model)
             }
@@ -79,14 +73,63 @@ import UniformTypeIdentifiers
                               children: overflow.map(makeFavoriteAction))
             favoriteItems.append(more)
         }
-        let favoritesSection = UIMenu(title: "Favorite Models", options: .displayInline, children: favoriteItems)
+        return UIMenu(title: "Favorite Models", options: .displayInline, children: favoriteItems)
+    }
+
+    /// [compact-composer] Builds the Mac + menu's Model section: top-level 1-click favorited models (with provider
+    /// logos and checkmark on the active one, capped cleanly with overflow in a submenu) followed by "All Models &
+    /// Thinking…". Falls back to a single model row when no favorites are starred or the gateway is offline.
+    static func macModelMenuItems(card: ComposerModelCard,
+                                  inlineLimit: Int = 6,
+                                  traits: UITraitCollection = .current,
+                                  pick: @escaping (ModelChoice) -> Void,
+                                  openPanel: @escaping () -> Void) -> [UIMenuElement] {
+        guard let favoritesSection = favoriteSectionMenu(card: card, inlineLimit: inlineLimit, traits: traits, pick: pick) else {
+            let logo = card.offline ? UIImage(systemName: "cpu")
+                : ProviderLogo.image(provider: card.providerSlug, modelId: card.modelId, size: dp(18), traits: traits)
+            let item = UIAction(title: card.name, subtitle: card.subtitleText.isEmpty ? nil : card.subtitleText,
+                                image: logo) { _ in openPanel() }
+            item.accessibilityIdentifier = "composer.plus.model"
+            return [item]
+        }
 
         let summary = card.compactStatusSummary
         let openAll = UIAction(title: "All Models & Thinking…",
                                subtitle: summary.isEmpty ? nil : summary,
-                               image: UIImage(systemName: "cpu")) { _ in openPanel() }
+                               image: UIImage(systemName: "slider.horizontal.3")) { _ in openPanel() }
         openAll.accessibilityIdentifier = "composer.plus.model"
         return [favoritesSection, openAll]
+    }
+
+    /// [compact-composer] Builds the iOS/iPad top header pill's native glass menu: 1-tap Favorite Models (with proper
+    /// provider logos), Model & Thinking… (full Thinking, Fast, Approvals, YOLO, and All Models), and Bot/Chat Info.
+    static func titleMenuItems(card: ComposerModelCard?,
+                               infoTitle: String,
+                               inlineLimit: Int = 6,
+                               traits: UITraitCollection = .current,
+                               pick: @escaping (ModelChoice) -> Void,
+                               openModel: @escaping () -> Void,
+                               openInfo: @escaping () -> Void) -> [UIMenuElement] {
+        var sections: [UIMenuElement] = []
+        if let card, let favoritesSection = favoriteSectionMenu(card: card, inlineLimit: inlineLimit, traits: traits, pick: pick) {
+            sections.append(favoritesSection)
+        }
+        var footer: [UIMenuElement] = []
+        if let card {
+            let summary = card.compactStatusSummary
+            let modelIcon = card.offline ? UIImage(systemName: "slider.horizontal.3")
+                : ProviderLogo.image(provider: card.providerSlug, modelId: card.modelId, size: dp(18), traits: traits)
+            let modelAction = UIAction(title: "Model & Thinking…",
+                                       subtitle: summary.isEmpty ? nil : summary,
+                                       image: modelIcon) { _ in openModel() }
+            modelAction.accessibilityIdentifier = "chat.title.model"
+            footer.append(modelAction)
+        }
+        let infoAction = UIAction(title: infoTitle, image: UIImage(systemName: "info.circle")) { _ in openInfo() }
+        infoAction.accessibilityIdentifier = "chat.title.info"
+        footer.append(infoAction)
+        sections.append(UIMenu(title: "", options: .displayInline, children: footer))
+        return sections
     }
 
     /// [context-sheet] The sheet's two parts:
@@ -162,6 +205,8 @@ struct ComposerModelCard: Equatable {
 
     var name: String
     var provider: String
+    var providerSlug: String = ""
+    var modelId: String = ""
     var thinkingLabel: String?
     var fastOn: Bool
     var yoloOn: Bool
@@ -441,10 +486,15 @@ struct ComposerModelCard: Equatable {
                             }
                         }
                         if !model.subtitleText.isEmpty {
-                            Text(model.subtitleText)
-                                .font(Font(HQFont.style(.footnote, cap: 17)))
-                                .foregroundStyle(model.offline ? Color.hqOrange : Color.hqMuted)
-                                .lineLimit(1)
+                            HStack(spacing: dp(4)) {
+                                if !model.offline {
+                                    ProviderLogoView(provider: model.providerSlug, modelId: model.modelId, size: dp(12))
+                                }
+                                Text(model.subtitleText)
+                                    .font(Font(HQFont.style(.footnote, cap: 17)))
+                                    .foregroundStyle(model.offline ? Color.hqOrange : Color.hqMuted)
+                                    .lineLimit(1)
+                            }
                         }
                     }
                     Spacer(minLength: dp(6))
@@ -502,9 +552,12 @@ struct ComposerModelCard: Equatable {
         private func favoritePill(_ favorite: ComposerModelCard.Favorite, active: Bool) -> some View {
             Button { bridge.selectFavorite(favorite) } label: {
                 HStack(spacing: dp(6)) {
-                    Image(systemName: active ? "checkmark" : "star.fill")
-                        .font(Font(HQFont.scaled(11, weight: .semibold, like: .caption1, cap: 14)))
-                        .opacity(active ? 1 : 0.56)
+                    if active {
+                        Image(systemName: "checkmark")
+                            .font(Font(HQFont.scaled(11, weight: .semibold, like: .caption1, cap: 14)))
+                    } else {
+                        ProviderLogoView(provider: favorite.model.provider, modelId: favorite.model.id, size: dp(12))
+                    }
                     Text(favorite.label)
                         .font(Font(HQFont.style(.footnote, weight: active ? .semibold : .medium, cap: 17)))
                         .lineLimit(1)

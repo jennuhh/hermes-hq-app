@@ -57,7 +57,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// Tapping the title (Bot Info, later).
     var onTitleTap: (() -> Void)? { didSet { titleView.onTap = onTitleTap } }
     /// [tasks-first] A menu the bar's title opens in place of its tap (a task's view: the list it is in, to move it).
-    var titleMenu: UIMenu? { didSet { titleView.menu = titleMenu; sizeTitle() } }
+    var titleMenu: UIMenu? { didSet { syncTitleMenu(); sizeTitle() } }
     /// UX study #121: the "Signed Out" status pill signs in again (OfflineHub.signInAgain).
     var onSignInAgain: (() -> Void)? { didSet { statusPill.onSignIn = onSignInAgain } }
     /// The ⋯ menu; the button shows only when a menu is set.
@@ -1149,7 +1149,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let owner = botName.trimmingCharacters(in: .whitespaces)
         titleView.subtitle = titleOverride != nil || owner.isEmpty || owner == shownTitle.trimmingCharacters(in: .whitespaces) ? nil : owner
         titleView.onTap = onTitleTap
-        titleView.menu = titleMenu
+        syncTitleMenu()
         titleView.onSizeChange = { [weak self] in self?.sizeTitle() }
         sizeTitle()
         updateMoreButton()
@@ -3102,12 +3102,42 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             && (session as? LiveChatSession)?.menus.isThread != true
     }
 
-    /// [compact-composer] Keeps the + button's YOLO indicator (and Mac's title bar) in step with model/style changes.
+    /// [compact-composer] Keeps the top pill's model logo & menu, + button YOLO dot, and Mac title bar in sync.
     func refreshModelChrome() {
         if let live = session as? LiveChatSession {
             composer.yoloActive = live.modelState.yolo
         }
         updateSessionTitle()
+        syncTitleMenu()
+    }
+
+    private var headerModelMenuInstalledInfoTitle: String?
+
+    /// [compact-composer] On iOS/iPad in Compact mode, tapping the full-capsule header pill opens a native glass menu
+    /// (Favorite Models with provider logos, Model & Thinking…, and Bot/Chat Info). Task/goal pages, group rooms,
+    /// explicit `titleMenu`s, Mac, and Classic mode keep their existing tap/menu behavior.
+    private func syncTitleMenu() {
+        let useModelMenu = !DeviceWord.isMac
+            && ComposerStyle.isCompact
+            && titleOverride == nil
+            && titleMenu == nil
+            && menus?.isTaskChat != true
+            && !(session is ChatRoomSurface)
+            && menus?.switcher != nil
+        guard useModelMenu, let menus else {
+            headerModelMenuInstalledInfoTitle = nil
+            titleView.showsMenuChevron = true
+            titleView.menu = titleMenu
+            return
+        }
+        let infoTitle = (session as? ChatSessionActions)?.isBotChat == true ? "Bot Info" : "Chat Info"
+        titleView.showsMenuChevron = false
+        if headerModelMenuInstalledInfoTitle != infoTitle || titleView.menu == nil {
+            headerModelMenuInstalledInfoTitle = infoTitle
+            titleView.menu = menus.makeTitleMenu(infoTitle: infoTitle, onInfo: { [weak self] in
+                self?.onTitleTap?()
+            })
+        }
     }
 
     private func updateSessionTitle() {
@@ -3118,29 +3148,47 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         var subtitle = projectSubtitle != nil ? nil
             : (owner.isEmpty || owner == shownTitle.trimmingCharacters(in: .whitespaces) ? nil : owner)
         if let room = session as? ChatRoomSurface { subtitle = room.roomStatusLine }   // [groups] who is replying, else the members
+        var modelBadge: ChatModelBadge?
+        func shortHeaderModelName(_ state: ChatModelState) -> String {
+            ProviderPrefs.active.modelName(provider: state.provider, model: state.model)
+                ?? ProviderPrefs.active.modelName(anyProvider: state.model)
+                ?? ModelNames.compactModelName(ModelNames.modelDisplayParts(state.model).name)
+        }
         #if targetEnvironment(macCatalyst)
         // [mac-layout] The Mac's bar says what the bot is up to under its name: Working… while a turn runs, otherwise
-        // the model it answers with (after a session's bot name: "Otto · Claude Opus 4.5").
-        if !(session is ChatRoomSurface) {
-            var parts = [subtitle].compactMap { $0 }
+        // the model (with its proper provider logo) after any bot/project subtitle.
+        if !(session is ChatRoomSurface), titleOverride == nil {
             if session.isRunning {
+                var parts = [subtitle].compactMap { $0 }
                 parts.append("Working…")
+                subtitle = parts.joined(separator: " · ")
             } else if let state = (session as? ChatModelControlling)?.modelState, !state.model.isEmpty {
-                parts.append(ModelNames.displayModelName(state.model, provider: state.provider))   // [provider-manager]
+                modelBadge = ChatModelBadge(providerSlug: state.provider, modelId: state.model, name: shortHeaderModelName(state))
             }
-            subtitle = parts.isEmpty ? nil : parts.joined(separator: " · ")
+        }
+        #else
+        // [compact-composer] In Compact mode the full-capsule header pill shows the proper provider logo and short
+        // model name (no effort text, no verbose context tags) right under the bot/chat name.
+        if ComposerStyle.isCompact, titleOverride == nil, menus?.isTaskChat != true, !(session is ChatRoomSurface),
+           let state = (session as? ChatModelControlling)?.modelState, !state.model.isEmpty {
+            modelBadge = ChatModelBadge(providerSlug: state.provider, modelId: state.model, name: shortHeaderModelName(state))
         }
         #endif
-        if titleOverride != nil { subtitle = nil }   // [tasks-first] the page's own words stand alone (a task's list)
+        if titleOverride != nil {
+            subtitle = nil   // [tasks-first] the page's own words stand alone (a task's list)
+            modelBadge = nil
+        }
         titleView.pullRequest = titleOverride == nil ? sessionPR : nil
-        if titleView.title != shownTitle || titleView.subtitle != subtitle || titleView.subtitleProject != projectSubtitle {
+        if titleView.title != shownTitle || titleView.subtitle != subtitle || titleView.subtitleProject != projectSubtitle || titleView.subtitleModel != modelBadge {
             let renamed = titleView.title != shownTitle
             titleView.title = shownTitle
             titleView.subtitleProject = projectSubtitle
             titleView.subtitle = subtitle
+            titleView.subtitleModel = modelBadge
             sizeTitle()
             if renamed { updatePlaceholder(animated: false) }   // a named chat drops the intro's Name Chat
         }
+        syncTitleMenu()
     }
 
     /// UX study #248: a bell.slash after the name while this chat's bot is muted (a group room has its own mute).

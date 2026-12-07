@@ -287,8 +287,16 @@ struct ChatProjectBadge: Equatable {
     var color: UIColor? = nil
 }
 
-/// The title in the bar (spec 06 §4.1): a glass rounded rectangle (r 14, 44 pt tall) holding the head (left of the
-/// name, added at integration through `accessory`) and the name in 17 semibold (capped at 22).
+/// [compact-composer] The active model shown under the bot name in the full-capsule header pill, paired with its
+/// proper vector provider logo (no effort text, no verbose context tags).
+struct ChatModelBadge: Equatable {
+    var providerSlug: String
+    var modelId: String
+    var name: String
+}
+
+/// The title in the bar (spec 06 §4.1): a full-capsule glass pill (44 pt tall) holding the head (left of the
+/// name, added at integration through `accessory`), the name, and an optional subtitle or model badge.
 final class ChatTitleView: UIView {
     var onTap: (() -> Void)?
     /// [Mac UI check 2026-11-13] V24: what a click on the title opens, shown when the pointer rests on it (the Mac's
@@ -306,7 +314,7 @@ final class ChatTitleView: UIView {
         let effect = UIGlassEffect(style: .regular)
         effect.isInteractive = true
         let view = UIVisualEffectView(effect: effect)
-        view.cornerConfiguration = .corners(radius: .fixed(dp(14)))
+        view.cornerConfiguration = .capsule()
         return view
     }()
     private let nameLabel = UILabel()
@@ -322,7 +330,7 @@ final class ChatTitleView: UIView {
     var subtitle: String? {
         didSet {
             guard subtitle != oldValue else { return }
-            let had = oldValue != nil || subtitleProject != nil
+            let had = oldValue != nil || subtitleProject != nil || subtitleModel != nil
             let has = hasSubtitle
             updateSubtitle()
             if had != has { updateFont() }   // [ui-sizing] the pair's fit
@@ -336,7 +344,7 @@ final class ChatTitleView: UIView {
     var subtitleProject: ChatProjectBadge? {
         didSet {
             guard subtitleProject != oldValue else { return }
-            let had = subtitle != nil || oldValue != nil
+            let had = subtitle != nil || oldValue != nil || subtitleModel != nil
             let has = hasSubtitle
             updateSubtitle()
             if had != has { updateFont() }   // [ui-sizing] the pair's fit
@@ -346,7 +354,22 @@ final class ChatTitleView: UIView {
             onSizeChange?()
         }
     }
-    private var hasSubtitle: Bool { subtitle != nil || subtitleProject != nil }
+    /// [compact-composer] The active model shown under the bot name with its proper vector provider logo.
+    var subtitleModel: ChatModelBadge? {
+        didSet {
+            guard subtitleModel != oldValue else { return }
+            let hadModel = oldValue != nil
+            let had = subtitle != nil || subtitleProject != nil || hadModel
+            let has = hasSubtitle
+            if had != has || hadModel != (subtitleModel != nil) { updateFont() }
+            updateSubtitle()
+            updateLabel()
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+            onSizeChange?()
+        }
+    }
+    private var hasSubtitle: Bool { subtitle != nil || subtitleProject != nil || subtitleModel != nil }
     /// The rendered subtitle text (tests).
     var shownSubtitleText: String? { subtitleLabel.isHidden ? nil : (subtitleLabel.attributedText?.string ?? subtitleLabel.text) }
     /// Whether the rendered subtitle carries an inline glyph attachment (tests).
@@ -362,24 +385,36 @@ final class ChatTitleView: UIView {
             subtitleLabel.text = nil
             return
         }
-        guard let project = subtitleProject, let font = subtitleLabel.font else {
+        guard let font = subtitleLabel.font, subtitleProject != nil || subtitleModel != nil else {
             subtitleLabel.attributedText = nil
             subtitleLabel.text = subtitle
             return
         }
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ChatPalette.label2]
         let out = NSMutableAttributedString()
-        if let emoji = project.emoji, !emoji.isEmpty {
-            out.append(NSAttributedString(string: emoji + "\u{2009}", attributes: attrs))
-        } else if let icon = UIImage(systemName: "folder.fill",
-                                     withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small)) {
-            let tint = (project.color ?? ChatPalette.label2).resolvedColor(with: traitCollection)
-            out.append(NSAttributedString(attachment: NSTextAttachment(image: icon.withTintColor(tint, renderingMode: .alwaysOriginal))))
-            out.append(NSAttributedString(string: "\u{2009}", attributes: attrs))
+        if let project = subtitleProject {
+            if let emoji = project.emoji, !emoji.isEmpty {
+                out.append(NSAttributedString(string: emoji + "\u{2009}", attributes: attrs))
+            } else if let icon = UIImage(systemName: "folder.fill",
+                                         withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small)) {
+                let tint = (project.color ?? ChatPalette.label2).resolvedColor(with: traitCollection)
+                out.append(NSAttributedString(attachment: NSTextAttachment(image: icon.withTintColor(tint, renderingMode: .alwaysOriginal))))
+                out.append(NSAttributedString(string: "\u{2009}", attributes: attrs))
+            }
+            out.append(NSAttributedString(string: project.name, attributes: attrs))
         }
-        out.append(NSAttributedString(string: project.name, attributes: attrs))
         if let subtitle, !subtitle.isEmpty {
-            out.append(NSAttributedString(string: " · " + subtitle, attributes: attrs))
+            if out.length > 0 { out.append(NSAttributedString(string: " · ", attributes: attrs)) }
+            out.append(NSAttributedString(string: subtitle, attributes: attrs))
+        }
+        if let model = subtitleModel, !model.name.isEmpty {
+            if out.length > 0 { out.append(NSAttributedString(string: " · ", attributes: attrs)) }
+            let logoSide = ceil(font.pointSize)
+            let logo = ProviderLogo.image(provider: model.providerSlug, modelId: model.modelId, size: logoSide, traits: traitCollection)
+            let attachment = NSTextAttachment(image: logo)
+            attachment.bounds = CGRect(x: 0, y: ((font.capHeight - logoSide) / 2).rounded(), width: logoSide, height: logoSide)
+            out.append(NSAttributedString(attachment: attachment))
+            out.append(NSAttributedString(string: "\u{2009}" + model.name, attributes: attrs))
         }
         subtitleLabel.attributedText = out
     }
@@ -409,13 +444,23 @@ final class ChatTitleView: UIView {
         }
     }
     /// [tasks-first] A menu the title opens on a tap, in place of `onTap` (a task's page: the list the task is in,
-    /// to move it). A small up-and-down chevron follows the name while it has one.
+    /// to move it; or in Compact mode the chat header's model switcher + Bot Info menu).
     var menu: UIMenu? {
         didSet {
             menuButton.menu = menu
             menuButton.isHidden = menu == nil
             guard (menu == nil) != (oldValue == nil) else { return }
             accessibilityHint = menu == nil ? nil : "Shows a menu"
+            setName()
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+        }
+    }
+    /// Draws a small up-and-down chevron after the title while `menu != nil` (on for task list selectors; off for the
+    /// clean Compact chat header capsule).
+    var showsMenuChevron = true {
+        didSet {
+            guard showsMenuChevron != oldValue else { return }
             setName()
             invalidateIntrinsicContentSize()
             setNeedsLayout()
@@ -442,13 +487,13 @@ final class ChatTitleView: UIView {
 
     private func updateLabel() {
         accessibilityLabel = [title, pullRequest.map { "Pull request: " + $0.summary }, muted ? "Muted" : nil,
-                              subtitleProject.map { "Project: \($0.name)" }, subtitle].compactMap { $0 }.joined(separator: ", ")
+                              subtitleProject.map { "Project: \($0.name)" }, subtitle, subtitleModel?.name].compactMap { $0 }.joined(separator: ", ")
     }
 
     /// The name with the muted bell after it (Desktop Look draws its capitals in `applyLook`, on every layout).
     private func setName() {
         if Theme.isDesktop { setNeedsLayout(); return }
-        if muted || menu != nil || pullRequest != nil, let font = nameLabel.font {
+        if muted || (menu != nil && showsMenuChevron) || pullRequest != nil, let font = nameLabel.font {
             nameLabel.attributedText = nameText(title, attributes: [.font: font, .foregroundColor: ChatPalette.label])
         } else if nameLabel.attributedText?.containsAttachments(in: NSRange(location: 0, length: nameLabel.attributedText?.length ?? 0)) == true
                     || nameLabel.text != title {
@@ -468,7 +513,7 @@ final class ChatTitleView: UIView {
             name.insert(NSAttributedString(attachment: mark), at: 0)
         }
         // The muted bell, then the menu's chevron, each a hair after the name.
-        for symbol in [muted ? "bell.slash" : nil, menu != nil ? "chevron.up.chevron.down" : nil].compactMap({ $0 }) {
+        for symbol in [muted ? "bell.slash" : nil, (menu != nil && showsMenuChevron) ? "chevron.up.chevron.down" : nil].compactMap({ $0 }) {
             guard let mark = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small)) else { continue }
             name.append(NSAttributedString(string: "\u{2009}", attributes: attributes))
             name.append(NSAttributedString(attachment: NSTextAttachment(image: mark.withTintColor(ChatPalette.label2, renderingMode: .alwaysOriginal))))
@@ -520,7 +565,7 @@ final class ChatTitleView: UIView {
             view.onSizeChange?()
         }
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: ChatTitleView, _) in
-            if view.subtitleProject != nil { view.updateSubtitle() }
+            if view.subtitleProject != nil || view.subtitleModel != nil { view.updateSubtitle() }
         }
     }
 
@@ -585,15 +630,19 @@ final class ChatTitleView: UIView {
         // scaled for UI Scale a second time, and with the name over it the pair outgrew the 44 pt glass from about
         // 125 %: the bot's line hung under the pill. With a subtitle both shrink together until they fit; 17 + 13 at
         // 100 % already does.
-        var sub = min(HQFont.preferred(.footnote, compatibleWith: traitCollection).pointSize, 18 * grow)
+        let subStyle: UIFont.TextStyle = subtitleModel != nil ? .caption1 : .footnote
+        var sub = min(HQFont.preferred(subStyle, compatibleWith: traitCollection).pointSize, (subtitleModel != nil ? 16 : 18) * grow)
+        if subtitleModel != nil, !DeviceWord.isMac {
+            size = min(size, 15 * grow)   // tight, airy 2-line hierarchy inside the 44 pt full capsule
+        }
         if hasSubtitle {
             let room: CGFloat = Self.rowHeight - 4, lines = (size + sub) * 1.2
             if lines > room { size *= room / lines; sub *= room / lines }
         }
         nameLabel.font = HQFont.face(ofSize: size, weight: .semibold)
-        subtitleLabel.font = HQFont.face(ofSize: sub)
-        if muted || pullRequest != nil { setName() }
-        if subtitleProject != nil { updateSubtitle() }
+        subtitleLabel.font = HQFont.face(ofSize: sub, weight: subtitleModel != nil ? .medium : .regular)
+        if muted || pullRequest != nil || (menu != nil && showsMenuChevron) { setName() }
+        if subtitleProject != nil || subtitleModel != nil { updateSubtitle() }
         invalidateIntrinsicContentSize()
     }
 
@@ -624,7 +673,7 @@ final class ChatTitleView: UIView {
         }
         let accessoryW: CGFloat = showsAccessory ? faceSide + (MacIdiom.on ? 8 : dp(10)) : 0
         let pad: CGFloat = showsAccessory ? (MacIdiom.on ? 6 : 5) : 14
-        let trailingPad: CGFloat = MacIdiom.on ? 18 : 14
+        let trailingPad: CGFloat = MacIdiom.on ? 18 : 16
         var nameW = ceil(nameLabel.intrinsicContentSize.width)
         if hasSubtitle { nameW = max(nameW, ceil(subtitleLabel.intrinsicContentSize.width)) }
         return CGSize(width: min(maxWidth, pad + accessoryW + nameW + trailingPad), height: Self.rowHeight)
@@ -651,7 +700,7 @@ final class ChatTitleView: UIView {
             accessory.frame = CGRect(x: x, y: (bounds.height - side) / 2, width: side, height: side)
             x += side + (MacIdiom.on ? 8 : dp(10))
         }
-        let trailingPad: CGFloat = MacIdiom.on ? 18 : 14
+        let trailingPad: CGFloat = MacIdiom.on ? 18 : 16
         let width = max(0, bounds.width - x - trailingPad)
         if hasSubtitle, let nameFont = nameLabel.font, let subFont = subtitleLabel.font {
             // Name over the bot's name, centred as a pair in the 44 pt glass.

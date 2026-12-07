@@ -19,7 +19,11 @@ final class ChatMenus: NSObject, ModelSwitchUI {
     /// The app's side of the ⋯'s list actions (pin and unread state, opening a branch, leaving after Archive/Delete).
     weak var host: (any ChatMenuHosting)?
     /// [tasks] The chat is a task's own, on its page (TaskPage): the ⋯ leaves out what would cut it from the task.
-    var isTaskChat = false
+    var isTaskChat = false {
+        didSet {
+            if isTaskChat != oldValue { screen?.refreshModelChrome() }
+        }
+    }
     /// One Branch, Export or Delete at a time (a second tap meanwhile does nothing).
     var actionInFlight = false
     let prefs: ModelPrefs?
@@ -289,17 +293,43 @@ final class ChatMenus: NSObject, ModelSwitchUI {
     func composerModelCard() -> ComposerModelCard? {
         context?.warmUp()
         guard let screen, switcher != nil, let state = modelPanelState() else { return nil }
+        let current = context?.input().current
+        let providerSlug = current?.provider ?? live?.modelState.provider ?? ""
+        let modelId = current?.id ?? live?.modelState.model ?? ""
         let thinking: String? = (!state.efforts.isEmpty && !state.effort.isEmpty && state.effort != "none")
             ? ModelNames.effortLabel(state.effort) : nil
         let usedFact = state.facts.first { $0.title == ModelPanelState.Fact.usedTitle }
         let contextSummary: String? = usedFact.map { "\($0.value) context" }
             ?? state.facts.first { $0.title == ModelPanelState.Fact.contextTitle }.map { "\($0.value) context" }
         let weeklySummary = state.facts.first { $0.title == "Plan" }?.value
-        return ComposerModelCard(name: state.name, provider: state.provider, thinkingLabel: thinking,
+        return ComposerModelCard(name: state.name, provider: state.provider,
+                                 providerSlug: providerSlug, modelId: modelId,
+                                 thinkingLabel: thinking,
                                  fastOn: state.fastSupported && state.fastOn, yoloOn: state.yolo,
                                  contextSummary: contextSummary, weeklySummary: weeklySummary,
                                  headRaw: screen.session.head, profile: screen.session.profile, offline: state.offline,
                                  favorites: ComposerModelCard.makeFavorites(from: state.favorites))
+    }
+
+    /// [compact-composer] Native glass menu attached to the iOS/iPad full-capsule chat header pill: 1-tap Favorite
+    /// Models (with provider logos), Model & Thinking…, and Bot/Chat Info.
+    func makeTitleMenu(infoTitle: String, onInfo: @escaping () -> Void) -> UIMenu {
+        UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+            guard let self else { completion([]); return }
+            let traits = self.screen?.traitCollection ?? .current
+            let items = ComposerPlusMenu.titleMenuItems(
+                card: self.composerModelCard(),
+                infoTitle: infoTitle,
+                traits: traits,
+                pick: { [weak self] model in self?.pickFavoriteModel(model) },
+                openModel: { [weak self] in
+                    Haptics.play(.selection)
+                    DispatchQueue.main.async { self?.presentModelPanel() }
+                },
+                openInfo: onInfo
+            )
+            completion(items)
+        }])
     }
 
     /// [compact-composer] Ensures the chat's model catalog is fresh when + opens so favorited models hydrate live.

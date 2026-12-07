@@ -140,9 +140,11 @@ private extension AttachmentPrepareError {
         // [compact-composer] On Mac, favorited models sit directly at the top level of the + menu for 1-click
         // switching, followed by All Models & Thinking… to open the full picker.
         plusMenu.register(.model) { [weak self] in
-            guard DeviceWord.isMac, let menus = self?.screen?.menus, let card = menus.composerModelCard() else { return [] }
+            guard DeviceWord.isMac, let screen = self?.screen, let menus = screen.menus,
+                  let card = menus.composerModelCard() else { return [] }
             return ComposerPlusMenu.macModelMenuItems(
                 card: card,
+                traits: screen.traitCollection,
                 pick: { [weak menus] model in menus?.pickFavoriteModel(model) },
                 openPanel: { [weak menus] in menus?.presentModelPanel() }
             )
