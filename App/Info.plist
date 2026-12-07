@@ -47,10 +47,11 @@
 	<key>LSRequiresIPhoneOS</key><true/>
 	<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
 	<key>NSFaceIDUsageDescription</key><string>$(HQ_DISPLAY_NAME) uses Face ID to unlock the Terminal before it opens a shell on your computer.</string>
-	<key>NSCameraUsageDescription</key><string>$(HQ_DISPLAY_NAME) uses the camera to take a photo you attach to a chat.</string>
+	<key>NSCameraUsageDescription</key><string>$(HQ_DISPLAY_NAME) uses the camera to take photos for chats and scan gateway setup QR codes.</string>
 	<key>NSPhotoLibraryUsageDescription</key><string>$(HQ_DISPLAY_NAME) opens your photos so you can attach them to a chat or use one as a bot’s picture, and finds photos for a bot if you switch that on in Settings › Device Access.</string>
 	<key>NSMicrophoneUsageDescription</key><string>$(HQ_DISPLAY_NAME) uses the microphone for voice memos, dictation and voice conversations you start.</string>
-	<key>NSLocalNetworkUsageDescription</key><string>$(HQ_DISPLAY_NAME) connects to the Hermes gateway on your local network or Tailscale.</string>
+	<key>NSLocalNetworkUsageDescription</key><string>$(HQ_DISPLAY_NAME) discovers and connects to Hermes and OpenClaw gateways on your local network or Tailscale.</string>
+	<key>NSBonjourServices</key><array><string>_openclaw-gw._tcp</string></array>
 	<!-- [device-access] Settings › Device Access › Contacts: a bot looks one person up, with only the details shared. -->
 	<key>NSContactsUsageDescription</key><string>$(HQ_DISPLAY_NAME) looks someone up in your contacts when a bot asks, with only the details you share in Settings › Device Access.</string>
 	<!-- [device-access] Every other kind (hermes-hq-push 0.9.21): only what is switched on in Settings › Device Access. -->

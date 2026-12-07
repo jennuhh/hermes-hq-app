@@ -17,6 +17,7 @@ nonisolated enum GatewayFailure: Error, Sendable, Hashable, CustomStringConverti
     case notHermes
     case notOpenClaw
     case pairingRequired(String?)  // OpenClaw device not yet approved on gateway (optional request id)
+    case bootstrapTokenInvalid     // OpenClaw /pair qr setup code expired or already redeemed
     case hostRejected
     case gatewayOutdated
     // Reachability
@@ -67,6 +68,7 @@ nonisolated enum GatewayFailure: Error, Sendable, Hashable, CustomStringConverti
         case .notHermes: "not-hermes"
         case .notOpenClaw: "not-openclaw"
         case .pairingRequired: "pairing-required"
+        case .bootstrapTokenInvalid: "bootstrap-token-invalid"
         case .hostRejected: "host-rejected"
         case .gatewayOutdated: "gateway-outdated"
         case .unreachable: "unreachable"
@@ -115,6 +117,8 @@ nonisolated enum GatewayFailure: Error, Sendable, Hashable, CustomStringConverti
             } else {
                 "Approve this \(DeviceWord.name) on your OpenClaw gateway (“openclaw devices approve”), then try again."
             }
+        case .bootstrapTokenInvalid:
+            "This setup code has expired or was already used. Run /pair qr in your OpenClaw chat or openclaw qr in your terminal for a fresh code."
         case .hostRejected: "Your gateway doesn’t accept connections at this address yet. On \(HostWord.phrase), set HERMES_DASHBOARD_PUBLIC_URL in ~/.hermes/.env to this exact address, restart the Hermes dashboard, then try again."
         case .gatewayOutdated: "\(HostWord.sentence) has a version of Hermes that’s too old for Hermes HQ. Update Hermes there, then try again."
         case .unreachable: "Can’t reach \(HostWord.phrase). Check that it’s on, and that Tailscale is on here too if you use it."
@@ -175,7 +179,7 @@ nonisolated enum GatewayFailure: Error, Sendable, Hashable, CustomStringConverti
     static func forCode(_ code: String) -> GatewayFailure? { codeTable[code] }
     private static let codeTable: [String: GatewayFailure] = {
         let all: [GatewayFailure] = [.authRejected, .sessionEnded, .noPassword, .signedOut, .invalidURL, .insecureURL,
-            .missingFields, .notHermes, .notOpenClaw, .pairingRequired(nil), .hostRejected, .gatewayOutdated, .unreachable, .timeout, .tls, .tailscaleOff,
+            .missingFields, .notHermes, .notOpenClaw, .pairingRequired(nil), .bootstrapTokenInvalid, .hostRejected, .gatewayOutdated, .unreachable, .timeout, .tls, .tailscaleOff,
             .offline, .rateLimited, .unavailable, .blocked, .gatewayError(nil), .keychainLocked, .keychainUnreadable, .keychainUnavailable,
             .keychainClearFailed, .nousUnavailable, .nousCancelled, .nousFailed, .notOwner, .paused, .socketDead,
             .responseTooLarge, .connectionChanged, .accountMissing, .accountCurrent]

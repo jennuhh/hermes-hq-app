@@ -147,8 +147,8 @@ import UIKit
     /// OpenClaw gateway sign-in: verifies WebSocket `connect.challenge` + signed `connect` handshake once before
     /// persisting credentials to Keychain. Reuses any existing device keypair for the same URL (or `existingKey`)
     /// so retrying after approving device pairing keeps the same device id.
-    func signInWithOpenClaw(address: String, token: String?, password: String?, label: String? = nil,
-                            access: CloudflareAccess? = nil, existingKey: Data? = nil) async throws -> GatewayAccount {
+    func signInWithOpenClaw(address: String, token: String?, bootstrapToken: String? = nil, password: String?,
+                            label: String? = nil, access: CloudflareAccess? = nil, existingKey: Data? = nil) async throws -> GatewayAccount {
         let trimmedAddress = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedAddress.isEmpty else { throw GatewayFailure.missingFields }
         let base = try GatewayAddress.validated(GatewayAddress.normalizeOpenClawTyped(trimmedAddress))
@@ -162,10 +162,12 @@ import UIKit
             .openclaw?.devicePrivateKey
         let privateKey = priorKey ?? OpenClawDeviceIdentity.generatePrivateKey()
         let trimmedToken = token?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedBootstrapToken = bootstrapToken?.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedPassword = password?.trimmingCharacters(in: .whitespacesAndNewlines)
 
         var credentials = OpenClawCredentials(
             token: trimmedToken?.isEmpty == false ? trimmedToken : nil,
+            bootstrapToken: trimmedBootstrapToken?.isEmpty == false ? trimmedBootstrapToken : nil,
             password: trimmedPassword?.isEmpty == false ? trimmedPassword : nil,
             deviceToken: nil,
             devicePrivateKey: privateKey,
@@ -179,6 +181,8 @@ import UIKit
             )
             if let deviceToken = hello.deviceToken, !deviceToken.isEmpty {
                 credentials.deviceToken = deviceToken
+                // Single-use bootstrap token has been redeemed for a permanent device token.
+                credentials.bootstrapToken = nil
             }
             let stored = StoredAccount(
                 url: base.absoluteString,

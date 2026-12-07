@@ -25,6 +25,16 @@ nonisolated struct OpenClawErrorPayload: Sendable, Hashable {
         detailCode == "AUTH_RATE_LIMITED" || code.uppercased() == "RATE_LIMITED"
     }
 
+    var isBootstrapTokenInvalid: Bool {
+        if let dc = detailCode {
+            if dc == "AUTH_BOOTSTRAP_TOKEN_INVALID" || dc == "BOOTSTRAP_TOKEN_INVALID" { return true }
+        }
+        let upper = code.uppercased()
+        if upper == "AUTH_BOOTSTRAP_TOKEN_INVALID" || upper == "BOOTSTRAP_TOKEN_INVALID" { return true }
+        let low = message.lowercased()
+        return low.contains("bootstrap token") && (low.contains("invalid") || low.contains("expired") || low.contains("used"))
+    }
+
     var isAuthRejection: Bool {
         if let dc = detailCode {
             if dc.hasPrefix("AUTH_") && dc != "AUTH_RATE_LIMITED" { return true }
@@ -38,6 +48,7 @@ nonisolated struct OpenClawErrorPayload: Sendable, Hashable {
 
     func toGatewayFailure() -> GatewayFailure {
         if isPairingRequired { return .pairingRequired(pairingRequestId) }
+        if isBootstrapTokenInvalid { return .bootstrapTokenInvalid }
         if isRateLimited { return .rateLimited }
         if isAuthRejection { return .authRejected }
         return .gatewayError(message.isEmpty ? code : message)
@@ -125,19 +136,35 @@ nonisolated enum OpenClawFrame {
         let signedAtMs = challengeTs ?? Int64((Date().timeIntervalSince1970 * 1000).rounded())
 
         let trimmedToken = credentials.token?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedBootstrapToken = credentials.bootstrapToken?.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedPassword = credentials.password?.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedDeviceToken = credentials.deviceToken?.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // OpenClaw's `selectConnectAuth`: deviceToken takes precedence for signatureToken when present, else shared token.
-        let activeToken = (trimmedToken?.isEmpty == false ? trimmedToken : nil)
-        let activeDeviceToken = (trimmedDeviceToken?.isEmpty == false ? trimmedDeviceToken : nil)
-        let activePassword = (trimmedPassword?.isEmpty == false ? trimmedPassword : nil)
-        let signatureToken = activeDeviceToken ?? activeToken
+        // Matches OpenClawKit `GatewayChannel.selectConnectAuth`:
+        // 1. Explicit gateway token (`auth.token`, optionally paired with `auth.deviceToken`)
+        // 2. Stored `deviceToken` (when no explicit token, password, or fresh bootstrapToken)
+        // 3. Single-use `bootstrapToken` from `/pair qr` or `openclaw qr` (`auth.bootstrapToken`)
+        // 4. Shared `password` (`auth.password`)
+        let explicitToken = trimmedToken?.isEmpty == false ? trimmedToken : nil
+        let explicitBootstrapToken = trimmedBootstrapToken?.isEmpty == false ? trimmedBootstrapToken : nil
+        let explicitPassword = trimmedPassword?.isEmpty == false ? trimmedPassword : nil
+        let storedDeviceToken = trimmedDeviceToken?.isEmpty == false ? trimmedDeviceToken : nil
+
+        let authToken = explicitToken ?? (explicitPassword == nil && explicitBootstrapToken == nil ? storedDeviceToken : nil)
+        let authBootstrapToken = authToken == nil ? explicitBootstrapToken : nil
+        let signatureToken = authToken ?? authBootstrapToken
 
         var authObj: [String: JSONValue] = [:]
-        if let activeToken { authObj["token"] = .string(activeToken) }
-        if let activeDeviceToken { authObj["deviceToken"] = .string(activeDeviceToken) }
-        if let activePassword { authObj["password"] = .string(activePassword) }
+        if let authToken {
+            authObj["token"] = .string(authToken)
+            if let storedDeviceToken, explicitToken != nil {
+                authObj["deviceToken"] = .string(storedDeviceToken)
+            }
+        } else if let authBootstrapToken {
+            authObj["bootstrapToken"] = .string(authBootstrapToken)
+        } else if let explicitPassword {
+            authObj["password"] = .string(explicitPassword)
+        }
 
         let clientMode = "ui"
         let role = "operator"
@@ -173,6 +200,26 @@ nonisolated enum OpenClawFrame {
         ]
         if !authObj.isEmpty { params["auth"] = .object(authObj) }
         return .object(params)
+    }
+
+    /// Extract the operator device token from `hello-ok.auth`, supporting both top-level `deviceToken`
+    /// and bootstrap-handoff `deviceTokens: [{ role, deviceToken, scopes }]`.
+    static func extractDeviceToken(from hello: JSONValue, role: String = "operator") -> String? {
+        if let direct = hello["auth"]?["deviceToken"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !direct.isEmpty {
+            return direct
+        }
+        if let entries = hello["auth"]?["deviceTokens"]?.array {
+            for entry in entries {
+                let entryRole = entry["role"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+                if entryRole == role,
+                   let token = entry["deviceToken"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !token.isEmpty {
+                    return token
+                }
+            }
+        }
+        return nil
     }
 }
 

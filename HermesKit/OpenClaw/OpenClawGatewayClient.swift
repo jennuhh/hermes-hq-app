@@ -746,6 +746,7 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
     private func persistDeviceToken(_ token: String) {
         vault.updateLater(storedKey) { account in
             account.openclaw?.deviceToken = token
+            account.openclaw?.bootstrapToken = nil
         }
     }
 }

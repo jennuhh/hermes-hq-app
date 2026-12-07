@@ -2,9 +2,11 @@
 // Protocol v4 framing & error classification, payload translation into HQ models, backward-compatible
 // Keychain account decoding, address normalization, and optional live fixture round-trip.
 
+import CoreImage
 import CryptoKit
 import Foundation
 import Testing
+import UIKit
 @testable import HermesHQNative
 
 @Suite("OpenClaw Gateway")
@@ -445,6 +447,154 @@ struct OpenClawTests {
             Issue.record("expected auth rejection for deliberately invalid token")
         } catch let failure as GatewayFailure {
             #expect(failure == .authRejected || failure == .rateLimited)
+        }
+    }
+
+    @Test("OpenClawSetupCode parses base64url /pair qr payloads, copied messages, deep links, and rejects insecure public ws://")
+    func setupCodeParsing() throws {
+        // 1. Base64url JSON setup code from `openclaw qr` / `/pair qr`
+        let json = #"{"url":"wss://claw.tail1234.ts.net","bootstrapToken":"boot-xyz-99"}"#
+        let b64url = Data(json.utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        let parsed = try OpenClawSetupCode.parse(b64url).get()
+        #expect(parsed.host == "claw.tail1234.ts.net")
+        #expect(parsed.port == 443)
+        #expect(parsed.tls == true)
+        #expect(parsed.bootstrapToken == "boot-xyz-99")
+        #expect(parsed.addressString == "wss://claw.tail1234.ts.net")
+
+        // 2. Copied chat message containing an embedded setup code
+        let chatMsg = "Pair your device with OpenClaw.\nSetup code: `\(b64url)`\nExpires in 10m."
+        let fromMsg = try OpenClawSetupCode.parse(chatMsg).get()
+        #expect(fromMsg == parsed)
+        #expect(OpenClawSetupCode.parseStructured(chatMsg) == parsed)
+
+        // 3. openclaw://gateway?... deep link
+        let dl = try OpenClawSetupCode.parse("openclaw://gateway?host=claw.example.com&port=18789&tls=1&token=tok-1").get()
+        #expect(dl.host == "claw.example.com")
+        #expect(dl.port == 18789)
+        #expect(dl.tls == true)
+        #expect(dl.token == "tok-1")
+
+        // 4. Local loopback & private LAN ws:// allowed; public ws:// rejected
+        let local = try OpenClawSetupCode.parse("ws://127.0.0.1:18789").get()
+        #expect(local.host == "127.0.0.1" && local.port == 18789 && local.tls == false)
+        let lan = try OpenClawSetupCode.parse("ws://192.168.1.42:18789").get()
+        #expect(lan.host == "192.168.1.42" && lan.tls == false)
+        #expect(OpenClawSetupCode.parse("ws://public.example.com:18789") == .failure(.insecureWebSocketURL))
+
+        // 5. QR image decoding via CoreImage round-trip
+        let filter = try #require(CIFilter(name: "CIQRCodeGenerator"))
+        filter.setValue(Data(b64url.utf8), forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        let scaled = try #require(filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 8, y: 8)))
+        let ctx = CIContext()
+        let cgImage = try #require(ctx.createCGImage(scaled, from: scaled.extent))
+        let png = try #require(UIImage(cgImage: cgImage).pngData())
+        let fromQR = try OpenClawSetupCode.decodeImage(png).get()
+        #expect(fromQR == parsed)
+    }
+
+    @Test("OpenClawFrame sends bootstrapToken in auth and signs it in v3 device payload; extracts deviceTokens")
+    func bootstrapTokenWireFormat() throws {
+        let key = OpenClawDeviceIdentity.generatePrivateKey()
+        let identity = try OpenClawDeviceIdentity(privateKeyData: key)
+        let creds = OpenClawCredentials(
+            bootstrapToken: "boot-single-use",
+            devicePrivateKey: key,
+            clientId: "openclaw-ios"
+        )
+        let params = try OpenClawFrame.connectParams(
+            credentials: creds,
+            nonce: "nonce-boot",
+            challengeTs: 1_760_000_000_123,
+            appVersion: "1.0.7",
+            platform: "ios",
+            deviceFamily: "iPhone"
+        )
+        #expect(params["auth"]?["bootstrapToken"]?.string == "boot-single-use")
+        #expect(params["auth"]?["token"] == nil)
+
+        // Verify signature covers bootstrapToken as signatureToken
+        let expectedPayload = identity.buildAuthPayloadV3(
+            clientId: "openclaw-ios",
+            clientMode: "ui",
+            role: "operator",
+            scopes: OpenClawFrame.defaultScopes,
+            signedAtMs: 1_760_000_000_123,
+            token: "boot-single-use",
+            nonce: "nonce-boot",
+            platform: "ios",
+            deviceFamily: "iPhone"
+        )
+        let sigB64 = try #require(params["device"]?["signature"]?.string)
+        var padded = sigB64.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while padded.count % 4 != 0 { padded.append("=") }
+        let sigData = try #require(Data(base64Encoded: padded))
+        let pub = try Curve25519.Signing.PublicKey(rawRepresentation: identity.publicKeyData)
+        #expect(pub.isValidSignature(sigData, for: Data(expectedPayload.utf8)))
+
+        // Extract operator token from deviceTokens handoff array
+        let hello = JSONValue.object([
+            "auth": .object([
+                "deviceTokens": .array([
+                    .object(["role": .string("node"), "deviceToken": .string("dt-node")]),
+                    .object(["role": .string("operator"), "deviceToken": .string("dt-operator-123")]),
+                ])
+            ])
+        ])
+        #expect(OpenClawFrame.extractDeviceToken(from: hello) == "dt-operator-123")
+
+        // Classify expired bootstrap token failure
+        let err = OpenClawErrorPayload(
+            code: "UNAUTHORIZED",
+            message: "bootstrap token expired",
+            details: .object(["code": .string("AUTH_BOOTSTRAP_TOKEN_INVALID")])
+        )
+        #expect(err.toGatewayFailure() == .bootstrapTokenInvalid)
+    }
+
+    @Test("Live OpenClaw fixture bootstrapToken handshake exchanges for permanent operator deviceToken")
+    func liveFixtureBootstrapTokenHandoff() async throws {
+        guard let portStr = ProcessInfo.processInfo.environment["HQN_OPENCLAW_FIXTURE_PORT"],
+              let port = Int(portStr) else {
+            return
+        }
+        let base = try #require(URL(string: "http://127.0.0.1:\(port)"))
+        let key = OpenClawDeviceIdentity.generatePrivateKey()
+
+        // Valid bootstrap token succeeds and returns operator deviceToken from deviceTokens[]
+        let bootCreds = OpenClawCredentials(
+            bootstrapToken: "demo-bootstrap-456",
+            devicePrivateKey: key,
+            clientId: "openclaw-ios"
+        )
+        let hello = try await OpenClawConnection.verifyHandshake(base: base, credentials: bootCreds)
+        let issuedToken = try #require(hello.deviceToken)
+        #expect(issuedToken.hasPrefix("dt-"))
+
+        // Reconnect using only the issued deviceToken (no bootstrapToken)
+        let deviceCreds = OpenClawCredentials(
+            deviceToken: issuedToken,
+            devicePrivateKey: key,
+            clientId: "openclaw-ios"
+        )
+        let hello2 = try await OpenClawConnection.verifyHandshake(base: base, credentials: deviceCreds)
+        #expect(!hello2.serverVersion.isEmpty)
+
+        // Invalid bootstrap token maps to .bootstrapTokenInvalid
+        let badCreds = OpenClawCredentials(
+            bootstrapToken: "expired-bootstrap-token",
+            devicePrivateKey: key,
+            clientId: "openclaw-ios"
+        )
+        do {
+            _ = try await OpenClawConnection.verifyHandshake(base: base, credentials: badCreds)
+            Issue.record("expected bootstrapTokenInvalid")
+        } catch let failure as GatewayFailure {
+            #expect(failure == .bootstrapTokenInvalid)
         }
     }
 }

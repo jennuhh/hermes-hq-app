@@ -173,8 +173,10 @@ nonisolated struct NousTokens: Codable, Sendable, Hashable {
 
 /// Credentials and persistent Ed25519 device identity for an OpenClaw gateway sign-in (Keychain only).
 nonisolated struct OpenClawCredentials: Codable, Sendable, Hashable {
-    /// Shared gateway auth token (optional if authenticating via password or already-issued deviceToken).
+    /// Shared gateway auth token (optional if authenticating via password, bootstrapToken, or deviceToken).
     var token: String? = nil
+    /// Single-use setup bootstrap token from `/pair qr` or `openclaw qr` (cleared once deviceToken is issued).
+    var bootstrapToken: String? = nil
     /// Shared gateway password (optional alternative to `token`).
     var password: String? = nil
     /// Device-scoped token returned in `hello-ok.auth.deviceToken` after pairing approval.
@@ -184,9 +186,10 @@ nonisolated struct OpenClawCredentials: Codable, Sendable, Hashable {
     /// OpenClaw client id used when this keypair was paired (e.g. `"openclaw-ios"` or `"openclaw-macos"`).
     var clientId: String
 
-    init(token: String? = nil, password: String? = nil, deviceToken: String? = nil,
+    init(token: String? = nil, bootstrapToken: String? = nil, password: String? = nil, deviceToken: String? = nil,
          devicePrivateKey: Data, clientId: String) {
         self.token = token
+        self.bootstrapToken = bootstrapToken
         self.password = password
         self.deviceToken = deviceToken
         self.devicePrivateKey = devicePrivateKey
@@ -194,7 +197,10 @@ nonisolated struct OpenClawCredentials: Codable, Sendable, Hashable {
     }
 
     var hasSecret: Bool {
-        !(token?.isEmpty ?? true) || !(password?.isEmpty ?? true) || !(deviceToken?.isEmpty ?? true)
+        !(token?.isEmpty ?? true)
+            || !(bootstrapToken?.isEmpty ?? true)
+            || !(password?.isEmpty ?? true)
+            || !(deviceToken?.isEmpty ?? true)
     }
 }
 

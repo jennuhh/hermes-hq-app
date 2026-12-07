@@ -108,7 +108,11 @@ final class SheetSignInDriver: SignInDriving {
     }
 
     func signInWithOpenClaw(address: String, token: String?, password: String?, label: String?, existingKey: Data?) async throws {
-        try await base.signInWithOpenClaw(address: address, token: token, password: password, label: label, existingKey: existingKey)
+        try await signInWithOpenClaw(address: address, token: token, bootstrapToken: nil, password: password, label: label, existingKey: existingKey)
+    }
+
+    func signInWithOpenClaw(address: String, token: String?, bootstrapToken: String?, password: String?, label: String?, existingKey: Data?) async throws {
+        try await base.signInWithOpenClaw(address: address, token: token, bootstrapToken: bootstrapToken, password: password, label: label, existingKey: existingKey)
         onSaved?()
     }
 

@@ -329,15 +329,16 @@ actor OpenClawConnection {
         handshakeTask?.cancel(); handshakeTask = nil
         guard ok else {
             let failure = error?.toGatewayFailure() ?? .authRejected
-            let fatal = failure.isRejection || { if case .pairingRequired = failure { return true }; return false }()
+            let fatal = failure.isRejection || failure == .bootstrapTokenInvalid || { if case .pairingRequired = failure { return true }; return false }()
             handleHandshakeFailure(failure, epoch: epoch, fatal: fatal)
             return
         }
 
         let hello = payload ?? .object([:])
-        let deviceToken = hello["auth"]?["deviceToken"]?.string
+        let deviceToken = OpenClawFrame.extractDeviceToken(from: hello)
         if let deviceToken, !deviceToken.isEmpty, deviceToken != credentials.deviceToken {
             credentials.deviceToken = deviceToken
+            credentials.bootstrapToken = nil
             callbacks.onDeviceToken(deviceToken)
         }
 
@@ -574,7 +575,7 @@ actor OpenClawConnection {
                     return OpenClawHandshakeResult(
                         serverVersion: hello["server"]?["version"]?.string ?? "",
                         connId: hello["server"]?["connId"]?.string ?? "",
-                        deviceToken: hello["auth"]?["deviceToken"]?.string,
+                        deviceToken: OpenClawFrame.extractDeviceToken(from: hello),
                         methods: Set(hello["features"]?["methods"]?.array?.compactMap(\.string) ?? []),
                         events: Set(hello["features"]?["events"]?.array?.compactMap(\.string) ?? []),
                         rawHello: hello

@@ -23,13 +23,15 @@ import argparse, base64, hashlib, json, socket, struct, threading, time, uuid
 
 
 DEMO_TOKEN = "demo-token-123"
+DEMO_BOOTSTRAP_TOKEN = "demo-bootstrap-456"
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
 class FixtureState:
-    def __init__(self, token: str, require_pairing: bool = False):
+    def __init__(self, token: str, bootstrap_token: str = DEMO_BOOTSTRAP_TOKEN, require_pairing: bool = False):
         self.lock = threading.Lock()
         self.token = token
+        self.bootstrap_token = bootstrap_token
         self.require_pairing = require_pairing
         self.approved_devices: set[str] = set()
         now_ms = int(time.time() * 1000)
@@ -242,18 +244,36 @@ def handle_client(conn: socket.socket, state: FixtureState):
             if rpc_method == "connect":
                 auth = params.get("auth") or {}
                 device = params.get("device") or {}
+                given_bootstrap = auth.get("bootstrapToken") or ""
                 given_token = auth.get("token") or auth.get("deviceToken") or auth.get("password") or ""
-                if state.token and given_token != state.token:
+                used_bootstrap = False
+                if given_bootstrap:
+                    if state.bootstrap_token and given_bootstrap != state.bootstrap_token:
+                        reply_err("UNAUTHORIZED", "bootstrap token invalid or expired", {"code": "AUTH_BOOTSTRAP_TOKEN_INVALID"})
+                        break
+                    used_bootstrap = True
+                elif state.token and given_token != state.token and not given_token.startswith("dt-"):
                     reply_err("UNAUTHORIZED", "invalid gateway token", {"code": "AUTH_TOKEN_MISMATCH"})
                     break
                 if device.get("nonce") != nonce or not device.get("signature") or not device.get("id"):
                     reply_err("UNAUTHORIZED", "invalid device signature", {"code": "DEVICE_AUTH_SIGNATURE_INVALID"})
                     break
                 dev_id = device["id"]
-                if state.require_pairing and dev_id not in state.approved_devices:
+                if state.require_pairing and not used_bootstrap and dev_id not in state.approved_devices:
                     reply_err("NOT_PAIRED", "device pairing required", {"code": "PAIRING_REQUIRED", "requestId": "pair-demo-42"})
                     break
                 authed = True
+                issued_device_token = f"dt-{dev_id[:8]}"
+                auth_reply = (
+                    {
+                        "method": "bootstrapToken",
+                        "deviceTokens": [
+                            {"role": "operator", "deviceToken": issued_device_token, "scopes": ["operator.read", "operator.write"]}
+                        ],
+                    }
+                    if used_bootstrap
+                    else {"method": "token", "deviceToken": issued_device_token}
+                )
                 reply_ok(
                     {
                         "type": "hello-ok",
@@ -263,7 +283,7 @@ def handle_client(conn: socket.socket, state: FixtureState):
                             "methods": ["agents.list", "sessions.list", "chat.history", "chat.send", "chat.abort", "exec.approval.resolve"],
                             "events": ["chat", "agent", "exec.approval.requested", "exec.approval.resolved", "sessions.changed"],
                         },
-                        "auth": {"method": "token", "deviceToken": f"dt-{dev_id[:8]}"},
+                        "auth": auth_reply,
                     }
                 )
                 continue

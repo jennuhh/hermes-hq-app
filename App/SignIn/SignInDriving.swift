@@ -29,6 +29,7 @@ protocol SignInDriving: AnyObject {
 
     // [openclaw] OpenClaw gateway sign-in (with default stub so Hermes-only test fakes keep compiling).
     func signInWithOpenClaw(address: String, token: String?, password: String?, label: String?, existingKey: Data?) async throws
+    func signInWithOpenClaw(address: String, token: String?, bootstrapToken: String?, password: String?, label: String?, existingKey: Data?) async throws
 }
 
 extension SignInDriving {
@@ -41,6 +42,9 @@ extension SignInDriving {
     func savedAccess(for address: String) -> CloudflareAccess? { nil }
     func signInWithOpenClaw(address: String, token: String?, password: String?, label: String?, existingKey: Data?) async throws {
         throw SignInError("gateway-error", detail: "OpenClaw sign-in is not available.")
+    }
+    func signInWithOpenClaw(address: String, token: String?, bootstrapToken: String?, password: String?, label: String?, existingKey: Data?) async throws {
+        try await signInWithOpenClaw(address: address, token: token ?? bootstrapToken, password: password, label: label, existingKey: existingKey)
     }
 }
 
@@ -110,7 +114,8 @@ nonisolated enum SignInCopy {
         "tls": "\(device) doesn’t trust the HTTPS certificate at this address. Use a certificate from a public authority, such as Tailscale HTTPS.",
         "not-hermes": "That address answered, but it isn’t Hermes. Check the address, including any :port at the end.",
         "not-openclaw": "That address answered, but it isn’t an OpenClaw gateway. Check the address, including :18789.",
-        "pairing-required": "Approve this \(device) on your OpenClaw gateway, then tap I’ve Approved It.",
+        "pairing-required": "Approve this \(device) on your OpenClaw gateway, then tap Resume After Approval.",
+        "bootstrap-token-invalid": "That setup code expired or was already used. Run /pair qr in your OpenClaw chat or openclaw qr in your terminal for a fresh code.",
         "rate-limited": "Hermes is limiting sign-in attempts. Wait a minute, then try again.",
         "keychain-locked": "Unlock your \(device), then try again.",
         "keychain-unreadable": "Your saved sign-in couldn’t be read. Sign in again.",
@@ -187,23 +192,42 @@ nonisolated enum SignInCopy {
         return messages[code(for: error)] ?? messages["gateway-error"]!
     }
 
-    /// [openclaw] Copy for the OpenClaw gateway sign-in and device pairing UI.
+    /// [openclaw] Copy for the OpenClaw gateway onboarding, QR / setup code, and device pairing UI.
     enum OpenClaw {
         static let addressLabel = "OpenClaw Address"
-        static var addressPlaceholder: String { DeviceWord.isMac ? "127.0.0.1:18789" : "my-mac.tail1234.ts.net:18789" }
-        static let subtitle = "Connect to your OpenClaw gateway with its address and gateway token."
+        static var addressPlaceholder: String { DeviceWord.isMac ? "ws://127.0.0.1:18789" : "wss://my-mac.tail1234.ts.net" }
+        static let subtitle = "Scan a QR code, paste a setup code from /pair qr, or connect manually."
         static let footnote = "Hermes HQ signs each OpenClaw connection with an Ed25519 key stored in the \(DeviceWord.system) Keychain."
+        static let howToPairTitle = "How to pair"
+        static let pairChatLead = "In your OpenClaw chat, run:"
+        static let pairChatCommand = "/pair qr"
+        static let pairTerminalLead = "Or in your terminal, run:"
+        static let pairTerminalCommand = "openclaw qr"
+        static var pairHint: String { "Then scan the QR code or paste the setup code to connect this \(DeviceWord.name)." }
+        static let scanQRButton = "Scan QR Code"
+        static let chooseQRImageButton = "Choose QR Image"
+        static let pasteCodeButton = "Paste Code"
+        static let pasteFromClipboard = "Paste"
+        static let pasteCodeTitle = "Paste Setup Code"
+        static let pasteCodePlaceholder = "Paste setup code from /pair qr, openclaw qr, or wss:// URL"
+        static let connectWithCodeButton = "Connect with Setup Code"
+        static let manualSetupButton = "Manual Setup"
+        static let nearbyTitle = "Nearby OpenClaw Gateways"
         static let tokenLabel = "Gateway Token"
-        static let tokenPlaceholder = "Gateway token (optional on loopback)"
+        static let tokenPlaceholder = "Optional on loopback or paired hosts"
         static let passwordLabel = "Gateway Password"
         static let passwordPlaceholder = "Gateway password"
         static let connectButton = "Connect"
         static let connecting = "Connecting…"
         static let detectedNote = "OpenClaw gateway detected."
-        static let authRejected = "OpenClaw didn’t accept that gateway token or password."
-        static var pairingTitle: String { "Approve this \(DeviceWord.name)" }
-        static let pairingBody = "Run this command on the machine running OpenClaw, then tap I’ve Approved It."
-        static let pairingConfirm = "I’ve Approved It"
+        static let authRejected = "OpenClaw didn’t accept those credentials. Scan a fresh /pair qr code or update the token or password."
+        static let bootstrapTokenInvalid = "That setup code expired or was already used. Run /pair qr in your OpenClaw chat or openclaw qr in your terminal for a fresh code."
+        static var pairingTitle: String { "Pairing Approval" }
+        static var pairingBody: String { "Approve this \(DeviceWord.name) on your OpenClaw gateway using either command:" }
+        static let pairingChatCommand = "/pair approve"
+        static let pairingAutoNote = "Hermes HQ checks automatically when you return to the app."
+        static let pairingConfirm = "Resume After Approval"
+        static let scanAgain = "Scan QR Code Again"
         static func approveCommand(requestId: String?) -> String {
             if let requestId, !requestId.isEmpty { return "openclaw devices approve \(requestId)" }
             return "openclaw devices approve"

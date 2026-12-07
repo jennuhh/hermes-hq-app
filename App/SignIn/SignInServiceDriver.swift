@@ -49,9 +49,13 @@ final class SignInServiceDriver: SignInDriving {
     }
 
     func signInWithOpenClaw(address: String, token: String?, password: String?, label: String?, existingKey: Data?) async throws {
+        try await signInWithOpenClaw(address: address, token: token, bootstrapToken: nil, password: password, label: label, existingKey: existingKey)
+    }
+
+    func signInWithOpenClaw(address: String, token: String?, bootstrapToken: String?, password: String?, label: String?, existingKey: Data?) async throws {
         do {
-            signedIn = try await service.signInWithOpenClaw(address: address, token: token, password: password,
-                                                            label: label, access: access, existingKey: existingKey)
+            signedIn = try await service.signInWithOpenClaw(address: address, token: token, bootstrapToken: bootstrapToken,
+                                                            password: password, label: label, access: access, existingKey: existingKey)
         } catch {
             throw Self.signInError(error)
         }

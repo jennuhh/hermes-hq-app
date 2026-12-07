@@ -358,6 +358,7 @@ struct ArrivalWhereView: View {
     let back: () -> Void
     let cloud: (() -> Void)?
     let access: (() -> Void)?
+    var openClaw: (() -> Void)? = nil
 
     var body: some View {
         let copy = OnboardingCopy.Arrival.self
@@ -373,6 +374,12 @@ struct ArrivalWhereView: View {
                     ArrivalChoiceRow(symbol: OnboardingCopy.Cloud.symbol, title: OnboardingCopy.Cloud.title, text: OnboardingCopy.Cloud.text,
                                      id: "onboarding.start." + OnboardingCopy.Cloud.id) { kit.tap(); cloud() }
                         .rise(entrance, 0.27)
+                }
+                if let openClaw {
+                    ArrivalChoiceRow(symbol: "bolt.horizontal.circle", title: "On OpenClaw",
+                                     text: "Scan a QR code or paste a setup code.",
+                                     id: "onboarding.start.openclaw") { kit.tap(); openClaw() }
+                        .rise(entrance, 0.31)
                 }
                 ArrivalChoiceRow(symbol: "plus", title: copy.noneTitle, text: copy.noneText,
                                  id: "onboarding.start." + OnboardingCopy.Start.noneID) { kit.tap(); go(.getHermes) }
