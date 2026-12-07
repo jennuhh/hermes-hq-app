@@ -135,11 +135,45 @@ nonisolated enum MessageAlertCardLayout {
         return NSAttributedString(string: string, attributes: attrs)
     }
 
-    private static func bodyAttributed(_ string: String, _ font: UIFont, _ color: UIColor) -> NSAttributedString {
+    private static let inlineMarkdownRx = TRx(#"\*\*([^\n*]+?)\*\*|__([^\n_]+?)__|`([^`\n]+?)`|(?<!\*)\*([^\s*\n][^*\n]*?[^\s*\n]|[^\s*\n])\*(?!\*)"#)
+
+    /// Formats inline markdown (`**bold**`, `__bold__`, `` `code` ``, `*italic*`) inside card bodies so natural-prose
+    /// alerts render crisp emphasis without leaking raw markdown punctuation.
+    static func bodyAttributed(_ string: String, _ category: UIContentSizeCategory,
+                               color: UIColor = ChatPalette.label) -> NSAttributedString {
         let p = NSMutableParagraphStyle()
         p.lineBreakMode = .byWordWrapping
         p.lineHeightMultiple = 1.18
-        return NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: p])
+        let regular = font(.subheadline, category, weight: .regular)
+        let baseAttrs: [NSAttributedString.Key: Any] = [.font: regular, .foregroundColor: color, .paragraphStyle: p]
+        guard string.contains("*") || string.contains("_") || string.contains("`") else {
+            return NSAttributedString(string: string, attributes: baseAttrs)
+        }
+        let bold = font(.subheadline, category, weight: .semibold)
+        let italic = PromptFonts.italic(.subheadline, category)
+        let mono = PromptFonts.mono(category)
+
+        let out = NSMutableAttributedString()
+        let fullRange = NSRange(string.startIndex..., in: string)
+        var cursor = string.startIndex
+        for m in inlineMarkdownRx.re.matches(in: string, range: fullRange) {
+            guard let matchRange = Range(m.range, in: string) else { continue }
+            if cursor < matchRange.lowerBound {
+                out.append(NSAttributedString(string: String(string[cursor..<matchRange.lowerBound]), attributes: baseAttrs))
+            }
+            if let r = Range(m.range(at: 1), in: string) ?? Range(m.range(at: 2), in: string) {
+                out.append(NSAttributedString(string: String(string[r]), attributes: [.font: bold, .foregroundColor: color, .paragraphStyle: p]))
+            } else if let r = Range(m.range(at: 3), in: string) {
+                out.append(NSAttributedString(string: String(string[r]), attributes: [.font: mono, .foregroundColor: color, .paragraphStyle: p]))
+            } else if let r = Range(m.range(at: 4), in: string) {
+                out.append(NSAttributedString(string: String(string[r]), attributes: [.font: italic, .foregroundColor: color, .paragraphStyle: p]))
+            }
+            cursor = matchRange.upperBound
+        }
+        if cursor < string.endIndex {
+            out.append(NSAttributedString(string: String(string[cursor...]), attributes: baseAttrs))
+        }
+        return out
     }
 
     /// Deterministic color bucket (0..<6) for a sender's initials circle.
@@ -284,11 +318,11 @@ nonisolated enum MessageAlertCardLayout {
         }
 
         // 4. Message body beside a 3 pt brand / severity vertical accent rail.
-        let bodyFont = font(.subheadline, category, weight: .regular)
         let barInset: CGFloat = dp(12)
         let bodyW = max(60, innerW - barInset)
+        let bodyAttr = bodyAttributed(a.body, category, color: ChatPalette.label)
         let (bodyLayout, cut) = PromptLayout.clamped(
-            bodyAttributed(a.body, bodyFont, ChatPalette.label),
+            bodyAttr,
             width: bodyW,
             maxLines: card.bodyExpanded ? 0 : bodyClampLines
         )
@@ -298,7 +332,7 @@ nonisolated enum MessageAlertCardLayout {
         ))
         let accentBar = CGRect(x: x, y: y + dp(2), width: dp(3), height: max(16, bodyLayout.size.height - dp(4)))
         y += bodyLayout.size.height
-        spoken.append(a.body)
+        spoken.append(bodyAttr.string)
 
         var bodyToggle: CGRect?
         var bodyToggleTitle = ""

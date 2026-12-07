@@ -630,6 +630,7 @@ nonisolated enum MessageAlertCards {
             "stripe", "paypal", "shopify", "hubspot", "salesforce", "zendesk", "intercom", "twitter", "linkedin",
             "voicemail", "missed call", "meeting in ", "meeting starting", "deploy failed", "build failed", "ci failed",
             "sms", "text message", "new message from", "invited you to", "emailed you", "texted you", "left a voicemail", "left you a voicemail",
+            "open dm", "open thread", "open email", "view pr", "join zoom", "join meet",
         ]
         return fastKeywords.contains { lower.contains($0) }
     }
@@ -707,13 +708,23 @@ nonisolated enum MessageAlertCards {
             return batch
         }
 
+        // Try multi-notification natural-prose batch (e.g. 2+ urgent alerts each ending in an action link).
+        if let batch = tryExtractMultipleNaturalAlerts(rawLines) {
+            return batch
+        }
+
         // Do not collapse a multi-section document separated by horizontal rules (`---`) into a single alert card.
         if rawLines.contains(where: { hrLineRx.test($0) }) { return nil }
 
-        // Single notification extraction.
+        // Single notification extraction (structured header / KV / quote first, then natural-prose alert fallback).
         guard text.count <= maxPlainTextChars else { return nil }
-        guard let single = extractSinglePlainText(rawLines) else { return nil }
-        return ExtractedPlainTextBatch(before: single.before, alerts: [single.alert], after: single.after)
+        if let single = extractSinglePlainText(rawLines) {
+            return ExtractedPlainTextBatch(before: single.before, alerts: [single.alert], after: single.after)
+        }
+        if let natural = extractNaturalProseAlert(rawLines) {
+            return ExtractedPlainTextBatch(before: natural.before, alerts: [natural.alert], after: natural.after)
+        }
+        return nil
     }
 
     /// Splits a message into 2..maxBatchCards notifications when separated by `---` or distinct explicit alert headers.
@@ -767,6 +778,360 @@ nonisolated enum MessageAlertCards {
         let cleanBefore = isReadyBoilerplate(before) ? "" : before
         let cleanAfter = isReadyBoilerplate(trailingAfter) ? "" : trailingAfter
         return ExtractedPlainTextBatch(before: cleanBefore, alerts: alerts, after: cleanAfter)
+    }
+
+    // MARK: Natural-Prose Alert Extraction
+
+    private static let urgentLeadIcons: Set<Character> = ["⚡", "🚨", "⚠️", "⚠", "🔴", "❗", "‼️", "🔥"]
+    private static let alertLeadIcons: Set<Character> = [
+        "⚡", "🚨", "⚠️", "⚠", "🔴", "🟠", "❗", "‼️", "🔥",
+        "🔔", "💬", "📩", "📨", "📧", "📅", "📆", "⏰", "📞", "💳", "📣", "📢", "🆕", "🟣",
+    ]
+
+    private static let naturalNonAlertLeadRx = TRx(
+        #"^(?:here(?:'s| is| are)\s+the\s+link|you\s+can\s+find|we\s+decided|for\s+context|see\s+|check\s+out\s+|take\s+a\s+look|as\s+discussed|earlier\s+we|your\s+inbox(?:es)?\s+(?:are|is)|i\s+(?:archived|fixed|found\s+(?:a|the|this)\s+(?:article|doc|page|repo|file|guide)))\b"#,
+        [.caseInsensitive]
+    )
+
+    private static let actionCTALabelRx = TRx(
+        #"^(?:open|view|join|go\s+to|see)\s+(?:dm|direct\s+message|thread|message|chat|channel|email|mail|inbox|pr|pull\s+request|issue|ticket|alert|incident|deploy|deployment|build|event|meeting|call|zoom|meet|dispute|payment|order|in\s+[a-z0-9 ]{2,24}|on\s+[a-z0-9 ]{2,24}|this\s+(?:dm|thread|message|email|pr|issue|ticket|alert|event))$"#,
+        [.caseInsensitive]
+    )
+
+    private static let strongMessageCTARx = TRx(
+        #"^(?:open\s+(?:dm|direct\s+message|thread|message|email|mail)|view\s+(?:alert|incident|pr|issue|ticket)|join\s+(?:zoom|meet|meeting|call))$"#,
+        [.caseInsensitive]
+    )
+
+    private static let naturalAlertCueRx = TRx(
+        #"\b(?:is\s+waiting|waiting\s+(?:on|for)|pinged|messaged|dm['’]?d|dmed|replied|responded|followed\s+up|asked(?:\s+you|\s+about|\s+for|\s+in|\s+on)?|mentioned\s+you|tagged\s+you|sent\s+you|sent\s+an?\s+(?:dm|message|email|slack|note|file|link)|emailed\s+you|texted\s+you|left\s+(?:you\s+)?a\s+(?:comment|message|voicemail|note)|missed\s+(?:a\s+)?call|wants\s+to\s+know|needs\s+(?:your|a|the|it)|checking\s+in|reached\s+out|wrote\s+in|posted\s+in|starts?\s+in\s+\d+|starting\s+in\s+\d+|coming\s+up\s+in|requested\s+your\s+review|review\s+requested|assigned\s+(?:to\s+you|you)|build\s+failed|deploy(?:ment)?\s+failed|ci\s+failed|checks?\s+failed|alert\s+triggered|error\s+spike|is\s+down|outage|incident|dispute|chargeback|payment\s+failed)\b"#,
+        [.caseInsensitive]
+    )
+
+    private static let naturalUrgentCueRx = TRx(
+        #"\b(?:urgent|asap|within\s+the\s+hour|immediately|right\s+now|outage|critical|incident)\b"#,
+        [.caseInsensitive]
+    )
+
+    private static let naturalLeadPersonRx = TRx(
+        #"^(?:\*\*)?([A-Z][a-zA-Z'’-]+(?:\s+[A-Z][a-zA-Z'’-]+){0,2})(?:\*\*)?\s+(?:is\s+waiting|waiting|pinged|messaged|dm['’]?d|dmed|replied|responded|followed\s+up|asked|mentioned|tagged|sent|emailed|texted|left|wants|needs|reached\s+out|wrote|posted|requested|assigned|approved|commented|invited|called|just\s+(?:sent|emailed|messaged|pinged|replied|asked|posted|left|commented))\b"#
+    )
+
+    private static let nonPersonLeadWords: Set<String> = [
+        "your", "the", "this", "that", "new", "build", "deploy", "deployment", "meeting", "event", "call",
+        "design", "sprint", "weekly", "daily", "monthly", "alert", "error", "check", "checks", "payment",
+        "order", "invoice", "ticket", "issue", "system", "service", "server", "urgent", "reminder",
+        "heads", "quick", "just", "here", "please", "production", "staging", "slack", "gmail", "discord",
+        "github", "gitlab", "linear", "sentry", "stripe", "vercel", "pagerduty", "datadog", "calendar",
+        "zoom", "notion", "figma", "jira", "teams", "outlook", "email", "imessage", "whatsapp", "telegram",
+    ]
+
+    /// Splits a message into 2..maxBatchCards natural-prose alerts when separated by `---` or blank lines and
+    /// each section is a self-contained natural-prose alert (e.g. ending in an `[Open DM]` / `[Open in Gmail]` link).
+    private static func tryExtractMultipleNaturalAlerts(_ lines: [String]) -> ExtractedPlainTextBatch? {
+        var blocks: [[String]] = []
+        var current: [String] = []
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || hrLineRx.test(trimmed) {
+                if !current.isEmpty {
+                    blocks.append(current)
+                    current = []
+                }
+            } else {
+                current.append(line)
+            }
+        }
+        if !current.isEmpty { blocks.append(current) }
+        guard blocks.count >= 2, blocks.count <= maxBatchCards + 2 else { return nil }
+
+        var before = ""
+        var startIdx = 0
+        if let firstBlock = blocks.first {
+            let firstText = firstBlock.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if firstBlock.count == 1, firstText.count <= 140, introLeadRx.test(cleanHeaderCandidate(firstText)),
+               extractNaturalProseAlert(firstBlock) == nil {
+                before = firstText
+                startIdx = 1
+            }
+        }
+        let alertBlocks = Array(blocks[startIdx...])
+        guard alertBlocks.count >= 2, alertBlocks.count <= maxBatchCards else { return nil }
+
+        var alerts: [Alert] = []
+        for block in alertBlocks {
+            guard let parsed = extractNaturalProseAlert(block), parsed.before.isEmpty, parsed.after.isEmpty else {
+                return nil
+            }
+            alerts.append(parsed.alert)
+        }
+        guard alerts.count >= 2 else { return nil }
+        return ExtractedPlainTextBatch(before: isReadyBoilerplate(before) ? "" : before, alerts: alerts, after: "")
+    }
+
+    /// Detects natural conversational bot alerts (such as `"⚡ Dana Reyes is waiting on Slack for …\n[Open DM](https://…)"`)
+    /// that summarize an incoming external message/event and end with an action link or carry an urgent alert icon + service cue.
+    private static func extractNaturalProseAlert(_ rawLines: [String]) -> ExtractedPlainText? {
+        var lines = rawLines
+        while lines.first?.trimmingCharacters(in: .whitespaces).isEmpty == true { lines.removeFirst() }
+        while lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { lines.removeLast() }
+        guard !lines.isEmpty else { return nil }
+
+        let joined = lines.joined(separator: "\n")
+        guard joined.count <= 1400 else { return nil }
+
+        // Keep long multi-paragraph essays plain (allow at most 3 non-empty paragraphs).
+        let paragraphCount = joined.components(separatedBy: "\n\n").filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+        guard paragraphCount <= 3 else { return nil }
+
+        let firstLine = lines[0].trimmingCharacters(in: .whitespaces)
+        let cleanFirst = cleanHeaderCandidate(firstLine)
+        if nonAlertLeadRx.test(cleanFirst) || naturalNonAlertLeadRx.test(cleanFirst) { return nil }
+
+        // Optional 1-line intro before a leading-emoji alert paragraph.
+        var before = ""
+        if lines.count >= 2, introLeadRx.test(cleanFirst), !startsWithAlertIcon(firstLine),
+           let nextIdx = lines.dropFirst().firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
+           startsWithAlertIcon(lines[nextIdx].trimmingCharacters(in: .whitespaces)) {
+            before = firstLine
+            lines = Array(lines[nextIdx...])
+        }
+
+        let leadLine = lines[0].trimmingCharacters(in: .whitespaces)
+        let hasUrgentIcon = startsWithUrgentIcon(leadLine)
+        let hasAlertIcon = startsWithAlertIcon(leadLine)
+
+        let extractedLink = extractTrailingActionLink(from: lines, allowBareServiceURL: hasAlertIcon)
+        let bodyLines = extractedLink?.bodyLines ?? lines
+        let link = extractedLink?.link
+        let isExplicitCTA = extractedLink?.isExplicitCTA ?? false
+        let isStrongCTA = link.map { strongMessageCTARx.test($0.title) } ?? false
+
+        var body = bodyLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return nil }
+        // Strip leading decorative emoji only on the very start of the alert body (keep inline markdown bold intact!).
+        body = stripLeadingEmojiOnly(body)
+        guard !body.isEmpty else { return nil }
+
+        let plainForMatch = stripMarkdownInline(body)
+        let hasAlertCue = naturalAlertCueRx.test(plainForMatch)
+
+        // Infer the external app/service from URL, CTA label, or body text.
+        var app = ""
+        if let url = link?.url, let svc = service(for: url) {
+            app = svc.canonical
+        }
+        if app.isEmpty, let title = link?.title {
+            app = inferAppFromCTALabel(title) ?? ""
+        }
+        if app.isEmpty {
+            app = firstMentionedService(in: plainForMatch)?.canonical ?? ""
+        }
+        if app.isEmpty, let title = link?.title.lowercased() {
+            if title.contains("email") || title.contains("mail") { app = "Email" }
+            else if title.contains("pr") || title.contains("pull request") { app = "GitHub" }
+            else if title.contains("meeting") || title.contains("call") { app = "Calendar" }
+        }
+        guard !app.isEmpty else { return nil }
+
+        // Strict qualification gate:
+        // 1) With a trailing action link: require alert icon, alert cue, or an unmistakable message/alert CTA label.
+        // 2) Without a link: require BOTH a leading alert icon AND an explicit incoming/event cue AND short alert length.
+        if link != nil {
+            guard hasAlertIcon || hasAlertCue || isStrongCTA || (isExplicitCTA && hasAlertCue) else { return nil }
+        } else {
+            guard hasAlertIcon && hasAlertCue && joined.count <= 700 else { return nil }
+        }
+
+        let def = service(named: app)
+        app = def?.canonical ?? app
+        let workspace = link.flatMap { slackWorkspace(from: $0.url) } ?? ""
+
+        // Place: DM / Thread / #channel / issue key.
+        var place = ""
+        if let link {
+            let lLower = link.title.lowercased()
+            if lLower.contains("dm") || lLower.contains("direct message") || link.url.path.contains("/archives/D") {
+                place = "DM"
+            } else if lLower.contains("thread") {
+                place = "Thread"
+            }
+        }
+        if place.isEmpty, let ch = channelTokenRx.groups(" " + plainForMatch)?[1] {
+            place = cleanPlace(ch)
+        } else if place.isEmpty, let key = issueKeyRx.groups(" " + plainForMatch)?[1] {
+            place = cleanPlace(key)
+        }
+
+        // Sender: extract leading capitalized person name followed by an incoming-alert verb.
+        var from = ""
+        if let g = naturalLeadPersonRx.groups(body), let candidate = g[1] {
+            let trimmedName = candidate.trimmingCharacters(in: .whitespaces)
+            let firstWord = trimmedName.split(separator: " ").first.map { $0.lowercased() } ?? ""
+            if !trimmedName.isEmpty && !nonPersonLeadWords.contains(firstWord) {
+                from = trimmedName
+            }
+        }
+
+        // Badge & severity.
+        var badge = ""
+        let lowerPlain = plainForMatch.lowercased()
+        if lowerPlain.contains("build failed") || lowerPlain.contains("ci failed") || lowerPlain.contains("checks failed") {
+            badge = "CI Failed"
+        } else if lowerPlain.contains("deploy failed") || lowerPlain.contains("deployment failed") {
+            badge = "Deploy Failed"
+        } else if lowerPlain.contains("dispute") || lowerPlain.contains("chargeback") {
+            badge = "Dispute"
+        } else if lowerPlain.contains("incident") || lowerPlain.contains("outage") || lowerPlain.contains("is down") {
+            badge = "Incident"
+        } else if hasUrgentIcon || naturalUrgentCueRx.test(plainForMatch) {
+            badge = "Urgent"
+        } else if lowerPlain.contains("requested your review") || lowerPlain.contains("review requested") {
+            badge = "Review"
+        } else if lowerPlain.contains("assigned to you") || lowerPlain.contains("assigned you") {
+            badge = "Assigned"
+        } else if lowerPlain.contains("starts in ") || lowerPlain.contains("starting in ") {
+            badge = "Reminder"
+        } else if place == "DM" {
+            badge = "DM"
+        } else if place == "Thread" {
+            badge = "Thread"
+        }
+
+        if app == "Slack" { body = cleanSlackMrkdwn(body) }
+        let normalizedBadge = normalizeBadge(badge)
+        let category = def?.category ?? .general
+        let severity = inferSeverity(badge: normalizedBadge, category: category, title: "", body: body)
+        let action = defaultAction(category: category, severity: severity, badge: normalizedBadge, def: def)
+
+        let alertId = id(app: app, from: from, place: place, body: body)
+        let resolvedLink = link.map { Link(title: $0.title.isEmpty ? defaultLinkTitle(app, url: $0.url) : $0.title, url: $0.url) }
+        var alert = Alert(
+            id: alertId,
+            app: app,
+            workspace: String(workspace.prefix(60)),
+            from: String(from.prefix(100)),
+            place: String(place.prefix(100)),
+            when: "",
+            badge: normalizedBadge,
+            title: "",
+            body: body,
+            category: category,
+            severity: severity,
+            meta: [],
+            attachments: [],
+            reactions: [],
+            thread: [],
+            link: resolvedLink,
+            action: action
+        )
+        alert.replyTo = ReplyTo(app: app, to: alert.from, place: alert.place)
+
+        let cleanBefore = isReadyBoilerplate(before) ? "" : before
+        return ExtractedPlainText(before: cleanBefore, alert: alert, after: "")
+    }
+
+    private static func startsWithUrgentIcon(_ line: String) -> Bool {
+        guard let first = line.trimmingCharacters(in: .whitespaces).first else { return false }
+        return urgentLeadIcons.contains(first)
+    }
+
+    private static func startsWithAlertIcon(_ line: String) -> Bool {
+        guard let first = line.trimmingCharacters(in: .whitespaces).first else { return false }
+        return alertLeadIcons.contains(first)
+    }
+
+    private static func stripLeadingEmojiOnly(_ text: String) -> String {
+        var s = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        while let first = s.first, alertLeadIcons.contains(first) || first == " " || first == "\t" {
+            s.removeFirst()
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func inferAppFromCTALabel(_ label: String) -> String? {
+        let lower = label.lowercased()
+        for def in services {
+            for alias in def.aliases where alias.count >= 4 {
+                if lower.contains(alias) { return def.canonical }
+            }
+        }
+        return nil
+    }
+
+    private static func firstMentionedService(in text: String) -> ServiceDef? {
+        // Prefer explicit preposition phrases like "on Slack", "in Gmail", "via Discord".
+        let lower = text.lowercased()
+        let prepositions = ["on ", "in ", "via ", "from "]
+        for prep in prepositions {
+            for def in services {
+                for alias in def.aliases where alias.count >= 4 && alias != "text" && alias != "mail" && alias != "front" && alias != "monday" && alias != "signal" && alias != "phone" {
+                    if lower.contains(prep + alias) { return def }
+                }
+            }
+        }
+        for def in services {
+            for alias in def.aliases where alias.count >= 5 && alias != "email" && alias != "messages" && alias != "calendar" && alias != "signal" && alias != "phone" && alias != "front" && alias != "monday" {
+                if lower.contains(alias) { return def }
+            }
+        }
+        return nil
+    }
+
+    private static func extractTrailingActionLink(
+        from lines: [String],
+        allowBareServiceURL: Bool
+    ) -> (bodyLines: [String], link: Link, isExplicitCTA: Bool)? {
+        guard let lastIdx = lines.lastIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else { return nil }
+        var lastTrimmed = lines[lastIdx].trimmingCharacters(in: .whitespaces)
+        if lastTrimmed.hasSuffix(").") { lastTrimmed.removeLast() }
+
+        // 1. Standalone markdown action link on the final line: `[Open DM](https://...)`
+        let cleanLast = cleanHeaderCandidate(lastTrimmed)
+        if let g = anyMarkdownLinkRx.groups(cleanLast), let whole = g[0], whole == cleanLast,
+           let label = g[1], let rawURL = g[2], let url = https(rawURL) {
+            let trimmedLabel = label.trimmingCharacters(in: .whitespaces)
+            let isCTA = actionCTALabelRx.test(trimmedLabel)
+            let knownSvc = service(for: url) != nil
+            if isCTA || (knownSvc && trimmedLabel.count <= 36) {
+                var remaining = Array(lines[..<lastIdx])
+                while remaining.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { remaining.removeLast() }
+                if !remaining.isEmpty {
+                    return (remaining, Link(title: trimmedLabel, url: url), isCTA)
+                }
+            }
+        }
+
+        // 2. Standalone bare known-service URL on the final line (when led by an alert emoji).
+        if allowBareServiceURL, let bare = standaloneServiceBareLink(lastTrimmed, fallbackApp: "") {
+            var remaining = Array(lines[..<lastIdx])
+            while remaining.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { remaining.removeLast() }
+            if !remaining.isEmpty {
+                return (remaining, bare, false)
+            }
+        }
+
+        // 3. Inline trailing markdown action link at the very end of the final line: `... [Open DM](https://...)`
+        if let lastMatch = anyMarkdownLinkRx.re.matches(in: lastTrimmed, range: NSRange(lastTrimmed.startIndex..., in: lastTrimmed)).last,
+           let range = Range(lastMatch.range, in: lastTrimmed), range.upperBound == lastTrimmed.endIndex,
+           let labelR = Range(lastMatch.range(at: 1), in: lastTrimmed),
+           let urlR = Range(lastMatch.range(at: 2), in: lastTrimmed),
+           let url = https(String(lastTrimmed[urlR])) {
+            let trimmedLabel = String(lastTrimmed[labelR]).trimmingCharacters(in: .whitespaces)
+            let isCTA = actionCTALabelRx.test(trimmedLabel)
+            let knownSvc = service(for: url) != nil
+            if isCTA || (knownSvc && trimmedLabel.count <= 36) {
+                let prefix = String(lastTrimmed[..<range.lowerBound])
+                    .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "·—–-")))
+                var remaining = Array(lines[..<lastIdx])
+                if !prefix.isEmpty { remaining.append(prefix) }
+                if !remaining.isEmpty {
+                    return (remaining, Link(title: trimmedLabel, url: url), isCTA)
+                }
+            }
+        }
+
+        return nil
     }
 
     private static func extractSinglePlainText(_ rawLines: [String]) -> ExtractedPlainText? {
@@ -1542,6 +1907,7 @@ nonisolated enum MessageAlertCards {
             "💬", "🔔", "📩", "📨", "📧", "⚡", "🚨", "📢", "🟣", "💼", "📣", "🆕", "📌",
             "⚠️", "⚠", "✉️", "✉", "🔴", "🟠", "🟢", "🔵", "#️⃣", "•", "-",
             "📅", "📆", "⏰", "📞", "📱", "💳", "💰", "🚀", "🔥", "❌", "✅", "🛠️", "🛠", "🐙", "🎨", "📝", "📎",
+            "🔗", "→", "↗", "👉",
         ]
         while let first = s.first, leadingIcons.contains(first) || first.isWhitespace {
             if first == "-", s.dropFirst().first != " " { break }

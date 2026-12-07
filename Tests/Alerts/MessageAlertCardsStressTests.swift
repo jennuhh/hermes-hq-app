@@ -732,4 +732,107 @@ struct MessageAlertCardsStressTests {
         }
         #expect(elapsed < .seconds(1), "Plain-text extraction took too long on pathological inputs: \(elapsed)")
     }
+
+    // MARK: - 9. Natural-Prose Conversational Bot Alerts & Inline Markdown Rendering
+
+    @Test func naturalProseAlertsWithActionLinksAndInlineMarkdownUpgradeCleanly() throws {
+        // Conversational urgent Slack DM pattern: leading ⚡, natural multi-sentence summary with **bold**, trailing [Open DM]
+        let urgentSlack = """
+        ⚡ Dana Reyes is waiting on Slack for the **staging webhook token** before the **3:30pm partner demo**. Jordan Park rotated the sandbox credentials this morning, so she may already have the latest value ready to share.
+        [Open DM](https://acme.slack.com/archives/D0123DANA/p1700000000123456)
+        """
+        let extracted = try #require(MessageAlertCards.extractPlainText(urgentSlack))
+        #expect(extracted.alert.app == "Slack")
+        #expect(extracted.alert.workspace == "Acme")
+        #expect(extracted.alert.place == "DM")
+        #expect(extracted.alert.from == "Dana Reyes")
+        #expect(extracted.alert.badge == "Urgent")
+        #expect(extracted.alert.severity == .critical)
+        #expect(extracted.alert.link?.title == "Open DM")
+        #expect(extracted.alert.action == .reply)
+        #expect(!extracted.alert.body.contains("[Open DM]"))
+        #expect(!extracted.alert.body.hasPrefix("⚡"))
+
+        // Inline markdown renders semibold spans and strips literal `**` from drawn and VoiceOver text.
+        let rendered = MessageAlertCardLayout.bodyAttributed(extracted.alert.body, .large)
+        #expect(!rendered.string.contains("**"))
+        #expect(rendered.string.contains("3:30pm partner demo"))
+        let layout = MessageAlertCardLayout.make(
+            MessageAlertCardRow(alert: extracted.alert, rowId: "u1|alertt0", messageId: "u1"),
+            gap: 6, width: 375, category: .large
+        )
+        if case .prompt(let p) = layout.content {
+            #expect(!p.accessibility.contains("**"))
+        } else {
+            Issue.record("Expected prompt alert layout")
+        }
+
+        // Gmail natural prose with trailing action link
+        let gmailNatural = """
+        Elena Vance just sent an email about the **Q4 board deck** and asked for sign-off before 5pm.
+        [Open in Gmail](https://mail.google.com/mail/u/0/#inbox/abc123)
+        """
+        let gmail = try #require(MessageAlertCards.extractPlainText(gmailNatural)).alert
+        #expect(gmail.app == "Gmail")
+        #expect(gmail.from == "Elena Vance")
+        #expect(gmail.link?.title == "Open in Gmail")
+        #expect(gmail.action == .reply)
+
+        // GitHub natural prose with PR link & repo#number
+        let ghNatural = """
+        Sam Patel requested your review on `acme/ios-app#412` and asked about the dark-mode contrast ratio.
+        [View PR](https://github.com/acme/ios-app/pull/412)
+        """
+        let gh = try #require(MessageAlertCards.extractPlainText(ghNatural)).alert
+        #expect(gh.app == "GitHub")
+        #expect(gh.from == "Sam Patel")
+        #expect(gh.place == "acme/ios-app#412")
+        #expect(gh.badge == "Review")
+        #expect(gh.link?.title == "View PR")
+
+        // Calendar natural prose with inline Join Zoom CTA
+        let calNatural = "Design Review starts in 10 minutes with Dana Reyes and Alex Rivera. [Join Zoom](https://zoom.us/j/1234567890)"
+        let cal = try #require(MessageAlertCards.extractPlainText(calNatural)).alert
+        #expect(cal.app == "Zoom")
+        #expect(cal.isMeetingLink)
+        #expect(cal.badge == "Reminder")
+        #expect(cal.action == .respond)
+        #expect(cal.link?.title == "Join Zoom")
+
+        // Vercel natural prose build failure
+        let vercelNatural = "🚨 Build failed on main in `hermes-web` with exit code 1 during typecheck.\n[View Deploy](https://vercel.com/acme/hermes-web/deployments/dpl_123)"
+        let vercel = try #require(MessageAlertCards.extractPlainText(vercelNatural)).alert
+        #expect(vercel.app == "Vercel")
+        #expect(vercel.severity == .critical)
+        #expect(vercel.action == .investigate)
+
+        // Linkless urgent natural prose alert with emoji + service
+        let linklessUrgent = "⚡ Dana Reyes is waiting on Slack for the onboarding link before 4pm."
+        let linkless = try #require(MessageAlertCards.extractPlainText(linklessUrgent)).alert
+        #expect(linkless.app == "Slack")
+        #expect(linkless.from == "Dana Reyes")
+        #expect(linkless.badge == "Urgent")
+
+        // Multi-card natural prose batch
+        let naturalDigest = """
+        ⚡ Dana Reyes is waiting on Slack for the staging webhook token before 3:30pm.
+        [Open DM](https://acme.slack.com/archives/D1/p1)
+
+        📧 Elena Vance sent an email asking for sign-off on the Q4 deck.
+        [Open in Gmail](https://mail.google.com/mail/u/0/#inbox/abc)
+        """
+        let batch = try #require(MessageAlertCards.extractPlainTextBatch(naturalDigest))
+        #expect(batch.alerts.count == 2)
+        #expect(batch.alerts.map(\.app) == ["Slack", "Gmail"])
+
+        // Ordinary inbox summary prose & casual link explanations must NOT trigger natural-prose extraction!
+        let inboxSummary = """
+        Morning inbox check: **Team 7 unread, Billing 4, Support 1.** Support came down from 34 open threads yesterday, and all remaining items are tagged for Friday.
+
+        I archived 8 older threads earlier, so the rest were cleared from another mail client.
+        """
+        #expect(MessageAlertCards.extractPlainTextBatch(inboxSummary) == nil)
+        #expect(MessageAlertCards.extractPlainTextBatch("Here's the link to the repo we discussed earlier.\n[Open in GitHub](https://github.com/acme/ios-app)") == nil)
+        #expect(MessageAlertCards.extractPlainTextBatch("You can find the design tokens in Figma.\n[Open in Figma](https://www.figma.com/file/abc/Tokens)") == nil)
+    }
 }

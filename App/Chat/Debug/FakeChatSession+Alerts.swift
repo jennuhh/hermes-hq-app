@@ -123,6 +123,28 @@ extension FakeChatSession {
                 ], timestamp: t, rowId: 9452),
             ]
 
+        case "urgent":
+            let summaryBubble = """
+            Morning inbox check: **Team 7 unread, Billing 4, Support 1.** Support came down from 34 open threads yesterday, and all remaining items are tagged for Friday.
+
+            Everything with a follow-up flag is still tracked in your queue so nothing slips through after archiving.
+            """
+            let urgentSlack = """
+            ⚡ Dana Reyes is waiting on Slack for the **staging webhook token** before the **3:30pm partner demo**. Jordan Park rotated the sandbox credentials this morning, so she may already have the latest value ready to share.
+            [Open DM](https://acme.slack.com/archives/D0123DANA/p1700000000123456)
+            """
+            var cron = ChatMessage(id: "al-ug-cr1", role: .user, parts: [.text("1 priority Slack DM waiting on a reply.")],
+                                   timestamp: t.addingTimeInterval(-60), rowId: 9471)
+            cron.sender = ChatSender(key: "cron:herald", name: "Herald", head: nil, profile: "herald", colorHex: nil)
+            cron.job = "Priority check"
+            return [
+                ChatMessage(id: "al-ug-a0", role: .assistant, parts: [.text(summaryBubble)],
+                            timestamp: t.addingTimeInterval(-180), rowId: 9470),
+                cron,
+                ChatMessage(id: "al-ug-a1", role: .assistant, parts: [.text(urgentSlack)],
+                            timestamp: t, rowId: 9472),
+            ]
+
         case "digest":
             let digestText = """
             While you were away — 3 new notifications:
