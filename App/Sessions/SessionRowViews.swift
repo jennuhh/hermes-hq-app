@@ -6,6 +6,9 @@ import SwiftUI
 import UIKit
 
 struct SessionRowView: View {
+    /// [type] A row's second line (bot name · preview or status). The Mac's was the footnote (12 pt), two sizes under the
+    /// 14 pt title and small to read (owner: nothing tiny); now the subheadline, 13 pt, one step under it, as the iPhone's.
+    static var secondStyle: Font.TextStyle { .subheadline }
     var session: SessionSummary
     var ownerName: String
     var ownerHead: JSONValue?
@@ -174,7 +177,7 @@ struct SessionRowView: View {
                     codingSubtitle
                 } else if let status = cardStatus {
                     Text(status.words)
-                        .font(Font.hq(desk ? DesktopRows.previewStyle : DeviceWord.isMac ? .footnote : .subheadline))
+                        .font(Font.hq(desk ? DesktopRows.previewStyle : SessionRowView.secondStyle))
                         .foregroundStyle(status.color)
                         .lineLimit(large ? 3 : 1)
                         .padding(.bottom, dp(2))
@@ -296,7 +299,7 @@ struct SessionRowView: View {
                             ProgressView().controlSize(.mini).tint(Color.hqTintText)
                         }
                         Text(status.words)
-                            .font(Font.hq(desk ? DesktopRows.previewStyle : DeviceWord.isMac ? .footnote : .subheadline))
+                            .font(Font.hq(desk ? DesktopRows.previewStyle : SessionRowView.secondStyle))
                             .foregroundStyle(status.color)
                             .lineLimit(large ? 3 : 1)
                     }
@@ -340,7 +343,7 @@ struct SessionRowView: View {
 
     private func previewText(_ words: String) -> some View {
         Text(words)
-            .font(Font.hq(desk ? DesktopRows.previewStyle : DeviceWord.isMac ? .footnote : .subheadline))
+            .font(Font.hq(desk ? DesktopRows.previewStyle : SessionRowView.secondStyle))
             .foregroundStyle(Color.hqLabel2)
             .lineLimit(large ? 3 : 1)
             .truncationMode(.tail)
@@ -715,7 +718,9 @@ struct SessionRowView: View {
     }
 
     private var secondLine: some View {
-        let owner = Text(ownerName).foregroundStyle(Color.hqLabel)
+        // [type] One grey for the second line (owner 2026-12-07, lessons from Grok Bot): the bot's name in the line's own
+        // grey, a weight up so it is still found at a glance; in white it stood as loud as the title above it.
+        let owner = Text(ownerName).fontWeight(.medium).foregroundStyle(Color.hqLabel2)
         let rest: Text
         if let snippet = session.searchSnippet, !snippet.isEmpty {
             // Search: why the chat matched, the match in bold.
@@ -734,14 +739,14 @@ struct SessionRowView: View {
         } else if let words = SessionRowWords.detailText(session, detail: detail) {
             rest = Text(words).foregroundStyle(Color.hqLabel2)
         } else {
-            return Text("\(owner)").font(Font.hq(desk ? DesktopRows.previewStyle : DeviceWord.isMac ? .footnote : .subheadline)).lineLimit(desk || ((DeviceWord.isMac || shortPreview) && !large) ? 1 : large ? 4 : 2).frame(maxWidth: .infinity, alignment: .leading)
+            return Text("\(owner)").font(Font.hq(desk ? DesktopRows.previewStyle : SessionRowView.secondStyle)).lineLimit(desk || ((DeviceWord.isMac || shortPreview) && !large) ? 1 : large ? 4 : 2).frame(maxWidth: .infinity, alignment: .leading)
         }
         // [mac] Stress test 2026-10-28: one line in both looks on the Mac (the iOS look wrapped to two or three).
         // [toolnow] A step's line stays one line too, so the row keeps its height as the steps change.
         let stepLine = session.step != nil && (session.isRunning || session.status == .working) && session.searchSnippet == nil
             && session.status != .needsInput
         return Text("\(owner)\(Text(" · ").foregroundStyle(Color.hqLabel2))\(rest)")
-            .font(Font.hq(desk ? DesktopRows.previewStyle : DeviceWord.isMac ? .footnote : .subheadline))
+            .font(Font.hq(desk ? DesktopRows.previewStyle : SessionRowView.secondStyle))
             .lineLimit(desk || ((DeviceWord.isMac || stepLine || shortPreview) && !large) ? 1 : large ? 4 : 2)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1232,7 +1237,7 @@ struct SessionDateHeaderView: View {
             if let seeAll { seeAllButton(seeAll) }
             if let onEditCaption {
                 Button("Edit", action: onEditCaption)
-                    .font(Font.hq(desk ? DesktopRows.previewStyle : DeviceWord.isMac ? .footnote : .subheadline))
+                    .font(Font.hq(desk ? DesktopRows.previewStyle : SessionRowView.secondStyle))
                     .foregroundStyle(Color.hqTintText)
                     .buttonStyle(.plain)
                     .frame(minWidth: dp(44), minHeight: Self.captionHeight, alignment: .trailing)
