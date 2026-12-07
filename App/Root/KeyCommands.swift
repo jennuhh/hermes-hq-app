@@ -38,6 +38,9 @@ extension MoreViewController: KeySearchable {}
     /// [quick-actions] DECISION I22: the Quick Actions page as a sheet (⇧⌘K, beside Open Quickly's ⌘K).
     static let quickActions = #selector(AppDelegate.hqQuickActions(_:))
     static let messageField = #selector(AppDelegate.hqMessageField(_:))
+    #if targetEnvironment(macCatalyst)
+    static let expandComposer = #selector(AppDelegate.hqExpandComposer(_:))
+    #endif
     static let archiveChat = #selector(AppDelegate.hqArchiveChat(_:))
     /// [mac] Tester 2026-11-09: "Cmd+Delete currently archives the conversation. On Mac this shortcut usually means
     /// delete, so I keep archiving chats by accident." On the Mac ⌘⌫ is Delete Chat… (it asks first, as Messages'
@@ -213,9 +216,10 @@ extension MoreViewController: KeySearchable {}
                      // [transcript] The web's menu key: the newest message's hold menu as a list.
                      command("Message Actions", messageActions, "\r", .control)]
         #if targetEnvironment(macCatalyst)
+        items.insert(command("Expand Message Field", expandComposer, "e", [.command, .control]), at: 1)
         // [Mac AAA 2026-11-17] Owner's call Q7: Stop Reply (Escape) acts on the chat: beside Send at the top of the Chat
         // menu, no longer in View. Same key; still named for Escape's step now (`escapeTitle`).
-        items.insert(stopItem(), at: 2)
+        items.insert(stopItem(), at: 3)
         #endif
         return items
     }
@@ -495,6 +499,7 @@ extension MoreViewController: KeySearchable {}
         case .closeDrawer: "Close Suggestions"
         case .cancelRecording: "Cancel Recording"
         case .cancelSearch: "Cancel Search"
+        case .collapseComposer: "Collapse Message Field"
         case .resignField: "Leave Message Field"
         case .nothing: (pageStep ?? escapePageStep(root)) == .goBack ? "Go Back" : "Stop Reply"
         // Mac polish #7: out of the card's "Something else…" field first, as its Escape does.
@@ -643,6 +648,7 @@ extension MoreViewController: KeySearchable {}
             state.modelPanel = chat.menus?.modelPanelOpen ?? false   // [keys] Mac polish #13
             #if targetEnvironment(macCatalyst)
             state.questionSkips = questionCard(root) != nil   // [mac-audit] Mac audit #26, Mac polish #7
+            state.composerExpanded = chat.composer.isMacExpanded
             #endif
         }
         state.searching = activeSearch(root) != nil
@@ -1125,6 +1131,10 @@ extension AppDelegate {
             if command.title.isEmpty, root.chatOnShow == nil, KeyCommands.focusedRow(root) != nil, !KeyCommands.typing(root) { enabled = !covered }
             #endif
         #if targetEnvironment(macCatalyst)
+        case KeyCommands.expandComposer:
+            let composer = root.chatOnShow?.composer
+            enabled = enabled && composer?.canToggleMacExpand == true
+            command.title = composer?.isMacExpanded == true ? "Collapse Message Field" : "Expand Message Field"
         case KeyCommands.scrollChat:   // [mac-feel D30]
             enabled = enabled && root.chatOnShow != nil
         #endif
@@ -1189,6 +1199,7 @@ extension AppDelegate {
         actions.insert(KeyCommands.toggleList)   // [ipad-polish]
         #else
         actions.insert(KeyCommands.scrollChat)   // [mac-feel D30]
+        actions.insert(KeyCommands.expandComposer)
         #endif
         return actions
     }()
@@ -2091,10 +2102,20 @@ extension AppDelegate {
             KeyCommands.stopAsked = (chat.session as AnyObject, now)
             Haptics.play(.rigid)
             chat.composer.onStop?()
+        case .collapseComposer:
+            root.chatOnShow?.composer.collapseMacExpanded(animated: true)
         case .resignField:
             root.chatOnShow?.composer.textView.resignFirstResponder()
         }
     }
+
+    #if targetEnvironment(macCatalyst)
+    @objc func hqExpandComposer(_ sender: Any?) {
+        guard let chat = KeyCommands.root?.chatOnShow, chat.composer.canToggleMacExpand else { return }
+        AppLog.note("keys", "expand composer: \(!chat.composer.isMacExpanded)")
+        chat.composer.toggleMacExpanded()
+    }
+    #endif
 }
 
 extension ComposerView {

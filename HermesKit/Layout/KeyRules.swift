@@ -20,6 +20,8 @@ nonisolated enum EscapeAction: Equatable, Sendable {
     /// answers the question, asking first when answers would be lost, so a parked turn is still never cancelled.
     case skipQuestion
     case stop
+    /// [mac] The Mac message box is expanded: Escape smoothly collapses it while keeping the caret and draft intact.
+    case collapseComposer
     case resignField
 
     struct State: Equatable, Sendable {
@@ -30,6 +32,8 @@ nonisolated enum EscapeAction: Equatable, Sendable {
         var modelPanel = false
         /// [mac] The question waiting is a question card that takes Escape as Skip (an approval card takes nothing).
         var questionSkips = false
+        /// [mac] The Mac composer is expanded to view more text.
+        var composerExpanded = false
     }
 
     static func decide(_ state: State) -> EscapeAction {
@@ -42,6 +46,7 @@ nonisolated enum EscapeAction: Equatable, Sendable {
         if state.searching { return .cancelSearch }
         if state.question { return state.questionSkips ? .skipQuestion : .nothing }
         if state.running { return .stop }
+        if state.composerExpanded { return .collapseComposer }
         if state.fieldFocused { return .resignField }
         return .nothing
     }

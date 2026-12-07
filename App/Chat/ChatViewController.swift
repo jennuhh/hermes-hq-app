@@ -102,6 +102,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     let tableView = ChatTableView(frame: .zero, style: .plain)
     let composer = ComposerView()
+    /// [mac] Interruptible spring animator and 120 Hz layer sync for smooth composer expand/collapse.
+    private var composerExpandAnimator: UIViewPropertyAnimator?
+    private var composerMaskLink: CADisplayLink?
+    private var lastLayoutHeight: CGFloat = 0
     /// [attachments] The + menu, the tray and the chat's draft (docs/spec/1x-attachments.md §4, §6); nil when the
     /// session can't send attachments.
     private(set) var attachments: ChatAttachmentsController?
@@ -532,6 +536,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         throttledApply?.invalidate()
         trimTimer?.invalidate()
         reconnectWordsTimer?.invalidate()   // [connect-fast]
+        composerMaskLink?.invalidate()
+        composerExpandAnimator?.stopAnimation(true)
         promptsUI?.uninstall()   // [questions] its timers stop; a sheet it shows is tucked, kept by the account
         _activity?.uninstall()   // [activity] drops its notification observer, clock subscription, and poll tasks
     }
@@ -970,10 +976,12 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         }
         composer.shouldBeginEditing = { [weak self] in self?.composerMayFocus() ?? true }
         composer.onBeginEditing = { [weak self] in self?.composerDidBeginEditing() }
+        composer.macAvailableHeight = { [weak self] in
+            guard let self else { return 500 }
+            return max(dp(260), self.view.bounds.height - ChatMetrics.composerBottomDown - self.topInset)
+        }
         composer.onHeightChange = { [weak self] in
-            guard let self, self.view.window != nil else { return }
-            // [a11y] The composer growing a line moves the transcript: at once under Reduce Motion.
-            HQMotion.animate(HQMotion.fade, changes: { self.view.layoutIfNeeded() })
+            self?.composerHeightChanged()
         }
         view.addSubview(composer)
         attachments = ChatAttachmentsController.make(for: self)                                  // [attachments]
@@ -1669,9 +1677,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         updateMacScrollFades()
     }
 
-    private func updateMacScrollFades() {
+    private func updateMacScrollFades(live: Bool = false) {
         guard DeviceWord.isMac else { return }
-        let show = !Theme.isDesktop && !Backdrop.chats.shows && transcriptClipView.bounds.height > 80
+        let activeBounds = live ? (transcriptClipView.layer.presentation()?.bounds ?? transcriptClipView.bounds) : transcriptClipView.bounds
+        let show = !Theme.isDesktop && !Backdrop.chats.shows && activeBounds.height > 80
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         topScrollFade.isHidden = !show
@@ -1680,8 +1689,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             let page = ChatPalette.page.resolvedColor(with: traitCollection)
             let solid = page.cgColor
             let clear = page.withAlphaComponent(0).cgColor
-            let w = transcriptClipView.bounds.width
-            let h = transcriptClipView.bounds.height
+            let w = activeBounds.width
+            let h = activeBounds.height
             let topH: CGFloat = 22
             let botH: CGFloat = 30
             topScrollFade.frame = CGRect(x: 0, y: 0, width: w, height: topH)
@@ -1692,6 +1701,77 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             bottomScrollFade.zPosition = 20
         }
         CATransaction.commit()
+    }
+
+    /// [mac] Animates composer height changes: 1:1 immediate during top-edge drag, silky interruptible spring with
+    /// 120 Hz presentation-synced masks & shadow during expand/collapse, and quick fade curve during normal line growth.
+    private func composerHeightChanged() {
+        guard view.window != nil else { return }
+        switch composer.heightChangeStyle {
+        case .interactive:
+            stopComposerExpandAnimation(finish: false)
+            UIView.performWithoutAnimation { self.view.layoutIfNeeded() }
+        case .expandToggle:
+            stopComposerExpandAnimation(finish: false)
+            if HQMotion.reduced {
+                UIView.performWithoutAnimation { self.view.layoutIfNeeded() }
+                composer.finishHeightAnimation()
+                return
+            }
+            composer.beginHeightAnimation()
+            let timing = UISpringTimingParameters(dampingRatio: 0.92, initialVelocity: .zero)
+            let animator = UIViewPropertyAnimator(duration: 0.42, timingParameters: timing)   // motion-ok: Reduce Motion returned above
+            animator.isUserInteractionEnabled = true
+            animator.addAnimations { [weak self] in
+                self?.view.layoutIfNeeded()
+            }
+            animator.addCompletion { [weak self] _ in
+                guard let self else { return }
+                if self.composerExpandAnimator === animator {
+                    self.composerExpandAnimator = nil
+                    self.stopComposerMaskLink()
+                    self.composer.finishHeightAnimation()
+                    self.updateMacScrollFades()
+                }
+            }
+            composerExpandAnimator = animator
+            startComposerMaskLink()
+            animator.startAnimation()
+        case .line:
+            // [a11y] The composer growing a line moves the transcript: at once under Reduce Motion.
+            HQMotion.animate(HQMotion.fade, changes: { self.view.layoutIfNeeded() })
+        }
+    }
+
+    private func startComposerMaskLink() {
+        guard composerMaskLink == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(composerMaskStep(_:)))   // motion-ok: only started when !HQMotion.reduced
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        composerMaskLink = link
+    }
+
+    private func stopComposerMaskLink() {
+        composerMaskLink?.invalidate()
+        composerMaskLink = nil
+    }
+
+    private func stopComposerExpandAnimation(finish: Bool) {
+        if let running = composerExpandAnimator {
+            composerExpandAnimator = nil
+            running.stopAnimation(true)
+        }
+        stopComposerMaskLink()
+        if finish { composer.finishHeightAnimation() }
+    }
+
+    @objc private func composerMaskStep(_ link: CADisplayLink) {
+        guard composerExpandAnimator != nil else {
+            stopComposerMaskLink()
+            return
+        }
+        if DeviceWord.isMac { updateMacScrollFades(live: true) }
+        composer.syncLiveAnimationLayers()
     }
 
     /// The clear header includes any session tabs and the title's overhang. Desktop Look draws its own frosted bar.
@@ -1776,6 +1856,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         composer.followPosition()
         followDockSide()
         if DeviceWord.isMac {
+            if abs(view.bounds.height - lastLayoutHeight) > 0.5 {
+                lastLayoutHeight = view.bounds.height
+                composer.refitMacExpandedIfNeeded()
+            }
             followTitleOverhang()   // [Mac AAA 2026-11-17]
             updateMacTranscriptClip()
             let base = (queueCollapsed.isActive ? 0 : -8) - macBoxRise

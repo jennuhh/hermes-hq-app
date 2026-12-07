@@ -23,12 +23,25 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// Set for the length of a ⌘Return send or one picked from Send's hold menu; nil, a tap.
     private var pickedQueue: Bool?
     var onStop: (() -> Void)?
+    /// How a composer height change should be animated by the host screen.
+    enum HeightChangeStyle {
+        /// Normal typing growth/shrink (1 line at a time): quick fade curve (`HQMotion.fade`).
+        case line
+        /// [mac] Expand / collapse toggle: silky, interruptible spring with frame-locked masks & shadow.
+        case expandToggle
+        /// [mac] Top-edge drag resize: immediate 1:1 pointer tracking.
+        case interactive
+    }
     /// Asked before the field takes focus (coast catch: a tap that stops a flick must not raise the keyboard).
     var shouldBeginEditing: (() -> Bool)?
     /// Called once the field takes focus (before the keyboard rises).
     var onBeginEditing: (() -> Void)?
     /// Called when the row's height changes (the field grew or shrank).
     var onHeightChange: (() -> Void)?
+    /// The transition style for the latest height change (`ChatViewController` reads it inside `onHeightChange`).
+    private(set) var heightChangeStyle: HeightChangeStyle = .line
+    /// [mac] Vertical room (points) between the chat's top chrome and the composer's bottom, for capping expanded height.
+    var macAvailableHeight: (() -> CGFloat)?
     /// [attachments] The field's text changed (typed or set): the chat's draft keeps it (docs/spec/1x-attachments.md §6.6).
     var onTextChange: ((String) -> Void)?
     /// [composer-drawers] The text or the caret moved: the slash / @ drawer follows (docs/spec/3x-composer.md §9, §10).
@@ -43,7 +56,10 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             textView.isEditable = !locked
             textView.isSelectable = !locked
             textView.alpha = locked ? 0.55 : 1
-            if locked { textView.resignFirstResponder() }
+            if locked {
+                textView.resignFirstResponder()
+                if isMacExpanded { setMacExpanded(false, animated: false) }
+            }
             placeholderLabel.text = viewOnlyReason ?? placeholder
             placeholderLabel.isHidden = !textView.text.isEmpty && !locked
             updatePrimary(animated: false)
@@ -257,6 +273,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     var recorderContent: UIView? {
         didSet {
             guard recorderContent !== oldValue else { return }
+            if recorderContent != nil, isMacExpanded { setMacExpanded(false, animated: false) }
             defer { if heard != nil { heardChanged() } }   // [live words] the words row comes and goes with the recorder
             oldValue?.removeFromSuperview()
             if let recorderContent { field.contentView.addSubview(recorderContent) }
@@ -725,6 +742,16 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardSettled), name: UIResponder.keyboardDidShowNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardSettled), name: UIResponder.keyboardDidHideNotification, object: nil)
         #if targetEnvironment(macCatalyst)
+        macExpandButton.isHidden = true
+        macExpandButton.alpha = 0
+        macExpandButton.onTap = { [weak self] in self?.toggleMacExpanded() }
+        addSubview(macExpandButton)
+        macResizeGrip.isHidden = true
+        macResizeGrip.onDragBegan = { [weak self] in self?.macResizeDragBegan() }
+        macResizeGrip.onDragChanged = { [weak self] deltaUp in self?.macResizeDragChanged(deltaUp: deltaUp) }
+        macResizeGrip.onDragEnded = { [weak self] velocityY in self?.macResizeDragEnded(velocityY: velocityY) }
+        macResizeGrip.onDoubleTap = { [weak self] in self?.toggleMacExpanded() }
+        addSubview(macResizeGrip)
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(boxHovered(_:))))
         #endif
     }
@@ -823,7 +850,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// and 11 px over its bottom one.
     var boxTrim: CGFloat {
         guard Self.macPlainBox, !expanded else { return 0 }
-        let inset = textInsets
+        let inset = compactTextInsets
         let font = textView.font ?? HQFont.preferred(.body)
         let key = "\(font.fontName)-\(font.pointSize)-\(inset.top)-\(inset.bottom)"
         if oneLineFit?.key != key {
@@ -929,12 +956,19 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         }
         // VOICE: the text's trailing inset makes room for the mic while it shows.
         let text = textSpan(fieldW: fieldW)
-        textView.frame = CGRect(x: text.lead, y: 0, width: text.width, height: fieldHeight - toolbarHeight)
+        let bottomControls = max(toolbarHeight, macExpandedToolbarHeight)
+        textView.frame = CGRect(x: text.lead, y: 0, width: text.width, height: max(0, fieldHeight - bottomControls))
         let inset = textInsets
         placeholderLabel.frame = CGRect(x: text.lead, y: inset.top, width: text.width, height: ceil(textView.font?.lineHeight ?? 20))
         let shown = Self.shownPlaceholder(placeholder, font: placeholderLabel.font, width: placeholderLabel.bounds.width)
         if placeholderLabel.text != shown { placeholderLabel.text = shown }
-        if abs(textView.textContainerInset.top - inset.top) > 0.1 { textView.textContainerInset = inset }
+        if abs(textView.textContainerInset.top - inset.top) > 0.1 || abs(textView.textContainerInset.bottom - inset.bottom) > 0.1 {
+            textView.textContainerInset = inset
+        }
+        if let targetOffset = pendingScrollOffset {
+            pendingScrollOffset = nil
+            textView.contentOffset.y = targetOffset
+        }
         let micHalf = micSide / 2
         mic.frame = CGRect(x: micCenter.x - micHalf, y: micCenter.y - micHalf, width: micSide, height: micSide)
         // [composer-expand] Dictate stands where the mic stood, on a disc the mic's size.
@@ -946,7 +980,8 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         }
         // [composer-expand] The model chip sits centred in the room between ☰'s disc and the next disc (the mic,
         // Dictate, or Send when neither stands there), at least 8 pt from each, so the gaps either side are the same.
-        let macChip = barMode ? 0 : macChipWidth(fieldW: fieldW)
+        let compactFieldW = compactRowGeometry(width: bounds.width, side: side).fieldW
+        let macChip = barMode ? 0 : macChipWidth(fieldW: compactFieldW)
         let chipShown = modelChipShown && !hideLeading && (barMode || macChip > 0)
         if modelChip.isHidden == chipShown { modelChip.isHidden = !chipShown }
         modelChip.plain = !barMode
@@ -979,6 +1014,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
                                         width: max(0, field.bounds.width - recorderLead - recorderTrail), height: recorderHeight)
         if heardShown { heardView.frame = heardFrame(fieldW: fieldW, fieldX: lead) }
         applySurfaces(side: side, rowTop: rowTop + chip)
+        layoutMacExpandControls(side: side, rowTop: rowTop + chip)
     }
 
     // MARK: [composer-bar] One surface. Look off: ☰, +, the field, the mic and the circle share one glass bar, round at
@@ -1202,8 +1238,13 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
     /// Where the field starts and how wide it is in a row `width` wide at side inset `side`. [composer-bar] The bar
     /// spans the row. [desktoplook] ☰ and + before the field, unless the recorder has the whole row.
+    /// [mac] While expanded, the text spans the full width of the box above the bottom controls row.
     private func rowGeometry(width: CGFloat, side: CGFloat) -> (lead: CGFloat, fieldW: CGFloat) {
-        if barMode { return (side, width - 2 * side) }
+        if barMode || macBoxExpanded { return (side, max(0, width - 2 * side)) }
+        return compactRowGeometry(width: width, side: side)
+    }
+
+    private func compactRowGeometry(width: CGFloat, side: CGFloat) -> (lead: CGFloat, fieldW: CGFloat) {
         let c = ChatMetrics.control
         let leadCount: CGFloat
         if recorderTakesRow {
@@ -1213,7 +1254,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         }
         let pad = controlPad
         let lead = side + pad + leadCount * leadingStep
-        return (lead, width - side - c - ChatMetrics.composerGap - lead - primaryInset - pad)
+        return (lead, max(0, width - side - c - ChatMetrics.composerGap - lead - primaryInset - pad))
     }
 
     /// From one leading button (+, ☰) to the next. [desktoplook] 32 pt apart, close like the
@@ -1229,6 +1270,11 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// leading disc and ends 8 pt clear of the circle, or 10 pt clear of the mic's disc while the mic shows.
     private func textSpan(fieldW: CGFloat) -> (lead: CGFloat, width: CGFloat) {
         let padH = ChatMetrics.fieldPadH
+        if macBoxExpanded {
+            // Leave a clean right column aligned above the Send circle for the top-right collapse button.
+            let trail = ceil(ChatMetrics.control / 2) + primaryInset + controlPad + dp(24)
+            return (padH, max(40, fieldW - padH - trail))
+        }
         guard barMode else {
             let chip = macChipWidth(fieldW: fieldW)
             return (padH, max(0, fieldW - 2 * padH - micInset - (chip > 0 ? chip + dp(10) : 0)))
@@ -1253,7 +1299,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         heardShown ? heardFrame(fieldW: fieldW, fieldX: fieldX).width : textWidth(fieldW: fieldW)
     }
 
-    private var textInsets: UIEdgeInsets {
+    private var compactTextInsets: UIEdgeInsets {
         let line = textView.font?.lineHeight ?? 20
         let v = max(dp(8), ((minFieldHeight - line) / 2).rounded(.down))
         // [mac-message-box] The words' capitals stand above the middle of their line, so centred by the line they sat
@@ -1263,6 +1309,11 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         // [composer-expand] Two rows: the buttons' row below keeps its own room.
         // Owner 2026-10-31 ("it feels cluttered"): 16 pt above the text and 12 pt between it and the discs.
         return UIEdgeInsets(top: expanded ? barScaled(16) : v, left: 0, bottom: expanded ? barScaled(12) : v, right: 0)
+    }
+
+    private var textInsets: UIEdgeInsets {
+        if macBoxExpanded { return UIEdgeInsets(top: dp(14), left: 0, bottom: dp(10), right: 0) }
+        return compactTextInsets
     }
 
     override func didMoveToWindow() {
@@ -1291,7 +1342,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
     /// `fromLayout`: called inside `layoutSubviews` (the screen hears of a new height on the next turn of the run loop,
     /// never from inside its own layout pass).
-    private func recomputeHeight(notify: Bool, fromLayout: Bool = false) {
+    private func recomputeHeight(notify: Bool, fromLayout: Bool = false, style: HeightChangeStyle = .line) {
         // [perf] Set only when it moved: each assignment invalidates the text container's layout (every keystroke).
         let inset = textInsets
         if textView.textContainerInset != inset { textView.textContainerInset = inset }
@@ -1303,7 +1354,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             // [live words] The words, then the recorder's one-row height under them.
             let words = heardFrame(fieldW: geometry.fieldW, fieldX: geometry.lead)
             measuredWidth = bounds.width > 0 ? words.width : -1
-            setFieldHeight(words.maxY + heardGap + ChatMetrics.control + controlPad, notify: notify, fromLayout: fromLayout)
+            setFieldHeight(words.maxY + heardGap + ChatMetrics.control + controlPad, notify: notify, fromLayout: fromLayout, style: style)
             return
         }
         let width = rowWidth > 0 ? textWidth(fieldW: geometry.fieldW) : 280 - 2 * ChatMetrics.fieldPadH
@@ -1313,19 +1364,52 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         }
         let fitting = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         let line = textView.font?.lineHeight ?? 20
-        let maxH = ceil(line * CGFloat(maxLines) + textInsets.top + textInsets.bottom)
+        let compactInset = compactTextInsets
+        let compactMaxH = ceil(line * CGFloat(maxLines) + compactInset.top + compactInset.bottom)
+        if macBoxExpanded {
+            let heightBounds = macHeightBounds(compactMaxH: compactMaxH)
+            let result = MacComposerExpandRules.expandedFieldHeight(textFitting: fitting, toolbarHeight: macExpandedToolbarHeight,
+                                                                    customHeight: macCustomExpandedHeight, bounds: heightBounds)
+            updateMacExpandOffered(true)
+            applyScrollEnabled(result.scrolls, showIndicator: result.scrolls)
+            setFieldHeight(result.height, notify: notify, fromLayout: fromLayout, style: style)
+            return
+        }
+        let maxH = compactMaxH
         // [composer-expand] Two rows: the text's row is as tall as its lines (no 44 pt floor), so one short line doesn't
         // leave an empty band above the buttons.
         let h = max(expanded ? 0 : minFieldHeight, min(ceil(fitting), maxH)) + toolbarHeight
         let scrolls = fitting > maxH + 0.5
-        if textView.isScrollEnabled != scrolls { textView.isScrollEnabled = scrolls }
-        setFieldHeight(h, notify: notify, fromLayout: fromLayout)
+        if DeviceWord.isMac && Self.oneBox {
+            let offered = viewOnlyReason == nil && MacComposerExpandRules.offersExpand(
+                compactFitting: fitting, lineHeight: line, verticalInsets: compactInset.top + compactInset.bottom,
+                compactMaxHeight: compactMaxH, isExpanded: false, recorderActive: recorderTakesRow
+            )
+            updateMacExpandOffered(offered)
+        }
+        applyScrollEnabled(scrolls, showIndicator: false)
+        setFieldHeight(h, notify: notify, fromLayout: fromLayout, style: style)
     }
 
-    private func setFieldHeight(_ h: CGFloat, notify: Bool, fromLayout: Bool) {
-        guard abs(h - fieldHeight) > 0.5 else { return }
+    private func applyScrollEnabled(_ scrolls: Bool, showIndicator: Bool) {
+        if textView.showsVerticalScrollIndicator != showIndicator { textView.showsVerticalScrollIndicator = showIndicator }
+        // While a spring expand/collapse is in flight, defer disabling scroll until completion so contentOffset can
+        // animate smoothly to zero instead of snapping on frame 0.
+        if !scrolls, textView.isScrollEnabled, (textView as? ComposerTextView)?.isAnimatingHeight == true {
+            pendingScrollEnabled = false
+            return
+        }
+        pendingScrollEnabled = nil
+        if textView.isScrollEnabled != scrolls { textView.isScrollEnabled = scrolls }
+    }
+
+    private func setFieldHeight(_ h: CGFloat, notify: Bool, fromLayout: Bool, style: HeightChangeStyle = .line) {
+        let changed = abs(h - fieldHeight) > 0.5
+        guard changed || style == .expandToggle else { return }
         fieldHeight = h
+        heightChangeStyle = style
         invalidateIntrinsicContentSize()
+        setNeedsLayout()
         guard notify else { return }
         if fromLayout {
             DispatchQueue.main.async { [weak self] in self?.onHeightChange?() }
@@ -1333,6 +1417,330 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             onHeightChange?()
         }
     }
+
+    // MARK: [mac] Inline smooth expand & top-edge resize
+
+    /// Whether the Mac message box is currently expanded into its spacious full-width editor view.
+    private(set) var isMacExpanded = false
+    /// Whether the Mac composer can be expanded right now (for menu bar validation and shortcuts).
+    var canToggleMacExpand: Bool { DeviceWord.isMac && Self.oneBox && recorderContent == nil && viewOnlyReason == nil && !isHidden }
+    private var macBoxExpanded: Bool { DeviceWord.isMac && Self.oneBox && isMacExpanded && recorderContent == nil && viewOnlyReason == nil }
+    private var macExpandedToolbarHeight: CGFloat { macBoxExpanded ? ChatMetrics.control + controlPad : 0 }
+    private var macCustomExpandedHeight: CGFloat?
+    private var macExpandOffered = false
+    private var pendingScrollEnabled: Bool?
+    private var pendingScrollOffset: CGFloat?
+    private weak var reflowSnapshot: UIView?
+    #if targetEnvironment(macCatalyst)
+    private let macExpandButton = MacComposerExpandButton()
+    private let macResizeGrip = MacComposerResizeGrip()
+    private var dragStartHeight: CGFloat = 0
+    private var dragStartedExpanded = false
+    private var dragCompactHeight: CGFloat = 0
+    #endif
+
+    /// Toggles the Mac composer between its compact box and its expanded full-width editor.
+    func toggleMacExpanded() {
+        guard canToggleMacExpand else { return }
+        setMacExpanded(!isMacExpanded, animated: true)
+    }
+
+    /// Collapses the expanded Mac composer if open (e.g., on Escape). Returns true if it was expanded.
+    @discardableResult
+    func collapseMacExpanded(animated: Bool = true) -> Bool {
+        guard isMacExpanded else { return false }
+        setMacExpanded(false, animated: animated)
+        return true
+    }
+
+    /// Re-clamps expanded height when the chat pane's vertical height changes (e.g. Mac window resized shorter).
+    func refitMacExpandedIfNeeded() {
+        guard macBoxExpanded else { return }
+        recomputeHeight(notify: true, fromLayout: true, style: .interactive)
+    }
+
+    /// Called by `ChatViewController` right as a spring expand/collapse animation begins.
+    func beginHeightAnimation() {
+        (textView as? ComposerTextView)?.isAnimatingHeight = true
+    }
+
+    /// Called by `ChatViewController`'s 120 Hz `CADisplayLink` each frame during a spring expand/collapse animation.
+    /// Keeps both the text inset clip mask and the box drop shadow locked to live presentation bounds.
+    func syncLiveAnimationLayers() {
+        (textView as? ComposerTextView)?.syncLiveEdgeFade()
+        if !desktopBoxShadow.isHidden, let liveBounds = desktopBoxShadow.layer.presentation()?.bounds, !liveBounds.isEmpty {
+            let liveRadius = desktopBox.layer.presentation()?.cornerRadius ?? desktopBox.layer.cornerRadius
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            desktopBoxShadow.layer.shadowPath = UIBezierPath(roundedRect: liveBounds, cornerRadius: liveRadius).cgPath
+            CATransaction.commit()
+        }
+    }
+
+    /// Called by `ChatViewController` when the spring expand/collapse animation settles.
+    func finishHeightAnimation() {
+        (textView as? ComposerTextView)?.isAnimatingHeight = false
+        if !desktopBoxShadow.isHidden {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            desktopBoxShadow.layer.shadowPath = UIBezierPath(roundedRect: desktopBoxShadow.bounds, cornerRadius: desktopBox.layer.cornerRadius).cgPath
+            CATransaction.commit()
+        }
+        if let pending = pendingScrollEnabled {
+            pendingScrollEnabled = nil
+            if textView.isScrollEnabled != pending { textView.isScrollEnabled = pending }
+        }
+    }
+
+    private func collapseMacExpandForSend() {
+        isMacExpanded = false
+        macCustomExpandedHeight = nil
+        pendingScrollOffset = 0
+        #if targetEnvironment(macCatalyst)
+        macExpandButton.setExpanded(false, animated: true)
+        macResizeGrip.showsRestingPill = false
+        #endif
+    }
+
+    private func macHeightBounds(compactMaxH: CGFloat) -> MacComposerExpandRules.HeightBounds {
+        let room = macAvailableHeight?() ?? max(dp(360), (superview?.bounds.height ?? window?.bounds.height ?? 720) - dp(100))
+        return MacComposerExpandRules.heightBounds(availableRoom: room, extraHeight: chipExtra + topAccessoryHeight + editExtra,
+                                                   compactMaxHeight: compactMaxH, controlHeight: ChatMetrics.control)
+    }
+
+    private func updateMacExpandOffered(_ offered: Bool) {
+        guard offered != macExpandOffered else { return }
+        macExpandOffered = offered
+        #if targetEnvironment(macCatalyst)
+        let animate = window != nil && !HQMotion.reduced
+        if offered {
+            macExpandButton.isHidden = false
+            macResizeGrip.isHidden = false
+            if animate {
+                macExpandButton.transform = CGAffineTransform(scaleX: 0.86, y: 0.86)
+                UIView.animate(withDuration: HQMotion.quick, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {   // motion-ok: guarded by !HQMotion.reduced
+                    self.macExpandButton.alpha = 1
+                    self.macExpandButton.transform = .identity
+                }
+            } else {
+                macExpandButton.alpha = 1
+                macExpandButton.transform = .identity
+            }
+        } else {
+            macResizeGrip.isHidden = true
+            if animate {
+                UIView.animate(withDuration: HQMotion.quick, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseIn]) {   // motion-ok: guarded by !HQMotion.reduced
+                    self.macExpandButton.alpha = 0
+                    self.macExpandButton.transform = CGAffineTransform(scaleX: 0.86, y: 0.86)
+                } completion: { _ in
+                    if !self.macExpandOffered {
+                        self.macExpandButton.isHidden = true
+                        self.macExpandButton.transform = .identity
+                    }
+                }
+            } else {
+                macExpandButton.alpha = 0
+                macExpandButton.isHidden = true
+                macExpandButton.transform = .identity
+            }
+        }
+        #endif
+    }
+
+    private func layoutMacExpandControls(side: CGFloat, rowTop: CGFloat) {
+        #if targetEnvironment(macCatalyst)
+        guard DeviceWord.isMac, Self.oneBox, !recorderTakesRow, viewOnlyReason == nil else {
+            macExpandButton.isHidden = true
+            macResizeGrip.isHidden = true
+            return
+        }
+        let boxTop = rowTop - dp(3) + boxTrim
+        let btnSize = dp(30)
+        let bx = (primaryButton.frame.midX - btnSize / 2).rounded()
+        let by = (boxTop + dp(10)).rounded()
+        macExpandButton.frame = CGRect(x: bx, y: by, width: btnSize, height: btnSize)
+        let gripLead = side - boxOutset + dp(24)
+        let gripTrail = macExpandButton.frame.minX - dp(10)
+        macResizeGrip.frame = CGRect(x: gripLead, y: boxTop - dp(4), width: max(0, gripTrail - gripLead), height: dp(12))
+        macResizeGrip.showsRestingPill = macBoxExpanded
+        #endif
+    }
+
+    /// Smoothly switches the Mac composer between compact and expanded states while preserving scroll position & caret.
+    func setMacExpanded(_ want: Bool, animated: Bool, customHeight: CGFloat? = nil) {
+        guard DeviceWord.isMac, Self.oneBox else { return }
+        if want, recorderTakesRow || viewOnlyReason != nil { return }
+        let targetCustom = want ? customHeight : nil
+        guard want != isMacExpanded || targetCustom != macCustomExpandedHeight else { return }
+
+        let widthChanging = want != isMacExpanded
+        let oldOffset = textView.contentOffset.y
+        let oldContentH = textView.contentSize.height
+        let oldViewportH = textView.bounds.height
+        let lineH = textView.font?.lineHeight ?? 20
+        let wasAtBottom = oldContentH > oldViewportH + 1 && (oldContentH - oldViewportH - oldOffset) <= max(dp(24), lineH * 1.2)
+        let oldRatio: CGFloat = {
+            let oldMax = max(0, oldContentH - oldViewportH)
+            return oldMax > 0.5 ? min(1, max(0, oldOffset / oldMax)) : 0
+        }()
+
+        // Capture a lightweight snapshot when the text column changes width so the reflow cross-dissolves seamlessly.
+        reflowSnapshot?.removeFromSuperview()
+        reflowSnapshot = nil
+        var fadeSnapshot: UIView?
+        if animated && widthChanging && window != nil && !HQMotion.reduced && !textView.text.isEmpty,
+           let snap = textView.snapshotView(afterScreenUpdates: false) {
+            snap.isUserInteractionEnabled = false
+            snap.frame = textView.convert(textView.bounds, to: glassContainer.contentView)
+            glassContainer.contentView.addSubview(snap)
+            reflowSnapshot = snap
+            fadeSnapshot = snap
+        }
+
+        isMacExpanded = want
+        macCustomExpandedHeight = targetCustom
+        #if targetEnvironment(macCatalyst)
+        macExpandButton.setExpanded(want, animated: animated)
+        macResizeGrip.showsRestingPill = macBoxExpanded
+        #endif
+
+        if animated && window != nil && !HQMotion.reduced {
+            (textView as? ComposerTextView)?.isAnimatingHeight = true
+        }
+        recomputeHeight(notify: false, style: animated ? .expandToggle : .line)
+
+        // Compute the smooth target scroll offset for the new viewport size and width so the user keeps their place.
+        let rowWidth = bounds.width > 0 ? bounds.width : (superview?.bounds.width ?? window?.bounds.width ?? 0)
+        let side = window == nil ? ChatMetrics.composerSideDown : sideInset.rounded()
+        let geometry = rowGeometry(width: rowWidth, side: side)
+        let newTextW = rowWidth > 0 ? textWidth(fieldW: geometry.fieldW) : 280 - 2 * ChatMetrics.fieldPadH
+        let newContentH = textView.sizeThatFits(CGSize(width: newTextW, height: .greatestFiniteMagnitude)).height
+        let newViewportH = max(1, fieldHeight - max(toolbarHeight, macExpandedToolbarHeight))
+        let newMaxOffset = max(0, newContentH - newViewportH)
+        let caretRect = textView.selectedTextRange.map { textView.caretRect(for: $0.end) }
+        let approxOffset = widthChanging ? oldRatio * newMaxOffset : oldOffset
+        let inset = textInsets
+        pendingScrollOffset = MacComposerExpandRules.targetScrollOffset(
+            currentOffset: approxOffset, contentHeight: newContentH, viewportHeight: newViewportH,
+            caretMinY: widthChanging ? nil : caretRect?.minY, caretMaxY: widthChanging ? nil : caretRect?.maxY,
+            topInset: inset.top, bottomInset: inset.bottom, wasAtBottom: wasAtBottom
+        )
+
+        heightChangeStyle = animated ? .expandToggle : .line
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
+        if let onHeightChange {
+            onHeightChange()
+        } else {
+            layoutIfNeeded()
+            finishHeightAnimation()
+        }
+
+        if let snap = fadeSnapshot {
+            textView.alpha = 0.25
+            UIView.animate(withDuration: 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {   // motion-ok: opacity cross-dissolve, guarded by !HQMotion.reduced
+                snap.alpha = 0
+            } completion: { [weak self, weak snap] _ in
+                snap?.removeFromSuperview()
+                if self?.reflowSnapshot === snap { self?.reflowSnapshot = nil }
+            }
+            UIView.animate(withDuration: 0.18, delay: 0.02, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {   // motion-ok: opacity cross-dissolve, guarded by !HQMotion.reduced
+                self.textView.alpha = 1
+            }
+        }
+    }
+
+    #if targetEnvironment(macCatalyst)
+    private func macResizeDragBegan() {
+        dragStartHeight = fieldHeight
+        dragStartedExpanded = isMacExpanded
+        // Measure current compact height so dragging back down knows where compact rests.
+        let rowWidth = bounds.width > 0 ? bounds.width : (superview?.bounds.width ?? window?.bounds.width ?? 0)
+        let side = window == nil ? ChatMetrics.composerSideDown : sideInset.rounded()
+        let compactGeo = compactRowGeometry(width: rowWidth, side: side)
+        let compactChip = macChipWidth(fieldW: compactGeo.fieldW)
+        let compactTextW = max(40, compactGeo.fieldW - 2 * ChatMetrics.fieldPadH - micInset - (compactChip > 0 ? compactChip + dp(10) : 0))
+        let line = textView.font?.lineHeight ?? 20
+        let compactInset = compactTextInsets
+        let compactMaxH = ceil(line * CGFloat(maxLines) + compactInset.top + compactInset.bottom)
+        if isMacExpanded {
+            let probe = UITextView()
+            probe.font = textView.font
+            probe.textContainerInset = compactInset
+            probe.textContainer.lineFragmentPadding = 0
+            probe.isScrollEnabled = false
+            probe.text = textView.text
+            let fit = probe.sizeThatFits(CGSize(width: compactTextW, height: .greatestFiniteMagnitude)).height
+            dragCompactHeight = max(minFieldHeight, min(ceil(fit), compactMaxH))
+        } else {
+            dragCompactHeight = fieldHeight
+        }
+    }
+
+    private func macResizeDragChanged(deltaUp: CGFloat) {
+        let line = textView.font?.lineHeight ?? 20
+        let compactInset = compactTextInsets
+        let compactMaxH = ceil(line * CGFloat(maxLines) + compactInset.top + compactInset.bottom)
+        let heightBounds = macHeightBounds(compactMaxH: compactMaxH)
+        let desired = dragStartHeight + deltaUp
+
+        if !isMacExpanded {
+            if deltaUp >= MacComposerExpandRules.dragEnterThreshold {
+                isMacExpanded = true
+                macCustomExpandedHeight = min(heightBounds.maxDrag, max(heightBounds.minDrag, desired))
+                macExpandButton.setExpanded(true, animated: true)
+                macResizeGrip.showsRestingPill = true
+                recomputeHeight(notify: true, style: .interactive)
+            } else {
+                let clamped = max(dragCompactHeight, min(dragCompactHeight + MacComposerExpandRules.dragEnterThreshold, desired))
+                setFieldHeight(clamped, notify: true, fromLayout: false, style: .interactive)
+            }
+            return
+        }
+
+        let clamped = floor(max(dragCompactHeight, min(heightBounds.maxDrag, desired)))
+        macCustomExpandedHeight = clamped
+        let textArea = max(0, clamped - macExpandedToolbarHeight)
+        let rowWidth = bounds.width > 0 ? bounds.width : (superview?.bounds.width ?? window?.bounds.width ?? 0)
+        let side = window == nil ? ChatMetrics.composerSideDown : sideInset.rounded()
+        let geometry = rowGeometry(width: rowWidth, side: side)
+        let fit = textView.sizeThatFits(CGSize(width: textWidth(fieldW: geometry.fieldW), height: .greatestFiniteMagnitude)).height
+        let scrolls = fit > textArea + 0.5
+        applyScrollEnabled(scrolls, showIndicator: scrolls)
+        setFieldHeight(clamped, notify: true, fromLayout: false, style: .interactive)
+    }
+
+    private func macResizeDragEnded(velocityY: CGFloat) {
+        let line = textView.font?.lineHeight ?? 20
+        let compactInset = compactTextInsets
+        let compactMaxH = ceil(line * CGFloat(maxLines) + compactInset.top + compactInset.bottom)
+        let heightBounds = macHeightBounds(compactMaxH: compactMaxH)
+        let outcome = MacComposerExpandRules.dragOutcome(height: fieldHeight, velocityY: velocityY,
+                                                         compactHeight: dragCompactHeight,
+                                                         startedExpanded: dragStartedExpanded, bounds: heightBounds)
+        switch outcome {
+        case .collapse:
+            if isMacExpanded {
+                setMacExpanded(false, animated: true)
+            } else {
+                recomputeHeight(notify: true, style: .expandToggle)
+            }
+        case .expand(let customHeight):
+            if isMacExpanded {
+                let target = customHeight ?? MacComposerExpandRules.expandedFieldHeight(
+                    textFitting: textView.sizeThatFits(CGSize(width: max(40, textView.bounds.width), height: .greatestFiniteMagnitude)).height,
+                    toolbarHeight: macExpandedToolbarHeight, customHeight: nil, bounds: heightBounds
+                ).height
+                macCustomExpandedHeight = customHeight
+                if abs(target - fieldHeight) > 0.5 {
+                    recomputeHeight(notify: true, style: .expandToggle)
+                }
+            } else {
+                setMacExpanded(true, animated: true, customHeight: customHeight)
+            }
+        }
+    }
+    #endif
 
     // MARK: Text
 
@@ -1361,14 +1769,14 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         if textView.isFirstResponder { textView.reloadInputViews() }
     }
 
-    private func textChanged() {
+    private func textChanged(style: HeightChangeStyle = .line) {
         // [m9/composer] A field holding nothing but leftover line breaks is blank again: the placeholder shows and Send
         // is off (web `return-line-break`; any number of stray Returns, docs/spec/3x-composer.md §2.2). Never while an
         // input method is composing.
         if textView.markedTextRange == nil, ComposerKeyboard.isLeftoverLineBreaks(textView.text ?? "") { textView.text = "" }
         applyOneTimeCodeHint()
         placeholderLabel.isHidden = !textView.text.isEmpty
-        recomputeHeight(notify: true)
+        recomputeHeight(notify: true, style: style)
         updatePrimary(animated: true)
         onTextChange?(textView.text)
         (editBanner as? ComposerFieldWatching)?.composerTextChanged(textView.text)   // [composer] Save off while blank
@@ -1540,10 +1948,12 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let boxes = [draftTextBox(), attachmentCount > 0 ? accessoryLiftBox?() : nil].compactMap { $0 }
         liftSource = boxes.isEmpty ? nil : boxes.dropFirst().reduce(boxes[0]) { $0.union($1) }
         defer { liftSource = nil }
+        let wasMacExpanded = isMacExpanded
+        if wasMacExpanded { collapseMacExpandForSend() }
         textView.text = ""
         // Clearing a field mid-autocorrect leaves the keyboard's suggestion state stale; reset it.
         textView.unmarkText()
-        textChanged()
+        textChanged(style: wasMacExpanded ? .expandToggle : .line)
         onSend?(text)
     }
 

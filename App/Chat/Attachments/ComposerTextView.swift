@@ -28,28 +28,44 @@ final class ComposerTextView: UITextView {
     /// At accessibility sizes, while the draft scrolls, the lines under the top and bottom insets fade out: a line the
     /// scroll cut through showed half drawn against the field's rounded edge.
     private var edgeFade: CAGradientLayer?
+    /// [mac] True while the composer box is running an expand/collapse spring animation: keeps the inset clip mask
+    /// locked to the live presentation bounds so it never snaps to the target height on frame 0.
+    var isAnimatingHeight = false {
+        didSet {
+            if isAnimatingHeight != oldValue, !isAnimatingHeight {
+                updateEdgeFade()
+            }
+        }
+    }
 
     override var isScrollEnabled: Bool {
         didSet {
-            if !isScrollEnabled, contentOffset != .zero { contentOffset = .zero }
+            if !isScrollEnabled, !isAnimatingHeight, contentOffset != .zero { contentOffset = .zero }
             if isScrollEnabled != oldValue { setNeedsLayout() }
         }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if !isScrollEnabled, contentOffset != .zero {
+        if !isScrollEnabled, !isAnimatingHeight, contentOffset != .zero {
             contentOffset = .zero
         }
         settleOnLastLine()
         updateEdgeFade()   // a scroll view lays out on every scroll: the mask follows the visible bounds
     }
 
+    /// [mac] Syncs the inset clip mask to the live animated bounds during a spring expand/collapse (called from a
+    /// `CADisplayLink` each frame).
+    func syncLiveEdgeFade() {
+        guard isAnimatingHeight else { return }
+        updateEdgeFade(liveBounds: layer.presentation()?.bounds)
+    }
+
     /// UIKit scrolls only the caret's own line into view, not the inset under it: with the caret on the last line the
     /// field stopped short of its foot, the line's descenders cut at the edge and half a line showing at the top. Close
     /// to the foot with the caret on the last line, the field goes the rest of the way.
     private func settleOnLastLine() {
-        guard isScrollEnabled, isFirstResponder, !isTracking, !isDecelerating, let end = selectedTextRange?.end else { return }
+        guard isScrollEnabled, !isAnimatingHeight, isFirstResponder, !isTracking, !isDecelerating, let end = selectedTextRange?.end else { return }
         let bottom = max(0, contentSize.height - bounds.height + adjustedContentInset.bottom)
         let caret = caretRect(for: end)
         let short = bottom - contentOffset.y
@@ -63,26 +79,31 @@ final class ComposerTextView: UITextView {
     /// [mac] The draft is clipped at the text's insets whenever it scrolls (not only at accessibility sizes).
     private static var clipsAtInsets: Bool { DeviceWord.isMac }
 
-    private func updateEdgeFade() {
-        guard isScrollEnabled, Self.clipsAtInsets || traitCollection.preferredContentSizeCategory.isAccessibilityCategory,
-              bounds.height > 0 else {
+    private func updateEdgeFade(liveBounds: CGRect? = nil) {
+        let activeBounds = liveBounds ?? (isAnimatingHeight ? (layer.presentation()?.bounds ?? bounds) : bounds)
+        let needsMask = (isScrollEnabled || (isAnimatingHeight && Self.clipsAtInsets))
+            && (Self.clipsAtInsets || traitCollection.preferredContentSizeCategory.isAccessibilityCategory)
+            && activeBounds.height > 1
+        guard needsMask else {
             if edgeFade != nil { layer.mask = nil; edgeFade = nil }
             return
         }
         let fade = edgeFade ?? CAGradientLayer()
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        let h = bounds.height
+        let h = activeBounds.height
         // The cut line is up to a whole line tall, not just the inset: the band covers the inset and most of a line, and
         // only on a side where the draft goes on past the edge.
         let band = min(0.3, (textContainerInset.top + (font?.lineHeight ?? 20) * 0.7) / h)
-        let above = contentOffset.y > -adjustedContentInset.top + 0.5
-        let below = contentOffset.y < contentSize.height - h + adjustedContentInset.bottom - 0.5
+        let offsetY = activeBounds.origin.y
+        let above = offsetY > -adjustedContentInset.top + 0.5
+        let below = offsetY < contentSize.height - h + adjustedContentInset.bottom - 0.5
         let top = above ? band : 0, bottom = below ? band : 0
-        fade.frame = bounds
+        fade.frame = activeBounds
         if Self.clipsAtInsets, !traitCollection.preferredContentSizeCategory.isAccessibilityCategory {
             // [mac] A scrolled draft's top line was cut flush at the box's edge: the lines stop at the box's inner
             // padding (the text's own inset), top and foot, as a clean edge.
-            let clipTop = above ? textContainerInset.top / h : 0, clipBottom = below ? textContainerInset.bottom / h : 0
+            let clipTop = min(0.45, above ? textContainerInset.top / h : 0)
+            let clipBottom = min(0.45, below ? textContainerInset.bottom / h : 0)
             let clear = UIColor.clear.cgColor, black = UIColor.black.cgColor
             fade.colors = [clear, clear, black, black, clear, clear]
             fade.locations = [0, NSNumber(value: clipTop), NSNumber(value: clipTop), NSNumber(value: 1 - clipBottom),
