@@ -21,9 +21,27 @@ enum OpenClawConfigScreen {
 
 @MainActor @Observable
 final class OpenClawConfigModel {
+    enum Mode: String, CaseIterable, Identifiable {
+        case form = "Settings Form"
+        case raw = "JSON5"
+        var id: String { rawValue }
+    }
+
+    struct SchemaField: Identifiable, Hashable {
+        var id: String
+        var title: String
+        var description: String
+        var type: String
+        var valueText: String
+        var boolValue: Bool
+    }
+
     @ObservationIgnored let client: any GatewayClient
     @ObservationIgnored let account: GatewayAccount
 
+    var mode: Mode = .form
+    var searchQuery = ""
+    var schemaFields: [SchemaField] = []
     var path = ""
     var valid = true
     var exists = false
@@ -43,6 +61,14 @@ final class OpenClawConfigModel {
 
     var isDirty: Bool { rawText != originalText }
 
+    var filteredFields: [SchemaField] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return schemaFields }
+        return schemaFields.filter {
+            $0.id.lowercased().contains(q) || $0.title.lowercased().contains(q) || $0.description.lowercased().contains(q)
+        }
+    }
+
     func load() async {
         loading = true
         errorMessage = nil
@@ -53,6 +79,7 @@ final class OpenClawConfigModel {
             valid = res["valid"]?.bool ?? true
             exists = res["exists"]?.bool ?? false
             baseHash = res["hash"]?.string ?? res["configRevisionHash"]?.string
+            let parsedObj = (res["config"] ?? res["parsed"])?.object ?? [:]
             if let raw = res["raw"]?.string {
                 rawText = raw
             } else if let cfg = res["config"] ?? res["parsed"], let data = try? cfg.encoded(),
@@ -65,9 +92,46 @@ final class OpenClawConfigModel {
             issues = (res["issues"]?.array ?? []).compactMap { item in
                 item["message"]?.string ?? item.string
             }
+            if let schemaRes = try? await client.call("config.schema", .object([:]), timeout: .seconds(15)) {
+                let props = schemaRes["schema"]?["properties"]?.object ?? [:]
+                let hints = schemaRes["uiHints"]?.object ?? [:]
+                schemaFields = props.keys.sorted().map { key in
+                    let p = props[key]?.object ?? [:]
+                    let hint = hints[key]?.object
+                    let type = p["type"]?.string ?? "object"
+                    let val = parsedObj[key]
+                    let valText: String
+                    if let s = val?.string { valText = s }
+                    else if let b = val?.bool { valText = b ? "true" : "false" }
+                    else if let n = val?.double { valText = String(n) }
+                    else if let val, let data = try? val.encoded() { valText = String(decoding: data, as: UTF8.self) }
+                    else { valText = "" }
+                    return SchemaField(
+                        id: key,
+                        title: hint?["label"]?.string ?? p["title"]?.string ?? key.capitalized,
+                        description: hint?["description"]?.string ?? p["description"]?.string ?? "",
+                        type: type,
+                        valueText: valText,
+                        boolValue: val?.bool ?? false
+                    )
+                }
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    func patchBoolField(_ field: SchemaField, value: Bool) async {
+        saving = true; errorMessage = nil; noticeMessage = nil; defer { saving = false }
+        do {
+            let patch: JSONValue = .object([field.id: .bool(value)])
+            let raw = String(decoding: try patch.encoded(), as: UTF8.self)
+            var params: [String: JSONValue] = ["raw": .string(raw)]
+            if let baseHash, !baseHash.isEmpty { params["baseHash"] = .string(baseHash) }
+            _ = try await client.call("config.patch", .object(params), timeout: .seconds(20))
+            noticeMessage = "Updated \(field.title)."
+            await load()
+        } catch { errorMessage = error.localizedDescription }
     }
 
     func save(apply: Bool) async {
@@ -137,6 +201,11 @@ struct OpenClawConfigView: View {
                 HQSectionLabel { Text("OpenClaw Configuration") }
             }
 
+            Section {
+                HQSegmentedPicker("Editor", options: OpenClawConfigModel.Mode.allCases.map { ($0.rawValue, $0) }, selection: $model.mode)
+                    .labelsHidden()
+            }
+
             if !model.issues.isEmpty {
                 Section {
                     ForEach(model.issues, id: \.self) { issue in
@@ -147,32 +216,76 @@ struct OpenClawConfigView: View {
                 }
             }
 
-            Section {
-                TextEditor(text: $model.rawText)
-                    .font(Font.hqSystem(.footnote, design: .monospaced))
-                    .foregroundStyle(Color.hqLabel)
-                    .frame(minHeight: 320)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-            } header: {
-                HQSectionLabel { Text("JSON5 Config") }
-            } footer: {
-                Text("Sensitive values are redacted by the gateway. Saving sends the current config revision hash to prevent overwriting concurrent changes.")
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(Color.hqLabel2)
-            }
-
-            Section {
-                Button(model.saving ? "Applying…" : "Save & Apply Config") {
-                    Task { await model.save(apply: true) }
+            if model.mode == .form {
+                Section {
+                    TextField("Search config sections…", text: $model.searchQuery)
+                        .font(Font.hq(.body))
                 }
-                .disabled(!model.isDirty || model.saving || model.loading)
-
-                if model.isDirty {
-                    Button("Revert Unsaved Changes", role: .destructive) {
-                        model.rawText = model.originalText
+                Section {
+                    if model.filteredFields.isEmpty {
+                        Text("No schema sections matched. Switch to JSON5 to edit raw configuration directly.")
+                            .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+                    } else {
+                        ForEach(model.filteredFields) { field in
+                            VStack(alignment: .leading, spacing: 4) {
+                                if field.type == "boolean" {
+                                    Toggle(field.title, isOn: Binding(
+                                        get: { field.boolValue },
+                                        set: { on in Task { await model.patchBoolField(field, value: on) } }
+                                    ))
+                                    .font(Font.hq(.body))
+                                    .disabled(model.saving)
+                                } else {
+                                    HStack {
+                                        Text(field.title).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
+                                        Spacer()
+                                        Text(field.type).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel3)
+                                    }
+                                    if !field.valueText.isEmpty {
+                                        Text(field.valueText)
+                                            .font(Font.hqSystem(.caption, design: .monospaced))
+                                            .foregroundStyle(Color.hqLabel2)
+                                            .lineLimit(2)
+                                    }
+                                }
+                                if !field.description.isEmpty {
+                                    Text(field.description).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
                     }
-                    .disabled(model.saving)
+                } header: {
+                    HQSectionLabel { Text("Schema Sections (\(model.filteredFields.count))") }
+                }
+            } else {
+                Section {
+                    TextEditor(text: $model.rawText)
+                        .font(Font.hqSystem(.footnote, design: .monospaced))
+                        .foregroundStyle(Color.hqLabel)
+                        .frame(minHeight: 320)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                } header: {
+                    HQSectionLabel { Text("JSON5 Config") }
+                } footer: {
+                    Text("Sensitive values are redacted by the gateway. Saving sends the current config revision hash to prevent overwriting concurrent changes.")
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
+                }
+
+                Section {
+                    Button(model.saving ? "Applying…" : "Save & Apply Config") {
+                        Task { await model.save(apply: true) }
+                    }
+                    .disabled(!model.isDirty || model.saving || model.loading)
+
+                    if model.isDirty {
+                        Button("Revert Unsaved Changes", role: .destructive) {
+                            model.rawText = model.originalText
+                        }
+                        .disabled(model.saving)
+                    }
                 }
             }
         }
@@ -419,9 +532,32 @@ enum OpenClawExecApprovalsScreen {
 
 @MainActor @Observable
 final class OpenClawExecApprovalsModel {
+    enum Tab: String, CaseIterable, Identifiable {
+        case policy = "Policy"
+        case grants = "Standing Grants"
+        case history = "History"
+        var id: String { rawValue }
+    }
+
+    struct GrantRow: Identifiable, Hashable {
+        var id: String
+        var command: String
+        var agentId: String
+        var useCount: Int
+        var revoked: Bool
+    }
+
+    struct HistoryRow: Identifiable, Hashable {
+        var id: String
+        var status: String
+        var decision: String?
+        var reason: String
+    }
+
     @ObservationIgnored let client: any GatewayClient
     @ObservationIgnored let account: GatewayAccount
 
+    var tab: Tab = .policy
     var path = ""
     var exists = false
     var baseHash: String?
@@ -430,6 +566,8 @@ final class OpenClawExecApprovalsModel {
     var ask = "on-miss"
     var askFallback = "deny"
     var autoAllowSkills = false
+    var grants: [GrantRow] = []
+    var history: [HistoryRow] = []
     var loading = false
     var saving = false
     var errorMessage: String?
@@ -458,6 +596,38 @@ final class OpenClawExecApprovalsModel {
         } catch {
             errorMessage = error.localizedDescription
         }
+        if let g = try? await client.call("exec.approval.grants.list", .object(["limit": .number(100)]), timeout: .seconds(15)) {
+            grants = (g["grants"]?.array ?? []).compactMap { row in
+                guard let id = row["grantId"]?.string else { return nil }
+                return GrantRow(
+                    id: id,
+                    command: row["command"]?.string ?? id,
+                    agentId: row["agentId"]?.string ?? "",
+                    useCount: row["useCount"]?.int ?? 0,
+                    revoked: row["revokedAtMs"] != nil && !(row["revokedAtMs"]?.isNull ?? true)
+                )
+            }
+        }
+        if let h = try? await client.call("approval.history", .object(["limit": .number(50)]), timeout: .seconds(15)) {
+            history = (h["items"]?.array ?? []).compactMap { row in
+                guard let id = row["id"]?.string else { return nil }
+                return HistoryRow(
+                    id: id,
+                    status: row["status"]?.string ?? "unknown",
+                    decision: row["decision"]?.string,
+                    reason: row["reason"]?.string ?? ""
+                )
+            }
+        }
+    }
+
+    func revokeGrant(_ grant: GrantRow) async {
+        saving = true; errorMessage = nil; noticeMessage = nil; defer { saving = false }
+        do {
+            _ = try await client.call("exec.approval.grants.revoke", .object(["grantId": .string(grant.id)]), timeout: .seconds(15))
+            noticeMessage = "Revoked standing grant."
+            await load()
+        } catch { errorMessage = error.localizedDescription }
     }
 
     func save() async {
@@ -509,42 +679,100 @@ struct OpenClawExecApprovalsView: View {
             }
 
             Section {
-                Picker("Security Mode", selection: $model.security) {
-                    Text("Deny").tag("deny")
-                    Text("Allowlist").tag("allowlist")
-                    Text("Full").tag("full")
-                }
-                .font(Font.hq(.body))
-
-                Picker("Prompt Mode", selection: $model.ask) {
-                    Text("Off").tag("off")
-                    Text("On Miss").tag("on-miss")
-                    Text("Always").tag("always")
-                }
-                .font(Font.hq(.body))
-
-                Picker("Fallback When Unattended", selection: $model.askFallback) {
-                    Text("Deny").tag("deny")
-                    Text("Allowlist").tag("allowlist")
-                    Text("Full").tag("full")
-                }
-                .font(Font.hq(.body))
-
-                Toggle("Auto-Allow Skill Binaries", isOn: $model.autoAllowSkills)
-                    .font(Font.hq(.body))
-            } header: {
-                HQSectionLabel { Text("Default Command Execution Policy") }
-            } footer: {
-                Text("Controls how OpenClaw prompts before running shell commands on the gateway or companion nodes.")
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(Color.hqLabel2)
+                HQSegmentedPicker("View", options: OpenClawExecApprovalsModel.Tab.allCases.map { ($0.rawValue, $0) }, selection: $model.tab)
+                    .labelsHidden()
             }
 
-            Section {
-                Button(model.saving ? "Saving…" : "Save Approval Policy") {
-                    Task { await model.save() }
+            switch model.tab {
+            case .policy:
+                Section {
+                    Picker("Security Mode", selection: $model.security) {
+                        Text("Deny").tag("deny")
+                        Text("Allowlist").tag("allowlist")
+                        Text("Full").tag("full")
+                    }
+                    .font(Font.hq(.body))
+
+                    Picker("Prompt Mode", selection: $model.ask) {
+                        Text("Off").tag("off")
+                        Text("On Miss").tag("on-miss")
+                        Text("Always").tag("always")
+                    }
+                    .font(Font.hq(.body))
+
+                    Picker("Fallback When Unattended", selection: $model.askFallback) {
+                        Text("Deny").tag("deny")
+                        Text("Allowlist").tag("allowlist")
+                        Text("Full").tag("full")
+                    }
+                    .font(Font.hq(.body))
+
+                    Toggle("Auto-Allow Skill Binaries", isOn: $model.autoAllowSkills)
+                        .font(Font.hq(.body))
+                } header: {
+                    HQSectionLabel { Text("Default Command Execution Policy") }
+                } footer: {
+                    Text("Controls how OpenClaw prompts before running shell commands on the gateway or companion nodes.")
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
                 }
-                .disabled(model.saving || model.loading)
+
+                Section {
+                    Button(model.saving ? "Saving…" : "Save Approval Policy") {
+                        Task { await model.save() }
+                    }
+                    .disabled(model.saving || model.loading)
+                }
+
+            case .grants:
+                Section {
+                    if model.grants.isEmpty {
+                        Text("No standing exec approval grants.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+                    } else {
+                        ForEach(model.grants) { g in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(g.command).font(Font.hqSystem(.footnote, design: .monospaced)).foregroundStyle(Color.hqLabel)
+                                    Text("\(g.agentId) · used \(g.useCount)x" + (g.revoked ? " · revoked" : ""))
+                                        .font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+                                }
+                                Spacer()
+                                if !g.revoked {
+                                    Button("Revoke", role: .destructive) { Task { await model.revokeGrant(g) } }
+                                        .font(Font.hq(.caption)).disabled(model.saving)
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    HQSectionLabel { Text("Standing Exec Grants (\(model.grants.count))") }
+                }
+
+            case .history:
+                Section {
+                    if model.history.isEmpty {
+                        Text("No recent approval history.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+                    } else {
+                        ForEach(model.history) { item in
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack {
+                                    Text(item.status.capitalized)
+                                        .font(Font.hq(.subheadline).weight(.medium))
+                                        .foregroundStyle(item.status == "allowed" ? Color.hqGreen : Color.hqOrange)
+                                    Spacer()
+                                    if let d = item.decision {
+                                        Text(d).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+                                    }
+                                }
+                                if !item.reason.isEmpty {
+                                    Text(item.reason).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    HQSectionLabel { Text("Approval Ledger (\(model.history.count))") }
+                }
             }
         }
         .listStyle(.insetGrouped)

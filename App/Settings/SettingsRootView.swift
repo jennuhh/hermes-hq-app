@@ -915,7 +915,12 @@ struct SettingsRootView: View {
     static func movedFromMore() -> [MoreRow] {
         let isOpenClaw = MainTabController.current?.pages?.account?.isOpenClaw == true
         let ids = isOpenClaw
-            ? ["openclaw-config", "openclaw-secrets", "openclaw-approvals", "openclaw-voice", "openclaw-skills", "messaging", "profiles", "command-center", "import-sessions"]
+            ? [
+                "openclaw-models", "openclaw-search", "openclaw-config", "openclaw-secrets", "openclaw-approvals",
+                "openclaw-voice", "openclaw-skills", "openclaw-plugins", "openclaw-mcp", "messaging",
+                "openclaw-memory", "openclaw-systems", "openclaw-custodian", "openclaw-meetings",
+                "openclaw-profile", "openclaw-live", "openclaw-debug", "profiles", "command-center", "import-sessions",
+            ]
             : ["profiles", "messaging", "webhooks", "import-sessions"]
         let rows = MainTabController.current?.pages?.moreSections().flatMap { $0.rows() } ?? []
         return ids.compactMap { id in rows.first { $0.id == id && !$0.dimmed } }
@@ -1308,11 +1313,19 @@ struct SettingsRootView: View {
 
             if model.isOpenClaw, let app = model.services as? AppModel, let client = app.gateway, let account = app.account {
                 Section {
+                    NavRow(title: "Model Providers", systemImage: "cpu") {
+                        router.push(OpenClawModelsScreen.make(client: client, account: account))
+                    }
+                    .accessibilityIdentifier("settings.openclaw.models")
+                    NavRow(title: "Web Search", systemImage: "globe") {
+                        router.push(OpenClawWebSearchScreen.make(client: client, account: account))
+                    }
+                    .accessibilityIdentifier("settings.openclaw.search")
                     NavRow(title: "Gateway Config", systemImage: "slider.horizontal.3") {
                         router.push(OpenClawConfigScreen.make(client: client, account: account))
                     }
                     .accessibilityIdentifier("settings.openclaw.config")
-                    NavRow(title: "Exec Approvals", systemImage: "checkmark.shield") {
+                    NavRow(title: "Exec Approvals & Grants", systemImage: "checkmark.shield") {
                         router.push(OpenClawExecApprovalsScreen.make(client: client, account: account))
                     }
                     .accessibilityIdentifier("settings.openclaw.approvals")
@@ -1328,6 +1341,10 @@ struct SettingsRootView: View {
                         router.push(OpenClawGatewayControlScreen.make(client: client, account: account, initialTab: .status))
                     }
                     .accessibilityIdentifier("settings.openclaw.status")
+                    NavRow(title: "Debug & Diagnostics", systemImage: "ant") {
+                        router.push(OpenClawDebugScreen.make(client: client, account: account))
+                    }
+                    .accessibilityIdentifier("settings.openclaw.debug")
                 } header: { HQSectionLabel {
                     Text("OpenClaw")
                 } }
@@ -1340,27 +1357,59 @@ struct SettingsRootView: View {
                     router.push(OpenClawSecretsScreen.make(client: client, account: account))
                 }
                 .accessibilityIdentifier("settings.openclaw.secrets")
+                NavRow(title: "Profile, GitHub & Artifacts", systemImage: "person.crop.square") {
+                    router.push(OpenClawProfileActivityScreen.make(client: client, account: account, bots: app.bots))
+                }
+                .accessibilityIdentifier("settings.openclaw.profile")
             } header: {
-                if !model.twoColumn { HQSectionLabel { Text("Secrets & Environment") } }
+                if !model.twoColumn { HQSectionLabel { Text("Secrets & Profile") } }
             }
         }
 
         if model.shows(.tools), model.isOpenClaw, let app = model.services as? AppModel, let client = app.gateway, let account = app.account {
             Section {
-                NavRow(title: "Skills & Tools", systemImage: "sparkles") {
+                NavRow(title: "Skills, Workshop & Tools", systemImage: "sparkles") {
                     router.push(OpenClawSkillsScreen.make(client: client, account: account))
                 }
                 .accessibilityIdentifier("settings.openclaw.skills")
-                NavRow(title: "Channels", systemImage: "message") {
+                NavRow(title: "Plugins", systemImage: "puzzlepiece.extension") {
+                    router.push(OpenClawPluginsScreen.make(client: client, account: account))
+                }
+                .accessibilityIdentifier("settings.openclaw.plugins")
+                NavRow(title: "MCP Servers & Apps", systemImage: "powerplug") {
+                    router.push(OpenClawMCPScreen.make(client: client, account: account))
+                }
+                .accessibilityIdentifier("settings.openclaw.mcp")
+                NavRow(title: "Channels & Pairing", systemImage: "message") {
                     router.push(OpenClawChannelsScreen.make(client: client, account: account))
                 }
                 .accessibilityIdentifier("settings.openclaw.channels")
+                NavRow(title: "Memory, Dreaming & Wiki", systemImage: "brain.head.profile") {
+                    router.push(OpenClawMemoryWikiScreen.make(client: client, account: account, bots: app.bots))
+                }
+                .accessibilityIdentifier("settings.openclaw.memory")
+                NavRow(title: "Systems, Workers & Worktrees", systemImage: "server.rack") {
+                    router.push(OpenClawSystemsWorktreesScreen.make(client: client, account: account))
+                }
+                .accessibilityIdentifier("settings.openclaw.systems")
+                NavRow(title: "Terminal, Browser & Desktop", systemImage: "apple.terminal") {
+                    router.push(OpenClawLiveWorkspaceScreen.make(client: client, account: account))
+                }
+                .accessibilityIdentifier("settings.openclaw.live")
+                NavRow(title: "Ask OpenClaw (Custodian)", systemImage: "wand.and.stars") {
+                    router.push(OpenClawCustodianScreen.make(client: client, account: account))
+                }
+                .accessibilityIdentifier("settings.openclaw.custodian")
+                NavRow(title: "Meetings & Logbook", systemImage: "text.bubble") {
+                    router.push(OpenClawMeetingsLogbookScreen.make(client: client, account: account))
+                }
+                .accessibilityIdentifier("settings.openclaw.meetings")
                 NavRow(title: "Agent Files & Workspace", systemImage: "folder") {
                     router.push(OpenClawAgentFilesScreen.make(client: client, account: account, bots: app.bots))
                 }
                 .accessibilityIdentifier("settings.openclaw.files")
             } header: {
-                if !model.twoColumn { HQSectionLabel { Text("Skills & Channels") } }
+                if !model.twoColumn { HQSectionLabel { Text("Skills, Plugins & Tools") } }
             }
         }
 

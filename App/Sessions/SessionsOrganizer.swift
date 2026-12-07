@@ -52,6 +52,7 @@ extension AppModel: SessionsServices {}
                 .action(MenuWords.share, "square.and.arrow.up") { [weak self] in self?.share(session) },
             ]
             let main: [BotMenuNode] = [
+                .action("Session Tools (Diff, PR, Branches)…", "wrench.and.screwdriver") { [weak self] in self?.openOpenClawSessionTools(session) },
                 .action("Rename…", "pencil") { [weak self] in self?.rename(session) },
                 .action("Compact Session", "arrow.down.right.and.arrow.up.left") { [weak self] in self?.compactOpenClawSession(session) },
                 .action("Reset Session…", "arrow.counterclockwise") { [weak self] in self?.resetOpenClawSession(session) },
@@ -266,6 +267,15 @@ extension AppModel: SessionsServices {}
     }
 
     /// OpenClaw native `sessions.reset`: clears the session's conversation history while keeping its session key.
+    private func openOpenClawSessionTools(_ session: SessionSummary) {
+        guard let host, let pages = services as? PagesServices, let client = pages.gateway, let account = pages.account else { return }
+        let page = OpenClawSessionWorkspaceScreen.make(client: client, account: account, sessionKey: session.id, title: SessionRowView.title(session))
+        let nav = UINavigationController(rootViewController: page)
+        page.navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: nil, action: nil)
+        page.navigationItem.leftBarButtonItem?.primaryAction = UIAction { [weak nav] _ in nav?.dismiss(animated: true) }
+        host.present(nav, animated: true)
+    }
+
     private func compactOpenClawSession(_ session: SessionSummary) {
         Task { @MainActor in
             do {

@@ -510,7 +510,7 @@ final class PagesTabs {
         tools += sections.filter { Self.toolSections.contains($0.id) }.flatMap { $0.rows() }
             .filter { $0.card == nil && TabChoice.pageIDs.contains($0.id) && !chosen.contains($0.id) && !tools.contains($0.id) }.map(\.id)
         let extraToolPages = account?.isOpenClaw == true
-            ? ["openclaw-skills", "messaging", "command-center", "openclaw-config", "openclaw-secrets", "openclaw-approvals"]
+            ? ["openclaw-skills", "openclaw-plugins", "openclaw-mcp", "messaging", "command-center", "openclaw-models", "openclaw-debug"]
             : Self.toolPages
         tools += extraToolPages.filter { rows[$0] != nil && !chosen.contains($0) && !tools.contains($0) }
         tools += sections.filter { $0.id == PluginPagesMore.section }.flatMap { $0.rows() }.map(\.id)
