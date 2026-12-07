@@ -281,6 +281,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
         if let count = ChatDemo.argument("-HQDemoChat").flatMap(Int.init) {
             Haptics.installProbeIfAsked()              // [tap-out] the demo chat counts cues too
             window.rootViewController = ChatDemo.makeRoot(count: count)
+            if let mode = UserDefaults.standard.string(forKey: "HQDebugAppearance") {   // [type] light/dark pictures
+                window.overrideUserInterfaceStyle = Theme.shared.style(for: mode == "dark" ? .dark : .light)
+            }
             window.makeKeyAndVisible()
             ThemeDebugHooks.openThemeOverDemo(window.rootViewController)   // [backdrop] Theme with no sign-in
             #if targetEnvironment(macCatalyst)

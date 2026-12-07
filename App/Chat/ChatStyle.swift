@@ -143,9 +143,10 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         errorTitle = font(.headline)
         errorBody = font(.subheadline)
         paragraphGap = (11.2 * body.pointSize / 17).rounded()
-        // The web's `min(1.625em, 30px)`: its 30 px cap is for a page whose text doesn't grow, so here the cap grows
-        // with the text (at Large, 28 pt, the same as the web); a marker wider than this widens its own list.
-        listIndent = min((1.625 * body.pointSize).rounded(), (30 * body.pointSize / 17).rounded())
+        // [type] 1.25 em (21 pt at Large, 19 on the Mac; was the web's 1.625 em, 28 pt): on the iPhone the wider
+        // indent pushed a short item's last word onto a line of its own. A marker wider than this ("10.") still
+        // widens its own list.
+        listIndent = (1.25 * body.pointSize).rounded()
     }
 
     /// Footnote-scaled copy for Markdown inside an extension slash command's output row (spec 1x §8.4): prose, bold,
