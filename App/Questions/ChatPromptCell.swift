@@ -38,6 +38,11 @@ import UIKit
     func askCardReply(_ card: AskCardRow, tapped button: DraftButton)
     /// [asks] Independent expansion toggle (e.g. `rowId|quote` or `rowId|reply`).
     func askCardToggle(rowId: String, key: String)
+    /// [alerts] Incoming Slack / external channel notification card actions (App/Alerts/ChatViewController+Alerts.swift).
+    func alertCardReply(_ card: MessageAlertCardRow)
+    func alertCardOpen(_ card: MessageAlertCardRow)
+    func alertCardThread(_ card: MessageAlertCardRow)
+    func alertCardToggle(rowId: String, key: String)
     /// [proactive-deck] Start or silently Hide a task from the proactive task deck.
     func proactiveDeck(_ card: ProactiveDeckRow, start task: ProactiveDeckCards.Task)
     func proactiveDeck(_ card: ProactiveDeckRow, hide task: ProactiveDeckCards.Task)
@@ -51,6 +56,10 @@ extension ChatPromptCellHandling {
     func travelAskHotel(_ card: HotelsCardRow, index: Int, ask: TravelCards.Ask) {}
     func travelFollowUp(rowId: String, text: String) {}
     func askCardToggle(rowId: String, key: String) { draftCardToggle(rowId: rowId) }
+    func alertCardReply(_ card: MessageAlertCardRow) {}
+    func alertCardOpen(_ card: MessageAlertCardRow) {}
+    func alertCardThread(_ card: MessageAlertCardRow) {}
+    func alertCardToggle(rowId: String, key: String) { draftCardToggle(rowId: rowId) }
     func proactiveDeck(_ card: ProactiveDeckRow, start task: ProactiveDeckCards.Task) {}
     func proactiveDeck(_ card: ProactiveDeckRow, hide task: ProactiveDeckCards.Task) {}
 }
@@ -89,6 +98,8 @@ final class ChatPromptCell: ChatBaseCell {
     var travelViews = TravelCellViews()
     /// [asks] The ask card's view, made on first use (App/Asks/ChatPromptCell+Asks.swift).
     var askViews = AskCellViews()
+    /// [alerts] Rich Slack / channel notification card view, made on first use (App/Alerts/ChatPromptCell+Alerts.swift).
+    var alertViews = AlertCellViews()
     /// [proactive-deck] The swipeable proactive task deck view, made on first use.
     var proactiveDeckViews = ProactiveDeckCellViews()
     private var baseAccessibility = ""
@@ -195,6 +206,7 @@ final class ChatPromptCell: ChatBaseCell {
         resetShopping()   // [shopping]
         resetTravel()     // [travel]
         resetAsk()        // [asks]
+        resetAlert()      // [alerts]
         resetProactiveDeck()   // [proactive-deck]
     }
 
@@ -219,7 +231,7 @@ final class ChatPromptCell: ChatBaseCell {
                 v.set(layout: nil)
             }
         }
-        usesDecisionSurface = (l.ask != nil || l.draft != nil)
+        usesDecisionSurface = (l.ask != nil || l.draft != nil || l.alert != nil)
         if let frame = l.cardFrame {
             card.isHidden = false
             card.frame = frame
@@ -267,6 +279,7 @@ final class ChatPromptCell: ChatBaseCell {
         configureShopping(spec, l)   // [shopping]
         configureTravel(spec, l)     // [travel]
         configureAsk(spec, l)        // [asks]
+        configureAlert(spec, l)      // [alerts]
         configureProactiveDeck(spec, l)   // [proactive-deck]
 
         guard case .approval(let a) = spec.kind, let al = l.approval else {
@@ -321,6 +334,7 @@ final class ChatPromptCell: ChatBaseCell {
                     contentView.accessibilityElements = shoppingAccessibility(card: card)   // [shopping]
                         ?? travelAccessibility()                                           // [travel]
                         ?? askAccessibility(card: card)                                    // [asks]
+                        ?? alertAccessibility(card: card)                                  // [alerts]
                         ?? proactiveDeckAccessibility()                                    // [proactive-deck]
                         ?? ([card] + (answerNow.isHidden ? [] : [answerNow]))
                 }
@@ -746,7 +760,7 @@ final class ChatPromptCell: ChatBaseCell {
 extension ChatPromptCell: UIContextMenuInteractionDelegate {
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                 configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-        guard !card.isHidden, card.frame.contains(location), let menu = askContextMenu() else { return nil }
+        guard !card.isHidden, card.frame.contains(location), let menu = askContextMenu() ?? alertContextMenu() else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
     }
 }

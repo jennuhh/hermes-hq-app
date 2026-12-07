@@ -184,6 +184,8 @@ nonisolated struct PromptRow: Sendable {
         case hotels(HotelsCardRow)
         /// [asks] A bot asks before it acts for you: the question, its choices, Something else (App/Asks).
         case ask(AskCardRow)
+        /// [alerts] Rich incoming Slack / external channel notification card (App/Alerts).
+        case alert(MessageAlertCardRow)
         /// [proactive-deck] Swipeable "Tasks I could help with:" stacked task deck (App/Proactivity).
         case proactiveDeck(ProactiveDeckRow)
         /// [receipts] An answered approval's one line.
@@ -305,6 +307,7 @@ nonisolated enum PromptRows {
         case .products(let p): h.combine(4); h.combine(p)   // [shopping]
         case .order(let o): h.combine(5); h.combine(o)
         case .ask(let a): h.combine(6); h.combine(a)   // [asks]
+        case .alert(let a): h.combine(11); h.combine(a)   // [alerts]
         case .flights(let f): h.combine(7); h.combine(f)   // [travel]
         case .hotels(let ht): h.combine(8); h.combine(ht)   // [travel]
         case .proactiveDeck(let d): h.combine(9); h.combine(d)   // [proactive-deck]
@@ -374,6 +377,8 @@ nonisolated struct PromptRowLayout: @unchecked Sendable {
     var travel: TravelRowLayout? = nil
     /// [asks] The ask card's buttons, links, bar and chips (App/Asks/AskCardView.swift).
     var ask: AskCardGeometry? = nil
+    /// [alerts] Rich incoming Slack / channel notification card geometry (App/Alerts/MessageAlertCardView.swift).
+    var alert: MessageAlertCardGeometry? = nil
     /// [proactive-deck] Swipeable proactive task deck layout (App/Proactivity/ProactiveDeckView.swift).
     var proactiveDeck: ProactiveDeckGeometry? = nil
     /// [calm-chat] Tap-to-expand toggle for a folded settled clarify card.
@@ -440,6 +445,7 @@ nonisolated enum PromptLayout {
         case .flights(let f): return FlightsCardLayout.make(f, gap: row.gapAbove, width: width, category: style.category)   // [travel]
         case .hotels(let h): return HotelsCardLayout.make(h, gap: row.gapAbove, width: width, category: style.category)
         case .ask(let a): return AskCardLayout.make(a, gap: row.gapAbove, width: width, category: style.category)   // [asks]
+        case .alert(let a): return MessageAlertCardLayout.make(a, gap: row.gapAbove, width: width, category: style.category)   // [alerts]
         case .proactiveDeck(let d): return ProactiveDeckLayout.make(d, gap: row.gapAbove, width: width, category: style.category)   // [proactive-deck]
         case .receipt(let r): return receipt(r, gap: row.gapAbove, width: width, category: style.category)   // [receipts]
         }

@@ -343,6 +343,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     var travelAnswersShown = TravelCards.Answers()
     /// [asks] The ask answers (keyed by rowId + delivery state) the rows were last built with (App/Asks/ChatViewController+Asks.swift).
     var askAnswersShown: [String: AskCards.RowAnswer] = [:]
+    /// [alerts] The alert card replies (keyed by rowId + delivery state) the rows were last built with (App/Alerts/ChatViewController+Alerts.swift).
+    var alertRepliesShown: [String: MessageAlertCards.RowReply] = [:]
     /// [proactive-deck] The deck started/hidden states the rows were last built with.
     var proactiveDecksShown = ProactiveDeckRowsInput()
     /// [questions] The later answers to skipped questions the rows were last built with (ChatViewController+Prompts).
@@ -698,6 +700,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         input.shopping = ShoppingCards.answers(messages, queued: shoppingQueuedTexts)                                    // [shopping]
         input.travel = TravelCards.answers(messages, queued: travelQueuedTexts)                                          // [travel]
         input.asks = AskAnswering.shared.rowsInput(messages, queued: askQueuedTexts, scope: scope)                      // [asks]
+        input.alerts = AlertReplying.shared.rowsInput(messages, queued: alertQueuedTexts, scope: scope)                 // [alerts]
         input.proactiveDecks = ProactiveDeckStore.shared.rowsInput(messages, queued: proactiveDeckQueuedTexts, scope: proactiveDeckScope)   // [proactive-deck]
         input.clarifyLate = ClarifyLate.answers(messages, queued: clarifyLateQueuedTexts)                                // [questions]
         input.externalWorking = externalWorking && !ownerWaiting                                // [external-turn]
@@ -2869,10 +2872,12 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         case .appended, .state, .removed: pendingTouched += draftMessagesToRebuild() + clarifyLateMessagesToRebuild() + shoppingMessagesToRebuild()   // [shopping]
             + travelMessagesToRebuild()   // [travel]
             + askMessagesToRebuild()   // [asks]
+            + alertMessagesToRebuild()   // [alerts]
             + proactiveDeckMessagesToRebuild()   // [proactive-deck]
         case .reset: _ = draftMessagesToRebuild(); _ = clarifyLateMessagesToRebuild(); _ = shoppingMessagesToRebuild()   // everything is rebuilt; only the answers are noted
             _ = travelMessagesToRebuild()   // [travel]
             _ = askMessagesToRebuild()   // [asks]
+            _ = alertMessagesToRebuild()   // [alerts]
             _ = proactiveDeckMessagesToRebuild()   // [proactive-deck]
         default: break
         }

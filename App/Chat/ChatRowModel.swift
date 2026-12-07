@@ -105,13 +105,14 @@ struct ChatRowModel {
             let reach = PageOrder.reach(from: lo, floor: builtFrom, in: messages)
             if reach < lo { lo = max(builtFrom, UpdateGroups.widen(reach...reach, input: input, rows: sharedRows).lowerBound) }
         }
-        // [calm-chat] Back to earlier drafts, asks, settled clarifies, task cards, and live-voice turns folded by a Voice Chat card.
+        // [calm-chat] Back to earlier drafts, asks, alerts, settled clarifies, task cards, and live-voice turns folded by a Voice Chat card.
         if lo < messages.count {
             let reach = min(min(DraftCards.reach(from: lo, floor: builtFrom, in: messages),
                                 AskCards.reach(from: lo, floor: builtFrom, in: messages)),
-                            min(min(ClarifyLate.reach(from: lo, floor: builtFrom, in: messages),
-                                    ActivityRows.tasksAddedReach(from: lo, floor: builtFrom, in: messages)),
-                                VoiceChatRecord.reach(from: lo, floor: builtFrom, in: messages)))
+                            min(min(MessageAlertCards.reach(from: lo, floor: builtFrom, in: messages),
+                                    ClarifyLate.reach(from: lo, floor: builtFrom, in: messages)),
+                                min(ActivityRows.tasksAddedReach(from: lo, floor: builtFrom, in: messages),
+                                    VoiceChatRecord.reach(from: lo, floor: builtFrom, in: messages))))
             if reach < lo { lo = max(builtFrom, UpdateGroups.widen(reach...reach, input: input, rows: sharedRows).lowerBound) }
         }
         let fresh = ChatRowBuilder.build(input, range: lo..<messages.count, rows: sharedRows)

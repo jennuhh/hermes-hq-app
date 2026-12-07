@@ -57,6 +57,7 @@ class FakeChatSession: ChatSessionModel, ChatSessionDetails {
         if ChatDemo.flag("-HQDemoShopping") { messages += FakeChatSession.shoppingMessages }   // [shopping]
         if ChatDemo.flag("-HQDemoTravel") { messages += FakeChatSession.travelMessages }       // [travel]
         if ChatDemo.flag("-HQDemoAskCard") { messages += FakeChatSession.askMessages }         // [asks]
+        if ChatDemo.flag("-HQDemoSlackAlert") { messages += FakeChatSession.alertMessages }   // [alerts]
     }
 
     /// `-HQDemoSkippedQuestion` [questions]: a question that went unanswered while you were away (its card offers Answer
@@ -169,6 +170,7 @@ class FakeChatSession: ChatSessionModel, ChatSessionDetails {
                 if case .sent = found.answer { return "Sent it." }   // [asks v2] a ready reply approved
                 return "Got it. Drafting the reply now."
             }
+            ?? MessageAlertCards.reply(in: text).map { _ in "Got it — drafted your reply on Slack." }   // [alerts]
         if let found = DraftCards.answer(in: text).map({ $0.answer == .skip ? "Okay, I won’t send it." : "Sent." }) ?? shopping {
             // [drafts] An answer to a draft card: one short line back, as a bot that sent it (or left it) says.
             schedule(1.2) { [weak self] in

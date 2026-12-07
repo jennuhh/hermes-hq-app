@@ -518,6 +518,7 @@ nonisolated enum ActivityRows {
                     case .text(let t): return !ReasoningTags.isBlank(t)
                     case .tool(let c):
                         return c.name == DraftCards.tool || c.name == AskCards.tool
+                            || MessageAlertCards.tools.contains(c.name)
                             || c.name == ProactiveDeckCards.tool
                             || ShoppingCards.tools.contains(c.name)
                             || TravelCards.tools.contains(c.name)
@@ -545,6 +546,7 @@ nonisolated enum ActivityRows {
                 case .text(let t): return !ReasoningTags.isBlank(t)
                 case .tool(let c):
                     return c.name == DraftCards.tool || c.name == AskCards.tool
+                        || MessageAlertCards.tools.contains(c.name)
                         || c.name == ProactiveDeckCards.tool
                         || ShoppingCards.tools.contains(c.name)
                         || TravelCards.tools.contains(c.name)

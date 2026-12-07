@@ -372,6 +372,8 @@ nonisolated enum ChatRowBuilder {
         var travel = TravelCards.Answers()
         /// [asks] The chat's ask cards: which are answered, the one whose "Something else…" strip is open.
         var asks = AskRowsInput()
+        /// [alerts] Rich incoming Slack / channel notification cards: reply states and active composer target.
+        var alerts = MessageAlertRowsInput()
         /// [proactive-deck] The chat's swipeable proactive task decks: started and hidden card IDs.
         var proactiveDecks = ProactiveDeckRowsInput()
         /// [questions] Skipped questions answered later in the chat, by card key (`ClarifyLate.answers`).
@@ -668,11 +670,18 @@ nonisolated enum ChatRowBuilder {
                                     gapAbove: ChatMetrics.turnGap, variant: 0))
                 return
             }
-            if m.pluginCard != nil, !text.isEmpty {
-                rows.append(ChatRow(id: "\(m.id)|pcard", messageId: m.id, scope: input.scope,
-                                    fingerprint: RowHash.of("pcard", text), kind: .notice(text),
-                                    gapAbove: ChatMetrics.turnGap, variant: 0))
-                return
+            if let pluginCard = m.pluginCard {
+                if let alert = MessageAlertCards.parsePluginCard(pluginCard, text: text) {
+                    rows.append(PromptRows.alertRow(alert, rowId: MessageAlertCards.rowId(messageId: m.id, suffix: "pcard"),
+                                                    messageId: m.id, input: input))
+                    return
+                }
+                if !text.isEmpty {
+                    rows.append(ChatRow(id: "\(m.id)|pcard", messageId: m.id, scope: input.scope,
+                                        fingerprint: RowHash.of("pcard", text), kind: .notice(text),
+                                        gapAbove: ChatMetrics.turnGap, variant: 0))
+                    return
+                }
             }
             if !text.isEmpty {
                 rows.append(ChatRow(id: "\(m.id)|notice", messageId: m.id, scope: input.scope, fingerprint: RowHash.of(text),
@@ -716,6 +725,13 @@ nonisolated enum ChatRowBuilder {
             }
             if m.job != nil, text.hasSuffix(Hydration.silentRunText) { return }   // [updates] a silent scheduled run
             if let sender = m.sender, let job = m.job {
+                // [alerts] A scheduled Slack watcher delivery renders as a rich alert card instead of a collapsed cron line.
+                if let extracted = MessageAlertCards.extractPlainText(text) {
+                    rows.append(PromptRows.alertRow(extracted.alert,
+                                                    rowId: MessageAlertCards.rowId(messageId: m.id, suffix: "cron"),
+                                                    messageId: m.id, input: input))
+                    return
+                }
                 // [transcript] A cron run: one line, "Inbox watch: 1 new inbound email", that opens on the whole report,
                 // as a delivery's row. Drawn as a bubble its report filled the chat (owner, 2026-10-23).
                 let id = "\(m.id)|cr"
@@ -802,6 +818,7 @@ nonisolated enum ChatRowBuilder {
                 // [questions] A skipped question answered later reads as the answer: the card above shows the question.
                 // [asks] An answer to an ask card reads as the choice ("Yes") or your own words.
                 let text = DraftCards.bubbleWords(text) ?? ShoppingCards.bubbleWords(text) ?? TravelCards.bubbleWords(text) ?? AskCards.bubbleWords(text)   // [shopping] [travel] [asks]
+                    ?? MessageAlertCards.bubbleWords(text)   // [alerts]
                     ?? ProactiveDeckCards.bubbleWords(text)   // [proactive-deck]
                     ?? ClarifyLate.bubbleWords(text) ?? text
                 rows.append(ChatRow(id: id, messageId: m.id, scope: input.scope, fingerprint: bubbleFingerprint(text, mine: true, speaker: "You"),
@@ -994,6 +1011,14 @@ nonisolated enum ChatRowBuilder {
             guard case .tool(let c) = part else { return false }
             return AskCards.parse(c) != nil
         }
+        let hasAlertToolCard = !m.isStreaming && m.parts.contains { part in
+            guard case .tool(let c) = part else { return false }
+            return MessageAlertCards.parse(c) != nil
+        }
+        let hasAnyRichToolCard = hasDraftCard || hasAskCard || hasAlertToolCard || m.parts.contains { part in
+            guard case .tool(let c) = part else { return false }
+            return c.name == ProactiveDeckCards.tool || ShoppingCards.tools.contains(c.name) || TravelCards.tools.contains(c.name)
+        }
 
         for (i, part) in m.parts.enumerated() {
             switch part {
@@ -1004,6 +1029,50 @@ nonisolated enum ChatRowBuilder {
                 if ReasoningTags.isBlank(text) { continue }
                 if hasDraftCard && DraftCards.isReadyBoilerplate(text) { continue }
                 if hasAskCard && AskCards.isReadyBoilerplate(text) { continue }
+                if hasAlertToolCard && MessageAlertCards.isReadyBoilerplate(text) { continue }
+                // [alerts] Settled plain-text Slack notifications render as a rich alert card (preserving any genuine bot prose before/after).
+                if !m.isStreaming, !hasAnyRichToolCard, !notes.contains(i),
+                   let extracted = MessageAlertCards.extractPlainText(text) {
+                    flushRun(endingAt: i - 1)
+                    if !extracted.before.isEmpty {
+                        let preId = "\(m.id)|b\(i)a"
+                        let preSpeaker = spoke ? nil : (m.sender?.name ?? input.speakerName)
+                        var preBubble = BubbleRow(mine: false, text: extracted.before, markdown: true, partIndex: i,
+                                                  joinsAbove: false, joinsBelow: false, tail: false, time: nil,
+                                                  pending: false, streaming: false, speaker: preSpeaker,
+                                                  openCode: openCode(preId, input.expanded))
+                        preBubble.mediaContext = input.media.context
+                        preBubble.mediaUnavailable = input.media.unavailable
+                        preBubble.mediaSizes = input.media.replySizes[m.id] ?? [:]
+                        preBubble.sender = m.sender
+                        rows.append(ChatRow(id: preId, messageId: m.id, scope: input.scope,
+                                            fingerprint: bubbleFingerprint(extracted.before, mine: false, speaker: preSpeaker,
+                                                                           unavailable: input.media.unavailable, sizes: preBubble.mediaSizes),
+                                            kind: .bubble(preBubble), gapAbove: ChatMetrics.turnGap, variant: 0))
+                        spoke = true
+                    }
+                    rows.append(PromptRows.alertRow(extracted.alert,
+                                                    rowId: MessageAlertCards.rowId(messageId: m.id, suffix: "t\(i)"),
+                                                    messageId: m.id, input: input))
+                    spoke = true
+                    if !extracted.after.isEmpty {
+                        let postId = "\(m.id)|b\(i)b"
+                        var postBubble = BubbleRow(mine: false, text: extracted.after, markdown: true, partIndex: i,
+                                                   joinsAbove: false, joinsBelow: false, tail: false, time: nil,
+                                                   pending: false, streaming: false, speaker: nil,
+                                                   openCode: openCode(postId, input.expanded))
+                        postBubble.mediaContext = input.media.context
+                        postBubble.mediaUnavailable = input.media.unavailable
+                        postBubble.mediaSizes = input.media.replySizes[m.id] ?? [:]
+                        postBubble.sender = m.sender
+                        rows.append(ChatRow(id: postId, messageId: m.id, scope: input.scope,
+                                            fingerprint: bubbleFingerprint(extracted.after, mine: false, speaker: nil,
+                                                                           unavailable: input.media.unavailable, sizes: postBubble.mediaSizes),
+                                            kind: .bubble(postBubble), gapAbove: ChatMetrics.turnGap, variant: 0))
+                    }
+                    workedSinceWords = false
+                    continue
+                }
                 if notes.contains(i) {
                     // [narration] A note it wrote before going back to work: said on the reply's line, with its steps.
                     thoughts.append(ChatText.trimmed(text))
@@ -1111,6 +1180,12 @@ nonisolated enum ChatRowBuilder {
                 }
                 // [asks] An ask card, the same way.
                 if call.name == AskCards.tool, let card = PromptRows.askRow(call, message: m, input: input) {
+                    flushRun(endingAt: i - 1)
+                    rows.append(card)
+                    continue
+                }
+                // [alerts] Rich incoming Slack / channel notification card, the same way.
+                if MessageAlertCards.tools.contains(call.name), let card = PromptRows.alertRow(call, message: m, input: input) {
                     flushRun(endingAt: i - 1)
                     rows.append(card)
                     continue

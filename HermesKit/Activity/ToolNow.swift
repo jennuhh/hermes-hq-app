@@ -20,7 +20,7 @@ nonisolated enum ToolNow {
         "execute_code": "running code", "process_manage": "checking a background task", "read_terminal": "reading the terminal",
         "close_terminal": "closing the terminal", "memory": "updating memory", "todo_list": "updating tasks", "todo": "updating tasks",
         "skills_list": "looking through skills", "session_search": "searching past chats", "clarify": "asking you something",
-        "x_search": "searching X",
+        "x_search": "searching X", "notify_message": "showing a notification", "slack_notification": "showing a Slack alert",
     ]
 
     /// "running npm test", "reading package.json", "searching the web for swift actors" (no capital, no ellipsis).

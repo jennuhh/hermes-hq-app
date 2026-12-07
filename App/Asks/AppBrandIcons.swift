@@ -173,6 +173,11 @@ nonisolated enum AppBrandResolver {
         let hints = [draft.from, draft.to].filter { !$0.isEmpty }
         return resolve(app: DraftCards.name(draft), linkURL: nil, addressHints: hints)
     }
+
+    static func resolve(alert: MessageAlertCards.Alert) -> Spec? {
+        let hints = [alert.from, alert.replyTo?.from ?? "", alert.replyTo?.to ?? ""].filter { !$0.isEmpty }
+        return resolve(app: alert.app, linkURL: alert.link?.url, addressHints: hints)
+    }
 }
 
 /// UIKit brand icon tile for Ask & Draft card headers and receipts: fixed-slot square rounded rect that paints

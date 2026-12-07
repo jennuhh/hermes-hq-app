@@ -37,7 +37,8 @@ nonisolated enum ProgressNotes {
                 if isNote(t) { pending.append(i) } else { pending = [] }
             case .tool(let call):
                 if ChatRunSummary.isSilent(call.name) && call.state != .failed { continue }
-                if ownRows.contains(call.name) || ShoppingCards.tools.contains(call.name) || TravelCards.tools.contains(call.name) {
+                if ownRows.contains(call.name) || ShoppingCards.tools.contains(call.name) || TravelCards.tools.contains(call.name)
+                    || MessageAlertCards.tools.contains(call.name) {
                     // A row of its own follows the words: they stay with it.
                     pending = []
                     stepped = []

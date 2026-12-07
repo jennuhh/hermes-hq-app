@@ -299,6 +299,7 @@ nonisolated enum UpdateGroups {
             return m.parts.contains { part in
                 guard case .tool(let call) = part else { return false }
                 return call.name == "clarify" || call.name == AskCards.tool || call.name == DraftCards.tool
+                    || MessageAlertCards.tools.contains(call.name)
                     || call.name == ProactiveDeckCards.tool || ShoppingCards.tools.contains(call.name)
                     || TravelCards.tools.contains(call.name)
             }

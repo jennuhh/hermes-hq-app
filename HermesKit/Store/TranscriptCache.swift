@@ -304,6 +304,7 @@ nonisolated final class TranscriptCache: Sendable {
                 // call (its cards are on `call.card`, which no rung of the ladder cuts).
                 guard case .tool(var call) = part, call.name != DraftCards.tool, !ShoppingCards.tools.contains(call.name),
                       !TravelCards.tools.contains(call.name), call.name != AskCards.tool,
+                      !MessageAlertCards.tools.contains(call.name),
                       call.name != ProactiveDeckCards.tool else { return part }
                 call.argsText = call.argsText.map { ChatText.clip($0, max: 512) }
                 return .tool(call)

@@ -487,6 +487,7 @@ extension LiveChatSession {
             ?? ShoppingCards.wholeArgsText(name: name, args: args)        // [shopping] so do product and order cards
             ?? TravelCards.wholeArgsText(name: name, args: args)          // [travel] so do flight and hotel cards
             ?? AskCards.wholeArgsText(name: name, args: args)             // [asks] and ask cards
+            ?? MessageAlertCards.wholeArgsText(name: name, args: args)    // [alerts] and alert cards
             ?? ProactiveDeckCards.wholeArgsText(name: name, args: args)   // [proactive-deck] and proactive task decks
             ?? input.map { ToolArgs.boundedText(args, input: $0) } ?? ToolArgs.boundedText(args, raw: rawText)
         turn.sawAssistantPayload = true
@@ -571,6 +572,7 @@ extension LiveChatSession {
                                 ?? ShoppingCards.wholeArgsText(name: name, args: args)   // [shopping]
                                 ?? TravelCards.wholeArgsText(name: name, args: args)     // [travel]
                                 ?? AskCards.wholeArgsText(name: name, args: args)        // [asks]
+                                ?? MessageAlertCards.wholeArgsText(name: name, args: args)   // [alerts]
                                 ?? ProactiveDeckCards.wholeArgsText(name: name, args: args)   // [proactive-deck]
                                 ?? input.map { ToolArgs.boundedText(args, input: $0) }
                                 ?? ToolArgs.boundedText(args, raw: argsText),          // [activity] bounded per value

@@ -130,6 +130,7 @@ nonisolated enum RosterPreview {
             ?? ShoppingCards.bubbleWords(raw)
             ?? TravelCards.bubbleWords(raw)
             ?? AskCards.bubbleWords(raw)
+            ?? MessageAlertCards.bubbleWords(raw)
             ?? ProactiveDeckCards.bubbleWords(raw)
             ?? ClarifyLate.bubbleWords(raw)
     }

@@ -136,6 +136,9 @@ nonisolated enum PushPolicy {
     /// [asks] The add-on has `ask_to_act` (HermesKit/Asks/AskCards.swift): a bot asks before it acts for you, as a card.
     /// Only that the add-on says so. Not part of `current` yet: no update prompt until that add-on is published.
     static func actCardsKnown(_ body: [String: Any]?) -> Bool { body?["actCards"] is NSNumber }
+    /// [alerts] The add-on has `notify_message` (HermesKit/Alerts/MessageAlertCards.swift): a bot shows incoming Slack
+    /// and external channel notifications as rich cards. Only that the add-on says so.
+    static func alertCardsKnown(_ body: [String: Any]?) -> Bool { body?["alertCards"] is NSNumber }
     /// [cron-media] hermes-hq-push 0.9.42+ keeps a scheduled job's pictures when the bot it reports to sums it up in a Bot
     /// Chat. No flag of its own: the add-on says its version (`pluginVersion`, 0.9.40+).
     static func cronMedia(_ body: [String: Any]?) -> Bool {
